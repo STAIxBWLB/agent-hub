@@ -16,17 +16,17 @@ interface OperationalViewPorts {
 const EVENT_FIELDS: Record<string,readonly string[]>={
   state:["peer","state"],hub_start:["instance"],native_thread:["peer","thread","fresh"],turn_start:["peer","turn"],native_turn_end:["peer","id","reason"],
   task:["id","event","by","state","owner","reviewer","class","profile","profileClass","role","pii","reason","release","priority","plannedStart","due"],
-  tokens:["peer","n","task","attribution","pii"],
-  usage:["peer","source","id","task","attribution","pii","reasoningTokens","measuredAt","inputTokens","outputTokens","cacheReadTokens","cacheWriteTokens","totalTokens"],
+  tokens:["peer","n","task","attribution","pii","turn"],
+  usage:["peer","source","id","task","attribution","pii","turn","reasoningTokens","measuredAt","inputTokens","outputTokens","cacheReadTokens","cacheWriteTokens","totalTokens"],
   turn_end:["peer","turn","ms","tokens","files","snapshotMs","task","attribution","pii","model","modelEvidence"],
-  conduct:["peer","action","task","target"],agent_cli:["peer","command","refused","delegated","instructed"],
+  conduct:["peer","action","task","target"],agent_cli:["peer","command","refused","delegated","instructed","turn"],
   pii_screen:["task","item","label","source","category","miss","ms"],
   overflow:["id","from","peer"],undeliverable:["id","from","peer"],stale:["id","from","peer","task"],quiet:["id","from","peers"],
   envelope:["id","from","to","priority","hop","kind","task","bytes","private","dropped"],
   memory_brief:["source","peer","task","native","fails","claudeMem"],preface:["peer","bytes","lines","ordered"],
   fact:["peer","id","files","plans","unknown","named","bytes","via","ms","hookMs","rttMs","accepted","unanswered","probe","coverage"],
   fact_ack:["peer","id","via","ms"],permission_mode:["peer","from","to"],
-  permission:["id","peer","event","latencyMs","surface","option"],
+  permission:["id","peer","event","latencyMs","surface","option","turn"],
   supervision_turn:["peer","turn","tokens","ms"],hook_stats:["peer","n","startupMs","hubMs","maxStartupMs"],
   capability:["peer","state","via"],cohort:["id","event","silent","tasks","owners"],
   planning:["by","task","release","fields","revision"],context_pressure:["peer","source","measuredAt","used","window"],checkpoint:["peer","reason","fields"],
@@ -64,7 +64,7 @@ function metadataValue(type:string,key:string,value:unknown):boolean {
   if(key==="profileClass")return typeof value==="string" && /^[a-z][a-z0-9_]{0,47}$/.test(value);
   if(key==="state")return type==="task"?oneOf(value,["backlog","proposed","in_progress","in_review","approved","changes_requested","cancelled"]):type==="capability"?oneOf(value,["verified","lost"]):oneOf(value,["idle","busy","paused","offline"]);
   if(key==="event")return type==="task"?typeof value==="string"&&TASK_EVENTS.has(value):type==="cohort"?oneOf(value,["formed","joined","lifted"]):oneOf(value,["requested","answered","expired","cancelled"]);
-  if(key==="attribution")return oneOf(value,["delivery","single_open","unattributed"]);
+  if(key==="attribution")return oneOf(value,["delivery","launch_env","single_open","unattributed"]);
   if(key==="label")return oneOf(value,["pii","clear"]);
   if(key==="model")return safeModelLabel(value)!==undefined;
   if(key==="modelEvidence")return oneOf(value,MODEL_EVIDENCE);

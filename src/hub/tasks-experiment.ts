@@ -412,7 +412,7 @@ export class ExperimentDomain {
     } catch { return { state: "unavailable" }; }
   }
   /** A declaration carries no resolver, runner attestation, review approval or model-execution authority. */
-  async linkExecutionReference(by: PeerId, input: unknown): Promise<{ id: string; taskId: number; reference: ExecutionReferenceV1; strength: "declared"; already: boolean }> {
+  async linkExecutionReference(by: PeerId, input: unknown, observed?: (taskId: number) => string | undefined): Promise<{ id: string; taskId: number; reference: ExecutionReferenceV1; strength: "declared" | "host-observed"; turn?: string; already: boolean }> {
     if (!executionLinkActor(by) || by === HUB || by === "admin") throw new PreEffectToolRefusal("execution links require a current local task actor; ask the person or the task owner to record the declaration");
     const check = this.host.requestCheck(by, () => this.host.studyHold() ? "execution links are held; inspect ahub status and retry after recovery or shutdown" : undefined);
     let proposed: ExecutionLinkInput;
@@ -448,8 +448,9 @@ export class ExperimentDomain {
       check();
       const current = context();
       if (current.key !== before.key) throw new PreEffectToolRefusal("execution link authority or source changed during admission; refresh the task and source references before retrying");
-      const saved = this.d.board.recordExecutionReference(current.ports.projectKey, { ...proposed, from: current.from }, { by, at: this.d.now?.() ?? Date.now() });
-      return { id: saved.record.id, taskId: saved.record.taskId, reference: saved.record.reference, strength: "declared", already: saved.already };
+      const turn = observed?.(proposed.taskId);
+      const saved = this.d.board.recordExecutionReference(current.ports.projectKey, { ...proposed, from: current.from }, { by, at: this.d.now?.() ?? Date.now(), ...(turn ? { turn } : {}) });
+      return { id: saved.record.id, taskId: saved.record.taskId, reference: saved.record.reference, strength: saved.record.strength, ...(saved.record.turn ? { turn: saved.record.turn } : {}), already: saved.already };
     });
   }
 }

@@ -86,4 +86,4 @@ export const startsAttribution = (e: StampedEvent): boolean => e.type === "hub_s
 
 /** The task an attributed event names, or undefined for an unattributed or pre-attribution one. */
 export const personTask = (e: PersonEvent): number | undefined =>
-  (e.attribution === "delivery" || e.attribution === "single_open") && typeof e.task === "number" && Number.isSafeInteger(e.task) && e.task > 0 ? e.task : undefined;
+  (e.attribution === "delivery" || e.attribution === "launch_env" || e.attribution === "single_open") && typeof e.task === "number" && Number.isSafeInteger(e.task) && e.task > 0 ? e.task : undefined;

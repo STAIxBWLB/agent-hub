@@ -10,9 +10,11 @@ export interface ExecutionLinkInput {
 export interface ExecutionLinkRecord {
   id: string; projectKey: string; taskId: number; taskCreated: number;
   from: ExecutionReferenceV1; reference: ExecutionReferenceV1;
-  strength: "declared"; recordedBy: string; recordedAt: number;
+  /** `host-observed` only with `turn`: the link was recorded inside a hub-dispatched turn attributed to the link's task. Every other link stays declared. */
+  strength: "declared" | "host-observed"; turn?: string; recordedBy: string; recordedAt: number;
 }
-export interface ExecutionLinkFence { by: string; at: number }
+export interface ExecutionLinkFence { by: string; at: number; turn?: string }
+export const executionLinkTurn = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9.#_:-]{0,127}$/.test(value);
 export class ExecutionLinkError extends Error {
   constructor(readonly code: "invalid" | "changed" | "limit" | "corrupt") {
     super({
@@ -72,14 +74,15 @@ export function executionLinkId(projectKey: string, value: ExecutionLinkInput): 
 /** Stored rows are authenticated by their owner read, not by this address/digest validation. */
 export function parseExecutionLinkRecord(value: unknown): ExecutionLinkRecord {
   try {
-    const row = object(value, ["id", "projectKey", "taskId", "taskCreated", "from", "reference", "strength", "recordedBy", "recordedAt"]);
+    const row = object(value, ["id", "projectKey", "taskId", "taskCreated", "from", "reference", "strength", "turn", "recordedBy", "recordedAt"]);
     if (typeof row.id !== "string" || !/^[a-f0-9]{64}$/.test(row.id) || !executionText(row.projectKey, EXECUTION_REFERENCE_LIMITS.projectKey)
-      || !executionLinkInteger(row.taskId, 1) || !executionLinkInteger(row.taskCreated) || row.strength !== "declared"
+      || !executionLinkInteger(row.taskId, 1) || !executionLinkInteger(row.taskCreated)
+      || !(row.strength === "declared" && !Object.hasOwn(row, "turn") || row.strength === "host-observed" && executionLinkTurn(row.turn))
       || !executionLinkActor(row.recordedBy) || !executionLinkInteger(row.recordedAt)) throw new Error();
     const input = { taskId: row.taskId, taskCreated: row.taskCreated, flowRevision: 0, from: parseExecutionReference(row.from), reference: parseExecutionReference(row.reference) };
     const refs = executionLinkReferences(row.projectKey, input);
     if (executionLinkId(row.projectKey, input) !== row.id) throw new Error();
     return { id: row.id, projectKey: row.projectKey, taskId: row.taskId, taskCreated: row.taskCreated, ...refs,
-      strength: "declared", recordedBy: row.recordedBy, recordedAt: row.recordedAt };
+      strength: row.strength, ...(row.strength === "host-observed" ? { turn: row.turn as string } : {}), recordedBy: row.recordedBy, recordedAt: row.recordedAt };
   } catch { throw new ExecutionLinkError("corrupt"); }
 }
