@@ -73,6 +73,7 @@ type BenchRecord = RunHeader | Attempt | RunEnd;
 interface BenchRun { header: RunHeader; attempts: Attempt[]; end?: RunEnd; state: "running" | "finished" | "stopped" | "interrupted" | "unknown" }
 
 const benchDir = (home = hubHome()): string => join(home, "bench");
+// used-by: test/bench.test.ts
 export const runFile = (run: string, home = hubHome()): string => join(benchDir(home), `${run}.jsonl`);
 export function appendBench(record: BenchRecord, home = hubHome()): void {
   mkdirSync(benchDir(home), { recursive: true, mode: 0o700 });
@@ -116,6 +117,7 @@ export interface Measures {
   scored: number; measured: number;
   passRate: number | null; firstPassRate: number | null; tokensMedian: number | null; wallMsMedian: number | null; reworkMean: number | null;
 }
+// used-by: test/bench.test.ts
 export function measures(attempts: Attempt[]): Measures {
   const count = (o: Outcome) => attempts.filter((a) => a.outcome === o).length;
   const scored = attempts.filter((a) => a.outcome !== "error");
@@ -207,6 +209,7 @@ export function formatCompare(c: Comparison): string[] {
   for (const d of c.differences) lines.push(`${d.arm} vs ${c.arms[0]!.arm}: ${d.measure} ${fmt(d.measure, d.diff)} (95% ${fmt(d.measure, d.low)} to ${fmt(d.measure, d.high)})${d.inconclusive ? `, inconclusive: fewer than ${MIN_ATTEMPTS} attempts counted for it in an arm` : ""}`);
   return lines;
 }
+// used-by: test/bench.test.ts
 export const CSV_COLUMNS = ["run", "suite", "arm", "task", "repeat", "outcome", "error", "verifyExit", "hubTask", "startedAt", "endedAt", "ms", "tokens", "wallMs", "activeMs",
   "reviewRounds", "changesRequested", "checkFailed", "firstPass", "turns", "filesChanged", "models"] as const;
 export function benchCsv(runs: BenchRun[]): string {

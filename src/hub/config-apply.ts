@@ -34,18 +34,18 @@ import { autonomyOwnership, checkSettingValue, settingDef } from "./settings.ts"
 import { petPalette, stripLegacyPetWindow, PET_WINDOW_RETIRED_NOTICE } from "../pet/config.ts";
 import { parseSpecsConfig } from "./specs-config.ts";
 
-export type ApplyClass = "live" | "next use" | "restart";
-export interface ApplyRule { applies: ApplyClass; reason?: string }
-export interface ConfigIdentityScope { catalog: ProjectAdapterCatalog; instances: InstancesConfig }
+type ApplyClass = "live" | "next use" | "restart";
+interface ApplyRule { applies: ApplyClass; reason?: string }
+interface ConfigIdentityScope { catalog: ProjectAdapterCatalog; instances: InstancesConfig }
 /** Plain captured metadata stays cloneable with ConfigSources; native callbacks are compiled outside it. */
 export interface ConfigIdentitySnapshot { adapters?: HubConfig["adapters"]; externalAdapters?: readonly ExternalAdapterMetadata[]; instances: InstancesConfig }
 export function configIdentityScope(snapshot: ConfigIdentitySnapshot): ConfigIdentityScope {
   return { catalog: createProjectDeclarationCatalog(snapshot.adapters, externalMetadataDefinitions(snapshot.externalAdapters)), instances: snapshot.instances };
 }
-export interface ConfigChange extends ApplyRule { key: string; before: unknown; after: unknown }
+interface ConfigChange extends ApplyRule { key: string; before: unknown; after: unknown }
 export interface ConfigLayer { name: "config.json" | "config.local.json"; raw: Record<string, unknown> }
-export interface ReloadGuard { key: string; path: readonly string[]; risk: "safe" | "raises"; floor?: string | boolean | number; store: "runtime" | "config" | "routing" }
-export interface ConfigAuthorizationInput {
+interface ReloadGuard { key: string; path: readonly string[]; risk: "safe" | "raises"; floor?: string | boolean | number; store: "runtime" | "config" | "routing" }
+interface ConfigAuthorizationInput {
   key: string;
   before: unknown;
   after: unknown;
@@ -64,7 +64,7 @@ export interface ConfigAuthorizationInput {
   structural?: boolean;
   guard?: ReloadGuard;
 }
-export interface ConfigAuthorizationDecision { key: string; allowed: boolean; guarded: boolean; reason: string }
+interface ConfigAuthorizationDecision { key: string; allowed: boolean; guarded: boolean; reason: string }
 
 /** Pure per-leaf authority. Schema validation and named-key selection precede this decision. */
 export function authorizeConfigLeaf(input: ConfigAuthorizationInput): ConfigAuthorizationDecision {
@@ -260,6 +260,7 @@ const schema: Record<string, Check> = {
   upgrade: value => { bridgeWindowSettings(value); },
   capabilities: map(strings), invocation: block({ share: map(map(() => {})), timeout_s: number(10, 86_400, true) }), coordination: words(["advisory", "turn-free"]), experiments: block({ stale_notices: words(["drop", "deliver"]) }),
 };
+// used-by: test/config-apply.test.ts
 export const SCHEMA_KEYS: readonly string[] = Object.freeze(Object.keys(schema));
 export function validateRawConfig(raw: unknown, declarations?: InstancesConfig, context?: ProjectAdapterCatalog, inertModuleRoster = false): asserts raw is Record<string, unknown> {
   const value = object(raw, "config");
@@ -363,6 +364,7 @@ export function configChanges(running: HubConfig, next: HubConfig, scopes: reado
 }
 
 /** Legacy all-or-nothing authority helper; daemon reload uses authorizeConfigLeaf for scoped publication. */
+// used-by: test/config-apply.test.ts
 export function assertReloadTrust(cwd: string, layers: readonly TrustLayer[], previousLayers: readonly TrustLayer[], guardedRules: readonly ReloadGuard[], authority: Authority, defaults?: object): void {
   const complete = [...layers, ...previousLayers.filter(prior => !layers.some(layer => layer.name === prior.name)).map(prior => ({ ...prior, raw: {} }))];
   for (const layer of complete) {

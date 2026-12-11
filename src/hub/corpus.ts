@@ -12,9 +12,11 @@ import { realPath } from "./project.ts";
 const MAX_NOTES = 5000;
 const MAX_DIRS = 4096;
 const MAX_ENTRIES = 100_000;
+// used-by: test/corpus.test.ts
 export const MAX_DEPTH = 24;
 export const MAX_NOTE_BYTES = 256 * 1024;
 export const MAX_HEADINGS = 256;
+// used-by: test/corpus.test.ts
 export const MAX_LINKS = 512;
 const MAX_TAGS = 64;
 export const MAX_FRONTMATTER_BYTES = 8 * 1024;
@@ -22,8 +24,10 @@ export const MAX_FRONTMATTER_BYTES = 8 * 1024;
 export const MAX_CORPUS_READS = 32;
 const NOTE_EXT = /\.(md|markdown)$/i;
 /** The one source of the sentence that names where a vault is read, so the refusal and its tests cannot drift. */
+// used-by: test/corpus.test.ts
 export const VAULT_REASON = "is, lies in or contains an Obsidian vault (a .obsidian/ folder); the hub never reads a vault from disk. Reach it through the Obsidian MCP tools (mcp__obsidian__*) instead";
 
+// used-by: test/corpus-evidence.test.ts
 export interface CorpusContext {
   cwd: string;
   paths: readonly string[];

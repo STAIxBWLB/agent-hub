@@ -12,6 +12,7 @@ import type { ActionGateVerdict } from "../adapters/acp.ts";
 interface ActionCall { names: readonly string[]; kind?: string; input: unknown }
 
 /** The classes of one call. ACP names a shell call `execute` by kind whatever its tool is called, so that kind is also read as a shell. */
+// used-by: test/action-enforce.test.ts
 export function classifyCall(call: ActionCall, root: string, floor?: FloorFacts): ActionClass[] {
   const names = new Set(call.names.filter(name => typeof name === "string" && name.length > 0));
   if (call.kind === "execute") names.add("bash");
@@ -33,6 +34,7 @@ export function claudeActionClasses(budgets: ActionBudgets, tool: string, input:
 }
 
 /** The command line an approval shows: the shell command when there is one, else the arguments. Bounded by the caller's screen. */
+// used-by: test/action-enforce.test.ts
 export function commandText(input: unknown): string {
   let value: unknown = input;
   if (typeof input === "string") { try { value = JSON.parse(input) as unknown; } catch { return input; } }

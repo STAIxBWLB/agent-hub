@@ -44,6 +44,7 @@ export function cleanCostPlan(input: unknown, field: string | { review: string; 
  * CI figures need the complete read (runs linked by every head of the PR); a rerun is an attempt after the first of one run id, i.e. the same head run again.
  */
 export interface MergeCost { mergedAt: number | null; ciRuns: number | null; ciReruns: number | null; reviews: number | null; fullGateRuns?: number | null; successfulGateRuns?: number | null; failedGateRuns?: number | null; cancelledGateRuns?: number | null; otherGateRuns?: number | null; macosShardRuns?: number | null; firstPass?: 0 | 1 | null }
+// used-by: test/sdlc-merge-readback.test.ts
 export function ciRunCounts(runs: readonly { id: number; attempt: number }[] | undefined): { runs: number; reruns: number } | null {
   if (!runs || runs.length > 100) return null;
   const attempts = new Map<number, number>();
@@ -112,6 +113,7 @@ export function costMetrics(tasks: CostTask[], prs: CostPr[]): CostReport {
   }
   return { rows: rows.sort((a, b) => a.repo.localeCompare(b.repo) || a.pr - b.pr), truncated };
 }
+// used-by: test/cost-governance.test.ts
 export function costBandProposals(report: CostReport, upper: Partial<Record<"reviewRounds" | "ciRuns" | "ciReruns" | "fullReReviews" | "deltaReviews" | "reviewMs", number>>): { repo: string; pr: number; metric: string; observed: number; upper: number }[] {
   if (report.truncated) return [];
   return report.rows.filter(row => row.complete).flatMap(row => Object.entries(upper).flatMap(([metric, limit]) => {

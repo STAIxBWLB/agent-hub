@@ -37,6 +37,7 @@ export class DeliverableRefusal extends Error {}
  * Test seam: runs between vetting a path and opening it, the window a swapped file would use. Never set outside tests; no config or tool reaches it.
  * ponytail: a hook, not a lock. The open uses O_NOFOLLOW and a device/inode comparison, which is what this seam lets a test attack.
  */
+// used-by: test/visual-assets.test.ts
 export const deliverableHooks: { beforeOpen?: (path: string) => void } = {};
 const refuse = (path: string, why: string): never => { throw new DeliverableRefusal(`deliverable ${path}: ${why}`); };
 

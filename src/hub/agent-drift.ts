@@ -31,6 +31,7 @@ const driftMarker = (agent: Pick<DriftedAgent, "id" | "version">, planner: PeerI
 const driftNoticeBody = (agent: DriftedAgent): string =>
   sanitize(`Agent CLI drift: ${agent.id} ${agent.version} ${agent.state}; last receipt ${agent.receipt}`);
 
+// used-by: test/agent-drift.test.ts
 export interface DriftDeps {
   /** True when the (id, version, planner) marker is new and now recorded (durable: `Board.recordAgentDriftNotice`). */
   record(marker: string): boolean;

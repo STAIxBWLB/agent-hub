@@ -12,8 +12,11 @@ interface AutonomyConsent {
   confirm(values: AutonomyConsentValues): void;
   clear(): void;
 }
+// used-by: test/autonomy-consent.test.ts
 export const AUTONOMY_CONSENT_DIR = "autonomy";
+// used-by: test/autonomy-consent.test.ts
 export const AUTONOMY_CONSENT_FILE = "autonomy-consent.json";
+// used-by: test/autonomy-consent.test.ts
 export const AUTONOMY_CONSENT_KEY_FILE = "autonomy-consent.key";
 export const autonomyConsentStateDir = (home: string, projectId: string): string => join(home, AUTONOMY_CONSENT_DIR, createHash("sha256").update(projectId).digest("hex"));
 const MAX_PEERS = 128, MAX_RECORD = 64 * 1024, KEY_BYTES = 32;

@@ -5,6 +5,7 @@ export interface ConsideredEntry {
   repo: string; id: string; pass: SurveyPass; paths: string[]; reason: string; ref?: string;
   source: { task: number; created: number; kind: "review" | "audit" | "survey" }; withheld?: true;
 }
+// used-by: test/considered-findings.test.ts
 export interface ConsideredDiff { repo: string; base: string; head: string; complete: boolean; paths: readonly string[] }
 interface ConsideredMatch { status: "applicable" | "changed" | "unknown" | "different"; applicablePaths: string[] }
 const invalid = (): never => { throw new Error("invalid considered finding"); };
@@ -39,6 +40,7 @@ export function consideredFindingMatch(input: unknown, context: { repo: string; 
   } catch { return unknown; }
 }
 /** Historical records remain immutable; this projection grants no rejection or admission authority. */
+// used-by: test/considered-findings.test.ts
 export function publicConsideredEntry(input: unknown, status: ConsideredMatch["status"]) {
   const entry = parseConsideredEntry(input);
   if (entry.withheld || entry.pass === "security") return { id: entry.id, status, rejectedBefore: true as const };

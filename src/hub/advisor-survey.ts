@@ -118,12 +118,14 @@ export function publicSurveyFinding(finding: SurveyFinding) {
 }
 interface SurveyCard { key: string; finding: SurveyFinding; class: "plan" | "triage"; readOnly: true }
 /** No assignment, execution, storage or rejection-suppression policy. Explicit vetting alone creates candidates. */
+// used-by: test/advisor-survey.test.ts
 export function surveyCards(repo: string, findings: unknown, decisions: unknown): SurveyCard[] {
   const rows = parseSurveyFindings(findings), vets = parseSurveyVetDecisions(decisions), known = new Set(rows.map(row => row.id));
   if (vets.some(row => !known.has(row.id))) return invalid();
   return rows.filter(row => vets.some(vet => vet.id === row.id && vet.verdict === "vetted"))
     .map((finding): SurveyCard => ({ key: surveyFindingKey(repo, finding.pass, finding.id), finding, class: finding.confidence === "low" ? "triage" : "plan", readOnly: true }));
 }
+// used-by: test/advisor-survey.test.ts
 export function publicSurveyCard(card: SurveyCard) {
   const finding = publicSurveyFinding(card.finding);
   return finding.pass === "security" ? finding : { key: card.key, class: card.class, readOnly: true as const, finding };

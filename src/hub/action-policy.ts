@@ -32,6 +32,7 @@ export function actionPolicyConfig(value?: unknown): ActionPolicyConfig {
 /** The classes the floor never lets always_ask drop: with the floor on, release-grade, destructive and foreign-write calls ask whatever the coarse selector says. */
 const FLOOR_ASKED: readonly ActionClass[] = Object.freeze(["publish", "external-write", "destroy"] as const);
 /** The classes that ask under this policy: always_ask, plus every floor class while the floor is on. A disabled policy asks none. */
+// used-by: test/action-floor.test.ts
 export function askedClasses(config: ActionPolicyConfig): ActionClass[] {
   if (!config.enabled) return [];
   return ACTION_CLASSES.filter(key => config.always_ask.includes(key) || config.floor === true && FLOOR_ASKED.includes(key));
@@ -43,6 +44,7 @@ const RELEASE_FLOOR_GUARD = "release only through ahub sdlc authorize-release an
  * The structural guards the floor rests on where the hub cannot see a call first (Codex in never-ask, Kimi in auto, Jcode: #999 T3). The hub names
  * them and cannot verify them from here, so a status row says "not verified", never that they hold. A guard that is missing is the person's to report.
  */
+// used-by: test/action-floor.test.ts
 export const FLOOR_GUARDS: readonly { readonly asks: string; readonly guard: string }[] = Object.freeze([
   { asks: "force push, a push to the default branch or of tags", guard: "GitHub branch protection on the default branch" },
   { asks: "gh release and a release tag", guard: RELEASE_FLOOR_GUARD },
@@ -76,6 +78,7 @@ export function floorReads(calls: number, ms: number, now: () => number = Date.n
  * that asks for it and to the structural guard it rests on where the hub cannot see the call first. `guard` null means none is named: the class is then
  * unprotected there, and status says so.
  */
+// used-by: test/action-floor.test.ts
 export const FLOOR_CLASS_TABLE: Readonly<Record<string, { readonly action: ActionClass; readonly asks: string; readonly guard: string | null }>> = Object.freeze({
   "force-push": { action: "publish", asks: "a force or delete push", guard: "GitHub branch protection on the default branch" },
   "default-branch-push": { action: "publish", asks: "a push to the default branch", guard: "GitHub branch protection on the default branch" },
@@ -86,6 +89,7 @@ export const FLOOR_CLASS_TABLE: Readonly<Record<string, { readonly action: Actio
   "foreign-repo-write": { action: "external-write", asks: "a write to another repository", guard: "the peer's native sandbox" },
   "external-send": { action: "external-write", asks: "mail and posting", guard: null },
 });
+// used-by: test/autonomy.test.ts
 export const FLOOR_CLASSES: readonly string[] = Object.freeze(Object.keys(FLOOR_CLASS_TABLE));
 interface FloorEnforcementRow { readonly class: string; readonly status: "hub-enforced" | "not-enforced"; readonly reason: string }
 /**
@@ -107,6 +111,7 @@ export function floorEnforcement(policy: ActionPolicyConfig | undefined, enforce
 }
 
 interface ActionSessionBudget { readonly peer: string; readonly session: string }
+// used-by: test/action-policy.test.ts
 export interface ActionChallenge { readonly classes: readonly ActionClass[] }
 type ActionDecision = { kind: "native" } | { kind: "ask"; classes: ActionClass[]; challenge?: ActionChallenge } | { kind: "budget"; classes: ActionClass[] };
 /** `grants` counts the class-budget approvals of this session and policy: a challenge remembers it, so a later approval can tell that another one landed first. */
@@ -212,6 +217,7 @@ export function actionApprovalView<T>(classes: readonly ActionClass[], command: 
 }
 
 /** Adapter integrations must pass the host's publicView and current command/private-turn screens. */
+// used-by: test/action-approval-cut.test.ts
 export function actionApprovalText<T>(classes: readonly ActionClass[], command: string, task: T | undefined, ports: ActionApprovalPorts<T>): string {
   return actionApprovalView(classes, command, task, ports).title;
 }

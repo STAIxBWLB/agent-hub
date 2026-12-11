@@ -7,7 +7,7 @@ import { classifyShellWrite } from "./task-shell-command.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 
 export type EditGuardArm = "baseline" | "route_guard" | "occ_guard" | "combined_guard";
-export type EditGuardAvailability = "admitted" | "unavailable";
+type EditGuardAvailability = "admitted" | "unavailable";
 export function parseEditGovernance(raw: unknown): { arm: EditGuardArm } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(key => key !== "arm")) throw new Error("edit_governance requires an arm");
   const arm = (raw as { arm?: unknown }).arm;

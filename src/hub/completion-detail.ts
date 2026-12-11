@@ -8,6 +8,7 @@
  */
 
 /** The longest head of a prompt that is shown: one short line, enough to recognise the request. */
+// used-by: test/completion-detail-1054.test.ts
 export const PROMPT_HEAD_MAX = 120;
 
 /** What a detail line is, so a test and the page can tell a stub from a head from an absence. */
@@ -16,13 +17,16 @@ export type ResultDetail =
   | { kind: "stub"; text: string }
   | { kind: "none" };
 
+// used-by: test/completion-detail-1054.test.ts
 export const PRIVATE_DETAIL = "a private request";
+// used-by: test/completion-detail-1054.test.ts
 export const WITHHELD_DETAIL = "request withheld by the privacy screen";
 
 /**
  * The head of a prompt as one line: whitespace and control characters collapsed, cut by code point (half an emoji is invalid text), with an ellipsis when it was cut.
  * A hub header forged in the body is quoted by `sanitize` at the caller, not here: this only shapes text.
  */
+// used-by: test/completion-detail-1054.test.ts
 export function promptHead(body: string, max: number = PROMPT_HEAD_MAX): string {
   const flat = body.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\s]+/g, " ").trim();
   const points = Array.from(flat);

@@ -9,6 +9,7 @@ const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SETTLED_CAP = 256;
 
 /** What one poll found. `incomplete` is every required check finished with none failed and not all passed (skipped, neutral, duplicated). */
+// used-by: test/ci-watch.test.ts
 export type CiPoll = "pending" | "passed" | "failed" | "incomplete" | "superseded" | "closed";
 export type CiOutcome = "passed" | "failed" | "incomplete" | "deadline" | "conflicting" | "missing-run";
 type CiPhase = "draft" | "review" | "approved";

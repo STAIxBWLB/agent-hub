@@ -1,4 +1,5 @@
 /** Public diagnostics only. Causes never encode adapter text or envelope bodies. */
+// used-by: test/delivery-failure-journal-714.test.ts
 export const DELIVERY_FAILURE_CAUSES = [
   "peer offline",
   "adapter refused",

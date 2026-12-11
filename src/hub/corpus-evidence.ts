@@ -31,6 +31,7 @@ function escapeCitationPart(value: string): string {
   return value.replace(/[\\,#\[\]]/g, char => `\\${char}`);
 }
 
+// used-by: test/corpus-evidence.test.ts
 export function noteCitationId(baseId: string, slug: string): string {
   const id = `${escapeCitationPart(baseId)}#${escapeCitationPart(slug)}`;
   if (!isNoteCitation(id)) throw new Error("unsupported note citation id");
