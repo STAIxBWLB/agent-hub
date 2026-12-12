@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { ScheduleStore, type ScheduleEntry } from "./schedules.ts";
 import { MEMORY_REVIEW_DEFAULTS, memoryReviewEntry } from "./memory-review.ts";
 import { FolderStore, registerScanned, scanFolder, type FolderPolicy } from "./folder-trigger.ts";
+import { sourceId } from "./sources.ts";
 import type { ScannedFile } from "./schedules.ts";
 import { type Tasks } from "./tasks.ts";
 import { type Routing } from "./routing.ts";
@@ -60,11 +61,11 @@ export function createDaemonScheduleRuntime(scope: DaemonScheduleRuntimeScope) {
       }
       if (scope.config.folder_triggers.length) {
         const policy: FolderPolicy = { cwd: scope.opts.cwd, dataPaths: scope.config.data?.readonly ?? [], piiPaths: scope.config.pii?.paths ?? [], deny: scope.config.local.deny };
-        // Registration is the same two steps `ahub source add` takes (`registerScanned`): one decision about privacy, then the registry. The scan kept no bytes, so the file
-        // is read again there and refused if it no longer hashes to what the scan saw. A file under pii.paths or whose text matches a PII pattern is a private source.
-        const register = (file: ScannedFile) => registerScanned(file, { registry: scope.sourceRegistry, cwd: scope.opts.cwd, piiPaths: scope.config.pii?.paths ?? [], piiPatterns: () => scope.activeRouting().signals.pii_patterns,
-          project: (extension, data) => scope.projections.projectBytes(join(scope.opts.cwd, `source${extension}`), data) });
-        for (const run of await scope.tasks.runFolderTriggers(folderStore, scope.config.folder_triggers, entry => scanFolder(entry, policy, (real, size, mtime) => folderStore.known(entry.id, real, size, mtime)), register, scheduleNow(), () => scope.opts.schedulesHeld?.() === true)) {
+        // Stage the content-addressed id before the proposal fence, then persist only after screened owner admission passes. The commit rereads and verifies the file as
+        // `ahub source add` does, so a changed file is refused without a source entry. A file under pii.paths or matching a PII pattern is registered as private.
+        const stageSource = (file: ScannedFile) => ({ id: sourceId(file.sha256), commit: () => { registerScanned(file, { registry: scope.sourceRegistry, cwd: scope.opts.cwd, piiPaths: scope.config.pii?.paths ?? [], piiPatterns: () => scope.activeRouting().signals.pii_patterns,
+          project: (extension, data) => scope.projections.projectBytes(join(scope.opts.cwd, `source${extension}`), data) }); } });
+        for (const run of await scope.tasks.runFolderTriggers(folderStore, scope.config.folder_triggers, entry => scanFolder(entry, policy, (real, size, mtime) => folderStore.known(entry.id, real, size, mtime)), stageSource, scheduleNow(), () => scope.opts.schedulesHeld?.() === true)) {
           if (run.outcome === "ran") scope.log(`folder trigger ${run.id}: proposed ${run.tasks.map(id => `task #${id}`).join(", ")}`);
           else if (run.outcome === "failed" || run.outcome === "refused") scope.log(`folder trigger ${run.id}: ${run.outcome}: ${sanitize(run.reason ?? "").slice(0, 160)}`);
         }

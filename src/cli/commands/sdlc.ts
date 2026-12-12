@@ -157,6 +157,7 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
         if (flags.rest.length || (flags.one["--profile"] !== undefined && !["quick", "standard"].includes(flags.one["--profile"]))) fail("usage: ahub sdlc audit start [--profile quick|standard] [--since <ref>] [--auditor <peer>]");
         const hub = await connect();
         try {
+          if (flags.one["--auditor"] !== undefined && !hub.features.includes("security_audit_named_auditor")) fail("the running hub does not support named audit owners; upgrade agent-hub and run ahub restart before retrying");
           const reply = await hub.request({ t: "sdlc", op: "audit-start", ...(flags.one["--profile"] !== undefined ? { profile: flags.one["--profile"] } : {}), ...(flags.one["--since"] !== undefined ? { since: flags.one["--since"] } : {}), ...(flags.one["--auditor"] !== undefined ? { auditor: flags.one["--auditor"] } : {}) }, 60_000);
           if (!reply.ok) fail(/unknown SDLC operation|does not know/.test(String(reply.error)) ? `${reply.error}; the running hub does not support security audits; upgrade agent-hub and run ahub restart before retrying` : reply.error);
           if (present!.json) console.log(JSON.stringify({ task: reply.task, audit: reply.audit, units: reply.units, planned: reply.planned, carried: reply.carried, partial: reply.partial, ref: reply.ref }, null, 2));
