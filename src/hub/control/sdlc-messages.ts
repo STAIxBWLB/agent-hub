@@ -6,6 +6,7 @@ import type { Task } from "../board.ts";
 import { conductorPeer } from "../conductor.ts";
 import { USER, sanitize } from "../envelope.ts";
 import { hubGitSync } from "../git.ts";
+import { PI_FAILURE_TEXT_LIMIT } from "../pi-failure.ts";
 import { runSdlcCheck } from "../sdlc-check.ts";
 import { requiredChecksFor } from "../sdlc-merge.ts";
 import { releaseAuthorizationError } from "../sdlc-release-authorization.ts";
@@ -43,9 +44,9 @@ function publicReadPrivacy(scope: DaemonScope) { return JSON.stringify(scope.boa
 function auditStartError(error: unknown): string {
   const message = sanitize(error instanceof Error ? error.message : "security audit start unavailable");
   const recovery = /;\s*cancel it with (ahub task cancel [1-9]\d* --reason "[^"\r\n]+") before retrying$/.exec(message);
-  if (!recovery?.[1]) return message.slice(0, 300);
+  if (!recovery?.[1]) return message.slice(0, PI_FAILURE_TEXT_LIMIT);
   const detail = message.slice(0, recovery.index).replace(/[;\s]+$/, "");
-  return `${recovery[1]}; ${detail}`.slice(0, 300);
+  return `${recovery[1]}; ${detail}`.slice(0, PI_FAILURE_TEXT_LIMIT);
 }
 // sdlc
 export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
