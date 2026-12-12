@@ -13,6 +13,8 @@ import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
 import { assertArevContract } from "./arev-range.ts";
 import { stopOwnedProcess } from "./child-process.ts";
 import { changedPathGroups, resolveReviewRange } from "./review-brief.ts";
+import { sdlcGh, type SdlcGh } from "./sdlc.ts";
+import { githubOriginRepository } from "./task-repository.ts";
 import type { HubRounds } from "./review-ledger.ts";
 import type { Task } from "./board.ts";
 
@@ -65,6 +67,8 @@ export interface ArevReviewDeps {
   timeoutMs?: number;
   /** The head `arev run` would review in `root` for this task: the PR head on GitHub when `pr` is given, else the checkout's HEAD. Undefined when it cannot be read. */
   headOf?: (root: string, pr: number | undefined, signal?: AbortSignal) => Promise<string | undefined> | string | undefined;
+  /** The base commit the PR records, which is the one `arev run --expect-base` compares. Undefined when it cannot be read. */
+  baseOf?: (root: string, pr: number, signal?: AbortSignal) => Promise<string | undefined>;
 }
 
 /** One bounded git call that never blocks the daemon's event loop (the ls-remote can take its whole timeout). Undefined on any failure. */
@@ -92,6 +96,25 @@ async function defaultHeadOf(root: string, pr: number | undefined, signal?: Abor
     return sha && FULL.test(sha) ? sha : undefined;
   }
   return ((await gitOut(["rev-parse", "HEAD"], root, 5000, signal)) ?? "").trim() || undefined;
+}
+
+/**
+ * #2134: AREV compares its base pin with the PR's `baseRefOid`, which stays behind the default branch's tip until the PR is updated. Only GitHub
+ * knows that commit, so it is read through the hub's one gh call site, from the repository `origin` names, as AREV does.
+ */
+// used-by: test/arev-review-2004.test.ts
+export async function prBaseOf(root: string, pr: number, signal?: AbortSignal, gh: SdlcGh = sdlcGh): Promise<string | undefined> {
+  const repository = githubOriginRepository(root);
+  if (!repository || signal?.aborted) return undefined;
+  let stop: (() => void) | undefined;
+  // A daemon stop does not wait for gh; the call ends by itself at its own 10 s bound.
+  const stopped = new Promise<undefined>(done => { stop = () => done(undefined); signal?.addEventListener("abort", stop, { once: true }); });
+  try {
+    const read = await Promise.race([gh(["pr", "view", String(pr), "--repo", repository, "--json", "baseRefOid"], 10_000, undefined, 1024), stopped]);
+    const base: unknown = read?.code === 0 ? (JSON.parse(read.stdout) as { baseRefOid?: unknown } | null)?.baseRefOid : undefined;
+    return typeof base === "string" && FULL.test(base) ? base : undefined;
+  } catch { return undefined; }
+  finally { if (stop) signal?.removeEventListener("abort", stop); }
 }
 
 const FULL = /^[a-f0-9]{40}$/;
@@ -303,7 +326,14 @@ export class ArevReviewer {
         if (this.stopped || !(task = this.current(id, head))) return; // the head check awaited: the state or head may have moved
         if (task.sdlc?.pr !== pr || this.d.root(task) !== root) return; // the PR link or checkout moved during the check: the next pass reviews the current one
         if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
-        const range = resolveReviewRange(root, head);
+        const base = pr === undefined ? undefined : await (this.d.baseOf ?? prBaseOf)(root, pr, this.abort.signal);
+        if (this.stopped || !(task = this.current(id, head)) || task.sdlc?.pr !== pr || this.d.root(task) !== root) return; // the base read awaited too
+        // The screened range and the pinned base are the same commit: the PR's own base, or the default branch without a PR.
+        const range = pr !== undefined && base === undefined ? { unavailable: "the PR's base commit could not be read from GitHub" } : resolveReviewRange(root, head, base);
+        if (pr !== undefined && "unavailable" in range) {
+          this.tell(task, head, "base", `Task #${id} stays in_review: AREV cannot start for PR #${pr} at ${head} (${range.unavailable}). No attempt was used. Next step: check that gh can read PR #${pr} of the repository origin names, and run git fetch origin in the task's checkout; the hub tries again on its next pass, and hub_review is the override.`);
+          return;
+        }
         const groups = "unavailable" in range ? undefined : changedPathGroups(root, range.commit, range.baseHead, range.mergeBase, "repository");
         if ("unavailable" in range || !groups) {
           this.tell(task, head, "range-unavailable", `AREV cannot verify the changed paths at ${head}; check the local default branch and filed head, then retry or use hub_review.`);
