@@ -88,8 +88,9 @@ export async function runSdlcCheck(input: SdlcCheckInput): Promise<SdlcCheckRepo
   for (const role of ["planner", "reviewer", "conductor"] as const) {
     const holders = input.holders[role];
     if (holders.length) add("config", `role ${role}`, "ok", `${role} ${holders.join(", ")}`);
+    else if (role === "reviewer") add("config", `role ${role}`, "ok", "no reviewer is required; AREV handles task reviews and the role is audit-only");
     else add("config", `role ${role}`, "warn", `no rostered ${role}`,
-      role === "conductor" ? "no rostered peer holds the conductor role, so the person conducts from ahub console" : role === "planner" ? "no rostered planner is eligible, so plan work falls back to the first eligible rostered kind or has none" : "no rostered reviewer can run, so reviews go to the person",
+      role === "conductor" ? "no rostered peer holds the conductor role, so the person conducts from ahub console" : "no rostered planner is eligible, so plan work falls back to the first eligible rostered kind or has none",
       "ahub roles, then ahub roster add <peer> for a peer that can hold it");
   }
 
