@@ -4480,7 +4480,16 @@ Through 2026-12-12, the default accepted window is 16–17. Protocol 15 or older
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.60.x, N-1 is 0.59.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.61.x, N-1 is 0.60.2,
+the latest published patch of 0.60.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.61.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0`, but 0.60.2
+loads its core only at contract major 2 and 0.61.0 at 2 or 3: while an agent-review core of contract 3
+is installed, AREV writes, packets and reviewer selection refuse on 0.60.2 with a repair command and
+other hub commands keep working. No `hub.db` schema, MCP tool, CLI command or wire change separates them.
+0.60.2 does not read a stored `route_unavailable` stall and does not check the Pi route before an offer,
+so after a rollback assign a task that was held only by its Pi route by hand. 0.60.2 also has no
+requested AREV retry: a head AREV stopped on needs a new head or a verdict through `hub_review`. For 0.60.x, N-1 is 0.59.0,
 the latest published patch of 0.59.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.60.x keeps that release baseline. 0.59.0 pins agent-review 0.24.0 and 0.60.0 declares
