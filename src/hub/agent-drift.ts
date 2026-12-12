@@ -1,4 +1,4 @@
-import { COMPAT, type CompatId } from "../adapters/compat.ts";
+import { COMPAT, assessVersion, readTrust, type CompatId, type TrustEntry } from "../adapters/compat.ts";
 import type { AgentVersionRow } from "../cli/agents.ts";
 import { HUB, newEnvelope, sanitize, type PeerId } from "./envelope.ts";
 
@@ -23,6 +23,19 @@ export function driftedAgents(rows: readonly AgentVersionRow[]): DriftedAgent[] 
     out.push({ id: row.id, version, state: verdict.state, receipt: COMPAT[row.id].receipt });
   }
   return out;
+}
+
+/**
+ * #2141: the probed versions with this machine's trust record as it is now. The record changes between sweeps
+ * (`ahub agents trust`), so a kept row is judged again when it and the record disagree. Reads the record once per call.
+ */
+export function withCurrentTrust(drift: readonly DriftedAgent[], trusted: readonly TrustEntry[] = readTrust()): DriftedAgent[] {
+  return drift.map(agent => {
+    const isTrusted = trusted.some(entry => entry.id === agent.id && entry.version === agent.version);
+    if (isTrusted === (agent.state === "trusted")) return agent;
+    const { state } = assessVersion(agent.id, agent.version, trusted);
+    return state === "trusted" || state === "in-line" || state === "refused" ? { ...agent, state } : agent;
+  });
 }
 
 /** Durable key of one notice: the (id, version) and the planner it was queued for. */
