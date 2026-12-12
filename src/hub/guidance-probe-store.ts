@@ -187,6 +187,17 @@ export class GuidanceProbeStore {
       return row.present === 1;
     } catch { return fail("storage"); }
   }
+  /** True while a stored manifest expects a served name that only a `guidance_probe_served_model` daemon can parse. */
+  hasServedModelRecords(): boolean {
+    try {
+      // An unreadable row cannot prove that an older daemon may safely take over.
+      const row = this.db.query(`SELECT EXISTS(SELECT 1 FROM guidance_probe_manifests WHERE
+        CASE WHEN typeof(manifest)='text' AND length(CAST(manifest AS BLOB))<=? AND json_valid(manifest)
+          THEN json_extract(manifest,'$.model.expectedServed') IS NOT ? ELSE 1 END) AS present`)
+        .get(GUIDANCE_PROBE_LIMITS.recordBytes, GUIDANCE_PROBE_MODEL) as { present: number };
+      return row.present === 1;
+    } catch { return fail("storage"); }
+  }
   private transaction<T>(action: () => T): T {
     try { return this.db.transaction(action).immediate(); }
     catch (error) { if (error instanceof GuidanceProbeError) throw error; throw new GuidanceProbeError("storage"); }
@@ -726,7 +737,7 @@ export class GuidanceProbeStore {
     const cause = session.closeCause ?? (session.state === "unknown_held" ? "hold" : "none");
     if (coverage.usageUnknown || coverage.modelUsageKnown !== coverage.modelCalls || coverage.toolUsageKnown !== coverage.toolCalls) limits.add("usage_unknown");
     if (measured.servedModel === null) limits.add("served_model_unobserved");
-    else if (measured.servedModel !== manifest.model.requested) limits.add("served_model_mismatch");
+    else if (measured.servedModel !== manifest.model.expectedServed) limits.add("served_model_mismatch");
     if (!measured.teardownVerified) limits.add("teardown_unverified");
     if (measured.runtime === null) limits.add("coverage_unverified");
     if (!coverage.coverageVerified) limits.add("coverage_unverified");
@@ -745,7 +756,7 @@ export class GuidanceProbeStore {
     else if (session.state === "unknown_held") outcome = "unknown";
     else outcome = "succeeded";
     // A success needs every condition of the contract's Sealing section; any gap downgrades it, it never stays a success.
-    if (outcome === "succeeded" && (limits.size > 0 || measured.servedModel !== manifest.model.requested || session.state !== "closed_fixture")) outcome = "unknown";
+    if (outcome === "succeeded" && (limits.size > 0 || measured.servedModel !== manifest.model.expectedServed || session.state !== "closed_fixture")) outcome = "unknown";
     const output = capOutput(measured.output, manifest.limits.outputBytes);
     const body: Omit<ProbeReceiptV1, "digest"> = { v: 1, ...(session.live ? { mode: "live" as const } : {}), experimentId: manifest.experimentId, slotId: session.slotId, generation: session.generation, revision: session.revision,
       requestedModel: manifest.model.requested, servedModel: measured.servedModel, inputFrameSha256: coverage.inputFrameSha256,
@@ -782,7 +793,7 @@ export class GuidanceProbeStore {
         const slots = state.sessions.map((session, index) => ({ slotId: session.slotId, role: manifest.slots[index]!.role, arm: manifest.slots[index]!.arm,
           reserved: !["planned", "not_needed"].includes(session.state), coverageVerified: session.coverage.coverageVerified, ...(session.child ? { authoring: session.child.authoring } : {}) }));
         return { counts: probeOutcomeCounts(state.sessions, sealed),
-          comparability: classifyProbeComparability({ slots, receipts: sealed, runtime: manifest.runtime, holds: state.admissionHold !== "none" || state.counters.usageUnknown }) };
+          comparability: classifyProbeComparability({ slots, receipts: sealed, runtime: manifest.runtime, expectedServed: manifest.model.expectedServed, holds: state.admissionHold !== "none" || state.counters.usageUnknown }) };
       })();
     } catch (error) { if (error instanceof GuidanceProbeError) throw error; throw new GuidanceProbeError("storage"); }
   }
@@ -1013,8 +1024,9 @@ export class GuidanceProbeFixtureHost {
       if (launch.kind === "failed") throw launch.error;
       const observation = launch.observation;
       observed = observation;
-      const matched = this.matchObservation(observation, reservation, frame, slot.role === "worker");
-      if (!matched || input.mode === "live" && observation.servedModel !== GUIDANCE_PROBE_MODEL) this.store.latchHold(reservation, "observation");
+      const expectedServed = state.registration.manifest.model.expectedServed;
+      const matched = this.matchObservation(observation, reservation, frame, slot.role === "worker", expectedServed);
+      if (!matched || input.mode === "live" && observation.servedModel !== expectedServed) this.store.latchHold(reservation, "observation");
       // Settlement and receipt are one transaction (the contract's Sealing step 3): a session is never visible as settled without its receipt. An
       // observation that carries no measurement, or that did not match, is sealed with the conservative one: teardown not verified, nothing observed.
       const measured: ProbeMeasuredSession = matched && observation.measured ? { ...observation.measured, startedAt } : unmeasuredSession(startedAt, matched ? observation.servedModel : null);
@@ -1039,9 +1051,9 @@ export class GuidanceProbeFixtureHost {
     }
   }
   private matchObservation(value: ProbeFakeObservation, reservation: ProbeReservation,
-    frame: { inputFrame: string; nonGuidanceInputSha256: string }, worker: boolean): boolean {
+    frame: { inputFrame: string; nonGuidanceInputSha256: string }, worker: boolean, expectedServed: string): boolean {
     return !!value && same(value.reservation, reservation) && ["closed_fixture", "failed_known", "unknown"].includes(value.outcome)
-      && (value.servedModel === GUIDANCE_PROBE_MODEL || this.options.mode === "live"
+      && (value.servedModel === expectedServed || this.options.mode === "live"
         && (value.servedModel === null || typeof value.servedModel === "string" && Buffer.byteLength(value.servedModel) <= 256))
       && (this.options.mode !== "live" || !value.measured || value.servedModel === value.measured.servedModel)
       && value.inputFrameHash === probeHash(frame.inputFrame)

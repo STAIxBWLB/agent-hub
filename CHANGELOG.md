@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- A guidance probe manifest can declare the served model name the provider reports (`qwen3.8-27b`) apart from the requested routing name, and the live pilot compares every response with that declaration exactly. Earlier manifests stay readable, and recovery refuses a daemon without `guidance_probe_served_model` while a manifest uses the new name (Refs #1226).
+
 ## 0.60.1
 
 - Claude Code 2.1.345 is verified for the headless implementer on macOS arm64. All permission transport and host-wrapper cases passed against the 2.1.341 control (Refs #888).

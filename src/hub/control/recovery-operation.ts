@@ -64,6 +64,10 @@ export async function recoveryOp(scope: DaemonScope, msg: any, checkCurrent: () 
       try { if (scope.guidanceProbeStore.hasLiveRecords()) return "target lacks guidance_probe_live; retained live guidance probe state requires a supporting daemon"; }
       catch { return "live guidance probe compatibility is unknown; inspect retained probe state or choose a supporting target"; }
     }
+    if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("guidance_probe_served_model")) {
+      try { if (scope.guidanceProbeStore.hasServedModelRecords()) return "target lacks guidance_probe_served_model; a retained probe declaration expects a served model name that target cannot read; choose a target advertising guidance_probe_served_model"; }
+      catch { return "guidance probe served-model compatibility is unknown; inspect retained probe state or choose a supporting target"; }
+    }
     if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("guidance_probes")) {
       try { if (scope.guidanceProbeStore.hasRecords()) return "target lacks guidance_probes; retained probe declarations or held work require a supporting daemon; choose a target advertising guidance_probes"; }
       catch { return "guidance probe compatibility is unknown; inspect retained probe state or choose a supporting target"; }

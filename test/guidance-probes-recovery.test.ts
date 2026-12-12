@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { readRestartSnapshot, writeRestartSnapshot, type RestartSnapshot } from "../src/hub/restart.ts";
 import { GuidanceProbeStore } from "../src/hub/guidance-probe-store.ts";
-import { GUIDANCE_PROBE_MODEL } from "../src/hub/guidance-probes.ts";
+import { GUIDANCE_PROBE_MODEL, GUIDANCE_PROBE_SERVED_MODEL } from "../src/hub/guidance-probes.ts";
 import { ControlClient, DAEMON_FEATURES } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { realPath } from "../src/hub/project.ts";
@@ -74,6 +74,16 @@ test("retained probe rows require a target advertising guidance_probes", async (
     const older = DAEMON_FEATURES.filter(feature => feature !== "guidance_probes");
     const refused = await client.request({ ...request, targetFeatures: older });
     expect(refused.ok).toBe(false); expect(refused.error).toContain("target lacks guidance_probes");
+    // #1226: an older daemon cannot parse a manifest whose expected served name is not the requested one; this fixture declares the old name.
+    const servedOlder = DAEMON_FEATURES.filter(feature => feature !== "guidance_probe_served_model");
+    const named = guidanceProbeFixture(), seed = new GuidanceProbeStore(join(stateDir, "hub.db"));
+    try {
+      expect(seed.hasServedModelRecords()).toBe(false);
+      named.registration.manifest.experimentId = "served-name"; named.registration.manifest.model.expectedServed = GUIDANCE_PROBE_SERVED_MODEL;
+      seed.register(named.registration, named.host, () => named.host);
+    } finally { seed.close(); }
+    const servedRefused = await client.request({ ...request, targetFeatures: servedOlder });
+    expect(servedRefused.ok).toBe(false); expect(servedRefused.error).toContain("target lacks guidance_probe_served_model");
     const supported = await client.request({ ...request, targetFeatures: DAEMON_FEATURES });
     expect(supported.ok).toBe(true);
     const checkStore = new GuidanceProbeStore(join(stateDir, "hub.db"));

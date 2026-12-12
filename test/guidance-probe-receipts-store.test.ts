@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
 import { GuidanceProbeFixtureHost, GuidanceProbeStore } from "../src/hub/guidance-probe-store.ts";
-import { GUIDANCE_PROBE_LIVE_LIMITS, GUIDANCE_PROBE_MODEL, GuidanceProbeError, PROBE_OUTPUT_LIMITS, PROBE_RETENTION_MS, guidanceProbeCanonical, probeHash, probeReceiptDigest, type ProbeChildBinding, type ProbeMeasuredSession, type ProbeReservation, type ProbeRetentionFs } from "../src/hub/guidance-probes.ts";
+import { GUIDANCE_PROBE_LIVE_LIMITS, GUIDANCE_PROBE_MODEL, GUIDANCE_PROBE_SERVED_MODEL, GuidanceProbeError, PROBE_OUTPUT_LIMITS, PROBE_RETENTION_MS, guidanceProbeCanonical, probeHash, probeReceiptDigest, type ProbeChildBinding, type ProbeMeasuredSession, type ProbeReservation, type ProbeServedModel, type ProbeRetentionFs } from "../src/hub/guidance-probes.ts";
 import { previewRetained, removeRetained } from "../src/local/probe-workspace.ts";
 import { FakeGuidanceProbeProvider, fakeEffectValue, guidanceProbeFixture, guidanceProbeFixtureKey } from "./fakes/guidance-probe-provider.ts";
 
@@ -17,12 +17,13 @@ const measured = (over: Partial<ProbeMeasuredSession> = {}): ProbeMeasuredSessio
   runtime: { runtimeSha256: declared.runtimeSha256, toolsetSha256: declared.toolsetSha256, modelConfigSha256: declared.modelConfigSha256 },
   teardownVerified: true, cancelled: false, timedOut: false, unavailable: false, limits: [], scratchBytes: 0, output: { v: 1, entries: [], excluded: [], totalBytes: 0 }, ...over });
 
-function fixture(live = false) {
+function fixture(live = false, expectedServed: ProbeServedModel = GUIDANCE_PROBE_MODEL) {
   const directory = mkdtempSync(join(tmpdir(), "ahub-probe-receipts-")), file = join(directory, "hub.db");
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
   const clock = { now: 100 };
   const store = new GuidanceProbeStore(file, () => clock.now); cleanup.push(() => store.close());
   const source = guidanceProbeFixture();
+  source.registration.manifest.model.expectedServed = expectedServed;
   if (live) {
     const manifest = source.registration.manifest;
     manifest.slots = manifest.slots.filter(slot => slot.role === "worker");
@@ -157,6 +158,30 @@ test("a live-mode observed mismatch remains visible and prevents another admissi
   })]);
   await expect(host.start({ ...admission, expectedRevision: finished.revision }, new AbortController().signal)).rejects.toThrow(GuidanceProbeError);
   expect(f.provider.launches).toHaveLength(1);
+});
+
+test("a live run succeeds only on the manifest's own expected served name, compared exactly", async () => {
+  for (const [expected, served, matches] of [
+    [GUIDANCE_PROBE_SERVED_MODEL, GUIDANCE_PROBE_SERVED_MODEL, true], [GUIDANCE_PROBE_SERVED_MODEL, GUIDANCE_PROBE_MODEL, false],
+    [GUIDANCE_PROBE_MODEL, GUIDANCE_PROBE_MODEL, true], [GUIDANCE_PROBE_MODEL, GUIDANCE_PROBE_SERVED_MODEL, false],
+  ] as const) {
+    const f = fixture(true, expected), original = new FakeGuidanceProbeProvider();
+    f.provider.script = async (input, effects, signal) => {
+      const result = await original.launch(input, effects, signal);
+      const { startedAt: _startedAt, ...observed } = measured({ servedModel: served });
+      return { ...result, servedModel: served, measured: observed };
+    };
+    const host = new GuidanceProbeFixtureHost(f.store, { mode: "live", ports: f.provider, revalidate: f.revalidate, now: () => f.clock.now });
+    await host.start({ key: f.key, expectedRevision: 0, host: f.source.host, mode: "live", now: f.clock.now }, new AbortController().signal);
+    const [receipt] = f.store.receipts(f.key), reasons = f.store.outcome(f.key)!.comparability.reasons, label = `${expected} <- ${served}`;
+    expect(receipt!.requestedModel).toBe(GUIDANCE_PROBE_MODEL);
+    expect(receipt!.servedModel).toBe(served);
+    expect(receipt!.state, label).toBe(matches ? "succeeded" : "unknown");
+    expect(receipt!.limits.includes("served_model_mismatch"), label).toBe(!matches);
+    expect(reasons.includes("served_model_mismatch"), label).toBe(!matches);
+    expect(f.store.read(f.key)!.admissionHold, label).toBe(matches ? "none" : "observation");
+    expect(f.store.hasServedModelRecords(), label).toBe(expected !== GUIDANCE_PROBE_MODEL);
+  }
 });
 
 describe("sealing", () => {
