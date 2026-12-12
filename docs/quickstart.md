@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.61.0
+bun add -g github:STAIxBWLB/agent-hub#v0.62.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,14 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.62.0
+
+Nothing changes until you use something new, with three exceptions that apply on upgrade. First, the fresh Codex reviewer starts on Codex 0.177.3 without `ahub agents trust` (#888) and can read the checkout with its shell there; commands stay inside the read-only review sandbox and escalation stays refused (#2146). Second, an agent CLI you trusted outside the verified versions is no longer listed as refused until the next daily check: `ahub status` follows the current trust record (#2141). Third, rows of `ahub export --format jsonl --read-only` can carry the optional fields `event`, `state`, `class`, `provider` and `servedModel`; a collector that rejects unknown fields must accept them before you upgrade (#2129).
+
+`ahub status` and the console's Peers panel now say when a running daemon is older than the global `ahub`, with the restart command for that project (#2109). A daemon that started on an earlier release keeps that release's own messages until you restart it.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.62.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.61.0
 

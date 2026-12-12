@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.62.0
+
+- Release N-1 for 0.62.x is published 0.61.0, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override, with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` schema, memory store formats, CLI commands and MCP tool names are unchanged and compatible both ways. Rolling back to 0.61.0 drops the optional export fields, the older-daemon line in `ahub status` and the fresh Codex reviewer on 0.177.3: that release refuses it there unless the machine trusts the version, and then its shell reads are rejected.
 - `ahub status` and the console's Peers panel say when the running daemon is older than the global `ahub` on PATH, with the restart command for that project; an unknown version is never flagged and `status --json` is unchanged. That is the surface for a daemon already stuck on an old release. From this release on, the daemon's own message for an AREV run that fails with `unknown suite launcher` also names the older daemon and the restart; a daemon that started on an earlier release keeps its old message until it restarts (Refs #2109).
 - Codex 0.177.3 skill listing is verified through `codex-capabilities` on macOS arm64 (Refs #888).
 - Codex 0.177.3 is verified for the app-server handshake (watched, never a gate) from the hosted model-free receipt (Refs #888).
