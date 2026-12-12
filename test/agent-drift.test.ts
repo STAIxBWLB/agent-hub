@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentVersions, agentVersionsAsync, type AgentVersionRow } from "../src/cli/agents.ts";
 import { paint } from "../src/cli/console-state.ts";
-import { renderStatus } from "../src/cli/output.ts";
-import { COMPAT, type CompatId } from "../src/adapters/compat.ts";
-import { driftedAgents, noticeDrift, type DriftDeps } from "../src/hub/agent-drift.ts";
+import { renderStatus, statusAttention } from "../src/cli/output.ts";
+import { COMPAT, assessVersion, trustFile, writeTrust, type CompatId } from "../src/adapters/compat.ts";
+import { driftedAgents, noticeDrift, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -172,6 +172,72 @@ test("production daemon: start and daily sweeps tell the planner once per (id, v
   } finally {
     planner.close();
     await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a kept row follows the trust record: trust, revoke to the state without it, and an unreadable record trusts nothing (#2141)", () => {
+  const version = "7.7.7", entry = (id: CompatId, v = version) => ({ id, version: v, at: 1 });
+  const refused = driftedAgents([row("qwen", "refused", version)]), trusted = driftedAgents([row("qwen", "trusted", version)]);
+  const states = (drift: typeof refused, record: Parameters<typeof withCurrentTrust>[1]) => withCurrentTrust(drift, record).map(d => d.state);
+  expect(states(refused, [entry("qwen")])).toEqual(["trusted"]);
+  expect(states(trusted, [entry("qwen")])).toEqual(["trusted"]);
+  expect(states(trusted, [])).toEqual(["refused"]);
+  expect(states(refused, [entry("pi"), entry("qwen", "7.7.8")])).toEqual(["refused"]); // another id or version is not this one
+  // Revoked on the compatible line: back to in-line, not refused.
+  expect(assessVersion("jcode", "1.0.99", []).state).toBe("in-line");
+  expect(states(driftedAgents([row("jcode", "trusted", "1.0.99")]), [])).toEqual(["in-line"]);
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-trust-")), home = process.env.AGENTHUB_HOME;
+  try {
+    process.env.AGENTHUB_HOME = dir;
+    writeFileSync(trustFile(), "{ not json");
+    expect(withCurrentTrust(trusted).map(d => d.state)).toEqual(["refused"]);
+  } finally { if (home === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = home; rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a running daemon shows a trust or a revoke in the next status without a probe, and a planner that attaches later gets one notice with the current state (#2141)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-live-trust-")), stateDir = join(dir, ".agenthub/state"), home = process.env.AGENTHUB_HOME;
+  mkdirSync(stateDir, { recursive: true });
+  process.env.AGENTHUB_HOME = join(dir, "hub-home");
+  let probes = 0;
+  const delivered: string[] = [];
+  const clients: ControlClient[] = [];
+  let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  try {
+    daemon = await startDaemon({
+      cwd: dir, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, roles: { claude: ["planner"] }, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false } },
+      agentDrift: async () => { probes++; return [row("qwen", "refused", "7.7.7")]; }, agentDriftEveryMs: 86_400_000,
+    });
+    const console_ = await ControlClient.connect(stateDir, { role: "console" }); clients.push(console_);
+    const shown = async () => {
+      const { status } = await console_.request({ t: "status" }) as { status: Parameters<typeof renderStatus>[0] };
+      return { state: status.agentDrift?.map(d => d.state), attention: statusAttention(status).filter(item => item.text.startsWith("agent CLI")).map(item => item.next) };
+    };
+    const refused = { state: ["refused"], attention: ["ahub agents trust qwen 7.7.7"] };
+    await until(() => probes === 1, "the only probe");
+    expect(await shown()).toEqual(refused);
+    writeTrust("qwen", "7.7.7", false);
+    expect(await shown()).toEqual({ state: ["trusted"], attention: [] });
+    const planner = await ControlClient.connect(stateDir, { role: "peer", peer: "claude" }); clients.push(planner);
+    planner.onPush = (message) => {
+      if (message.t !== "deliver") return;
+      for (const env of message.envs as { body: string }[]) if (env.body.startsWith("Agent CLI drift:")) delivered.push(env.body);
+      void (async () => {
+        await planner.request({ t: "delivery_receipt", deliveryId: message.deliveryId, generation: message.generation, state: "accepted" });
+        await planner.request({ t: "delivery_complete", deliveryId: message.deliveryId, generation: message.generation });
+      })();
+    };
+    await until(() => delivered.length === 1, "the later planner's notice");
+    writeTrust("qwen", "7.7.7", true);
+    expect(await shown()).toEqual(refused);
+    await Bun.sleep(1300); // a main tick (1 s) offers again: a changed state alone is not a new notice
+    expect(delivered).toEqual([`Agent CLI drift: qwen 7.7.7 trusted; last receipt ${COMPAT.qwen.receipt}`]);
+    expect(probes).toBe(1);
+  } finally {
+    for (const client of clients) client.close();
+    await daemon?.stop();
+    if (home === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = home;
     rmSync(dir, { recursive: true, force: true });
   }
 });
