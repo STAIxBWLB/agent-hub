@@ -64,6 +64,7 @@ test("Codex isolation proves bounded MCP and sandbox before returning fixed ephe
     expect(result.args.some((arg, index) => arg === "--disable" && result.args[index + 1] === "apps")).toBe(true);
     expect(result.args).toContain('web_search="disabled"');
     expect(result.args).toContain("notify=[]");
+    expect(result.args).toContain('approval_policy="never"');
     expect(result.args).not.toContain("--sandbox");
     expect(result.args.some(arg => arg.startsWith("default_permissions="))).toBe(true);
     const override = result.args.find(arg => arg.startsWith("mcp_servers="))!;
