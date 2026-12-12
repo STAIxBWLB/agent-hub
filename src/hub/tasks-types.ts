@@ -68,7 +68,7 @@ export interface AuditView extends AuditSummary {
 
 export interface TasksDeps {
   /** #1973: false when this peer's model route has no fresh success for the task (the check starts a probe); true or absent otherwise. Writes nothing. */
-  ownerRouteReady?: (task: Task, peer: PeerId) => boolean;
+  ownerRouteReady?: (task: Pick<Task, "class">, peer: PeerId) => boolean;
   /** #1647 AC4: the hub's own token increments per task (a task id to its count, null when unknown), for the metrics grouped by reason. Read-only; absent means no reading. */
   taskTokens?: () => Readonly<Record<number, number | null>>;
   /** Timing-only owner question evidence for the idle-owner ladder. */

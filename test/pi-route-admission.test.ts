@@ -91,6 +91,27 @@ test("AC3: after the probe succeeds, an explicit assignment pass offers the task
   });
 });
 
+test("the release pass, the status view and route explain keep reporting an unavailable route until it recovers", async () => {
+  let ok = false, checks = 0;
+  await withTasks(() => { checks++; return ok; }, async ({ tasks, board, peer }) => {
+    const task = await tasks.propose("user", { title: "route stays down", class: "implement" });
+    await tasks.releaseReady();
+    expect(board.stall(task.id)?.cause.code).toBe("route_unavailable");
+    const before = checks;
+    expect(tasks.stalled().map(stall => stall.task)).toEqual([task.id]);
+    expect(checks).toBe(before);
+    const draft = { title: "draft", class: "implement" as const };
+    expect(tasks.explain(task.id).join("\n")).toContain("model route not verified");
+    expect(tasks.explain(draft).join("\n")).toContain("model route not verified");
+    expect(peer.offers.filter(env => env.kind === "task")).toHaveLength(0);
+    ok = true;
+    expect(tasks.explain(task.id).join("\n")).not.toContain("model route not verified");
+    expect(tasks.explain(draft).join("\n")).not.toContain("model route not verified");
+    await tasks.releaseReady();
+    expect(board.stall(task.id)).toBeUndefined();
+  });
+});
+
 test("AC4: no configured gateway skips the probe, a configured but failing one is a failure", async () => {
   const oldUrl = process.env.AGENTHUB_OMNIROUTE_URL, oldKey = process.env.OMNIROUTE_API_KEY;
   delete process.env.AGENTHUB_OMNIROUTE_URL; delete process.env.OMNIROUTE_API_KEY;
