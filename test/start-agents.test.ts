@@ -193,7 +193,8 @@ test("#451: which kinds ahub up may start, which are in the default set and why 
   const upStart = (id: string) => definitionOf(id)?.start.upStart;
   expect(upStart("claude")).toEqual({ allowed: true, default: true }); expect(upStart("codex")).toEqual({ allowed: true, default: true });
   for (const id of ["kimi", "pi", "local", "jcode"]) expect(upStart(id)).toEqual({ allowed: true });
-  expect(upStart("qwen")).toMatchObject({ allowed: false, refusal: expect.stringContaining("never opens its TUI") });
+  // A copy: Bun 1.4.4's toMatchObject writes the asymmetric matcher into the received object, and this one is the shared definition.
+  expect({ ...upStart("qwen") }).toMatchObject({ allowed: false, refusal: expect.stringContaining("never opens its TUI") });
   expect(upStart("agy")).toBeUndefined();
   // the derived lists are exactly what the definitions say, in registry order
   expect([...START_AGENTS_DEFAULT]).toEqual(SUPPORTED_PEERS.filter(id => { const s = upStart(id); return s?.allowed === true && s.default === true; }));
