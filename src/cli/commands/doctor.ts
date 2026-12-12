@@ -10,7 +10,7 @@ import { shellQuote } from "../shell-quote.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles } from "../../hub/roles.ts";
 import { verifiedJcodeCommand } from "../../adapters/jcode.ts";
 import { jcodeExtraMcpServers, splitJcodeMcpServers } from "../jcode-mcp.ts";
-import { rolesRow } from "../role-doctor.ts";
+import { rolesRow, reviewerRoleRow } from "../role-doctor.ts";
 import { isSuiteMemoryMcp } from "../doctor-memory-mcp.ts";
 import { classListRow, loadRouting } from "../../hub/routing.ts";
 import { spawnSync } from "node:child_process";
@@ -103,7 +103,8 @@ export async function run(context: CommandContext) {
           rostered: peer => rosterAllows(settled.roster, peer, settled.pi.enabled, scope.instances, scope.catalog) });
         row(result.ok, "roles", result.detail);
         // #2004 item 4: the reviewer role stays valid and is audit-only, so a holder gets an informational row, never a warning.
-        if (Object.values(settled.roles).some(list => list.includes("reviewer"))) row(true, "reviewer role", "audit-only: a reviewer verifies and settles hub_audit_report findings for a peer other than the finder and is not offered review work; hub_review stays the person's and conductor's override");
+        const audit = reviewerRoleRow(settled.roles);
+        if (audit) row(true, "reviewer role", audit);
       } catch (error) { row(undefined, "roles", `could not be checked: ${error instanceof Error ? error.message : "unknown error"}`); }
       const catalog = loadRoleCatalog(cwd);
       for (const error of catalog.errors) row(false, "catalog role", `${error.id}: ${error.reason}`);

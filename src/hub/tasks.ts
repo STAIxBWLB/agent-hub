@@ -76,7 +76,7 @@ import { matchesPolicy, policyRealPath, insideRoot } from "./path-policy.ts";
 import { isDenied } from "../local/deny.ts";
 import { foldSegment, isHubWritePath } from "./permission-mode.ts";
 import { correctionInput, resolveVisibleMemory } from "./memory-candidates.ts";
-import { memoryReviewCandidate, memoryReviewTask } from "./memory-review.ts";
+import { MEMORY_REVIEW_SCHEDULE_ID, memoryReviewCandidate, memoryReviewTask } from "./memory-review.ts";
 import type { MemoryScreen } from "./read-tools.ts";
 import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
 import { createMemorySyncPolicy } from "./memory-sync-policy.ts";
@@ -103,7 +103,8 @@ import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimId
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem, ScreenRecord } from "./inference.ts";
-import { assign, expandClassPeers, isRemotePeerId, detectSignals, peerEntry, predictSplit, relayCandidates, writesRepository, ownerRoleOfClass, type Assignment, type InstanceRoutingOptions, type PeerCapabilities, type Routing, type SplitObservation, type SplitPrediction } from "./routing.ts";
+import { assign, classPolicy, expandClassPeers, isRemotePeerId, detectSignals, peerEntry, predictSplit, relayCandidates, writesRepository, ownerRoleOfClass, type Assignment, type InstanceRoutingOptions, type PeerCapabilities, type Routing, type SplitObservation, type SplitPrediction } from "./routing.ts";
+import { reviewOwnerAdmission } from "./review-owner-admission.ts";
 import { ExecutionBudget, type ExecutionBudgetConfig, type ExecutionBudgetDecision, type ExecutionBudgetStatus, type ExecutionUnit } from "./execution-budget.ts";
 import { Cohorts, MAX_REQUESTS, type Cohort, type Completion } from "./cohorts.ts";
 import { realPath } from "./project.ts";
@@ -831,6 +832,7 @@ export class Tasks {
       get isPii() { return host.isPii; },
       get nameable() { return host.nameable; },
       propose: (...args) => host.propose(...args),
+      requireReviewOwnerAdmission: (...args) => host.requireReviewOwnerAdmission(...args),
       get publicMetadataText() { return host.publicMetadataText; },
       recordConsideredAfter: (...args) => host.recordConsideredAfter(...args),
       releaseNotice: (...args) => host.releaseNotice(...args),
@@ -1843,6 +1845,29 @@ export class Tasks {
     return Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("planner") && this.d.bus.isRostered(peer)).map(([peer]) => peer).sort();
   }
 
+  /** Check a named review-class owner with the same pure assignment policy used after proposal. */
+  requireReviewOwnerAdmission(input: { title: string; detail: string; class: TaskClass; owner: PeerId; refs?: TaskRefs; signals?: readonly string[] }, options: { ignoreTransientAvailability?: boolean } = {}): PeerId {
+    const refs = input.refs ?? {};
+    const signals = input.signals ? [...input.signals] : this.signalsFor({ title: input.title, detail: input.detail, refs });
+    const states = this.states();
+    // A late preflight still checks stable owner rules and current capacity; the ordinary assignment and audit cleanup own races in attachment or pause state.
+    if (options.ignoreTransientAvailability) states[input.owner] = "idle";
+    const reason = reviewOwnerAdmission({
+      class: input.class,
+      title: input.title,
+      detail: input.detail,
+      refs,
+      signals,
+      reserved: null,
+      state: "proposed",
+    }, input.owner, states, this.d.routing(), this.weights(input.class));
+    if (reason) {
+      // refusal:by-design world-action: the person must configure or attach an explicit owner that passes assignment admission.
+      throw new PreEffectToolRefusal(`review-class owner ${input.owner} is not eligible (${reason}); set an eligible explicit owner in the schedule, folder trigger, or --auditor, then retry`);
+    }
+    return input.owner;
+  }
+
   private weights(cls: TaskClass, task?: Task, projectedHealth?: ReturnType<Tasks["health"]>) {
     const now = Date.now();
     const entryDiagnostic = task ? this.entryDiagnostic(task) : undefined;
@@ -2231,7 +2256,7 @@ export class Tasks {
     if (this.excluded(task).includes(peer)) return false;
     // `candidates: [peer]` replaces the class's peer list inside assign(), so the class list is checked here: a freed slot never takes a class routing keeps the peer out of. A class with no entry offers nothing.
     const weights = this.weights(task.class, task);
-    if (!expandClassPeers(routing.classes[task.class]?.peers ?? [], this.states(), weights).includes(peer)) return false;
+    if (!expandClassPeers(classPolicy(routing, task.class)?.peers ?? [], this.states(), weights).includes(peer)) return false;
     return assign(task, this.states(), routing, { candidates: [peer], exclude: this.excluded(task), excludeOwners: this.hubOfferFull(task), waitsFor: this.waitsFor(task), ...weights }).owner === peer;
   }
   /**
@@ -2785,7 +2810,7 @@ export class Tasks {
       if (Object.hasOwn(patch, "reserved")) {
         if (by !== USER && this.hasPersonReservation(task)) throw new PreEffectToolRefusal("a person's reservation is retained; ask the person to change it");
         const reserved = patch.reserved, definitionOf = this.d.adapterCatalog?.definitionOf ?? builtinDefinitionOf;
-        if (reserved && !definitionOf(reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(reserved) && !this.d.routing().classes[task.class]?.peers.includes(reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer; choose a peer from ahub status");
+        if (reserved && !definitionOf(reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(reserved) && !classPolicy(this.d.routing(), task.class)?.peers.includes(reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer; choose a peer from ahub status");
         if (reserved && !this.d.bus.isRostered(reserved)) throw new PreEffectToolRefusal("reserved owner is off roster; choose a rostered peer from ahub status or ask the person to update the roster");
         if (reserved && this.excluded(task).includes(reserved)) throw new PreEffectToolRefusal(`${reserved} is excluded from this task (it declined it or was escalated away from it for good); a reservation for it can never be honoured. Only a person's ahub task assign lifts the exclusion`);
         if (reserved) this.requireCapabilities(task, reserved);
@@ -3985,6 +4010,11 @@ export class Tasks {
       if (isClosedTaskState(task.state)) throw new PreEffectToolRefusal(`task #${task.id} is already ${task.state}`);
       if (by !== USER && this.d.privateTurn?.(by) && !this.isPii(task)) throw new PreEffectToolRefusal("cancellation on ordinary work is unavailable during a private turn");
       if (by !== USER && this.conductorHandoffCancel(by, task)) { /* #1175: the receiving conductor's own authority over a handed-off task nobody accepted; the board write below records it as the actor */ }
+      else if (by === HUB) {
+        // Audit setup uses host authority only to remove its just-created card when assignment or ledger creation fails.
+        const auditTask = task.class === "review" && task.title.startsWith("Security audit (") && !this.d.board.auditOfTask(task.id, task.created);
+        if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
+      }
       else if (by !== USER) {
         // The conductor without the planner role is refused with its own rule (#1175): the planner sentence below would point it at a role it does not hold.
         if (this.configuredManualConductor(by) && !this.d.roles?.[by]?.includes("planner")) throw new PreEffectToolRefusal("the conductor may cancel only a task another project handed off that nobody has accepted (no owner, branch, commit, PR, check, done or verdict) while the conductor is on the roster; for any other task the person runs `ahub task cancel <id> --reason <text>`");
@@ -4451,15 +4481,31 @@ export class Tasks {
     // The same fence also reads the schedule's pause generation (#335): a person who paused or resumed it after this run was admitted has changed what should happen,
     // so the run writes nothing. A timer run that finds it paused or resumed meanwhile is dropped (the next pass decides); a person's own run never races its own command.
     const admitted = store.epoch(entry.id);
-    let overtaken = false, changed = false;
+    let overtaken = false, changed = false, baseClass: TaskClass | undefined, owner: PeerId | undefined;
+    const detail = scheduledDetail(entry);
     const fence = () => {
       const reason = hold(); if (reason) overtaken = true;
+      if (!reason && baseClass === "review" && owner) {
+        try { this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner }); }
+        catch (error) { return error instanceof Error ? error.message : "review-class owner admission failed"; }
+      }
       if (!reason && !manual && store.epoch(entry.id) !== admitted) { changed = true; return "the schedule was paused or resumed"; }
       return reason;
     };
     try {
-      const task = await this.propose(HUB, { title: entry.title, detail: scheduledDetail(entry), class: entry.class, backlog: entry.queue === "backlog",
-        ...(entry.owner ? { owner: entry.owner } : {}) }, undefined, undefined, fence);
+      // #2004: review-class routing chooses no owner; its producer must name an eligible owner explicitly.
+      baseClass = profileClass(entry.class, this.d.profileData ?? this.d.profile);
+      owner = entry.owner;
+      if (baseClass === "review" && !owner) {
+        const next = entry.id === MEMORY_REVIEW_SCHEDULE_ID
+          ? "set memory.review.peer to an eligible peer, then run ahub schedule run memory-review"
+          : `set an explicit owner for schedule ${entry.id}, then run ahub schedule run ${entry.id}`;
+        // refusal:by-design world-action: the person must set the machine-local schedule owner before it can create review-class work.
+        throw new PreEffectToolRefusal(`review-class schedule ${entry.id} has no explicit owner; ${next}`);
+      }
+      if (baseClass === "review" && owner) this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner });
+      const task = await this.propose(HUB, { title: entry.title, detail, class: entry.class, backlog: entry.queue === "backlog",
+        ...(owner ? { owner } : {}) }, undefined, undefined, fence);
       store.ran(entry.id, now, task.id);
       return { id: entry.id, outcome: "ran", task: task.id };
     } catch (error) {
@@ -4563,11 +4609,26 @@ export class Tasks {
     for (const file of fresh) {
       if (tasks.length >= MAX_NEW_PER_POLL || hold()) break;
       if (!store.isNew(entry.id, file.sha256)) { store.observe(entry.id, file, now); continue; } // a duplicate found inside the loop: recorded, never a second task
-      let overtaken = false;
-      const fence = () => { const reason = hold(); if (reason) overtaken = true; return reason; };
+      let overtaken = false, baseClass: TaskClass | undefined, owner: PeerId | undefined;
+      const admissionDetail = folderDetail(entry, "src:0000000000000000");
+      const fence = () => {
+        const reason = hold(); if (reason) { overtaken = true; return reason; }
+        if (baseClass === "review" && owner) {
+          try { this.requireReviewOwnerAdmission({ title: entry.title, detail: admissionDetail, class: baseClass, owner }); }
+          catch (error) { return error instanceof Error ? error.message : "review-class owner admission failed"; }
+        }
+        return undefined;
+      };
       try {
+        baseClass = profileClass(entry.class, this.d.profileData ?? this.d.profile);
+        owner = entry.owner;
+        if (baseClass === "review" && !owner) {
+          // refusal:by-design world-action: the person must set the machine-local folder-trigger owner before the file can make a task.
+          throw new PreEffectToolRefusal(`review-class folder trigger ${entry.id} has no explicit owner; set its owner in folder_triggers, then retry`);
+        }
+        if (baseClass === "review" && owner) this.requireReviewOwnerAdmission({ title: entry.title, detail: admissionDetail, class: baseClass, owner });
         const source = register(file);
-        const task = await this.propose(HUB, { title: entry.title, detail: folderDetail(entry, source.id), class: entry.class, backlog: entry.queue === "backlog", ...(entry.owner ? { owner: entry.owner } : {}) }, undefined, undefined, fence);
+        const task = await this.propose(HUB, { title: entry.title, detail: folderDetail(entry, source.id), class: entry.class, backlog: entry.queue === "backlog", ...(owner ? { owner } : {}) }, undefined, undefined, fence);
         store.record(entry.id, file, task.id, now);
         tasks.push(task.id);
       } catch (caught) {
@@ -7618,7 +7679,7 @@ export class Tasks {
     requireLocalTaskPeer(by);
     let task = this.need(id, true, preEffect);
     if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
-    const list = this.d.routing().classes[task.class]?.escalate_to ?? [];
+    const list = classPolicy(this.d.routing(), task.class)?.escalate_to ?? [];
     if (task.state === "changes_requested") task = this.d.board.update(task.id, HUB, "reopened", { state: "in_progress" });
     const from = task.owner;
     // The hub's own escalations are not counted: after repeated changes_requested each one already was, and after a
@@ -7826,7 +7887,7 @@ export class Tasks {
       if (!owner) return { id: task.id, title: this.publicTitle(task), role: "reviewer", to: null };
       const weights = this.weights(task.class, task);
       const pii = this.isPii(task);
-      const candidates = relayCandidates(routing.classes[task.class]?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
+      const candidates = relayCandidates(classPolicy(routing, task.class)?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
       const a = assign(task, this.states(), routing, { ...weights, offRoster: [...(weights.offRoster ?? []), peer], exclude: [peer], excludeOwners: this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], candidates, waitsFor: this.waitsFor(task) });
       return { id: task.id, title: this.publicTitle(task), role: "owner", to: a.owner ?? null };
     });
@@ -7851,7 +7912,7 @@ export class Tasks {
       if (urgentOnly && !task.signals.includes("urgent")) continue;
       if (task.owner === peer && (OPEN.includes(task.state) || roster && task.state === "in_review")) {
         const pii = this.isPii(task);
-        const candidates = relayCandidates(routing.classes[task.class]?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
+        const candidates = relayCandidates(classPolicy(routing, task.class)?.peers ?? [], pii, { ...this.instanceRouting(), states: this.states() });
         if (this.plannerPullRecord(task)?.pull && !assign(task, this.states(), routing, { candidates, exclude: [...this.excluded(task), peer, ...also], excludeOwners: this.plannerFull(task), waitsFor: this.waitsFor(task), ...this.weights(task.class, task) }).owner) continue;
         // Budget keeps its original release/unassign behaviour for ordinary work. Roster changes the state in
         // assignOwner's same owner write only after routing has found somebody to take it.
@@ -7898,7 +7959,7 @@ export class Tasks {
     // One PII item makes the whole turn a PII turn: a digest can carry a PII task next to ordinary messages.
     const pii = envs.some((e) => e.private) || found.some((t) => this.isPii(t));
     if (!found.length) return pii ? { pii } : undefined;
-    const policy = this.d.routing().classes[found[0]!.class];
+    const policy = this.d.routing().classes[found[0]!.class]; // #2004: the model route still reads the class table; only owner routing is deprecated
     const about = found.find((t) => this.isPii(t)) ?? found[0]!; // the answer is filed under the PII task when there is one
     return { ...(policy?.route ? { route: policy.route } : {}), ...(policy?.fixed_model ? { fixedModel: policy.fixed_model } : {}), pii, task: String(about.id) };
   }

@@ -4062,28 +4062,28 @@ var code_reviewer_default = `---
 id: code-reviewer
 name: Code reviewer
 group: dev
-summary: Review correctness, security and maintainability at the current head.
+summary: Verify and settle security-audit findings at the current head.
 base: reviewer
 classes: review
 source: adapted from agency-agents engineering/engineering-code-reviewer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
 ---
 ## Scope
-Review correctness, security and maintainability at the current head.
+Audit-only: verify and settle \`hub_audit_report\` findings about correctness, security and maintainability at the current head, for a peer other than the finder. You are not offered review work.
 
 ## Not in scope
-Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
+Review correctness, security and maintainability of source code are outside this audit-only role. Verify and settle only \`hub_audit_report\` findings for peers other than the finder. Leave orchestration, permissions and merge/release decisions to their authorized actors.
 
 ## Deliverables
-Head-bound findings with paths, impact and a concrete fix or verified disposition.
+A \`hub_audit_report\` verification or settlement for a peer other than the finder.
 
 ## Hub use
 Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
 
 ## Review duties
-Check the whole changed contract, its callers and meaningful failure coverage.
+Verify or settle a \`hub_audit_report\` finding only when a peer other than its finder filed it.
 
 ## Evidence
-Source references, reproductions and exact-head test/CI receipts.
+The \`hub_audit_report\` finding id and its recorded verification or settlement.
 `;
 var init_code_reviewer = () => {};
 
@@ -4092,28 +4092,28 @@ var security_reviewer_default = `---
 id: security-reviewer
 name: Security reviewer
 group: dev
-summary: Review trust boundaries, input handling and privilege changes.
+summary: Verify and settle security-audit findings at the current head.
 base: reviewer
 classes: review
 source: adapted from agency-agents security/security-appsec-engineer.md @ f99f6aa910a442b0197b768ce0ea7751e35e2060 (MIT)
 ---
 ## Scope
-Review trust boundaries, input handling and privilege changes.
+Audit-only: verify and settle \`hub_audit_report\` findings for a peer other than the finder. You are not offered review work.
 
 ## Not in scope
 Decline work beyond the task scope. Leave orchestration, permissions and merge/release decisions to their authorized actors.
 
 ## Deliverables
-Threat assumptions, affected paths, findings and residual risks.
+A \`hub_audit_report\` verification or settlement for a peer other than the finder.
 
 ## Hub use
 Use the existing task flow for your assigned role. Name paths and evidence refs in the plan and completion summary. Report unknown or unrun checks explicitly.
 
 ## Review duties
-Check authentication, authorization, validation, sensitive output and pre-effect refusal.
+Use \`hub_audit_report\` to verify or settle a finding filed by a peer other than the finder; never act on your own finding.
 
 ## Evidence
-Boundary tests and reproducible failures; a scan alone does not establish safety.
+The audit finding id and its recorded verification or settlement.
 `;
 var init_security_reviewer = () => {};
 
@@ -5047,7 +5047,7 @@ var init_research = __esm(() => {
       planner: "planner: propose one outcome per task with its class, paths and dependencies; name sections, sources and claim ids before collection or writing. For a multi-unit study use hub_study_draft/hub_study_revise (drafts only; the person approves with ahub study approve) and read hub_study_show.",
       implementer: "implementer: accept your assigned task or claim it with a bounded plan of paths, sections, sources and claims. Finish with changed deliverables, provenance, checks and unknowns; decline work beyond scope. On a study unit finish with hub_study_handoff covering every source the unit names, or insufficientEvidence with a reason.",
       verifier: "verifier: check every named claim against its sources and label it supported, unsupported or unclear. Model judgment is advisory; a person or deterministic check decides whether verification passes. Read a study with hub_study_show.",
-      reviewer: "reviewer: read the deliverable and its sources, assess scope, provenance and unsupported claims, then use hub_review with a concrete disposition."
+      reviewer: "reviewer: audit-only. Verify and settle hub_audit_report findings for a peer other than the finder (hub_audit_report verify or settle); you are not offered review work."
     },
     catalog_roles: {
       claude: [
@@ -5117,7 +5117,7 @@ var init_writing = __esm(() => {
       planner: "planner: propose one outcome per task with its class, paths and dependencies; name sections, sources and claim ids before collection or writing.",
       implementer: "implementer: accept your assigned task or claim it with a bounded plan of paths, sections, sources and claims. Finish with changed deliverables, provenance, checks and unknowns; decline work beyond scope.",
       verifier: "verifier: check every named claim against its sources and label it supported, unsupported or unclear. Model judgment is advisory; a person or deterministic check decides whether verification passes.",
-      reviewer: "reviewer: read the deliverable and its sources, assess scope, provenance and unsupported claims, then use hub_review with a concrete disposition."
+      reviewer: "reviewer: audit-only. Verify and settle hub_audit_report findings for a peer other than the finder (hub_audit_report verify or settle); you are not offered review work."
     },
     catalog_roles: {},
     agents: `# Project profile: writing
@@ -5157,7 +5157,7 @@ var init_general = __esm(() => {
       planner: "planner: propose one outcome per task with its class, paths and dependencies; name sections, sources and claim ids before collection or writing.",
       implementer: "implementer: accept your assigned task or claim it with a bounded plan of paths, sections, sources and claims. Finish with changed deliverables, provenance, checks and unknowns; decline work beyond scope.",
       verifier: "verifier: check every named claim against its sources and label it supported, unsupported or unclear. Model judgment is advisory; a person or deterministic check decides whether verification passes.",
-      reviewer: "reviewer: read the deliverable and its sources, assess scope, provenance and unsupported claims, then use hub_review with a concrete disposition."
+      reviewer: "reviewer: audit-only. Verify and settle hub_audit_report findings for a peer other than the finder (hub_audit_report verify or settle); you are not offered review work."
     },
     catalog_roles: {},
     agents: `# Project profile: general
@@ -5361,7 +5361,7 @@ function profileTaskTools(profile = "dev", stages, criteria = false, audit = fal
       description = tool.description + ` Selected profile ${data.name}: ${Object.keys(data.classes).join(", ")}. Routing uses their existing base classes.`;
     } else if (customProfile && tool.name === "hub_review" && data.name !== "dev") {
       const reviewAction = data.name === "research" || data.name === "writing" ? "assess scope, provenance and unsupported claims against the task's plan or detail" : "assess the deliverables against the task's plan or detail";
-      description = `Give your verdict on a task you were asked to review: ${reviewAction}, read the check result (hub_task_show has it, with the done summary), and list what is unmet. The verdict notifies the task owner; no duplicate hub_send chat is needed. Consecutive changes_requested verdicts (three by default, \`tasks.escalate_after\`) move the task to another peer.`;
+      description = `Record a task review verdict for the person or configured conductor: ${reviewAction}, read the check result (hub_task_show has it, with the done summary), and list what is unmet. The verdict notifies the task owner; no duplicate hub_send chat is needed. Consecutive changes_requested verdicts (three by default, \`tasks.escalate_after\`) move the task to another peer.`;
     } else if (customProfile && tool.name === "hub_task_done" && data.name !== "dev") {
       const summaryLabel = data.name === "research" || data.name === "writing" ? "deliverables, provenance and checks" : "deliverables and checks";
       description = `Mark your task finished. It goes to its reviewer with your summary (${summaryLabel}) and refs; no duplicate hub_send chat is needed. When the project configures a check for its class, the hub runs it first and the result comes as a task message: a failed check keeps the task with you.`;
@@ -5719,7 +5719,7 @@ var init_hub_tools = __esm(() => {
     tool("hub_sdlc_record", "Record artifact ids or claimed local checks on your task. This grants no authority or external-check evidence. Only its owner/reviewer or the person may record; only its reviewer/person may name a reviewed head or phase checklist. Phase evidence refs are content hashes, not external verification.", { id, receipt: { type: "object", properties: { deliverables: deliverablesSchema, stage: { type: "string", enum: ["spec", "plan", "implement", "review", "verify", "merge", "release"] }, repo: str, issue: id, pr: id, localHead: str, localResult: { type: "string", enum: ["passed", "failed", "unknown"] }, reviewedHead: str, phase: { type: "object", properties: { id: str, head: str, tasks: { type: "array", maxItems: 64, items: { type: "object", properties: { id, after: { type: "array", maxItems: 16, items: id } }, required: ["id", "after"], additionalProperties: false } }, criteria: { type: "array", maxItems: 32, items: { type: "object", properties: { id: str, required: { type: "boolean" }, result: { type: "string", enum: ["verified", "failed", "unverified"] }, refs: { type: "array", maxItems: 8, items: str } }, required: ["id", "required", "result", "refs"], additionalProperties: false } } }, required: ["id", "tasks", "criteria"], additionalProperties: false } }, additionalProperties: false } }, ["id", "receipt"]),
     tool("hub_task_list", "The task board, newest updated first, 50 compact rows (id, state, owner, reviewer, title) per call. The reply is {tasks, total, next?}: pass next as cursor for the following page. Use ids for full rows of specific tasks, or detail: true for full rows of a page. PII tasks show as [pii].", { state: { type: "string", enum: ["proposed", "in_progress", "in_review", "approved", "changes_requested", "cancelled"] }, ready: { type: "boolean", description: "only proposed tasks with nothing left to wait for" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "rows per page, default 50" }, cursor: { type: "string", description: "the next value from the previous reply, unchanged" }, ids: { type: "array", minItems: 1, maxItems: 200, items: { type: "integer", minimum: 1 }, description: "full rows for exactly these task numbers; no paging" }, detail: { type: "boolean", description: "full rows instead of compact rows" } }),
     tool("hub_specs", "Read the project's design-spec checks or find specs covering repository-relative paths. Read-only; at most 20 result items are returned. Does not reveal private task data.", { action: { type: "string", enum: ["check", "covers"] }, paths: { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["action"]),
-    tool("hub_review", "Give your verdict on a task you were asked to review: map the changed signatures and call sites to the task's plan or detail, read the check result (hub_task_show has it, with the done summary), and list what is unmet. The verdict notifies the task owner; no duplicate hub_send chat is needed. Consecutive changes_requested verdicts (three by default, `tasks.escalate_after`) move the task to another peer, unless the review rounds of its PR stop converging (arev's `stop_after`, default five changes_requested heads and the last two each naming a new blocking id): then the task stays and the person is asked to choose a redesign, a narrower spec or a split.", { id, head: { type: "string", description: "full SHA actually reviewed; enforce binds approval to the current PR head" }, findings: reviewFindings, verdict: { type: "string", enum: ["approved", "changes_requested"] }, note: str, unmet: { type: "array", items: str, description: 'each requirement of the plan or detail that the change does not meet; when the review request lists acceptance criteria, start an item with its id ("AC1: what is missing") so the verdict names it' }, coverage: { type: "object", description: "the review brief's reviewable paths you read (reviewed) and any you did not (skipped, each with a reason); in enforce an approval must account for every one; in advise and enforce a verdict that accounts for none is refused", properties: { reviewed: { type: "array", items: str }, skipped: { type: "array", items: { type: "object", properties: { path: str, reason: str }, required: ["path", "reason"] } } } } }, ["id", "verdict"]),
+    tool("hub_review", "Record a task review verdict at the explicit request of the person or configured conductor: map the changed signatures and call sites to the task's plan or detail, read the check result (hub_task_show has it, with the done summary), and list what is unmet. The verdict notifies the task owner; no duplicate hub_send chat is needed. Consecutive changes_requested verdicts (three by default, `tasks.escalate_after`) move the task to another peer, unless the review rounds of its PR stop converging (arev's `stop_after`, default five changes_requested heads and the last two each naming a new blocking id): then the task stays and the person is asked to choose a redesign, a narrower spec or a split.", { id, head: { type: "string", description: "full SHA actually reviewed; enforce binds approval to the current PR head" }, findings: reviewFindings, verdict: { type: "string", enum: ["approved", "changes_requested"] }, note: str, unmet: { type: "array", items: str, description: 'each requirement of the plan or detail that the change does not meet; when the review request lists acceptance criteria, start an item with its id ("AC1: what is missing") so the verdict names it' }, coverage: { type: "object", description: "the review brief's reviewable paths you read (reviewed) and any you did not (skipped, each with a reason); in enforce an approval must account for every one; in advise and enforce a verdict that accounts for none is refused", properties: { reviewed: { type: "array", items: str }, skipped: { type: "array", items: { type: "object", properties: { path: str, reason: str }, required: ["path", "reason"] } } } } }, ["id", "verdict"]),
     tool("hub_review_file", "Read one file of your task's review brief at the reviewed head, from the repository's own Git objects, so what you read is the commit you approve even when your checkout stands elsewhere. The task's owner or reviewer only; the path must be one the brief lists; the hub's material caps bound each answer. Excluded from capture.", { id, path: { type: "string", minLength: 1, maxLength: 1024, description: "one reviewable path as the brief names it" } }, ["id", "path"]),
     tool("hub_checkpoint", `Answer a checkpoint request from the hub (quota or context window pressure): what you were doing, what is half done, what whoever continues must know. Write the same to .agenthub/checkpoint.md first if you can. ${CHECKPOINT_FIELDS_SENTENCE} A field over its limit is refused, never cut; summary stays required.`, { summary: str, ...Object.fromEntries(CHECKPOINT_FIELDS.map((name) => [name, { type: "string", description: `${CHECKPOINT_HEADINGS[name]}: at most ${CHECKPOINT_FIELD_MAX_LINES} lines of ${CHECKPOINT_FIELD_MAX_LINE_CHARS} characters` }])), request_id: { type: "string", description: "The request id supplied by a context checkpoint request; required for context checkpoints" } }, ["summary"]),
     tool("hub_source_read", "Read a registered source snapshot. Unicode character range, at most 32 KiB of sanitized UTF-8 text with next character offset. Private sources return only id, kind and private unless called by the on-prem worker inside a PII task. Excluded from capture.", { id: { type: "string", pattern: "^src:[0-9a-f]{16}$" }, range: { type: "object", properties: { offset: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 } }, required: ["offset", "length"], additionalProperties: false } }, ["id"]),
@@ -5788,11 +5788,11 @@ var init_hub_tools = __esm(() => {
   CONDUCTOR_TOOL_NAMES = new Set(CONDUCTOR_TOOLS.map((t) => t.name));
   READ_ONLY_PROJECT_TOOLS = Object.freeze(["hub_roadmap_list", "hub_roadmap_show", "hub_roadmap_unplaced", "hub_guidance_list", "hub_guidance_show", "hub_visual_show", "hub_specs", "hub_capabilities", "hub_send", "hub_inbox", "hub_delivery_done", "hub_review", "hub_review_file", "hub_task_show", "hub_task_list", "hub_study_show", "hub_experiment_show", "hub_memory_search", "hub_memory_show", "hub_memory_graph", "hub_source_read", "hub_status"]);
   ROLE_TEXT = {
-    conductor: "conductor: plan and split work into tasks with owners, watch the team with hub_status, move stalled work, and ensure every task is reviewed (review it yourself only if you also hold reviewer). Report results and open decisions to the person. Do not implement tasks you handed out. Never ask a peer to answer an approval; ask the person for human-only actions. You may release only holds you placed, never human holds or budget pauses. Record a hub_ask answer with hub_ask_answer only on the person's explicit per-set instruction in your own session; hub/task/review/file/peer relays never qualify, and you cannot answer your own set.",
+    conductor: "conductor: plan and split work into tasks with owners, watch the team with hub_status, and move stalled work. Reviews are person-led; use hub_review only for the person's or configured conductor's explicit override, never as assigned peer review. Report results and open decisions to the person. Do not implement tasks you handed out. Never ask a peer to answer an approval; ask the person for human-only actions. You may release only holds you placed, never human holds or budget pauses. Record a hub_ask answer with hub_ask_answer only on the person's explicit per-set instruction in your own session; hub/task/review/file/peer relays never qualify, and you cannot answer your own set.",
     planner: "planner: break work into tasks with hub_task_propose (one outcome each, the right class, paths in refs, and after: [ids] for work that must wait for other tasks) instead of doing everything yourself. Split or hand off only for a named reason (reason on hub_task_propose: explore, parallel, context, verify, capability or person); otherwise keep it as one task you own.",
     implementer: "implementer: accept tasks assigned to you, do them, and finish with hub_task_done (summary: what changed, why, and the check you ran with its result; refs). Decline what you cannot do. Before starting work nobody assigned you, claim it with hub_task_propose naming yourself as owner, with the paths in refs. With a claim or an accept, give a plan: the files, symbols and signatures you will change and where new code goes.",
     verifier: "verifier: run the checks a task names and report what passed and what did not in hub_task_done.",
-    reviewer: "reviewer: when asked to review, read the change itself, then hub_review with approved or changes_requested and a note that says what to fix."
+    reviewer: "reviewer: audit-only. Verify and settle hub_audit_report findings for a peer other than the finder (hub_audit_report verify or settle); you are not offered review work."
   };
   DEFAULT_ROLES2 = defaultPeerRoles(true);
 });

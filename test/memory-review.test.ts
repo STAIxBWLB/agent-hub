@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { startDaemon } from "../src/hub/daemon.ts";
+import { BasePeer } from "../src/hub/peers.ts";
+import type { Envelope, PeerId } from "../src/hub/envelope.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { MEMORY_REVIEW_SCHEDULE_ID, memoryReviewConfig, memoryReviewEntry } from "../src/hub/memory-review.ts";
 import { realPath } from "../src/hub/project.ts";
@@ -22,6 +24,12 @@ const SHARED = {
   snapshots: { enabled: false }, approvals: { notify: false }, pi: { enabled: false, auto_start: false }, coordination: "advisory",
   task_sweep: { enabled: false, interval_s: 3600 },
 };
+
+class IdlePeer extends BasePeer {
+  async deliver(_envs: Envelope[]) {}
+  async start() { this.setState("idle"); }
+  async stop() {}
+}
 
 test("enabling needs both caps, and a block the validator would refuse schedules nothing", () => {
   expect(memoryReviewConfig(undefined)).toMatchObject({ enabled: false, every: "1d", projects: [], max_notes: 20 });
@@ -59,37 +67,45 @@ test("the entry exists only for a selected project, and its card carries the sch
 });
 
 /** A git project whose config.json is committed (trusted for nothing machine-local) and whose config.local.json is not tracked. */
-function project(config: { local?: Record<string, unknown> }) {
+function project(config: { local?: Record<string, unknown>; roster?: Partial<typeof SHARED.roster>; roles?: Record<string, string[]> }) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-memory-review-"))), state = join(dir, ".agenthub/state");
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, ".agenthub"));
   const git = (...args: string[]) => { const r = hubGitSync(["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args], { encoding: "utf8" }); expect(r.status, r.stderr).toBe(0); };
-  writeFileSync(join(dir, ".agenthub/config.json"), JSON.stringify(SHARED));
+  const shared = { ...SHARED, roster: { ...SHARED.roster, ...config.roster }, ...(config.roles ? { roles: config.roles } : {}) };
+  writeFileSync(join(dir, ".agenthub/config.json"), JSON.stringify(shared));
   const routing = readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8").replace(/^pi_backend = "mlx"$/gm, 'pi_backend = "dgx"');
   writeFileSync(join(dir, ".agenthub/routing.toml"), routing);
   if (config.local) writeFileSync(join(dir, ".agenthub/config.local.json"), JSON.stringify(config.local));
   git("init", "-q"); git("add", "-f", ".agenthub/config.json", ".agenthub/routing.toml"); git("commit", "-qm", "baseline");
   return { dir, state };
 }
-async function start(p: { dir: string; state: string }, clock: { now: number }) {
+async function start(p: { dir: string; state: string }, clock: { now: number }, attached: readonly string[] = []) {
   const daemon = await startDaemon({ cwd: p.dir, stateDir: p.state, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, schedulesNow: () => clock.now, schedulesEveryMs: 15 });
+  for (const id of attached) {
+    const peer = new IdlePeer(id as PeerId);
+    daemon.bus.add(peer);
+    await peer.start();
+  }
   cleanup.push(() => daemon.stop());
   const client = await ControlClient.connect(p.state, { role: "console" }); cleanup.push(() => client.close());
   const status = async () => (await client.request({ t: "status" })).status;
   const db = new Database(join(p.state, "hub.db"), { readonly: true }); cleanup.push(() => db.close());
-  const cards = () => (db.query("SELECT id, title, detail, class, state FROM tasks ORDER BY id").all() as { id: number; title: string; detail: string; class: string; state: string }[]).filter(task => scheduleKeyOf(task.detail) === MEMORY_REVIEW_SCHEDULE_ID);
+  const cardsFor = (id: string) => (db.query("SELECT id, title, detail, class, state, reserved FROM tasks ORDER BY id").all() as { id: number; title: string; detail: string; class: string; state: string; reserved: string | null }[]).filter(task => scheduleKeyOf(task.detail) === id);
+  const cards = () => cardsFor(MEMORY_REVIEW_SCHEDULE_ID);
   const reviewRow = async () => (await status()).schedules?.find((row: { id: string }) => row.id === MEMORY_REVIEW_SCHEDULE_ID);
-  const anchored = () => (db.query("SELECT id FROM schedule_runs").all() as { id: string }[]).some(row => row.id === MEMORY_REVIEW_SCHEDULE_ID);
+  const anchored = (id = MEMORY_REVIEW_SCHEDULE_ID) => (db.query("SELECT id FROM schedule_runs").all() as { id: string }[]).some(row => row.id === id);
+  const runRow = (id = MEMORY_REVIEW_SCHEDULE_ID) => db.query("SELECT last_run, last_task, last_error FROM schedule_runs WHERE id = ?").get(id) as { last_run: number | null; last_task: number | null; last_error: string | null } | null;
   const op = (action: string) => client.request({ t: "task", op: "memory_review", args: { action } });
   const local = () => JSON.parse(readFileSync(join(p.dir, ".agenthub/config.local.json"), "utf8")) as { memory?: { review?: Record<string, unknown> } };
-  return { client, status, cards, reviewRow, anchored, op, local };
+  return { client, status, cards, cardsFor, reviewRow, anchored, runRow, op, local };
 }
 
-test("a due run proposes one review card, and the switch stops and restarts it from either writer", async () => {
+test("a due run proposes one explicitly owned review card, and the switch stops and restarts it from either writer", async () => {
   // A configured schedule of the person's own sits beside the review: an empty list would let the store prune the review's
   // pause row when its entry disappears, which hides whether the fence follows the key (`off` below would look self-healing).
-  const p = project({ local: { schedules: [{ id: "nightly", every: "1d", class: "implement", title: "Nightly check" }], memory: { review: { enabled: true, every: "1h", ...CAPS } } } }), clock = { now: T0 };
-  const h = await start(p, clock);
+  const p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, local: { schedules: [{ id: "nightly", every: "1d", class: "implement", title: "Nightly check" }], memory: { review: { enabled: true, peer: "claude", every: "1h", ...CAPS } } } }), clock = { now: T0 };
+  const h = await start(p, clock, ["claude"]);
   // The review is a schedule the person never wrote out: it has to appear in status beside the one they did.
   await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
   await until(() => h.anchored(), "the timer recorded the review anchor");
@@ -101,7 +117,7 @@ test("a due run proposes one review card, and the switch stops and restarts it f
   clock.now = T0 + HOUR;
   await until(() => h.cards().length === 1, "a due review proposes one card");
   const card = h.cards()[0]!;
-  expect(card).toMatchObject({ state: "backlog", class: "review", title: "Memory review: notes whose code anchors no longer resolve" });
+  expect(card).toMatchObject({ state: "backlog", class: "review", title: "Memory review: notes whose code anchors no longer resolve", reserved: "claude" });
   expect(card.detail).toContain(`Schedule key: ${MEMORY_REVIEW_SCHEDULE_ID}`);
   expect(card.detail).toContain("ahub memory stale-anchors --json");
 
@@ -147,6 +163,60 @@ test("a due run proposes one review card, and the switch stops and restarts it f
   const resumed = await h.op("on");
   if (!resumed.ok) throw new Error(resumed.error);
   await until(async () => (await h.reviewRow())?.state !== "paused", "on clears a hand-set pause with no config change");
+});
+
+test("a due memory review without a peer or reviewer holder fails before creating a card", async () => {
+  const p = project({ local: { memory: { review: { enabled: true, every: "1h", ...CAPS } } } }), clock = { now: T0 };
+  const h = await start(p, clock);
+  await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
+  await until(() => h.anchored(), "the timer recorded the review anchor");
+
+  clock.now = T0 + HOUR;
+  await until(() => !!h.runRow()?.last_error, "the due run records the missing-peer refusal");
+  const run = h.runRow()!;
+  expect(run.last_error).toContain("memory.review.peer");
+  expect(run.last_run).toBeNull();
+  expect(run.last_task).toBeNull();
+  expect(h.cards()).toHaveLength(0);
+});
+
+test("a reviewer-role holder is not a memory-review owner fallback", async () => {
+  const p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, local: { memory: { review: { enabled: true, every: "1h", ...CAPS } } } }), clock = { now: T0 };
+  const h = await start(p, clock, ["claude"]);
+  await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
+  await until(() => h.anchored(), "the timer recorded the review anchor");
+  clock.now = T0 + HOUR;
+  await until(() => !!h.runRow()?.last_error, "the due run records the missing explicit owner refusal");
+  expect(h.runRow()).toMatchObject({ last_run: null, last_task: null });
+  expect(h.runRow()?.last_error).toContain("memory.review.peer");
+  expect(h.cards()).toHaveLength(0);
+});
+
+test("a custom review schedule without a reviewer holder fails without creating or recording a task", async () => {
+  const id = "quality-review", p = project({ local: { schedules: [{ id, every: "1h", class: "review", title: "Review quality" }] } }), clock = { now: T0 };
+  const h = await start(p, clock);
+  await until(async () => (await h.status()).schedules?.some((row: { id: string }) => row.id === id), "status lists the custom review schedule");
+  await until(() => h.anchored(id), "the timer recorded the schedule anchor");
+  clock.now = T0 + HOUR;
+  await until(() => !!h.runRow(id)?.last_error, "the due schedule records its missing-owner refusal");
+  const run = h.runRow(id)!;
+  expect(run.last_error).toContain(id);
+  expect(run.last_run).toBeNull();
+  expect(run.last_task).toBeNull();
+  expect(h.cardsFor(id)).toHaveLength(0);
+});
+
+test("a custom profile alias resolving to review reserves the schedule for its explicit owner", async () => {
+  const id = "quality-review", p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, local: {
+    profile_overrides: { classes: { audit_check: "review" } },
+    schedules: [{ id, every: "1h", class: "audit_check", title: "Review quality", owner: "claude" }],
+  } }), clock = { now: T0 };
+  const h = await start(p, clock, ["claude"]);
+  await until(async () => (await h.status()).schedules?.some((row: { id: string }) => row.id === id), "status lists the aliased review schedule");
+  await until(() => h.anchored(id), "the timer recorded the alias schedule anchor");
+  clock.now = T0 + HOUR;
+  await until(() => h.cardsFor(id).length === 1, "the due alias schedule proposes one reserved task");
+  expect(h.cardsFor(id)[0]).toMatchObject({ class: "review", state: "backlog", reserved: "claude" });
 });
 
 test("`memory review on` without both caps is refused by the config and writes nothing", async () => {
