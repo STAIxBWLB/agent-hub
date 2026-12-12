@@ -161,7 +161,7 @@ export function prepareLocalProbeInput(state: ProbeStoredState, slot: ProbeSlot,
   if (manifest.limits.tokens !== undefined && config.tokenUpperBound === undefined) throw new ProbeToolRefusal("token_bound_unavailable");
   if (manifest.runtime.runtimeSha256 !== actual.runtimeSha256 || manifest.runtime.toolsetSha256 !== actual.toolsetSha256
     || manifest.runtime.modelConfigSha256 !== actual.modelConfigSha256 || snapshots.systemPolicy !== actual.systemPolicy
-    || manifest.model.requested !== GUIDANCE_PROBE_MODEL || manifest.model.expectedServed !== GUIDANCE_PROBE_MODEL) throw new ProbeLocalError("drift");
+    || manifest.model.requested !== GUIDANCE_PROBE_MODEL) throw new ProbeLocalError("drift");
   const rolePolicy = snapshots.dataPolicy.roles[slot.role];
   if (!rolePolicy || files.length !== rolePolicy.dataIds.length || files.some(file => !rolePolicy.dataIds.includes(file.dataId))) throw new ProbeLocalError("invalid");
   const visibleFiles = files.map(({ relative, sha256, bytes }) => ({ relative, sha256, bytes }));
@@ -181,7 +181,7 @@ export function prepareLocalProbeInput(state: ProbeStoredState, slot: ProbeSlot,
     tools: probeSchemas(), max_tokens: config.maxOutputTokens, stream: false });
   const request = requestFor(guidance), inputFrame = JSON.stringify(request);
   return { inputFrame, inputSha256: probeHash(inputFrame), nonGuidanceInputSha256: probeHash(JSON.stringify(requestFor(""))),
-    request: JSON.parse(inputFrame) as ProbeLocalRequest, role: slot.role, files };
+    request: JSON.parse(inputFrame) as ProbeLocalRequest, expectedServed: manifest.model.expectedServed, role: slot.role, files };
 }
 
 /** Hub-native agent loop: the hub owns every model call, so it can choose the model per call (L2) and the gateway (L3). */
@@ -722,7 +722,7 @@ export class LocalPeer extends BasePeer {
         if (probe.pinnedChat) {
           this.probeProviderResponded = true;
           this.probeServedExact = value.servedModelExact === true;
-          this.probeServedModel = value.servedModel === GUIDANCE_PROBE_MODEL && !this.probeServedExact ? null : value.servedModel ?? null;
+          this.probeServedModel = value.servedModel === probe.prepared.expectedServed && !this.probeServedExact ? null : value.servedModel ?? null;
         }
         return { value, usage: probeObservedTokens(value) };
       });
@@ -733,7 +733,7 @@ export class LocalPeer extends BasePeer {
     }
     this.probeUsageKnown = this.probeUsageKnown && probeObservedTokens(result) !== null;
     if (!this.probeUsageKnown) throw new ProbeLocalError("usage");
-    if (result.servedModel !== GUIDANCE_PROBE_MODEL || result.servedModelExact !== true) throw new ProbeLocalError("model");
+    if (result.servedModel !== probe.prepared.expectedServed || result.servedModelExact !== true) throw new ProbeLocalError("model");
     return result;
   }
 

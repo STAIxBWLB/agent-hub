@@ -42,7 +42,7 @@
     },
     "model": {
       "requested": "qwen27b/qwen3.8-27b",
-      "expectedServed": "qwen27b/qwen3.8-27b"
+      "expectedServed": "qwen3.8-27b"
     },
     "guidance": {
       "baselineSha256": "ad5111c8ec4087172d6cff0a7f45cf8061b881486dce6d8f286ce4a3909ed1f3"

@@ -67,7 +67,7 @@ The proposed manifest fields are:
 - `role`: role id, layer and frozen baseline SHA-256. Its current catalog identity must independently match at admission.
 - `inputs`: exact SHA-256 commitments and UTF-8 byte lengths for retained private task input, fixed baseline context, explicit data/role policy and system policy snapshots. `codeTree` is a native Git tree OID with its object format: 40 lowercase hexadecimal characters for SHA-1 or 64 for SHA-256. It is not silently recast as a SHA-256 content digest. A commitment is not proof that content was safely materialized.
 - `runtime`: exact runtime, toolset and model-configuration hashes. There are no commands, executable paths, URLs, runner selectors, credentials or config overlays.
-- `model`: `requested` and `expectedServed`, each exactly `qwen27b/qwen3.8-27b`. No slash splitting, normalization, fallback or alias resolution is permitted. An absent or different observed served value makes the observation incomparable.
+- `model`: `requested` is exactly `qwen27b/qwen3.8-27b`, the routing name. `expectedServed` is the name the provider reports for it, declared separately and never derived: exactly `qwen3.8-27b`, or exactly `qwen27b/qwen3.8-27b` for a record declared before that name was observed. No slash splitting, normalization, fallback or alias resolution is permitted. An observed served value that is absent or differs from the manifest's own `expectedServed` makes the observation incomparable, the other declared name included.
 - `guidance`: the frozen catalog baseline identity and exact guidance SHA-256. Candidate worker slots bind separately admitted existing G1 content ids at start, after their preregistered proposal or compose stage; initial candidate hashes are not required before those authoring stages.
 - `improverContextHash`, optional: a frozen experience SHA-256 commitment available only to explicitly declared proposer/composer inputs, paired with `improverContextBytes`. It is not a worker input channel.
 - `slots`: an ordered closed plan of at most nine attempts: required baseline and candidate1 worker attempts, at most four total `worker` attempts and at most five total editor attempts, with role caps of two `proposal`, one `compose`, one `select` and one `reflect`. Editors are optional, including a zero-editor baseline/preexisting-candidate comparison. Each slot has an opaque unique id, role and arm/stage binding; array position is its ordinal. `retryOf`, when present, names an earlier compatible slot. Each slot is one attempt, including a failed attempt, and every retry also counts against its role cap.
@@ -125,7 +125,7 @@ interface GuidanceProbeManifestV1 {
   };
   model: {
     requested: "qwen27b/qwen3.8-27b";
-    expectedServed: "qwen27b/qwen3.8-27b";
+    expectedServed: "qwen3.8-27b" | "qwen27b/qwen3.8-27b";
   };
   guidance: { baselineSha256: ProbeSha256 };
   improverContextHash?: ProbeSha256;
@@ -712,7 +712,7 @@ Explicit valid provider total usage
 is observed; missing/conflicting usage stays unknown. Money and sampling control
 remain unknown without their separately required evidence.
 
-The served model must equal `qwen27b/qwen3.8-27b` without normalization. Current
+The served model must equal the manifest's `expectedServed` without normalization. Current
 `ChatResult.servedModel` trims its source, so it cannot alone prove this. The
 narrow transport metadata `servedModelExact?: true` is present only when the raw
 JSON model string already equals the validated returned label. Absent/false proof
@@ -1169,9 +1169,9 @@ real-delivery evidence, is a separate decision and stays open.
 
 The #1226 AC7 pilot uses the existing registration, start, cancellation and receipt operations. The daemon enables only the exact registered content ID in its startup environment variable `AGENTHUB_LIVE_GUIDANCE_PROBE_ID`. It defaults to no live runner. A start for that ID requires the current configured conductor's authenticated native session and the ordinary task, policy and G1 admission fences. Console, worker and import paths cannot start the live runner.
 
-The live declaration contains one baseline worker and one candidate worker. The initial pilot admits only the canonical empty Git tree and no external file inputs. Writes are refused by the pilot host. Each execution has ceilings of 8 model calls, 8,000 reserved tokens and 60,000 ms, within the declaration's shared budget. The host validates confinement before sending a request. It pins the confirmed campus endpoint and requests `qwen27b/qwen3.8-27b` there without a local combo, client fallback or redirect. The gateway's upstream fallback policy remains unknown. A missing or different response model makes the execution incomparable. It is never retried.
+The live declaration contains one baseline worker and one candidate worker. The initial pilot admits only the canonical empty Git tree and no external file inputs. Writes are refused by the pilot host. Each execution has ceilings of 8 model calls, 8,000 reserved tokens and 60,000 ms, within the declaration's shared budget. The host validates confinement before sending a request. It pins the confirmed campus endpoint and requests `qwen27b/qwen3.8-27b` there without a local combo, client fallback or redirect. The gateway's upstream fallback policy remains unknown. A response model that is missing or differs from the manifest's `expectedServed` makes the execution incomparable. It is never retried.
 
-The ledger binds live mode at reservation and seals it into the receipt digest. Historical and fixture records cannot become live records. A crash or missing observation remains unknown. Recovery to a daemon without `guidance_probe_live` is refused when live records exist. Model-free checks cover wiring. The separately authorized live run and its AC7 receipt are pending.
+The ledger binds live mode at reservation and seals it into the receipt digest. Historical and fixture records cannot become live records. A crash or missing observation remains unknown. Recovery to a daemon without `guidance_probe_live` is refused when live records exist. Recovery to a daemon without `guidance_probe_served_model` is refused while a stored manifest declares an expected served name other than `qwen27b/qwen3.8-27b`, because that daemon cannot read it. Model-free checks cover wiring. The separately authorized live run and its AC7 receipt are pending.
 
 
 The [AC7 preregistration](../../test/fixtures/guidance-probe-live-1226.json) fixes the synthetic task, common input, no-data policy and two worker slots. Before registration, bind a local copy to the current project, task, role and installed runtime using the [operator procedure](../operations.md#run-the-preregistered-guidance-pilot). The model-free test binds the same declaration and passes both arms through admission with fake model effects. The public live receipt remains pending.

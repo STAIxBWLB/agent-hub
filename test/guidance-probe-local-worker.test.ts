@@ -7,7 +7,7 @@ import { createGuidanceProbeLocalAdapter, createLiveGuidanceProbeLocalAdapter } 
 import { ProbeLocalError, probeLocalEffect, type ProbeLocalEffectScope, type ProbeLocalModelConfig, type ProbeLocalSession } from "../src/local/probe-types.ts";
 import { materializeProbeWorkspace, probeWorkspacePrivateRoot, type ProbeWorkspace } from "../src/local/probe-workspace.ts";
 import type { ProbeConfinement } from "../src/local/probe-sandbox.ts";
-import { GUIDANCE_PROBE_LIVE_LIMITS, GUIDANCE_PROBE_MODEL, guidanceProbeCanonical, guidanceProbeManifestKey, probeHash,
+import { GUIDANCE_PROBE_LIVE_LIMITS, GUIDANCE_PROBE_MODEL, GUIDANCE_PROBE_SERVED_MODEL, guidanceProbeCanonical, guidanceProbeManifestKey, probeHash,
   type ProbeFakeEffectRequest, type ProbeFakeEffects, type ProbeSlot, type ProbeStoredState } from "../src/hub/guidance-probes.ts";
 import { OmniRoute, type ChatResult } from "../src/omniroute/client.ts";
 import type { Capture } from "../src/memory/capture.ts";
@@ -299,11 +299,15 @@ test("the live adapter refuses declared file data before pinning the gateway", a
   expect(pins).toBe(0);
 });
 
-for (const label of ["exact", "normalized", "mismatch"] as const) {
+for (const label of ["exact", "normalized", "mismatch", "declared bare name"] as const) {
   test.skipIf(process.platform !== "darwin")(`live adapter uses real confinement and preserves ${label} model evidence from its pinned transport`, async () => {
     const saved = liveState(), slot = saved.registration.manifest.slots[0]!, ledger = effects();
+    if (label === "declared bare name") {
+      saved.registration.manifest.model.expectedServed = GUIDANCE_PROBE_SERVED_MODEL;
+      saved.receipt.id = guidanceProbeManifestKey(saved.registration.manifest);
+    }
     let privateRoot: string | undefined, pins = 0, requests = 0;
-    const served = label === "mismatch" ? "different/model" : GUIDANCE_PROBE_MODEL;
+    const served = label === "mismatch" ? "different/model" : saved.registration.manifest.model.expectedServed;
     const adapter = createLiveGuidanceProbeLocalAdapter({ cwd: import.meta.dir,
       omni: { async pinCampusChat(model: string) {
         expect(model).toBe(GUIDANCE_PROBE_MODEL);
@@ -320,7 +324,7 @@ for (const label of ["exact", "normalized", "mismatch"] as const) {
       inputSha256: probeHash(frame.inputFrame), nonGuidanceInputSha256: frame.nonGuidanceInputSha256, purpose: "guidance_probe" }, ledger.port, new AbortController().signal);
     expect([pins, requests]).toEqual([1, 1]);
     expect(observed.servedModel).toBe(label === "normalized" ? null : served);
-    expect(observed.outcome).toBe(label === "exact" ? "closed_fixture" : "unknown");
+    expect(observed.outcome).toBe(label === "exact" || label === "declared bare name" ? "closed_fixture" : "unknown");
     expect(observed.measured?.workerEffectiveInputSha256).toBe(probeHash(frame.inputFrame));
     expect(observed.measured?.teardownVerified).toBe(true);
     expect(ledger.requests.find(request => request.unit === "model_calls")?.reservedTokens)

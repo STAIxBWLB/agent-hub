@@ -7,7 +7,7 @@ import { parseGuidanceVariantV1, renderGuidanceVariantV1 } from "../src/hub/guid
 import { parseRole, taskRoleText } from "../src/hub/roles.ts";
 import vectors from "./fixtures/guidance-variant-v1.json";
 import { GuidanceProbeFixtureHost, GuidanceProbeStore } from "../src/hub/guidance-probe-store.ts";
-import { GUIDANCE_PROBE_LIMITS, GUIDANCE_PROBE_REGISTRATION_BYTES, GUIDANCE_PROBE_SESSION_BYTES, GUIDANCE_PROBE_MODEL, GuidanceProbeError, guidanceProbeCanonical, guidanceProbeManifestKey, guidanceProbeWorkerFrame,
+import { GUIDANCE_PROBE_LIMITS, GUIDANCE_PROBE_REGISTRATION_BYTES, GUIDANCE_PROBE_SESSION_BYTES, GUIDANCE_PROBE_MODEL, GUIDANCE_PROBE_SERVED_MODEL, GuidanceProbeError, guidanceProbeCanonical, guidanceProbeManifestKey, guidanceProbeWorkerFrame,
   parseGuidanceProbeCommand, parseGuidanceProbeManifest, parseGuidanceProbeRegistration, probeHash,
   type ProbeReservation, type ProbeEffectAdmission, type ProbeChildBinding, type ProbeFakeObservation, type ProbeFakeEffects } from "../src/hub/guidance-probes.ts";
 import { FakeGuidanceProbeProvider, fakeEffectValue, guidanceProbeFixture, guidanceProbeFixtureKey } from "./fakes/guidance-probe-provider.ts";
@@ -52,6 +52,13 @@ describe("guidance probe V1 inert contract", () => {
     const value = guidanceProbeFixture().registration.manifest;
     expect(parseGuidanceProbeManifest({ ...value, runner: "native" })).toBeUndefined();
     expect(parseGuidanceProbeManifest({ ...value, limits: { ...value.limits, actor: "user" } })).toBeUndefined();
+  });
+  test("the expected served name is one of two exact declarations", () => {
+    for (const [name, accepted] of [[GUIDANCE_PROBE_SERVED_MODEL, true], [GUIDANCE_PROBE_MODEL, true], ["qwen27b", false], [`${GUIDANCE_PROBE_SERVED_MODEL}\n`, false],
+      ["Qwen3.8-27b", false], ["other/model", false], [null, false]] as const) {
+      const { manifest } = guidanceProbeFixture().registration, value = { ...manifest, model: { ...manifest.model, expectedServed: name } };
+      expect(parseGuidanceProbeManifest(value) !== undefined, String(name)).toBe(accepted);
+    }
   });
   test("does not invoke getters, proxy traps, toJSON or custom array iterators", () => {
     const { registration } = guidanceProbeFixture(); let calls = 0;
