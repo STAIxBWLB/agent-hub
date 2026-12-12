@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.60.2
+bun add -g github:STAIxBWLB/agent-hub#v0.61.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,14 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.61.0
+
+Nothing changes until you use something new, with four exceptions that apply on upgrade. First, the hub loads its review core at agent-review contract major 3 as well as 2 (#2131). Upgrade every registered project's hub to 0.61.0 before agent-review 0.26.0 is installed: `ahub upgrade --to 0.61.0` in each running project, then `ahub upgrade --all-stopped --to 0.61.0 --yes`; a 0.60.x hub refuses AREV writes while a contract 3 core is installed. Second, Pi is offered work as an owner only when the model route its launch settings and the task class select answered within the last four minutes (a model you switch to in a running Pi is not checked); otherwise the hub skips Pi for that offer and starts a probe, and a task no other owner can take stalls as `route_unavailable` until the route recovers (#1973). Third, the hub reviews a PR with AREV from the base commit the PR records on GitHub, so a PR opened before `main` moved no longer needs a rebase to be reviewed (#2134). Fourth, a conductor in a private turn can no longer assign or escalate a task or start a peer (#2124).
+
+When AREV stops after two failed runs of a head, the notice now gives the last reason, and `ahub task assign <id> arev --role reviewer` (or the conductor's `hub_task_assign`) starts one more run (#2124).
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.61.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.60.2
 

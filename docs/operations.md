@@ -867,8 +867,9 @@ When `pi.cmd` is omitted, the hub starts the selected install. An explicit
 doctor and CLI watch report the Pi version on PATH, the hub pin and the newest
 verified version. `ahub agents --json` reports the executable the hub selects.
 
-Before Pi is offered work as an owner, the hub checks that the model route the
-task would use answered within the last four minutes (#1973). If it did not, Pi
+Before Pi is offered work as an owner, the hub checks that the model route its
+launch settings and the task class select answered within the last four minutes
+(#1973); a model switched to in a running Pi is not checked. Without an answer Pi
 is skipped for that offer and a probe starts; when no other owner can take the
 task, it stalls as `route_unavailable`. The 60-second release pass offers it
 again once the route recovers. If the stall stays, check the gateway and the
@@ -4473,14 +4474,24 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.60.2 | 2026-12-12 |
+| 17 | v0.26.0 | 2026-11-01 | v0.61.0 | 2026-12-12 |
 
 Through 2026-12-12, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.60.x, N-1 is 0.59.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.61.x, N-1 is 0.60.2,
+the latest published patch of 0.60.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.61.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0`, but 0.60.2
+loads its core only at contract major 2 and 0.61.0 at 2 or 3: while an agent-review core of contract 3
+is installed, AREV writes, packets and reviewer selection refuse on 0.60.2 with a repair command and
+other hub commands keep working. No `hub.db` schema, MCP tool, CLI command or wire change separates them.
+0.60.2 does not read a stored `route_unavailable` stall and does not check the Pi route before an offer,
+so after a rollback assign a task that was held only by its Pi route by hand. 0.60.2 also has no
+requested AREV retry: a head AREV stopped on needs a new head or a verdict through `hub_review`, and it
+reviews a PR from `origin/main`'s tip, so a PR whose base is older needs a rebase first. For 0.60.x, N-1 is 0.59.0,
 the latest published patch of 0.59.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.60.x keeps that release baseline. 0.59.0 pins agent-review 0.24.0 and 0.60.0 declares
