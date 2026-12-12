@@ -83,8 +83,8 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   When no model is configured, `ahub status` shows the last model a peer's finished
   turn reported, graded `observed (served)` or `observed (session)`.
 - **A shared task board.** Work is proposed, accepted, done and reviewed through hub
-  tools. Roles split planning, implementation and review (up to eight planners,
-  each task bound to one), `routing.toml` picks
+  tools. Roles cover planning and implementation; the reviewer role is audit-only.
+  Up to eight planners can serve, each task bound to one; `routing.toml` picks
   owners by task class (among adjacent same-kind peers of one preference rank that
   tie on workload and quota, and all report a quota pace, the account burning its
   window slowest goes first), and owners of overlapping work are told what changed. A

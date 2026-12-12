@@ -1846,7 +1846,7 @@ export class Tasks {
   }
 
   /** Check a named review-class owner with the same pure assignment policy used after proposal. */
-  requireReviewOwnerAdmission(input: { title: string; detail: string; class: TaskClass; owner: PeerId; refs?: TaskRefs; signals?: readonly string[] }, options: { ignoreTransientAvailability?: boolean } = {}): PeerId {
+  requireReviewOwnerAdmission(input: { title: string; detail: string; class: TaskClass; owner: PeerId; refs?: TaskRefs; signals?: readonly string[] }, options: { ignoreTransientAvailability?: boolean; ownerSetting?: "memory.review.peer" } = {}): PeerId {
     const refs = input.refs ?? {};
     const signals = input.signals ? [...input.signals] : this.signalsFor({ title: input.title, detail: input.detail, refs });
     const states = this.states();
@@ -1863,7 +1863,10 @@ export class Tasks {
     }, input.owner, states, this.d.routing(), this.weights(input.class));
     if (reason) {
       // refusal:by-design world-action: the person must configure or attach an explicit owner that passes assignment admission.
-      throw new PreEffectToolRefusal(`review-class owner ${input.owner} is not eligible (${reason}); set an eligible explicit owner in the schedule, folder trigger, or --auditor, then retry`);
+      const next = options.ownerSetting === "memory.review.peer"
+        ? "set memory.review.peer to an eligible, attached peer, then run ahub schedule run memory-review"
+        : "set an eligible explicit owner in the schedule, folder trigger, or --auditor, then retry";
+      throw new PreEffectToolRefusal(`review-class owner ${input.owner} is not eligible (${reason}); ${next}`);
     }
     return input.owner;
   }
@@ -4486,7 +4489,7 @@ export class Tasks {
     const fence = () => {
       const reason = hold(); if (reason) overtaken = true;
       if (!reason && baseClass === "review" && owner) {
-        try { this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner }); }
+        try { this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner }, entry.id === MEMORY_REVIEW_SCHEDULE_ID ? { ownerSetting: "memory.review.peer" } : {}); }
         catch (error) { return error instanceof Error ? error.message : "review-class owner admission failed"; }
       }
       if (!reason && !manual && store.epoch(entry.id) !== admitted) { changed = true; return "the schedule was paused or resumed"; }
@@ -4503,7 +4506,7 @@ export class Tasks {
         // refusal:by-design world-action: the person must set the machine-local schedule owner before it can create review-class work.
         throw new PreEffectToolRefusal(`review-class schedule ${entry.id} has no explicit owner; ${next}`);
       }
-      if (baseClass === "review" && owner) this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner });
+      if (baseClass === "review" && owner) this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner }, entry.id === MEMORY_REVIEW_SCHEDULE_ID ? { ownerSetting: "memory.review.peer" } : {});
       const task = await this.propose(HUB, { title: entry.title, detail, class: entry.class, backlog: entry.queue === "backlog",
         ...(owner ? { owner } : {}) }, undefined, undefined, fence);
       store.ran(entry.id, now, task.id);

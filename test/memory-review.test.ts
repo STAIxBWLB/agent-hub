@@ -192,6 +192,22 @@ test("a reviewer-role holder is not a memory-review owner fallback", async () =>
   expect(h.cards()).toHaveLength(0);
 });
 
+test("an ineligible configured memory-review peer names the setting to fix", async () => {
+  const p = project({ local: { memory: { review: { enabled: true, peer: "codex", every: "1h", ...CAPS } } } }), clock = { now: T0 };
+  const h = await start(p, clock);
+  await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
+  await until(() => h.anchored(), "the timer recorded the review anchor");
+
+  clock.now = T0 + HOUR;
+  await until(() => !!h.runRow()?.last_error, "the due run records the ineligible configured peer");
+  const run = h.runRow()!;
+  expect(run.last_error).toContain("memory.review.peer");
+  expect(run.last_error).toContain("set memory.review.peer to an eligible, attached peer");
+  expect(run.last_run).toBeNull();
+  expect(run.last_task).toBeNull();
+  expect(h.cards()).toHaveLength(0);
+});
+
 test("a custom review schedule without a reviewer holder fails without creating or recording a task", async () => {
   const id = "quality-review", p = project({ local: { schedules: [{ id, every: "1h", class: "review", title: "Review quality" }] } }), clock = { now: T0 };
   const h = await start(p, clock);

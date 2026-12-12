@@ -203,6 +203,23 @@ test("start: if the named auditor becomes ineligible after preflight, the hub ca
   expect(r.board.audits()).toHaveLength(0);
 });
 
+test("start: failed cleanup after auditor admission changes reports a runnable cancellation command", async () => {
+  const r = await rig("advise");
+  const propose = r.tasks.propose.bind(r.tasks), cancel = r.tasks.cancel;
+  r.tasks.propose = (async (...args: Parameters<typeof r.tasks.propose>) => {
+    r.peers.codex.pause();
+    return propose(...args);
+  }) as typeof r.tasks.propose;
+  r.tasks.cancel = (async () => { throw new Error("cancel unavailable"); }) as typeof r.tasks.cancel;
+  try {
+    await expect(r.tasks.auditStart("user", { auditor: "codex" })).rejects.toThrow(/cancellation failed: cancel unavailable; task (\d+) remains on the board without an audit ledger; cancel it with ahub task cancel \1 --reason "security audit owner assignment failed" before retrying/);
+  } finally { r.tasks.propose = propose; r.tasks.cancel = cancel; }
+  const audits = r.board.list().filter(task => task.title.startsWith("Security audit ("));
+  expect(audits).toHaveLength(1);
+  expect(audits[0]!.owner).not.toBe("codex");
+  expect(r.board.audits()).toHaveLength(0);
+});
+
 test("start: a conductor without planner authority can cancel an audit after a ledger write fails", async () => {
   const roles = { claude: ["reviewer", "conductor"], codex: ["reviewer", "implementer"], kimi: ["reviewer"] };
   const r = await rig("advise", toml, roles);
@@ -224,7 +241,7 @@ test("start: a cancellation failure reports the retained ledgerless audit task",
   r.board.auditCreate = (() => { throw new Error("ledger unavailable"); }) as typeof r.board.auditCreate;
   r.tasks.cancel = (async () => { throw new Error("cancel unavailable"); }) as typeof r.tasks.cancel;
   try {
-    await expect(r.tasks.auditStart("claude", {})).rejects.toThrow(/cancellation failed: cancel unavailable; task \d+ remains on the board/);
+    await expect(r.tasks.auditStart("claude", {})).rejects.toThrow(/cancellation failed: cancel unavailable; task (\d+) remains on the board without an audit ledger; cancel it with ahub task cancel \1 --reason "security audit ledger creation failed" before retrying/);
   } finally { r.board.auditCreate = auditCreate; r.tasks.cancel = cancel; }
   const audit = r.board.list().find(task => task.title.startsWith("Security audit ("));
   expect(audit).toMatchObject({ state: "in_progress", owner: "claude" });
