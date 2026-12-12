@@ -13,6 +13,11 @@ export const GUIDANCE_PROBE_SESSION_BYTES = 4 * GUIDANCE_PROBE_LIMITS.recordByte
 export const GUIDANCE_PROBE_STOP_TIMEOUT_MS = 5000;
 export const GUIDANCE_PROBE_FENCE_INTERVAL_MS = 250;
 export const GUIDANCE_PROBE_MODEL = "qwen27b/qwen3.8-27b";
+/** The name the campus provider reports for `GUIDANCE_PROBE_MODEL`. Never derived from the requested name. */
+export const GUIDANCE_PROBE_SERVED_MODEL = "qwen3.8-27b";
+/** A manifest declares one of these; the requested name stays valid for records made before the served name was known. */
+export type ProbeServedModel = typeof GUIDANCE_PROBE_MODEL | typeof GUIDANCE_PROBE_SERVED_MODEL;
+const servedModel = (value: unknown): value is ProbeServedModel => value === GUIDANCE_PROBE_MODEL || value === GUIDANCE_PROBE_SERVED_MODEL;
 export type ProbeInteger = number;
 export type ProbeSha256 = string;
 export type ProbeId = string;
@@ -28,7 +33,7 @@ export interface GuidanceProbeManifestV1 {
   role: ProbeRoleIdentity;
   inputs: { task: ProbeSnapshotRef; baselineContext: ProbeSnapshotRef; dataPolicy: ProbeSnapshotRef; systemPolicy: ProbeSnapshotRef; codeTree: ProbeTree };
   runtime: { runtimeSha256: string; toolsetSha256: string; modelConfigSha256: string };
-  model: { requested: typeof GUIDANCE_PROBE_MODEL; expectedServed: typeof GUIDANCE_PROBE_MODEL };
+  model: { requested: typeof GUIDANCE_PROBE_MODEL; expectedServed: ProbeServedModel };
   guidance: { baselineSha256: string };
   improverContextHash?: string; improverContextBytes?: number;
   slots: readonly ProbeSlot[];
@@ -261,7 +266,7 @@ function manifest(value: unknown): GuidanceProbeManifestV1 {
   const tree = object(inputs.codeTree, ["objectFormat", "oid"]), oidLength = tree.objectFormat === "sha1" ? 40 : tree.objectFormat === "sha256" ? GUIDANCE_PROBE_LIMITS.hashLength : 0;
   required(typeof tree.oid === "string" && oidLength > 0 && tree.oid.length === oidLength && /^[a-f0-9]+$/.test(tree.oid));
   const runtime = object(fields.runtime, ["runtimeSha256", "toolsetSha256", "modelConfigSha256"]); required(Object.values(runtime).every(probeSha256));
-  const model = object(fields.model, ["requested", "expectedServed"]); required(model.requested === GUIDANCE_PROBE_MODEL && model.expectedServed === GUIDANCE_PROBE_MODEL);
+  const model = object(fields.model, ["requested", "expectedServed"]); required(model.requested === GUIDANCE_PROBE_MODEL && servedModel(model.expectedServed));
   required(probeSha256(object(fields.guidance, ["baselineSha256"]).baselineSha256));
   const limits = object(fields.limits, ["modelCalls", "toolCalls", "elapsedMs", "inputBytes", "scratchBytes", "outputBytes"], ["tokens"]);
   required(Object.values(limits).every(probeInteger));
@@ -495,8 +500,9 @@ export function parseProbeReceipt(value: unknown): ProbeReceiptV1 | undefined {
     required(probeSha256(f.digest));
     const { digest, ...rest } = f as unknown as ProbeReceiptV1;
     required(probeReceiptDigest(rest) === digest);
-    // A success is never recorded alongside a limit or an exclusion that the contract says forbids it.
-    if (f.state === "succeeded") required((f.limits as unknown[]).length === 0 && (output.excluded as unknown[]).length === 0 && f.servedModel === GUIDANCE_PROBE_MODEL);
+    // A success is never recorded alongside a limit or an exclusion that the contract says forbids it. The record does not carry its manifest's expected
+    // served name, so this admits either declared name; the Store's seal and the comparability verdict compare with the manifest's own.
+    if (f.state === "succeeded") required((f.limits as unknown[]).length === 0 && (output.excluded as unknown[]).length === 0 && servedModel(f.servedModel));
     return f as unknown as ProbeReceiptV1;
   } catch { return undefined; }
 }
@@ -512,6 +518,8 @@ export function classifyProbeComparability(input: {
   /** The manifest's runtime fingerprints, which every receipt must match. */
   runtime: { runtimeSha256: string; toolsetSha256: string; modelConfigSha256: string };
   holds: boolean;
+  /** The manifest's expected served name; absent, the requested name. */
+  expectedServed?: ProbeServedModel;
 }): ProbeComparability {
   const reasons = new Set<ProbeIncomparableReason>();
   if (input.holds) reasons.add("usage_unknown");
@@ -523,7 +531,7 @@ export function classifyProbeComparability(input: {
     const receipt = bySlot.get(slot.slotId);
     if (!receipt) { reasons.add("missing_receipt"); continue; }
     if (receipt.servedModel === null) reasons.add("served_model_unobserved");
-    else if (receipt.servedModel !== receipt.requestedModel) reasons.add("served_model_mismatch");
+    else if (receipt.servedModel !== (input.expectedServed ?? receipt.requestedModel)) reasons.add("served_model_mismatch");
     // A fingerprint the host never observed is drift it cannot rule out; one that differs from the declaration is drift.
     if (receipt.runtimeSha256 !== input.runtime.runtimeSha256 || receipt.toolsetSha256 !== input.runtime.toolsetSha256 || receipt.modelConfigSha256 !== input.runtime.modelConfigSha256) reasons.add("input_drift");
     if (receipt.limits.includes("usage_unknown") || receipt.usage.tokensObserved === null || receipt.usage.modelUsageKnown !== receipt.usage.modelCalls || receipt.usage.toolUsageKnown !== receipt.usage.toolCalls) reasons.add("usage_unknown");

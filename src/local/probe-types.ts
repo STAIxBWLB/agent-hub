@@ -1,5 +1,5 @@
 import type { ChatMessage, ChatResult, OmniRoute } from "../omniroute/client.ts";
-import type { ProbeFakeEffects, ProbeResourceCharges, ProbeSlot, ProbeStoredState, ProbeWorkerFramePreparer } from "../hub/guidance-probes.ts";
+import type { ProbeFakeEffects, ProbeResourceCharges, ProbeServedModel, ProbeSlot, ProbeStoredState, ProbeWorkerFramePreparer } from "../hub/guidance-probes.ts";
 import type { ProbeConfinement } from "./probe-sandbox.ts";
 import type { ProbeMaterializedFile, ProbeWorkspace, ProbeWorkspaceInput } from "./probe-workspace.ts";
 import type { ToolContext } from "./tools.ts";
@@ -34,6 +34,8 @@ export interface ProbePreparedLocalInput {
   inputSha256: string;
   nonGuidanceInputSha256: string;
   request: ProbeLocalRequest;
+  /** The manifest's expected served name, compared exactly with every response. */
+  expectedServed: ProbeServedModel;
   role: ProbeSlot["role"];
   files: readonly { dataId: string; relative: string; sha256: string; bytes: number }[];
 }

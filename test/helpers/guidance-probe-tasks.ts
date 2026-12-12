@@ -11,7 +11,7 @@ import { parseRole, parseRoleDocument, taskRoleText } from "../../src/hub/roles.
 import { SHIPPED_ROLES } from "../../src/hub/shipped-roles.ts";
 import { guidanceVariantKey, type GuidanceVariantPayloadV1 } from "../../src/hub/guidance-variants.ts";
 import { GuidanceProbeStore } from "../../src/hub/guidance-probe-store.ts";
-import { GUIDANCE_PROBE_MODEL, probeHash, probeSessionGeneration, type ProbeFakeLaunch, type ProbeFakeObservation, type ProbeMeasuredSession } from "../../src/hub/guidance-probes.ts";
+import { probeHash, probeSessionGeneration, type ProbeFakeLaunch, type ProbeFakeObservation, type ProbeMeasuredSession } from "../../src/hub/guidance-probes.ts";
 import { FakeGuidanceProbeProvider, fakeEffectValue, guidanceProbeFixture } from "../fakes/guidance-probe-provider.ts";
 import vectors from "../fixtures/guidance-variant-v1.json";
 
@@ -90,10 +90,10 @@ export function witnessedProbe(f: Awaited<ReturnType<typeof probeTasksFixture>>,
   return async (input: ProbeFakeLaunch, effects: Parameters<typeof f.provider.launch>[1]): Promise<ProbeFakeObservation> => {
     const request = { sequence: 0, unit: "model_calls" as const, descriptorSha256: probeHash(`call-${input.slot.id}`), reservedTokens: 20 };
     await effects.runEffect(request, async () => fakeEffectValue(request, "ok", 10));
-    return { reservation: input.reservation, outcome: "closed_fixture", servedModel: GUIDANCE_PROBE_MODEL, inputFrameHash: input.inputSha256,
+    return { reservation: input.reservation, outcome: "closed_fixture", servedModel: input.manifest.model.expectedServed, inputFrameHash: input.inputSha256,
       workerEffectiveInputHash: input.slot.role === "worker" ? input.inputSha256 : null, nonGuidanceInputSha256: input.slot.role === "worker" ? input.nonGuidanceInputSha256 : null,
       candidateArtifactSha256: null, usage: "known_fixture",
-      measured: { servedModel: GUIDANCE_PROBE_MODEL, workerEffectiveInputSha256: input.slot.role === "worker" ? input.inputSha256 : null,
+      measured: { servedModel: input.manifest.model.expectedServed, workerEffectiveInputSha256: input.slot.role === "worker" ? input.inputSha256 : null,
         nonGuidanceInputSha256: input.slot.role === "worker" ? input.nonGuidanceInputSha256 : null,
         runtime: { runtimeSha256: runtime.runtimeSha256, toolsetSha256: runtime.toolsetSha256, modelConfigSha256: runtime.modelConfigSha256 },
         teardownVerified: true, cancelled: false, timedOut: false, unavailable: false, limits: [], scratchBytes: 0,

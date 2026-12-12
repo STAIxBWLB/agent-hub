@@ -1558,7 +1558,9 @@ canonical empty tree with no admitted data, requires `onCampus()`, pins the
 campus endpoint and `qwen27b/qwen3.8-27b` without redirect, fallback or retry,
 and caps each execution at 8 model calls, 8,000 reserved tokens and 60 s. Live
 mode is sealed into the receipt digest, and recovery to a daemon without
-`guidance_probe_live` is refused while live records exist. The T2 confined path (a private `LocalPeer` with no bus,
+`guidance_probe_live` is refused while live records exist. The response model must
+equal the manifest's declared `expectedServed` exactly; recovery to a daemon without
+`guidance_probe_served_model` is refused while a manifest declares a name it cannot read. The T2 confined path (a private `LocalPeer` with no bus,
 memory capture, observer or ordinary history) offers only `read`, `write` and
 `edit` under a logical `/workspace`, writes only under declared `scratch/` and
 `output/` paths, refuses non-regular and hardlinked targets and files over
