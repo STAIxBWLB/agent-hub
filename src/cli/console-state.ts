@@ -1299,6 +1299,7 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
       lines.push(fitLine([span(note, s.usage?.problem ? "failure" : !s.usage?.life || s.usage.behind ? "attention" : "info")], columns));
     }
     if (s.panel === 1 && s.versions) lines.push(fitLine(versionsLine(s), columns));
+    if (s.panel === 1 && s.versions?.restart) for (const line of [s.versions.restart.text, s.versions.restart.next]) lines.push(...wrap(line, columns).map(text => [span(text, "attention")]));
     if (s.panel === 8 && s.rooms === null) lines.push(fitLine([span("Room status unavailable", "attention")], columns));
     if (s.panel === 9) {
       const drift = s.roadmapDrift;

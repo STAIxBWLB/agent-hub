@@ -374,10 +374,13 @@ export class ArevReviewer {
         if (!unavailable) this.failures.set(key, failed + 1);
         const reason = gateError ? `the gate could not read the result (${gateError})`
           : result.code === 0 ? "it wrote no record" : oneLine(result.stderr) || "no reason given";
+        // #2109: this reaches a daemon of this release or later that a newer launcher has left behind. One from before this release runs its own old code: there the `daemonRestart` row of a newer `ahub status` names the restart.
+        const launcher = /unknown suite launcher/i.test(result.stderr)
+          ? " The hub daemon is probably an older release than the installed ahub and cannot start the suite launcher: a person runs ahub restart in the project directory (ahub status prints the exact command). A retry before that fails the same way." : "";
         if (!unavailable && failed + 1 >= limit) {
-          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}. The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run, or give the verdict through hub_review.`, true);
+          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}.${launcher} The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run, or give the verdict through hub_review.`, true);
         } else {
-          this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}). The hub retries on its next pass; no peer review is started.`);
+          this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}).${launcher} The hub retries on its next pass; no peer review is started.`);
         }
         return;
       }

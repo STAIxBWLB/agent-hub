@@ -41,6 +41,8 @@ export interface StatusOutput {
   /** Unresolved failed delivery counts, absent when an older hub or storage cannot answer. */
   deliveryFailures?: Record<string, number>;
   pendingRestart?: readonly { key: string; reason: string }[];
+  /** #2109: set by the CLI, not the daemon, when the daemon is older than the global install. */
+  daemonRestart?: import("./console-versions.ts").DaemonRestart;
   retainedConfig?: readonly { key: string; reason: string }[];
   /** #572 AC3: advisory, present while the project root checkout is on a branch other than the default. */
   mainCheckout?: string;
@@ -303,6 +305,7 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     if (specs.truncated) out.push(...lines("specs: report truncated; narrow specs.roots and run ahub specs check", columns, "attention"));
     if (specs.missingBlockHint) out.push(...lines("specs: AGENTS.md has no specs instruction block; read the covering specs before changing their paths", columns, "attention"));
   }
+  if (data.daemonRestart) out.push(...detail("daemon version", `${data.daemonRestart.text}: ${data.daemonRestart.next}`, columns, "attention"));
   for (const pending of data.pendingRestart ?? []) out.push(...detail("pending restart", `${pending.key}: ${pending.reason}`, columns, "attention"));
   if (data.mainCheckout) out.push(...detail("main checkout", data.mainCheckout, columns, "attention"));
   for (const drift of data.agentDrift ?? []) out.push(...detail("agent CLI drift", `${drift.id} ${drift.version} ${drift.state}; last receipt ${drift.receipt}`, columns, "attention"));
@@ -451,6 +454,7 @@ export function statusAttention(data: StatusOutput, now = Date.now()): Attention
   if (specs && [specs.errors, specs.stale].every(value => Number.isSafeInteger(value) && value >= 0) && (specs.errors || specs.stale)) add("warn", `specs: ${specs.errors} errors, ${specs.stale} stale`, "ahub specs check");
   if (specs?.truncated) add("warn", "specs: report truncated; narrow specs.roots", "ahub specs check");
   if (specs?.missingBlockHint) add("warn", "specs: AGENTS.md has no specs instruction block");
+  if (data.daemonRestart) add("warn", data.daemonRestart.text, data.daemonRestart.next);
   for (const pending of data.pendingRestart ?? []) add("warn", `restart pending: ${pending.key}: ${pending.reason}`, "ahub restart --dry-run");
   if (data.mainCheckout) add("warn", `main checkout: ${data.mainCheckout}`);
   // Only a refused version needs action. A trusted one is already accepted (the command would repeat what was done) and an in-line one is within policy: both are facts, shown as a count on the Hub row.

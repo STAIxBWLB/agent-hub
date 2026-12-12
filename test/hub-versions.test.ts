@@ -113,6 +113,13 @@ test("the console marks what is older than the daemon and the peers that load an
   expect(text).toMatch(/PEER +STATE +LINK +AHUB/);
   expect(text).toMatch(/claude +idle +attached +0\.35\.0/);
   expect(text).toMatch(/codex +idle +attached +daemon/);
+  expect(text).not.toContain("ahub restart");
+  // #2109: the reverse case, a daemon older than the global install, prints the restart.
+  s.versions = consoleVersions("0.36.0", "0.37.0", "0.37.0", undefined, "/work/project");
+  const restart = renderConsoleLines(s, 160, 30, Date.now()).map(line => line.map(cell => cell.text).join("")).join("\n");
+  expect(restart).toContain("running daemon 0.36.0 is older than the installed ahub 0.37.0");
+  expect(restart).toContain("cd '/work/project' && ahub restart");
+  s.versions = v;
   s.peers.kimi = { state: "idle", ahub: { runs: "client", version: "unreported" } };
   const withUnknown = renderConsoleLines(s, 160, 30, Date.now()).map(line => line.map(cell => cell.text).join("")).join("\n");
   expect(withUnknown).toContain("1 peer on another version: claude");

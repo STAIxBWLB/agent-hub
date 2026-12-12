@@ -117,7 +117,7 @@ export async function runConsole(options: ConsoleOptions): Promise<void> {
   let pendingStream: ConsoleEvent[] = []; let droppedStream = 0;
   let presentation = consoleOperationalSnapshot(undefined);
   let installed: { global?: string; plugin?: string } = {};
-  options.installed?.then(value => { installed = value; if (state.versions) state.versions = consoleVersions(state.versions.daemon, VERSION, installed.global, installed.plugin); }, () => {});
+  options.installed?.then(value => { installed = value; if (state.versions) state.versions = consoleVersions(state.versions.daemon, VERSION, installed.global, installed.plugin, options.cwd); }, () => {});
   let priorStreamFooterStart: number | undefined;
   let lastExpandedNotice = "";
   const notice = (text: string, tone: Tone = "failure") => notify(state, text, Date.now(), tone);
@@ -263,7 +263,7 @@ export async function runConsole(options: ConsoleOptions): Promise<void> {
       if (status.status && status.ok !== false) state.retainedConfig = Array.isArray(status.status.retainedConfig) ? status.status.retainedConfig : [];
       if (status.status) state.features = Array.isArray(status.status.features) ? status.status.features : [];
       if (status.status && status.ok !== false) {
-        state.versions = consoleVersions(status.status.version, VERSION, installed.global, installed.plugin);
+        state.versions = consoleVersions(status.status.version, VERSION, installed.global, installed.plugin, options.cwd);
         state.agentDrift = Array.isArray(status.status.agentDrift) ? status.status.agentDrift : [];
       }
       if (status.status && status.ok !== false) {

@@ -606,6 +606,16 @@ test("#2124 the stop notice carries the last failure in one bounded line and the
   expect(stops()[0]).toContain("ahub task assign 1 arev --role reviewer");
 });
 
+test("#2109 an unknown suite launcher names the old daemon and the restart in both notices", async () => {
+  const { exhaust, state, stops, notices } = await retryRig();
+  state.stderr = "asuite: unknown suite launcher: /home/x/.agenthub/suite/bin/arev";
+  await exhaust();
+  const first = notices.filter(line => line.includes("did not finish"));
+  expect(first).toHaveLength(1);
+  expect(stops()).toHaveLength(1);
+  for (const line of [first[0]!, stops()[0]!]) { expect(line).toContain("ahub restart"); expect(line).toContain("older release than the installed ahub"); }
+});
+
 for (const by of ["user", "codex"]) test(`#2124 a retry by ${by === "user" ? "the person" : "the conductor"} starts exactly one run and is recorded`, async () => {
   const { board, settle, state, exhaust, ask, stops, head } = await retryRig();
   await exhaust();

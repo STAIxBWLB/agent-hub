@@ -300,7 +300,12 @@ points to the suite launcher, without running `ahub`) and the installed
 Claude plugin (one bounded
 `claude plugin list --json` read when the console starts). One older than the
 daemon reads `(older)` in the attention tone, by the comparison `ahub doctor`
-prints; a value that cannot be read is `unknown` and is never flagged. AHUB is
+prints; a value that cannot be read is `unknown` and is never flagged. When the
+daemon itself is older than the global `ahub`, the panel and `ahub status` print
+`cd <project> && ahub restart` with the project filled in (#2109): updating the
+global package does not move a running daemon. The row comes from the installed
+CLI, so it also appears for a daemon too old to name the cause itself, such as
+one from before 0.57.0 whose AREV runs fail with `unknown suite launcher`. AHUB is
 the agent-hub code each peer has loaded: `daemon` for an adapter that runs
 inside the daemon, the version a client's hello reported (the Claude plugin's
 MCP server), and `tools x` for the versions its open tools connections reported

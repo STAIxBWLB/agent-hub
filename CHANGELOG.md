@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub status` and the console's Peers panel say when the running daemon is older than the global `ahub` on PATH, with the restart command for that project; an unknown version is never flagged and `status --json` is unchanged. That is the surface for a daemon already stuck on an old release. From this release on, the daemon's own message for an AREV run that fails with `unknown suite launcher` also names the older daemon and the restart; a daemon that started on an earlier release keeps its old message until it restarts (Refs #2109).
+
 ## 0.61.0
 
 - Release N-1 for 0.61.x is published 0.60.2, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override, with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` schema, memory store formats, CLI commands and MCP tool names are unchanged and compatible both ways. 0.60.2 supports only agent-review core contract major 2, so with a contract 3 core installed its AREV writes refuse with a repair command. Rolling back to 0.60.2 also drops the Pi route check, the requested AREV retry and the recorded PR base, and a task held only by `route_unavailable` has to be assigned by hand there.
