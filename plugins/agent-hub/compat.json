@@ -88,7 +88,8 @@
     "codex-appserver": {
       "verified": [
         "0.166.0",
-        "0.174.0"
+        "0.174.0",
+        "0.177.3"
       ],
       "gate": "observe"
     },
