@@ -4889,7 +4889,7 @@ export async function startDaemon(opts: DaemonOptions) {
     pluginBundle: SERVER_JS,
     pendingRestart: allPendingRestart(),
     retainedConfig,
-    ...(driftRuntime.agentDrift.length ? { agentDrift: driftRuntime.agentDrift } : {}),
+    ...(driftRuntime.agentDrift.length ? { agentDrift: driftRuntime.currentAgentDrift() } : {}),
     ...(scheduleEntries().length ? { schedules: scheduleViews(scheduleEntries(), schedulesStore.rows(), scheduleNow(), tasks.openScheduled(), tasks.schedulesHeld() || opts.schedulesHeld?.() === true) } : {}),
     ...(() => { const warning = mainCheckoutWarning(opts.cwd, tasks.publicMetadataText, checkoutBranch); return warning ? { mainCheckout: warning } : {}; })(),
     startModes: Object.fromEntries([...START_MODE_PEERS, ...configuredIds].map(peer => [peer, startModeOf(config.peers, peer, declarations, adapterCatalog)])),
