@@ -17,7 +17,7 @@ if (asuite) {
       killSignal: "SIGKILL"
     });
     if (!probe.error && probe.status === 0 && probe.stdout.trim() === CONTRACT_VERSION) {
-      process.execve(asuite, [asuite, ...relayArgs]);
+      process.execve(asuite, [asuite, ...relayArgs], { ...process.env, CLAUDE_PLUGIN_ROOT: import.meta.dir });
     }
   } catch {}
 }

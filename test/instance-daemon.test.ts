@@ -19,12 +19,12 @@ async function fixture(instances: InstancesConfig = reviewers, overrides: Partia
   const root = mkdtempSync(join(tmpdir(), "ahub-instance-daemon-")), stateDir = join(root, "state"), record = join(root, "spawn.jsonl"), bin = join(root, "fake-codex");
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   // Record identities and endpoint metadata only, never the control token or complete MCP environment.
-  writeFileSync(bin, `#!${process.execPath}\nimport { appendFileSync } from "node:fs";\nconst args=process.argv.slice(2),env=args.find(arg=>arg.startsWith("mcp_servers.agent-hub.env="))??"";\nappendFileSync(${JSON.stringify(record)},JSON.stringify({peer:process.env.AGENTHUB_PEER_ID,mcpPeer:env.match(/AGENTHUB_PEER_ID="([^"]+)"/)?.[1],listen:args[args.indexOf("--listen")+1]})+"\\n");\nawait import(${JSON.stringify(pathToFileURL(join(import.meta.dir, "fakes/codex-bin.ts")).href)});\n`, { mode: 0o700 });
+  writeFileSync(bin, `#!${process.execPath}\nimport { appendFileSync } from "node:fs";\nconst args=process.argv.slice(2),env=args.find(arg=>arg.startsWith("mcp_servers.agent-hub.env="))??"";\nappendFileSync(${JSON.stringify(record)},JSON.stringify({peer:process.env.AGENTHUB_PEER_ID,mcpPeer:env.match(/AGENTHUB_PEER_ID="([^"]+)"/)?.[1],mcpArgs:args.find(arg=>arg.startsWith("mcp_servers.agent-hub.args=")),listen:args[args.indexOf("--listen")+1]})+"\\n");\nawait import(${JSON.stringify(pathToFileURL(join(import.meta.dir, "fakes/codex-bin.ts")).href)});\n`, { mode: 0o700 });
   const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: freePort(), codexProxyPort: freePort(),
     config: { ...DEFAULT_CONFIG, instances, codex_bin: bin, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false }, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false }, approvals: { ...DEFAULT_CONFIG.approvals, notify: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, ...overrides } });
   cleanup.push(() => daemon.stop());
   const console_ = await ControlClient.connect(stateDir, { role: "console", projectRoot: root }); cleanup.push(() => console_.close());
-  const spawned = () => existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as { peer: string; mcpPeer: string; listen: string }) : [];
+  const spawned = () => existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as { peer: string; mcpPeer: string; mcpArgs: string; listen: string }) : [];
   const start = async (peer: string) => {
     const result = await console_.request({ t: "start", peer }); expect(result).toMatchObject({ ok: true });
     expect(typeof result.proxyUrl).toBe("string");
@@ -47,6 +47,7 @@ test("I2 daemon runs two Codex reviewer instances with distinct endpoints, MCP i
   expect(a.proxy).not.toBe(b.proxy);
   const rows = f.spawned(); expect(rows.map(row => row.peer).sort()).toEqual(["codex-a", "codex-b"]);
   expect(rows.map(row => row.mcpPeer).sort()).toEqual(["codex-a", "codex-b"]);
+  expect(new Set(rows.map(row => row.mcpArgs))).toEqual(new Set([`mcp_servers.agent-hub.args=${JSON.stringify(["run", join(import.meta.dir, "../plugins/agent-hub/relay-launcher.js")])}`])); // #2137
   expect(new Set(rows.map(row => row.listen)).size).toBe(2);
   const envelopes: Envelope[] = []; f.daemon.bus.tap(event => { if (event.t === "envelope") envelopes.push(event.env); });
   for (const peer of ["codex-a", "codex-b"]) {

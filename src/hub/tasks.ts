@@ -7334,6 +7334,12 @@ export class Tasks {
       }
     };
     checkLedgerCoverage(task);
+    // #2143: the ledger is what the next round reads, so an open finding it cannot describe is refused before any write.
+    const ledgerHead = findingHead ?? reviewedHead;
+    if (by !== AREV_REVIEWER && this.canRecordInLedger(task, by, ledgerHead, withheld || reviewObserverTurn)) {
+      const unnamed = this.d.undescribedFindings?.(task, { head: ledgerHead, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), findings: parsed }) ?? [];
+      if (unnamed.length) throw new PreEffectToolRefusal(`open findings need a rationale that says what is wrong: ${unnamed.join(", ")}. The AREV ledger of this review has no earlier description of them. Re-file hub_review with a rationale on each.`);
+    }
     // #509a: an approval binds the bytes that were delivered. The files are read again now: unchanged, their hashes go on the approval; changed,
     // missing or unreadable, a reviewer's approval is refused before any write, and the person may approve the files as they are, saying so.
     let boundDeliverables: DeliverableRecord[] | undefined;

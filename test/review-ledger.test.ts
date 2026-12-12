@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildPacket, gateReport, ledgerPath, readLedger, resolveFinding } from "@staix/agent-review/core";
+import { appendPacketEvent, buildPacket, gateReport, ledgerPath, packetSettings, readLedger, recordReview, resolveFinding } from "@staix/agent-review/core";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { loadRouting } from "../src/hub/routing.ts";
@@ -9,7 +9,7 @@ import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { buildReviewBrief } from "../src/hub/review-brief.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
-import { recordHubReview, type HubReviewRecord } from "../src/hub/review-ledger.ts";
+import { recordHubReview, undescribedFindings, type HubReviewRecord } from "../src/hub/review-ledger.ts";
 import { inReview, reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #1874 V4 step 5: a head-bound hub verdict is recorded in the AREV ledger and `arev gate` answers for it.
@@ -456,4 +456,69 @@ test("#2024: an approval with an open important structured finding and no unmet 
   const out = recordHubReview(input(head, units, { findings: [finding("bugs:still-open")] }), target(dir));
   expect(out.kind).toBe("recorded");
   expect(gateReport(dir, { head }).ok).toBe(false);
+});
+
+const lastFindings = (dir: string) => { const e = readLedger(dir).findLast(row => row.type === "record"); return e?.type === "record" ? e.record.findings : []; };
+const bare = (id: string, over: Record<string, unknown> = {}) => { const { rationale: _, ...rest } = finding(id, over); return rest; };
+/** What `arev run` leaves for a PR: a record with the reviewer's text, path and anchor. */
+function arevRecord(dir: string, head: string, units: string[], pr: number, path = "src/a.ts") {
+  const bundle = buildPacket(dir, { kind: "range", base: "origin/main", head, pr });
+  appendPacketEvent(dir, bundle, packetSettings(dir, bundle));
+  const anchor = { path, side: "head" as const, selectors: [{ kind: "lineRange" as const, startLine: 1, endLine: 2 }] };
+  recordReview(dir, {
+    v: 1, packet: { id: bundle.packet.id, subject: { head, pr } },
+    reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer: "codex" },
+    coverage: { reviewed: units, skipped: [] }, verdict: "changes_requested", call: { ok: true },
+    findings: [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path, anchor, text: "The loop reads one past the end.", disposition: "open", origin: "introduced" }],
+  }, { label: "arev run", implementer: "codex" });
+  return anchor;
+}
+const hooks = (dir: string) => ({
+  reviewLedger: (_t: unknown, i: HubReviewRecord) => recordHubReview(i, target(dir)),
+  undescribedFindings: (_t: unknown, i: Pick<HubReviewRecord, "head" | "pr" | "findings">) => undescribedFindings(dir, i),
+});
+
+test("#2143: a verdict that repeats an earlier finding by id keeps its recorded text, path and anchor", async () => {
+  const { dir, head, units } = fixture();
+  const anchor = arevRecord(dir, head, units, 42);
+  const { board, tasks } = tasksFor(dir, hooks(dir));
+  const t = inReview(board, head);
+  board.update(t.id, "user", "fixture PR receipt", { sdlc: { stage: "review", pr: 42 } });
+  await tasks.review("claude", t.id, "changes_requested", "still open", undefined, undefined, { reviewed: units }, [bare("bugs:off-by-one"), finding("bugs:new")]);
+  expect(board.get(t.id)!.history.some(h => h.event === "changes_requested")).toBe(true);
+  expect(lastFindings(dir).find(f => f.id === "bugs:off-by-one")).toMatchObject({ text: "The loop reads one past the end.", path: "src/a.ts", anchor });
+  expect(lastFindings(dir).find(f => f.id === "bugs:new")).toMatchObject({ text: "bugs:new text", rationale: "bugs:new text" });
+});
+
+test("#2143: an open finding nothing describes is refused by id, and neither the board nor the ledger changes", async () => {
+  const { dir, head, units } = fixture();
+  arevRecord(dir, head, units, 41); // Another PR's description does not count.
+  const { board, tasks } = tasksFor(dir, hooks(dir));
+  const t = inReview(board, head);
+  board.update(t.id, "user", "fixture PR receipt", { sdlc: { stage: "review", pr: 42 } });
+  const before = JSON.stringify(board.get(t.id)), ledger = readFileSync(ledgerPath(dir), "utf8");
+  for (const verdict of ["changes_requested", "approved"] as const) {
+    const error = await tasks.review("claude", t.id, verdict, "no", undefined, undefined, { reviewed: units }, [bare("bugs:off-by-one", { severity: "nit" }), finding("bugs:told")]).catch((e: Error) => e);
+    expect(error).toBeInstanceOf(PreEffectToolRefusal);
+    expect((error as Error).message).toContain("bugs:off-by-one");
+    expect((error as Error).message).not.toContain("bugs:told");
+  }
+  expect(JSON.stringify(board.get(t.id))).toBe(before);
+  expect(readFileSync(ledgerPath(dir), "utf8")).toBe(ledger);
+  // The writer itself never files the placeholder either.
+  expect(() => recordHubReview(input(head, units, { findings: [bare("bugs:off-by-one")] }), target(dir))).toThrow("bugs:off-by-one");
+  expect(readFileSync(ledgerPath(dir), "utf8")).toBe(ledger);
+});
+
+test("#2143: the hub's own old placeholder is not a description, and a path withheld since is not carried", () => {
+  const { dir, head, units } = fixture();
+  arevRecord(dir, head, units, 42, "src/old.ts");
+  const item = { head, pr: 42, findings: [bare("bugs:off-by-one"), finding("bugs:second")] };
+  recordHubReview(input(head, units, { ...item, verdict: "changes_requested", reviewer: "pi" }), { ...target(dir), privatePath: path => path === "src/old.ts" });
+  const kept = lastFindings(dir)[0]!;
+  expect(kept.text).toBe("The loop reads one past the end.");
+  expect(kept.path).toBeUndefined();
+  expect(kept.anchor).toBeUndefined();
+  recordHubReview(input(head, units, { findings: [finding("bugs:x", { rationale: "bugs finding bugs:x" })], pr: 42, verdict: "changes_requested" }), target(dir));
+  expect(undescribedFindings(dir, { head, pr: 42, findings: [bare("bugs:x"), bare("bugs:off-by-one")] })).toEqual(["bugs:x"]);
 });

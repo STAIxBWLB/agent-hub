@@ -17,7 +17,8 @@ if (asuite) {
       killSignal: "SIGKILL",
     });
     if (!probe.error && probe.status === 0 && probe.stdout.trim() === CONTRACT_VERSION) {
-      process.execve!(asuite, [asuite, ...relayArgs]);
+      // The native relay falls back to server.js through this variable. Only Claude Code sets it, and an inherited one may name another plugin.
+      process.execve!(asuite, [asuite, ...relayArgs], { ...process.env, CLAUDE_PLUGIN_ROOT: import.meta.dir } as Record<string, string>);
     }
   } catch {
     // An exec can fail even after the probe succeeded, for example during an asuite update.

@@ -130,6 +130,8 @@ export interface TasksDeps {
   reviewBrief?: (task: Task) => ReviewBrief | { unavailable: string } | undefined;
   /** #1874 V4: records a head-bound verdict in the AREV ledger (the daemon wires `recordHubReview`); throws a message naming the cause and next step. */
   reviewLedger?: (task: Task, input: HubReviewRecord) => LedgerOutcome;
+  /** #2143: ids of the open findings that have neither a rationale nor an earlier description in the ledger (the daemon wires `undescribedFindings`). */
+  undescribedFindings?: (task: Task, input: Pick<HubReviewRecord, "head" | "pr" | "findings">) => string[];
   /** Current public coverage for a task's declared paths; absent when notices are disabled or no specs exist. */
   specNotice?: (task: Task) => SpecsCoverReport | undefined;
   /** Inspect spec metadata at a verified task head; undefined is authoritative quiet (no specs/stamps or review off). */

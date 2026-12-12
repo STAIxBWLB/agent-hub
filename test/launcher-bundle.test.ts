@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import { bundleInStatus } from "../src/hub/status-roster.ts";
 import { realPath } from "../src/hub/project.ts";
@@ -41,6 +41,7 @@ function fakeHub(status: Record<string, unknown>) {
   };
   return { cwd, run, requests };
 }
+const launcherOf = (bundle: string) => join(dirname(bundle), "relay-launcher.js"); // the Jcode entry starts the launcher beside the reported bundle (#2137)
 const bundleIn = (file: string) => JSON.stringify(JSON.parse(readFileSync(file, "utf8")));
 
 test("bundleInStatus accepts only an absolute path to the plugin bundle", () => {
@@ -62,11 +63,11 @@ test("ahub jcode writes the bundle the daemon reports, and its own copy only for
   const hub = fakeHub({ roster: [{ peer: "jcode", on: true }], pluginBundle: DAEMON_BUNDLE });
   const first = await hub.run("jcode", "--mode", "headless");
   expect(first.err).not.toContain("off roster"); expect(hub.requests).toContain("start");
-  expect(bundleIn(join(hub.cwd, ".jcode/mcp.json"))).toContain(DAEMON_BUNDLE);
-  expect(bundleIn(join(hub.cwd, ".jcode/mcp.json"))).not.toContain(OWN_BUNDLE);
+  expect(bundleIn(join(hub.cwd, ".jcode/mcp.json"))).toContain(launcherOf(DAEMON_BUNDLE));
+  expect(bundleIn(join(hub.cwd, ".jcode/mcp.json"))).not.toContain(launcherOf(OWN_BUNDLE));
   const older = fakeHub({ roster: [{ peer: "jcode", on: true }] });
   await older.run("jcode", "--mode", "headless");
-  expect(bundleIn(join(older.cwd, ".jcode/mcp.json"))).toContain(OWN_BUNDLE);
+  expect(bundleIn(join(older.cwd, ".jcode/mcp.json"))).toContain(launcherOf(OWN_BUNDLE));
 });
 
 test("ahub kimi --mode tui writes the bundle the daemon reports (#502)", async () => {

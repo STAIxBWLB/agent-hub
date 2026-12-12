@@ -99,6 +99,7 @@ import { overviewModel } from "../ui/overview-model.ts";
 import { matchesPolicy, policyPaths } from "./path-policy.ts";
 import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
 import { buildReviewBrief, recordHubReviewFromBrief, withCodeSymbols } from "./review-brief.ts";
+import { undescribedFindings } from "./review-ledger.ts";
 import { ArevReviewer } from "./arev-review.ts";
 import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
@@ -2077,6 +2078,7 @@ export async function startDaemon(opts: DaemonOptions) {
       const root = executionRoot(task.owner ?? "");
       return recordHubReviewFromBrief(root, input, briefPolicy(root));
     },
+    undescribedFindings: (task, input) => undescribedFindings(executionRoot(task.owner ?? ""), input),
     reviewBrief: task => {
       const root = executionRoot(task.owner ?? "");
       const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });

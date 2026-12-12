@@ -209,8 +209,9 @@ the [Quickstart](docs/quickstart.md) ("Upgrading to ...") and the
 [Changelog](CHANGELOG.md) first: some releases need a one-time step, such as
 refreshing an agent's MCP entry.
 
-The Claude plugin prefers a native agent-suite relay that advertises MCP relay
-contract v1 and falls back to its bundled relay otherwise; see
+The Claude plugin and the Codex and Jcode hub tools prefer a native agent-suite
+relay that advertises MCP relay contract v1 and fall back to the bundled relay
+otherwise; see
 [the relay contract](docs/specs/relay-contract.md).
 
 Agent CLIs update themselves. `ahub agents` shows which installed versions the hub
