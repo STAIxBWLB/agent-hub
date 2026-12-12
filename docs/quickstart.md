@@ -18,7 +18,7 @@ Or use the matching GitHub release:
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.60.1
+bun add -g github:STAIxBWLB/agent-hub#v0.60.2
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -58,6 +58,12 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+## Upgrading to 0.60.2
+
+Nothing changes until you use something new. A new guidance probe registration can declare the served model name the provider reports apart from the requested routing name, and the live pilot compares every response with that name exactly; register a new probe after the upgrade, because the runtime hash in an earlier registration no longer matches (#1226). Once a manifest with the new name is stored, recovery refuses a target without `guidance_probe_served_model`, so the project cannot go back to 0.60.1 or older while it is kept.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.60.2` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.60.1
 

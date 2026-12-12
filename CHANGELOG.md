@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.60.2
+
 - A guidance probe manifest can declare the served model name the provider reports (`qwen3.8-27b`) apart from the requested routing name, and the live pilot compares every response with that declaration exactly. Earlier manifests stay readable, and recovery refuses a daemon without `guidance_probe_served_model` while a manifest uses the new name (Refs #1226).
 
 ## 0.60.1
