@@ -34,8 +34,9 @@ raw event's own value is exported only when it is listed here:
   `done (checking)`, `check passed`, `check failed`, `check interrupted`,
   `check run passed`, `check run failed`, `integration requested`,
   `integration unresolved`, `integrated`, `reviewer changed`,
-  `reviewer unavailable`, `approved`, `changes_requested`, `reopened`,
-  `cancelled`, `merge observed`, `merged outside the hub`.
+  `reviewer unavailable`, `arev retry`, `wait recorded`, `approved`,
+  `changes_requested`, `reopened`, `cancelled`, `merge observed`,
+  `merged outside the hub`.
 - `state`: `backlog`, `proposed`, `in_progress`, `in_review`, `approved`,
   `changes_requested`, `cancelled`.
 - `class`: `plan`, `implement`, `bulk_edit`, `test`, `review`, `summarize`,

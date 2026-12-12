@@ -73,7 +73,7 @@ const EXPORT_TASK_EVENTS = [
   "proposed", "backlogged", "backlog pulled", "backlog returned", "backlog returned untouched", "planned", "reserved", "released",
   "ready", "ready held", "blocked", "assigned", "reassigned", "unassigned", "escalated", "accepted", "declined", "idle sweep",
   "done", "done (checking)", "check passed", "check failed", "check interrupted", "check run passed", "check run failed",
-  "integration requested", "integration unresolved", "integrated", "reviewer changed", "reviewer unavailable",
+  "integration requested", "integration unresolved", "integrated", "reviewer changed", "reviewer unavailable", "arev retry", "wait recorded",
   "approved", "changes_requested", "reopened", "cancelled", "merge observed", "merged outside the hub",
 ] as const;
 type ExportTaskEvent = (typeof EXPORT_TASK_EVENTS)[number];
