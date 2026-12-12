@@ -2642,7 +2642,7 @@ export class Tasks {
 
   changeRelease(by: PeerId, input: { id: number; revision: number; state?: ReleaseState; plannedStart?: number | null; cut?: number | null; ship?: number | null }): Release { return this.release.changeRelease(by, input); }
 
-  async propose(by: PeerId, input: { title?: string; detail?: string; class?: string; role?: unknown; reason?: unknown; refs?: TaskRefs; plan?: TaskPlan; owner?: PeerId; after?: unknown; urgent?: unknown; needs_network?: unknown; needs_worktree?: unknown; backlog?: unknown; draft?: unknown; goal?: unknown; [HOST_ROADMAP_DRAFT]?: unknown }, external?: GitHubSource, created?: () => void, fence?: (screenedSignals?: readonly string[]) => string | undefined, hostCreatedHook?: (task: Task) => void, preCreate?: (signals: readonly string[]) => { detail?: string } | undefined): Promise<Task> {
+  async propose(by: PeerId, input: { title?: string; detail?: string; class?: string; role?: unknown; reason?: unknown; refs?: TaskRefs; plan?: TaskPlan; owner?: PeerId; after?: unknown; urgent?: unknown; needs_network?: unknown; needs_worktree?: unknown; backlog?: unknown; draft?: unknown; goal?: unknown; [HOST_ROADMAP_DRAFT]?: unknown }, external?: GitHubSource, created?: () => void, fence?: (screenedSignals?: readonly string[]) => string | undefined, hostCreatedHook?: (task: Task) => void): Promise<Task> {
     let proposalSignals: readonly string[] | undefined;
     const requestCheck = this.requestCheck(by, fence ? () => fence(proposalSignals) : undefined);
     const detail = String(input.detail ?? "");
@@ -2753,8 +2753,7 @@ export class Tasks {
     this.warmRepository({ refs: draft.refs, plan });
     const repositoryMismatch = !this.isPii({ signals }) && this.repositories.mismatch(draft.refs, plan);
     requestCheck();
-    const preparedDetail = preCreate?.(signals)?.detail ?? draft.detail;
-    let task = this.d.board.propose(by, { ...draft, detail: preparedDetail, plan, ...(external ? { external } : {}), ...(deps.length ? { deps } : {}), ...(reserved ? { reserved } : {}), signals, ...(backlog ? { backlog: true } : {}), ...(input.draft === true ? { draft: true } : {}) }, hostCreatedHook);
+    let task = this.d.board.propose(by, { ...draft, plan, ...(external ? { external } : {}), ...(deps.length ? { deps } : {}), ...(reserved ? { reserved } : {}), signals, ...(backlog ? { backlog: true } : {}), ...(input.draft === true ? { draft: true } : {}) }, hostCreatedHook);
     if (repositoryMismatch) this.releaseNotice(`task #${task.id}: refs and plan name different repositories; check refs.repo before editing`);
     if (this.d.coordination) this.coordinationModes.set(task.id, this.d.coordination());
     created?.();
@@ -4575,23 +4574,23 @@ export class Tasks {
   /**
    * #336 (#512c): one pass over the machine-local folder triggers, on the schedules timer. Each trigger's folder is read once (never watched). The first poll of a trigger
    * records what is already there and proposes nothing, so adding a trigger to a full inbox does not flood the board; after that a file the trigger has not recorded (by
-   * real path and content hash) stages a source id and proposes ONE task through `propose` as the hub; the source bytes are committed only after the final admission fence passes.
-   * The task names the source id and never the file's name or path. A rename or a touch keeps the hash and proposes nothing. While the hub is held nothing is read or recorded.
+   * real path and content hash) is registered as a source through `register` and proposes ONE task through `propose` as the hub, which names the source id and never the
+   * file's name or path. A rename or a touch keeps the hash and proposes nothing. While the hub is held nothing is read or recorded, so the files wait for the next poll.
    * A file is recorded only after its task exists, so a failure or a hold between the two leaves it to be tried again (a crash in that window can repeat one task; it
    * never loses a file). At most MAX_NEW_PER_POLL files per trigger per pass.
    */
-  async runFolderTriggers(store: FolderStorePort, entries: readonly FolderEntry[], scan: (entry: FolderEntry) => FolderScan, stageSource: (file: ScannedFile) => { id: string; commit: () => void }, now: number, extraHold: () => boolean = () => false): Promise<FolderRunResult[]> {
+  async runFolderTriggers(store: FolderStorePort, entries: readonly FolderEntry[], scan: (entry: FolderEntry) => FolderScan, register: (file: ScannedFile) => { id: string; private: boolean }, now: number, extraHold: () => boolean = () => false): Promise<FolderRunResult[]> {
     if (this.schedulesRunning) return [];
     this.schedulesRunning = true;
     const out: FolderRunResult[] = [];
     try {
       store.prune(entries.map(entry => entry.id));
-      for (const entry of entries) out.push(await this.runFolderTrigger(store, entry, scan, stageSource, now, extraHold));
+      for (const entry of entries) out.push(await this.runFolderTrigger(store, entry, scan, register, now, extraHold));
     } finally { this.schedulesRunning = false; }
     return out;
   }
 
-  private async runFolderTrigger(store: FolderStorePort, entry: FolderEntry, scanOf: (entry: FolderEntry) => FolderScan, stageSource: (file: ScannedFile) => { id: string; commit: () => void }, now: number, extraHold: () => boolean): Promise<FolderRunResult> {
+  private async runFolderTrigger(store: FolderStorePort, entry: FolderEntry, scanOf: (entry: FolderEntry) => FolderScan, register: (file: ScannedFile) => { id: string; private: boolean }, now: number, extraHold: () => boolean): Promise<FolderRunResult> {
     const hold = () => this.schedulesHeld() || extraHold() ? "the hub is held" : undefined;
     if (hold()) return { id: entry.id, outcome: "held", tasks: [], files: 0 };
     const scan = scanOf(entry);
@@ -4633,11 +4632,8 @@ export class Tasks {
           throw new PreEffectToolRefusal(`review-class folder trigger ${entry.id} has no explicit owner; set its owner in folder_triggers, then retry`);
         }
         if (baseClass === "review" && owner) this.requireReviewOwnerAdmission({ title: entry.title, detail: admissionDetail, class: baseClass, owner });
-        const source = stageSource(file);
-        const task = await this.propose(HUB, { title: entry.title, detail: admissionDetail, class: entry.class, backlog: entry.queue === "backlog", ...(owner ? { owner } : {}) }, undefined, undefined, fence, undefined, () => {
-          source.commit();
-          return { detail: folderDetail(entry, source.id) };
-        });
+        const source = register(file);
+        const task = await this.propose(HUB, { title: entry.title, detail: folderDetail(entry, source.id), class: entry.class, backlog: entry.queue === "backlog", ...(owner ? { owner } : {}) }, undefined, undefined, fence);
         store.record(entry.id, file, task.id, now);
         tasks.push(task.id);
       } catch (caught) {

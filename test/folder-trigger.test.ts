@@ -17,7 +17,7 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { checkTriggerFolder, FolderStore, MAX_FOLDER_ENTRIES, MAX_HASH_FILES, readScanned, registerScanned, scanFolder, type FolderPolicy } from "../src/hub/folder-trigger.ts";
 import { folderDetail, folderGlobMatches, foldersConfig, FOLDER_MARKER, type FolderEntry, type ScannedFile } from "../src/hub/schedules.ts";
-import { SourceRegistry, sourceId } from "../src/hub/sources.ts";
+import { SourceRegistry } from "../src/hub/sources.ts";
 import { untilExpectDeadlineTimeoutSleep10AsyncP1 as until } from "./helpers/until.ts";
 
 // agent-hub #512c (hub task #336): the polled folder trigger. Spec: "Schedules and folder triggers (#512)".
@@ -255,7 +255,7 @@ function rig(options: { piiPatterns?: string[]; held?: () => boolean; profileDat
   cleanup.push(() => { store.close(); bus.closeJournal(); board.close(); });
   const registered: ScannedFile[] = [];
   // the function the daemon calls, over this rig's registry and patterns
-  const register = (file: ScannedFile) => { registered.push(file); return { id: sourceId(file.sha256), commit: () => { registerScanned(file, { registry, cwd: t.dir, piiPaths: t.policy.piiPaths, piiPatterns: () => options.piiPatterns ?? [] }); } }; };
+  const register = (file: ScannedFile) => { registered.push(file); return registerScanned(file, { registry, cwd: t.dir, piiPaths: t.policy.piiPaths, piiPatterns: () => options.piiPatterns ?? [] }); };
   const poll = (entries: readonly FolderEntry[] = [ENTRY], now = T0) => tasks.runFolderTriggers(store, entries, entry => scanFolder(entry, t.policy, (real, size, mtime) => store.known(entry.id, real, size, mtime)), register, now, options.held ?? (() => false));
   const made = () => board.list().filter(task => task.detail.startsWith(FOLDER_MARKER));
   return { ...t, board, tasks, store, registry, registered, poll, made };
@@ -322,7 +322,6 @@ test("a non-clear PII screen leaves a cloud-owned review-folder file unhandled f
   expect(refused!.reason).toContain("not eligible");
   expect(r.made()).toHaveLength(0);
   expect(r.store.rows(trigger.id)).toEqual([]);
-  expect(r.registry.list()).toHaveLength(0);
   expect(screens).toBe(1);
 
   const [retried] = await r.poll([trigger], T0 + 1);
@@ -330,7 +329,6 @@ test("a non-clear PII screen leaves a cloud-owned review-folder file unhandled f
   expect(retried!.tasks).toHaveLength(1);
   expect(screens).toBe(2);
   expect(r.made()).toHaveLength(1);
-  expect(r.registry.list()).toHaveLength(1);
   expect(r.store.rows(trigger.id)).toMatchObject([{ real_path: join(r.dir, "inbox", "new.txt"), task: retried!.tasks[0] }]);
 });
 
@@ -397,13 +395,12 @@ test("a hold that begins between two files stops the rest: nothing more is regis
   r.put("a.txt", "one"); r.put("b.txt", "two"); r.put("c.txt", "three");
   const tasks = r.tasks, store = r.store, scan = (entry: FolderEntry) => scanFolder(entry, r.policy, (real, size, mtime) => store.known(entry.id, real, size, mtime));
   const seen: string[] = [];
-  const holdingAfterFirst = (file: ScannedFile) => { seen.push(file.name); const bytes = readScanned(file)!; held = true; return { id: sourceId(file.sha256), commit: () => { r.registry.add({ bytes, kind: "file", origin: file.real, private: false }); } }; };
+  const holdingAfterFirst = (file: ScannedFile) => { seen.push(file.name); const added = r.registry.add({ bytes: readScanned(file)!, kind: "file", origin: file.real, private: false }); held = true; return { id: added.id, private: false }; };
   const first = (await tasks.runFolderTriggers(store, [ENTRY], scan, holdingAfterFirst, T0, () => held))[0]!;
   // the hold began while the first file was being registered: its propose fence refused the write, so nothing was proposed or recorded and the others never started
   expect(seen).toEqual(["a.txt"]);
   expect(first.tasks).toEqual([]); expect(r.made()).toHaveLength(0);
   expect(store.rows("inbox").filter(row => row.task !== null)).toEqual([]);
-  expect(r.registry.list()).toHaveLength(0);
   held = false;
   const after = (await r.poll())[0]!;
   expect(after.tasks).toHaveLength(3); expect(r.made()).toHaveLength(3);
@@ -414,7 +411,7 @@ test("a hold that begins after one file's task was written stops the next file",
   const r = rig({ held: () => held }); await r.poll();
   r.put("a.txt", "one"); r.put("b.txt", "two");
   const names: string[] = [];
-  const register = (file: ScannedFile) => { names.push(file.name); const bytes = readScanned(file)!; return { id: sourceId(file.sha256), commit: () => { r.registry.add({ bytes, kind: "file", origin: file.real, private: false }); } }; };
+  const register = (file: ScannedFile) => { names.push(file.name); const added = r.registry.add({ bytes: readScanned(file)!, kind: "file", origin: file.real, private: false }); return { id: added.id, private: false }; };
   const tasks = r.tasks, store = r.store, scan = (entry: FolderEntry) => scanFolder(entry, r.policy, (real, size, mtime) => store.known(entry.id, real, size, mtime));
   let wrote = 0;
   r.board.onChange = (_task, entry) => { if (entry.event === "backlogged" && ++wrote === 1) held = true; }; // the hold begins right after the first task is written
@@ -432,13 +429,13 @@ test("a folder pass never overlaps a schedules pass, and the guard is released a
   let entered = 0;
   const tasks = r.tasks, store = r.store, scan = (entry: FolderEntry) => scanFolder(entry, r.policy, (real, size, mtime) => store.known(entry.id, real, size, mtime));
   // the pass is synchronous up to its first await, so the guard is already taken when the call returns its promise
-  const first = tasks.runFolderTriggers(store, [ENTRY], scan, file => { entered++; const bytes = readScanned(file)!; return { id: sourceId(file.sha256), commit: () => { r.registry.add({ bytes, kind: "file", origin: file.real, private: false }); } }; }, T0);
+  const first = tasks.runFolderTriggers(store, [ENTRY], scan, file => { entered++; return { id: r.registry.add({ bytes: readScanned(file)!, kind: "file", origin: file.real, private: false }).id, private: false }; }, T0);
   expect(tasks.schedulesPending()).toBe(1);
   expect(await tasks.runFolderTriggers(store, [ENTRY], scan, () => { throw new Error("must not run"); }, T0)).toEqual([]);
   await first;
   expect(tasks.schedulesPending()).toBe(0);
   expect(entered).toBe(1);
-  expect((await tasks.runFolderTriggers(store, [ENTRY], scan, () => ({ id: "src:0123456789abcdef", commit: () => {} }), T0))[0]).toMatchObject({ outcome: "none" });
+  expect((await tasks.runFolderTriggers(store, [ENTRY], scan, () => ({ id: "src:0123456789abcdef", private: false }), T0))[0]).toMatchObject({ outcome: "none" });
 });
 
 test("two files with the same new bytes arriving before one poll propose ONE task: the first one's record suppresses the second", async () => {
@@ -521,7 +518,7 @@ test("a failure while registering leaves the file to be tried again, records no 
   r.put("a.txt", "x"); r.put("b.txt", "y");
   let failing = true;
   const tasks = r.tasks, store = r.store, scan = (entry: FolderEntry) => scanFolder(entry, r.policy, (real, size, mtime) => store.known(entry.id, real, size, mtime));
-  const flaky = (file: ScannedFile) => { if (failing && file.name === "a.txt") throw new Error("registry unavailable"); return { id: "src:0123456789abcdef", commit: () => {} }; };
+  const flaky = (file: ScannedFile) => { if (failing && file.name === "a.txt") throw new Error("registry unavailable"); return { id: "src:0123456789abcdef", private: false }; };
   const failed = (await tasks.runFolderTriggers(store, [ENTRY], scan, flaky, T0))[0]!;
   expect(failed).toMatchObject({ outcome: "failed", tasks: [], reason: "registry unavailable" });
   expect(r.made()).toHaveLength(0); expect(store.rows("inbox").map(row => row.real_path.split("/").pop())).toEqual([]);
@@ -641,7 +638,7 @@ test("a file whose bytes change between the scan and the registration is not reg
     if (!swapped && result.files.length) { swapped = true; writeFileSync(join(r.dir, "inbox", "a.txt"), "AFTER!"); } // same size, new content, after the hash was taken
     return result;
   };
-  const register = (file: ScannedFile) => ({ id: sourceId(file.sha256), commit: () => { registerScanned(file, { registry: r.registry, cwd: r.dir, piiPaths: [], piiPatterns: () => [] }); } });
+  const register = (file: ScannedFile) => registerScanned(file, { registry: r.registry, cwd: r.dir, piiPaths: [], piiPatterns: () => [] });
   const first = (await tasks.runFolderTriggers(store, [ENTRY], scan, register, T0))[0]!;
   expect(first).toMatchObject({ outcome: "failed" }); expect(first.reason).toContain("changed");
   expect(r.made()).toHaveLength(0); expect(r.registry.list()).toHaveLength(0);

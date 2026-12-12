@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { sdlcMessage } from "../src/hub/control/sdlc-messages.ts";
+import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcMode } from "../src/hub/sdlc.ts";
 import { BasePeer } from "../src/hub/peers.ts";
@@ -54,6 +56,15 @@ async function started(r: Awaited<ReturnType<typeof rig>>, input: { profile?: st
   const auditor = row.owner!;
   if (row.state !== "in_progress") r.tasks.accept(auditor, row.id);
   return { ...result, auditor, others: ["claude", "codex", "kimi"].filter(p => p !== auditor) };
+}
+async function auditStartControlReply(tasks: Tasks, input: { auditor?: string } = {}, caller: "console" | "claude" = "console"): Promise<Record<string, unknown>> {
+  const scope = { tasks, recoveryActive: () => false, stopping: false, taskOpsInFlight: 0, config: { roles: { claude: ["conductor"] } }, turns: new Map(), contextPii: () => false } as unknown as DaemonScope;
+  return new Promise(resolve => sdlcMessage(scope, {
+    sock: {} as never,
+    c: caller === "console" ? { role: "console" } as never : { role: "tools", peer: caller, toolsOwner: false } as never,
+    msg: { op: "audit-start", ...input },
+    reply: resolve,
+  } as ControlMessage));
 }
 const covered = (units: { unit: string }[], state = "covered") => units.map(u => ({ unit: u.unit, state }));
 
@@ -206,13 +217,24 @@ test("start: if the named auditor becomes ineligible after preflight, the hub ca
 test("start: failed cleanup after auditor admission changes reports a runnable cancellation command", async () => {
   const r = await rig("advise");
   const propose = r.tasks.propose.bind(r.tasks), cancel = r.tasks.cancel;
+  const cause = `owner cancellation failure ${"x".repeat(400)}`;
   r.tasks.propose = (async (...args: Parameters<typeof r.tasks.propose>) => {
     r.peers.codex.pause();
     return propose(...args);
   }) as typeof r.tasks.propose;
-  r.tasks.cancel = (async () => { throw new Error("cancel unavailable"); }) as typeof r.tasks.cancel;
+  r.tasks.cancel = (async () => { throw new Error(cause); }) as typeof r.tasks.cancel;
   try {
-    await expect(r.tasks.auditStart("user", { auditor: "codex" })).rejects.toThrow(/cancellation failed: cancel unavailable; task (\d+) remains on the board without an audit ledger; cancel it with ahub task cancel \1 --reason "security audit owner assignment failed" before retrying/);
+    const reply = await auditStartControlReply(r.tasks, { auditor: "codex" });
+    const error = String(reply.error);
+    const audit = r.board.list().find(task => task.title.startsWith("Security audit ("))!;
+    const command = `ahub task cancel ${audit.id} --reason "security audit owner assignment failed"`;
+    expect(reply.ok).toBe(false);
+    expect(error).toContain(`task ${audit.id}`);
+    expect(error).toContain("remains on the board without an audit ledger");
+    expect(error).toContain("owner cancellation failure");
+    expect(error.indexOf(command)).toBeGreaterThanOrEqual(0);
+    expect(error.indexOf(command)).toBeLessThan(error.indexOf("owner cancellation failure"));
+    expect(error.length).toBeLessThanOrEqual(300);
   } finally { r.tasks.propose = propose; r.tasks.cancel = cancel; }
   const audits = r.board.list().filter(task => task.title.startsWith("Security audit ("));
   expect(audits).toHaveLength(1);
@@ -238,10 +260,22 @@ test("start: a cancellation failure reports the retained ledgerless audit task",
   const roles = { claude: ["reviewer", "conductor"], codex: ["reviewer", "implementer"], kimi: ["reviewer"] };
   const r = await rig("advise", toml, roles);
   const auditCreate = r.board.auditCreate, cancel = r.tasks.cancel;
-  r.board.auditCreate = (() => { throw new Error("ledger unavailable"); }) as typeof r.board.auditCreate;
-  r.tasks.cancel = (async () => { throw new Error("cancel unavailable"); }) as typeof r.tasks.cancel;
+  const ledgerCause = `ledger creation failure ${"l".repeat(400)}`;
+  const cancellationCause = `ledger cleanup failure ${"c".repeat(400)}`;
+  r.board.auditCreate = (() => { throw new Error(ledgerCause); }) as typeof r.board.auditCreate;
+  r.tasks.cancel = (async () => { throw new Error(cancellationCause); }) as typeof r.tasks.cancel;
   try {
-    await expect(r.tasks.auditStart("claude", {})).rejects.toThrow(/cancellation failed: cancel unavailable; task (\d+) remains on the board without an audit ledger; cancel it with ahub task cancel \1 --reason "security audit ledger creation failed" before retrying/);
+    const reply = await auditStartControlReply(r.tasks, {}, "claude");
+    const error = String(reply.error);
+    const audit = r.board.list().find(task => task.title.startsWith("Security audit ("))!;
+    const command = `ahub task cancel ${audit.id} --reason "security audit ledger creation failed"`;
+    expect(reply.ok).toBe(false);
+    expect(error).toContain(`task ${audit.id}`);
+    expect(error).toContain("remains on the board without an audit ledger");
+    expect(error).toContain("ledger creation failure");
+    expect(error.indexOf(command)).toBeGreaterThanOrEqual(0);
+    expect(error.indexOf(command)).toBeLessThan(error.indexOf("ledger creation failure"));
+    expect(error.length).toBeLessThanOrEqual(300);
   } finally { r.board.auditCreate = auditCreate; r.tasks.cancel = cancel; }
   const audit = r.board.list().find(task => task.title.startsWith("Security audit ("));
   expect(audit).toMatchObject({ state: "in_progress", owner: "claude" });

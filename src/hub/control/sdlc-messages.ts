@@ -6,7 +6,6 @@ import type { Task } from "../board.ts";
 import { conductorPeer } from "../conductor.ts";
 import { USER, sanitize } from "../envelope.ts";
 import { hubGitSync } from "../git.ts";
-import { PI_FAILURE_TEXT_LIMIT } from "../pi-failure.ts";
 import { runSdlcCheck } from "../sdlc-check.ts";
 import { requiredChecksFor } from "../sdlc-merge.ts";
 import { releaseAuthorizationError } from "../sdlc-release-authorization.ts";
@@ -41,13 +40,6 @@ function publicDeliveryRepository(scope: DaemonScope, repo: unknown): repo is st
     || githubOriginRepository(scope.opts.cwd) === identity;
 }
 function publicReadPrivacy(scope: DaemonScope) { return JSON.stringify(scope.board.list().map(task => [task.id, scope.tasks.isPii(task), task.history.length])); }
-function auditStartError(error: unknown): string {
-  const message = sanitize(error instanceof Error ? error.message : "security audit start unavailable");
-  const recovery = /;\s*cancel it with (ahub task cancel [1-9]\d* --reason "[^"\r\n]+") before retrying$/.exec(message);
-  if (!recovery?.[1]) return message.slice(0, PI_FAILURE_TEXT_LIMIT);
-  const detail = message.slice(0, recovery.index).replace(/[;\s]+$/, "");
-  return `${recovery[1]}; ${detail}`.slice(0, PI_FAILURE_TEXT_LIMIT);
-}
 // sdlc
 export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
@@ -159,7 +151,7 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       scope.taskOpsInFlight++;
       void scope.tasks.auditStart(asker, { profile: msg.profile, since: msg.since, auditor: msg.auditor }, () => scope.recoveryActive() || scope.stopping ? "recovery or shutdown is holding task writes; retry ahub sdlc audit start after it ends" : undefined).then(
         result => reply({ ok: true, ...result }),
-        (error: Error) => reply({ ok: false, error: auditStartError(error) }),
+        (error: Error) => reply({ ok: false, error: sanitize(error.message).slice(0, 300) }),
       ).finally(() => { scope.taskOpsInFlight--; });
       return;
     }

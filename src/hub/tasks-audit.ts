@@ -309,7 +309,7 @@ export class AuditDomain {
         await this.host.cancel(task.id, HUB, { reason: "security audit owner could not take the task", expectedFlowRevision: task.history.length });
       } catch (cancelError) {
         const cause = cancelError instanceof Error ? cancelError.message : "unknown cancellation error";
-        throw new Error(`security audit task ${task.id} could not be assigned to ${auditor}; cancellation failed: ${cause}; task ${task.id} remains on the board without an audit ledger; cancel it with ahub task cancel ${task.id} --reason "security audit owner assignment failed" before retrying`);
+        throw new Error(`security audit task ${task.id} could not be assigned to ${auditor}; task ${task.id} remains on the board without an audit ledger; cancel it with ahub task cancel ${task.id} --reason "security audit owner assignment failed" before retrying; cancellation failed: ${cause}`);
       }
       throw new Error(`security audit task ${task.id} could not be assigned to ${auditor}; the task was cancelled; retry with ahub sdlc audit start --auditor <peer>`);
     }
@@ -324,7 +324,7 @@ export class AuditDomain {
         await this.host.cancel(task.id, HUB, { reason: "security audit ledger could not be created", expectedFlowRevision: task.history.length });
       } catch (cancelError) {
         const cancelCause = cancelError instanceof Error ? cancelError.message : "unknown cancellation error";
-        throw new Error(`security audit ledger could not be created for task ${task.id}: ${cause}; cancellation failed: ${cancelCause}; task ${task.id} remains on the board without an audit ledger; cancel it with ahub task cancel ${task.id} --reason "security audit ledger creation failed" before retrying`);
+        throw new Error(`security audit ledger could not be created for task ${task.id}; task ${task.id} remains on the board without an audit ledger; cancel it with ahub task cancel ${task.id} --reason "security audit ledger creation failed" before retrying; ledger creation failed: ${cause}; cancellation failed: ${cancelCause}`);
       }
       throw new Error(`security audit ledger could not be created for task ${task.id}: ${cause}; the task was cancelled; retry ahub sdlc audit start after the ledger storage problem is resolved`);
     }
