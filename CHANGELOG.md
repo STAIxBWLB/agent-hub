@@ -11,6 +11,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - `ahub status` follows `ahub agents trust` and its `--revoke` at once: the state of an agent CLI outside the verified versions is judged against the current trust record when it is shown or announced, instead of keeping the state of the last daily check, so a trusted version no longer stays listed as refused (Refs #2141).
 - The fresh Codex reviewer can read the checkout with its shell (Codex 0.177.3 rejected every command): commands run inside the read-only review sandbox without an approval request that nobody can answer, and escalation stays refused (#2146).
 - Codex 0.177.3 is a verified reviewer version, so the fresh Codex reviewer starts on it without `ahub agents trust`; 0.172.0, 0.173.0 and 0.174.0 stay refused (Refs #888).
+- `hub_review` no longer records an open finding as a bare id in the AREV ledger: a finding repeated without a rationale keeps the text, path and anchor already recorded for it in that PR, and one with no earlier description is refused by id before anything is written (Refs #2143).
 
 ## 0.61.0
 
