@@ -5,6 +5,7 @@ import { hubHome } from "../../hub/project.ts";
 import { goalCommand } from "../memory.ts";
 import { memoryIndexExists } from "../../hub/memory-profile.ts";
 import { asciiMarkers } from "../console-state.ts";
+import { daemonRestart, globalCliVersion } from "../console-versions.ts";
 import { renderStatus, renderStatusDefault } from "../output.ts";
 import { launcherOf } from "../terminal-recovery.ts";
 import type { CommandContext } from "../command-context.ts";
@@ -28,7 +29,7 @@ export async function run({ args, caller, connect, cwd, stateDir, outputOptions,
       }
       const quota = await hub.request({ t: "budget" });
       // CLI output standard v1: the default view answers "is it OK, and what do I do next"; every detail the older view printed stays behind --verbose (and --full, which adds the long ids).
-      const data = { ...status, budget: quota.budget ?? {} };
+      const data = { ...status, budget: quota.budget ?? {}, daemonRestart: daemonRestart(status.version, globalCliVersion(), cwd) };
       printOutput(options.verbose || options.full ? renderStatus(data, options.columns, Date.now(), options.full, asciiMarkers(process.env, args.includes("--ascii"))) : renderStatusDefault(data, options.columns, Date.now(), asciiMarkers(process.env, args.includes("--ascii"))), options.color);
       if (status.needs) { const pet = loadPetConfig(cwd); if (pet.enabled) console.log(renderPet(petView(status), false, pet.character)); }
       // #258: open long-term tasks and who holds them, as of this machine's last memory sync.
