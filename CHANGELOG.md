@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- `ahub status` and the console's Peers panel say when the running daemon is older than the global `ahub` on PATH, with the restart command for that project; an unknown version is never flagged and `status --json` is unchanged. An AREV run that fails with `unknown suite launcher` names the older daemon and the restart (Refs #2109).
+- `ahub status` and the console's Peers panel say when the running daemon is older than the global `ahub` on PATH, with the restart command for that project; an unknown version is never flagged and `status --json` is unchanged. That is the surface for a daemon already stuck on an old release. From this release on, the daemon's own message for an AREV run that fails with `unknown suite launcher` also names the older daemon and the restart; a daemon that started on an earlier release keeps its old message until it restarts (Refs #2109).
 
 ## 0.61.0
 
