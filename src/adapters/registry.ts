@@ -6,6 +6,7 @@ import { builtinCliEntries } from "./definitions/native-cli-entry.ts";
 import { builtinPreview } from "./definitions/native-cli-preview.ts";
 import { DAEMON_PORTS } from "./definitions/native-factories.ts";
 export { DAEMON_PORTS };
+export { createAdapterRouteAdmissionRegistry } from "./definitions/native-route-admission.ts";
 import { NATIVE_BUILTIN_DEFINITIONS_WITHOUT_QWEN } from "./definitions/builtin-metadata.ts";
 import { QWEN_DEFINITION } from "./definitions/qwen.ts";
 import { configuredAcpDefinitions, declaredConfiguredFactory } from "./configured-acp.ts";

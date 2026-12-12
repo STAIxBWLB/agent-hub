@@ -9,7 +9,8 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 import { OmniRoute } from "../src/omniroute/client.ts";
-import { PI_ROUTE_SUCCESS_MS, createPiRouteAdmission, piOwnerRouteReady, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
+import { createAdapterRouteAdmissionRegistry } from "../src/adapters/registry.ts";
+import { PI_ROUTE_SUCCESS_MS, createPiRouteAdmission, createPiOwnerRouteAdmissionPort, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
 import { untilExpectDeadline3000Sleep5P1 } from "./helpers/until.ts";
 
 const models = ["hub/auto", "dgx/coding", "dgx/fast", "mlx/fast"];
@@ -40,6 +41,34 @@ test("admission and delivery share one class-aware route resolver", () => {
   expect(resolvePiLaunchAlias({ ...defaults, classBackend: "dgx", taskClass: "test" })).toBe("dgx/fast");
   expect(resolvePiLaunchAlias({ ...defaults, classBackend: "mlx", backend: "dgx" })).toBe("dgx/coding");
   expect(resolvePiLaunchAlias({ ...defaults, backend: "dgx", model: "mlx/fast" })).toBe("mlx/fast");
+  expect(resolvePiLaunchAlias({ ...defaults, backend: "dgx", runtimeModel: "mlx/fast" })).toBe("mlx/fast");
+});
+
+test("a DGX launch with a runtime MLX override probes and admits MLX", async () => {
+  let probed: string | undefined;
+  const gate = createPiRouteAdmission({ now: () => 0, successMs: 60, retryMs: 10 });
+  const ready = createPiOwnerRouteAdmissionPort({
+    backend: "dgx", runtimeModel: () => "mlx/fast", models,
+    probe: alias => ({ key: alias, probe: async () => { probed = alias; return "ok"; } }),
+    ready: gate.ready,
+    classBackend: () => undefined,
+    mlxEnabled: () => true,
+    disabledMlxPolicyProblem: () => undefined,
+  });
+  expect(ready({ class: "implement" })).toBe(false);
+  await tick();
+  expect(probed).toBe("mlx/fast");
+  expect(ready({ class: "implement" })).toBe(true);
+});
+
+test("adapter route admission is resolved by daemon engine and current owner identity", () => {
+  const registry = createAdapterRouteAdmissionRegistry();
+  const pi = new OfferPeer("pi");
+  const other = new OfferPeer("pi");
+  registry.register("pi-rpc", pi, task => task.class !== "implement");
+  expect(registry.ownerReady("pi-rpc", pi, { class: "implement" })).toBe(false);
+  expect(registry.ownerReady("pi-rpc", other, { class: "implement" })).toBe(true);
+  expect(registry.ownerReady("codex-appserver", pi, { class: "implement" })).toBe(true);
 });
 
 test("AC1: an unavailable class route is not offered and stalls route_unavailable, a healthy class is offered", async () => {
@@ -211,11 +240,15 @@ test("a resolver error or an empty route list never reads as an unverified route
   let probes = 0;
   const gate = createPiRouteAdmission({ now: () => 0, successMs: 60, retryMs: 10 });
   const probe = () => ({ key: "k", probe: async () => { probes++; return "ok" as const; } });
-  expect(piOwnerRouteReady({ resolve: () => { throw new Error("bad config"); }, models, probe, ready: gate.ready })).toBe(true);
-  expect(piOwnerRouteReady({ resolve: () => "hub/auto", models: ["hub/auto"], probe, ready: gate.ready })).toBe(true);
+  const port = (runtimeModel: string | undefined, availableModels: readonly string[]) => createPiOwnerRouteAdmissionPort({
+    backend: "auto", runtimeModel: () => runtimeModel, models: availableModels, probe, ready: gate.ready,
+    classBackend: () => undefined, mlxEnabled: () => true, disabledMlxPolicyProblem: () => undefined,
+  });
+  expect(port("unknown", models)({ class: "implement" })).toBe(true);
+  expect(port(undefined, ["hub/auto"])({ class: "implement" })).toBe(true);
   await tick();
   expect(probes).toBe(0);
-  expect(piOwnerRouteReady({ resolve: () => "dgx/coding", models, probe, ready: gate.ready })).toBe(false);
+  expect(port("dgx/coding", models)({ class: "implement" })).toBe(false);
   await tick();
   expect(probes).toBe(1);
 });
