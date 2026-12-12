@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Board } from "../src/hub/board.ts";
+import { Board, type Task } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { HUB } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
@@ -54,7 +54,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string } = {}) {
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -84,7 +84,7 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   const board = new Board(join(scratch("ahub-arev-db-"), "hub.db")); boards.push(board);
   const notices: string[] = [];
   const logs: string[] = [];
-  const tasks = new Tasks({ board, bus, reviewAuthority: opts.reviewAuthority, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: line => notices.push(line) });
+  const tasks: Tasks = new Tasks({ board, bus, reviewAuthority: opts.reviewAuthority, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: line => notices.push(line), ...(opts.noRetry ? {} : { arevRetry: (task: Task) => reviewer.retry(task) }), ...(opts.roles ? { roles: opts.roles } : {}) });
   await tasks.propose("claude", { title: "fix the parser", class: "implement", refs: {} });
   await tasks.assignTo(1, "claude", "user", true, "reviewer");
   tasks.accept("local", 1);
@@ -486,4 +486,87 @@ test("the runner starts the arev executable under the name arev, even when its r
   writeFileSync(join(dir, "run"), `ps -o args= -p $$ > '${out}'\n`);
   reviewer.request(board.get(1)!); await settle();
   expect(readFileSync(out, "utf8").trim().split(/\s+/)[0]).toBe("arev");
+});
+
+// #2124: a head AREV stopped on gets one more run on request, and the stop notice says why it stopped.
+const retryRig = async (opts: Parameters<typeof rig>[0] = {}) => {
+  const state = { attempts: 0, stderr: "reviewer failed: quota\nuntil Monday " + "x".repeat(400) };
+  const r = await rig({ roles: { codex: ["conductor"] }, run: async () => { state.attempts++; return { code: 1, stderr: state.stderr }; }, ...opts });
+  const exhaust = async () => { for (let i = 0; i < 4; i++) { r.reviewer.pass(); await r.settle(); } };
+  const ask = (by = "user") => r.tasks.assignTo(1, "arev", by, true, "reviewer");
+  return { ...r, state, exhaust, ask, stops: () => r.notices.filter(line => line.includes("AREV stopped after")) };
+};
+
+test("#2124 the stop notice carries the last failure in one bounded line and the exact retry", async () => {
+  const { exhaust, stops } = await retryRig();
+  await exhaust();
+  expect(stops()).toHaveLength(1);
+  expect(stops()[0]).toContain("Last failure: reviewer failed: quota until Monday x");
+  expect(stops()[0]).not.toContain("\n");
+  expect(stops()[0]).not.toContain("x".repeat(201));
+  expect(stops()[0]).toContain("ahub task assign 1 arev --role reviewer");
+});
+
+for (const by of ["user", "codex"]) test(`#2124 a retry by ${by === "user" ? "the person" : "the conductor"} starts exactly one run and is recorded`, async () => {
+  const { board, settle, state, exhaust, ask, stops, head } = await retryRig();
+  await exhaust();
+  expect(state.attempts).toBe(2);
+  await ask(by); await settle();
+  expect(state.attempts).toBe(3);
+  await exhaust();
+  expect(state.attempts).toBe(3);
+  expect(stops()).toHaveLength(2);
+  expect(stops()[1]).toContain("stopped after 3 failed attempts");
+  const task = board.get(1)!;
+  expect(task).toMatchObject({ state: "in_review", reviewer: "claude" });
+  expect(task.history.filter(entry => entry.event === "arev retry")).toMatchObject([{ by, note: `one more AREV run requested for ${head}` }]);
+});
+
+test("#2124 a retry that records a verdict applies it", async () => {
+  let fail = true;
+  const { board, settle, exhaust, ask, runs } = await retryRig({ verdict: "approved", run: async job => {
+    if (fail) return { code: 1, stderr: "down" };
+    const child = Bun.spawn(job.argv, { cwd: job.cwd, env: process.env as Record<string, string>, stderr: "pipe" });
+    return { code: await child.exited, stderr: await new Response(child.stderr).text() };
+  } });
+  await exhaust();
+  fail = false;
+  await ask(); await settle();
+  expect(runs()).toHaveLength(1);
+  expect(board.get(1)).toMatchObject({ state: "approved", reviewer: "arev" });
+  await expect(ask()).rejects.toThrow("there is no run to retry");
+});
+
+test("#2124 a retry whose host is unavailable keeps its one attempt for the next pass", async () => {
+  const { reviewer, settle, state, exhaust, ask } = await retryRig();
+  await exhaust();
+  state.stderr = "No selected reviewer executable is available";
+  await ask(); await settle();
+  state.stderr = "reviewer failed";
+  reviewer.pass(); await settle();
+  expect(state.attempts).toBe(4); // two counted, one uncounted, the requested one
+  await exhaust();
+  expect(state.attempts).toBe(4);
+});
+
+test("#2124 a retry is refused, unrecorded, for another peer, an unstopped head, a run in flight and an existing record", async () => {
+  let hold: Promise<void> | undefined, letGo = () => {};
+  const { board, reviewer, settle, exhaust, ask, state, dir, head } = await retryRig({ slot: async () => { await hold; return () => {}; } });
+  const before = board.get(1)!.history.length;
+  await expect(ask()).rejects.toThrow("AREV has not stopped for");
+  hold = new Promise(resolve => { letGo = resolve; });
+  reviewer.pass();
+  await expect(ask()).rejects.toThrow("an AREV run is in flight");
+  letGo(); hold = undefined; await settle();
+  await exhaust();
+  await expect(ask("claude")).rejects.toThrow("only the console user or the configured conductor");
+  await seedRecord(dir, head, undefined, "local");
+  await expect(ask()).rejects.toThrow(`exists for ${head}`);
+  expect(state.attempts).toBe(2);
+  expect(board.get(1)!.history).toHaveLength(before);
+});
+
+test("#2124 naming arev on a hub that does not run AREV names hub_review, never an attachment", async () => {
+  const { ask } = await rig({ noRetry: true }).then(r => ({ ask: () => r.tasks.assignTo(1, "arev", "user", true, "reviewer") }));
+  await expect(ask()).rejects.toThrow("this hub does not run AREV, so there is no run to retry; give the verdict through hub_review");
 });

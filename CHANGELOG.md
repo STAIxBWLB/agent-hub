@@ -6,6 +6,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The hub accepts agent-review core contract major 3 as well as 2, so agent-review 0.26.0 loads once it is published. The declared range stays `>=0.25.0 <1.0.0` (Refs #2131).
 - A Pi implementer offer waits for a fresh success on the model route it will use: with none yet, a failure or an expired success Pi is skipped for that offer, a probe starts, and the stall is `route_unavailable` when no other owner can take it. No verdict is stored; a success counts for four minutes, and the 60-second release pass offers the held task again once the route recovers, to the named owner if the proposal named one (Refs #1973).
+- When AREV stops after two failed runs of a filed head, the notice gives the last failure reason, and the person (`ahub task assign <id> arev --role reviewer`) or the configured conductor (`hub_task_assign`) can start exactly one more run. The request is recorded in the task history and refused with the next step while a run is in flight or once a record exists; naming `arev` as reviewer no longer answers "not attached" (Refs #2124).
+- A conductor in a private turn can no longer assign or escalate a task or start a peer through any transport; the Pi and control-socket paths did not check the turn (Refs #2124).
 
 ## 0.60.2
 

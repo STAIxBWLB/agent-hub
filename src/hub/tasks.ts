@@ -181,6 +181,7 @@ QUIET_EVENTS.add("check run failed");
 QUIET_EVENTS.add("PR thread reply"); // A GitHub reply receipt does not invalidate an in-flight completion check.
 QUIET_EVENTS.add("wait recorded"); // #1454: a recorded wait moves nothing; it only suspends the idle-owner ladder, so it must not turn a running check into "check finished late".
 QUIET_EVENTS.add("shell branch bound"); // #880: the hub's host-observed branch binding (#845) is bookkeeping; it neither moves nor settles the task.
+QUIET_EVENTS.add("arev retry"); // #2124: a requested review run moves nothing; its verdict does.
 /** The records of the `done (checking)` entry a passed check now completes: what the owner delivered then (#509a). */
 const latestPendingDeliverables = (task: Task): DeliverableRecord[] | undefined => {
   const checking = task.history.findLastIndex(entry => entry.event === "done (checking)");
@@ -7699,6 +7700,17 @@ export class Tasks {
     };
   }
 
+  /** #2124: AREV is no peer, so naming it as the reviewer asks for one more run of a head it stopped on. The reviewer field and any open review request stay as they are. */
+  private retryArev(task: Task, by: PeerId, preEffect: boolean, revision?: number): Task {
+    const Refusal = preEffect ? PreEffectToolRefusal : Error;
+    if (!this.d.arevRetry) throw new Refusal(`task #${task.id}: this hub does not run AREV, so there is no run to retry; give the verdict through hub_review`);
+    let start: () => void;
+    try { start = this.d.arevRetry(task); } catch (error) { throw new Refusal(error instanceof Error ? error.message : String(error)); }
+    const next = this.d.board.update(task.id, by, "arev retry", {}, `one more AREV run requested for ${task.refs.commit}`, {}, revision);
+    this.releaseNotice(`task #${task.id}: the AREV retry is recorded but did not start; the hub tries again on its next pass`, start);
+    return next;
+  }
+
   /** Caller authority is checked by the daemon; keep the real actor in task history. */
   async assignTo(id: unknown, peer: PeerId, by: PeerId = USER, preEffect = false, role: TaskAssignmentRole = "owner", expectedFlowRevision?: number): Promise<Task> {
     requireLocalTaskPeer(by); requireLocalTaskPeer(peer);
@@ -7724,6 +7736,7 @@ export class Tasks {
     queueAssignment?.current();
     const task = this.need(id, role === "owner", preEffect);
     this.checkFlowRevision(task, expectedFlowRevision, preEffect);
+    if (role === "reviewer" && peer === AREV_REVIEWER) return this.retryArev(task, by, preEffect, expectedFlowRevision);
     // #1176: routing hands a person-run leg to nobody, so naming an owner would only be a silent no-op plus a stall report. Refused for the conductor and planner (they are agents) and for the person alike: the person clears the mark first.
     if (role === "owner" && task.needsPerson) throw new (preEffect ? PreEffectToolRefusal : Error)(`task #${task.id} is a person-run leg: no agent is named its owner. Clear the mark first (ahub backlog plan ${task.id} <revision> '{"needsPerson":false}' <reason>), then assign it`);
     if (!this.d.bus.isRostered(peer)) throw new (preEffect ? PreEffectToolRefusal : Error)(`${peer} is off roster; add it to the roster before assigning work`);

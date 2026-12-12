@@ -484,6 +484,14 @@ assignment supersedes an escalation or offline relay, the stale success result
 and decision note are suppressed, but the former owner is still told the current
 owner and to stop working.
 
+When AREV fails twice on a filed head, the hub stops and its notice gives the last
+failure reason. After fixing the cause, run `ahub task assign <id> arev --role reviewer`
+(the conductor: `hub_task_assign` with peer `arev` and role `reviewer`) to start exactly
+one more run for that head. The task history records it as `arev retry`, and the reviewer
+stays as it was. The request is refused, with the next step, while a run is in flight,
+once a record exists, or while the hub still retries by itself. `hub_review` stays the
+override (#2124).
+
 `ahub task assign <id> <peer> [--role owner|reviewer] [--revision N]` uses a
 checked console operation when a revision is present. Without it, existing CLI
 behavior is unchanged. `ahub queue resolve ... [--revision N]` uses the supplied

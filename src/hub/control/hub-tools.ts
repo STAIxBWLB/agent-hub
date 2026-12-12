@@ -127,7 +127,7 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
     throw new PreEffectToolRefusal("hub_task_propose is not available while working on a PII task: its text must not leave this machine");
   }
   if (CONDUCTOR_TOOL_NAMES.has(op)) {
-    if (piiTurn && ["hub_task_assign", "hub_task_escalate", "hub_peer_start"].includes(op)) throw new PreEffectToolRefusal("conductor mutations are unavailable during a PII turn");
+    if ((piiTurn || scope.turns.get(by)?.private) && ["hub_task_assign", "hub_task_escalate", "hub_peer_start"].includes(op)) throw new PreEffectToolRefusal("conductor mutations are unavailable during a PII turn");
     const result = await scope.conductor.execute(by, op, a);
     const shown = op === "hub_task_show" && result && typeof result === "object" ? scope.board.get(Number(a.id)) : undefined;
     return JSON.stringify(shown ? { ...reviewerView(scope, by, result as Record<string, unknown>), ...briefField(scope, shown) } : result);

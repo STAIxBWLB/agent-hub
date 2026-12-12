@@ -679,6 +679,33 @@ test("Pi conductor entry validation refusals settle receipts before assignment o
 });
 
 
+test("a Pi conductor in a private turn cannot assign, retry AREV, escalate or start a peer (#2124)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-private-conductor-"));
+  const config = { ...DEFAULT_CONFIG, roles: { ...DEFAULT_CONFIG.roles, pi: ["implementer", "verifier", "conductor"] },
+    pi: { ...DEFAULT_CONFIG.pi, enabled: true, cmd: [process.execPath, fakePi(dir)] } };
+  const { stateDir, daemon, console_ } = await hub(config);
+  const board = new Board(join(stateDir, "hub.db")); cleanup.push(() => board.close());
+  const open = board.propose("claude", { title: "open", class: "implement" });
+  const held = board.propose("claude", { title: "held", class: "implement" });
+  board.update(held.id, "hub", "private fixture", { owner: "pi", state: "in_progress", signals: ["pii_path"] });
+  const before = board.get(open.id)!.history.length;
+  expect((await console_.request({ t: "start", peer: "pi", args: { mode: "headless" } })).ok).toBe(true);
+  const peer = daemon.bus.peers.get("pi") as PiPeer, launch = peer.tuiLaunch!;
+  await fetch(`${launch.env.AGENTHUB_PI_BRIDGE_URL}/event`, { method: "POST", headers: {
+    authorization: `Bearer ${launch.env.AGENTHUB_PI_BRIDGE_TOKEN}`, "content-type": "application/json",
+  }, body: JSON.stringify({ type: "agent_start", generation: 1 }) });
+  for (let i = 0; i < 200 && daemon.bus.stateOf("pi") !== "busy"; i++) await Bun.sleep(5);
+  expect(daemon.bus.stateOf("pi")).toBe("busy");
+  for (const [name, args, callId] of [
+    ["hub_task_assign", { id: open.id, peer: "arev", role: "reviewer" }, "private-arev"],
+    ["hub_task_assign", { id: open.id, peer: "codex" }, "private-owner"],
+    ["hub_task_escalate", { id: open.id }, "private-escalate"],
+    ["hub_peer_start", { peer: "codex", mode: "headless" }, "private-start"],
+  ] as const) expect(await piToolCall(peer, name, args, callId)).toEqual({ text: "error: conductor mutations are unavailable during a PII turn", failed: true });
+  expect(board.get(open.id)!.history).toHaveLength(before);
+});
+
+
 test("a watchdog Pi teardown gives inspection and ahub pi guidance rather than claiming a requested person stop (#255)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-watchdog-notice-"));
   const config = { ...DEFAULT_CONFIG, watchdog_ms: 50, pi: { ...DEFAULT_CONFIG.pi, enabled: true, auto_start: false, cmd: [process.execPath, fakePi(dir)] } };

@@ -186,6 +186,8 @@ export interface TasksDeps {
   /** #223 R2: a reviewer-only instance gets review facts, not the builder's done summary. */
   reviewOnly?: (peer: PeerId) => boolean;
   arevReview?: boolean;
+  /** #2124: admit one more AREV run for a stopped head. Throws the reason it cannot start, before any write; the result starts it. Absent when this hub does not run AREV. */
+  arevRetry?: (task: Task) => () => void;
   /** #223: captured when a verdict call starts; a non-undefined result refuses the verdict at every later check. */
   reviewAuthority?: (by: PeerId, task: number) => (() => string | undefined) | undefined;
   /** Host-captured current-child authority, rechecked before an admitted async tool first commits effects. */
