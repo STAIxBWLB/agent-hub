@@ -1,4 +1,7 @@
+import { safeModelLabel } from "../omniroute/usage.ts";
+import type { TaskState } from "./board.ts";
 import { EVENTS_SCHEMA, type HubEvent } from "./events.ts";
+import { CLASSES, type TaskClass } from "./task-classes.ts";
 
 /** Required event fields are checked for presence. Only the export fields below can leave the log. */
 const REQUIRED_FIELDS = {
@@ -65,18 +68,49 @@ const REQUIRED_FIELDS = {
 
 const USAGE_FIELDS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "totalTokens", "reasoningTokens"] as const;
 type Usage = Partial<Record<(typeof USAGE_FIELDS)[number] | "tokens", number>>;
+/** The closed sets `docs/events.md` lists (#2129). A board event outside them leaves the row without `event`, never as text. */
+const EXPORT_TASK_EVENTS = [
+  "proposed", "backlogged", "backlog pulled", "backlog returned", "backlog returned untouched", "planned", "reserved", "released",
+  "ready", "ready held", "blocked", "assigned", "reassigned", "unassigned", "escalated", "accepted", "declined", "idle sweep",
+  "done", "done (checking)", "check passed", "check failed", "check interrupted", "check run passed", "check run failed",
+  "integration requested", "integration unresolved", "integrated", "reviewer changed", "reviewer unavailable", "arev retry", "wait recorded",
+  "approved", "changes_requested", "reopened", "cancelled", "merge observed", "merged outside the hub",
+] as const;
+type ExportTaskEvent = (typeof EXPORT_TASK_EVENTS)[number];
+const TASK_STATES = { backlog: true, proposed: true, in_progress: true, in_review: true, approved: true, changes_requested: true, cancelled: true } satisfies Record<TaskState, true>;
+
 export interface EventExportFields {
   at: string;
   kind: HubEvent["type"];
   taskId?: number;
   turnId?: string;
+  event?: ExportTaskEvent;
+  state?: TaskState;
+  class?: TaskClass;
   usage?: Usage;
+  provider?: string;
+  servedModel?: string;
   pii: boolean;
   private: boolean;
 }
 
 function nonnegative(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function member<T extends string>(values: readonly T[], value: unknown): T | undefined {
+  return values.find(known => known === value);
+}
+
+/** The optional fields of a row that is not PII; a value outside its set or bound is left out and the row stays (#2129). */
+function labels(kind: HubEvent["type"], raw: Record<string, unknown>): Pick<EventExportFields, "event" | "state" | "class" | "provider" | "servedModel"> {
+  if (kind === "task") {
+    const event = member(EXPORT_TASK_EVENTS, raw.event), state = member(Object.keys(TASK_STATES) as TaskState[], raw.state), taskClass = member(CLASSES, raw.class);
+    return { ...(event ? { event } : {}), ...(state ? { state } : {}), ...(taskClass ? { class: taskClass } : {}) };
+  }
+  if (kind !== "usage") return {};
+  const provider = safeModelLabel(raw.provider), servedModel = safeModelLabel(raw.servedModel);
+  return { ...(provider ? { provider } : {}), ...(servedModel ? { servedModel } : {}) };
 }
 
 export function projectEventRow(line: string): EventExportFields | undefined {
@@ -110,12 +144,14 @@ export function projectEventRow(line: string): EventExportFields | undefined {
       if (nonnegative(count)) usage[key] = count;
     }
   }
+  const pii = raw.pii === true || kind === "pii_screen" && raw.label === "pii";
   return {
     at: new Date(at).toISOString(), kind,
     ...(nonnegative(task) && task > 0 ? { taskId: task } : {}),
     ...(typeof turn === "string" ? { turnId: turn } : {}),
     ...(Object.keys(usage).length ? { usage } : {}),
-    pii: raw.pii === true || kind === "pii_screen" && raw.label === "pii",
+    ...(pii ? {} : labels(kind, raw)),
+    pii,
     private: raw.private === true,
   };
 }
