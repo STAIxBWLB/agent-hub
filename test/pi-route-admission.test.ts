@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Board } from "../src/hub/board.ts";
@@ -11,6 +11,7 @@ import type { Envelope } from "../src/hub/envelope.ts";
 import { OmniRoute } from "../src/omniroute/client.ts";
 import { createAdapterRouteAdmissionRegistry } from "../src/adapters/registry.ts";
 import { PI_ROUTE_SUCCESS_MS, createPiRouteAdmission, createPiOwnerRouteAdmissionPort, resolvePiLaunchAlias } from "../src/hub/pi-route-admission.ts";
+import { ModelOverrides, ModelOverrideLatches } from "../src/hub/model-overrides.ts";
 import { untilExpectDeadline3000Sleep5P1 } from "./helpers/until.ts";
 
 const models = ["hub/auto", "dgx/coding", "dgx/fast", "mlx/fast"];
@@ -59,6 +60,38 @@ test("a DGX launch with a runtime MLX override probes and admits MLX", async () 
   await tick();
   expect(probed).toBe("mlx/fast");
   expect(ready({ class: "implement" })).toBe(true);
+});
+
+test("idle admission reads the current override after set or clear before delivery", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-route-model-"));
+  const overrides = new ModelOverrides(join(dir, "hub.db"));
+  const latches = new ModelOverrideLatches(overrides), owner = {}, checked: string[][] = [];
+  const ready = createPiOwnerRouteAdmissionPort({
+    backend: "dgx", runtimeModel: () => overrides.get("pi")?.model, models,
+    probe: alias => ({ key: alias, probe: async () => "ok" as const }),
+    ready: routes => { checked.push(routes.map(route => route.key)); return true; },
+    classBackend: () => undefined, mlxEnabled: () => true, disabledMlxPolicyProblem: () => undefined,
+  });
+  try {
+    const daemon = readFileSync(join(import.meta.dir, "../src/hub/daemon.ts"), "utf8");
+    expect(daemon).toContain("runtimeModel: () => modelOverrides.get(peer)?.model,");
+    expect(daemon).not.toContain("runtimeModel: () => modelSelection(peer).model,");
+
+    expect(ready({ class: "implement" })).toBe(true);
+    expect(checked.at(-1)).toEqual(["dgx/coding"]);
+    overrides.set("pi", "mlx/fast", 1);
+    expect(ready({ class: "implement" })).toBe(true);
+    expect(checked.at(-1)).toEqual(["mlx/fast"]);
+    expect(latches.capture("pi", owner, {}, () => true).model).toBe("mlx/fast");
+
+    overrides.clear("pi");
+    expect(ready({ class: "implement" })).toBe(true);
+    expect(checked.at(-1)).toEqual(["dgx/coding"]);
+    expect(latches.capture("pi", owner, {}, () => true).model).toBeUndefined();
+  } finally {
+    overrides.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("adapter route admission is resolved by daemon engine and current owner identity", () => {

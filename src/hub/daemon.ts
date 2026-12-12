@@ -6206,7 +6206,7 @@ export async function startDaemon(opts: DaemonOptions) {
       routeAdmissionRegistry.register("pi-rpc", pi, createPiOwnerRouteAdmissionPort({
         backend: backend as "auto" | "dgx" | "mlx",
         ...(args.model ? { model: args.model } : {}),
-        runtimeModel: () => modelSelection(peer).model,
+        runtimeModel: () => modelOverrides.get(peer)?.model,
         models: modelRelay.models,
         probe: modelRelay.routeProbe,
         ready: routes => piRouteAdmission.ready(routes),
