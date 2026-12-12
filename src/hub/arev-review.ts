@@ -97,6 +97,8 @@ async function defaultHeadOf(root: string, pr: number | undefined, signal?: Abor
 const FULL = /^[a-f0-9]{40}$/;
 const HEAVY_WAIT_MS = 30 * 60_000;
 const REASON_CHARS = 200;
+/** Counted reviewer runs a head gets without a request. */
+const ATTEMPTS = 2;
 const oneLine = (value: unknown): string => String(value instanceof Error ? value.message : value ?? "").replace(/[^\x20-\x7e]+/g, " ").replace(/\s+/g, " ").trim().slice(0, REASON_CHARS);
 
 /** The newest record of the AREV ledger at `head` (and `pr` when given), with the gate's answer for it. Throws the reason the gate cannot answer. */
@@ -201,6 +203,8 @@ export class ArevReviewer {
   /** (task, head, reason) a notice was already sent for: one conductor notice per cause, not one per retry pass. */
   private readonly told = new Set<string>();
   private readonly failures = new Map<string, number>();
+  /** (task, head) whose counted attempts may pass ATTEMPTS, by one for each requested retry (#2124). */
+  private readonly limits = new Map<string, number>();
   private readonly abort = new AbortController();
   private stopped = false;
   constructor(private readonly d: ArevReviewDeps) {}
@@ -215,6 +219,30 @@ export class ArevReviewer {
     if (this.inflight.has(key)) return;
     const job = this.execute(task.id, head).catch(error => this.d.log(`task #${task.id}: AREV review failed unexpectedly (${oneLine(error)})`)).finally(() => this.inflight.delete(key));
     this.inflight.set(key, job);
+  }
+
+  /**
+   * #2124: one more run for a head AREV stopped on. Throws the reason it cannot start, before any write; the returned function starts the run once
+   * the caller has recorded the request. A start that cannot run yet (no host, a held slot) keeps the one attempt for the next pass.
+   */
+  retry(task: Task): () => void {
+    const head = task.refs.commit;
+    if (this.stopped) throw new Error("the hub is stopping; request the AREV retry again once it is up");
+    if (task.state !== "in_review" || !head || !FULL.test(head)) throw new Error(`task #${task.id} is ${task.state}${task.state === "in_review" ? " without a full head" : ""}: AREV starts by itself when hub_task_done files a full head, so there is no run to retry`);
+    if (this.d.isPrivate(task)) throw new Error(`task #${task.id} is private, so AREV does not review it; a person gives the verdict through hub_review`);
+    const key = `${task.id}:${head}`;
+    if (this.inflight.has(key)) throw new Error(`task #${task.id}: an AREV run is in flight for ${head}; wait for its result`);
+    let read: ReturnType<typeof readArevRecord>;
+    try { read = readArevRecord(this.d.root(task), head, task.sdlc?.pr, task.owner ?? undefined); }
+    catch (error) { throw new Error(`task #${task.id}: the AREV gate cannot answer for ${head} (${oneLine(error)}), so no retry starts; hub_review is the override`); }
+    if (read) throw new Error(`task #${task.id}: the AREV record ${read.id.slice(0, 8)} exists for ${head}; the hub applies it on its next pass, and hub_review is the override`);
+    const failed = this.failures.get(key) ?? 0;
+    if (failed < (this.limits.get(key) ?? ATTEMPTS)) throw new Error(`task #${task.id}: AREV has not stopped for ${head}; the hub starts the run itself on its next pass, within five minutes`);
+    return () => {
+      this.limits.set(key, failed + 1);
+      for (const told of this.told) if (told.startsWith(`${key}:`)) this.told.delete(told); // the requested run reports its own outcome
+      this.request(task);
+    };
   }
 
   /** The retry pass: every in_review task again. A head with a record is applied without a second run. */
@@ -259,7 +287,8 @@ export class ArevReviewer {
       }
       const key = `${id}:${head}`;
       const failed = this.failures.get(key) ?? 0;
-      if (failed >= 2) return;
+      const limit = this.limits.get(key) ?? ATTEMPTS;
+      if (failed >= limit) return;
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; hub_review stays available to a person or the conductor.`); return; }
       if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have a person or the conductor give the verdict through hub_review.`); return; }
@@ -313,11 +342,11 @@ export class ArevReviewer {
         // The host-selection refusal happens before AREV starts a reviewer.
         const unavailable = result.code !== 0 && /No selected reviewer executable is available/i.test(result.stderr);
         if (!unavailable) this.failures.set(key, failed + 1);
-        if (!unavailable && failed + 1 >= 2) {
-          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after two failed attempts for ${head}. A person or the conductor can give the verdict through hub_review.`, true);
+        const reason = gateError ? `the gate could not read the result (${gateError})`
+          : result.code === 0 ? "it wrote no record" : oneLine(result.stderr) || "no reason given";
+        if (!unavailable && failed + 1 >= limit) {
+          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}. The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run, or give the verdict through hub_review.`, true);
         } else {
-          const reason = gateError ? `the gate could not read the result (${gateError})`
-            : result.code === 0 ? "it wrote no record" : oneLine(result.stderr) || "no reason given";
           this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}). The hub retries on its next pass; no peer review is started.`);
         }
         return;
