@@ -164,6 +164,8 @@ export const CONTRADICTION_WINDOW_MS = 7 * 86_400_000;
 const OPEN: Task["state"][] = ["proposed", "in_progress", "changes_requested"];
 const QUEUE_PRESSURE_CODES: readonly QueueBackpressureCode[] = ["queue-count", "queue-age", "queue-age-unknown"];
 const isQueuePressureCode = (code: string): code is QueueBackpressureCode => (QUEUE_PRESSURE_CODES as readonly string[]).includes(code);
+/** Causes that clear without a planner: a proposal that named its owner stays bound to that peer while one holds it. */
+const isNamedRetryCode = (code: string): boolean => code === "route_unavailable" || isQueuePressureCode(code);
 const QUEUE_RECHECK_PAGE = 32;
 /** #2002 S5: the append-only note file at the project root; a collision on it alone is not worth a notice. */
 const CHANGELOG_ONLY = /^CHANGELOG\.md$/;
@@ -1845,7 +1847,8 @@ export class Tasks {
     const entryDiagnostic = task ? this.entryDiagnostic(task) : undefined;
     const quota = this.d.quota?.();
     const health = projectedHealth ?? this.health(), clock = health.now ?? now;
-    return { ...health, ...(entryDiagnostic ? { entryDiagnostic } : {}), ...(task && this.hasPersonReservation(task) && task.reserved ? { queueReservedHold: task.reserved } : {}), planners: this.plannerHolders(), ...(task?.planner ? { keptPlanner: task.planner } : {}), now: clock, demoted: this.demoted(cls, clock), ...(quota ? { quota, pacing: Object.fromEntries(Object.entries(quota).map(([peer, q]) => [peer, { ...(q.pace !== undefined ? { pace: q.pace } : {}) }])) } : {}) };
+    // A caller that passes its own health (the stall view) brings the route answer with it, so a status read never starts a probe (#1973).
+    return { ...health, ...(task && !projectedHealth ? { routeUnavailable: this.routeUnavailable(task) } : {}), ...(entryDiagnostic ? { entryDiagnostic } : {}), ...(task && this.hasPersonReservation(task) && task.reserved ? { queueReservedHold: task.reserved } : {}), planners: this.plannerHolders(), ...(task?.planner ? { keptPlanner: task.planner } : {}), now: clock, demoted: this.demoted(cls, clock), ...(quota ? { quota, pacing: Object.fromEntries(Object.entries(quota).map(([peer, q]) => [peer, { ...(q.pace !== undefined ? { pace: q.pace } : {}) }])) } : {}) };
   }
 
   /**
@@ -1996,6 +1999,12 @@ export class Tasks {
   private studyDispatchReason(task: Task, owner?: PeerId): string | undefined { return this.study.studyDispatchReason(task, owner); }
   private studyDispatchCheck(task: Task, owner?: PeerId): void { return this.study.studyDispatchCheck(task, owner); }
   private studyExcludedOwners(task: Task): PeerId[] { return this.study.studyExcludedOwners(task); }
+  /** #1973: implement offers skip a peer whose model route has no fresh success; asking starts the probe, nothing is stored. */
+  private routeUnavailable(task: Pick<Task, "class">): PeerId[] {
+    const ready = this.d.ownerRouteReady;
+    if (!ready || ownerRoleOfClass(task.class) !== "implementer") return [];
+    return Object.keys(this.states()).filter(peer => { try { return !ready(task, peer); } catch { return true; } });
+  }
   async studyHandoff(by: PeerId, input: unknown): Promise<{ campaignId: string; unitId: string; seq: number }> { return this.study.studyHandoff(by, input); }
   studyList(by: PeerId, input: unknown): { campaigns: ResearchCampaignReceipt[]; next?: string } { return this.study.studyList(by, input); }
   studyShow(by: PeerId, input: unknown): ReturnType<typeof studyProjection> { return this.study.studyShow(by, input); }
@@ -3161,7 +3170,7 @@ export class Tasks {
         // Awaits run between tasks (briefs, memory): re-read, and stop for anything that changed meanwhile.
         const task = this.d.board.get(id);
         if (!task || task.owner !== peer || !OPEN.includes(task.state) || this.d.bus.stateOf(peer) !== "offline") continue;
-        if (!assign(task, this.states(), this.d.routing(), { exclude: [...this.excluded(task), peer], excludeOwners: this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], ...this.health() }).owner) continue;
+        if (!assign(task, this.states(), this.d.routing(), { routeUnavailable: this.routeUnavailable(task), exclude: [...this.excluded(task), peer], excludeOwners: this.plannerPullRecord(task)?.pull ? this.plannerFull(task) : [], ...this.health() }).owner) continue;
         try {
           const back = task.state === "in_progress" ? this.d.board.update(task.id, HUB, "released", { state: "proposed" }, why) : task;
           const next = await this.assignOwner(back, HUB, { exclude: [peer], event: "reassigned", reason: "offline", note: why });
@@ -3199,7 +3208,7 @@ export class Tasks {
     const draft = { title: target.title, detail: target.detail ?? "", refs: target.refs ?? {} };
     const signals = this.signalsFor(draft, routing);
     const base = profileClass(target.class, this.d.profileData ?? this.d.profile);
-    const trace = [...(this.d.profile && this.d.profile !== "dev" ? [`profile class ${target.class} (base ${base}, ${this.d.profile})`] : []), ...assign({ class: base, signals, ...draft }, this.states(), routing, this.weights(base)).trace];
+    const trace = [...(this.d.profile && this.d.profile !== "dev" ? [`profile class ${target.class} (base ${base}, ${this.d.profile})`] : []), ...assign({ class: base, signals, ...draft }, this.states(), routing, { ...this.weights(base), routeUnavailable: this.routeUnavailable({ class: base }) }).trace];
     // A draft is not sent to the PII screen (issue #198): a proposal is, and a pii or unknown verdict adds the pii signal.
     return [...workflow, ...(this.screenOn() && !signals.includes("pii") ? [...trace, "pii_screen is on: at proposal a pii or unknown verdict adds signal pii (local only)"] : trace)];
   }
@@ -3338,8 +3347,8 @@ export class Tasks {
       }
       if (!task.owner && task.state === "proposed") {
         const cause = this.ownerStallCause(task, a, !opts.claim);
-        // A named proposal remains bound to that target when pressure clears.
-        this.reportStall(task, cause.kind === "no-eligible-peer" && isQueuePressureCode(cause.code) && opts.namedOwner ? { ...cause, peer: opts.namedOwner } : cause);
+        // A named proposal remains bound to that target when pressure clears or its model route recovers.
+        this.reportStall(task, cause.kind === "no-eligible-peer" && isNamedRetryCode(cause.code) && opts.namedOwner ? { ...cause, peer: opts.namedOwner } : cause);
       }
       return task;
     }
@@ -3662,6 +3671,11 @@ export class Tasks {
       try { return this.d.offerRead?.(offer.peer, offer.envelopeId) !== true; } catch { return true; }
     }).map(offer => ({ ...offer }));
   }
+  /** A status read never probes a route (#1973): it keeps the peers the stall recorded as unverified out until the release pass checks again. */
+  private stallHealth(stall: TaskStall, health: ReturnType<Tasks["health"]>) {
+    const rows = [...(stall.cause.peer ? [{ peer: stall.cause.peer, code: stall.cause.code }] : []), ...(stall.cause.refusals ?? [])];
+    return { ...health, routeUnavailable: rows.filter(row => row.code === "route_unavailable").map(row => row.peer) };
+  }
   /** A status-only snapshot is advisory; all effect/admission callers retain fresh health by default. */
   stalled(projection?: { ownerIsolation: Readonly<Record<string, boolean>> }): TaskStall[] {
     const revision = this.d.board.statusRevision();
@@ -3678,7 +3692,7 @@ export class Tasks {
       const queue = this.d.bus.queueSummary(peer);
       return [peer, this.wipLimit(peer), queue.heldBy, queue.needsReview];
     })]);
-    if (this.stallView?.key !== key) this.stallView = { key, stalls: this.stallCandidates.rows.filter(({ stall, task, planned }) => stall.cause.kind === "no-writes" || stall.cause.kind === "cancelled-dependency" || !(planned ? this.plannerAssignment(task, true, this.d.routing(), undefined, health) : assign(task, this.states(), this.d.routing(), { exclude: this.excluded(task), ...this.weights(task.class, task, health), ...(stall.cause.kind === "no-eligible-peer" && isQueuePressureCode(stall.cause.code) && stall.cause.peer ? { candidates: [stall.cause.peer], namedOwner: stall.cause.peer } : {}) })).owner).map(({ stall }) => stall) };
+    if (this.stallView?.key !== key) this.stallView = { key, stalls: this.stallCandidates.rows.filter(({ stall, task, planned }) => stall.cause.kind === "no-writes" || stall.cause.kind === "cancelled-dependency" || !(planned ? this.plannerAssignment(task, true, this.d.routing(), undefined, this.stallHealth(stall, health)) : assign(task, this.states(), this.d.routing(), { exclude: this.excluded(task), ...this.weights(task.class, task, this.stallHealth(stall, health)), ...(stall.cause.kind === "no-eligible-peer" && isNamedRetryCode(stall.cause.code) && stall.cause.peer ? { candidates: [stall.cause.peer], namedOwner: stall.cause.peer } : {}) })).owner).map(({ stall }) => stall) };
     return structuredClone(this.stallView.stalls);
   }
   private queuePressureKnown: boolean | undefined;
@@ -3820,8 +3834,9 @@ export class Tasks {
     const refusal = admission.refusals?.find(row => row.role === "owner" && row.peer === task.reserved);
     // Persist the existing stall vocabulary; the assignment/explain keeps the precise instance/family refusal.
     const persisted = (code: NonNullable<Assignment["refusals"]>[number]["code"]): TaskStall["cause"]["code"] => code === "context-headroom" || code === "instance" || code === "family" ? "policy" : code;
+    const routeHeld = admission.refusals?.some(row => row.role === "owner" && row.code === "route_unavailable");
     const pressure = automatic ? admission.refusals?.find(row => row.role === "owner" && isQueuePressureCode(row.code)) : undefined;
-    return refusal && !(automatic && isQueuePressureCode(refusal.code)) ? { kind: "reservation", peer: refusal.peer, code: persisted(refusal.code) } : { kind: "no-eligible-peer", code: pressure ? persisted(pressure.code) : "unavailable", refusals: admission.refusals?.filter(row => row.role === "owner").map(({ peer, code }) => ({ peer, code: persisted(code) })).sort((a, b) => a.peer.localeCompare(b.peer)) ?? [] };
+    return refusal && !(automatic && isQueuePressureCode(refusal.code)) ? { kind: "reservation", peer: refusal.peer, code: persisted(refusal.code) } : { kind: "no-eligible-peer", code: pressure ? persisted(pressure.code) : routeHeld ? "route_unavailable" : "unavailable", refusals: admission.refusals?.filter(row => row.role === "owner").map(({ peer, code }) => ({ peer, code: persisted(code) })).sort((a, b) => a.peer.localeCompare(b.peer)) ?? [] };
   }
   private reportStall(task: Task, cause: TaskStall["cause"], now = Date.now(), description?: string): void {
     const stall: TaskStall = { task: task.id, cause, signature: JSON.stringify(cause), replanRevision: task.planningRevision ?? 0, at: now };
@@ -4028,14 +4043,24 @@ export class Tasks {
         if (origin && this.ordinaryQueueProposal(origin, t)) { this.scheduleQueuePressureRecheck(); continue; }
       }
       if (plannedStartPending(t, now)) continue;
-      const admission = planned ? this.plannerAssignment(t, true) : assign(t, this.states(), this.d.routing(), { exclude: this.excluded(t), ...this.weights(t.class, t) });
+      // #1973: a task its model route held is offered again from its own stall; the stall is the only record of the hold.
+      const held = planned ? undefined : this.d.board.stall(t.id)?.cause, routeHeld = held?.code === "route_unavailable";
+      const named = routeHeld && held?.kind === "no-eligible-peer" ? held.peer : undefined, retry = named ? { candidates: [named], namedOwner: named } : {};
+      const admission = planned ? this.plannerAssignment(t, true) : assign(t, this.states(), this.d.routing(), { exclude: this.excluded(t), ...this.weights(t.class, t), ...retry });
       if (!admission.owner) {
         // A diagnostic legacy pass is not evidence that an automatic proposal was attempted.
-        this.reportStall(t, this.ownerStallCause(t, admission, this.hasPersonReservation(t)));
+        const cause = this.ownerStallCause(t, admission, this.hasPersonReservation(t));
+        this.reportStall(t, named && isNamedRetryCode(cause.code) ? { ...cause, peer: named } : cause);
         continue;
       }
       this.d.board.clearStall(t.id);
-      if ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t))) continue;
+      if (routeHeld && !t.reserved) {
+        // Like a cleared queue-pressure retry: no `ready` move, so a named task never becomes open to every peer.
+        try { await this.assignOwner(t, HUB, { ...retry, note: `to ${admission.owner}; model route recovered` }); }
+        catch (e) { if (!(e instanceof AssignmentUndeliveredError)) this.releaseNotice(`task ${this.publicTitle(t)}: could not be assigned: ${e instanceof Error ? e.message : String(e)}`); }
+        continue;
+      }
+      if (!routeHeld && ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t)))) continue;
       // ponytail: a reserved owner (#207) that attaches after another peer that can take the task is passed over here like
       // an offline one; hold reserved tasks for a grace period if restarts show that up.
       await this.offerReady(t, "nothing left to wait for");

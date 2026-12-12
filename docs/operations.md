@@ -853,6 +853,13 @@ When `pi.cmd` is omitted, the hub starts the selected install. An explicit
 doctor and CLI watch report the Pi version on PATH, the hub pin and the newest
 verified version. `ahub agents --json` reports the executable the hub selects.
 
+Before Pi is offered work as an owner, the hub checks that the model route the
+task would use answered within the last four minutes (#1973). If it did not, Pi
+is skipped for that offer and a probe starts; when no other owner can take the
+task, it stalls as `route_unavailable`. The 60-second release pass offers it
+again once the route recovers. If the stall stays, check the gateway and the
+`pi route` lines in the hub log.
+
 `pi.max_steps` defaults to `100` managed tool-step attempts per logical turn,
 from its first start to its settle, so a native retry does not reset the count
 (#1447 T3, #1967); this repository's tracked setting and the init template also use

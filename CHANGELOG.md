@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- A Pi implementer offer waits for a fresh success on the model route it will use: with none yet, a failure or an expired success Pi is skipped for that offer, a probe starts, and the stall is `route_unavailable` when no other owner can take it. No verdict is stored; a success counts for four minutes, and the 60-second release pass offers the held task again once the route recovers, to the named owner if the proposal named one (Refs #1973).
+
 ## 0.60.2
 
 - A guidance probe manifest can declare the served model name the provider reports (`qwen3.8-27b`) apart from the requested routing name, and the live pilot compares every response with that declaration exactly. Earlier manifests stay readable, and recovery refuses a daemon without `guidance_probe_served_model` while a manifest uses the new name (Refs #1226).
