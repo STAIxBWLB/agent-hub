@@ -867,8 +867,9 @@ When `pi.cmd` is omitted, the hub starts the selected install. An explicit
 doctor and CLI watch report the Pi version on PATH, the hub pin and the newest
 verified version. `ahub agents --json` reports the executable the hub selects.
 
-Before Pi is offered work as an owner, the hub checks that the model route the
-task would use answered within the last four minutes (#1973). If it did not, Pi
+Before Pi is offered work as an owner, the hub checks that the model route its
+launch settings and the task class select answered within the last four minutes
+(#1973); a model switched to in a running Pi is not checked. Without an answer Pi
 is skipped for that offer and a probe starts; when no other owner can take the
 task, it stalls as `route_unavailable`. The 60-second release pass offers it
 again once the route recovers. If the stall stays, check the gateway and the
