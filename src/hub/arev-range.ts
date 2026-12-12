@@ -8,7 +8,7 @@ import packageJson from "../../package.json";
 // used-by: test/arev-core-contract.test.ts
 export const AREV_RANGE: string = packageJson.dependencies["@staix/agent-review"];
 /** The CORE_CONTRACT majors this hub supports. A new major is a reviewed hub change (raise it here with the tests). */
-const AREV_CONTRACT_MAJORS: readonly number[] = [2];
+const AREV_CONTRACT_MAJORS: readonly number[] = [2, 3];
 
 /** The declared form: `>=0.M.P <1.0.0` with the floor at or above 0.25.0. */
 export function isArevFloorRange(value: unknown): boolean {
@@ -29,7 +29,7 @@ export function arevContractOk(contract: unknown): boolean {
 
 /** The refusal text, naming the fix, for a core whose contract this hub does not support. */
 function arevContractRefusal(contract: unknown): string {
-  return `@staix/agent-review reports core contract ${JSON.stringify(contract)}, but this agent-hub supports major ${AREV_CONTRACT_MAJORS.join(", ")}; `
+  return `@staix/agent-review reports core contract ${JSON.stringify(contract)}, but this agent-hub supports majors ${AREV_CONTRACT_MAJORS.join(", ")}; `
     + `run \`asuite update arev ahub\` to install the matching releases, or install an agent-review inside ${AREV_RANGE}`;
 }
 

@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The hub accepts agent-review core contract major 3 as well as 2, so agent-review 0.26.0 loads once it is published. The declared range stays `>=0.25.0 <1.0.0` (Refs #2131).
 - A Pi implementer offer waits for a fresh success on the model route it will use: with none yet, a failure or an expired success Pi is skipped for that offer, a probe starts, and the stall is `route_unavailable` when no other owner can take it. No verdict is stored; a success counts for four minutes, and the 60-second release pass offers the held task again once the route recovers, to the named owner if the proposal named one (Refs #1973).
 
 ## 0.60.2
