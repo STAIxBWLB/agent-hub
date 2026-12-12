@@ -6,6 +6,7 @@ import { EVENTS_SCHEMA, eventLog } from "../src/hub/events.ts";
 import { eventEpochPath, readEventEpoch } from "../src/hub/events-epoch.ts";
 import { exportEvents } from "../src/hub/events-export.ts";
 import { rotateEventsIfLarge } from "../src/hub/log-rotation.ts";
+import { CLASSES } from "../src/hub/task-classes.ts";
 import { exportProjectId, readOnlyExportProject } from "../src/cli/events-export-project.ts";
 
 const dirs: string[] = [];
@@ -194,6 +195,44 @@ test("AC8 links daemon-shaped turns across the export and projects stale task id
     { kind: "stale", taskId: 42, turnId: undefined },
   ]);
   expect(page.trailer).toMatchObject({ complete: true, exported: 6 });
+});
+
+test("#2129 task rows carry event, state and class, and usage rows carry what served them", () => {
+  const path = file(), append = eventLog(path);
+  const task = { type: "task", id: 7, event: "changes_requested", by: "claude", state: "changes_requested", owner: "codex", reviewer: "claude", class: "implement", pii: false } as const;
+  const usage = { type: "usage", peer: "kimi", source: "omniroute", id: "fixture", inputTokens: 3, provider: "fixture-provider", servedModel: "fixture/model-1.0" } as const;
+  const labels = (row: object) => Object.fromEntries(Object.entries(row).filter(([key]) => ["event", "state", "class", "provider", "servedModel"].includes(key)));
+  append(task);
+  append(usage);
+  append({ ...task, pii: true });
+  append({ ...usage, pii: true });
+  append({ ...task, event: "hidden free text", state: "hidden", class: "hidden" });
+  append({ ...usage, provider: "hidden provider text", servedModel: "h".repeat(161) });
+  append({ type: "usage", peer: "codex", source: "codex_appserver", id: "fixture", inputTokens: 1 });
+  append({ type: "cohort", id: 1, event: "formed", silent: false, tasks: [7], owners: ["codex"] });
+
+  const page = read(path);
+  expect(page.rows.map(labels)).toEqual([
+    { event: "changes_requested", state: "changes_requested", class: "implement" },
+    { provider: "fixture-provider", servedModel: "fixture/model-1.0" },
+    {}, {}, {}, {}, {}, {},
+  ]);
+  expect(page.rows.map(row => row.schema)).toEqual(Array(8).fill("agent-hub.events-export/v1"));
+  expect(page.rows[3]).toMatchObject({ pii: true, usage: { inputTokens: 3 } });
+  expect(JSON.stringify(page)).not.toMatch(/hidden|hhh|codex|claude/);
+  expect(page.trailer).toMatchObject({ complete: true, exported: 8 });
+});
+
+test("#2129 every task event, state and class docs/events.md lists is exported as written", async () => {
+  const section = (await Bun.file(join(import.meta.dir, "../docs/events.md")).text()).split("## Read-only event export")[1]!.split("\n## ")[0]!;
+  const listed = (field: string) => [...section.match(new RegExp(`^- \`${field}\`: ([^]*?)\\.$`, "m"))![1]!.matchAll(/`([^`]+)`/g)].map(match => match[1]!);
+  expect(listed("class")).toEqual([...CLASSES]);
+  for (const field of ["event", "state", "class"]) {
+    const path = file(), append = eventLog(path), values = listed(field);
+    expect(values.length).toBeGreaterThan(5);
+    for (const value of values) append({ type: "task", id: 7, event: "done", by: "user", state: "approved", owner: null, reviewer: null, class: "test", pii: false, [field]: value });
+    expect(read(path).rows.map(row => (row as unknown as Record<string, unknown>)[field])).toEqual(values);
+  }
 });
 
 test("AC9 invalid read-only export flags exit with a usage error and no JSONL", async () => {

@@ -24,6 +24,33 @@ key is **`(projectId, epoch, offset)`**. The writer publishes `events.epoch`
 before starting a new stream or adding to a pre-existing log without an
 identity. Rotation retains the epoch.
 
+A `task` row can also carry what happened, from these closed sets (#2129). The
+raw event's own value is exported only when it is listed here:
+
+- `event`: `proposed`, `backlogged`, `backlog pulled`, `backlog returned`,
+  `backlog returned untouched`, `planned`, `reserved`, `released`, `ready`,
+  `ready held`, `blocked`, `assigned`, `reassigned`, `unassigned`,
+  `escalated`, `accepted`, `declined`, `idle sweep`, `done`,
+  `done (checking)`, `check passed`, `check failed`, `check interrupted`,
+  `check run passed`, `check run failed`, `integration requested`,
+  `integration unresolved`, `integrated`, `reviewer changed`,
+  `reviewer unavailable`, `arev retry`, `wait recorded`, `approved`,
+  `changes_requested`, `reopened`, `cancelled`, `merge observed`,
+  `merged outside the hub`.
+- `state`: `backlog`, `proposed`, `in_progress`, `in_review`, `approved`,
+  `changes_requested`, `cancelled`.
+- `class`: `plan`, `implement`, `bulk_edit`, `test`, `review`, `summarize`,
+  `triage`.
+
+A `usage` row can carry `provider` and `servedModel`, the identifiers the hub
+recorded (at most 160 letters, digits and `._:/+@-`). Sources that do not
+record them export neither.
+
+A value outside its set or bound is left out and the row is still exported. A
+row with `pii: true` carries none of these five fields. They are new optional
+fields, so the schema id stays `v1`; a collector that rejects unknown fields
+must accept them before it reads a release that has them.
+
 The one final row has `type: "trailer"`, `schema`, `exported`, `nextCursor`
 and `complete`. Incomplete pages include `reason` and may include `gap` or
 `unparsed`. The offsets in each range refer to one epoch and `to` is exclusive.
