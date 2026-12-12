@@ -87,14 +87,46 @@ const sameCoverage = (a: Coverage, b: Coverage): boolean => {
   return key(a) === key(b);
 };
 
-function toRecordFinding(task: number, item: ReviewFinding, input: HubReviewRecord, target: HubLedgerTarget): RecordFinding {
+const unnamedText = (pass: string, id: string): string => `${pass} finding ${id}`;
+
+/** #2143: the newest description each finding id has in this PR's thread (this head's, without a PR). The hub's own placeholder text describes nothing. */
+function describedFindings(events: ReturnType<typeof readLedger>, head: string, pr: number | undefined): Map<string, RecordFinding> {
+  const out = new Map<string, RecordFinding>();
+  for (const event of events) {
+    if (event.type !== "record") continue;
+    const { subject } = event.record.packet;
+    if (subject.pr !== pr || (pr === undefined && subject.head !== head)) continue;
+    for (const f of event.record.findings) if (f.text !== unnamedText(f.term, f.id)) out.set(f.id, f);
+  }
+  return out;
+}
+
+const undescribed = (findings: readonly ReviewFinding[], described: ReadonlyMap<string, RecordFinding>): string[] =>
+  findings.filter(f => f.disposition === "open" && !f.rationale && !described.has(f.id)).map(f => f.id);
+
+/** #2143: the open findings no reader of the ledger could understand: no rationale here and no earlier description. An unreadable ledger describes nothing. */
+export function undescribedFindings(cwd: string, input: Pick<HubReviewRecord, "head" | "pr" | "findings">, contract: unknown = CORE_CONTRACT): string[] {
+  const missing = undescribed(input.findings, new Map());
+  if (!missing.length) return missing;
+  try {
+    assertArevContract(contract);
+    return undescribed(input.findings, describedFindings(readLedger(cwd), input.head, input.pr));
+  } catch { return missing; }
+}
+
+function toRecordFinding(task: number, item: ReviewFinding, input: HubReviewRecord, target: HubLedgerTarget, described: ReadonlyMap<string, RecordFinding>): RecordFinding {
   // An accepted finding is recorded open (a report cannot carry `accepted`); a person resolves it `accepted` after the record is written.
   const open = item.disposition === "accepted" ? "open" : item.disposition;
-  const path = item.path && !target.privatePath(item.path) ? item.path : undefined;
+  // #2143: a finding filed by id alone keeps the text, path and anchor the thread already records for it.
+  const earlier = item.rationale ? undefined : described.get(item.id);
+  const anchor = earlier?.anchor as { path: string } | undefined;
+  const given = item.path ?? earlier?.path;
+  const path = given && !target.privatePath(given) ? given : undefined;
   return {
     id: item.id, term: item.pass, severity: item.severity === "important" ? "blocking" : "advisory",
     ...(path ? { path } : {}),
-    text: item.rationale ?? `${item.pass} finding ${item.id}`,
+    ...(anchor && !target.privatePath(anchor.path) && (given === undefined || given === anchor.path) ? { anchor } : {}),
+    text: item.rationale ?? earlier?.text ?? unnamedText(item.pass, item.id),
     disposition: open, origin: item.origin === "pre_existing" ? "pre_existing" : "introduced",
     ...(item.rationale ? { rationale: item.rationale } : {}),
     // A false_positive needs evidence in the ledger; the filed verdict is the hub's evidence.
@@ -151,7 +183,10 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
     }
 
     const accepted = input.findings.filter(f => f.disposition === "accepted");
-    const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target)), ...unmet];
+    const described = describedFindings(events, packet.subject.head, input.pr);
+    const unnamed = undescribed(input.findings, described);
+    if (unnamed.length) throw new Error(`open findings without a description: ${unnamed.join(", ")}; file the verdict again with a rationale on each`);
+    const findings = [...input.findings.map(f => toRecordFinding(input.task, f, input, target, described)), ...unmet];
     if (input.verdict === "changes_requested" && !findings.some(f => f.severity === "blocking" && f.disposition === "open")) {
       // A rejection that names no open blocking finding would pass `arev gate`; the verdict itself is the finding.
       findings.push({ id: REJECTED_ID, term: "compliance", severity: "blocking", disposition: "open", origin: "introduced", text: "The reviewer requested changes without a structured finding." });
