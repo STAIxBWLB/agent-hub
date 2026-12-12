@@ -7,17 +7,20 @@ import { realPath } from "../src/hub/project.ts";
 const plugin = resolve(import.meta.dir, "../plugins/agent-hub");
 const { args } = (await Bun.file(join(plugin, ".mcp.json")).json()).mcpServers["agent-hub"] as { args: string[] };
 const ping = '{"jsonrpc":"2.0","id":7,"method":"ping"}';
+const initialize = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } });
 
 const probeBodies = {
   match: "printf '1\\n'",
+  preset: "printf '1\\n'", // the host already sets CLAUDE_PLUGIN_ROOT, to another plugin
+  fallback: "printf '1\\n'", // the native relay finds no hub and starts the bundled relay through the variable
   mismatch: "printf '2\\n'",
   failure: "printf '1\\n'; exit 11",
   timeout: "exec /bin/sleep 20",
   "exec-error": '/bin/rm -- "$0"; printf "1\\n"',
 };
 
-for (const scenario of ["match", "missing", "mismatch", "failure", "timeout", "exec-error"] as const) {
-  test(`Claude plugin relay selection: ${scenario}`, async () => {
+for (const scenario of ["match", "preset", "fallback", "missing", "mismatch", "failure", "timeout", "exec-error"] as const) {
+  test(`relay launcher selection: ${scenario}`, async () => {
     const root = realPath(mkdtempSync(join(tmpdir(), "ahub-launch-")));
     try {
       const bin = join(root, "suite bin"), state = join(root, ".agenthub", "state"), log = join(root, "asuite.log");
@@ -31,8 +34,9 @@ if [ "$#" -eq 3 ] && [ "$1" = mcp-shim ] && [ "$2" = ahub ] && [ "$3" = --contra
   exit 0
 fi
 [ "$#" -eq 2 ] && [ "$1" = mcp-shim ] && [ "$2" = ahub ] || exit 12
+${scenario === "fallback" ? `exec "${process.execPath}" run "$CLAUDE_PLUGIN_ROOT/server.js"` : ""}
 IFS= read -r line || exit 13
-printf '%s|%s|%s\\n' "$$" "$FIXTURE_MARKER" "$line"
+printf '%s|%s|%s|%s\\n' "$$" "$FIXTURE_MARKER" "$CLAUDE_PLUGIN_ROOT" "$line"
 `, { mode: 0o700 });
 
       if (scenario !== "missing" && scenario !== "timeout") Bun.spawnSync([join(bin, "asuite")], { env: { PATH: bin, FIXTURE_LOG: "/dev/null" } }); // warm the fresh executable outside the 500 ms probe
@@ -40,15 +44,18 @@ printf '%s|%s|%s\\n' "$$" "$FIXTURE_MARKER" "$line"
         cwd: root,
         env: { PATH: bin, HOME: root, AGENTHUB_HOME: join(root, "hub"), AMEM_HOME: join(root, "amem"),
           AGENTHUB_PROJECT_DIR: root, AGENTHUB_STATE_DIR: state, AGENTHUB_MODE: "tools", AGENTHUB_PEER_ID: "codex",
-          FIXTURE_LOG: log, FIXTURE_MARKER: "inherited" },
+          FIXTURE_LOG: log, FIXTURE_MARKER: "inherited", ...(scenario === "preset" ? { CLAUDE_PLUGIN_ROOT: join(root, "another-plugin") } : {}) },
         stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 5000, killSignal: "SIGKILL",
       });
-      child.stdin.write(ping + "\n");
+      child.stdin.write((scenario === "fallback" ? initialize : ping) + "\n");
       child.stdin.end();
       const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
       expect(code, stderr).toBe(0);
-      if (scenario === "match") {
-        expect(stdout).toBe(`${child.pid}|inherited|${ping}\n`);
+      if (scenario === "fallback") {
+        expect(JSON.parse(stdout)).toMatchObject({ id: 7, result: { serverInfo: { name: "agent-hub" } } });
+        expect(readFileSync(log, "utf8")).toBe("mcp-shim ahub --contract\nmcp-shim ahub\n");
+      } else if (scenario === "match" || scenario === "preset") {
+        expect(stdout).toBe(`${child.pid}|inherited|${plugin}|${ping}\n`);
         expect(readFileSync(log, "utf8")).toBe("mcp-shim ahub --contract\nmcp-shim ahub\n");
       } else {
         expect(stdout).toBe('{"result":{},"jsonrpc":"2.0","id":7}\n');

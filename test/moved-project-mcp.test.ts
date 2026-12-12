@@ -43,6 +43,17 @@ test("Jcode: the hub's own entry written before the move is recognised, rewritte
   expect(jcodeMcpReady(current, state, bundle)).toBe(true);
 });
 
+test("Jcode: the entry starts the relay launcher beside the bundle, and the hub's own server.js entry is stale until it is rewritten (#2137)", () => {
+  const { current } = moved(), state = join(current, ".agenthub/state"), file = join(current, JCODE_MCP_FILE), bundle = "/installed/plugins/agent-hub/server.js";
+  const entry = jcodeMcpEntry(current, state, bundle), old = { ...entry, args: ["run", bundle] };
+  expect(entry).toMatchObject({ command: "bun", args: ["run", "/installed/plugins/agent-hub/relay-launcher.js"] });
+  mkdirSync(join(current, ".jcode")); writeFileSync(file, JSON.stringify({ mcpServers: { [JCODE_MCP_NAME]: old } }));
+  expect(jcodeMcpReady(current, state, bundle)).toBe(false);
+  expect(configureJcodeMcp(current, state, bundle).changed).toBe(true);
+  expect(JSON.parse(readFileSync(file, "utf8")).mcpServers[JCODE_MCP_NAME]).toEqual(entry);
+  expect(jcodeMcpReady(current, state, bundle)).toBe(true);
+});
+
 test("Jcode: an entry for a different project, another peer or a missing old path is still foreign, and the refusal names the field and the remedy", () => {
   const { base, current } = moved(), state = join(current, ".agenthub/state"), file = join(current, JCODE_MCP_FILE);
   mkdirSync(join(current, ".jcode")); mkdirSync(join(base, "elsewhere"));

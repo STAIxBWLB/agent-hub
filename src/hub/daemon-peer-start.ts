@@ -29,7 +29,7 @@ import type { HubEvent, RoleIdentity } from "./events.ts";
 import type { actionGate } from "./action-enforce.ts";
 import { type Budget, readNativeQuota } from "./budget.ts";
 import type { OmniRoute } from "../omniroute/client.ts";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { codexActivityServers } from "../adapters/definitions/native-activity.ts";
 import { normalizeCodexObservation, type NativeToolObservation as ToolObservation } from "./progress.ts";
 import { homedir } from "node:os";
@@ -388,7 +388,7 @@ export function createDaemonCodexAppserver(scope: CodexAppserverScope) {
       // (verified: app-server honours -c mcp_servers.* and the server reaches "ready").
       extraArgs: [...plan.args, ...[
         ["command", '"bun"'],
-        ["args", JSON.stringify(["run", scope.SERVER_JS])],
+        ["args", JSON.stringify(["run", join(dirname(scope.SERVER_JS), "relay-launcher.js")])],
         ["env", `{${Object.entries(scope.toolEnv(peer)).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ")}}`],
         ...scope.HUB_TOOLS.map((name) => [`tools.${name}.approval_mode`, '"approve"']),
       ].flatMap(([k, v]) => ["-c", `mcp_servers.agent-hub.${k}=${v}`])],
