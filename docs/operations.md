@@ -4486,7 +4486,15 @@ Through 2026-12-12, the default accepted window is 16–17. Protocol 15 or older
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.61.x, N-1 is 0.60.2,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.62.x, N-1 is 0.61.0,
+the latest published patch of 0.61.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.62.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0` and load its
+core at contract major 2 or 3. No `hub.db` schema, MCP tool, CLI command or wire change separates them.
+0.61.0 refuses `codex-review` on Codex 0.177.3 unless the machine trusts that version, and its launch
+leaves that reviewer unable to run a shell command there. Its event export leaves out the optional `event`,
+`state`, `class`, `provider` and `servedModel` fields, so a collector must not require them after a rollback.
+For 0.61.x, N-1 is 0.60.2,
 the latest published patch of 0.60.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.61.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0`, but 0.60.2
