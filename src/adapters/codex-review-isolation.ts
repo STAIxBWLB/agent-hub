@@ -276,7 +276,8 @@ async function prepare(ctx: ReviewerPrepareContext): Promise<ReviewerLaunch | { 
     if (Buffer.byteLength(ctx.mcpConfig) > CAP || ctx.privatePaths.length > 128) throw new Error("policy bounds exceeded");
     const hub = ownServer(ctx.mcpConfig);
     // Apps creates a runtime MCP server outside the configured inventory; independently pin and read back its gate.
-    const policy = ["-c", "notify=[]", "--disable", "plugins", "--disable", "hooks", "--disable", "apps", "-c", 'web_search="disabled"', "-c", `projects=${toml({ [cwd]: { trust_level: "untrusted" } })}`];
+    // #2146: an untrusted project defaults to asking before every command, and a headless review has nobody to answer, so each shell read was rejected. `never` runs commands inside the sandbox below and rejects any escalation.
+    const policy = ["-c", "notify=[]", "-c", 'approval_policy="never"', "--disable", "plugins", "--disable", "hooks", "--disable", "apps", "-c", 'web_search="disabled"', "-c", `projects=${toml({ [cwd]: { trust_level: "untrusted" } })}`];
     leg = "plugins_hooks_apps";
     proveDisabledFeatures(await run(["features", "list", ...policy]));
     leg = "mcp_inventory";
