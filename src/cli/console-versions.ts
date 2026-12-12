@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DOCTOR_PLUGIN_PROBE } from "../adapters/definitions/native-cli-doctor.ts";
 import { childEnv } from "../hub/child-process.ts";
 import { withoutOrcaEnv } from "../hub/orca-env.ts";
+import { shellQuote } from "../primitives.ts";
 import { displayVersion } from "../version.ts";
 import { globalCliRoot, suiteCliReceiptPath } from "./install-paths.ts";
 import { runtimeVersionWarnings } from "./runtime-version-warning.ts";
@@ -16,7 +17,12 @@ export interface ConsoleVersions {
   plugin?: string;
   /** The ones older than the running daemon, by the comparison `ahub doctor` prints (`runtimeVersionWarnings`), plus a global install older than it. */
   older: ("cli" | "global" | "plugin")[];
+  /** #2109: set when the daemon itself is older than the global install. */
+  restart?: DaemonRestart;
 }
+
+/** #2109: the sentence and the exact command for a daemon a restart would move to a newer release. */
+export interface DaemonRestart { text: string; next: string }
 
 // Contract: a package.json is a few KiB; a larger file is not an agent-hub manifest.
 const MANIFEST_BYTES = 64 * 1024;
@@ -82,7 +88,14 @@ export async function installedVersions(packageRoot: string): Promise<{ global?:
   return { ...(global ? { global } : {}), ...(plugin ? { plugin } : {}) };
 }
 
-export function consoleVersions(daemon: unknown, cli: string, global: string | undefined, plugin: string | undefined): ConsoleVersions {
+/** Compared with the PATH install only, because that is the release the printed `ahub restart` starts. An unknown version on either side claims nothing. */
+export function daemonRestart(daemon: unknown, global: string | undefined, project: string): DaemonRestart | undefined {
+  const running = displayVersion(daemon);
+  try { if (!running || !global || Bun.semver.order(running, global) >= 0) return; } catch { return; /* not comparable */ }
+  return { text: `running daemon ${running} is older than the installed ahub ${global}; its fixes are not active here until a restart`, next: `cd ${shellQuote(project)} && ahub restart` };
+}
+
+export function consoleVersions(daemon: unknown, cli: string, global: string | undefined, plugin: string | undefined, project?: string): ConsoleVersions {
   const running = displayVersion(daemon);
   const older: ConsoleVersions["older"] = [];
   if (running) {
@@ -91,7 +104,8 @@ export function consoleVersions(daemon: unknown, cli: string, global: string | u
     try { if (global && Bun.semver.order(global, running) < 0) older.push("global"); } catch { /* not comparable: shown, never flagged */ }
     if (warned.has("plugin versus daemon")) older.push("plugin");
   }
-  return { ...(running ? { daemon: running } : {}), cli, ...(global ? { global } : {}), ...(plugin ? { plugin } : {}), older };
+  const restart = project ? daemonRestart(running, global, project) : undefined;
+  return { ...(running ? { daemon: running } : {}), cli, ...(global ? { global } : {}), ...(plugin ? { plugin } : {}), older, ...(restart ? { restart } : {}) };
 }
 
 /** What a peer's AHUB cell and detail say, from its status `ahub`/`ahubTools`; `differs` when any loaded version is not the daemon's. Older hubs send neither: `-`. */

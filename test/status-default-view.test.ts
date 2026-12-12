@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { paint } from "../src/cli/console-state.ts";
+import { daemonRestart } from "../src/cli/console-versions.ts";
 import { renderStatus, renderStatusDefault, statusAttention } from "../src/cli/output.ts";
 import { HELP } from "../src/cli/help.ts";
 
@@ -47,6 +48,15 @@ describe("ahub status default view (#1484 AC2)", () => {
     expect(attention).toMatch(/^ {2}✗ {2}codex: a delivery is held/m); // a hard failure carries the fail marker, the rest the warning marker
     expect(attention).toMatch(/^ {2}⚠ {2}restart pending/m);
     expect(text(renderStatusDefault(status(), 80, now))).toContain("▸ Attention (6 items)");
+  });
+  test("#2109 a daemon older than the installed ahub is an Attention row with this project's restart command", () => {
+    const at = (daemon: unknown, global: string | undefined) => daemonRestart(daemon, global, "/work/it's here");
+    const next = "cd '/work/it'\\''s here' && ahub restart";
+    const data = { ...status(), version: "0.55.0", daemonRestart: at("0.55.0", "0.57.0") };
+    expect(statusAttention(data, now)).toContainEqual({ marker: "warn", text: "running daemon 0.55.0 is older than the installed ahub 0.57.0; its fixes are not active here until a restart", next });
+    for (const view of [renderStatusDefault(data, 300, now), renderStatus(data, 300, now)]) expect(text(view)).toContain(next);
+    // Equal, newer and unknown versions claim nothing.
+    for (const [daemon, global] of [["0.57.0", "0.57.0"], ["0.58.0", "0.57.0"], [undefined, "0.57.0"], ["bad", "0.57.0"], ["0.55.0", undefined]] as const) expect(at(daemon, global)).toBeUndefined();
   });
   test("only a refused agent CLI version is an Attention row; trusted and in-line ones are a count on the Hub row", () => {
     const drift = status();
