@@ -477,7 +477,7 @@ export function assign(
     exclude?: PeerId[];
     /** Owner admission limits do not remove otherwise eligible reviewers. */
     excludeOwners?: PeerId[];
-    /** Owners whose model route has no fresh success at this offer (#1973): not eligible, and a probe is running. */
+    /** Owners whose model route has no fresh success at this offer (#1973): not eligible until a probe succeeds. */
     routeUnavailable?: PeerId[];
     /** Live membership supplied as data; routing never reads the roster store. */
     offRoster?: PeerId[];
@@ -563,7 +563,7 @@ export function assign(
     if (!Object.hasOwn(states, peer)) return deny("not-attached", "not attached");
     if (opts.exclude?.includes(peer)) return deny("excluded", "excluded (declined or replaced)");
     if (role === "owner" && opts.excludeOwners?.includes(peer)) return deny("owner-admission", "owner admission: WIP or delivery hold");
-    if (role === "owner" && opts.routeUnavailable?.includes(peer)) return deny("route_unavailable", "model route not verified; a probe is running, retry at the next assignment pass");
+    if (role === "owner" && opts.routeUnavailable?.includes(peer)) return deny("route_unavailable", "model route not verified; assignment is retried after a probe succeeds");
     const adapter = (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances);
     if (role === "owner" && adapter?.routing?.reviewOnly) return deny("owner-admission", "owner admission: a review-only instance owns no task");
     if (role === "owner" && ownerWrites && adapter && adapter.kind !== peer) {

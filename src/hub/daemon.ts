@@ -156,7 +156,7 @@ import { claudeReportedTokens } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError } from "../adapters/acp.ts";
 import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
-import { createPiRouteAdmission, piOwnerRouteReady, resolvePiLaunchAlias } from "./pi-route-admission.ts";
+import { PI_ROUTE_SUCCESS_MS, createPiRouteAdmission, piOwnerRouteReady, resolvePiLaunchAlias } from "./pi-route-admission.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay } from "../models/relay.ts";
@@ -1963,8 +1963,8 @@ export async function startDaemon(opts: DaemonOptions) {
       ...(row.decision ? { decision: row.decision } : {}), ...(row.currentModel ? { currentModel: row.currentModel } : {}),
       ...(row.model ? { pickedModel: row.model } : {}), ...(row.effort ? { pickedEffort: row.effort } : {}) }),
   });
-  // #1973: verdicts live in memory, keyed by route. The check at offer time starts a probe on a miss and writes nothing; the next assignment pass offers again.
-  const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: 60_000, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
+  // #1973: verdicts live in memory, keyed by route. The check at offer time starts a probe on a miss and writes nothing; the next release pass offers a held task again from its stall.
+  const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: PI_ROUTE_SUCCESS_MS, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
   const piLaunchRoutes = new Map<PeerId, { model?: string; backend: "auto" | "dgx" | "mlx" }>();
   const tasks: Tasks = new Tasks({
     ownerRouteReady: (task, peer) => {

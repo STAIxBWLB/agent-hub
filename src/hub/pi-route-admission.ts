@@ -50,6 +50,12 @@ interface PiRouteAdmissionPorts {
   readonly onSettled?: (key: string, result: "ok" | "skip" | "failed") => void;
 }
 
+/**
+ * How long a success counts. The release pass runs every 60 s and is what offers a held task again, so a success must outlive
+ * several passes: at 60 s it can expire just before the next one, and the three routes of `hub/auto` could expire in turn forever.
+ */
+export const PI_ROUTE_SUCCESS_MS = 4 * 60_000;
+
 type ProbeEntry = { pending: true } | { pending: false; ok: boolean; expires: number };
 
 /**
