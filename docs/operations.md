@@ -4479,14 +4479,22 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.61.0 | 2026-12-12 |
+| 17 | v0.26.0 | 2026-11-01 | v0.62.0 | 2026-12-13 |
 
-Through 2026-12-12, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-13, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.61.x, N-1 is 0.60.2,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.62.x, N-1 is 0.61.0,
+the latest published patch of 0.61.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.62.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0` and load its
+core at contract major 2 or 3. No `hub.db` schema, MCP tool, CLI command or wire change separates them.
+0.61.0 refuses `codex-review` on Codex 0.177.3 unless the machine trusts that version, and its launch
+leaves that reviewer unable to run a shell command there. Its event export leaves out the optional `event`,
+`state`, `class`, `provider` and `servedModel` fields, so a collector must not require them after a rollback.
+For 0.61.x, N-1 is 0.60.2,
 the latest published patch of 0.60.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.61.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0`, but 0.60.2
@@ -7545,7 +7553,7 @@ restoration uses the target-owned snapshot through a tools connection.
 
 An unmanaged reconnect-only Claude channel may reattach itself without a native launch. The source keeps a SHA-256 fingerprint of its observed session identity separate from restoration metadata (the raw unmanaged session id is omitted from the plan) and verifies the exact peer, kind and attachment against the live channel. This exception requires no terminal or restoration arguments, no managed launch proof, and an absent or confirmed-ended launcher; unknown launcher evidence refuses. Other peer identities still compare exactly.
 
-On Claude plugin startup, the launcher checks the `asuite` executable on the session's PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the plugin runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, the plugin runs its bundled Bun relay as before. No agent-suite installation is required to use the plugin.
+When the Claude plugin, the hub-owned Codex app-server or Jcode starts its hub tools, the launcher checks the `asuite` executable on the inherited PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the launcher runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, it runs the bundled Bun relay. No agent-suite installation is required. A Jcode project entry written before 0.62.0 names the bundle instead of the launcher and is stale: run `ahub jcode` once in that project (#2137).
 
 Claude channel push mode also requires the relay's direct parent process row to begin with the exact `claude --dangerously-load-development-channels <plugin-or-server-target>` argv prefix. The inherited `AGENTHUB_CHANNEL=1` marker alone is insufficient: Claude's `daemon run` and `bg-spare` children inherit it but do not load the development channel, and print forms ignore it. The hub observes the relay and parent for a served socket, while the fallback bridge observes its own parent. The bounded `ps -ww` read is display/attachment evidence, not authentication; unreadable, truncated, changed-parent or unrecognized rows attach tools-only and keep messages for `hub_inbox`. `ahub status` shows the attach mode and the closed evidence label.
 

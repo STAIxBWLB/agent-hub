@@ -1,7 +1,7 @@
 {
   "private": true,
   "dependencies": {
-    "@staix/agent-hub": "0.60.2"
+    "@staix/agent-hub": "0.61.0"
   },
   "overrides": {
     "@staix/agent-mem": "0.50.0"
