@@ -67,7 +67,7 @@ test("the entry exists only for a selected project, and its card carries the sch
 });
 
 /** A git project whose config.json is committed (trusted for nothing machine-local) and whose config.local.json is not tracked. */
-function project(config: { local?: Record<string, unknown>; roster?: Partial<typeof SHARED.roster>; roles?: Record<string, string[]> }) {
+function project(config: { local?: Record<string, unknown>; roster?: Partial<typeof SHARED.roster>; roles?: Record<string, string[]>; screen?: boolean }) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-memory-review-"))), state = join(dir, ".agenthub/state");
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, ".agenthub"));
@@ -75,13 +75,14 @@ function project(config: { local?: Record<string, unknown>; roster?: Partial<typ
   const shared = { ...SHARED, roster: { ...SHARED.roster, ...config.roster }, ...(config.roles ? { roles: config.roles } : {}) };
   writeFileSync(join(dir, ".agenthub/config.json"), JSON.stringify(shared));
   const routing = readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8").replace(/^pi_backend = "mlx"$/gm, 'pi_backend = "dgx"');
-  writeFileSync(join(dir, ".agenthub/routing.toml"), routing);
+  writeFileSync(join(dir, ".agenthub/routing.toml"), config.screen ? routing.replace(/^pii_screen = "off"/m, 'pii_screen = "local"') : routing);
   if (config.local) writeFileSync(join(dir, ".agenthub/config.local.json"), JSON.stringify(config.local));
   git("init", "-q"); git("add", "-f", ".agenthub/config.json", ".agenthub/routing.toml"); git("commit", "-qm", "baseline");
   return { dir, state };
 }
-async function start(p: { dir: string; state: string }, clock: { now: number }, attached: readonly string[] = []) {
-  const daemon = await startDaemon({ cwd: p.dir, stateDir: p.state, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, schedulesNow: () => clock.now, schedulesEveryMs: 15 });
+type PiiScreen = NonNullable<Parameters<typeof startDaemon>[0]["piiScreen"]>;
+async function start(p: { dir: string; state: string }, clock: { now: number }, attached: readonly string[] = [], piiScreen?: PiiScreen) {
+  const daemon = await startDaemon({ cwd: p.dir, stateDir: p.state, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, schedulesNow: () => clock.now, schedulesEveryMs: 15, ...(piiScreen ? { piiScreen } : {}) });
   for (const id of attached) {
     const peer = new IdlePeer(id as PeerId);
     daemon.bus.add(peer);
@@ -189,6 +190,24 @@ test("a reviewer-role holder is not a memory-review owner fallback", async () =>
   await until(() => !!h.runRow()?.last_error, "the due run records the missing explicit owner refusal");
   expect(h.runRow()).toMatchObject({ last_run: null, last_task: null });
   expect(h.runRow()?.last_error).toContain("memory.review.peer");
+  expect(h.cards()).toHaveLength(0);
+});
+
+test("a non-clear PII screen refuses a cloud memory-review owner before recording a run", async () => {
+  const p = project({ roster: { claude: true }, roles: { claude: ["reviewer"] }, screen: true, local: { memory: { review: { enabled: true, peer: "claude", every: "1h", ...CAPS } } } }), clock = { now: T0 };
+  let screens = 0;
+  const h = await start(p, clock, ["claude"], async () => { screens++; return { label: "unknown", miss: "failed", ms: 0 }; });
+  await until(async () => (await h.reviewRow()) !== undefined, "status lists the review schedule");
+  await until(() => h.anchored(), "the timer recorded the review anchor");
+
+  clock.now = T0 + HOUR;
+  await until(() => !!h.runRow()?.last_error, "the due run records the screened-owner refusal");
+  const run = h.runRow()!;
+  expect(screens).toBeGreaterThan(0);
+  expect(run.last_error).toContain("memory.review.peer");
+  expect(run.last_error).toContain("pii: on-prem peers only");
+  expect(run.last_run).toBeNull();
+  expect(run.last_task).toBeNull();
   expect(h.cards()).toHaveLength(0);
 });
 

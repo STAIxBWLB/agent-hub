@@ -2642,8 +2642,9 @@ export class Tasks {
 
   changeRelease(by: PeerId, input: { id: number; revision: number; state?: ReleaseState; plannedStart?: number | null; cut?: number | null; ship?: number | null }): Release { return this.release.changeRelease(by, input); }
 
-  async propose(by: PeerId, input: { title?: string; detail?: string; class?: string; role?: unknown; reason?: unknown; refs?: TaskRefs; plan?: TaskPlan; owner?: PeerId; after?: unknown; urgent?: unknown; needs_network?: unknown; needs_worktree?: unknown; backlog?: unknown; draft?: unknown; goal?: unknown; [HOST_ROADMAP_DRAFT]?: unknown }, external?: GitHubSource, created?: () => void, fence?: () => string | undefined, hostCreatedHook?: (task: Task) => void): Promise<Task> {
-    const requestCheck = this.requestCheck(by, fence);
+  async propose(by: PeerId, input: { title?: string; detail?: string; class?: string; role?: unknown; reason?: unknown; refs?: TaskRefs; plan?: TaskPlan; owner?: PeerId; after?: unknown; urgent?: unknown; needs_network?: unknown; needs_worktree?: unknown; backlog?: unknown; draft?: unknown; goal?: unknown; [HOST_ROADMAP_DRAFT]?: unknown }, external?: GitHubSource, created?: () => void, fence?: (screenedSignals?: readonly string[]) => string | undefined, hostCreatedHook?: (task: Task) => void): Promise<Task> {
+    let proposalSignals: readonly string[] | undefined;
+    const requestCheck = this.requestCheck(by, fence ? () => fence(proposalSignals) : undefined);
     const detail = String(input.detail ?? "");
     if (detail.length > 8000) throw new PreEffectToolRefusal(
       `Task detail is ${detail.length} characters; the limit is 8000 characters. Put the full detail in the spec issue, then retry hub_task_propose with #<issue number> in the title and a short detail so hub_task_spec can read the spec.`,
@@ -2705,12 +2706,13 @@ export class Tasks {
     // #1081 (amended AC1): the same for a task worktree. Only an explicit true sets it.
     if (input.needs_worktree !== undefined && typeof input.needs_worktree !== "boolean") throw new PreEffectToolRefusal("needs_worktree must be true or false; omit it when the work needs no task worktree");
     if (input.needs_worktree === true && !signals.includes("needs_worktree")) signals.push("needs_worktree");
+    proposalSignals = signals;
     // The PII screen (issue #198) reads the same text before anything else does: until its verdict the task is on no
     // board, in no envelope and before no other model. A pattern match is PII without a call; no verdict is PII too.
     const screening = this.screenOn();
     const screened = screening && !signals.includes("pii") ? await this.screenCall(screenText({ ...text, detail: screenDetail, plan })) : undefined;
-    requestCheck();
     if (screened && screened.label !== "clear") signals.push("pii");
+    requestCheck();
     let cls = baseGiven;
     let triaged = false;
     let fenced = false; // a PII task off campus: triage is not asked
@@ -4486,10 +4488,10 @@ export class Tasks {
     const admitted = store.epoch(entry.id);
     let overtaken = false, changed = false, baseClass: TaskClass | undefined, owner: PeerId | undefined;
     const detail = scheduledDetail(entry);
-    const fence = () => {
+    const fence = (screenedSignals?: readonly string[]) => {
       const reason = hold(); if (reason) overtaken = true;
       if (!reason && baseClass === "review" && owner) {
-        try { this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner }, entry.id === MEMORY_REVIEW_SCHEDULE_ID ? { ownerSetting: "memory.review.peer" } : {}); }
+        try { this.requireReviewOwnerAdmission({ title: entry.title, detail, class: baseClass, owner, ...(screenedSignals === undefined ? {} : { signals: screenedSignals }) }, entry.id === MEMORY_REVIEW_SCHEDULE_ID ? { ownerSetting: "memory.review.peer" } : {}); }
         catch (error) { return error instanceof Error ? error.message : "review-class owner admission failed"; }
       }
       if (!reason && !manual && store.epoch(entry.id) !== admitted) { changed = true; return "the schedule was paused or resumed"; }
@@ -4614,10 +4616,10 @@ export class Tasks {
       if (!store.isNew(entry.id, file.sha256)) { store.observe(entry.id, file, now); continue; } // a duplicate found inside the loop: recorded, never a second task
       let overtaken = false, baseClass: TaskClass | undefined, owner: PeerId | undefined;
       const admissionDetail = folderDetail(entry, "src:0000000000000000");
-      const fence = () => {
+      const fence = (screenedSignals?: readonly string[]) => {
         const reason = hold(); if (reason) { overtaken = true; return reason; }
         if (baseClass === "review" && owner) {
-          try { this.requireReviewOwnerAdmission({ title: entry.title, detail: admissionDetail, class: baseClass, owner }); }
+          try { this.requireReviewOwnerAdmission({ title: entry.title, detail: admissionDetail, class: baseClass, owner, ...(screenedSignals === undefined ? {} : { signals: screenedSignals }) }); }
           catch (error) { return error instanceof Error ? error.message : "review-class owner admission failed"; }
         }
         return undefined;
