@@ -1862,10 +1862,10 @@ export class Tasks {
       state: "proposed",
     }, input.owner, states, this.d.routing(), this.weights(input.class));
     if (reason) {
-      // refusal:by-design world-action: the person must configure or attach an explicit owner that passes assignment admission.
       const next = options.ownerSetting === "memory.review.peer"
         ? "set memory.review.peer to an eligible, attached peer, then run ahub schedule run memory-review"
         : "set an eligible explicit owner in the schedule, folder trigger, or --auditor, then retry";
+      // refusal:by-design world-action: the person must configure or attach an explicit owner that passes assignment admission.
       throw new PreEffectToolRefusal(`review-class owner ${input.owner} is not eligible (${reason}); ${next}`);
     }
     return input.owner;
