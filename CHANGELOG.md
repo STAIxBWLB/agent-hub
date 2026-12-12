@@ -9,6 +9,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Codex 0.177.3 is verified for the app-server handshake (watched, never a gate) from the hosted model-free receipt; `codex-review` 0.177.3 stays unverified (Refs #888).
 - `ahub export --format jsonl --read-only` rows say more (#2129): a `task` row carries `event`, `state` and `class` from the closed sets in `docs/events.md`, and a `usage` row carries `provider` and `servedModel` when the hub recorded them. A PII row carries none of them, and a value outside its set or bound is left out. The schema id stays `agent-hub.events-export/v1` because the fields are optional: a collector that rejects unknown fields must accept these five before it reads this release.
 - `ahub status` follows `ahub agents trust` and its `--revoke` at once: the state of an agent CLI outside the verified versions is judged against the current trust record when it is shown or announced, instead of keeping the state of the last daily check, so a trusted version no longer stays listed as refused (Refs #2141).
+- The fresh Codex reviewer can read the checkout with its shell (Codex 0.177.3 rejected every command): commands run inside the read-only review sandbox without an approval request that nobody can answer, and escalation stays refused (#2146).
 
 ## 0.61.0
 
