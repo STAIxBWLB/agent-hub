@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Codex 0.177.3 skill listing is verified through `codex-capabilities` on macOS arm64 (Refs #888).
+
 ## 0.61.0
 
 - Release N-1 for 0.61.x is published 0.60.2, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override, with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` schema, memory store formats, CLI commands and MCP tool names are unchanged and compatible both ways. 0.60.2 supports only agent-review core contract major 2, so with a contract 3 core installed its AREV writes refuse with a repair command. Rolling back to 0.60.2 also drops the Pi route check, the requested AREV retry and the recorded PR base, and a task held only by `route_unavailable` has to be assigned by hand there.
