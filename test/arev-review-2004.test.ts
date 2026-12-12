@@ -8,7 +8,7 @@ import { HUB } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { ArevReviewer, acquireHeavySlot, gitOut, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { ArevReviewer, acquireHeavySlot, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import { readLedger } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
@@ -54,7 +54,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; baseOf?: ArevReviewDeps["baseOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -95,6 +95,7 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
     apply: opts.apply ?? (verdict => tasks.applyArevVerdict(verdict)), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: line => logs.push(line),
     executable: () => opts.executable === false ? undefined : opts.exe ?? arev, outRoot: () => scratch("ahub-arev-out-"),
     slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
+    baseOf: opts.baseOf ?? (async () => git("rev-parse", "origin/main")), // the PR was opened at the default branch's tip; no test reaches GitHub
   });
   cleanups.push(() => { void reviewer.stop(); });
   const settle = async () => { for (let i = 0; i < 400 && reviewer.pending(); i++) await Bun.sleep(25); expect(reviewer.pending()).toBe(0); };
@@ -280,6 +281,104 @@ test("a task with a PR is reviewed by number: arev run --pr N --implementer <own
   expect(jobs[0]!.argv.slice(-4)).toEqual(["--expect-base", reviewGit(dir, "throw")("rev-parse", "origin/main"), "--expect-head", board.get(1)!.refs.commit!]);
   const out = jobs[0]!.argv[jobs[0]!.argv.indexOf("--out") + 1]!;
   expect(out.startsWith(dir)).toBe(false);
+});
+
+/** #2134: the default branch moved on after the PR was opened: the PR still records the old tip as its base, so its tip is not what AREV compares. */
+const movedMain = (dir: string) => {
+  const git = reviewGit(dir, "throw"), old = git("rev-parse", "origin/main");
+  git("checkout", "-q", "--detach", old);
+  writeFileSync(join(dir, "other.ts"), "export const other = 1;\n");
+  git("add", "."); git("commit", "-qm", "main moves on");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("checkout", "-q", "work");
+  return old;
+};
+
+test("#2134 a PR whose base is older than the default branch is screened from and pinned to the PR's own base", async () => {
+  const jobs: { argv: string[] }[] = [], asked: number[] = [];
+  let base: string | undefined;
+  const { board, reviewer, settle, dir } = await rig({
+    headOf: () => board.get(1)!.refs.commit, baseOf: async (_root, pr) => { asked.push(pr); return base; },
+    run: async job => { jobs.push(job); return { code: 0, stderr: "" }; },
+  });
+  base = movedMain(dir);
+  expect(reviewGit(dir, "throw")("rev-parse", "origin/main")).not.toBe(base);
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  reviewer.request(board.get(1)!); await settle();
+  expect(asked).toEqual([7]);
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0]!.argv.slice(-4)).toEqual(["--expect-base", base, "--expect-head", board.get(1)!.refs.commit!]);
+});
+
+test("#2134 a private path that only the PR's own range shows still stops the run", async () => {
+  // The default branch already holds the same change, so its range is empty; the PR's range is not.
+  const jobs: unknown[] = [];
+  let base: string | undefined;
+  const { board, reviewer, settle, dir, head, logs } = await rig({
+    headOf: () => board.get(1)!.refs.commit, baseOf: async () => base, privatePath: (_task, path) => path === "src/a.ts",
+    run: async job => { jobs.push(job); return { code: 0, stderr: "" }; },
+  });
+  const git = reviewGit(dir, "throw");
+  base = git("rev-parse", "origin/main");
+  git("update-ref", "refs/remotes/origin/main", head);
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  reviewer.request(board.get(1)!); await settle();
+  expect(jobs).toHaveLength(0);
+  expect(logs).toContain(`arev-private-diff ${head}`);
+});
+
+test("#2134 a base that cannot be read or is not in the checkout starts nothing, uses no attempt and says so once", async () => {
+  for (const [missing, reason] of [[undefined, /could not be read from GitHub/], ["c".repeat(40), /base commit c{40} is not in this checkout/]] as const) {
+    const jobs: unknown[] = [];
+    let base: string | undefined = missing;
+    const { board, reviewer, settle, dir, notices } = await rig({
+      headOf: () => board.get(1)!.refs.commit, baseOf: async () => base, run: async job => { jobs.push(job); return { code: 1, stderr: "x" }; },
+    });
+    board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+    for (let i = 0; i < 3; i++) { reviewer.pass(); await settle(); }
+    expect(jobs).toHaveLength(0);
+    const lines = notices.filter(line => reason.test(line));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/No attempt was used\. Next step: .*git fetch origin/);
+    base = reviewGit(dir, "throw")("rev-parse", "origin/main");
+    for (let i = 0; i < 3; i++) { reviewer.pass(); await settle(); }
+    expect(jobs).toHaveLength(2); // both counted attempts were still there
+  }
+});
+
+test("#2134 a PR relinked while its base is read starts nothing, and a task without a PR reads no base", async () => {
+  const jobs: unknown[] = [];
+  let asked = 0, release!: (base: string) => void;
+  const { board, reviewer, settle, dir } = await rig({
+    headOf: () => board.get(1)!.refs.commit, baseOf: () => { asked++; return new Promise(resolve => { release = resolve; }); },
+    run: async job => { jobs.push(job); return { code: 0, stderr: "" }; },
+  });
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  reviewer.request(board.get(1)!);
+  for (let i = 0; i < 100 && !asked; i++) await Bun.sleep(10);
+  board.update(1, HUB, "relinked", { sdlc: { pr: 8 } as never });
+  release(reviewGit(dir, "throw")("rev-parse", "origin/main"));
+  await settle();
+  expect(jobs).toHaveLength(0);
+  board.update(1, HUB, "unlinked", { sdlc: {} as never });
+  reviewer.request(board.get(1)!); await settle();
+  expect(asked).toBe(1);
+  expect(jobs).toHaveLength(1);
+});
+
+test("#2134 the base comes from the repository origin names, in one bounded read that a stop does not wait for", async () => {
+  const { dir } = await rig();
+  const base = "a".repeat(40), calls: { args: string[]; bound?: number }[] = [];
+  const gh = (stdout: string, code = 0) => async (args: string[], _timeout?: number, _cwd?: string, bound?: number) => { calls.push({ args, bound }); return { code, stdout }; };
+  expect(await prBaseOf(dir, 7, undefined, gh(JSON.stringify({ baseRefOid: base })))).toBeUndefined(); // no GitHub origin
+  expect(calls).toEqual([]);
+  reviewGit(dir, "throw")("config", "remote.origin.url", "https://github.com/owner/repo.git");
+  expect(await prBaseOf(dir, 7, undefined, gh(JSON.stringify({ baseRefOid: base })))).toBe(base);
+  expect(calls).toEqual([{ args: ["pr", "view", "7", "--repo", "owner/repo", "--json", "baseRefOid"], bound: 1024 }]);
+  for (const bad of [gh("{"), gh("null"), gh(JSON.stringify({ baseRefOid: "main" })), gh(JSON.stringify({ baseRefOid: base }), 1)]) expect(await prBaseOf(dir, 7, undefined, bad)).toBeUndefined();
+  const controller = new AbortController(), hung = prBaseOf(dir, 7, controller.signal, () => new Promise(() => {}));
+  controller.abort();
+  expect(await hung).toBeUndefined();
 });
 
 test("after changes_requested the owner re-files a new head and AREV reviews that head too", async () => {

@@ -492,6 +492,12 @@ stays as it was. The request is refused, with the next step, while a run is in f
 once a record exists, or while the hub still retries by itself. `hub_review` stays the
 override (#2124).
 
+For a task with a PR, AREV reviews from the base commit the PR records on GitHub, which can
+be older than `origin/main`. If the hub cannot read that base, or the commit is not in the
+task's checkout, it starts no run and uses no attempt; its notice says which of the two it
+was. Check that `gh` can read the PR, run `git fetch origin` in that checkout, and the hub
+tries again within five minutes (#2134).
+
 `ahub task assign <id> <peer> [--role owner|reviewer] [--revision N]` uses a
 checked console operation when a revision is present. Without it, existing CLI
 behavior is unchanged. `ahub queue resolve ... [--revision N]` uses the supplied

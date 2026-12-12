@@ -101,7 +101,8 @@ export function changedPathGroups(cwd: string, head: string, base = "HEAD", attr
 
 interface ResolvedReviewRange { prefix: string; commit: string; from: string; baseHead: string; mergeBase: string }
 
-export function resolveReviewRange(cwd: string, head: unknown): ResolvedReviewRange | { unavailable: string } {
+/** The range `head` is reviewed against: the remote's default branch, or exactly `base` when the caller names one (#2134: the base a PR records). */
+export function resolveReviewRange(cwd: string, head: unknown, base?: string): ResolvedReviewRange | { unavailable: string } {
   if (typeof head !== "string" || !HEX.test(head)) return { unavailable: "the task names no commit" };
   const full = git(cwd, ["rev-parse", "--show-prefix", "--verify", "-q", `${head}^{commit}`]);
   if (full.status !== 0 || typeof full.stdout !== "string") return { unavailable: `commit ${head} is not in this checkout` };
@@ -111,14 +112,15 @@ export function resolveReviewRange(cwd: string, head: unknown): ResolvedReviewRa
   const commit = output.slice(separator + 1);
   if (separator < 0 || !HEX.test(commit)) return { unavailable: "Git returned an invalid review range" };
   // A reliable base only: the remote's default branch. This checkout may already be on the reviewed head.
-  for (const from of ["origin/HEAD", "origin/main", "origin/master"]) {
+  for (const from of base === undefined ? ["origin/HEAD", "origin/main", "origin/master"] : [base]) {
     const resolved = git(cwd, ["rev-parse", "--verify", "-q", `${from}^{commit}`]);
     if (resolved.status !== 0 || typeof resolved.stdout !== "string") continue;
     const baseHead = resolved.stdout.trim();
-    const base = git(cwd, ["merge-base", baseHead, commit]);
-    if (base.status !== 0 || typeof base.stdout !== "string") return { unavailable: `commit ${head} shares no history with ${from}` };
-    return { prefix, commit, from, baseHead, mergeBase: base.stdout.trim() };
+    const shared = git(cwd, ["merge-base", baseHead, commit]);
+    if (shared.status !== 0 || typeof shared.stdout !== "string") return { unavailable: `commit ${head} shares no history with ${from}` };
+    return { prefix, commit, from, baseHead, mergeBase: shared.stdout.trim() };
   }
+  if (base !== undefined) return { unavailable: `base commit ${base} is not in this checkout` };
   return { unavailable: "no default branch (origin/HEAD, origin/main or origin/master) to compare with" };
 }
 
