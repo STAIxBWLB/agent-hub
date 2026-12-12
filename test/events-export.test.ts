@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { EVENTS_SCHEMA, eventLog } from "../src/hub/events.ts";
 import { eventEpochPath, readEventEpoch } from "../src/hub/events-epoch.ts";
 import { exportEvents } from "../src/hub/events-export.ts";
-import { EXPORT_TASK_EVENTS, TASK_STATES } from "../src/hub/events-export-row.ts";
 import { rotateEventsIfLarge } from "../src/hub/log-rotation.ts";
 import { CLASSES } from "../src/hub/task-classes.ts";
 import { exportProjectId, readOnlyExportProject } from "../src/cli/events-export-project.ts";
@@ -224,12 +223,16 @@ test("#2129 task rows carry event, state and class, and usage rows carry what se
   expect(page.trailer).toMatchObject({ complete: true, exported: 8 });
 });
 
-test("#2129 docs/events.md lists every exported task event, state and class", async () => {
+test("#2129 every task event, state and class docs/events.md lists is exported as written", async () => {
   const section = (await Bun.file(join(import.meta.dir, "../docs/events.md")).text()).split("## Read-only event export")[1]!.split("\n## ")[0]!;
   const listed = (field: string) => [...section.match(new RegExp(`^- \`${field}\`: ([^]*?)\\.$`, "m"))![1]!.matchAll(/`([^`]+)`/g)].map(match => match[1]!);
-  expect(listed("event")).toEqual([...EXPORT_TASK_EVENTS]);
-  expect(listed("state")).toEqual(Object.keys(TASK_STATES));
   expect(listed("class")).toEqual([...CLASSES]);
+  for (const field of ["event", "state", "class"]) {
+    const path = file(), append = eventLog(path), values = listed(field);
+    expect(values.length).toBeGreaterThan(5);
+    for (const value of values) append({ type: "task", id: 7, event: "done", by: "user", state: "approved", owner: null, reviewer: null, class: "test", pii: false, [field]: value });
+    expect(read(path).rows.map(row => (row as unknown as Record<string, unknown>)[field])).toEqual(values);
+  }
 });
 
 test("AC9 invalid read-only export flags exit with a usage error and no JSONL", async () => {

@@ -69,7 +69,7 @@ const REQUIRED_FIELDS = {
 const USAGE_FIELDS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "totalTokens", "reasoningTokens"] as const;
 type Usage = Partial<Record<(typeof USAGE_FIELDS)[number] | "tokens", number>>;
 /** The closed sets `docs/events.md` lists (#2129). A board event outside them leaves the row without `event`, never as text. */
-export const EXPORT_TASK_EVENTS = [
+const EXPORT_TASK_EVENTS = [
   "proposed", "backlogged", "backlog pulled", "backlog returned", "backlog returned untouched", "planned", "reserved", "released",
   "ready", "ready held", "blocked", "assigned", "reassigned", "unassigned", "escalated", "accepted", "declined", "idle sweep",
   "done", "done (checking)", "check passed", "check failed", "check interrupted", "check run passed", "check run failed",
@@ -77,7 +77,7 @@ export const EXPORT_TASK_EVENTS = [
   "approved", "changes_requested", "reopened", "cancelled", "merge observed", "merged outside the hub",
 ] as const;
 type ExportTaskEvent = (typeof EXPORT_TASK_EVENTS)[number];
-export const TASK_STATES = { backlog: true, proposed: true, in_progress: true, in_review: true, approved: true, changes_requested: true, cancelled: true } satisfies Record<TaskState, true>;
+const TASK_STATES = { backlog: true, proposed: true, in_progress: true, in_review: true, approved: true, changes_requested: true, cancelled: true } satisfies Record<TaskState, true>;
 
 export interface EventExportFields {
   at: string;
