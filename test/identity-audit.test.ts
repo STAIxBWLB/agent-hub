@@ -117,3 +117,33 @@ test("unfinished publications do not block another writer or become daemon recor
     expect(() => recordCliAudit(dir, "codex", "status", "run")).toThrow("full");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("#1915 the instruction hook creates an audit only for an identified project", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ahub-hook-audit-"));
+  const env = { PATH: process.env.PATH, HOME: root, AGENTHUB_HOME: join(root, "hub-home"), CLAUDECODE: "1" };
+  const run = async (cwd: string, markers: Record<string, string> = {}) => {
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.js"), "instruction-hook"],
+      { cwd, env: { ...env, ...markers }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect({ code, out, err }).toEqual({ code: 0, out: "", err: "" });
+  };
+  const audited = (state: string) => expect(drainCliAudits(state).map(r => [r.command, r.peer, r.outcome])).toEqual([["instruction-hook", "claude", "run"]]);
+  try {
+    const nested = join(root, "nested"), local = join(nested, ".agenthub"), custom = join(root, "explicit-state");
+    mkdirSync(nested);
+    await run(nested);
+    expect(existsSync(local)).toBe(false);
+    mkdirSync(join(local, "state", "cli-audit"), { recursive: true });
+    await run(nested);
+    expect(readdirSync(join(local, "state", "cli-audit"))).toEqual([]);
+    await run(nested, { AGENTHUB_STATE_DIR: custom, AGENTHUB_PROJECT_DIR: nested });
+    audited(custom);
+    const config = join(root, ".agenthub");
+    mkdirSync(config); writeFileSync(join(config, "config.json"), "{}");
+    await run(nested);
+    audited(join(config, "state"));
+    expect(await Bun.spawn(["git", "init", "-q"], { cwd: nested, env }).exited).toBe(0);
+    await run(nested);
+    audited(join(local, "state"));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}, 30_000);

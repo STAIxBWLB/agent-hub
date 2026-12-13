@@ -52,7 +52,7 @@ import { publicSourceView } from "../hub/sources.ts";
 import { commandLoader, selectCommand } from "./command-table.ts";
 import { LIGHT_NATIVE_CLI_ENTRIES } from "../adapters/definitions/native-light-cli.ts";
 import { refuseMissingFlagValue, refuseMissingProjectSelector, refuseRepeatedProjectSelector } from "./commands/shared-refusals.ts";
-import { recordCliAudit, recordDelegatedCliAudit } from "./identity-audit.ts";
+import { hasHookAuditProject, recordCliAudit, recordDelegatedCliAudit } from "./identity-audit.ts";
 import { installedVersions } from "./console-versions.ts";
 import { errorLines, failureExitCode } from "./error-format.ts";
 import { warnLine } from "./warn-line.ts";
@@ -241,7 +241,7 @@ const delegatedPeer = liveTest && caller.role === "tools" && commandAccess !== "
 const identity = delegatedPeer || recoveryLauncher ? { role: "console" as const } : caller;
 operationalAuditReady=identity.role==="tools" && commandAccess==="conductor" && conductorOperation(cmd,args)!==undefined;
 function audit(outcome: "run" | "refused" | "invalid"): void {
-  if (caller.role === "console") return;
+  if (caller.role === "console" || (cmd === "instruction-hook" && !hasHookAuditProject(selected))) return;
   if(outcome==="refused" && operationalAuditReady){if(operationalRefusalRecorded)return;operationalRefusalRecorded=true;}
   try { recordCliAudit(stateDir, caller.role === "tools" ? caller.peer : "unknown", commandLabel, outcome, cmd === "answer" && args.includes("--instructed")); }
   catch {
