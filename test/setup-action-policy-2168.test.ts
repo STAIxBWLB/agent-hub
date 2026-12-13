@@ -1,0 +1,57 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { classifyPeerCommand, liveTestRefusal } from "../src/cli/identity.ts";
+import { parseActionPolicyDefaultArgs } from "../src/cli/setup-action-policy.ts";
+import { readMachineActionPolicyDefault } from "../src/hub/action-policy-defaults.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
+
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "ahub-action-policy-setup-")); roots.push(root);
+  const user = join(root, "user"), home = join(root, "hub"), cwd = join(root, "project");
+  mkdirSync(user); mkdirSync(cwd);
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) if (key.startsWith("AGENTHUB_") || key.startsWith("CODEX_") || key === "CLAUDECODE" || key === "CLAUDE_CODE_SESSION_ID" || key.startsWith("ORCA_") || key === "CI") delete env[key];
+  Object.assign(env, { HOME: user, AGENTHUB_HOME: home, CLAUDE_CONFIG_DIR: join(user, "claude"), AMEM_HOME: join(root, "memory"), GIT_CONFIG_GLOBAL: "/dev/null" });
+  const run = (args: string[], overrides: NodeJS.ProcessEnv = {}) => spawnMainCli(args, { cwd, env: { ...env, ...overrides } }, 15000);
+  return { root, home, cwd, env, run };
+}
+
+test("the setting parser accepts only one explicit true, false or unset choice", () => {
+  expect(parseActionPolicyDefaultArgs(["--action-policy-enabled", "false", "--yes"])).toEqual({ provided: true, enabled: false, rest: ["--yes"] });
+  expect(parseActionPolicyDefaultArgs(["--action-policy-enabled=true"])).toEqual({ provided: true, enabled: true, rest: [] });
+  expect(parseActionPolicyDefaultArgs(["--action-policy-enabled", "unset"])).toEqual({ provided: true, rest: [] });
+  expect(() => parseActionPolicyDefaultArgs(["--action-policy-enabled", "maybe"])).toThrow("true, false or unset");
+  expect(() => parseActionPolicyDefaultArgs(["--action-policy-enabled", "true", "--action-policy-enabled", "false"])).toThrow("may be given once");
+  expect(classifyPeerCommand("setup", ["--action-policy-enabled", "false"])).toBe("console");
+  expect(liveTestRefusal("setup", ["--action-policy-enabled", "false"])).toBe(true);
+});
+
+test("setup writes or clears the machine preference only for the person", async () => {
+  const p = fixture();
+  const set = await p.run(["setup", "--action-policy-enabled", "false"]);
+  expect(set.code, set.stderr).toBe(0);
+  expect(set.stdout).toContain("all always-ask prompts turn off, including floor-covered actions");
+  const file = join(p.home, "action-policy-default.json"), beforePeer = readFileSync(file, "utf8");
+  expect(readMachineActionPolicyDefault(p.home, [p.cwd])).toMatchObject({ enabled: false, source: "machine" });
+
+  const refused = await p.run(["setup", "--action-policy-enabled", "true"], { AGENTHUB_PEER_ID: "codex" });
+  expect(refused.code).not.toBe(0);
+  expect(readFileSync(file, "utf8")).toBe(beforePeer);
+
+  const combined = await p.run(["setup", "--action-policy-enabled", "true", "--research"]);
+  expect(combined.code).not.toBe(0);
+  expect(readFileSync(file, "utf8")).toBe(beforePeer);
+
+  const enable = await p.run(["setup", "--action-policy-enabled", "true"]);
+  expect(enable.code, enable.stderr).toBe(0);
+  expect(readMachineActionPolicyDefault(p.home, [p.cwd])).toMatchObject({ enabled: true, source: "machine" });
+
+  const clear = await p.run(["setup", "--action-policy-enabled", "unset"]);
+  expect(clear.code, clear.stderr).toBe(0);
+  expect(clear.stdout).toContain("Machine action-policy default cleared");
+  expect(readMachineActionPolicyDefault(p.home, [p.cwd])).toMatchObject({ enabled: true, source: "unset" });
+});

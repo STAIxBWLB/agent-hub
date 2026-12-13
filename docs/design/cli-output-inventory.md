@@ -86,7 +86,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | schedule | commands/schedule.ts | 80 | Tasks and review / list and run machine-local schedules (36) | Yes | --json --color | Repeated forms |
 | sdlc | commands/sdlc.ts | 80 | Daemon and runtime / read lifecycle gates and the next action (40) | Yes | --all --json --color --write-roadmap --close-settled-issues --apply --confirm --focus --profile --since --auditor --pr --dry-run --mode --required-checks --issue --repo --review --reviewers --ci | Repeated forms |
 | settings | commands/settings.ts | 80 | Messages and approvals / list, read and change settings (30) | Yes | --json --yes --preview --now --reason | Repeated forms |
-| setup | commands/setup.ts | 80 | Projects / install the plugin and hooks, choose default agents (51) | Yes | --yes --agents --research --no-research --undo | Repeated forms |
+| setup | commands/setup.ts | 80 | Projects / install the plugin and hooks, choose default agents (51) | Yes | --yes --agents --research --no-research --undo --action-policy-enabled | Repeated forms |
 | smoke | commands/smoke.ts | 80 | Tasks and review / live smoke test in a temporary project (38) | Yes | --project-id --receipt --timeout-ms --json | Repeated forms |
 | source | commands/source.ts | 79 | Tasks and review / register inputs as content-hashed sources (41) | Yes | --json --color | Repeated forms |
 | specs | commands/specs.ts | 80 | Projects / read design specs and check their freshness (43) | Yes | --json --require-fresh --base --yes | Repeated forms |
@@ -115,7 +115,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | Command | Direct output calls |
 | --- | --- |
 | ui | fail (7), console.log (6) |
-| setup | fail (7), console.log (9) |
+| setup | fail (11), console.log (10) |
 | sdlc | printOutput (2), showToolText (3), fail (59), console.log (14), process.stdout.write (2), renderSdlcCosts (1), renderSdlcMetrics (1), renderSdlcMerge (1) |
 | down | Delegated / no direct output call |
 | doctor | fail (2), console.log (3), formatMemoryStaleAnchors (1), printOutput (2), renderOrphanCleanup (1), renderDoctor (1) |
@@ -163,7 +163,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | help | renderHelp (1), fail (1), console.log (1) |
 | projects | fail (4), console.log (2) |
 | manager | Delegated / no direct output call |
-| init | fail (5), console.log (11), console.error (1) |
+| init | fail (7), formatActionPolicyInitPreview (2), console.log (12), console.error (1) |
 | daemon | console.error (2) |
 | host | process.stderr.write (1) |
 | console | fail (2) |
@@ -256,6 +256,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/help.ts:renderCommandHelp | CLI | Direct | LayoutReport, wrap | 80 |
 | src/cli/help.ts:renderHelp | CLI | - | paint | 79 |
 | src/cli/help.ts:renderOverview | CLI | Direct | LayoutReport, blank, paint, wrap | 79 |
+| src/cli/init.ts:formatActionPolicyInitPreview | CLI | - | Inline / indirect | Unmeasured |
 | src/cli/intake-output.ts:renderIntake | CLI | Direct | Report, grid | 76 |
 | src/cli/intake-output.ts:renderIntakeChange | CLI | Direct | Report, grid | 54 |
 | src/cli/launch-check.ts:renderLaunchCheck | CLI | - | Inline / indirect | Unmeasured |

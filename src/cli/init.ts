@@ -19,7 +19,8 @@ import { githubOriginRepository } from "../hub/task-repository.ts";
 import { loadSdlc, sdlcConfig } from "../hub/sdlc.ts";
 import { VERSION } from "../version.ts";
 import { roleSummaryLines } from "./init-roles.ts";
-import { planInitSettings, TRACK_CONFIG, type InitSettingFile, type InitSettingRow, type InitSettingsRequest } from "./init-settings.ts";
+import { editJsonText, planInitSettings, TRACK_CONFIG, type InitSettingFile, type InitSettingRow, type InitSettingsRequest } from "./init-settings.ts";
+import type { MachineActionPolicyDefault } from "../hub/action-policy-defaults.ts";
 
 const TEMPLATES = join(import.meta.dir, "..", "..", "templates");
 const BEGIN = "<!-- AGENT_HUB:BEGIN (managed by `ahub init`, edits inside are overwritten) -->";
@@ -445,6 +446,21 @@ function changes(cwd: string, requestedName?: string, shadow = false, releaseGua
       else changed.push({ action: existsSync(path) ? "modify" : "create", path, next: text, reason, ...(name === "config.local.json" ? { privateFile: true as const } : {}) });
     }
   }
+  const actionPolicyChange = settings ? actionPolicyInheritanceChange(cwd, settings) : undefined;
+  if (actionPolicyChange && settings?.machineActionPolicyEnabled !== undefined) {
+    const path = actionPolicyChange.path;
+    const row = changed.find(entry => entry.path === path && entry.next !== undefined);
+    const before = row?.next ?? (existsSync(path) ? readFileSync(path, "utf8") : "{}\n");
+    let current: unknown;
+    try { current = JSON.parse(before); } catch { throw new Error(".agenthub/config.local.json is not valid JSON; fix it in your editor, then run ahub init again; nothing was written"); }
+    if (!current || typeof current !== "object" || Array.isArray(current)) throw new Error(".agenthub/config.local.json must be a JSON object; fix it in your editor, then run ahub init again; nothing was written");
+    const policy = (current as Record<string, unknown>).action_policy;
+    if (!(policy && typeof policy === "object" && !Array.isArray(policy) && Object.hasOwn(policy, "enabled"))) {
+      const next = editJsonText(before, ["action_policy", "enabled"], settings.machineActionPolicyEnabled);
+      if (row) { row.next = next; row.reason = `${row.reason}; ${actionPolicyChange.reason}`; row.privateFile = true; }
+      else changed.push({ ...actionPolicyChange, next, privateFile: true });
+    }
+  }
   return { writes: [...hooks, ...changed], settingRows };
 }
 /**
@@ -490,7 +506,7 @@ export function planInit(cwd: string, profile?: string, shadow = false, releaseG
 export function initSettingRows(cwd: string, profile?: string, shadow = false, releaseGuard = false, settings?: InitSettingsRequest): InitSettingRow[] {
   return changes(cwd, profile, shadow, releaseGuard, settings).settingRows;
 }
-/** A pre-existing local project choice wins; missing or unreadable machine defaults are off. Validation still runs before any write. */
+/** A pre-existing local project choice wins; missing or unreadable machine defaults keep the shipped ask behavior. Validation still runs before any write. */
 export function initResearchDefault(cwd: string, machineValue: boolean | undefined): boolean {
   const local = join(cwd, ".agenthub", "config.local.json");
   try {
@@ -505,6 +521,76 @@ export function initResearchDefault(cwd: string, machineValue: boolean | undefin
 export function withInitResearch(cwd: string, request: InitSettingsRequest, machineValue: boolean | undefined): InitSettingsRequest {
   if (existsSync(join(cwd, ".agenthub", "config.json")) || Object.hasOwn(request.values, "research.enabled") || !initResearchDefault(cwd, machineValue)) return request;
   return { ...request, values: { ...request.values, "research.enabled": true } };
+}
+function localActionPolicy(cwd: string): { present: boolean; value?: unknown } {
+  const path = join(cwd, ".agenthub", "config.local.json");
+  if (!existsSync(path)) return { present: false };
+  try {
+    const doc = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const policy = doc.action_policy;
+    return policy && typeof policy === "object" && !Array.isArray(policy) && Object.hasOwn(policy, "enabled")
+      ? { present: true, value: (policy as Record<string, unknown>).enabled }
+      : { present: false };
+  } catch { return { present: false }; }
+}
+function refuseTrackedLocalConfig(cwd: string): void {
+  const repository = hubGitSync(["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", timeout: 3000 });
+  if (repository.status === 128) return;
+  if (repository.status !== 0) throw new Error("git could not confirm that .agenthub/config.local.json is untracked; nothing was written");
+  const tracked = hubGitSync(["ls-files", "--error-unmatch", "--", ".agenthub/config.local.json"], { cwd, encoding: "utf8", timeout: 3000 });
+  if (tracked.status === 0) throw new Error(".agenthub/config.local.json is tracked; remove it from git before inheriting the machine action-policy default");
+  if (tracked.status !== 1) throw new Error("git could not confirm that .agenthub/config.local.json is untracked; nothing was written");
+}
+/** Apply only a trusted machine choice to a new project's private file; a local value always wins. */
+export function withInitActionPolicy(cwd: string, request: InitSettingsRequest, machine: MachineActionPolicyDefault): InitSettingsRequest {
+  if (existsSync(join(cwd, ".agenthub", "config.json")) || machine.source !== "machine" || localActionPolicy(cwd).present) return request;
+  refuseTrackedLocalConfig(cwd);
+  return { ...request, machineActionPolicyEnabled: machine.enabled };
+}
+/** The plan detail names the preference source, security effect and ignored destination. */
+function actionPolicyInheritanceChange(cwd: string, request: InitSettingsRequest): InitChange | undefined {
+  const enabled = request.machineActionPolicyEnabled;
+  if (enabled === undefined || existsSync(join(cwd, ".agenthub", "config.json")) || localActionPolicy(cwd).present) return undefined;
+  refuseTrackedLocalConfig(cwd);
+  const path = join(cwd, ".agenthub", "config.local.json");
+  const effect = enabled ? "always-ask action prompts stay enabled" : "all always-ask prompts are disabled, including floor-covered actions";
+  return { action: existsSync(path) ? "modify" : "create", path,
+    reason: `inherit enabled=${enabled} from the trusted machine action-policy preference; ${effect}; write only ignored .agenthub/config.local.json` };
+}
+interface ActionPolicyInitPreview {
+  enabled: boolean | "unknown";
+  source: string;
+  effect: string;
+  destination: string;
+}
+/** A read-only init preview; it reports the value, source, effect and destination without exposing machine paths or file contents. */
+export function actionPolicyInitPreview(cwd: string, newProject: boolean, machine?: MachineActionPolicyDefault): ActionPolicyInitPreview {
+  const local = localActionPolicy(cwd);
+  const effect = (enabled: boolean) => enabled
+    ? "always-ask action prompts stay enabled; other permission controls are unchanged"
+    : "all always-ask prompts are disabled, including floor-covered actions; other permission controls are unchanged";
+  if (local.present && typeof local.value === "boolean") {
+    return { enabled: local.value, source: "project config.local.json", effect: effect(local.value), destination: "existing config.local.json, preserved" };
+  }
+  if (local.present) return { enabled: "unknown", source: "project config.local.json (invalid value)", effect: "the effective value cannot be verified; no machine preference is applied", destination: "existing config.local.json, preserved" };
+  if (newProject && machine?.source === "machine") {
+    return { enabled: machine.enabled, source: "trusted machine preference", effect: effect(machine.enabled), destination: "ignored .agenthub/config.local.json" };
+  }
+  if (!newProject) {
+    try {
+      const enabled = loadConfig(cwd).action_policy?.enabled ?? true;
+      return { enabled, source: "existing project configuration or shipped default", effect: effect(enabled), destination: "existing project, unchanged" };
+    } catch { return { enabled: "unknown", source: "existing project configuration (unavailable)", effect: "the effective value cannot be verified; no machine preference is applied", destination: "existing project, unchanged" }; }
+  }
+  const reason = machine?.source === "untrusted" ? "machine preference is untrusted and ignored" : "no machine preference is set";
+  return { enabled: true, source: `shipped default (${reason})`, effect: effect(true), destination: "no local value is written" };
+}
+export function formatActionPolicyInitPreview(preview: ActionPolicyInitPreview): string {
+  return `Action policy: enabled=${preview.enabled}; source: ${preview.source}; ${preview.effect}; destination: ${preview.destination}.`;
+}
+/** No new preview row is needed when the shipped fallback is already in effect and no project override exists. */
+export function actionPolicyPreviewNeeded(cwd: string, machine: MachineActionPolicyDefault): boolean {
+  return machine.source !== "unset" || localActionPolicy(cwd).present;
 }
 /** Read only the bounded frontmatter prefix; a GSD archive is evidence, never an init input to execute or rewrite. */
 function gsdPlanningState(cwd: string): boolean {

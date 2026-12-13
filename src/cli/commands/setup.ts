@@ -3,6 +3,7 @@ import { usedClaudeHomes } from "../autonomy-homes.ts";
 import { discoverClaudeHomes } from "../claude-homes.ts";
 import { setupClaudeHomes } from "../setup-homes.ts";
 import { setupResearchDefault } from "../setup-research.ts";
+import { parseActionPolicyDefaultArgs, setupActionPolicyDefault } from "../setup-action-policy.ts";
 import { registerAconPlugin } from "../acon-register.ts";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -18,8 +19,22 @@ import { setupStartAgents } from "../start-agents-run.ts";
 import type { CommandContext } from "../command-context.ts";
 
 export async function run(context: CommandContext) {
-    const { args, cliDir, cwd, delegatedPeer, dispatchCommand, liveTest, recoveryLauncherCurrent, setDoctorExit, startupDiagnostic, takeFlags } = context;
+    const { args, cliDir, cwd, delegatedPeer, dispatchCommand, identity, liveTest, recoveryLauncherCurrent, setDoctorExit, startupDiagnostic, takeFlags } = context;
     const fail: CommandContext["fail"] = context.fail;
+    let actionPolicyArgs: ReturnType<typeof parseActionPolicyDefaultArgs>;
+    try { actionPolicyArgs = parseActionPolicyDefaultArgs(args); }
+    catch { return fail("--action-policy-enabled needs one true, false or unset choice; run ahub help setup; nothing was written"); }
+    if (actionPolicyArgs.provided) {
+      if (identity.role !== "console" || liveTest || delegatedPeer || recoveryLauncherCurrent) return fail("only the person may choose the machine action-policy default; run ahub setup from your own terminal");
+      if (actionPolicyArgs.rest.some(arg => arg !== "--yes")) return fail("--action-policy-enabled is a standalone machine-default choice; run ahub help setup, then rerun with only that choice; nothing was written");
+      const registry = new Registry();
+      let roots: string[];
+      try { roots = [...registry.list().map(project => project.root), cwd]; }
+      finally { registry.close(); }
+      try { console.log(terminalText(setupActionPolicyDefault(hubHome(), roots, actionPolicyArgs.enabled))); }
+      catch { return fail("Machine action-policy default was not saved: the sidecar is unsafe or changed; inspect its ownership, mode and schema, then run ahub help setup; nothing was written"); }
+      return;
+    }
     // Keep these local names for the source fixture that pins the setup-to-doctor handoff.
     let doctorSetsExit: boolean = true;
     const commands = { doctor: () => { setDoctorExit(doctorSetsExit); return dispatchCommand("doctor"); } };
@@ -29,7 +44,7 @@ export async function run(context: CommandContext) {
     if (args.includes("--research") && args.includes("--no-research")) fail("--research conflicts with --no-research; give one; nothing was written");
     const research = args.includes("--research") ? true : args.includes("--no-research") ? false : undefined;
     const setupFlags = takeFlags(args.filter(arg => !["--yes", "--research", "--no-research", "--undo"].includes(arg)), ["--agents"], []);
-    if (setupFlags.rest.length) fail("usage: ahub setup [--yes] [--agents <a,b>] [--research|--no-research] [--undo]");
+    if (setupFlags.rest.length) fail("usage: ahub setup [--yes] [--agents <a,b>] [--research|--no-research] [--undo] [--action-policy-enabled true|false|unset]");
     if (args.includes("--undo")) {
       if (research !== undefined || setupFlags.one["--agents"] !== undefined) fail("--undo removes the hub's own skill trees only; drop --research and --agents; nothing was written");
       // #1622: remove only the trees the hub wrote and nobody edited; a modified, foreign or linked tree is reported and kept.

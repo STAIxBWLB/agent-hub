@@ -89,6 +89,8 @@ export interface InitSettingsRequest {
   /** Keyed by `InitSettingDef.id`; absent means "not asked for", which on an existing project changes nothing. */
   values: Record<string, unknown>;
   autonomy?: typeof AUTONOMY_CHOICES[number];
+  /** Internal machine inheritance only; not an init flag or a shared config setting. */
+  machineActionPolicyEnabled?: boolean;
 }
 
 /** The usage line `ahub init` prints for a bad argument; help.ts shows the same flags. */
