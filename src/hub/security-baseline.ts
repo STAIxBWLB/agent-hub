@@ -14,6 +14,19 @@ const MAX_ALERTS = 1000;
 
 /** Open alerts of one source, exactly (paged to the cap), or null when the source cannot be read completely. Counts only: no alert text, name or location is kept. */
 async function openAlerts(repo: string, source: SecuritySource, run: SdlcGh, deadline: number): Promise<number | null> {
+  if (source === "dependabot") {
+    // GitHub supplies Link cursors, not page numbers. gh emits only one line of digits per page.
+    const left = deadline - performance.now();
+    if (left <= 0) return null;
+    const maxPages = MAX_ALERTS / 100;
+    const reply = await run(["api", `repos/${repo}/${PATH[source]}?state=open&per_page=100`, "--paginate", "--jq", "length"],
+      Math.min(10_000, left), undefined, maxPages * "100\n".length).catch(() => undefined);
+    if (!reply || reply.code !== 0) return null;
+    const pages = reply.stdout.replace(/\n$/, "").split("\n");
+    if (pages.length > maxPages || !pages.every(n => /^(?:0|[1-9]\d?|100)$/.test(n))) return null;
+    const count = pages.reduce((sum, n) => sum + Number(n), 0);
+    return count <= MAX_ALERTS ? count : null;
+  }
   let total = 0;
   for (let page = 1; page <= MAX_ALERTS / 100; page++) {
     const left = deadline - performance.now();
