@@ -186,7 +186,7 @@ test("AC3: routing.local.toml merges over routing.toml key by key, assign and ro
   const merged = loadRouting(p.cwd);
   expect(merged.stay_switch).toBe("enforce");
   expect(merged.classes.implement).toEqual({ ...shared.classes.implement!, peers: ["kimi", "codex"], pi_backend: "dgx" }); // route and escalate_to stay routing.toml's
-  expect(merged.classes.review).toEqual({ ...shared.classes.review!, escalate_to: ["codex"] });
+  expect(merged.classes.review).toEqual({ peers: [], escalate_to: ["codex"] });
   expect(merged.classes.test).toEqual(shared.classes.test);
   expect(merged.sources).toEqual({ stay_switch: OVERLAY_FILE, "classes.implement.peers": OVERLAY_FILE, "classes.implement.pi_backend": OVERLAY_FILE, "classes.review.escalate_to": OVERLAY_FILE });
   // Everything outside the overlay's keys is the shared file's, untouched.

@@ -1616,7 +1616,10 @@ An explicit Claude push-channel session can settle or discard its own accepted r
 The hub picks no peer reviewer (#2004): a peer reviews a task only when the person or
 the conductor assigns it on the board, and AREV runs the review on submission. A
 `[classes.review]` table still loads with one deprecation notice and routes
-nothing: it chooses no reviewer and no owner of a review-class card. The
+nothing: it chooses no reviewer and no owner of a review-class card. The shipped
+template has no such table since 0.63.0; a file written by an earlier `ahub init`
+still does. Pi and the local worker can own a review-class card only when the
+table sets `local_allowed = true`. The
 `reviewer` role is audit-only: it verifies and settles `hub_audit_report`
 findings for a peer other than the finder.
 

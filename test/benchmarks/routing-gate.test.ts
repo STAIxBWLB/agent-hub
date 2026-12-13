@@ -124,7 +124,7 @@ test("the expectations are the policy's documented rules, not a copy of one run:
     expect(result.regressions.length, name).toBeGreaterThan(0);
   }
   // keys the assignment does not read never move a case
-  for (const [name, from, to] of [["review peers reversed", '[classes.review]\npeers = ["claude", "codex"]', '[classes.review]\npeers = ["codex", "claude"]'], ["stay_switch", 'stay_switch = "shadow"', 'stay_switch = "off"'], ["hub route threshold", "confidence_threshold = 0.5", "confidence_threshold = 0.7"], ["comment", "# L1: task assignment.", "# L1: task assignment (edited)."]] as const) {
+  for (const [name, from, to] of [["review table added", '[classes.summarize]\n', '[classes.review]\npeers = ["codex", "claude"]\n\n[classes.summarize]\n'], ["stay_switch", 'stay_switch = "shadow"', 'stay_switch = "off"'], ["hub route threshold", "confidence_threshold = 0.5", "confidence_threshold = 0.7"], ["comment", "# L1: task assignment.", "# L1: task assignment (edited)."]] as const) {
     expect(compare(c, base, parseRouting(edited(from, to)), "test").verdict, name).toBe("pass");
   }
 });
