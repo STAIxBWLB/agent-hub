@@ -103,7 +103,7 @@ import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimId
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem, ScreenRecord } from "./inference.ts";
-import { assign, classPolicy, expandClassPeers, isRemotePeerId, detectSignals, peerEntry, predictSplit, relayCandidates, writesRepository, ownerRoleOfClass, type Assignment, type InstanceRoutingOptions, type PeerCapabilities, type Routing, type SplitObservation, type SplitPrediction } from "./routing.ts";
+import { assign, classPolicy, expandClassPeers, isRemotePeerId, detectSignals, localAllowedRefusal, peerEntry, predictSplit, relayCandidates, writesRepository, ownerRoleOfClass, type Assignment, type InstanceRoutingOptions, type PeerCapabilities, type Routing, type SplitObservation, type SplitPrediction } from "./routing.ts";
 import { reviewOwnerAdmission } from "./review-owner-admission.ts";
 import { ExecutionBudget, type ExecutionBudgetConfig, type ExecutionBudgetDecision, type ExecutionBudgetStatus, type ExecutionUnit } from "./execution-budget.ts";
 import { Cohorts, MAX_REQUESTS, type Cohort, type Completion } from "./cohorts.ts";
@@ -1827,6 +1827,14 @@ export class Tasks {
     if (wantsWorktree && caps?.worktree === false) {
       throw new PreEffectToolRefusal(`task #${task.id} ${declaredWorktree ? "needs its own git worktree" : "changes the repository, so the hub must make its git worktree and commit for it"} and ${peer} cannot create one: ${caps.worktreeReason ?? "it cannot create the task worktree"}; nothing was created, so no branch ref is left behind; decline it so the hub offers it to a peer that can, this will not change by waiting`);
     }
+  }
+
+  /** #2004: an offer made before the review opt-in was required (an older hub, or a setting removed since) is refused when it starts. Work already accepted keeps its owner. */
+  private offeredReviewCheck(task: Task, peer: PeerId): void {
+    if (task.class !== "review" || task.state !== "proposed") return;
+    const native = (this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer, this.d.instances?.())?.routing;
+    const reason = localAllowedRefusal(this.d.routing().classes.review, task.class, native);
+    if (reason) throw new PreEffectToolRefusal(`task #${task.id} cannot start with ${peer}: ${reason}; release it with hub_task_decline, then the person or the conductor names the owner: ahub task assign ${task.id} <peer>`);
   }
 
   /** Capability admission precedes explicit assignments/reservations, independent of readiness or transient peer health. */
@@ -5792,6 +5800,7 @@ export class Tasks {
     this.validatePlanSources(cleaned ?? task.plan);
     this.studyDispatchCheck(task, task.owner ?? undefined);
     this.declaredNeedCheck(task, task.owner ?? by); // the owner's capability, also when the console user accepts on its behalf (`mine` admits USER)
+    this.offeredReviewCheck(task, task.owner ?? by);
     this.acceptanceCapacity(task, 0, "check");
     // S1 spec acceptance and S9 plan review are independent prerequisites; retain S1's missing-spec refusal first.
     if (this.specGated(task) && this.d.sdlc?.config().mode === "enforce" && specState(task.sdlc, undefined) === "missing") throw new PreEffectToolRefusal(this.specText(task, "missing", "blocked"));
@@ -5943,10 +5952,12 @@ export class Tasks {
     const task = this.need(id, false, true);
     this.mine(task, by, "owner", true);
     if (this.isPii(task) || !port.describe(by, task.id)) return undefined;
+    this.offeredReviewCheck(task, by); // #2004: before the commit and push, which cannot be taken back
     const requestCheck = this.requestCheck(by), revision = task.history.length;
     const current = () => {
       try {
         requestCheck(); const row = this.d.board.get(task.id);
+        if (row) this.offeredReviewCheck(row, by);
         return !!row && row.created === task.created && row.owner === by && row.state === task.state && row.history.length === revision
           && !this.isPii(row) && !this.d.privateTurn?.(by) && !this.observerExcluded(by) && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError && !!port.describe(by, task.id);
       } catch { return false; }
@@ -6290,6 +6301,7 @@ export class Tasks {
     const requestCheck = this.requestCheck(by);
     const initial = this.need(id, false, true);
     this.mine(initial, by, "owner", true);
+    this.offeredReviewCheck(initial, initial.owner ?? by);
     const reviewObserverTurn = observerExcluded || this.reviewObserverTurn(by, initial.id);
     const resolvedReviewComments = this.reviewCommentResolve(by, initial, resolved);
     let refresh: CompletionRefresh | undefined;
@@ -6312,7 +6324,7 @@ export class Tasks {
     const draft = refresh ?? (submittedCommit && /^[a-f0-9]{40}$/.test(submittedCommit) ? { commit: submittedCommit } : undefined);
     let specCarry: object | undefined;
     const write = (...args: Parameters<Board["update"]>) => { const result = this.commitSpecCarry(by, specCarry, ...args); specCarry = undefined; return result; };
-    const valid = () => { requestCheck(); const current = this.stagedSpec(by, this.completionDraft(this.completionCurrent(id, by, true, refresh), draft), specCarry); if (resolvedReviewComments !== undefined) this.reviewCommentResolve(by, current, resolvedReviewComments); return current; };
+    const valid = () => { requestCheck(); const current = this.stagedSpec(by, this.completionDraft(this.completionCurrent(id, by, true, refresh), draft), specCarry);this.offeredReviewCheck(current, current.owner ?? by); if (resolvedReviewComments !== undefined) this.reviewCommentResolve(by, current, resolvedReviewComments); return current; };
     if (initial.state === "approved") { await this.unmergedForReopen(initial, valid); valid(); }
     // #509a: a bad claim (a claimed hash, an outside or denied path, a missing file) is refused before any effect, with nothing recorded.
     const claims = deliverables === undefined ? undefined : this.deliverableClaims(deliverables, valid());

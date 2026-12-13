@@ -203,7 +203,8 @@ export async function run(context: CommandContext) {
       const config = loadConfig(cwd);
       row(!config.ignored, "config", config.ignored ? `${config.ignored.join("; ")} (move them to .agenthub/config.local.json)` : "no machine-local field ignored");
       for (const line of config.releasePolicyNotices ?? []) row(false, "release policy", line);
-      for (const line of config.retired ?? []) row(false, "retired setting", line);
+      // The review table is in every default file before 0.63.0 and can still carry settings a project uses, so it is a note, not a failed check (#2004).
+      for (const line of config.retired ?? []) row(line.startsWith("[classes.review]") ? undefined : false, "retired setting", line);
       const { routing, errors: routingErrors } = inspectDoctorRouting(cwd);
       for (const error of routingErrors) row(false, "routing", error);
       for (const probe of nativeDoctorOptionalProbes(config)) {

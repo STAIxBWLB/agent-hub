@@ -3174,7 +3174,7 @@ async function pullTaskFixture(sweep = false, wipLimit?: number) {
   for (const peer of Object.values(peers)) { bus.add(peer); await peer.start(); }
   const routing = loadRouting(dir);
   routing.classes.implement!.peers = ["kimi", "codex"]; routing.classes.implement!.escalate_to = ["kimi"];
-  routing.classes.review!.peers = ["kimi", "claude"];
+  routing.classes.review = { peers: ["kimi", "claude"] };
   const roles: Record<string, string[]> = { claude: ["planner", "reviewer", "conductor"], codex: ["implementer"], kimi: ["implementer", "reviewer"] };
   let board = new Board(join(dir, "hub.db"));
   const makeTasks = () => new Tasks({ ...(wipLimit === undefined ? {} : { wipLimit: () => wipLimit! }), board, bus, routing: () => routing, cwd: dir, project: "pull", roles, ...(sweep ? { sweep: { ...DEFAULT_TASK_SWEEP, enabled: true, auto_reassign: true, unaccepted_min: 1, ladder_min: 1 } } : {}), notify: line => notices.push(line) });

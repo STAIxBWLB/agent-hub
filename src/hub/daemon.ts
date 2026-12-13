@@ -7659,7 +7659,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (c.toolsOwner && !currentImplementerTools(c)) { writeRefusal = "Claude child generation or execution root changed"; body = { ok: false, error: writeRefusal, ...(label ? {authorityRefused:true,authorityScope:"operational"}: {}) }; }
       if(c.authed && c.role==="tools" && c.peer && body.ok===false && label) {
         if(body.authorityRefused===true) {
-          if(!refusalRecorded){const current=turns.get(c.peer),turn=eventTurnId(turnOrigin,current?{id:current.id,startedAt:current.start}:undefined,Date.now());refusalRecorded=event({type:"agent_cli",peer:c.peer,command:label,refused:true,...(turn?{turn}:{})});}
+          if(!refusalRecorded){const current=turns.get(c.peer),turn=eventTurnId(turnOrigin,current?{id:current.id,startedAt:current.start}:undefined,Date.now());refusalRecorded=event({type:"agent_cli",peer:c.peer,command:label,refused:true,...(turn?{turn}:{}),...(contextPii(c.peer)?{private:true as const}:{})});}
           const error=body.authorityScope==="conductor"?operationalRefusal(c.peer,label):body.authorityScope==="person"?String(body.error):`${String(body.error??"operational authority unavailable")}; ${OPERATIONAL_PERSON_GUIDANCE}`;
           body={...body,error,refusalAudited:refusalRecorded};
         } else body={...body,authorityRefused:false};

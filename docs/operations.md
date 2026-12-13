@@ -1616,7 +1616,16 @@ An explicit Claude push-channel session can settle or discard its own accepted r
 The hub picks no peer reviewer (#2004): a peer reviews a task only when the person or
 the conductor assigns it on the board, and AREV runs the review on submission. A
 `[classes.review]` table still loads with one deprecation notice and routes
-nothing: it chooses no reviewer and no owner of a review-class card. The
+nothing: it chooses no reviewer and no owner of a review-class card. The shipped
+template has no such table since 0.63.0; a file written by an earlier `ahub init`
+still does. Pi and the local worker can own a review-class card only when the
+table sets `local_allowed = true` (the boolean, unquoted); with it, a card whose
+named owner is paused or leaves the roster can also move to them. Without it, a card
+already offered to one of them, by an older hub or before the key was removed, is refused
+when it is accepted or filed done, before any commit or push; a card already accepted
+keeps its owner and can finish. An offer message already queued is still delivered: the
+key decides who may start the card, not who reads the offer. `ahub doctor`
+shows the notice as a note, not a failed check. The
 `reviewer` role is audit-only: it verifies and settles `hub_audit_report`
 findings for a peer other than the finder.
 
@@ -4485,14 +4494,25 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.62.0 | 2026-12-13 |
+| 17 | v0.26.0 | 2026-11-01 | v0.63.0 | 2026-12-13 |
 
 Through 2026-12-13, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.62.x, N-1 is 0.61.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.63.x, N-1 is 0.62.0,
+the latest published patch of 0.62.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
+0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
+patch on 0.63.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0` and load its
+core at contract major 2 or 3. No `hub.db` schema or MCP tool change separates them, and the protocol version and floor are the same.
+The one wire extension is backward compatible: the 0.63.0 daemon advertises `security_audit_named_auditor` and its audit start accepts an optional `auditor`.
+0.62.0 refuses Pi 1.10.0 unless the machine trusts that version. Its `ahub sdlc audit start` has no
+`--auditor` flag, so a 0.62.0 CLI cannot start an audit on a 0.63.0 daemon without a configured conductor,
+and the 0.63.0 CLI refuses `--auditor` against a 0.62.0 daemon (it lacks `security_audit_named_auditor`). 0.62.0 still offers a review-class card to the peers of a `[classes.review]` table.
+Its `permission`, `question`, `agent_cli`, `tokens` and `usage` events carry no `turn`, and their export
+rows no `turnId`, so a collector must not require them after a rollback.
+For 0.62.x, N-1 is 0.61.0,
 the latest published patch of 0.61.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.62.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0` and load its
