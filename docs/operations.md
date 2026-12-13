@@ -855,8 +855,11 @@ with `--version` (#847). Verified Pi versions are
 [1.5.0](verification/2026-11-03-pi-150-compat.md),
 [1.5.2](verification/2026-11-14-pi-152-compat.md),
 [1.6.0](verification/2026-11-25-pi-160-compat.md),
-[1.6.1](verification/2026-11-26-compat-pi-1.6.1.md) and
-[1.8.0](verification/2026-12-06-compat-pi-1.8.0.md).
+[1.6.1](verification/2026-11-26-compat-pi-1.6.1.md),
+[1.8.0](verification/2026-12-06-compat-pi-1.8.0.md),
+[1.9.0](verification/2026-12-10-compat-pi-1.9.0.md),
+[1.9.1](verification/2026-12-10-compat-pi-1.9.1.md) and
+[1.10.0](verification/2026-12-12-compat-pi-1.10.0.md).
 A different or unreadable version is refused before Pi starts unless the
 person trusts that exact version with `ahub agents trust pi <version>`.
 
