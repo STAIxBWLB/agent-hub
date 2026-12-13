@@ -249,3 +249,54 @@ test("freshness never runs configured external diff, textconv or clean-filter pr
   expect(report.freshness.every(row => row.state === "stale" && row.dirty === true)).toBe(true);
   expect(existsSync(marker)).toBe(false);
 });
+
+test("live existence probes batch exact names and refresh after index changes (#2159)", () => {
+  const { root, engine, git } = repository();
+  const paths = Array.from({ length: 250 }, (_, i) => "src/file-" + i + ".ts");
+  paths.push("src/제주 file.ts");
+  for (const path of paths) writeFileSync(join(root, path), "");
+  git("add", "src");
+  const spec = (paths: string[]) => writeFileSync(join(root, "bulk.md"),
+    ["---", "id: bulk", "title: Bulk files", "type: module", "parent: product", "paths:", ...paths.map(p => "  - " + p), "---", ""].join("\n"));
+  spec(paths);
+  const port = engine as unknown as { git(args: string[], cap?: number): { status: number | null; stdout: string } };
+  const run = port.git.bind(engine);
+  const batches: string[][] = [];
+  let failure: "error" | "truncated" | undefined;
+  port.git = (args, cap) => {
+    if (args[0] === "ls-files" && args[1] === "-z") {
+      batches.push(args.slice(3));
+      if (failure && args.length > 4) return { status: failure === "error" ? 1 : 0, stdout: "src/absent" };
+    }
+    return run(args, cap);
+  };
+  const initial = engine.check();
+  expect(initial.errors, JSON.stringify(initial.items)).toBe(0);
+  expect(batches.flat()).toContain("src/제주 file.ts");
+  expect(batches.length).toBeLessThanOrEqual(5);
+  expect(batches.every(paths => paths.length <= 128)).toBe(true);
+  git("rm", "--cached", "-f", paths[0]!);
+  expect(engine.check().items.filter(item => item.code === "invalid-paths")).toHaveLength(1);
+  git("add", paths[0]!);
+  spec([paths[0]!, paths[1]!, "src", "src/*.ts", ":(literal)src/core.ts", "src/absent"]);
+  const mixed = engine.check();
+  expect(mixed.items.filter(item => item.code === "invalid-paths")).toHaveLength(1);
+  failure = "error";
+  expect(engine.check()).toEqual(mixed);
+  failure = "truncated";
+  expect(engine.check()).toEqual(mixed);
+}, 30_000);
+
+test("literal probes bound UTF-8 arguments, skip Git magic and ignore non-exact results (#2159)", async () => {
+  const { trackedLiteralHits } = await import("../src/hub/specs-tracked.ts");
+  const names = Array.from({ length: 40 }, (_, i) => "한".repeat(200) + i);
+  const calls: string[][] = [];
+  const hits = trackedLiteralHits([...names, ":!ignore", "src/", "src/*.ts", "src", "?", "[abc]"], batch => {
+    calls.push(batch);
+    return [...batch.filter(path => path !== "src"), "src/inside.ts"];
+  });
+  expect(calls.length).toBeGreaterThan(1);
+  for (const batch of calls) expect(batch.reduce((sum, path) => sum + Buffer.byteLength(path) + 1, 0)).toBeLessThanOrEqual(16 * 1024);
+  expect(calls.flat()).toEqual([...names, "src"]);
+  expect([...hits]).toEqual(names);
+});

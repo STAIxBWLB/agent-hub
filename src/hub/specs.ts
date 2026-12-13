@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, type Stats } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { join, relative, resolve } from "node:path";
+import { trackedLiteralHits } from "./specs-tracked.ts";
 import { hubGitSync } from "./git.ts";
 import { realPath } from "./project.ts";
 import { parseSpecsConfig, type SpecsConfig } from "./specs-config.ts";
@@ -661,6 +662,14 @@ export class SpecsEngine {
       byId.set(id, group[0]!);
       if (group.length > 1) for (const duplicate of group.slice(1)) items.push(item("error", "duplicate-id", `${duplicate.path}: duplicate spec id ${id}`, `another Markdown file already declares ${id}`, "give each spec a unique id", { path: duplicate.path, id, relatedId: group[0]!.path }));
     }
+    // A miss, an incomplete batch or any Git failure falls through to the individual check.
+    const tracked = this.commit ? undefined : trackedLiteralHits(
+      scan.nodes.flatMap(node => node.frontmatterIncomplete ? [] : node.paths.filter(isSafePathspec)),
+      paths => {
+        const result = this.git(["ls-files", "-z", "--", ...paths]);
+        return result.status === 0 && !result.error && result.stdout.endsWith("\0") ? splitNul(result.stdout) : [];
+      },
+    );
     let goals = 0;
     const covers = new Map<string, SpecNode[]>();
     for (const node of scan.nodes) {
@@ -680,7 +689,7 @@ export class SpecsEngine {
       if (node.supersededBy && byId.get(node.supersededBy)?.status === "deprecated") items.push(item("warning", "deprecated-replacement", `${node.path}: replacement ${node.supersededBy} is also deprecated`, "the replacement does not point to a current spec", "update superseded-by to a non-deprecated replacement", { path: node.path, id: node.id, relatedId: node.supersededBy }));
       if (node.paths.length) for (const path of node.paths) {
         if (!isSafePathspec(path)) { items.push(item("error", "invalid-paths", `${node.path}: invalid paths entry ${path}`, "paths must be safe repository-relative Git pathspecs", "remove absolute paths, dot segments and pathspec magic", { path: node.path, id: node.id, field: "paths" })); continue; }
-        if (!this.pathspecMatches(path, true).length) items.push(item("error", "invalid-paths", `${node.path}: paths entry matches no tracked file: ${path}`, "the pathspec does not select a tracked repository file", "correct the pathspec or add a matching tracked file", { path: node.path, id: node.id, field: "paths" }));
+        if (!tracked?.has(path) && !this.pathspecMatches(path, true).length) items.push(item("error", "invalid-paths", `${node.path}: paths entry matches no tracked file: ${path}`, "the pathspec does not select a tracked repository file", "correct the pathspec or add a matching tracked file", { path: node.path, id: node.id, field: "paths" }));
       }
       if (node.verifiedAgainst && !node.paths.length) this.validateStamp(node.path, node.id, node.verifiedAgainst, items);
     }
