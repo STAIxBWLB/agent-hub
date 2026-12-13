@@ -1,9 +1,11 @@
 /** Pre-offer model route admission for Pi (#1973): one class-aware resolver and a freshness check, with no stored hold state. */
+import type { TaskClass } from "./board.ts";
 
 type FixedPiAlias = "dgx/coding" | "dgx/fast" | "mlx/fast";
 type PiLaunchAlias = FixedPiAlias | "hub/auto";
 
 interface PiLaunchRouteInput {
+  readonly runtimeModel?: string;
   readonly model?: string;
   readonly backend: "auto" | "dgx" | "mlx";
   readonly taskClass?: string;
@@ -15,6 +17,10 @@ interface PiLaunchRouteInput {
 
 /** The alias a Pi turn uses, shared by delivery and by the offer-time check so they cannot drift. */
 export function resolvePiLaunchAlias(input: PiLaunchRouteInput): PiLaunchAlias {
+  if (input.runtimeModel !== undefined) {
+    if (!input.models.includes(input.runtimeModel)) throw new Error("unknown Pi model alias");
+    return input.runtimeModel as PiLaunchAlias;
+  }
   if (input.model) {
     if (!input.models.includes(input.model)) throw new Error("unknown Pi model alias");
     return input.model as PiLaunchAlias;
@@ -94,7 +100,7 @@ export function createPiRouteAdmission(ports: PiRouteAdmissionPorts) {
  * The offer-time answer for one Pi peer and task. A resolver error or an empty route list is a configuration problem that delivery
  * reports as it always did, so it never reads as an unverified route (no probe would ever run): the peer stays eligible.
  */
-export function piOwnerRouteReady(ports: {
+function piOwnerRouteReady(ports: {
   resolve: () => string;
   models: readonly string[];
   probe: (alias: string) => RouteProbe;
@@ -105,4 +111,36 @@ export function piOwnerRouteReady(ports: {
   const routes = piConcreteRoutes(alias, ports.models);
   if (routes.length === 0) return true;
   return ports.ready(routes.map(ports.probe));
+}
+
+/** Build the Pi adapter's owner admission port without keeping its launch or relay state in the daemon. */
+export function createPiOwnerRouteAdmissionPort(input: {
+  readonly backend: "auto" | "dgx" | "mlx";
+  readonly model?: string;
+  readonly runtimeModel: () => string | undefined;
+  readonly models: readonly string[];
+  readonly probe: (alias: string) => RouteProbe;
+  readonly ready: (routes: readonly RouteProbe[]) => boolean;
+  readonly classBackend: (taskClass: TaskClass) => "dgx" | "mlx" | undefined;
+  readonly mlxEnabled: () => boolean;
+  readonly disabledMlxPolicyProblem: () => string | undefined;
+}): (task: { readonly class: TaskClass }) => boolean {
+  return task => piOwnerRouteReady({
+    resolve: () => {
+      const runtimeModel = input.runtimeModel(), classBackend = input.classBackend(task.class);
+      return resolvePiLaunchAlias({
+        backend: input.backend,
+        ...(input.model ? { model: input.model } : {}),
+        ...(runtimeModel !== undefined ? { runtimeModel } : {}),
+        taskClass: task.class,
+        ...(classBackend ? { classBackend } : {}),
+        mlxEnabled: input.mlxEnabled(),
+        models: input.models,
+        disabledMlxPolicyProblem: input.disabledMlxPolicyProblem,
+      });
+    },
+    models: input.models,
+    probe: input.probe,
+    ready: input.ready,
+  });
 }

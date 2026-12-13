@@ -118,7 +118,7 @@ import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid,
 import { rosterAllows, type PeerRoster } from "./roster.ts";
 import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, isSupportedPeer, STARTABLE_PEERS, isStartablePeer } from "../adapters/registry.ts";
 import { databaseBusySite, isDatabaseBusy, RecoveryDatabaseBusy } from "./recovery-error.ts";
-import { ADAPTERS, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFixedBuiltinDefinition } from "../adapters/registry.ts";
+import { ADAPTERS, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, createAdapterRouteAdmissionRegistry, isFixedBuiltinDefinition } from "../adapters/registry.ts";
 import { KNOWN_PEERS as BASE_KNOWN_PEERS, SUPPORTED_PEERS as BASE_SUPPORTED_PEERS, STARTABLE_PEERS as BASE_STARTABLE_PEERS } from "../adapters/registry.ts";
 import type { NativeFactsTranscript } from "../adapters/registry-types.ts";
 import type { ReviewScope } from "./review-scope.ts";
@@ -157,7 +157,7 @@ import { claudeReportedTokens } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError } from "../adapters/acp.ts";
 import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
-import { PI_ROUTE_SUCCESS_MS, createPiRouteAdmission, piOwnerRouteReady, resolvePiLaunchAlias } from "./pi-route-admission.ts";
+import { PI_ROUTE_SUCCESS_MS, createPiRouteAdmission, createPiOwnerRouteAdmissionPort, resolvePiLaunchAlias } from "./pi-route-admission.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay } from "../models/relay.ts";
@@ -1966,18 +1966,9 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   // #1973: verdicts live in memory, keyed by route. The check at offer time starts a probe on a miss and writes nothing; the next release pass offers a held task again from its stall.
   const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: PI_ROUTE_SUCCESS_MS, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
-  const piLaunchRoutes = new Map<PeerId, { model?: string; backend: "auto" | "dgx" | "mlx" }>();
+  const routeAdmissionRegistry = createAdapterRouteAdmissionRegistry();
   const tasks: Tasks = new Tasks({
-    ownerRouteReady: (task, peer) => {
-      // Only a peer the hub launched as Pi has a launch route and a relay; any other peer is never gated here (no peer-kind dispatch).
-      const launch = piLaunchRoutes.get(peer), relay = modelRelays.get(peer);
-      if (!launch || !relay) return true;
-      return piOwnerRouteReady({
-        resolve: () => resolvePiLaunchAlias({ ...launch, taskClass: task.class, ...(activeRouting().classes[task.class]?.pi_backend ? { classBackend: activeRouting().classes[task.class]!.pi_backend } : {}),
-          mlxEnabled: config.mlx.enabled !== false, models: relay.models, disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd) }),
-        models: relay.models, probe: relay.routeProbe, ready: routes => piRouteAdmission.ready(routes),
-      });
-    },
+    ownerRouteReady: (task, peer) => routeAdmissionRegistry.ownerReady(definitionOf(peer)?.start.daemonPort, bus.peers.get(peer), task),
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
     guidanceProbes: { store: boardStartupRuntime.guidanceProbeStore, ...(liveProbe ? { live: liveProbe } : {}), session: by => {
@@ -5950,7 +5941,6 @@ export async function startDaemon(opts: DaemonOptions) {
       if (!["headless", "tui"].includes(mode) || !["auto", "dgx", "mlx"].includes(backend)) return { ok: false, error: "invalid Pi mode/backend" };
       const problem = mlxLaunchProblem(config, { backend, model: args.model });
       if (problem) return { ok: false, error: problem };
-      piLaunchRoutes.set(peer, { backend: backend as "auto" | "dgx" | "mlx", ...(args.model ? { model: args.model } : {}) });
       const modelRelay = modelRelays.get(peer) ?? await startModelRelay({ omni, admitRequest: () => admitPiRequest(peer), dgxMaxInputTokens: activeRouting().pi.dgx_max_context_tokens, allowedDGXmodels: { "dgx/coding": config.pi.dgx_coding, "dgx/fast": config.pi.dgx_fast }, mlx: config.mlx.enabled === false ? undefined : config.mlx, mlxAlias: "mlx/fast", fallbackDGXAlias: "dgx/fast", enableHubAuto: true,
         cooldownFailures: modelTiming.cooldownFailures(), cooldownMs: modelTiming.cooldownMs(), cooldownCapMs: modelTiming.cooldownCapMs(), terminalHistoryLimit: modelTiming.terminalHistoryLimit(),
         routeSessionKey: () => { const session = bus.peers.get(peer)?.recoveryMetadata?.().sessionId; return typeof session === "string" ? session : undefined; },
@@ -6213,6 +6203,17 @@ export async function startDaemon(opts: DaemonOptions) {
         },
         watchdogMs: config.watchdog_ms, maxSteps: config.pi.max_steps, log,
       }) }) as PiPeer;
+      routeAdmissionRegistry.register("pi-rpc", pi, createPiOwnerRouteAdmissionPort({
+        backend: backend as "auto" | "dgx" | "mlx",
+        ...(args.model ? { model: args.model } : {}),
+        runtimeModel: () => modelOverrides.get(peer)?.model,
+        models: modelRelay.models,
+        probe: modelRelay.routeProbe,
+        ready: routes => piRouteAdmission.ready(routes),
+        classBackend: taskClass => activeRouting().classes[taskClass]?.pi_backend,
+        mlxEnabled: () => config.mlx.enabled !== false,
+        disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd),
+      }));
       registerModelOwner(pi);
       recoveryTaskPreface(peer);
       await ensurePreface(peer); startCurrent?.();
