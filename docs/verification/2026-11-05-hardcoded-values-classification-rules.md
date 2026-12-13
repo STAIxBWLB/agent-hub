@@ -48,6 +48,11 @@ A key is labelled by a rule only when the rule is a pure function of its name, k
 
 R1x is the conductor's ruling on the review of PR #1212, not a calibrated rule: the committed file had no decided key of that kind (its decided `*GRACE_MS` keys are process-kill grace periods and `RATE_LIMIT_MS` throttles a log line, all operational), so its agreement is not measured. It labels four baseline keys: `tool-request.ts` `MAX_FUTURE_MS` (the replay window of request ids), `broker/store.ts` and `rooms/store.ts` `GRACE_MS` (how long a rotated epoch's frames stay accepted, which bounds how long a revoked member's key still works) and `schedules.ts` `MIN_EVERY_MS` (the floor that stops a schedule triggering an agent turn more often than every 15 minutes, a spend guard).
 
+Rulings of hub task 1550 (the conductor, 2026-12-13), per key, not calibrated (#2159)
+
+- `src/hub/specs-tracked.ts` `batch.size >= 128` is operational under line 3. It flushes the current Git batch and continues with the next path.
+- `src/hub/specs-tracked.ts` `bytes + size > 16 * 1024` is operational under line 3. It flushes the current batch before adding the next argument. Both limits preserve the accepted input.
+
 Rulings of hub task 1072 (the conductor, 2026-11-22), per key, not calibrated:
 
 - `claude-profile-hook.ts` `timeout=5`: operational, native hook deadline.

@@ -42,7 +42,7 @@ import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type TestIntegrity } from "./test-integrity.ts";
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
-import { deriveRiskTier, riskLine, riskPlanFloor, riskView, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
+import { deriveRiskTier, riskLine, riskMinimum, riskPlanFloor, riskView, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
@@ -103,7 +103,7 @@ import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimId
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem, ScreenRecord } from "./inference.ts";
-import { assign, classPolicy, expandClassPeers, isRemotePeerId, detectSignals, peerEntry, predictSplit, relayCandidates, writesRepository, ownerRoleOfClass, type Assignment, type InstanceRoutingOptions, type PeerCapabilities, type Routing, type SplitObservation, type SplitPrediction } from "./routing.ts";
+import { assign, classPolicy, expandClassPeers, isRemotePeerId, detectSignals, localAllowedRefusal, peerEntry, predictSplit, relayCandidates, writesRepository, ownerRoleOfClass, type Assignment, type InstanceRoutingOptions, type PeerCapabilities, type Routing, type SplitObservation, type SplitPrediction } from "./routing.ts";
 import { reviewOwnerAdmission } from "./review-owner-admission.ts";
 import { ExecutionBudget, type ExecutionBudgetConfig, type ExecutionBudgetDecision, type ExecutionBudgetStatus, type ExecutionUnit } from "./execution-budget.ts";
 import { Cohorts, MAX_REQUESTS, type Cohort, type Completion } from "./cohorts.ts";
@@ -1032,7 +1032,7 @@ export class Tasks {
     if (!config.enabled || this.sweeping || this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) return recorded;
     this.sweeping = true;
     try {
-      for (const task of this.d.board.list()) {
+      for (const task of this.d.board.sweepCandidates()) {
         if (this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) break;
         if (!task.owner && this.personUnassigned(task)) continue;
         const questionWait = task.state === "in_progress" && task.owner ? this.d.ownerQuestionWait?.(task.id, task.owner) : undefined;
@@ -1555,9 +1555,15 @@ export class Tasks {
     catch { return undefined; } // Optional public metadata never exposes a partial or malformed binding.
   }
 
-  /** A task as a cloud peer may see it. */
+  /** One synchronous list response. Never retain verifier evidence for the next request or a verdict. */
+  publicListView(): (task: Task) => Record<string, unknown> {
+    let cards: RiskCard[] | undefined;
+    const read = () => cards ??= this.d.board.riskCards();
+    return task => this.publicView(task, false, read);
+  }
 
-  publicView(task: Task, fullHistory = false): Record<string, unknown> {
+  /** A task as a cloud peer may see it. */
+  publicView(task: Task, fullHistory = false, readRiskCards?: () => RiskCard[]): Record<string, unknown> {
     const { title, detail, history, external, cancelled, codeSymbols, ...taskRest } = task;
     const plannerBinding = history.findLast(h => h.planner === task.planner && h.plannerReason !== undefined);
     const ownerBinding = history.findLast(h => h.owner === task.owner && ["assigned", "reassigned", "escalated", "backlog pulled"].includes(h.event));
@@ -1565,7 +1571,7 @@ export class Tasks {
     const reviewComments = this.d.board.reviewCommentCounts(task.id, task.created);
     // #1645 T4: `hub_task_show` reads the tier the same way the review request does, derived at the head the tier itself names. Not for a private task: the
     // receipt stays redacted as it is today, so nothing about a PII card is added to a view.
-    const view = this.isPii(task) ? undefined : this.riskViewFor(task, task.sdlc?.risk?.head);
+    const view = this.isPii(task) ? undefined : this.riskViewFor(task, task.sdlc?.risk?.head, readRiskCards);
     const risk = view ? riskLine(view) : undefined;
     const rest = { ...taskRest, ...(risk ? { risk } : {}), ...(Object.values(reviewComments).some(Boolean) ? { reviewComments } : {}),
       ...(plannerBinding?.plannerReason && ["rotation", "named", "kept", "none"].includes(plannerBinding.plannerReason) ? { plannerReason: plannerBinding.plannerReason } : {}),
@@ -1821,6 +1827,14 @@ export class Tasks {
     if (wantsWorktree && caps?.worktree === false) {
       throw new PreEffectToolRefusal(`task #${task.id} ${declaredWorktree ? "needs its own git worktree" : "changes the repository, so the hub must make its git worktree and commit for it"} and ${peer} cannot create one: ${caps.worktreeReason ?? "it cannot create the task worktree"}; nothing was created, so no branch ref is left behind; decline it so the hub offers it to a peer that can, this will not change by waiting`);
     }
+  }
+
+  /** #2004: an offer made before the review opt-in was required (an older hub, or a setting removed since) is refused when it starts. Work already accepted keeps its owner. */
+  private offeredReviewCheck(task: Task, peer: PeerId): void {
+    if (task.class !== "review" || task.state !== "proposed") return;
+    const native = (this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer, this.d.instances?.())?.routing;
+    const reason = localAllowedRefusal(this.d.routing().classes.review, task.class, native);
+    if (reason) throw new PreEffectToolRefusal(`task #${task.id} cannot start with ${peer}: ${reason}; release it with hub_task_decline, then the person or the conductor names the owner: ahub task assign ${task.id} <peer>`);
   }
 
   /** Capability admission precedes explicit assignments/reservations, independent of readiness or transient peer health. */
@@ -3194,7 +3208,7 @@ export class Tasks {
     requireLocalTaskPeer(peer);
     const moved: { id: number; title: string; to: PeerId | null }[] = [];
     const why = `owner ${peer} offline for ${minutes} min`;
-    const ids = this.d.board.list().filter((t) => t.owner === peer && OPEN.includes(t.state)).map((t) => t.id);
+    const ids = this.d.board.statusTasks().filter((t) => t.owner === peer && OPEN.includes(t.state)).map((t) => t.id);
     this.releasing = peer;
     try {
       for (const id of ids) {
@@ -5450,16 +5464,12 @@ export class Tasks {
    * head, so a review of a moved head makes no tier claim at all. The cards are the board as it is at this read: a verifier approved later is not
    * retroactive, because the verdict that already passed is a statement about the board it saw.
    */
-  private riskViewFor(task: Task, head: string | undefined): RiskView | undefined {
+  private riskViewFor(task: Task, head: string | undefined, readRiskCards?: () => RiskCard[]): RiskView | undefined {
     // #1741: riskView answers undefined without a receipt for this head, so skip the whole-board card read. A task list renders one view per row.
     if (!task.sdlc?.risk || task.sdlc.risk.head !== head) return undefined;
     const repo = task.sdlc?.repo ?? task.refs.repo;
-    return riskView(task.sdlc?.risk, this.riskCards(), { ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
-  }
-  /** The board's cards as `riskVerifier` reads them: identity, state, owner, and the refs that say which change each one verified. */
-  private riskCards(): RiskCard[] {
-    return this.d.board.list().map(card => ({ id: card.id, class: card.class, state: card.state, owner: card.owner,
-      ...(card.refs.repo ? { repo: card.refs.repo } : {}), ...(card.refs.branch ? { branch: card.refs.branch } : {}), ...(card.refs.commit ? { commit: card.refs.commit } : {}) }));
+    const cards = riskMinimum(task.sdlc.risk.tier).verifier ? (readRiskCards?.() ?? this.d.board.riskCards()) : [];
+    return riskView(task.sdlc.risk, cards, { ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
   }
   private planReport(task: Task, evidence?: PrEvidence) {
     const rawReport = planConformance(this.isPii(task) ? undefined : this.planPaths(task), this.isPii(task) ? undefined : evidence, this.planPaths(task, "out_of_scope") ?? task.plan?.out_of_scope);
@@ -5790,6 +5800,7 @@ export class Tasks {
     this.validatePlanSources(cleaned ?? task.plan);
     this.studyDispatchCheck(task, task.owner ?? undefined);
     this.declaredNeedCheck(task, task.owner ?? by); // the owner's capability, also when the console user accepts on its behalf (`mine` admits USER)
+    this.offeredReviewCheck(task, task.owner ?? by);
     this.acceptanceCapacity(task, 0, "check");
     // S1 spec acceptance and S9 plan review are independent prerequisites; retain S1's missing-spec refusal first.
     if (this.specGated(task) && this.d.sdlc?.config().mode === "enforce" && specState(task.sdlc, undefined) === "missing") throw new PreEffectToolRefusal(this.specText(task, "missing", "blocked"));
@@ -5941,10 +5952,12 @@ export class Tasks {
     const task = this.need(id, false, true);
     this.mine(task, by, "owner", true);
     if (this.isPii(task) || !port.describe(by, task.id)) return undefined;
+    this.offeredReviewCheck(task, by); // #2004: before the commit and push, which cannot be taken back
     const requestCheck = this.requestCheck(by), revision = task.history.length;
     const current = () => {
       try {
         requestCheck(); const row = this.d.board.get(task.id);
+        if (row) this.offeredReviewCheck(row, by);
         return !!row && row.created === task.created && row.owner === by && row.state === task.state && row.history.length === revision
           && !this.isPii(row) && !this.d.privateTurn?.(by) && !this.observerExcluded(by) && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError && !!port.describe(by, task.id);
       } catch { return false; }
@@ -6288,6 +6301,7 @@ export class Tasks {
     const requestCheck = this.requestCheck(by);
     const initial = this.need(id, false, true);
     this.mine(initial, by, "owner", true);
+    this.offeredReviewCheck(initial, initial.owner ?? by);
     const reviewObserverTurn = observerExcluded || this.reviewObserverTurn(by, initial.id);
     const resolvedReviewComments = this.reviewCommentResolve(by, initial, resolved);
     let refresh: CompletionRefresh | undefined;
@@ -6310,7 +6324,7 @@ export class Tasks {
     const draft = refresh ?? (submittedCommit && /^[a-f0-9]{40}$/.test(submittedCommit) ? { commit: submittedCommit } : undefined);
     let specCarry: object | undefined;
     const write = (...args: Parameters<Board["update"]>) => { const result = this.commitSpecCarry(by, specCarry, ...args); specCarry = undefined; return result; };
-    const valid = () => { requestCheck(); const current = this.stagedSpec(by, this.completionDraft(this.completionCurrent(id, by, true, refresh), draft), specCarry); if (resolvedReviewComments !== undefined) this.reviewCommentResolve(by, current, resolvedReviewComments); return current; };
+    const valid = () => { requestCheck(); const current = this.stagedSpec(by, this.completionDraft(this.completionCurrent(id, by, true, refresh), draft), specCarry);this.offeredReviewCheck(current, current.owner ?? by); if (resolvedReviewComments !== undefined) this.reviewCommentResolve(by, current, resolvedReviewComments); return current; };
     if (initial.state === "approved") { await this.unmergedForReopen(initial, valid); valid(); }
     // #509a: a bad claim (a claimed hash, an outside or denied path, a missing file) is refused before any effect, with nothing recorded.
     const claims = deliverables === undefined ? undefined : this.deliverableClaims(deliverables, valid());

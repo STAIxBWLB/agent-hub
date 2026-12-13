@@ -81,3 +81,69 @@ test("readAllTasks reads both reply shapes, follows the cursor to the end and re
   await expect(readAllTasks(async () => JSON.stringify({ tasks: [{ id: 1 }], total: 9, next: "1" }), {})).rejects.toThrow("did not advance");
   await expect(readAllTasks(async () => JSON.stringify({ unexpected: true }), {})).rejects.toThrow("upgrade or restart the hub");
 });
+
+test("filtered context asks for distinct missing direct dependencies only (#2160)", async () => {
+  const { readDependencyContext } = await import("../src/cli/board-read.ts");
+  const calls: number[][] = [];
+  const ask = async (args: Record<string, unknown>) => {
+    expect(Object.keys(args)).toEqual(["ids"]);
+    const ids = args.ids as number[];
+    calls.push(ids);
+    const tasks = ids.filter(id => id !== 42).map(id => ({ id, state: id === 41 ? "cancelled" : "approved", deps: [999], title: "omit" }));
+    return JSON.stringify({ tasks, total: tasks.length });
+  };
+  const visible = [{ id: 1, state: "in_progress", deps: [998] }, { id: 2, state: "proposed", deps: [1] }];
+  expect(await readDependencyContext(ask, [])).toEqual([]);
+  expect(await readDependencyContext(ask, visible)).toEqual(visible);
+  expect(calls).toEqual([]);
+  const rows = [...visible, { id: 3, state: "proposed", deps: [1, 4, ...Array.from({ length: 201 }, (_, i) => i + 4)] }];
+  const context = await readDependencyContext(ask, rows);
+  expect(calls.map(ids => ids.length)).toEqual([200, 1]);
+  expect(calls.flat()).toEqual(Array.from({ length: 201 }, (_, i) => i + 4));
+  expect(context).toHaveLength(203);
+  expect(context.find(row => row.id === 41)).toEqual({ id: 41, state: "cancelled" });
+  expect(context.find(row => row.id === 42)).toBeUndefined();
+  expect(context.find(row => row.id === 1)).toEqual(visible[0]);
+});
+
+test("filtered context accepts legacy arrays but rejects incomplete ID responses (#2160)", async () => {
+  const { readDependencyContext } = await import("../src/cli/board-read.ts");
+  const rows = [{ id: 1, state: "proposed", deps: [2] }];
+  const dep = { id: 2, state: "approved" };
+  const read = (response: unknown) => readDependencyContext(async () => JSON.stringify(response), rows);
+  expect(await read([{ id: 1, state: "approved" }, dep, { id: 9, state: "cancelled" }])).toEqual([...rows, dep]);
+  for (const broken of [{}, { tasks: [dep], total: 2 }, { tasks: [], total: 0, next: "2.3" },
+    { tasks: [dep, dep], total: 2 }, { tasks: [{ id: 2 }], total: 1 }, { tasks: [{ id: 3, state: "approved" }], total: 1 }]) {
+    await expect(read(broken)).rejects.toThrow("dependency");
+  }
+});
+
+test("filtered board commands ask only for cross-release dependencies and keep failure policy (#2160)", async () => {
+  const { run } = await import("../src/cli/commands/board.ts");
+  const calls: Record<string, unknown>[] = [], warnings: string[] = [];
+  let output = "", unavailable = false;
+  const visible = { id: 1, title: "visible", state: "proposed", started: false, deps: [2], class: "implement", created: 1, updated: 1 };
+  const show = (columns: boolean) => run({
+    args: ["--release", "train", ...(columns ? ["--columns"] : [])], identity: { role: "tools" },
+    outputOptions: () => ({ full: true }), takeFlags: () => ({ one: { "--release": "train" }, rest: columns ? ["--columns"] : [] }),
+    connect: async () => ({ request: async () => ({ status: { peers: {}, boardReadCapabilities: { releaseFilter: true, columnMetadata: true } } }), close() {} }),
+    taskOp: async (_: string, args: Record<string, unknown>) => {
+      calls.push(args);
+      if (args.ids && unavailable) throw new Error("read failed");
+      return JSON.stringify({ tasks: args.ids ? [{ id: 2, state: "approved" }] : [visible], total: 1 });
+    },
+    printOutput: (rows: { text: string }[][]) => { output = rows.flat().map(cell => cell.text).join(" "); },
+    warn: (line: string) => warnings.push(line), fail: (error: string) => { throw new Error(error); },
+  } as unknown as Parameters<typeof run>[0]);
+  for (const column of [false, true]) {
+    calls.length = 0;
+    await show(column);
+    expect(calls).toEqual([{ release: "train", detail: true, limit: 200, ...(column ? { columnMetadata: true } : {}) }, { ids: [2] }]);
+    expect(output).toContain("visible");
+    expect(output).not.toContain("dependencies not approved");
+  }
+  unavailable = true;
+  await show(false);
+  expect(warnings[0]).toContain("dependency stages unavailable");
+  await expect(show(true)).rejects.toThrow("dependency context unavailable");
+});

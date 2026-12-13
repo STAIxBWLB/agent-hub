@@ -214,10 +214,6 @@ export function routingText(cwd: string): string {
   }
 }
 
-function shippedTemplate(): string | undefined {
-  try { return readFileSync(TEMPLATE, "utf8"); } catch { return undefined; }
-}
-
 /**
  * #2004: a review-class card gets no owner from [classes.review]; the table is deprecated and routes nothing, so every
  * owner, reservation and relay read of a class's peer list goes through here. The class's model route and fixed_model
@@ -234,10 +230,9 @@ export function parseRouting(text: string, overlay?: RoutingOverlay): Routing {
   if (Object.hasOwn(raw, "targets")) retired.push('[targets] is retired and ignored: name gateway aliases directly in hub_routes efficient/capable/judge or fixed_model');
   if (Object.hasOwn(raw, "routes")) retired.push('[routes] is retired and ignored: replace stage_router with hub_routes type="stage" (efficient_target -> efficient, capable_target -> capable, same confidence_threshold), passthrough with fixed_model and no route, and llm_classifier escalation with hub_routes type="escalation"');
   // #2004 item 3b: peer reviews are no longer routed (the person records a verdict directly; a configured conductor first assigns a reviewer), so the table routes nothing: no reviewer, and no owner of a review-class card. It still loads; the notice names what to delete.
-  // The notice reads the merged policy, so a [classes.review] table that only the machine-local overlay sets is named too (#2004 follow-up); only the unmodified shipped template stays quiet.
-  // ponytail: the unmodified shipped template still carries the table and stays quiet; the release PR drops it from the template (and the existing #553 template test and routing.test.ts fixtures) and this exemption goes with it.
+  // The notice reads the merged policy, so a [classes.review] table that only the machine-local overlay sets is named too (#2004 follow-up).
   const overlayReviews = overlay !== undefined && Object.hasOwn(overlay.classes ?? {}, "review");
-  if ((Object.hasOwn(raw.classes ?? {}, "review") && text !== shippedTemplate()) || overlayReviews) retired.push("[classes.review] is deprecated and routes nothing: peer reviews are not routed and a review-class card gets no owner from it, so delete the [classes.review] table");
+  if (Object.hasOwn(raw.classes ?? {}, "review") || overlayReviews) retired.push("[classes.review] is deprecated and routes nothing: peer reviews are not routed and a review-class card gets no owner from it, so delete the [classes.review] table unless it sets local_allowed, route, fixed_model or pi_backend for a card you give to a named owner");
   delete raw.targets;
   delete raw.routes;
   const sources: NonNullable<Routing["sources"]> = {};
@@ -474,6 +469,16 @@ export function plannerWalk(input: PlannerWalkInput): PlannerWalk {
 }
 
 /**
+ * Why a peer that needs `local_allowed` (pi, local) may not own a card of this class, or undefined. Assignment and the start of an offered card both read it.
+ * Review is a judgment class: it needs the boolean `local_allowed = true`, with or without the deprecated table (#2004). A quoted or numeric value is not consent.
+ */
+export function localAllowedRefusal(policy: { local_allowed?: unknown } | undefined, cls: TaskClass, native: { localAllowedRefusal?: string } | undefined): string | undefined {
+  if (!native?.localAllowedRefusal) return undefined;
+  if (cls !== "review") return policy?.local_allowed === false ? native.localAllowedRefusal : undefined;
+  return policy?.local_allowed === true ? undefined : "a review card needs local_allowed = true (unquoted) under [classes.review] in .agenthub/routing.toml for this peer, or name another owner";
+}
+
+/**
  * L1. A pure function of policy, task and peer states, so `ahub route explain` runs exactly what assignment runs and
  * prints its trace. `states`: effective bus states of attached peers (a peer that is not in the map is not attached).
  */
@@ -590,7 +595,8 @@ export function assign(
     if (failing) return deny("failing", `failing: ${failing}`);
     if (pii && (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.trust.onPrem !== true) return deny("pii", "pii: on-prem peers only");
     const nativeRouting = (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.routing;
-    if (nativeRouting?.localAllowedRefusal && policy?.local_allowed === false) return deny("policy", nativeRouting.localAllowedRefusal);
+    const localRefusal = localAllowedRefusal(policy, task.class, nativeRouting);
+    if (localRefusal) return deny("policy", localRefusal);
     if (nativeRouting?.longContext === "backend-limit" && task.signals.includes("long_context")) {
       const backend = policy?.pi_backend ?? "dgx";
       const limit = backend === "mlx" ? routing.pi.mlx_max_context_tokens : routing.pi.dgx_max_context_tokens;

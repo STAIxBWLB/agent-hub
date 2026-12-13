@@ -190,7 +190,7 @@ test("a reserved off-roster owner is not honored and routing still enforces PII 
 
 test("pull-only routing excludes automatic singleton owners and reviewer-role candidates (#316)", () => {
   const routing = loadRouting(mkdtempSync(join(tmpdir(), "ahub-pull-routing-")));
-  routing.classes.implement!.peers = ["kimi", "codex"]; routing.classes.review!.peers = ["kimi"];
+  routing.classes.implement!.peers = ["kimi", "codex"]; routing.classes.review = { peers: ["kimi"] };
   const states = { kimi: "idle", codex: "idle" } as const;
   const automatic = assign(task("implement"), states, routing, { pullOnly: ["kimi"], roles: { kimi: ["reviewer"] } });
   expect(automatic.owner).toBe("codex"); expect(automatic.reviewer).toBeUndefined();
@@ -204,7 +204,7 @@ test("pull-only routing excludes automatic singleton owners and reviewer-role ca
 
 test("pull-only explicit nominations are role-specific and an honored reservation survives as a name (#316)", () => {
   const routing = loadRouting(mkdtempSync(join(tmpdir(), "ahub-pull-named-")));
-  routing.classes.implement!.peers = ["kimi", "codex"]; routing.classes.review!.peers = ["watcher", "claude"];
+  routing.classes.implement!.peers = ["kimi", "codex"]; routing.classes.review = { peers: ["watcher", "claude"] };
   const states = { kimi: "idle", codex: "idle", watcher: "idle", claude: "idle" } as const;
   const owner = assign(task("implement"), states, routing, { pullOnly: ["kimi", "watcher"], candidates: ["kimi"], namedOwner: "kimi" });
   expect(owner.owner).toBe("kimi");
@@ -308,7 +308,7 @@ test("#418 reviewers do not need owner-only bounded tests or spec capabilities",
 
 test("#146R4 non-GitHub project keys do not turn bare title numbers into GitHub spec requirements", () => {
   const routing = loadRouting("/tmp/no-project");
-  for (const cls of ["review", "plan"] as const) routing.classes[cls]!.local_allowed = true;
+  for (const cls of ["review", "plan"] as const) routing.classes[cls] = { peers: [], ...routing.classes[cls], local_allowed: true };
   for (const repository of [undefined, "k-project@12345678", "gitlab.com/~/x/y", "path:/project"]) {
     for (const cls of ["review", "plan"] as const) for (const peer of ["local", "pi"]) {
       const work = { class: cls, signals: [], title: "Review #12", detail: "after hub task #4", refs: {} };
@@ -326,7 +326,7 @@ test("#146R4 non-GitHub project keys do not turn bare title numbers into GitHub 
 
 test("#149 explicit GitHub reference forms require spec without a GitHub project origin", () => {
   const routing = loadRouting("/tmp/no-project");
-  for (const cls of ["review", "plan"] as const) routing.classes[cls]!.local_allowed = true;
+  for (const cls of ["review", "plan"] as const) routing.classes[cls] = { peers: [], ...routing.classes[cls], local_allowed: true };
   const references = [
     { title: "Review owner/project#12" },
     { detail: "Contract owner/project#12" },

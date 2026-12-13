@@ -1,4 +1,4 @@
-import { supportsBoardReleaseFilter, supportsBoardColumnMetadata, readAllTasks } from "../board-read.ts";
+import { supportsBoardReleaseFilter, supportsBoardColumnMetadata, readAllTasks, readDependencyContext } from "../board-read.ts";
 import { renderHandoffs } from "../handoff-output.ts";
 import { renderBoard, renderBoardColumns, boardColumnModel } from "../output.ts";
 import type { CommandContext } from "../command-context.ts";
@@ -34,7 +34,7 @@ export async function run(context: CommandContext) {
   if (options.json && !byColumn) return console.log(JSON.stringify(tasks, null, 2));
   let allTasks: any[] | null = tasks;
   if (ready || state || release) {
-    try { allTasks = await readAllTasks(args => taskOp("hub_task_list", args, true, boardHub), byColumn ? { columnMetadata: true } : {}, identity.role === "tools"); }
+    try { allTasks = await readDependencyContext(args => taskOp("hub_task_list", args, true, boardHub), tasks); }
     catch (error) {
       if (byColumn) fail("board column dependency context unavailable; retry with a complete snapshot");
       allTasks = null;

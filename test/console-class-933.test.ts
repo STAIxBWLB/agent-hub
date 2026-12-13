@@ -11,6 +11,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { readEvents } from "../src/hub/events.ts";
+import { projectEventRow } from "../src/hub/events-export-row.ts";
 import { drainCliAudits } from "../src/cli/identity-audit.ts";
 import { classifyPeerCommand, cliCommandLabel, peerCommandRefusal } from "../src/cli/identity.ts";
 import { CONDUCTOR_LOCAL_OPERATIONS, OPERATIONAL_PERSON_GUIDANCE } from "../src/hub/operational-authority.ts";
@@ -69,6 +70,20 @@ test("#933 AC1: an agent cancels its own task as hub_task_cancel does; the daemo
     // A peer without the planner role is refused too: the authority is the tool's, nothing more.
     const other = await cli(f.root, ["task", "cancel", String(theirs.id), "--reason", "mine"], "claude");
     expect(other.code).toBe(1); expect(f.board.get(theirs.id)!.state).toBe("backlog");
+  } finally { await f.close(); }
+}, 30000);
+
+test("a conductor-only refusal of a peer in private context is marked private, so its export row carries no turnId (#1732)", async () => {
+  const f = await fixture(); try {
+    const other = await f.connect("claude"), refused = () => readEvents(join(f.stateDir, "events.jsonl")).filter(e => e.type === "agent_cli" && e.peer === "claude" && e.refused);
+    expect(await other.request({ t: "conductor_operational", op: "logs" })).toMatchObject({ ok: false, authorityRefused: true, refusalAudited: true });
+    expect(refused()).toHaveLength(1); expect(refused()[0]).not.toHaveProperty("private");
+    const held = f.board.propose(USER, { title: "held", class: "plan", signals: ["pii"] });
+    f.board.update(held.id, "hub", "assigned", { owner: "claude" });
+    expect(await other.request({ t: "conductor_operational", op: "logs" })).toMatchObject({ ok: false, authorityRefused: true, refusalAudited: true });
+    expect(refused()).toHaveLength(2); expect(refused()[1]).toMatchObject({ private: true });
+    const row = (event: object) => projectEventRow(JSON.stringify({ ...event, turn: "claude#abc.1" }));
+    expect(row(refused()[0]!)?.turnId).toBe("claude#abc.1"); expect(row(refused()[1]!)).not.toHaveProperty("turnId");
   } finally { await f.close(); }
 }, 30000);
 

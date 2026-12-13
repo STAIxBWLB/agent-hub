@@ -192,3 +192,29 @@ test("the verifier identity rule is one function, so a display line and the verd
   expect(riskView({ tier: "high", head: HEAD, matched: 1 }, elsewhere, { repo: "owner/repo", head: HEAD, implementer: "codex" })?.verifier).toMatchObject({ id: 3 });
   expect(riskView({ tier: "low", head: HEAD, matched: 1 }, cards, { repo: "owner/repo", branch: BRANCH, head: HEAD, implementer: "codex" })?.verifier).toBeUndefined();
 });
+
+test("risk reads are lazy, shared only within a list and refreshed for the next one (#2161)", async () => {
+  const r = rig({ risk: POLICY });
+  await filed(r);
+  const task = r.board.get(r.id)!;
+  let reads = 0;
+  const read = r.board.riskCards.bind(r.board);
+  r.board.riskCards = () => { reads++; return read(); };
+  const project = r.tasks.publicListView();
+  project({ ...task, sdlc: undefined });
+  for (const tier of ["low", "medium"] as const) {
+    const view = project({ ...task, sdlc: { ...task.sdlc!, risk: { ...task.sdlc!.risk!, tier } } });
+    expect(view.risk).toContain("risk " + tier);
+  }
+  expect(project({ ...task, signals: ["pii_path"] }).risk).toBeUndefined();
+  expect(reads).toBe(0);
+  expect(project(task).risk).toContain("no verifier card");
+  expect(project({ ...task, id: task.id + 100 }).risk).toContain("no verifier card");
+  expect(reads).toBe(1);
+  const approved = verifier(r);
+  verifier(r);
+  expect(r.tasks.publicListView()(task).risk).toContain("verifier card " + approved.id + " is approved");
+  expect(reads).toBe(2);
+  expect(r.tasks.publicView(task).risk).toContain("verifier card " + approved.id + " is approved");
+  expect(reads).toBe(3);
+});
