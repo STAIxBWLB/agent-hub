@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "documents": {
     "README.md": {
-      "verifiedAgainst": "ee97d4b7eeddaa838abbc0376468eccadf7b0521",
+      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
       "paths": [
         "package.json",
         "src/",
@@ -11,14 +11,14 @@
       ]
     },
     "docs/security.md": {
-      "verifiedAgainst": "ee97d4b7eeddaa838abbc0376468eccadf7b0521",
+      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
       "paths": [
         "src/",
         "templates/"
       ]
     },
     "docs/operations.md": {
-      "verifiedAgainst": "ee97d4b7eeddaa838abbc0376468eccadf7b0521",
+      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
       "paths": [
         "package.json",
         "src/",
@@ -35,7 +35,7 @@
       ]
     },
     "docs/quickstart.md": {
-      "verifiedAgainst": "ee97d4b7eeddaa838abbc0376468eccadf7b0521",
+      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
       "paths": [
         "package.json",
         "src/",
@@ -162,7 +162,7 @@
       ]
     },
     "docs/dogfood.md": {
-      "verifiedAgainst": "bd62ad77ce2f3ccdcf2bd34d63056bc79de77b65",
+      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
       "paths": [
         "src/hub/dogfood.ts",
         "src/hub/dogfood-read.ts",
@@ -394,7 +394,7 @@
       ]
     },
     "docs/agent-notes/daemon.md": {
-      "verifiedAgainst": "bd62ad77ce2f3ccdcf2bd34d63056bc79de77b65",
+      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
       "paths": [
         "src/hub/daemon.ts",
         "src/hub/config.ts",
@@ -522,7 +522,7 @@
       ]
     },
     "docs/agent-notes/tasks.md": {
-      "verifiedAgainst": "ee97d4b7eeddaa838abbc0376468eccadf7b0521",
+      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
       "paths": [
         "src/hub/tasks.ts",
         "src/hub/board.ts",
@@ -585,7 +585,7 @@
       ]
     },
     "docs/agent-notes/tests.md": {
-      "verifiedAgainst": "ee97d4b7eeddaa838abbc0376468eccadf7b0521",
+      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
       "paths": [
         "test/",
         "scripts/check.sh",
@@ -623,7 +623,7 @@
       ]
     },
     "src/cli/help.ts": {
-      "verifiedAgainst": "bd62ad77ce2f3ccdcf2bd34d63056bc79de77b65",
+      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
       "paths": [
         "src/cli/main.ts",
         "src/cli/command-table.ts",
