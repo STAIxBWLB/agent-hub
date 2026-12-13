@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "documents": {
     "README.md": {
-      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
+      "verifiedAgainst": "7d2c467cf99c7ce62f9e15f9043af09604bffa56",
       "paths": [
         "package.json",
         "src/",
@@ -11,14 +11,14 @@
       ]
     },
     "docs/security.md": {
-      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
+      "verifiedAgainst": "7d2c467cf99c7ce62f9e15f9043af09604bffa56",
       "paths": [
         "src/",
         "templates/"
       ]
     },
     "docs/operations.md": {
-      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
+      "verifiedAgainst": "7d2c467cf99c7ce62f9e15f9043af09604bffa56",
       "paths": [
         "package.json",
         "src/",
@@ -35,7 +35,7 @@
       ]
     },
     "docs/quickstart.md": {
-      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
+      "verifiedAgainst": "7d2c467cf99c7ce62f9e15f9043af09604bffa56",
       "paths": [
         "package.json",
         "src/",
@@ -522,7 +522,7 @@
       ]
     },
     "docs/agent-notes/tasks.md": {
-      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
+      "verifiedAgainst": "7d2c467cf99c7ce62f9e15f9043af09604bffa56",
       "paths": [
         "src/hub/tasks.ts",
         "src/hub/board.ts",
@@ -585,7 +585,7 @@
       ]
     },
     "docs/agent-notes/tests.md": {
-      "verifiedAgainst": "cc0da92526296c8f7004c2ddfbed053b13dc1b1b",
+      "verifiedAgainst": "7d2c467cf99c7ce62f9e15f9043af09604bffa56",
       "paths": [
         "test/",
         "scripts/check.sh",
