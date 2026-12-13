@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyPeerCommand, liveTestRefusal } from "../src/cli/identity.ts";
@@ -104,4 +104,16 @@ test("setup explains when its hub home is inside the current project folder", as
   expect(`${refused.stdout}\n${refused.stderr}`).toContain("hub home must be outside the project folder");
   expect(`${refused.stdout}\n${refused.stderr}`).toContain("run ahub setup from another folder");
   expect(existsSync(join(home, "action-policy-default.json"))).toBe(false);
+  expect(readdirSync(cwd)).toEqual([]);
+});
+
+test("setup reports registry read failures without blaming the preference file", async () => {
+  const p = fixture();
+  mkdirSync(p.home, { recursive: true });
+  writeFileSync(join(p.home, "registry.db"), "not a sqlite database");
+  const result = await p.run(["setup", "--action-policy-enabled", "false"]);
+  expect(result.code, output(result)).not.toBe(0);
+  expect(output(result)).toContain("database");
+  expect(output(result)).not.toContain("sidecar is unsafe or changed");
+  expect(existsSync(join(p.home, "action-policy-default.json"))).toBe(false);
 });

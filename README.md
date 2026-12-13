@@ -204,9 +204,12 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   (`action_policy.floor`, which `ahub autonomy on` sets) lets a push of a non-default
   branch to `origin` and `gh pr create|comment|review|merge` in the project's own
   repository run without asking; force, default-branch and tag pushes and releases
-  still ask. Every message records its sender's origin, and a session that is not
-  the project's own peer appears as `<peer>~<origin>` with none of that peer's
-  roles: sessions are distinguishable, which is provenance, not authentication.
+  still ask. A person can opt out of always-ask prompts for new projects with
+  `ahub setup --action-policy-enabled false`; existing projects and other
+  safeguards are unchanged. Every message records its sender's origin, and a
+  session that is not the project's own peer appears as `<peer>~<origin>` with
+  none of that peer's roles: sessions are distinguishable, which is provenance,
+  not authentication.
   A managed Claude session can run hub commands on the person's typed instruction
   (`/agent-hub:ahub`); a project with no retained choice starts in `intent` mode, and the
   person changes it from a terminal with `ahub settings set instructed.mode off|exact|intent`.
