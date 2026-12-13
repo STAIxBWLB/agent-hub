@@ -120,6 +120,37 @@ test("#2004: a review card whose named owner is paused or leaves the roster move
   }
 });
 
+test("#2004: an offer an older hub left to pi or local is accepted or filed done only with the boolean opt-in", async () => {
+  for (const peer of ["pi", "local"]) for (const value of [undefined, "false", '"true"', "true"]) for (const by of [peer, USER]) for (const step of ["accept", "done"] as const) {
+    const dir = mkdtempSync(join(tmpdir(), "ahub-review-offer-")), file = join(dir, "hub.db"), label = `${by} ${step} ${peer} local_allowed=${value}`;
+    const before = new Board(file), { id } = before.propose(USER, { title: "Review work", class: "review" });
+    before.update(id, "hub", "assigned", { owner: peer });
+    before.close();
+    const board = new Board(file), bus = new Bus({ batchMs: 0 }), owner = new IdlePeer(peer);
+    try {
+      await owner.start(); bus.add(owner);
+      expect(board.get(id)).toMatchObject({ state: "proposed", owner: peer });
+      const routing = parseRouting(base + (value ? `[classes.review]\npeers = []\nlocal_allowed = ${value}\n` : ""));
+      const tasks = new Tasks({ board, bus, cwd: dir, project: "fixture", routing: () => routing, notify: () => {} });
+      const run = (async () => step === "accept" ? tasks.accept(by, id) : tasks.done(by, id, "reviewed"))();
+      if (value === "true") { await run; expect(board.get(id)!.state, label).not.toBe("proposed"); continue; }
+      await expect(run, label).rejects.toThrow("needs local_allowed = true (unquoted)");
+      expect(board.get(id), label).toMatchObject({ state: "proposed", owner: peer });
+    } finally { await owner.stop(); bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test("#2004: a review card pi or local already started keeps its owner without the opt-in", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-review-started-")), board = new Board(join(dir, "hub.db")), bus = new Bus({ batchMs: 0 }), owner = new IdlePeer("pi");
+  try {
+    await owner.start(); bus.add(owner);
+    const { id } = board.propose(USER, { title: "Review work", class: "review" });
+    board.update(id, "hub", "assigned", { owner: "pi" }); board.update(id, "pi", "accepted", { state: "in_progress" });
+    await new Tasks({ board, bus, cwd: dir, project: "fixture", routing: () => parseRouting(base), notify: () => {} }).done("pi", id, "reviewed");
+    expect(board.get(id)).toMatchObject({ owner: "pi", state: "approved" }); // no reviewer on this card
+  } finally { await owner.stop(); bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("#2004: doctor shows an earlier default file's [classes.review] notice as a note, and other retired settings still fail", async () => {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-review-table-")));
   const review = '[classes.review]\npeers = ["claude", "codex"]\n';

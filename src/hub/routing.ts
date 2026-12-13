@@ -469,6 +469,16 @@ export function plannerWalk(input: PlannerWalkInput): PlannerWalk {
 }
 
 /**
+ * Why a peer that needs `local_allowed` (pi, local) may not own a card of this class, or undefined. Assignment and the start of an offered card both read it.
+ * Review is a judgment class: it needs the boolean `local_allowed = true`, with or without the deprecated table (#2004). A quoted or numeric value is not consent.
+ */
+export function localAllowedRefusal(policy: { local_allowed?: unknown } | undefined, cls: TaskClass, native: { localAllowedRefusal?: string } | undefined): string | undefined {
+  if (!native?.localAllowedRefusal) return undefined;
+  if (cls !== "review") return policy?.local_allowed === false ? native.localAllowedRefusal : undefined;
+  return policy?.local_allowed === true ? undefined : "a review card needs local_allowed = true (unquoted) under [classes.review] in .agenthub/routing.toml for this peer, or name another owner";
+}
+
+/**
  * L1. A pure function of policy, task and peer states, so `ahub route explain` runs exactly what assignment runs and
  * prints its trace. `states`: effective bus states of attached peers (a peer that is not in the map is not attached).
  */
@@ -585,10 +595,8 @@ export function assign(
     if (failing) return deny("failing", `failing: ${failing}`);
     if (pii && (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.trust.onPrem !== true) return deny("pii", "pii: on-prem peers only");
     const nativeRouting = (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.routing;
-    // Review is a judgment class: pi and local need the boolean local_allowed = true, with or without the deprecated table (#2004). A quoted or numeric value is not consent.
-    if (nativeRouting?.localAllowedRefusal && (task.class === "review" ? policy?.local_allowed !== true : policy?.local_allowed === false)) {
-      return deny("policy", task.class === "review" ? "a review card needs local_allowed = true (unquoted) under [classes.review] in .agenthub/routing.toml for this peer, or name another owner" : nativeRouting.localAllowedRefusal);
-    }
+    const localRefusal = localAllowedRefusal(policy, task.class, nativeRouting);
+    if (localRefusal) return deny("policy", localRefusal);
     if (nativeRouting?.longContext === "backend-limit" && task.signals.includes("long_context")) {
       const backend = policy?.pi_backend ?? "dgx";
       const limit = backend === "mlx" ? routing.pi.mlx_max_context_tokens : routing.pi.dgx_max_context_tokens;

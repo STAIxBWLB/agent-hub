@@ -1620,7 +1620,8 @@ nothing: it chooses no reviewer and no owner of a review-class card. The shipped
 template has no such table since 0.63.0; a file written by an earlier `ahub init`
 still does. Pi and the local worker can own a review-class card only when the
 table sets `local_allowed = true` (the boolean, unquoted); with it, a card whose
-named owner is paused or leaves the roster can also move to them. `ahub doctor`
+named owner is paused or leaves the roster can also move to them. A card an older hub
+already offered to one of them is refused when it is accepted or filed done. `ahub doctor`
 shows the notice as a note, not a failed check. The
 `reviewer` role is audit-only: it verifies and settles `hub_audit_report`
 findings for a peer other than the finder.
@@ -4501,7 +4502,8 @@ Release N-1 is counted in minor versions, separately from this protocol window
 the latest published patch of 0.62.x (declared `@staix/agent-mem` `>=0.50.0 <1.0.0`,
 0.50.0 in its fixture lock, control protocol 17 with descriptor floor 16). Every
 patch on 0.63.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0` and load its
-core at contract major 2 or 3. No `hub.db` schema, MCP tool or wire change separates them.
+core at contract major 2 or 3. No `hub.db` schema or MCP tool change separates them, and the protocol version and floor are the same.
+The one wire extension is backward compatible: the 0.63.0 daemon advertises `security_audit_named_auditor` and its audit start accepts an optional `auditor`.
 0.62.0 refuses Pi 1.10.0 unless the machine trusts that version. Its `ahub sdlc audit start` has no
 `--auditor` flag, so a 0.62.0 CLI cannot start an audit on a 0.63.0 daemon without a configured conductor,
 and the 0.63.0 CLI refuses `--auditor` against a 0.62.0 daemon (it lacks `security_audit_named_auditor`). 0.62.0 still offers a review-class card to the peers of a `[classes.review]` table.
