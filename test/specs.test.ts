@@ -275,17 +275,18 @@ test("live existence probes batch exact names and refresh after index changes (#
   expect(batches.flat()).toContain("src/제주 file.ts");
   expect(batches.length).toBeLessThanOrEqual(5);
   expect(batches.every(paths => paths.length <= 128)).toBe(true);
+  spec([paths[0]!, paths[1]!]);
+  expect(engine.check().items.filter(item => item.code === "invalid-paths")).toHaveLength(0);
   git("rm", "--cached", "-f", paths[0]!);
   expect(engine.check().items.filter(item => item.code === "invalid-paths")).toHaveLength(1);
-  git("add", paths[0]!);
-  spec([paths[0]!, paths[1]!, "src", "src/*.ts", ":(literal)src/core.ts", "src/absent"]);
+  spec([paths[1]!, paths[2]!, "src", "src/*.ts", ":(literal)src/core.ts", "src/absent"]);
   const mixed = engine.check();
   expect(mixed.items.filter(item => item.code === "invalid-paths")).toHaveLength(1);
   failure = "error";
   expect(engine.check()).toEqual(mixed);
   failure = "truncated";
   expect(engine.check()).toEqual(mixed);
-}, 30_000);
+});
 
 test("literal probes bound UTF-8 arguments, skip Git magic and ignore non-exact results (#2159)", async () => {
   const { trackedLiteralHits } = await import("../src/hub/specs-tracked.ts");
