@@ -1,13 +1,14 @@
 import { terminalText } from "../console-state.ts";
 import { autonomyEnvironment } from "../autonomy.ts";
 import { readAutonomyDefaults } from "../../hub/autonomy-defaults.ts";
+import { readMachineActionPolicyDefault } from "../../hub/action-policy-defaults.ts";
 import { inheritMachineAutonomy } from "../autonomy-projects.ts";
 import { resolveProfile } from "../../hub/profiles.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { hubHome } from "../../hub/project.ts";
-import { Registry } from "../../hub/registry.ts";
-import { autonomyInheritanceChange, init, initNextSteps, initResearchDefault, withInitResearch, initSettingRows, planInit } from "../init.ts";
+import { Registry, registeredProjects } from "../../hub/registry.ts";
+import { actionPolicyInitPreview, actionPolicyPreviewNeeded, autonomyInheritanceChange, formatActionPolicyInitPreview, init, initNextSteps, initResearchDefault, withInitActionPolicy, withInitResearch, initSettingRows, planInit } from "../init.ts";
 import { discoverInitChecks, withInitChecks } from "../init-required-checks.ts";
 import { INIT_USAGE, parseInitSettings } from "../init-settings.ts";
 import { installedPeers } from "../init-roles.ts";
@@ -22,6 +23,16 @@ import { errorLines } from "../error-format.ts";
 import { asciiMarkers } from "../console-state.ts";
 import type { CommandContext } from "../command-context.ts";
 
+function readInitActionPolicyDefault(cwd: string) {
+  const home = hubHome();
+  try {
+    const roots = [...registeredProjects(home).map(project => project.root), cwd];
+    return readMachineActionPolicyDefault(home, roots);
+  } catch {
+    return { enabled: true, source: "untrusted" as const, fingerprint: "untrusted", notice: "registered project roots could not be checked; the machine preference was not read" };
+  }
+}
+
 export async function run(context: CommandContext) {
   const { args, cliDir, cwd, delegatedPeer, identity, initJcodeHome, liveTest, projectConfig, registeredProject, takeFlags, warn } = context;
   const fail: CommandContext["fail"] = context.fail;
@@ -34,6 +45,9 @@ export async function run(context: CommandContext) {
   let requestedProfile = flags.one["--profile"];
   const newProject = !existsSync(join(cwd, ".agenthub/config.json"));
   const initMachine = newProject ? readAutonomyDefaults(hubHome(), [cwd]) : undefined;
+  const initActionPolicy = newProject ? readInitActionPolicyDefault(cwd) : undefined;
+  if (initActionPolicy?.notice) warn(`Machine action-policy default ignored: ${initActionPolicy.notice}`);
+  const actionPolicyPreview = initActionPolicy && actionPolicyPreviewNeeded(cwd, initActionPolicy) ? actionPolicyInitPreview(cwd, true, initActionPolicy) : undefined;
   let request = settings.request, asked = Object.keys(request.values).length > 0;
   let shadow = args.includes("--shadow"), releaseGuard = args.includes("--release-guard");
   // #1065 T2: a person at a terminal on a new project, with no flag that sets anything and no --yes, is asked each setting (init-prompt.ts). Every other run, including a delegated peer, a live test and any run
@@ -46,23 +60,29 @@ export async function run(context: CommandContext) {
     const ask = (question: string): Promise<string | null> => Promise.race([rl.question(question).catch(() => null), interrupted]);
     const machine = readAutonomyDefaults(hubHome(), [cwd]);
     const preview = (answers: InitAnswers): string[] => {
-      const planned = withInitResearch(cwd, answers.request, initMachine?.researchEnabled);
+      let planned = withInitResearch(cwd, answers.request, initMachine?.researchEnabled);
+      if (initActionPolicy) planned = withInitActionPolicy(cwd, planned, initActionPolicy);
       const rows = initSettingRows(cwd, answers.profile, answers.shadow, answers.releaseGuard, planned);
       const plan = planInit(cwd, answers.profile, answers.shadow, answers.releaseGuard, planned);
       // The same autonomy-inheritance row `--dry-run` shows, from the one helper: a new project inherits the trusted machine preset after the writes unless the answer was off.
       const inherit = autonomyInheritanceChange(cwd, machine.enabled, answers.request.autonomy);
       if (inherit) plan.push(inherit);
-      return [...plan.map(change => `${change.action} ${change.path}: ${change.reason}${change.managedBlock ? ` (managed block: ${change.managedBlock})` : ""}`), ...settingLines(rows)];
+      return [...plan.map(change => `${change.action} ${change.path}: ${change.reason}${change.managedBlock ? ` (managed block: ${change.managedBlock})` : ""}`), ...settingLines(rows), ...(actionPolicyPreview ? [formatActionPolicyInitPreview(actionPolicyPreview)] : [])];
     };
     let result: Awaited<ReturnType<typeof runInitPrompt>>;
     try {
       result = await runInitPrompt({ ask, print: line => console.log(terminalText(line)) },
         { ...(machine.startAgents ? { machineAgents: machine.startAgents } : {}), machineResearch: initResearchDefault(cwd, initMachine?.researchEnabled), installedPeers: installedPeers(), packs: [...loadPacks(cwd).packs.keys()], discoverChecks: async () => (await discoverInitChecks(cwd)).names, shadowAvailable: shadowOffered(repoOf(cwd)) }, preview);
-    } finally { rl.close(); }
+    }
+    finally { rl.close(); }
     if (!result.ok) { if (result.reason === "refused") console.error(errorLines(`init: ${result.message}`, undefined, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n")); else warn(`init: ${result.reason === "interrupted" ? `interrupted: ${result.message}` : result.message}`); process.exitCode = result.reason === "refused" ? 1 : 0; return; }
     requestedProfile = result.answers.profile; request = result.answers.request; asked = Object.keys(request.values).length > 0; shadow = result.answers.shadow; releaseGuard = result.answers.releaseGuard;
   }
   request = withInitResearch(cwd, request, initMachine?.researchEnabled);
+  if (initActionPolicy) {
+    try { request = withInitActionPolicy(cwd, request, initActionPolicy); }
+    catch (error) { return fail(`${error instanceof Error ? error.message : String(error)}; see ahub help init`); }
+  }
   try { request = await withInitChecks(cwd, request); } catch (error) { return fail((error as Error).message); }
   // `--autonomy off` skips the machine inheritance on a new project; `inherit` is today's behaviour. Neither changes an existing project.
   const inheritAutonomy = newProject && request.autonomy !== "off";
@@ -77,9 +97,15 @@ export async function run(context: CommandContext) {
     // #1627 A: the hub-owned jcode home is part of the plan, never written by a dry run.
     const homePlan = args.includes("--no-jcode-home") ? undefined : initJcodeHome();
     if (homePlan?.applicable) for (const line of homePlan.lines) plan.push({ action: homePlan.plan?.exists ? "modify" : "create", path: homePlan.plan!.home, reason: line.trim() });
-    // Without a settings flag the preview is the bare list of file rows, as it always was; with one it is { changes, settings }.
-    if (args.includes("--json")) return console.log(JSON.stringify(asked ? { changes: plan, settings: rows } : plan, null, 2));
     const settingLines = rows.map(row => `  ${row.key}: ${row.from === undefined ? "(not set)" : JSON.stringify(row.from)} -> ${JSON.stringify(row.to)} (${row.file})`);
+    if (actionPolicyPreview) settingLines.push(formatActionPolicyInitPreview(actionPolicyPreview));
+    // A machine action-policy preference adds actionPolicy to the JSON object, even without a settings flag.
+    if (args.includes("--json")) {
+      if (actionPolicyPreview) {
+        return console.log(JSON.stringify(asked ? { changes: plan, settings: rows, actionPolicy: actionPolicyPreview } : { changes: plan, actionPolicy: actionPolicyPreview }, null, 2));
+      }
+      return console.log(JSON.stringify(asked ? { changes: plan, settings: rows } : plan, null, 2));
+    }
     return console.log([...plan.map(change => `${change.action} ${change.path}: ${change.reason}${change.managedBlock ? ` (managed block: ${change.managedBlock})` : ""}`), ...settingLines].join("\n") || "already up to date");
   }
   assertLifecycleAvailable(cwd);

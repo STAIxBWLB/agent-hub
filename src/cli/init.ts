@@ -13,13 +13,14 @@ import { hubGitArgv, hubGitEnv, hubGitSync } from "../hub/git.ts";
 import { KIMI_MCP_FILE } from "./kimi-mcp.ts";
 import { AGY_PLUGIN_FILES } from "./agy-mcp.ts";
 import { DEFAULT_CONFIG, loadConfig } from "../hub/config.ts";
-import { ALL_MACHINE_LOCAL } from "../hub/config-trust.ts";
+import { ALL_MACHINE_LOCAL, configRefusal, configRepositoryPresent } from "../hub/config-trust.ts";
 import { requiredChecksFor } from "../hub/sdlc-merge.ts";
 import { githubOriginRepository } from "../hub/task-repository.ts";
 import { loadSdlc, sdlcConfig } from "../hub/sdlc.ts";
 import { VERSION } from "../version.ts";
 import { roleSummaryLines } from "./init-roles.ts";
-import { planInitSettings, TRACK_CONFIG, type InitSettingFile, type InitSettingRow, type InitSettingsRequest } from "./init-settings.ts";
+import { editJsonText, planInitSettings, TRACK_CONFIG, type InitSettingFile, type InitSettingRow, type InitSettingsRequest } from "./init-settings.ts";
+import { ACTION_POLICY_HOME_SCOPE_NOTICE, type MachineActionPolicyDefault } from "../hub/action-policy-defaults.ts";
 
 const TEMPLATES = join(import.meta.dir, "..", "..", "templates");
 const BEGIN = "<!-- AGENT_HUB:BEGIN (managed by `ahub init`, edits inside are overwritten) -->";
@@ -98,7 +99,7 @@ function sharedIgnoreRepository(cwd: string, unknown = false): { gitDir: string;
   return { gitDir, root: realPath(root) };
 }
 /** Git evaluates planned project rules in a disposable worktree; the real index/config are never written. */
-function verifySharedIgnores(cwd: string, text: string, tracked: readonly string[], repository: ReturnType<typeof sharedIgnoreRepository>): void {
+function verifySharedIgnores(cwd: string, text: string, tracked: readonly string[], repository: ReturnType<typeof sharedIgnoreRepository>, protectedPaths?: readonly string[]): void {
   if (!repository || repository.root !== realPath(cwd)) return;
   const { gitDir } = repository;
   const excludes = hubGitSync(["config", "--path", "--get", "core.excludesFile"], { cwd, encoding: "utf8", timeout: 3000 });
@@ -112,13 +113,14 @@ function verifySharedIgnores(cwd: string, text: string, tracked: readonly string
     mkdirSync(join(scratch, ".agenthub"));
     const nested = join(cwd, ".agenthub", ".gitignore");
     if (existsSync(nested)) writeFileSync(join(scratch, ".agenthub", ".gitignore"), readFileSync(nested, "utf8"));
-    const protectedPaths = [".agenthub/state/", ".agenthub/config.local.json", ".agenthub/routing.local.toml", ...SHARED_CONFIG.filter(name => !tracked.includes(name)).map(name => `.agenthub/${name}`)];
-    for (const path of [...tracked.map(name => `.agenthub/${name}`), ...protectedPaths]) {
+    const pathsToIgnore = protectedPaths ?? [".agenthub/state/", ".agenthub/config.local.json", ".agenthub/routing.local.toml", ...SHARED_CONFIG.filter(name => !tracked.includes(name)).map(name => `.agenthub/${name}`)];
+    const trackedPaths = new Set(tracked.map(name => `.agenthub/${name}`));
+    for (const path of [...trackedPaths, ...pathsToIgnore]) {
       const verdict = hubGitSync([...excludeArgs, `--git-dir=${gitDir}`, `--work-tree=${scratch}`, "check-ignore", "-v", "-z", "--no-index", "--stdin"], { cwd: scratch, encoding: "utf8", timeout: 3000, input: `${path}\0` });
       if (verdict.status !== 0 && verdict.status !== 1) throw new Error("git could not evaluate the planned ignore rules; run git status and retry ahub init");
       const [source, line, pattern] = verdict.stdout.split("\0");
       const ignored = verdict.status === 0 && pattern !== undefined && !pattern.startsWith("!");
-      if (tracked.includes(path.slice(".agenthub/".length)) ? ignored : !ignored)
+      if (trackedPaths.has(path) ? ignored : !ignored)
         throw new Error(`${path} ${ignored ? `is ignored by ${source}:${line}:${pattern}` : "would be exposed by the planned rules"}; change the project ignore rule and retry ahub init`);
     }
   } catch (error) {
@@ -445,6 +447,27 @@ function changes(cwd: string, requestedName?: string, shadow = false, releaseGua
       else changed.push({ action: existsSync(path) ? "modify" : "create", path, next: text, reason, ...(name === "config.local.json" ? { privateFile: true as const } : {}) });
     }
   }
+  const actionPolicyChange = settings ? actionPolicyInheritanceChange(cwd, settings) : undefined;
+  if (actionPolicyChange && settings?.machineActionPolicyEnabled !== undefined) {
+    const path = actionPolicyChange.path;
+    const ignorePath = join(cwd, ".gitignore");
+    const plannedIgnore = changed.find(entry => entry.path === ignorePath && entry.next !== undefined)?.next
+      ?? (existsSync(ignorePath) ? readFileSync(ignorePath, "utf8") : "");
+    const ignoreRepository = sharedIgnoreRepository(cwd);
+    if (!ignoreRepository || ignoreRepository.root !== realPath(cwd)) throw new Error("action-policy inheritance could not verify ignore rules at this project root; run ahub init from the repository root and retry; nothing was written");
+    verifySharedIgnores(cwd, plannedIgnore, [], ignoreRepository, [".agenthub/config.local.json"]);
+    const row = changed.find(entry => entry.path === path && entry.next !== undefined);
+    const before = row?.next ?? (existsSync(path) ? readFileSync(path, "utf8") : "{}\n");
+    let current: unknown;
+    try { current = JSON.parse(before); } catch { throw new Error(".agenthub/config.local.json is not valid JSON; fix it in your editor, then run ahub init again; nothing was written"); }
+    if (!current || typeof current !== "object" || Array.isArray(current)) throw new Error(".agenthub/config.local.json must be a JSON object; fix it in your editor, then run ahub init again; nothing was written");
+    const policy = (current as Record<string, unknown>).action_policy;
+    if (!(policy && typeof policy === "object" && !Array.isArray(policy) && Object.hasOwn(policy, "enabled"))) {
+      const next = editJsonText(before, ["action_policy", "enabled"], settings.machineActionPolicyEnabled);
+      if (row) { row.next = next; row.reason = `${row.reason}; ${actionPolicyChange.reason}`; row.privateFile = true; }
+      else changed.push({ ...actionPolicyChange, next, privateFile: true });
+    }
+  }
   return { writes: [...hooks, ...changed], settingRows };
 }
 /**
@@ -505,6 +528,89 @@ export function initResearchDefault(cwd: string, machineValue: boolean | undefin
 export function withInitResearch(cwd: string, request: InitSettingsRequest, machineValue: boolean | undefined): InitSettingsRequest {
   if (existsSync(join(cwd, ".agenthub", "config.json")) || Object.hasOwn(request.values, "research.enabled") || !initResearchDefault(cwd, machineValue)) return request;
   return { ...request, values: { ...request.values, "research.enabled": true } };
+}
+function localActionPolicy(cwd: string): { present: boolean; value?: unknown } {
+  const path = join(cwd, ".agenthub", "config.local.json");
+  if (!existsSync(path)) return { present: false };
+  try {
+    const doc = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const policy = doc.action_policy;
+    return policy && typeof policy === "object" && !Array.isArray(policy) && Object.hasOwn(policy, "enabled")
+      ? { present: true, value: (policy as Record<string, unknown>).enabled }
+      : { present: false };
+  } catch { return { present: false }; }
+}
+type LocalActionPolicyTrust = { kind: "no-repository" } | { kind: "trusted" } | { kind: "refused"; reason: string };
+function localActionPolicyTrust(cwd: string): LocalActionPolicyTrust {
+  if (!configRepositoryPresent(cwd)) return { kind: "no-repository" };
+  const reason = configRefusal(cwd, "config.local.json");
+  return reason ? { kind: "refused", reason } : { kind: "trusted" };
+}
+function refuseUntrustedLocalConfig(trust: LocalActionPolicyTrust): void {
+  if (trust.kind === "refused") throw new Error(`${trust.reason}; nothing was written`);
+}
+/** Apply only a trusted machine choice to a new project's private file; a local value always wins. */
+export function withInitActionPolicy(cwd: string, request: InitSettingsRequest, machine: MachineActionPolicyDefault): InitSettingsRequest {
+  if (existsSync(join(cwd, ".agenthub", "config.json")) || machine.source !== "machine") return request;
+  const trust = localActionPolicyTrust(cwd);
+  if (trust.kind === "no-repository") return request;
+  refuseUntrustedLocalConfig(trust);
+  if (localActionPolicy(cwd).present) return request;
+  return { ...request, machineActionPolicyEnabled: machine.enabled };
+}
+/** The plan detail names the preference source, security effect and ignored destination. */
+function actionPolicyInheritanceChange(cwd: string, request: InitSettingsRequest): InitChange | undefined {
+  const enabled = request.machineActionPolicyEnabled;
+  if (enabled === undefined || existsSync(join(cwd, ".agenthub", "config.json")) || localActionPolicy(cwd).present) return undefined;
+  const trust = localActionPolicyTrust(cwd);
+  if (trust.kind === "no-repository") return undefined;
+  refuseUntrustedLocalConfig(trust);
+  const path = join(cwd, ".agenthub", "config.local.json");
+  const effect = enabled ? "always-ask action prompts stay enabled" : "all always-ask prompts are disabled, including floor-covered actions";
+  return { action: existsSync(path) ? "modify" : "create", path,
+    reason: `inherit enabled=${enabled} from the trusted machine action-policy preference; ${effect}; write only ignored .agenthub/config.local.json` };
+}
+interface ActionPolicyInitPreview {
+  enabled: boolean | "unknown";
+  source: string;
+  effect: string;
+  destination: string;
+}
+/** A read-only init preview; it reports the value, source, effect and destination without exposing machine paths or file contents. */
+export function actionPolicyInitPreview(cwd: string, newProject: boolean, machine?: MachineActionPolicyDefault): ActionPolicyInitPreview {
+  const effect = (enabled: boolean) => enabled
+    ? "always-ask action prompts stay enabled; other permission controls are unchanged"
+    : "all always-ask prompts are disabled, including floor-covered actions; other permission controls are unchanged";
+  const trust = localActionPolicyTrust(cwd);
+  if (trust.kind === "no-repository") {
+    return { enabled: true, source: "shipped default (no Git repository; machine preference is not applied)", effect: effect(true), destination: "no local value is written" };
+  }
+  if (trust.kind === "refused") {
+    return { enabled: true, source: `shipped default (${trust.reason}; machine preference is not applied)`, effect: effect(true), destination: "no local value is written" };
+  }
+  const local = localActionPolicy(cwd);
+  if (local.present && typeof local.value === "boolean") {
+    return { enabled: local.value, source: "project config.local.json", effect: effect(local.value), destination: "existing config.local.json, preserved" };
+  }
+  if (local.present) return { enabled: "unknown", source: "project config.local.json (invalid value)", effect: "the effective value cannot be verified; no machine preference is applied", destination: "existing config.local.json, preserved" };
+  if (newProject && machine?.source === "machine") {
+    return { enabled: machine.enabled, source: "trusted machine preference", effect: effect(machine.enabled), destination: "ignored .agenthub/config.local.json" };
+  }
+  if (!newProject) {
+    try {
+      const enabled = loadConfig(cwd).action_policy?.enabled ?? true;
+      return { enabled, source: "existing project configuration or shipped default", effect: effect(enabled), destination: "existing project, unchanged" };
+    } catch { return { enabled: "unknown", source: "existing project configuration (unavailable)", effect: "the effective value cannot be verified; no machine preference is applied", destination: "existing project, unchanged" }; }
+  }
+  const reason = machine?.source === "untrusted" ? "machine preference is untrusted and ignored" : "no machine preference is set";
+  return { enabled: true, source: `shipped default (${reason})`, effect: effect(true), destination: "no local value is written" };
+}
+export function formatActionPolicyInitPreview(preview: ActionPolicyInitPreview): string {
+  return `Action policy: enabled=${preview.enabled}; source: ${preview.source}; ${preview.effect}; destination: ${preview.destination}.`;
+}
+/** No new preview row is needed when the shipped fallback is already in effect and no project override exists. */
+export function actionPolicyPreviewNeeded(cwd: string, machine: MachineActionPolicyDefault): boolean {
+  return (machine.source !== "unset" && machine.notice !== ACTION_POLICY_HOME_SCOPE_NOTICE) || localActionPolicy(cwd).present;
 }
 /** Read only the bounded frontmatter prefix; a GSD archive is evidence, never an init input to execute or rewrite. */
 function gsdPlanningState(cwd: string): boolean {

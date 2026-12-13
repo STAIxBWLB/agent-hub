@@ -27,8 +27,10 @@ export const LIVE_TEST_PERSON_REFUSAL = "live-test cannot write person-attribute
 /** Person verdicts and user-authored workflow content are never delegated. */
 const isBudgetRenewal = (command: string, args: readonly string[]): boolean =>
   command === "budget" && args.find(arg => !["--json", "--full", "--ascii"].includes(arg) && !arg.startsWith("--color=")) === "renew";
+const hasActionPolicyDefaultFlag = (args: readonly string[]): boolean => args.some(arg => arg === "--action-policy-enabled" || arg.startsWith("--action-policy-enabled="));
 
 export function liveTestRefusal(command: string, args: readonly string[], context: { repairedFresh?: boolean } = {}): boolean {
+  if (command === "setup" && hasActionPolicyDefaultFlag(args)) return true;
   if (command === "roadmap" && ![undefined, "list", "show", "--json"].includes(args[0])) return true;
   if (command === "roadmap" && args[0] === "--json" && ![undefined, "list", "show"].includes(args[1])) return true;
   if (command === "sdlc" && args[0] === "configure") return true;
@@ -182,6 +184,7 @@ const isPeerReadForm = (command: string, args: readonly string[]): boolean => {
  * The branches above them are the older authority rules and stay unchanged.
  */
 export function classifyPeerCommand(command: string, args: readonly string[], catalog?: ProjectAdapterCatalog): PeerCommandAccess {
+  if (command === "setup" && hasActionPolicyDefaultFlag(args)) return "console";
   if (command === "model") return "console";
   if (command === "recovery" && recoveryAction(args) === "reattach") return "console";
   const native = catalog?.definitionOf(command) ?? builtinCliPolicy(command);

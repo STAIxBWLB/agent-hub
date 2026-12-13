@@ -2849,6 +2849,49 @@ global CLI the way it was installed; `ahub doctor` names the exact step.
 
 `ahub autonomy status [--json]` includes the machine default and each discovered Claude home's plugin/hook state. Missing, unsafe, stale, unavailable or incomplete evidence is explicit; a missing selected home is reported without starting a native inventory command that could create it. The native Orca zero-prompt receipt remains T4.
 
+### Machine action-policy default for fresh projects (#2168)
+
+`ahub setup --action-policy-enabled true|false|unset` is a console-only choice
+for the person; peer and live-test callers are refused. It sets the
+`action_policy.enabled` value inherited by fresh projects. The separate
+owner-only `~/.agenthub/action-policy-default.json` sidecar (or the selected hub
+home) keeps the existing `defaults.json` schema and contents readable by older
+hubs. The sidecar accepts only `schema: 1` and a boolean or `null` `enabled`.
+It must be an owner-only 0600 regular file outside project roots. Unsafe
+ownership, permissions, links or location, malformed schema, and missing or
+unset choices preserve the shipped `enabled=true` default.
+The selected hub home must be outside the current folder and every registered
+project root; if it is inside the current folder, run `ahub setup` from another
+folder. Init reads the choice only when it can check the registered roots. A
+folder without a Git repository does not inherit it and keeps `enabled=true`.
+If the registry cannot be read, init treats the choice as untrusted and keeps
+`enabled=true`.
+
+During `ahub init`, a trusted choice is previewed with its effective value,
+source, security effect and destination. Init writes it only to the ignored
+`.agenthub/config.local.json`; a tracked local config is refused before writes.
+An existing local `action_policy.enabled` wins. Existing projects are never
+changed by the machine choice, and init does not apply it to a running hub.
+`--action-policy-enabled unset` clears the choice for future projects without
+changing projects that already inherited it, autonomy, floor, research, peer
+selections or budgets.
+
+With `enabled=false`, all always-ask action prompts are disabled, including
+prompts for actions otherwise covered by `action_policy.floor`. Sandbox, deny,
+PII and trust controls remain independent. Check the preview before using the
+new project; this setting does not change any live setting on this machine.
+
+```bash
+ahub setup --action-policy-enabled false
+ahub init --dry-run --json  # run from the fresh project's directory
+ahub setup --action-policy-enabled unset
+```
+
+When a machine preference is set, `ahub init --dry-run --json` includes an
+`actionPolicy` object even without a settings flag. The object reports
+`enabled`, `source`, `effect` and `destination`; the unset command restores the
+shipped default for future projects.
+
 
 ## Change the participating peers while the hub runs
 
