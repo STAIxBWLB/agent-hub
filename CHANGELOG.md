@@ -4,8 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- In-turn event exports now include the originating `turnId` and use schema v2 to identify the expanded row shape (Refs #1732).
-
+- Events emitted during a hub-dispatched turn now carry its turn ID on permission, question, `agent_cli`, token and usage rows; schema v1 remains unchanged (Refs #1732).
 - The `reviewer` role is audit-only in behavior (#2004 follow-up): its role text and reviewer templates no longer direct peers to review, `hub_review` describes the person or conductor override, and `[classes.review]` routes nothing while retaining one deprecation notice (including an empty overlay table). Security audits default to the configured conductor or accept `--auditor`; review-class owners pass owner admission before task and ledger effects, and errors name an actionable task cancellation step if cleanup fails. Review-class schedules and folder triggers resolve profile aliases and require an explicit owner that passes owner admission; without one, they create no task or consume the file. Scheduled memory reviews require an eligible, attached `memory.review.peer` and never fall back to a reviewer-role holder. The routing corpus matches, and `ahub doctor` no longer warns that no reviewer is rostered or that a holder cannot receive `hub_review` (Refs #2004).
 - Pi route admission reads the current runtime model override for each next-offer check, so an idle route explanation or assignment cannot latch a stale model before `ahub model set` or `clear` takes effect (Refs #1973).
 
@@ -36,10 +35,6 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - A guidance probe manifest can declare the served model name the provider reports (`qwen3.8-27b`) apart from the requested routing name, and the live pilot compares every response with that declaration exactly. Earlier manifests stay readable, and recovery refuses a daemon without `guidance_probe_served_model` while a manifest uses the new name (Refs #1226).
 
 ## 0.60.1
-||||||| parent of 91dfb0b4d (feat(hub): turn id on attributed events, launch_env attribution, host-observed lineage links (Refs #1732))
-- Hub commands stay available when the installed agent-review core reports an unsupported contract. AREV writes, packet creation and reviewer selection refuse with a repair command (Refs #2024).
-- Events during a hub-dispatched turn carry `turn` (permission, question, agent_cli, tokens, usage), a turn identified only by its launch hints is attributed `launch_env`, and an execution link recorded in a turn attributed to its task is stored `host-observed` with that turn, which `ahub lineage show` and `ahub export` show. Other links stay declared (Refs #1732).
-- Hub commands stay available when the installed agent-review core reports an unsupported contract. AREV writes, packet creation and reviewer selection refuse with a repair command (Refs #2024).
 
 - Claude Code 2.1.345 is verified for the headless implementer on macOS arm64. All permission transport and host-wrapper cases passed against the 2.1.341 control (Refs #888).
 

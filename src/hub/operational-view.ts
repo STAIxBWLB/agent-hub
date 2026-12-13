@@ -64,7 +64,8 @@ function metadataValue(type:string,key:string,value:unknown):boolean {
   if(key==="profileClass")return typeof value==="string" && /^[a-z][a-z0-9_]{0,47}$/.test(value);
   if(key==="state")return type==="task"?oneOf(value,["backlog","proposed","in_progress","in_review","approved","changes_requested","cancelled"]):type==="capability"?oneOf(value,["verified","lost"]):oneOf(value,["idle","busy","paused","offline"]);
   if(key==="event")return type==="task"?typeof value==="string"&&TASK_EVENTS.has(value):type==="cohort"?oneOf(value,["formed","joined","lifted"]):oneOf(value,["requested","answered","expired","cancelled"]);
-  if(key==="attribution")return oneOf(value,["delivery","launch_env","single_open","unattributed"]);
+  if(key==="attribution")return oneOf(value,["delivery","single_open","unattributed"]);
+  if(key==="turn")return typeof value==="string" && /^[A-Za-z0-9][A-Za-z0-9.#_:-]{0,127}$/.test(value);
   if(key==="label")return oneOf(value,["pii","clear"]);
   if(key==="model")return safeModelLabel(value)!==undefined;
   if(key==="modelEvidence")return oneOf(value,MODEL_EVIDENCE);
