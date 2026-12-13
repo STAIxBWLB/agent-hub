@@ -685,6 +685,15 @@ its existing basename/worktree aliases and provider accounts can remain shared.
 
 A shared host (#1779 T3a) is off by default. A project with `host.shared` runs its daemon inside the host process of its runtime, together with every other opted-in project of that runtime; a project that starts under a recovery operation or a live test keeps its own process. Each project keeps its own control port, token file and state directory. The host answers only `ping` and `add` of a project the registry holds, on `<hub home>/hosts/<hash of the runtime root>.sock` with no token: the owner-only `hosts` directory and the socket's `0600` mode are the authority. An uncaught error the host cannot tie to a project (a socket handler's error or an unhandled rejection under Bun) stops every project in it. Limit: an external adapter module of one project runs in the process that holds the other opted-in projects' control tokens and state, and nothing refuses that today, so enable `host.shared` only for projects that trust each other's adapter modules.
 
+Before a shared host claims or listens on its socket, it creates a missing
+`<hub home>/hosts` directory with mode `0700`. An existing directory must be
+owned by the current user, have no group or other access and be a real
+directory. A symlink is refused. To correct broad permissions, verify the
+directory and owner, then run `chmod 700 '<hub home>/hosts'` with the actual
+path and retry. The host leaves existing directory permissions unchanged.
+If setting or verifying socket mode `0600` fails, the host refuses startup,
+closes the listener and removes its socket (#1904).
+
 ## acon console plugin (#935, #1012)
 
 `@staix/agent-hub/ui-plugin` runs inside the agent-console (`acon`) process as the
