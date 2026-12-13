@@ -13,6 +13,7 @@ import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { HUB, newEnvelope, USER, type Envelope, type PeerState } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { assign, currentRouting, detectSignals, loadRouting, SPLIT_MIN } from "../src/hub/routing.ts";
+import { reviewOwnerAdmission } from "../src/hub/review-owner-admission.ts";
 import { DEFAULT_TASK_SWEEP } from "../src/hub/task-sweep.ts";
 import { AssignmentSupersededError, AssignmentUndeliveredError, ESCALATE_AFTER, Tasks } from "../src/hub/tasks.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
@@ -100,7 +101,8 @@ test("assignment: preference order, idle before busy, paused/offline/detached sk
   expect(assign(task("implement"), all, routing, { exclude: ["codex", "kimi"] }).owner).toBe("local");
   expect(assign(task("implement"), all, routing, { candidates: ["kimi"] }).owner).toBe("kimi");
   expect(assign(task("implement"), all, routing, { candidates: ["ghost"] }).owner).toBeUndefined();
-  expect(assign(task("review"), all, routing)).toMatchObject({ owner: "claude" });
+  // #2004: [classes.review] routes nothing, so a review-class card gets no owner.
+  expect(assign(task("review"), all, routing).owner).toBeUndefined();
   expect(assign(task("plan"), all, routing, { candidates: ["local"] }).owner).toBeUndefined(); // local_allowed = false
   expect(assign(task("bulk_edit", ["long_context"]), all, routing).owner).toBe("kimi"); // long_context still skips local/Pi
   expect(assign(task("implement"), { codex: "idle", claude: "idle" }, routing).reviewer).toBeUndefined();
@@ -116,6 +118,18 @@ test("assignment: preference order, idle before busy, paused/offline/detached sk
   expect(detectSignals({ title: "t", detail: "", refs: { paths: ["big.txt"] } }, routing, dir)).toEqual(["long_context"]);
   expect(detectSignals({ title: "record of 900101-1234567", detail: "", refs: {} }, routing, dir)).toEqual(["pii"]);
   expect(detectSignals({ title: "plain", detail: "", refs: { paths: ["missing.txt"] } }, routing, dir)).toEqual([]);
+});
+
+test("review owner preflight rejects review-only instances before producer side effects", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agenthub-review-owner-admission-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const adapterCatalog = {
+    definitionOf: (peer: string) => peer === "claude"
+      ? { kind: "claude", start: { daemonPort: "none" }, routing: { reviewOnly: true } }
+      : undefined,
+  } as unknown as NonNullable<Parameters<typeof assign>[3]>["adapterCatalog"];
+  const reason = reviewOwnerAdmission({ class: "review", signals: [], reserved: null, title: "Audit", detail: "", refs: {} }, "claude", { claude: "idle" }, loadRouting(dir), { adapterCatalog });
+  expect(reason).toBe("owner admission: a review-only instance owns no task");
 });
 
 test("proposal detail is preserved at 8000 characters and refused before creation at 8001", async () => {
@@ -2546,7 +2560,8 @@ test("a throwing notify after a reviewer-less done returns the approved task (#2
   const tasks = new Tasks({ board: base.board, bus: base.bus, routing: () => loadRouting(base.dir), cwd: base.dir, project: "agent-hub", notify: (line) => {
     if (!thrown && line.includes("no reviewer: approved")) { thrown = true; throw new Error("console unavailable"); }
   } });
-  const t = await tasks.propose("claude", { title: "read the design", class: "review" });
+  // #2004: [classes.review] routes no owner, so the proposer claims it (the person approved this edit).
+  const t = await tasks.propose("claude", { title: "read the design", class: "review", owner: "claude" });
   await expect(tasks.done("claude", t.id, "looks right")).resolves.toMatchObject({ id: t.id, state: "approved" });
   expect(thrown).toBe(true);
 });
@@ -2557,7 +2572,8 @@ test("a throwing notify from note() after a done write returns the approved task
   const tasks = new Tasks({ board: base.board, bus: base.bus, routing: () => loadRouting(base.dir), cwd: base.dir, project: "agent-hub", memory: new MemoryClient(base.mem.url), notify: (line) => {
     if (!thrown && line.includes("note was not saved to shared memory")) { thrown = true; throw new Error("console unavailable"); }
   } });
-  const t = await tasks.propose("claude", { title: "check the chart", class: "review" });
+  // #2004: [classes.review] routes no owner, so the proposer claims it (the person approved this edit).
+  const t = await tasks.propose("claude", { title: "check the chart", class: "review", owner: "claude" });
   // The summary matches a PII pattern, so note() takes its notify path after the done write.
   await expect(tasks.done("claude", t.id, PII)).resolves.toMatchObject({ id: t.id, state: "approved" });
   expect(thrown).toBe(true);

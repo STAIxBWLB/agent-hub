@@ -1,7 +1,8 @@
 import type { Envelope } from "./envelope.ts";
 
 export type Attribution = "delivery" | "single_open" | "unattributed";
-export interface TaskAttribution { task?: number; attribution: Attribution; pii?: true }
+/** `turn` is the turn_start id of the hub-dispatched turn the event was emitted in; absent outside such a turn, never guessed. */
+export interface TaskAttribution { task?: number; attribution: Attribution; pii?: true; turn?: string }
 
 /** Only one distinct positive task id in the original delivery can identify its turn. */
 export function deliveryTask(originals: Envelope[]): number | undefined {

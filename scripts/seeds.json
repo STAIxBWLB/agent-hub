@@ -2380,7 +2380,7 @@
     {
       "id": "planning-reservation-supported",
       "file": "src/hub/tasks-backlog.ts",
-      "search": "if (patch.reserved && !definitionOf(patch.reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(patch.reserved) && !this.d.routing().classes[task.class]?.peers.includes(patch.reserved))",
+      "search": "if (patch.reserved && !definitionOf(patch.reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(patch.reserved) && !classPolicy(this.d.routing(), task.class)?.peers.includes(patch.reserved))",
       "replacement": "if (false)",
       "testFile": "test/planning.test.ts",
       "testName": "planning normalizes real reservations and rejects unsupported pseudo peers before persistence (#263)"

@@ -872,13 +872,15 @@ When `pi.cmd` is omitted, the hub starts the selected install. An explicit
 doctor and CLI watch report the Pi version on PATH, the hub pin and the newest
 verified version. `ahub agents --json` reports the executable the hub selects.
 
-Before Pi is offered work as an owner, the hub checks that the model route its
-launch settings and the task class select answered within the last four minutes
-(#1973); a model switched to in a running Pi is not checked. Without an answer Pi
-is skipped for that offer and a probe starts; when no other owner can take the
-task, it stalls as `route_unavailable`. The 60-second release pass offers it
-again once the route recovers. If the stall stays, check the gateway and the
-`pi route` lines in the hub log.
+Before Pi is offered work as an owner, the hub checks that the selected model
+route answered within the last four minutes (#1973). In 0.61.0 the selection
+came from launch settings and the task class, without a runtime override. The
+route-admission fix also checks the current override, so a model set or cleared
+while Pi is idle determines the route checked for its next offer. Without an
+answer Pi is skipped for that offer and a probe starts; when no other owner can
+take the task, it stalls as `route_unavailable`. The 60-second release pass
+offers it again once the route recovers. If the stall stays, check the gateway
+and the `pi route` lines in the hub log.
 
 `pi.max_steps` defaults to `100` managed tool-step attempts per logical turn,
 from its first start to its settle, so a native retry does not reset the count
@@ -1610,9 +1612,10 @@ An explicit Claude push-channel session can settle or discard its own accepted r
 
 The hub picks no peer reviewer (#2004): a peer reviews a task only when the person or
 the conductor assigns it on the board, and AREV runs the review on submission. A
-`[classes.review]` table still loads with one deprecation notice and only lists the
-owners of review-class cards. The `reviewer` role is audit-only: it verifies and
-settles `hub_audit_report` findings for a peer other than the finder.
+`[classes.review]` table still loads with one deprecation notice and routes
+nothing: it chooses no reviewer and no owner of a review-class card. The
+`reviewer` role is audit-only: it verifies and settles `hub_audit_report`
+findings for a peer other than the finder.
 
 Pi 0.86 assistant usage is forwarded at `message_end`, including tool-loop messages,
 and recorded before settlement. If a model supplies no usable count, `ahub report`
@@ -6096,7 +6099,7 @@ Jcode's session-bound reader; unsupported surfaces stay unknown.
 A name or reservation alone does not bypass admission. Explicit assignments by
 the person or current configured conductor, and a peer's own self-claim, may
 bypass this context limit; roster, privacy, quota, capability and other gates
-still apply. Reviewer selection is unchanged, including review-class owners.
+still apply. Reviewer selection is unchanged.
 The rule never pauses, compacts, replaces or moves an active session or task.
 It leaves `context.gate` checkpoint events and requests unchanged, and does not
 add a telemetry-driven reassignment or retry timer. Re-evaluate or explicitly
@@ -6670,6 +6673,7 @@ A `schedules` entry in `.agenthub/config.local.json` takes either `every` (an in
 - **Daylight saving, one rule.** A local time the clock skips runs at the next valid minute of that day; a local time the clock repeats runs once, at its first occurrence.
 - **Too frequent.** An expression that can fire more often than every 15 minutes (`* * * * *`, `*/5 * * * *`, `0,10 7 * * *`) is refused when the config loads, naming the schedule, as is one that never fires (`0 0 31 2 *`).
 - **Everything else is as for `every`.** A schedule never runs at first sight; a hub that was down or held through several fire times proposes one task when it can, not one per missed fire; a budget pause or hold skips and counts the tick; no second task while the first is open. `ahub schedule list`, `ahub status` and the dashboard show the expression and the next run in the schedule's zone, for example `2026-11-02 07:30 Asia/Seoul`.
+- **Review-class work needs an eligible explicit owner.** The active profile resolves aliases to their base class. A review-class schedule or folder trigger must name an `owner` that passes the ordinary owner-admission policy; a rostered `reviewer` holder is never substituted. Without an eligible owner, a schedule records the refusal without creating a task or advancing `last_run`; a folder trigger leaves the new file unregistered and unrecorded so the next poll retries it.
 - **Upgrades.** The daemon advertises `calendar_schedules`. While a schedule uses `cron` or `tz`, a restart, upgrade or recovery onto a release without it is refused, naming the reason.
 - Out of scope: holiday and exchange calendars. A task whose first step finds a non-working day can end itself.
 

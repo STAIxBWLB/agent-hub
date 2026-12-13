@@ -6,6 +6,8 @@ import { ADAPTERS, definitionOf, SUPPORTED_PEERS } from "../src/adapters/registr
 import { applyRoleCeiling, roleEligibility } from "../src/adapters/role-eligibility.ts";
 import { loadConductorPolicy } from "../src/hub/daemon.ts";
 import { rolesRow } from "../src/cli/role-doctor.ts";
+import { sdlcDoctorRow } from "../src/cli/sdlc-doctor.ts";
+import { runSdlcCheck } from "../src/hub/sdlc-check.ts";
 import { loadConfig } from "../src/hub/daemon.ts";
 import { readInstanceConfigLayers } from "../src/hub/instance-config.ts";
 import { freshRoles } from "../src/hub/recovery-policy.ts";
@@ -106,7 +108,7 @@ test("R2: the recovery policy applies the same ceiling, so a recovery cannot re-
   expect(ok.codex).toEqual(["conductor"]);
 });
 
-test("R2: the doctor roles row names the three holders, and warns about an ignored conductor, no planner and no reviewer", () => {
+test("R2: the doctor roles row names the three holders, and warns about an ignored conductor and no planner, and never about a missing reviewer", () => {
   const rostered = () => true;
   const good = rolesRow({ roles: { claude: ["planner", "reviewer"], codex: ["conductor"] }, startMode: () => "tui", rostered });
   expect(good).toEqual({ ok: true, detail: "conductor codex; planner claude; reviewer claude" });
@@ -120,10 +122,28 @@ test("R2: the doctor roles row names the three holders, and warns about an ignor
   expect(noPlanner.ok).toBeUndefined();
   expect(noPlanner.detail).toMatch(/no rostered planner is eligible/);
   const noReviewer = rolesRow({ roles: { claude: ["planner"] }, startMode: () => undefined, rostered });
-  expect(noReviewer.detail).toMatch(/no rostered reviewer can run: reviews go to the person/);
+  // #2004: the reviewer role is audit-only, so no reviewer is required and the row does not warn about one.
+  expect(noReviewer.ok).toBe(true);
+  expect(noReviewer.detail).not.toMatch(/no rostered reviewer can run/);
   expect(noReviewer.detail).toMatch(/reviewer the person/);
   const offRoster = rolesRow({ roles: { claude: ["planner", "reviewer"] }, startMode: () => undefined, rostered: peer => peer !== "claude" });
   expect(offRoster.ok).toBeUndefined();
+});
+
+test("the SDLC doctor row does not warn when no reviewer is rostered", async () => {
+  const report = await runSdlcCheck({
+    offline: true,
+    running: { mode: "advise", requiredChecks: [] },
+    file: () => ({ present: true, config: { mode: "advise", requiredChecks: [] } as never }),
+    holders: { planner: ["claude"], reviewer: [], conductor: ["codex"] },
+    repository: undefined,
+    gh: async () => { throw new Error("offline"); },
+    discover: async () => { throw new Error("offline"); },
+    securityScan: () => ({ configured: false }),
+    tasks: [],
+  });
+  expect(report.rows.find(row => row.id === "role reviewer")).toMatchObject({ state: "ok", detail: expect.stringContaining("no reviewer is required") });
+  expect(sdlcDoctorRow({ report, file: { present: true, mode: "advise" }, hubUp: true })).toMatchObject({ level: "ok" });
 });
 
 test("doctor row end to end: the row wording reads from the settled config on disk", () => {

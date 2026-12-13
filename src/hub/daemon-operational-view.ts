@@ -34,6 +34,7 @@ interface DaemonOperationalViewScope {
   readonly redact: (e: BusEvent) => BusEvent;
   readonly stopping: boolean;
   readonly tasks: Tasks;
+  readonly openTurnId: (peer: PeerId) => string | undefined;
 }
 
 export function createDaemonOperationalView(scope: DaemonOperationalViewScope) {
@@ -75,8 +76,10 @@ export function createDaemonOperationalView(scope: DaemonOperationalViewScope) {
   }
   function admitOperational(sock:Sock,command:string):()=>void {
     const current=operationalCurrent(sock);current();
-    if(!scope.event({type:"agent_cli",peer:sock.data.peer!,command,refused:false}))throw new Error("CLI audit event was not retained");
-    scope.auditConduct({kind:"conduct",actor:sock.data.peer!,action:`admitted ${command}`});
+    const peer = sock.data.peer!;
+    const turn = scope.openTurnId(peer);
+    if(!scope.event({type:"agent_cli",peer,command,refused:false,...(turn?{turn}:{})}))throw new Error("CLI audit event was not retained");
+    scope.auditConduct({kind:"conduct",actor:peer,action:`admitted ${command}`});
     current();return current;
   }
 

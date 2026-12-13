@@ -7,6 +7,7 @@ import { ControlClient, PROTOCOL } from "../src/hub/control-client.ts";
 import { drainCliAudits, recordCliAudit } from "../src/cli/identity-audit.ts";
 import { drainCliAudits as legacyDrain } from "./fakes/legacy-cli-audit.ts";
 import { createOperation, planFingerprint, type UpgradePlan } from "../src/cli/upgrade.ts";
+import { runCompanionCli } from "./helpers/cli-rig.ts";
 
 test("#410 real legacy consumer deletes an unknown delegated outcome", () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-old-audit-"));
@@ -147,5 +148,40 @@ test("#410 parsed resume action audits before a retained old coordinator, includ
       expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual(expected);
       expect(JSON.parse(readFileSync(join(home, "recovery", `${op.id}.json`), "utf8")).delegatedAudits).toEqual(expected);
     } finally { clearTimeout(timer); child.kill(); rmSync(root, { recursive: true, force: true }); }
+  }
+}, 20_000);
+
+test("named security-audit owners require an advertised daemon feature", async () => {
+  for (const supportsNamedAuditor of [false, true]) {
+    const root = realPath(mkdtempSync(join(tmpdir(), "ahub-audit-owner-compat-")));
+    const state = join(root, ".agenthub/state"), requests: Record<string, unknown>[] = [];
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(root, ".agenthub/config.json"), "{}");
+    const features = supportsNamedAuditor ? ["security_audit_named_auditor"] : [];
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+      fetch(request, server) { if (server.upgrade(request)) return; return new Response("no"); },
+      websocket: { message(socket, raw) {
+        const message = JSON.parse(String(raw));
+        if (message.t === "hello") {
+          socket.send(JSON.stringify({ t: "welcome", rid: message.rid, ok: true, cwd: root, instanceId: "fixture", protocol: PROTOCOL, features }));
+        } else if (message.t === "sdlc") {
+          requests.push(message);
+          socket.send(JSON.stringify({ rid: message.rid, ok: false, error: "fixture audit refusal" }));
+        } else socket.send(JSON.stringify({ rid: message.rid, ok: false, error: "unexpected request" }));
+      } },
+    });
+    writeFileSync(join(state, "control-token"), "fixture-token");
+    writeFileSync(join(state, "status.json"), JSON.stringify({ cwd: root, instanceId: "fixture", controlPort: server.port, protocol: PROTOCOL, features }));
+    try {
+      const result = await runCompanionCli(join(root, "home"), root, ["--project", root, "sdlc", "audit", "start", "--auditor", "codex"]);
+      expect(result.code).toBe(1);
+      if (!supportsNamedAuditor) {
+        expect(result.stderr).toContain("upgrade agent-hub and run ahub restart");
+        expect(requests).toEqual([]);
+      } else {
+        expect(result.stderr).toContain("fixture audit refusal");
+        expect(requests).toMatchObject([{ t: "sdlc", op: "audit-start", auditor: "codex" }]);
+      }
+    } finally { server.stop(true); rmSync(root, { recursive: true, force: true }); }
   }
 }, 20_000);

@@ -118,7 +118,7 @@ import { claudePeer as defaultChannelPeer, claudeStateFile, isClaudeSessionUuid,
 import { rosterAllows, type PeerRoster } from "./roster.ts";
 import { KNOWN_PEERS, OPTIONAL_PEERS, PLANNER_PEERS, SUPPORTED_PEERS, START_MODE_PEERS, isSupportedPeer, STARTABLE_PEERS, isStartablePeer } from "../adapters/registry.ts";
 import { databaseBusySite, isDatabaseBusy, RecoveryDatabaseBusy } from "./recovery-error.ts";
-import { ADAPTERS, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, isFixedBuiltinDefinition } from "../adapters/registry.ts";
+import { ADAPTERS, DAEMON_PORTS, definitionOf, createProjectAdapterCatalog, createAdapterRouteAdmissionRegistry, isFixedBuiltinDefinition } from "../adapters/registry.ts";
 import { KNOWN_PEERS as BASE_KNOWN_PEERS, SUPPORTED_PEERS as BASE_SUPPORTED_PEERS, STARTABLE_PEERS as BASE_STARTABLE_PEERS } from "../adapters/registry.ts";
 import type { NativeFactsTranscript } from "../adapters/registry-types.ts";
 import type { ReviewScope } from "./review-scope.ts";
@@ -157,7 +157,7 @@ import { claudeReportedTokens } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError } from "../adapters/acp.ts";
 import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
-import { PI_ROUTE_SUCCESS_MS, createPiRouteAdmission, piOwnerRouteReady, resolvePiLaunchAlias } from "./pi-route-admission.ts";
+import { PI_ROUTE_SUCCESS_MS, createPiRouteAdmission, createPiOwnerRouteAdmissionPort, resolvePiLaunchAlias } from "./pi-route-admission.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay } from "../models/relay.ts";
@@ -194,7 +194,7 @@ import { Board, isClosedTaskState, taskProposalAt, type Task, type TaskClass } f
 import { readNativeQuota } from "./budget.ts";
 import type { QuotaRow } from "./pace.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
-import { applyTurnAttribution, turnAttribution } from "./turn-attribution.ts";
+import { applyTurnAttribution, eventTurnId, turnAttribution, type TurnAttribution } from "./turn-attribution.ts";
 import { closeSync, constants as fsConstants, openSync, lstatSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { canonicalPath, realPath, hubHome, daemonProjectContext, projectChildEnv, type DaemonProjectContext } from "./project.ts";
@@ -1966,18 +1966,9 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   // #1973: verdicts live in memory, keyed by route. The check at offer time starts a probe on a miss and writes nothing; the next release pass offers a held task again from its stall.
   const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: PI_ROUTE_SUCCESS_MS, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
-  const piLaunchRoutes = new Map<PeerId, { model?: string; backend: "auto" | "dgx" | "mlx" }>();
+  const routeAdmissionRegistry = createAdapterRouteAdmissionRegistry();
   const tasks: Tasks = new Tasks({
-    ownerRouteReady: (task, peer) => {
-      // Only a peer the hub launched as Pi has a launch route and a relay; any other peer is never gated here (no peer-kind dispatch).
-      const launch = piLaunchRoutes.get(peer), relay = modelRelays.get(peer);
-      if (!launch || !relay) return true;
-      return piOwnerRouteReady({
-        resolve: () => resolvePiLaunchAlias({ ...launch, taskClass: task.class, ...(activeRouting().classes[task.class]?.pi_backend ? { classBackend: activeRouting().classes[task.class]!.pi_backend } : {}),
-          mlxEnabled: config.mlx.enabled !== false, models: relay.models, disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd) }),
-        models: relay.models, probe: relay.routeProbe, ready: routes => piRouteAdmission.ready(routes),
-      });
-    },
+    ownerRouteReady: (task, peer) => routeAdmissionRegistry.ownerReady(definitionOf(peer)?.start.daemonPort, bus.peers.get(peer), task),
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
     guidanceProbes: { store: boardStartupRuntime.guidanceProbeStore, ...(liveProbe ? { live: liveProbe } : {}), session: by => {
@@ -2823,9 +2814,10 @@ export async function startDaemon(opts: DaemonOptions) {
   let turnSeq = 0;
   const pendingDeliveryTask = new Map<PeerId, number>();
   const taskAttribution = (peer: PeerId, delivery = turns.get(peer)?.deliveryTask): TaskAttribution => {
+    const open = turns.get(peer);
     const result = attribute(delivery, board.list("in_progress").filter(t => t.owner === peer).map(t => t.id));
     const task = result.task === undefined ? undefined : board.get(result.task);
-    return { ...result, ...(task && tasks.isPii(task) ? { pii: true as const } : {}) };
+    return { ...result, ...(task && tasks.isPii(task) ? { pii: true as const } : {}), ...(open ? { turn: open.id } : {}) };
   };
   const supervisionTurns = new Map<PeerId, { id: string; at: number; tokens?: number; session?: string; nativeTurn?: string }>();
   /** #1054: who started the turn a delivery begins. The person's message (console, `ahub say`, an acon send: from `user`, never the hub's own `answer` envelope) opens a run; ids only. */
@@ -3368,6 +3360,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const auditRuntime = createDaemonAuditRuntime({
     get event() { return event; },
     get notify() { return notify; },
+    get openTurn() { return (peer: PeerId) => { const open = turns.get(peer); return open ? { id: open.id, startedAt: open.start } : undefined; }; },
     get opts() { return opts; },
     get taskAttribution() { return taskAttribution; },
   });
@@ -5950,7 +5943,6 @@ export async function startDaemon(opts: DaemonOptions) {
       if (!["headless", "tui"].includes(mode) || !["auto", "dgx", "mlx"].includes(backend)) return { ok: false, error: "invalid Pi mode/backend" };
       const problem = mlxLaunchProblem(config, { backend, model: args.model });
       if (problem) return { ok: false, error: problem };
-      piLaunchRoutes.set(peer, { backend: backend as "auto" | "dgx" | "mlx", ...(args.model ? { model: args.model } : {}) });
       const modelRelay = modelRelays.get(peer) ?? await startModelRelay({ omni, admitRequest: () => admitPiRequest(peer), dgxMaxInputTokens: activeRouting().pi.dgx_max_context_tokens, allowedDGXmodels: { "dgx/coding": config.pi.dgx_coding, "dgx/fast": config.pi.dgx_fast }, mlx: config.mlx.enabled === false ? undefined : config.mlx, mlxAlias: "mlx/fast", fallbackDGXAlias: "dgx/fast", enableHubAuto: true,
         cooldownFailures: modelTiming.cooldownFailures(), cooldownMs: modelTiming.cooldownMs(), cooldownCapMs: modelTiming.cooldownCapMs(), terminalHistoryLimit: modelTiming.terminalHistoryLimit(),
         routeSessionKey: () => { const session = bus.peers.get(peer)?.recoveryMetadata?.().sessionId; return typeof session === "string" ? session : undefined; },
@@ -6071,12 +6063,14 @@ export async function startDaemon(opts: DaemonOptions) {
           const attributionEnvs = humanBash ? [] : pi.budgetEnvelopes;
           let attributionTask: string | undefined;
           try { if (!humanBash) attributionTask = tasks.turnPolicy(attributionEnvs)?.task; } catch { /* Hints never block a tool. */ }
+          // The one context the sandbox env is built from: the hint is exactly what AGENTHUB_TASK_ID carries, never turnPolicy's pick from a multi-task digest.
+          const launchContext: TurnAttribution = humanBash ? { trigger: "manual" } : turnAttribution(attributionEnvs, { task: attributionTask === undefined ? undefined : Number(attributionTask), scheduled: scheduledTask });
           let exitCode: number | null = null;
           const result = await piReceipts!.execute(sessionId ?? "", callId, name, humanBash ? { origin: "verified-user-bash", args: raw } : raw, async () => {
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "error: invalid tool arguments";
             const nativeTurn = pi.observationTurn;
             const output = TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name) ? await (name === "hub_ask" && signal ? invocationRequestSignal.run({ signal, current: () => !signal.aborted }, () => taskOp(peer, name, raw as Record<string, unknown>, true)) : taskOp(peer, name, raw as Record<string, unknown>, true)) : await runTool(name, JSON.stringify(raw), { ...ctx, signal,
-              sandboxEnv: applyTurnAttribution(ctx.sandboxEnv ?? {}, humanBash ? { trigger: "manual" } : turnAttribution(attributionEnvs, { task: attributionTask === undefined ? undefined : Number(attributionTask), scheduled: scheduledTask })) as Record<string, string>,
+              sandboxEnv: applyTurnAttribution(ctx.sandboxEnv ?? {}, launchContext) as Record<string, string>,
               ...(humanBash ? { onProcessExit: (code: number | null) => { exitCode = code; } } : {}),
               ...(!humanBash ? { editGuard: editGuardFor(peer, attributionTask, () => !signal?.aborted && context?.isCurrent?.() !== false && bus.peers.get(peer) === pi) } : {}),
               shellExecutionCheck: input => signal?.aborted || context?.isCurrent?.() === false || bus.peers.get(peer) !== pi ? "aborted" : humanBash ? "valid" : shellProofs.check(input),
@@ -6213,6 +6207,17 @@ export async function startDaemon(opts: DaemonOptions) {
         },
         watchdogMs: config.watchdog_ms, maxSteps: config.pi.max_steps, log,
       }) }) as PiPeer;
+      routeAdmissionRegistry.register("pi-rpc", pi, createPiOwnerRouteAdmissionPort({
+        backend: backend as "auto" | "dgx" | "mlx",
+        ...(args.model ? { model: args.model } : {}),
+        runtimeModel: () => modelOverrides.get(peer)?.model,
+        models: modelRelay.models,
+        probe: modelRelay.routeProbe,
+        ready: routes => piRouteAdmission.ready(routes),
+        classBackend: taskClass => activeRouting().classes[taskClass]?.pi_backend,
+        mlxEnabled: () => config.mlx.enabled !== false,
+        disabledMlxPolicyProblem: () => disabledMlxPolicyProblem(config, opts.cwd),
+      }));
       registerModelOwner(pi);
       recoveryTaskPreface(peer);
       await ensurePreface(peer); startCurrent?.();
@@ -6695,6 +6700,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get redact() { return redact; },
     get stopping() { return stopping; },
     get tasks() { return tasks; },
+    get openTurnId() { return (peer: PeerId) => turns.get(peer)?.id; },
   });
   const { publicOperationalView, admitOperational, operationalCurrent, operationalFailure, publicReadCurrent, publicReadValue, benchView, memoryView } = operationalViewRuntime;
   // #1057: the worktree shelf, shared by the control ops, the dashboard actions and the snapshot's cached read. Git reads are asynchronous and budgeted (D1), so the
@@ -7640,6 +7646,8 @@ export async function startDaemon(opts: DaemonOptions) {
 
   function onMessage(sock: Sock, msg: any, finishControlWrite: () => void = () => {}): void {
     const c = sock.data;
+    const turnAtReceive = c.peer ? turns.get(c.peer) : undefined;
+    const turnOrigin = turnAtReceive ? { id: turnAtReceive.id, startedAt: turnAtReceive.start } : undefined;
     let refusalRecorded=false;
     const reply = (body: Record<string, unknown>) => {
       const sendReply = () => {
@@ -7651,7 +7659,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (c.toolsOwner && !currentImplementerTools(c)) { writeRefusal = "Claude child generation or execution root changed"; body = { ok: false, error: writeRefusal, ...(label ? {authorityRefused:true,authorityScope:"operational"}: {}) }; }
       if(c.authed && c.role==="tools" && c.peer && body.ok===false && label) {
         if(body.authorityRefused===true) {
-          if(!refusalRecorded)refusalRecorded=event({type:"agent_cli",peer:c.peer,command:label,refused:true});
+          if(!refusalRecorded){const current=turns.get(c.peer),turn=eventTurnId(turnOrigin,current?{id:current.id,startedAt:current.start}:undefined,Date.now());refusalRecorded=event({type:"agent_cli",peer:c.peer,command:label,refused:true,...(turn?{turn}:{})});}
           const error=body.authorityScope==="conductor"?operationalRefusal(c.peer,label):body.authorityScope==="person"?String(body.error):`${String(body.error??"operational authority unavailable")}; ${OPERATIONAL_PERSON_GUIDANCE}`;
           body={...body,error,refusalAudited:refusalRecorded};
         } else body={...body,authorityRefused:false};
