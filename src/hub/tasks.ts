@@ -42,7 +42,7 @@ import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type TestIntegrity } from "./test-integrity.ts";
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
-import { deriveRiskTier, riskLine, riskPlanFloor, riskView, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
+import { deriveRiskTier, riskLine, riskMinimum, riskPlanFloor, riskView, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
@@ -1032,7 +1032,7 @@ export class Tasks {
     if (!config.enabled || this.sweeping || this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) return recorded;
     this.sweeping = true;
     try {
-      for (const task of this.d.board.list()) {
+      for (const task of this.d.board.sweepCandidates()) {
         if (this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) break;
         if (!task.owner && this.personUnassigned(task)) continue;
         const questionWait = task.state === "in_progress" && task.owner ? this.d.ownerQuestionWait?.(task.id, task.owner) : undefined;
@@ -1555,9 +1555,15 @@ export class Tasks {
     catch { return undefined; } // Optional public metadata never exposes a partial or malformed binding.
   }
 
-  /** A task as a cloud peer may see it. */
+  /** One synchronous list response. Never retain verifier evidence for the next request or a verdict. */
+  publicListView(): (task: Task) => Record<string, unknown> {
+    let cards: RiskCard[] | undefined;
+    const read = () => cards ??= this.d.board.riskCards();
+    return task => this.publicView(task, false, read);
+  }
 
-  publicView(task: Task, fullHistory = false): Record<string, unknown> {
+  /** A task as a cloud peer may see it. */
+  publicView(task: Task, fullHistory = false, readRiskCards?: () => RiskCard[]): Record<string, unknown> {
     const { title, detail, history, external, cancelled, codeSymbols, ...taskRest } = task;
     const plannerBinding = history.findLast(h => h.planner === task.planner && h.plannerReason !== undefined);
     const ownerBinding = history.findLast(h => h.owner === task.owner && ["assigned", "reassigned", "escalated", "backlog pulled"].includes(h.event));
@@ -1565,7 +1571,7 @@ export class Tasks {
     const reviewComments = this.d.board.reviewCommentCounts(task.id, task.created);
     // #1645 T4: `hub_task_show` reads the tier the same way the review request does, derived at the head the tier itself names. Not for a private task: the
     // receipt stays redacted as it is today, so nothing about a PII card is added to a view.
-    const view = this.isPii(task) ? undefined : this.riskViewFor(task, task.sdlc?.risk?.head);
+    const view = this.isPii(task) ? undefined : this.riskViewFor(task, task.sdlc?.risk?.head, readRiskCards);
     const risk = view ? riskLine(view) : undefined;
     const rest = { ...taskRest, ...(risk ? { risk } : {}), ...(Object.values(reviewComments).some(Boolean) ? { reviewComments } : {}),
       ...(plannerBinding?.plannerReason && ["rotation", "named", "kept", "none"].includes(plannerBinding.plannerReason) ? { plannerReason: plannerBinding.plannerReason } : {}),
@@ -3194,7 +3200,7 @@ export class Tasks {
     requireLocalTaskPeer(peer);
     const moved: { id: number; title: string; to: PeerId | null }[] = [];
     const why = `owner ${peer} offline for ${minutes} min`;
-    const ids = this.d.board.list().filter((t) => t.owner === peer && OPEN.includes(t.state)).map((t) => t.id);
+    const ids = this.d.board.statusTasks().filter((t) => t.owner === peer && OPEN.includes(t.state)).map((t) => t.id);
     this.releasing = peer;
     try {
       for (const id of ids) {
@@ -5450,16 +5456,12 @@ export class Tasks {
    * head, so a review of a moved head makes no tier claim at all. The cards are the board as it is at this read: a verifier approved later is not
    * retroactive, because the verdict that already passed is a statement about the board it saw.
    */
-  private riskViewFor(task: Task, head: string | undefined): RiskView | undefined {
+  private riskViewFor(task: Task, head: string | undefined, readRiskCards?: () => RiskCard[]): RiskView | undefined {
     // #1741: riskView answers undefined without a receipt for this head, so skip the whole-board card read. A task list renders one view per row.
     if (!task.sdlc?.risk || task.sdlc.risk.head !== head) return undefined;
     const repo = task.sdlc?.repo ?? task.refs.repo;
-    return riskView(task.sdlc?.risk, this.riskCards(), { ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
-  }
-  /** The board's cards as `riskVerifier` reads them: identity, state, owner, and the refs that say which change each one verified. */
-  private riskCards(): RiskCard[] {
-    return this.d.board.list().map(card => ({ id: card.id, class: card.class, state: card.state, owner: card.owner,
-      ...(card.refs.repo ? { repo: card.refs.repo } : {}), ...(card.refs.branch ? { branch: card.refs.branch } : {}), ...(card.refs.commit ? { commit: card.refs.commit } : {}) }));
+    const cards = riskMinimum(task.sdlc.risk.tier).verifier ? (readRiskCards?.() ?? this.d.board.riskCards()) : [];
+    return riskView(task.sdlc.risk, cards, { ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
   }
   private planReport(task: Task, evidence?: PrEvidence) {
     const rawReport = planConformance(this.isPii(task) ? undefined : this.planPaths(task), this.isPii(task) ? undefined : evidence, this.planPaths(task, "out_of_scope") ?? task.plan?.out_of_scope);

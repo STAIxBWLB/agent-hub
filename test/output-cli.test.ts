@@ -169,7 +169,7 @@ for (const filter of ["--ready", "proposed"]) test(`filtered board ${filter} res
   const result = await f.run(["board", filter]);
   expect(result.code).toBe(0); expect(result.stdout).toContain("proposed"); expect(result.stdout).not.toContain("waiting");
   expect(result.stdout).not.toContain("Approved prerequisite");
-  expect(f.requests.filter(r => r.t === "task").map(r => r.args)).toEqual([filter === "--ready" ? { ready: true } : { state: "proposed" }, {}]);
+  expect(f.requests.filter(r => r.t === "task").map(r => r.args)).toEqual([filter === "--ready" ? { ready: true } : { state: "proposed" }, { ids: [1] }]);
 });
 
 // #285 AC10: one CLI run per case, so each stays inside the gate's 20 s per-test cap (docs/agent-notes/tests.md).
@@ -249,6 +249,8 @@ test("new read render paths reject invalid colors before fetching", async () => 
 
 test("successful filtered-board fallback records run rather than refused for an agent shell", async () => {
   const f = fixture({ failFullBoard: true });
+  Object.assign(f.tasks[0]!, { deps: [9] });
+  f.tasks.push({ ...f.tasks[0]!, id: 9, deps: [], state: "approved", title: "Approved prerequisite" });
   const result = await f.run(["board", "proposed"], { AGENTHUB_PEER_ID: "codex" });
   expect(result.code).toBe(0); expect(result.stdout).toContain("proposed"); expect(result.stderr).toContain("stages unavailable");
   expect(drainCliAudits(join(f.root, ".agenthub/state")).map(row => row.outcome)).toEqual(["run"]);

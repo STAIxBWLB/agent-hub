@@ -1,3 +1,5 @@
+import { LIST_MAX_LIMIT } from "../hub/task-list-page.ts";
+
 /** Older same-protocol daemons may ignore newly added filter arguments. */
 export function supportsBoardReleaseFilter(status: unknown): boolean {
   if (!status || typeof status !== "object") return false;
@@ -34,4 +36,36 @@ export async function readAllTasks(call: (args: Record<string, unknown>) => Prom
     cursor = body.next;
   }
   throw new Error(`the board is larger than ${BOARD_MAX_PAGES * 200} tasks, more than ahub board reads; filter it with a state or --release`);
+}
+
+interface DependencyRow { id: number; state: string; deps?: readonly number[] }
+
+/** Both renderers consult only the state of direct dependencies of proposed tasks. Keep the displayed snapshot authoritative. */
+export async function readDependencyContext(call: (args: Record<string, unknown>) => Promise<string>, tasks: DependencyRow[]): Promise<DependencyRow[]> {
+  const visible = new Set(tasks.map(t => t.id)), missing = new Set<number>();
+  for (const task of tasks) {
+    if (task.state !== "proposed") continue;
+    for (const id of task.deps ?? []) {
+      if (!visible.has(id)) missing.add(id);
+      if (missing.size > BOARD_MAX_PAGES * LIST_MAX_LIMIT) throw new Error("too many dependency IDs");
+    }
+  }
+  if (!missing.size) return tasks;
+  const context = [...tasks], pending = [...missing];
+  for (let i = 0; i < pending.length; i += LIST_MAX_LIMIT) {
+    const ids = pending.slice(i, i + LIST_MAX_LIMIT);
+    // ids cannot be combined with a cursor or limit. Older daemons may ignore ids and send a bare array.
+    const body = JSON.parse(await call({ ids }));
+    const legacy = Array.isArray(body), rows = legacy ? body : body?.tasks;
+    if (!Array.isArray(rows) || (!legacy && (body.next !== undefined || body.total !== rows.length))) {
+      throw new Error("incomplete dependency response");
+    }
+    const wanted = new Set(ids);
+    for (const row of rows) {
+      if (legacy && !wanted.has(row?.id)) continue;
+      if (!wanted.delete(row?.id) || typeof row.state !== "string") throw new Error("invalid dependency row");
+      context.push({ id: row.id, state: row.state });
+    }
+  }
+  return context;
 }
