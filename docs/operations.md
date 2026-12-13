@@ -1256,13 +1256,34 @@ repository. `test/companion-contract.test.ts` holds ahub to the file.
 ## Install and start
 
 Use Bun <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or newer. Source checks and CI use the version pinned in
-`.bun-version` (currently <!-- facts:bun-pinned -->1.4.4<!-- /facts:bun-pinned -->). Install the released package and install its Claude
-channel plugin:
+`.bun-version` (currently <!-- facts:bun-pinned -->1.4.4<!-- /facts:bun-pinned -->). Choose one CLI installation path.
 
-```bash
+### Standalone install
+
+```sh
 bun add -g @staix/agent-hub
+ahub version
+```
+
+### Install with asuite
+
+With [Agent Suite](https://github.com/STAIxBWLB/agent-suite#install) on macOS or Linux, preview the selection, then install and check which executable your shell finds.
+
+```sh
+asuite install ahub --dry-run
+asuite install ahub
+command -v ahub
+ahub version
+```
+
+Keep `$HOME/.local/bin` on `PATH`. If another copy takes precedence, check its location before updating. Use `asuite update ahub` for the Suite-managed copy.
+
+### Start a project
+
+Run the following in your terminal from the project root to set up the channel plugin and start the hub.
+
+```sh
 ahub setup
-cd <project>
 ahub init
 ahub up
 ```

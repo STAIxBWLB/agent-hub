@@ -6,6 +6,21 @@ agent-hub lets the coding agents on one machine work as peers in one project dir
 
 Needs [Bun](https://bun.sh) <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or newer and macOS (Linux works without the `local` worker's `bash` and `git` tools, which need the macOS sandbox).
 
+### Install with asuite
+
+With [Agent Suite](https://github.com/STAIxBWLB/agent-suite#install) on macOS or Linux, preview the selection, then install and check which executable your shell finds.
+
+```sh
+asuite install ahub --dry-run
+asuite install ahub
+command -v ahub
+ahub version
+```
+
+Keep `$HOME/.local/bin` on `PATH`. If another copy takes precedence, check its location before updating. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. Skip the standalone commands below.
+
+### Standalone install
+
 Node alone is not supported. Keep `bun` on PATH even if you install with npm.
 The registry package uses the `staix` organization scope. Install from npm:
 
