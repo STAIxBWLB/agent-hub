@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { reviewerRoleRow, rolesRow } from "../src/cli/role-doctor.ts";
+import { realPath } from "../src/hub/project.ts";
 import { assign, parseOverlay, parseRouting } from "../src/hub/routing.ts";
 
 const base = '[local]\nfixed_model = "coding"\n[classes.implement]\npeers = ["codex"]\n';
@@ -69,7 +72,7 @@ test("#2004: pi and local own a review-class card only when [classes.review] set
   const card = { class: "review" as const, signals: [], title: "Review work", detail: "", refs: {} };
   const owner = (text: string, peer: string) => assign(card, { [peer]: "idle" }, parseRouting(text), { candidates: [peer], namedOwner: peer });
   for (const peer of ["pi", "local"]) {
-    for (const text of [base, base + '[classes.review]\npeers = []\n', base + "[classes.review]\npeers = []\nlocal_allowed = false\n"]) {
+    for (const text of [base, base + '[classes.review]\npeers = []\n', ...["false", '"false"', '"true"', "0", "1"].map(value => `${base}[classes.review]\npeers = []\nlocal_allowed = ${value}\n`)]) {
       const refused = owner(text, peer);
       expect(refused.owner, `${peer}: ${text}`).toBeUndefined();
       expect(refused.trace.join("\n")).toContain("local_allowed = false");
@@ -79,4 +82,24 @@ test("#2004: pi and local own a review-class card only when [classes.review] set
   expect(owner(base, "codex").owner).toBe("codex");
   // Another class without an entry keeps its default: pi and local stay eligible.
   expect(assign({ ...card, class: "test" }, { local: "idle" }, parseRouting(base), { candidates: ["local"], namedOwner: "local" }).owner).toBe("local");
+});
+
+test("#2004: doctor shows an earlier default file's [classes.review] notice as a note, and other retired settings still fail", async () => {
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-review-table-")));
+  try {
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd: root }).exitCode).toBe(0);
+    mkdirSync(join(root, ".agenthub")); mkdirSync(join(root, "bin"));
+    writeFileSync(join(root, ".agenthub/config.json"), "{}");
+    writeFileSync(join(root, ".agenthub/config.local.json"), JSON.stringify({ memory: { enabled: false }, mlx: { enabled: false }, omniroute: { urls: [] } }));
+    writeFileSync(join(root, ".agenthub/routing.toml"), base + '[classes.review]\npeers = ["claude", "codex"]\nlocal_allowed = false\n[targets.old]\nid = "coding"\n');
+    for (const name of ["claude", "codex", "kimi", "jcode", "qwen", "agy", "pi", "dot"]) writeFileSync(join(root, "bin", name), '#!/bin/sh\ncase "$1" in --version) echo "fixture 1.0";; plugin) echo "[]";; esac\n', { mode: 0o755 });
+    const wrapper = join(root, "doctor.ts");
+    writeFileSync(wrapper, `globalThis.fetch = (() => Promise.resolve(new Response("fixture unavailable", { status: 503 }))); await import(${JSON.stringify(join(import.meta.dir, "../src/cli/main.ts"))});`);
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, AGENTHUB_HOME: join(root, "home"), AMEM_HOME: join(root, "mem"), PATH: `${join(root, "bin")}:${process.env.PATH}` };
+    for (const marker of ["AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "AGENTHUB_DELIVERY_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_PROJECT_DIR", "AGENTHUB_STATE_DIR", "AGENTHUB_INSTANCE_ID", "AGENTHUB_LAUNCH_ID", "AGENTHUB_OMNIROUTE_URL"]) delete env[marker];
+    const child = Bun.spawn([process.execPath, wrapper, "doctor", "--json"], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
+    const [stdout] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    const retired = (JSON.parse(stdout) as { name: string; level: string; detail: string }[]).filter(row => row.name === "retired setting");
+    expect(retired.map(row => [row.detail.split(" ")[0], row.level]).sort()).toEqual([["[classes.review]", "unknown"], ["[targets]", "fail"]]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

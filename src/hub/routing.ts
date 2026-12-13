@@ -232,7 +232,7 @@ export function parseRouting(text: string, overlay?: RoutingOverlay): Routing {
   // #2004 item 3b: peer reviews are no longer routed (hub_review is the person's or conductor's override), so the table routes nothing: no reviewer, and no owner of a review-class card. It still loads; the notice names what to delete.
   // The notice reads the merged policy, so a [classes.review] table that only the machine-local overlay sets is named too (#2004 follow-up).
   const overlayReviews = overlay !== undefined && Object.hasOwn(overlay.classes ?? {}, "review");
-  if (Object.hasOwn(raw.classes ?? {}, "review") || overlayReviews) retired.push("[classes.review] is deprecated and routes nothing: peer reviews are not routed and a review-class card gets no owner from it, so delete the [classes.review] table");
+  if (Object.hasOwn(raw.classes ?? {}, "review") || overlayReviews) retired.push("[classes.review] is deprecated and routes nothing: peer reviews are not routed and a review-class card gets no owner from it, so delete the [classes.review] table unless it sets local_allowed, route, fixed_model or pi_backend for a card you give to a named owner");
   delete raw.targets;
   delete raw.routes;
   const sources: NonNullable<Routing["sources"]> = {};
@@ -585,8 +585,8 @@ export function assign(
     if (failing) return deny("failing", `failing: ${failing}`);
     if (pii && (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.trust.onPrem !== true) return deny("pii", "pii: on-prem peers only");
     const nativeRouting = (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.routing;
-    // Review is a judgment class: pi and local need an explicit local_allowed = true, with or without the deprecated table (#2004).
-    if (nativeRouting?.localAllowedRefusal && (policy?.local_allowed ?? task.class !== "review") === false) return deny("policy", nativeRouting.localAllowedRefusal);
+    // Review is a judgment class: pi and local need the boolean local_allowed = true, with or without the deprecated table (#2004). A quoted or numeric value is not consent.
+    if (nativeRouting?.localAllowedRefusal && (task.class === "review" ? policy?.local_allowed !== true : policy?.local_allowed === false)) return deny("policy", nativeRouting.localAllowedRefusal);
     if (nativeRouting?.longContext === "backend-limit" && task.signals.includes("long_context")) {
       const backend = policy?.pi_backend ?? "dgx";
       const limit = backend === "mlx" ? routing.pi.mlx_max_context_tokens : routing.pi.dgx_max_context_tokens;

@@ -59,7 +59,7 @@ test("the events export projects turn for all attributed event rows", () => {
   expect(row("tokens", { peer: "codex", n: 3, turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
   expect(row("usage", { peer: "codex", source: "codex_appserver", id: "u1", turn: "codex#abc.1" })?.turnId).toBe("codex#abc.1");
   expect(row("tokens", { peer: "codex", n: 3 })).not.toHaveProperty("turnId");
-  // A PII row of these kinds carries counts only (#1732 amendment 6); the kinds that exported turnId before are unchanged.
+  // A PII row of these kinds carries no turnId (#1732 amendment 6); the kinds that exported turnId before are unchanged.
   for (const [kind, fields] of [
     ["permission", { id: "p1", peer: "codex", event: "requested" }], ["question", { set: "q1", peer: "codex", event: "asked" }],
     ["agent_cli", { peer: "codex", command: "status", refused: false }], ["tokens", { peer: "codex", n: 3 }],
@@ -70,6 +70,9 @@ test("the events export projects turn for all attributed event rows", () => {
     expect(projected, kind).not.toHaveProperty("turnId");
   }
   expect(row("usage", { peer: "local", source: "omniroute", id: "u1", inputTokens: 3, turn: "local#abc.1", pii: true })?.usage).toEqual({ inputTokens: 3 });
+  const ofTask = row("usage", { peer: "local", source: "omniroute", id: "u1", inputTokens: 3, task: 7, turn: "local#abc.1", pii: true });
+  expect(ofTask).toMatchObject({ taskId: 7, pii: true });
+  expect(ofTask).not.toHaveProperty("turnId");
 });
 
 test("a Kimi wire row inside a turn projects turnId on its tokens and usage events", () => {

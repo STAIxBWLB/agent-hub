@@ -19,7 +19,7 @@ opening SQLite.
 
 Every row has schema `agent-hub.events-export/v1`, `projectId`, `epoch`,
 `offset` (the byte position of the line), `at`, `kind`, `pii` and `private`.
-It can include `taskId`, `turnId` and numeric `usage` when present. `turnId` is the `turn_start` id; from #1732 it is also projected for `permission`, `question`, `agent_cli`, `tokens` and `usage` rows emitted during a hub-dispatched turn (absent outside one, and absent on a row of those five kinds with `pii: true`, which carries counts only). The row shape only gains an optional field, so the schema id stays `v1`. The dedupe
+It can include `taskId`, `turnId` and numeric `usage` when present. `turnId` is the `turn_start` id; from #1732 it is also projected for `permission`, `question`, `agent_cli`, `tokens` and `usage` rows emitted during a hub-dispatched turn (absent outside one, and absent on a row of those five kinds with `pii: true`, which keeps `taskId` and usage counts). The row shape only gains an optional field, so the schema id stays `v1`. The dedupe
 key is **`(projectId, epoch, offset)`**. The writer publishes `events.epoch`
 before starting a new stream or adding to a pre-existing log without an
 identity. Rotation retains the epoch.
