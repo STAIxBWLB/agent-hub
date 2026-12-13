@@ -87,6 +87,8 @@ export async function run(context: CommandContext) {
     // #1627 A: the hub-owned jcode home is part of the plan, never written by a dry run.
     const homePlan = args.includes("--no-jcode-home") ? undefined : initJcodeHome();
     if (homePlan?.applicable) for (const line of homePlan.lines) plan.push({ action: homePlan.plan?.exists ? "modify" : "create", path: homePlan.plan!.home, reason: line.trim() });
+    const settingLines = rows.map(row => `  ${row.key}: ${row.from === undefined ? "(not set)" : JSON.stringify(row.from)} -> ${JSON.stringify(row.to)} (${row.file})`);
+    if (actionPolicyPreview) settingLines.push(formatActionPolicyInitPreview(actionPolicyPreview));
     // A machine action-policy preference adds actionPolicy to the JSON object, even without a settings flag.
     if (args.includes("--json")) {
       if (actionPolicyPreview) {
@@ -94,8 +96,7 @@ export async function run(context: CommandContext) {
       }
       return console.log(JSON.stringify(asked ? { changes: plan, settings: rows } : plan, null, 2));
     }
-    const settingLines = rows.map(row => `  ${row.key}: ${row.from === undefined ? "(not set)" : JSON.stringify(row.from)} -> ${JSON.stringify(row.to)} (${row.file})`);
-    return console.log([...plan.map(change => `${change.action} ${change.path}: ${change.reason}${change.managedBlock ? ` (managed block: ${change.managedBlock})` : ""}`), ...settingLines, ...(actionPolicyPreview ? [formatActionPolicyInitPreview(actionPolicyPreview)] : [])].join("\n") || "already up to date");
+    return console.log([...plan.map(change => `${change.action} ${change.path}: ${change.reason}${change.managedBlock ? ` (managed block: ${change.managedBlock})` : ""}`), ...settingLines].join("\n") || "already up to date");
   }
   assertLifecycleAvailable(cwd);
   if (inheritAutonomy && delegatedPeer && readAutonomyDefaults(hubHome(), [cwd]).enabled) fail("machine autonomy inheritance is person-only; delegated live tests cannot apply it (ahub init --autonomy off skips it)");

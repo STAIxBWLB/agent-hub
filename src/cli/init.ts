@@ -20,7 +20,7 @@ import { loadSdlc, sdlcConfig } from "../hub/sdlc.ts";
 import { VERSION } from "../version.ts";
 import { roleSummaryLines } from "./init-roles.ts";
 import { editJsonText, planInitSettings, TRACK_CONFIG, type InitSettingFile, type InitSettingRow, type InitSettingsRequest } from "./init-settings.ts";
-import type { MachineActionPolicyDefault } from "../hub/action-policy-defaults.ts";
+import { ACTION_POLICY_HOME_SCOPE_NOTICE, type MachineActionPolicyDefault } from "../hub/action-policy-defaults.ts";
 
 const TEMPLATES = join(import.meta.dir, "..", "..", "templates");
 const BEGIN = "<!-- AGENT_HUB:BEGIN (managed by `ahub init`, edits inside are overwritten) -->";
@@ -506,7 +506,7 @@ export function planInit(cwd: string, profile?: string, shadow = false, releaseG
 export function initSettingRows(cwd: string, profile?: string, shadow = false, releaseGuard = false, settings?: InitSettingsRequest): InitSettingRow[] {
   return changes(cwd, profile, shadow, releaseGuard, settings).settingRows;
 }
-/** A pre-existing local project choice wins; missing or unreadable machine defaults are off. Validation still runs before any write. */
+/** A pre-existing local project choice wins; missing or unreadable machine defaults keep the shipped ask behavior. Validation still runs before any write. */
 export function initResearchDefault(cwd: string, machineValue: boolean | undefined): boolean {
   const local = join(cwd, ".agenthub", "config.local.json");
   try {
@@ -603,7 +603,7 @@ export function formatActionPolicyInitPreview(preview: ActionPolicyInitPreview):
 }
 /** No new preview row is needed when the shipped fallback is already in effect and no project override exists. */
 export function actionPolicyPreviewNeeded(cwd: string, machine: MachineActionPolicyDefault): boolean {
-  return machine.source !== "unset" || localActionPolicy(cwd).present;
+  return (machine.source !== "unset" && machine.notice !== ACTION_POLICY_HOME_SCOPE_NOTICE) || localActionPolicy(cwd).present;
 }
 /** Read only the bounded frontmatter prefix; a GSD archive is evidence, never an init input to execute or rewrite. */
 function gsdPlanningState(cwd: string): boolean {

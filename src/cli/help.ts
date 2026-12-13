@@ -415,6 +415,7 @@ export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--color": "auto, always or never; auto follows NO_COLOR, FORCE_COLOR and the terminal",
   // in many commands
   "--yes": "confirm without asking", "--full": "whole titles and every detail", "--verbose": "print every detail", "--ascii": "use ASCII markers", "--dry-run": "report what would happen, change nothing",
+  "setup --action-policy-enabled": "machine default for new projects",
   "--preview": "show the change, save nothing", "--now": "apply now, not at the next start", "--apply": "write it; without this only a preview",
   "--reason": "why, recorded with the change", "--revision": "revision acted on; a stale one is refused", "--limit": "at most this many rows", "--since": "start of the period: 7d or an ISO time",
   "--task": "task number it concerns", "--issue": "GitHub issue number", "--pr": "pull request number", "--repo": "repository as owner/name", "--peer": "this peer only", "--project": "project path or id",

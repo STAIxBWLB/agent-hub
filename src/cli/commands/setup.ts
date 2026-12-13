@@ -19,7 +19,7 @@ import { setupStartAgents } from "../start-agents-run.ts";
 import type { CommandContext } from "../command-context.ts";
 
 export async function run(context: CommandContext) {
-    const { args, cliDir, cwd, delegatedPeer, dispatchCommand, identity, liveTest, recoveryLauncherCurrent, setDoctorExit, startupDiagnostic, takeFlags } = context;
+    const { args, cliDir, cwd, delegatedPeer, dispatchCommand, identity, liveTest, printOutput, recoveryLauncherCurrent, setDoctorExit, startupDiagnostic, takeFlags } = context;
     const fail: CommandContext["fail"] = context.fail;
     // Keep these local names for the source fixture that pins the setup-to-doctor handoff.
     let doctorSetsExit: boolean = true;
@@ -34,7 +34,7 @@ export async function run(context: CommandContext) {
       let roots: string[];
       try { roots = [...registry.list().map(project => project.root), cwd]; }
       finally { registry.close(); }
-      try { console.log(terminalText(setupActionPolicyDefault(hubHome(), roots, actionPolicyArgs.enabled))); }
+      try { printOutput([[{ text: terminalText(setupActionPolicyDefault(hubHome(), roots, actionPolicyArgs.enabled)) }]], false); }
       catch (error) {
         const message = error instanceof Error && error.message === ACTION_POLICY_HOME_SCOPE_REFUSAL
           ? error.message

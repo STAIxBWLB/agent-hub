@@ -7,6 +7,7 @@ import { insideRoot } from "./path-policy.ts";
 const FILE = "action-policy-default.json";
 const MAX_BYTES = 4096;
 export const ACTION_POLICY_HOME_SCOPE_REFUSAL = "the hub home must be outside the project folder; run ahub setup from another folder; nothing was written";
+export const ACTION_POLICY_HOME_SCOPE_NOTICE = "the hub home is inside the project folder; no machine preference was read";
 
 export interface MachineActionPolicyDefault {
   enabled: boolean;
@@ -63,8 +64,11 @@ export function readMachineActionPolicyDefault(home: string, roots: readonly str
     const document = parse(held.text);
     if (document.enabled === null) return { enabled: true, source: "unset", fingerprint: held.fingerprint };
     return { enabled: document.enabled, source: "machine", fingerprint: held.fingerprint };
-  } catch {
-    return { enabled: true, source: "untrusted", fingerprint: "untrusted", notice: `${FILE} is unsafe or has an invalid schema; action prompts stay enabled.` };
+  } catch (error) {
+    const notice = error instanceof Error && error.message === ACTION_POLICY_HOME_SCOPE_REFUSAL
+      ? ACTION_POLICY_HOME_SCOPE_NOTICE
+      : `${FILE} is unsafe or has an invalid schema; action prompts stay enabled.`;
+    return { enabled: true, source: "untrusted", fingerprint: "untrusted", notice };
   }
 }
 
