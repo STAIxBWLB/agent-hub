@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { loadConfig } from "../../hub/config.ts";
 import { hubHome } from "../../hub/project.ts";
 import { Registry } from "../../hub/registry.ts";
+import { readMachineActionPolicyDefault } from "../../hub/action-policy-defaults.ts";
 import { installHubSkills } from "../skills-install.ts";
 import { installHubSkillsInJcodeHomes, jcodeSkillHomes } from "../../adapters/definitions/native-cli-jcode-home-init.ts";
 import { createInterface } from "node:readline/promises";
@@ -26,21 +27,26 @@ export async function run(context: CommandContext) {
     const commands = { doctor: () => { setDoctorExit(doctorSetsExit); return dispatchCommand("doctor"); } };
     let actionPolicyArgs: ReturnType<typeof parseActionPolicyDefaultArgs>;
     try { actionPolicyArgs = parseActionPolicyDefaultArgs(args); }
-    catch { return fail("--action-policy-enabled needs one true, false or unset choice; run ahub help setup; nothing was written"); }
+    catch (error) { return fail(`usage: ahub setup --action-policy-enabled true|false|unset; ${(error as Error).message}`); }
     if (actionPolicyArgs.provided) {
       if (identity.role !== "console" || liveTest || delegatedPeer || recoveryLauncherCurrent) return fail("only the person may choose the machine action-policy default; run ahub setup from your own terminal");
       if (actionPolicyArgs.rest.some(arg => arg !== "--yes")) return fail("--action-policy-enabled is a standalone machine-default choice; run ahub help setup, then rerun with only that choice; nothing was written");
       const registry = new Registry();
-      let roots: string[];
-      try { roots = [...registry.list().map(project => project.root), cwd]; }
-      finally { registry.close(); }
-      try { printOutput([[{ text: terminalText(setupActionPolicyDefault(hubHome(), roots, actionPolicyArgs.enabled)) }]], false); }
+      const home = hubHome();
+      try {
+        const roots = [...registry.list().map(project => project.root), cwd];
+        const expectedFingerprint = readMachineActionPolicyDefault(home, roots).fingerprint;
+        const line = registry.runtimeCaptureLocked(() => setupActionPolicyDefault(home,
+          [...registry.list().map(project => project.root), cwd], actionPolicyArgs.enabled, expectedFingerprint));
+        printOutput([[{ text: terminalText(line) }]], false);
+      }
       catch (error) {
         const message = error instanceof Error && error.message === ACTION_POLICY_HOME_SCOPE_REFUSAL
           ? error.message
-          : "Machine action-policy default was not saved: the sidecar is unsafe or changed; inspect its ownership, mode and schema, then run ahub help setup; nothing was written";
+          : "Machine action-policy default was not saved: the sidecar is unsafe or changed; inspect its ownership, mode and schema; nothing was written";
         return fail(`${message}; see ahub help setup`);
       }
+      finally { registry.close(); }
       return;
     }
     recoveryLauncherCurrent?.();

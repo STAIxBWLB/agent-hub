@@ -506,7 +506,7 @@ export function planInit(cwd: string, profile?: string, shadow = false, releaseG
 export function initSettingRows(cwd: string, profile?: string, shadow = false, releaseGuard = false, settings?: InitSettingsRequest): InitSettingRow[] {
   return changes(cwd, profile, shadow, releaseGuard, settings).settingRows;
 }
-/** A pre-existing local project choice wins; missing or unreadable machine defaults keep the shipped ask behavior. Validation still runs before any write. */
+/** A pre-existing local project choice wins; missing or unreadable machine defaults are off. Validation still runs before any write. */
 export function initResearchDefault(cwd: string, machineValue: boolean | undefined): boolean {
   const local = join(cwd, ".agenthub", "config.local.json");
   try {

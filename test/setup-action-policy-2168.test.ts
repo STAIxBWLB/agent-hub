@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyPeerCommand, liveTestRefusal } from "../src/cli/identity.ts";
-import { parseActionPolicyDefaultArgs } from "../src/cli/setup-action-policy.ts";
+import { parseActionPolicyDefaultArgs, setupActionPolicyDefault } from "../src/cli/setup-action-policy.ts";
 import { readMachineActionPolicyDefault } from "../src/hub/action-policy-defaults.ts";
+import { Registry } from "../src/hub/registry.ts";
 import { spawnMainCli } from "./helpers/cli-spawn.ts";
 
 const roots: string[] = [];
@@ -19,6 +20,7 @@ function fixture() {
   const run = (args: string[], overrides: NodeJS.ProcessEnv = {}) => spawnMainCli(args, { cwd, env: { ...env, ...overrides } }, 15000);
   return { root, home, cwd, env, run };
 }
+const output = (result: { stdout: string; stderr: string }) => `${result.stdout}\n${result.stderr}`;
 
 test("the setting parser accepts only one explicit true, false or unset choice", () => {
   expect(parseActionPolicyDefaultArgs(["--action-policy-enabled", "false", "--yes"])).toEqual({ provided: true, enabled: false, rest: ["--yes"] });
@@ -54,6 +56,43 @@ test("setup writes or clears the machine preference only for the person", async 
   expect(clear.code, clear.stderr).toBe(0);
   expect(clear.stdout).toContain("Machine action-policy default cleared");
   expect(readMachineActionPolicyDefault(p.home, [p.cwd])).toMatchObject({ enabled: true, source: "unset" });
+});
+
+test("two setup writers with the same fingerprint cannot both publish", () => {
+  const p = fixture(), roots = [p.cwd];
+  setupActionPolicyDefault(p.home, roots, true);
+  const fingerprint = readMachineActionPolicyDefault(p.home, roots).fingerprint;
+  const registry = new Registry(join(p.root, "registry.db"));
+  try {
+    const first = registry.runtimeCaptureLocked(() => setupActionPolicyDefault(p.home, roots, false, fingerprint));
+    expect(first).toContain("enabled=false");
+    expect(() => registry.runtimeCaptureLocked(() => setupActionPolicyDefault(p.home, roots, true, fingerprint))).toThrow("unsafe or changed");
+    expect(readMachineActionPolicyDefault(p.home, roots)).toMatchObject({ enabled: false, source: "machine" });
+  } finally { registry.close(); }
+});
+
+test("setup syntax failures keep the CLI usage exit status", async () => {
+  const p = fixture();
+  for (const args of [
+    ["setup", "--action-policy-enabled"],
+    ["setup", "--action-policy-enabled", "maybe"],
+    ["setup", "--action-policy-enabled", "false", "--action-policy-enabled=true"],
+  ]) {
+    const result = await p.run(args);
+    expect(result.code, output(result)).toBe(2);
+    expect(output(result)).toContain("usage:");
+    expect(existsSync(join(p.home, "action-policy-default.json"))).toBe(false);
+  }
+});
+
+test("the delegated live-test setup flag is refused in both spellings before a write", async () => {
+  const p = fixture(), file = join(p.home, "action-policy-default.json");
+  for (const choice of [["--action-policy-enabled", "false"], ["--action-policy-enabled=false"]]) {
+    const result = await p.run(["--live-test", "setup", ...choice]);
+    expect(result.code, output(result)).not.toBe(0);
+    expect(output(result)).toContain("only the person may choose the machine action-policy default");
+    expect(existsSync(file)).toBe(false);
+  }
 });
 
 test("setup explains when its hub home is inside the current project folder", async () => {

@@ -2860,8 +2860,12 @@ hubs. The sidecar accepts only `schema: 1` and a boolean or `null` `enabled`.
 It must be an owner-only 0600 regular file outside project roots. Unsafe
 ownership, permissions, links or location, malformed schema, and missing or
 unset choices preserve the shipped `enabled=true` default.
-The selected hub home must be outside the project folder; if it is inside the
-current folder, run `ahub setup` from another folder.
+The selected hub home must be outside the current folder and every registered
+project root; if it is inside the current folder, run `ahub setup` from another
+folder. Init reads the choice only when it can check the registered roots. A
+folder without a Git repository does not inherit it and keeps `enabled=true`.
+If the registry cannot be read, init treats the choice as untrusted and keeps
+`enabled=true`.
 
 During `ahub init`, a trusted choice is previewed with its effective value,
 source, security effect and destination. Init writes it only to the ignored

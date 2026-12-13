@@ -36,9 +36,9 @@ export function parseActionPolicyDefaultArgs(args: readonly string[]): ParsedAct
 }
 
 /** Saves an explicitly chosen true, false or unset value with the standard machine-file fingerprint check. */
-export function setupActionPolicyDefault(home: string, roots: readonly string[], enabled: boolean | undefined): string {
-  const current = readMachineActionPolicyDefault(home, roots);
-  writeMachineActionPolicyDefault(home, enabled, current.fingerprint, roots);
+export function setupActionPolicyDefault(home: string, roots: readonly string[], enabled: boolean | undefined, expectedFingerprint?: string): string {
+  const fingerprint = expectedFingerprint ?? readMachineActionPolicyDefault(home, roots).fingerprint;
+  writeMachineActionPolicyDefault(home, enabled, fingerprint, roots);
   if (enabled === undefined) return "Machine action-policy default cleared; fresh projects use enabled=true, so always-ask prompts stay on.";
   return `Machine action-policy default for new projects: enabled=${enabled}; ${enabled ? "always-ask prompts stay on" : "all always-ask prompts turn off, including floor-covered actions"}.`;
 }

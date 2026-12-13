@@ -7,6 +7,7 @@ import { setupActionPolicyDefault } from "../src/cli/setup-action-policy.ts";
 import { loadConfig } from "../src/hub/config.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
+import { Registry } from "../src/hub/registry.ts";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -161,4 +162,38 @@ test("without a Git repository, init previews and loads the shipped true fallbac
   expect(shared.action_policy).toBeUndefined();
   expect(local.action_policy).toBeUndefined();
   expect(loadConfig(cwd).action_policy?.enabled ?? true).toBe(true);
+});
+
+test("init ignores a valid-looking preference when the hub home is inside another registered project", async () => {
+  const p = fixture(), registered = p.repo("registered"), home = join(registered, ".agenthub", "hub-home");
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const registry = new Registry(join(home, "registry.db"));
+  try { registry.register(registered); } finally { registry.close(); }
+  writeFileSync(join(home, "action-policy-default.json"), '{"schema":1,"enabled":false}\n', { mode: 0o600 });
+
+  const fresh = p.repo("outside"), env = { ...p.env, AGENTHUB_HOME: home };
+  const dry = await spawnMainCli(["init", "--dry-run", "--json", "--no-jcode-home"], { cwd: fresh, env }, 20000);
+  expect(dry.code, output(dry)).toBe(0);
+  expect(JSON.parse(dry.stdout)).not.toHaveProperty("actionPolicy");
+  expect(output(dry)).toContain("Machine action-policy default ignored");
+  expect(output(dry)).toContain("hub home");
+
+  const applied = await spawnMainCli(["init", "--no-jcode-home"], { cwd: fresh, env }, 20000);
+  expect(applied.code, output(applied)).toBe(0);
+  expect(existsSync(p.local(fresh))).toBe(false);
+  expect(loadConfig(fresh).action_policy?.enabled ?? true).toBe(true);
+});
+
+test("init keeps the true fallback when it cannot read registered project roots", async () => {
+  const p = fixture(), home = join(p.root, "broken-home");
+  mkdirSync(join(home, "registry.db"), { recursive: true });
+  writeFileSync(join(home, "action-policy-default.json"), '{"schema":1,"enabled":false}\n', { mode: 0o600 });
+  const fresh = p.repo("registry-unavailable"), env = { ...p.env, AGENTHUB_HOME: home };
+
+  const dry = await spawnMainCli(["init", "--dry-run", "--json", "--no-jcode-home"], { cwd: fresh, env }, 20000);
+  expect(dry.code, output(dry)).toBe(0);
+  expect(JSON.parse(dry.stdout).actionPolicy).toMatchObject({ enabled: true, destination: "no local value is written" });
+  expect(output(dry)).toContain("registered project roots could not be checked");
+  expect(existsSync(p.local(fresh))).toBe(false);
+  expect(loadConfig(fresh).action_policy?.enabled ?? true).toBe(true);
 });

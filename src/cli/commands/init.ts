@@ -7,7 +7,7 @@ import { resolveProfile } from "../../hub/profiles.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { hubHome } from "../../hub/project.ts";
-import { Registry } from "../../hub/registry.ts";
+import { Registry, registeredProjects } from "../../hub/registry.ts";
 import { actionPolicyInitPreview, actionPolicyPreviewNeeded, autonomyInheritanceChange, formatActionPolicyInitPreview, init, initNextSteps, initResearchDefault, withInitActionPolicy, withInitResearch, initSettingRows, planInit } from "../init.ts";
 import { discoverInitChecks, withInitChecks } from "../init-required-checks.ts";
 import { INIT_USAGE, parseInitSettings } from "../init-settings.ts";
@@ -23,6 +23,16 @@ import { errorLines } from "../error-format.ts";
 import { asciiMarkers } from "../console-state.ts";
 import type { CommandContext } from "../command-context.ts";
 
+function readInitActionPolicyDefault(cwd: string) {
+  const home = hubHome();
+  try {
+    const roots = [...registeredProjects(home).map(project => project.root), cwd];
+    return readMachineActionPolicyDefault(home, roots);
+  } catch {
+    return { enabled: true, source: "untrusted" as const, fingerprint: "untrusted", notice: "registered project roots could not be checked; the machine preference was not read" };
+  }
+}
+
 export async function run(context: CommandContext) {
   const { args, cliDir, cwd, delegatedPeer, identity, initJcodeHome, liveTest, projectConfig, registeredProject, takeFlags, warn } = context;
   const fail: CommandContext["fail"] = context.fail;
@@ -35,7 +45,7 @@ export async function run(context: CommandContext) {
   let requestedProfile = flags.one["--profile"];
   const newProject = !existsSync(join(cwd, ".agenthub/config.json"));
   const initMachine = newProject ? readAutonomyDefaults(hubHome(), [cwd]) : undefined;
-  const initActionPolicy = newProject ? readMachineActionPolicyDefault(hubHome(), [cwd]) : undefined;
+  const initActionPolicy = newProject ? readInitActionPolicyDefault(cwd) : undefined;
   if (initActionPolicy?.notice) warn(`Machine action-policy default ignored: ${initActionPolicy.notice}`);
   const actionPolicyPreview = initActionPolicy && actionPolicyPreviewNeeded(cwd, initActionPolicy) ? actionPolicyInitPreview(cwd, true, initActionPolicy) : undefined;
   let request = settings.request, asked = Object.keys(request.values).length > 0;
