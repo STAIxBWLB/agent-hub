@@ -7322,6 +7322,12 @@ work. `ahub status` and the dashboard show the provider, model and profile as
 declared, and `ahub doctor` lists the MCP servers each rostered instance's home would
 load.
 
+When CLI and daemon versions differ, `ahub jcode` selects the project MCP entry
+from the running daemon's version and bundle. A 0.61.0 daemon expects
+`server.js`, even if its package also contains `relay-launcher.js`. If the CLI
+cannot verify the format for an existing entry, it leaves the file alone.
+Use `ahub status --json` to identify the daemon version and retry with its CLI.
+
 Upgrade note (task 368): the project's `.jcode/mcp.json` entry for Jcode no longer names
 `AGENTHUB_PEER_ID`, because the file is shared by every Jcode in the project and Jcode
 gives an entry's own env precedence over the process env. Each hub-started Jcode now
