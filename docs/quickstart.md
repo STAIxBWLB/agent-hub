@@ -21,6 +21,8 @@ Keep `$HOME/.local/bin` on `PATH`. If another copy takes precedence, check its l
 
 ### Standalone install
 
+Keep the directory printed by `bun pm bin -g` on `PATH` in new shells.
+
 Node alone is not supported. Keep `bun` on PATH even if you install with npm.
 The registry package uses the `staix` organization scope. Install from npm:
 
@@ -68,12 +70,23 @@ For managed launchers, two-agent task/review work, approvals, graceful shutdown,
 and upgrade or crash recovery, see the [operations guide](operations.md). To
 move a running project to a newer release later, run `ahub upgrade` in a
 terminal in that project: it reviews the plan with you, applies it and follows
-it; other projects keep their version. It then names the `bun add -g` and
-`ahub setup` step when your global CLI or plugin is older than the new daemon.
+it. Other projects keep their version. If your CLI or plugin is older than
+the daemon, follow the [installer-specific steps](#choose-the-matching-upgrade-command).
 A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+### Choose the matching upgrade command
+
+The `bun add -g` commands in the version notes below apply only to standalone Bun installs. For Suite or dotfiles, substitute the matching command whenever a note, `ahub upgrade` or `ahub doctor` suggests a global Bun install. Do not add a second copy with Bun.
+
+| Installer | Current release | Exact release example |
+|---|---|---|
+| Agent Suite | `asuite update ahub` | `asuite install ahub --version 0.63.0` |
+| dotfiles | `dot ai family update ahub` | `dot ai family install ahub --version 0.63.0` |
+
+Replace `0.63.0` with the requested version. Check `ahub version` and run `ahub setup` in your terminal after either update.
 
 ## Upgrading to 0.63.0
 
@@ -81,7 +94,7 @@ Nothing changes until you use something new, with four exceptions that apply on 
 
 Pi 1.10.0 is a verified version and needs no `ahub agents trust` (#2153). The board and `ahub status` read less on a project with many tasks or tracked files (#2161, #2160, #2158, #2159).
 
-`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.63.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: use the [matching upgrade command](#choose-the-matching-upgrade-command) or, for a standalone Bun install, `bun add -g @staix/agent-hub@0.63.0`. Then run `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.62.0
 

@@ -20,6 +20,8 @@ Choose one way to install the CLI.
 
 ### Standalone install
 
+Keep the directory printed by `bun pm bin -g` on `PATH` in new shells.
+
 ```sh
 bun add -g @staix/agent-hub
 ahub version

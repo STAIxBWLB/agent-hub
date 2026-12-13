@@ -1260,6 +1260,8 @@ Use Bun <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or newer. Source 
 
 ### Standalone install
 
+Keep the directory printed by `bun pm bin -g` on `PATH` in new shells.
+
 ```sh
 bun add -g @staix/agent-hub
 ahub version
