@@ -481,3 +481,23 @@ for (const scenario of ["success", "bounded wait", "in-process Pi owner", "wrong
     }
   });
 }
+
+// #2004: the hub commits and pushes before done() runs, so an offer the settings no longer allow is refused ahead of that.
+test("a re-offered review card without the opt-in is refused before its kept worktree is committed or pushed", async () => {
+  const calls: string[][] = [];
+  const f = await rig({ pushed: true, gh: async args => { calls.push(args); return { code: 0, stdout: "[]" }; } });
+  const routing = join(f.cwd, ".agenthub", "routing.toml"), base = "[local]\nfixed_model=\"m\"\n[classes.implement]\npeers=[\"pi\",\"codex\"]\n";
+  writeFileSync(routing, `${base}[classes.review]\nlocal_allowed=true\n`);
+  const row = f.offer("pi", ["needs_worktree"], "review"), path = join(f.cwd, ".worktrees", `pi-${row.id}`);
+  f.tasks.accept("pi", row.id);
+  writeFileSync(join(path, "a.txt"), "edited\n");
+  f.board.update(row.id, "user", "assigned", { state: "proposed", owner: "pi" });
+  const head = f.git("rev-parse", `task/${row.id}-pi`), done = () => taskOpPart1({ tasks: f.tasks } as unknown as DaemonScope, "pi", "hub_task_done", { id: row.id, summary: "done" }, false, false, undefined, false);
+
+  writeFileSync(routing, base);
+  await expect(done()).rejects.toThrow("release it with hub_task_decline");
+  expect(f.git("rev-parse", `task/${row.id}-pi`)).toBe(head);
+  expect(f.git("-C", path, "status", "--porcelain")).toBe("M a.txt");
+  expect(calls).toEqual([]);
+  expect(f.board.get(row.id)).toMatchObject({ state: "proposed", owner: "pi" });
+});

@@ -1620,8 +1620,11 @@ nothing: it chooses no reviewer and no owner of a review-class card. The shipped
 template has no such table since 0.63.0; a file written by an earlier `ahub init`
 still does. Pi and the local worker can own a review-class card only when the
 table sets `local_allowed = true` (the boolean, unquoted); with it, a card whose
-named owner is paused or leaves the roster can also move to them. A card an older hub
-already offered to one of them is refused when it is accepted or filed done. `ahub doctor`
+named owner is paused or leaves the roster can also move to them. Without it, a card
+already offered to one of them, by an older hub or before the key was removed, is refused
+when it is accepted or filed done, before any commit or push; a card already accepted
+keeps its owner and can finish. An offer message already queued is still delivered: the
+key decides who may start the card, not who reads the offer. `ahub doctor`
 shows the notice as a note, not a failed check. The
 `reviewer` role is audit-only: it verifies and settles `hub_audit_report`
 findings for a peer other than the finder.

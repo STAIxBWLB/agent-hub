@@ -5952,10 +5952,12 @@ export class Tasks {
     const task = this.need(id, false, true);
     this.mine(task, by, "owner", true);
     if (this.isPii(task) || !port.describe(by, task.id)) return undefined;
+    this.offeredReviewCheck(task, by); // #2004: before the commit and push, which cannot be taken back
     const requestCheck = this.requestCheck(by), revision = task.history.length;
     const current = () => {
       try {
         requestCheck(); const row = this.d.board.get(task.id);
+        if (row) this.offeredReviewCheck(row, by);
         return !!row && row.created === task.created && row.owner === by && row.state === task.state && row.history.length === revision
           && !this.isPii(row) && !this.d.privateTurn?.(by) && !this.observerExcluded(by) && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError && !!port.describe(by, task.id);
       } catch { return false; }
