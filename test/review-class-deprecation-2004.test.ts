@@ -140,6 +140,20 @@ test("#2004: an offer an older hub left to pi or local is accepted or filed done
   }
 });
 
+test("#2004: an opt-in removed while hub_task_done is still checking refuses the offer before it starts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-review-revoked-")), board = new Board(join(dir, "hub.db")), bus = new Bus({ batchMs: 0 }), owner = new IdlePeer("pi");
+  try {
+    await owner.start(); bus.add(owner);
+    const { id } = board.propose(USER, { title: "Review work", class: "review" });
+    board.update(id, "hub", "assigned", { owner: "pi" });
+    let routing = parseRouting(`${base}[classes.review]\npeers = []\nlocal_allowed = true\n`);
+    const run = new Tasks({ board, bus, cwd: dir, project: "fixture", routing: () => routing, notify: () => {} }).done("pi", id, "reviewed");
+    routing = parseRouting(base); // the entry check has passed; the summary screen is awaited
+    await expect(run).rejects.toThrow(`release it with hub_task_decline, then the person or the conductor names the owner: ahub task assign ${id} <peer>`);
+    expect(board.get(id)).toMatchObject({ state: "proposed", owner: "pi" });
+  } finally { await owner.stop(); bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("#2004: a review card pi or local already started keeps its owner without the opt-in", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-review-started-")), board = new Board(join(dir, "hub.db")), bus = new Bus({ batchMs: 0 }), owner = new IdlePeer("pi");
   try {

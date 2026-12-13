@@ -1834,7 +1834,7 @@ export class Tasks {
     if (task.class !== "review" || task.state !== "proposed") return;
     const native = (this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer, this.d.instances?.())?.routing;
     const reason = localAllowedRefusal(this.d.routing().classes.review, task.class, native);
-    if (reason) throw new PreEffectToolRefusal(`task #${task.id} cannot start with ${peer}: ${reason}; or decline it so the hub offers it to another peer`);
+    if (reason) throw new PreEffectToolRefusal(`task #${task.id} cannot start with ${peer}: ${reason}; release it with hub_task_decline, then the person or the conductor names the owner: ahub task assign ${task.id} <peer>`);
   }
 
   /** Capability admission precedes explicit assignments/reservations, independent of readiness or transient peer health. */
@@ -6322,7 +6322,7 @@ export class Tasks {
     const draft = refresh ?? (submittedCommit && /^[a-f0-9]{40}$/.test(submittedCommit) ? { commit: submittedCommit } : undefined);
     let specCarry: object | undefined;
     const write = (...args: Parameters<Board["update"]>) => { const result = this.commitSpecCarry(by, specCarry, ...args); specCarry = undefined; return result; };
-    const valid = () => { requestCheck(); const current = this.stagedSpec(by, this.completionDraft(this.completionCurrent(id, by, true, refresh), draft), specCarry); if (resolvedReviewComments !== undefined) this.reviewCommentResolve(by, current, resolvedReviewComments); return current; };
+    const valid = () => { requestCheck(); const current = this.stagedSpec(by, this.completionDraft(this.completionCurrent(id, by, true, refresh), draft), specCarry);this.offeredReviewCheck(current, current.owner ?? by); if (resolvedReviewComments !== undefined) this.reviewCommentResolve(by, current, resolvedReviewComments); return current; };
     if (initial.state === "approved") { await this.unmergedForReopen(initial, valid); valid(); }
     // #509a: a bad claim (a claimed hash, an outside or denied path, a missing file) is refused before any effect, with nothing recorded.
     const claims = deliverables === undefined ? undefined : this.deliverableClaims(deliverables, valid());
