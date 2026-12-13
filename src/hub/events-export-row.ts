@@ -90,6 +90,8 @@ export interface EventExportFields {
   usage?: Usage;
   provider?: string;
   servedModel?: string;
+  adecId?: string;
+  adecApplied?: boolean;
   pii: boolean;
   private: boolean;
 }
@@ -111,6 +113,18 @@ function labels(kind: HubEvent["type"], raw: Record<string, unknown>): Pick<Even
   if (kind !== "usage") return {};
   const provider = safeModelLabel(raw.provider), servedModel = safeModelLabel(raw.servedModel);
   return { ...(provider ? { provider } : {}), ...(servedModel ? { servedModel } : {}) };
+}
+
+/** ADEc route metadata is a closed optional pair; invalid ids do not invalidate the event row. */
+function adecRouteFields(
+  kind: HubEvent["type"],
+  raw: Record<string, unknown>,
+): Pick<EventExportFields, "adecId" | "adecApplied"> {
+  if (kind !== "route" || typeof raw.adecId !== "string" || !/^[a-f0-9]{32}$/.test(raw.adecId)) return {};
+  return {
+    adecId: raw.adecId,
+    ...(typeof raw.adecApplied === "boolean" ? { adecApplied: raw.adecApplied } : {}),
+  };
 }
 
 export function projectEventRow(line: string): EventExportFields | undefined {
@@ -153,7 +167,7 @@ export function projectEventRow(line: string): EventExportFields | undefined {
     ...(nonnegative(task) && task > 0 ? { taskId: task } : {}),
     ...(typeof turnId === "string" ? { turnId } : {}),
     ...(Object.keys(usage).length ? { usage } : {}),
-    ...(pii ? {} : labels(kind, raw)),
+    ...(pii ? {} : { ...labels(kind, raw), ...adecRouteFields(kind, raw) }),
     pii,
     private: raw.private === true,
   };

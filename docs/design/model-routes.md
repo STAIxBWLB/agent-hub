@@ -80,6 +80,14 @@ The active `decision` configuration supports `decision_backend = "adec"` and
 `decision_mode = "off" | "shadow" | "enforce"`, default off. The person sets
 `enforce` in `.agenthub/routing.toml`.
 
+When ADEc answers a route, its validated row id travels on the route trace as
+`adecId`. It stays separate from the hub's `decision` UUID, which joins the
+route to `route_outcome`. A decision route also reports `adecApplied` when the
+executed alias and effort are known: `true` when both match ADEc's proposal and
+`false` when they differ. Shadow mode reports `false` when the proposal's alias
+differs from the executed alias; it omits `adecApplied` when the executed effort
+is unknown. PII route rows in the v1 event export omit both fields.
+
 Evidence for the shadow gate (#1936): every adec route request carries
 `constraints.current`, the pair the heuristic picked for that call (the picked
 tier's alias with its configured effort; the efficient alias, else the first
