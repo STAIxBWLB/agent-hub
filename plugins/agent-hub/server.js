@@ -22203,8 +22203,14 @@ function frame3(line) {
     return {};
   }
 }
-function requestId(value) {
-  return typeof value === "string" || typeof value === "number";
+function classify({ id, method }) {
+  if (typeof id === "string" || typeof id === "number") {
+    if (typeof method === "string")
+      return { kind: "request", id, method };
+    if (method === undefined)
+      return { kind: "response", id };
+  }
+  return { kind: id === undefined && typeof method === "string" ? "notification" : "invalid" };
 }
 function lineReader(limit, line, overflow) {
   let buffer = "", failed = false;
@@ -22258,17 +22264,18 @@ async function relay(project, initial, peer) {
     output(JSON.stringify({ jsonrpc: "2.0", id, ...response }));
   };
   const offline = () => claudeOfflineText(peer, terminal ?? delayedReason);
-  const forward = (line, request) => {
-    const id = request.id;
-    if (!socket || socket.destroyed || !ready || pending.size >= MAX_PENDING || socket.writableLength > LINE_LIMIT) {
-      if (reconnecting && !terminal && request.method === "tools/call" && requestId(id) && gap.add({ line, id }, MAX_PENDING - pending.size))
+  const forward = (line, message) => {
+    if (!socket || socket.destroyed || !ready || socket.writableLength > LINE_LIMIT || message.kind === "request" && pending.size >= MAX_PENDING) {
+      if (message.kind !== "request")
         return;
-      if (requestId(id))
-        fail(id, request.method, offline());
+      const { id, method } = message;
+      if (reconnecting && !terminal && method === "tools/call" && gap.add({ line, id }, MAX_PENDING - pending.size))
+        return;
+      fail(id, method, offline());
       return;
     }
-    if (requestId(id) && typeof request.method === "string")
-      pending.set(id, request.method);
+    if (message.kind === "request")
+      pending.set(message.id, message.method);
     socket.write(line + `
 `);
   };
@@ -22350,7 +22357,8 @@ async function relay(project, initial, peer) {
         link.destroy();
         return;
       }
-      if (response.id === readyId) {
+      const messageFrame = classify(response);
+      if (messageFrame.kind === "response" && messageFrame.id === readyId) {
         if (response.error || response.result === undefined) {
           link.destroy();
           return;
@@ -22368,7 +22376,7 @@ async function relay(project, initial, peer) {
         flushEarly();
         if (ownsStdio)
           for (const held of gap.release())
-            forward(held.line, frame3(held.line));
+            forward(held.line, { kind: "request", id: held.id, method: "tools/call" });
         return;
       }
       if (!served || !ownsStdio) {
@@ -22380,10 +22388,10 @@ async function relay(project, initial, peer) {
         earlyLines.push(line);
         return;
       }
-      if (requestId(response.id)) {
-        if (pending.get(response.id) === "initialize" && !response.error)
+      if (messageFrame.kind === "response") {
+        if (pending.get(messageFrame.id) === "initialize" && !response.error)
           initialized = true;
-        pending.delete(response.id);
+        pending.delete(messageFrame.id);
       }
       output(line);
     }, () => link.destroy()));
@@ -22422,7 +22430,7 @@ async function relay(project, initial, peer) {
   process.stdin.once("close", end);
   process.stdin.on("error", end);
   process.stdout.on("error", end);
-  process.stdin.on("data", lineReader(LINE_LIMIT, (line) => forward(line, frame3(line)), end));
+  process.stdin.on("data", lineReader(LINE_LIMIT, (line) => forward(line, classify(frame3(line))), end));
   connection.flushEarly();
   for (let attempt = 0;!stopped && !terminal; attempt++) {
     const ended = await connection?.ended;

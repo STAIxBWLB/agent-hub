@@ -98,6 +98,62 @@ async function fakeEndpoint(f: ReturnType<typeof fixture>, handle: (socket: Sock
 
 const reply = (socket: Socket, id: unknown, result: unknown) => socket.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
 
+test("relay keeps the two request directions independent at capacity and after disconnect (#2130)", async () => {
+  const f = fixture();
+  const received: unknown[] = [], output: { id: string | number; error?: { code: number } }[] = [];
+  let link: Socket | undefined;
+  await fakeEndpoint(f, (socket, message, sequence) => {
+    if (sequence !== 1 || message.v === 1) return; // No admission on reconnect.
+    if (message.method === "ping") { reply(socket, message.id, {}); return; }
+    link = socket;
+    received.push(message);
+  });
+  const child = spawn(process.execPath, [resolve(import.meta.dir, "../src/adapters/claude-relay.ts")], {
+    cwd: f.project, env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: f.home, AMEM_HOME: join(f.home, "amem"), AGENTHUB_HOME: f.home,
+      AGENTHUB_PROJECT_DIR: f.project, AGENTHUB_STATE_DIR: f.stateDir, AGENTHUB_PEER_ID: "codex", AGENTHUB_MODE: "tools",
+    },
+  });
+  const closed = once(child, "close");
+  cleanup.push(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await closed;
+  });
+  createInterface({ input: child.stdout }).on("line", line => output.push(JSON.parse(line)));
+  const send = (frame: object) => child.stdin.write(JSON.stringify(frame) + "\n");
+  const requests = Array.from({ length: 128 }, (_, id) => ({ jsonrpc: "2.0", id, method: "tools/list" }));
+  requests.forEach(send);
+  expect(await until(() => received.length === requests.length)).toBe(true);
+
+  const question = { jsonrpc: "2.0", id: "server", method: "roots/list" };
+  link!.write(JSON.stringify(question) + "\n");
+  expect(await until(() => output.length === 1)).toBe(true);
+  const cancel = { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } };
+  const answer = { jsonrpc: "2.0", id: question.id, result: { roots: [] } };
+  send(cancel);
+  send(answer);
+  send({ jsonrpc: "2.0", id: 128, method: "tools/list" });
+  expect(await until(() => received.length >= 130 && output.length >= 2)).toBe(true);
+  expect(received).toEqual([...requests, cancel, answer]);
+  expect(output[0]).toEqual(question);
+  expect(output.map(row => [row.id, row.error?.code])).toEqual([[question.id, undefined], [128, -32000]]);
+
+  const collision = { ...question, id: 0 };
+  link!.write(JSON.stringify(collision) + "\n");
+  expect(await until(() => output.length === 3)).toBe(true);
+  expect(output[2]).toEqual(collision);
+  link!.destroy();
+  expect(await until(() => output.length >= 3 + requests.length)).toBe(true);
+  expect(output.slice(3).map(row => [row.id, row.error?.code])).toEqual(requests.map(row => [row.id, -32000]));
+
+  send({ ...answer, id: collision.id });
+  send({ jsonrpc: "2.0", id: "down", method: "tools/list" });
+  expect(await until(() => output.some(row => row.id === "down"))).toBe(true);
+  child.stdin.end();
+  expect(await closed).toEqual([0, null]);
+  expect(output.slice(3 + requests.length).map(row => [row.id, row.error?.code])).toEqual([["down", -32000]]);
+}, 30_000);
+
 test("relay reconnects after daemon replacement without repeating initialize or an unconfirmed tool call", async () => {
   const f = fixture(), hellos: any[] = [], calls: string[] = [];
   let initializes = 0;
