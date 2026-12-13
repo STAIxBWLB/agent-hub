@@ -4498,7 +4498,8 @@ the latest published patch of 0.62.x (declared `@staix/agent-mem` `>=0.50.0 <1.0
 patch on 0.63.x keeps that release baseline. Both declare agent-review `>=0.25.0 <1.0.0` and load its
 core at contract major 2 or 3. No `hub.db` schema, MCP tool or wire change separates them.
 0.62.0 refuses Pi 1.10.0 unless the machine trusts that version. Its `ahub sdlc audit start` has no
-`--auditor` flag, and it still offers a review-class card to the peers of a `[classes.review]` table.
+`--auditor` flag, so a 0.62.0 CLI cannot start an audit on a 0.63.0 daemon without a configured conductor,
+and the 0.63.0 CLI refuses `--auditor` against a 0.62.0 daemon (it lacks `security_audit_named_auditor`). 0.62.0 still offers a review-class card to the peers of a `[classes.review]` table.
 Its `permission`, `question`, `agent_cli`, `tokens` and `usage` events carry no `turn`, and their export
 rows no `turnId`, so a collector must not require them after a rollback.
 For 0.62.x, N-1 is 0.61.0,
