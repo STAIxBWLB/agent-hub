@@ -2,6 +2,13 @@ import { HUB, USER, type Envelope } from "./envelope.ts";
 
 type TurnTrigger = "assign" | "review" | "message" | "manual" | "schedule";
 export interface TurnAttribution { task?: number; attempt?: string; trigger?: TurnTrigger; private?: boolean; cloud?: boolean }
+export interface OpenHubTurn { readonly id: string; readonly startedAt: number }
+
+/** Keep an event bound to its originating hub turn across awaits, and only while that same turn is still open. */
+export function eventTurnId(origin: OpenHubTurn | undefined, current: OpenHubTurn | undefined, at: number): string | undefined {
+  if (!origin || !current || origin.id !== current.id || !Number.isFinite(origin.startedAt) || !Number.isFinite(at) || origin.startedAt > at) return undefined;
+  return origin.id;
+}
 
 /** Hints are not authority: only emit a task when the host's turn context is unambiguous. */
 export function turnAttribution(envs: readonly Envelope[], options: { task?: number; cloud?: boolean; scheduled?: (task: number) => boolean | undefined } = {}): TurnAttribution {

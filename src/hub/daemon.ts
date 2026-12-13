@@ -194,7 +194,7 @@ import { Board, isClosedTaskState, taskProposalAt, type Task, type TaskClass } f
 import { readNativeQuota } from "./budget.ts";
 import type { QuotaRow } from "./pace.ts";
 import { remoteEnvelope, HUB } from "./envelope.ts";
-import { applyTurnAttribution, turnAttribution } from "./turn-attribution.ts";
+import { applyTurnAttribution, eventTurnId, turnAttribution, type TurnAttribution } from "./turn-attribution.ts";
 import { closeSync, constants as fsConstants, openSync, lstatSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { canonicalPath, realPath, hubHome, daemonProjectContext, projectChildEnv, type DaemonProjectContext } from "./project.ts";
@@ -2814,9 +2814,10 @@ export async function startDaemon(opts: DaemonOptions) {
   let turnSeq = 0;
   const pendingDeliveryTask = new Map<PeerId, number>();
   const taskAttribution = (peer: PeerId, delivery = turns.get(peer)?.deliveryTask): TaskAttribution => {
+    const open = turns.get(peer);
     const result = attribute(delivery, board.list("in_progress").filter(t => t.owner === peer).map(t => t.id));
     const task = result.task === undefined ? undefined : board.get(result.task);
-    return { ...result, ...(task && tasks.isPii(task) ? { pii: true as const } : {}) };
+    return { ...result, ...(task && tasks.isPii(task) ? { pii: true as const } : {}), ...(open ? { turn: open.id } : {}) };
   };
   const supervisionTurns = new Map<PeerId, { id: string; at: number; tokens?: number; session?: string; nativeTurn?: string }>();
   /** #1054: who started the turn a delivery begins. The person's message (console, `ahub say`, an acon send: from `user`, never the hub's own `answer` envelope) opens a run; ids only. */
@@ -3359,6 +3360,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const auditRuntime = createDaemonAuditRuntime({
     get event() { return event; },
     get notify() { return notify; },
+    get openTurn() { return (peer: PeerId) => { const open = turns.get(peer); return open ? { id: open.id, startedAt: open.start } : undefined; }; },
     get opts() { return opts; },
     get taskAttribution() { return taskAttribution; },
   });
@@ -6061,12 +6063,14 @@ export async function startDaemon(opts: DaemonOptions) {
           const attributionEnvs = humanBash ? [] : pi.budgetEnvelopes;
           let attributionTask: string | undefined;
           try { if (!humanBash) attributionTask = tasks.turnPolicy(attributionEnvs)?.task; } catch { /* Hints never block a tool. */ }
+          // The one context the sandbox env is built from: the hint is exactly what AGENTHUB_TASK_ID carries, never turnPolicy's pick from a multi-task digest.
+          const launchContext: TurnAttribution = humanBash ? { trigger: "manual" } : turnAttribution(attributionEnvs, { task: attributionTask === undefined ? undefined : Number(attributionTask), scheduled: scheduledTask });
           let exitCode: number | null = null;
           const result = await piReceipts!.execute(sessionId ?? "", callId, name, humanBash ? { origin: "verified-user-bash", args: raw } : raw, async () => {
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "error: invalid tool arguments";
             const nativeTurn = pi.observationTurn;
             const output = TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name) ? await (name === "hub_ask" && signal ? invocationRequestSignal.run({ signal, current: () => !signal.aborted }, () => taskOp(peer, name, raw as Record<string, unknown>, true)) : taskOp(peer, name, raw as Record<string, unknown>, true)) : await runTool(name, JSON.stringify(raw), { ...ctx, signal,
-              sandboxEnv: applyTurnAttribution(ctx.sandboxEnv ?? {}, humanBash ? { trigger: "manual" } : turnAttribution(attributionEnvs, { task: attributionTask === undefined ? undefined : Number(attributionTask), scheduled: scheduledTask })) as Record<string, string>,
+              sandboxEnv: applyTurnAttribution(ctx.sandboxEnv ?? {}, launchContext) as Record<string, string>,
               ...(humanBash ? { onProcessExit: (code: number | null) => { exitCode = code; } } : {}),
               ...(!humanBash ? { editGuard: editGuardFor(peer, attributionTask, () => !signal?.aborted && context?.isCurrent?.() !== false && bus.peers.get(peer) === pi) } : {}),
               shellExecutionCheck: input => signal?.aborted || context?.isCurrent?.() === false || bus.peers.get(peer) !== pi ? "aborted" : humanBash ? "valid" : shellProofs.check(input),
@@ -6696,6 +6700,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get redact() { return redact; },
     get stopping() { return stopping; },
     get tasks() { return tasks; },
+    get openTurnId() { return (peer: PeerId) => turns.get(peer)?.id; },
   });
   const { publicOperationalView, admitOperational, operationalCurrent, operationalFailure, publicReadCurrent, publicReadValue, benchView, memoryView } = operationalViewRuntime;
   // #1057: the worktree shelf, shared by the control ops, the dashboard actions and the snapshot's cached read. Git reads are asynchronous and budgeted (D1), so the
@@ -7641,6 +7646,8 @@ export async function startDaemon(opts: DaemonOptions) {
 
   function onMessage(sock: Sock, msg: any, finishControlWrite: () => void = () => {}): void {
     const c = sock.data;
+    const turnAtReceive = c.peer ? turns.get(c.peer) : undefined;
+    const turnOrigin = turnAtReceive ? { id: turnAtReceive.id, startedAt: turnAtReceive.start } : undefined;
     let refusalRecorded=false;
     const reply = (body: Record<string, unknown>) => {
       const sendReply = () => {
@@ -7652,7 +7659,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (c.toolsOwner && !currentImplementerTools(c)) { writeRefusal = "Claude child generation or execution root changed"; body = { ok: false, error: writeRefusal, ...(label ? {authorityRefused:true,authorityScope:"operational"}: {}) }; }
       if(c.authed && c.role==="tools" && c.peer && body.ok===false && label) {
         if(body.authorityRefused===true) {
-          if(!refusalRecorded)refusalRecorded=event({type:"agent_cli",peer:c.peer,command:label,refused:true});
+          if(!refusalRecorded){const current=turns.get(c.peer),turn=eventTurnId(turnOrigin,current?{id:current.id,startedAt:current.start}:undefined,Date.now());refusalRecorded=event({type:"agent_cli",peer:c.peer,command:label,refused:true,...(turn?{turn}:{})});}
           const error=body.authorityScope==="conductor"?operationalRefusal(c.peer,label):body.authorityScope==="person"?String(body.error):`${String(body.error??"operational authority unavailable")}; ${OPERATIONAL_PERSON_GUIDANCE}`;
           body={...body,error,refusalAudited:refusalRecorded};
         } else body={...body,authorityRefused:false};
