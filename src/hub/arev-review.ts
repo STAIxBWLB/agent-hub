@@ -313,8 +313,8 @@ export class ArevReviewer {
       const limit = this.limits.get(key) ?? ATTEMPTS;
       if (failed >= limit) return;
       const exe = this.d.executable();
-      if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; hub_review stays available to a person or the conductor.`); return; }
-      if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have a person or the conductor give the verdict through hub_review.`); return; }
+      if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; the person may record a verdict with hub_review, or a configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
+      if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have the person record a verdict with hub_review. A configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
       let out: string | undefined;
       let result: ArevJobResult;
       let release: (() => void) | undefined;
@@ -378,7 +378,7 @@ export class ArevReviewer {
         const launcher = /unknown suite launcher/i.test(result.stderr)
           ? " The hub daemon is probably an older release than the installed ahub and cannot start the suite launcher: a person runs ahub restart in the project directory (ahub status prints the exact command). A retry before that fails the same way." : "";
         if (!unavailable && failed + 1 >= limit) {
-          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}.${launcher} The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run, or give the verdict through hub_review.`, true);
+          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}.${launcher} The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run. To record an override, the person can call hub_review; a configured conductor must first assign a reviewer with hub_task_assign (role reviewer), and that reviewer then calls hub_review.`, true);
         } else {
           this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}).${launcher} The hub retries on its next pass; no peer review is started.`);
         }
@@ -388,8 +388,8 @@ export class ArevReviewer {
     if (!(task = this.current(id, head))) return;
     try { await this.d.apply(verdictOf(task, head, read)); }
     catch (error) {
-      // An approval that needs a security pass cannot come from a record: a person (or the conductor) gives it through hub_review with security_pass.
-      if (/security pass required/i.test(error instanceof Error ? error.message : String(error))) { this.tell(task, head, "security", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} cannot approve it because this PR touches security-sensitive paths (${oneLine(error)}). Next step: a person or the conductor gives the verdict through hub_review with security_pass {covered, not_covered}.`, true); return; }
+      // An approval that needs a security pass cannot come from a record: the person or the task's current reviewer gives it through hub_review with security_pass.
+      if (/security pass required/i.test(error instanceof Error ? error.message : String(error))) { this.tell(task, head, "security", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} cannot approve it because this PR touches security-sensitive paths (${oneLine(error)}). Next step: the person may call hub_review with security_pass {covered, not_covered}; a configured conductor first assigns a reviewer with hub_task_assign (role reviewer), then that reviewer calls hub_review with security_pass {covered, not_covered}.`, true); return; }
       this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}). The hub retries on its next pass; hub_review is the override.`); }
   }
 }

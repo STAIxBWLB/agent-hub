@@ -91,23 +91,19 @@ export function rolesView(status: any): RolesView {
   const reviewFallback = fallback && typeof fallback.required === "boolean" ? { required: fallback.required, sameFamily: String(fallback.sameFamily ?? "fallback") } : null;
   return { peers, planner, reviewFallback };
 }
-/** Who reviews when no pool reviewer can run, as routing decides it (src/hub/routing.ts assign()); an older hub sends no settings, so unknown. */
-function reviewFallbackLine(view: RolesView): string {
-  const fallback = view.reviewFallback;
-  if (!fallback || !view.planner) return "unknown: this hub does not report it; upgrade the running hub";
-  if (fallback.required && fallback.sameFamily !== "never") return "the person (review.pool is set)";
-  const planners = view.planner.peers.join(", ");
-  if (!planners) return "the person (no planner)";
-  return fallback.sameFamily === "never"
-    ? `a planner of another family than the task's owner (${planners}), else the person`
-    : `a planner other than the task's owner (${planners}), another family first, else the person`;
+/** Pair the retained review settings with the hub version before naming the PR-review path. */
+function reviewPolicyLine(view: RolesView, hubVersion?: string): string {
+  if (!view.reviewFallback) return "unknown: this hub does not report it; upgrade the running hub";
+  let arevReview = false;
+  try { arevReview = !!hubVersion && Bun.semver.satisfies(hubVersion, ">=0.58.0"); } catch { arevReview = false; }
+  return arevReview ? "AREV; no peer reviewer is assigned automatically" : "unknown: upgrade the running hub to confirm PR-review routing";
 }
-export function renderRoles(view: RolesView, columns?: number): Span[][] {
+export function renderRoles(view: RolesView, columns?: number, hubVersion?: string): Span[][] {
   return [
     ...rows(["PEER", "ROLES"], view.peers.map(row => [span(row.peer, peerTone(row.peer), true), span(row.roles.length ? row.roles.join(", ") : "-", row.roles.length ? undefined : "muted")]), columns),
     [],
     ...lines(`planner: ${view.planner ? `${view.planner.peers.join(", ") || "nobody"} (${view.planner.source})` : "unknown"}`, columns),
-    ...lines(`when no reviewer can run: ${reviewFallbackLine(view)}`, columns),
+    ...lines(`PR review: ${reviewPolicyLine(view, hubVersion)}`, columns),
   ];
 }
 export function outputWidth(env: { isTTY: boolean; columns?: number; COLUMNS?: string }): number | undefined {

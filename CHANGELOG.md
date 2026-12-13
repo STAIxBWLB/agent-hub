@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub roles` names AREV as the PR-review path only when the running hub is 0.58.0 or later and reports `reviewFallback`; older or unknown versions ask for a hub upgrade. Its JSON view stays unchanged (Refs #2004).
+- `hub_review` now describes direct person verdicts and verdicts from a task's explicitly assigned current reviewer: a configured conductor names that reviewer with `hub_task_assign` before they act. AREV stop notices follow the same authority path, and no peer reviewer is assigned automatically. Init help and the init summary say `--reviewer person` leaves the audit-only role without a peer holder; AREV reviews submissions, and the person can override (Refs #2004).
+
 ## 0.63.0
 
 - Release N-1 for 0.63.x is published 0.62.0, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override, with control protocol 17 (descriptor floor 16). Protocol version and floor, `hub.db` schema, memory store formats and MCP tool names are unchanged and compatible both ways. The one wire extension is backward compatible: the daemon advertises `security_audit_named_auditor` and an audit start accepts an optional `auditor`, which `ahub sdlc audit start --auditor` sends. In a mixed pair that option needs both sides: the 0.63.0 CLI refuses `--auditor` against a 0.62.0 daemon, and a 0.62.0 CLI cannot start an audit on a 0.63.0 daemon that has no configured conductor. Rolling back to 0.62.0 drops that option and `turnId` on the permission, question, `agent_cli`, token and usage export rows, refuses Pi 1.10.0 unless the machine trusts it, and offers review-class cards to the peers of a `[classes.review]` table again.

@@ -78,7 +78,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | review | commands/review.ts | 78 | Tasks and review / give a review verdict on a task (31) | Yes | --unmet --head --findings --security-pass | Repeated forms |
 | roadmap | commands/roadmap.ts | 80 | Tasks and review / milestones and their computed progress (38) | Yes | --json --title --outcome --horizon --order --target --parent --revision --repo --list --accept --publish --apply --confirm --write --issue | Repeated forms |
 | role | commands/role.ts | 78 | Agents / read catalog guidance for a role (32) | Yes | --group | Repeated forms |
-| roles | commands/roles.ts | 78 | Messages and approvals / each peer's flow roles, planner and reviewers (45) | Yes | --json --color | Repeated forms |
+| roles | commands/roles.ts | 80 | Messages and approvals / each peer's flow roles, planner and reviewers (45) | Yes | --json --color | Repeated forms |
 | room | commands/room.ts | 80 | Tasks and review / encrypted rooms between hubs (person only) (42) | Yes | --broker --label --accept --name --roster --confirm --frame --action --json | Repeated forms |
 | roster | commands/roster.ts | 80 | Messages and approvals / every known peer and its participation (38) | Yes | --json --color --yes --now | Repeated forms |
 | route | commands/route.ts | 74 | Tasks and review / why a task went where it did (28) | Yes | --class | Repeated forms |
@@ -264,7 +264,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/learn-output.ts:renderLearnChange | CLI | Direct | Report | 70 |
 | src/cli/output.ts:renderRuntimeModels | CLI | - | Inline / indirect | 0 |
 | src/cli/output.ts:renderRoster | CLI | - | Inline / indirect | 0 |
-| src/cli/output.ts:renderRoles | CLI | - | Inline / indirect | 75 |
+| src/cli/output.ts:renderRoles | CLI | - | Inline / indirect | 72 |
 | src/cli/output.ts:renderStatus | CLI | Direct | LayoutReport | 60 |
 | src/cli/output.ts:renderStatusDefault | CLI | Direct | LayoutReport, heading | 65 |
 | src/cli/output.ts:renderBacklog | CLI | - | table | 52 |

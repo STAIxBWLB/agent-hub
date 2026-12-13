@@ -1323,14 +1323,10 @@ paths a broader rule already ignores.
 
 `ahub roles [--json]` prints each rostered peer's flow roles as the running hub
 settled them (defaults, overrides and ceilings applied), the planner with how it
-was chosen, and a line on who reviews when no reviewer can run. Since 0.58.0
-(#2004) assignment no longer nominates a planner or pool reviewer, so that line
-still names the 0.57.x routing until the role output is updated: the person when
-`review.pool` is set, otherwise a planner other than the task's owner (another
-family first, or only another family under `review.same_family = "never"`), else
-the person. A task worktree has no `.agenthub` of its own and no hub; this
-read-only command then reads the main worktree's hub, so an agent in a worktree
-gets the same answer as the project root (#1411 T2). `ahub doctor`'s
+was chosen, and a human-readable PR-review line. It names `PR review: AREV; no peer reviewer is assigned automatically` only when `reviewFallback` is present and the running hub reports version 0.58.0 or later. If `reviewFallback` is absent, it prints `unknown: this hub does not report it; upgrade the running hub`. If that field is present but the version is missing, unparsable or older than 0.58.0, it prints `unknown: upgrade the running hub to confirm PR-review routing`. The `--json` view is unchanged.
+A task worktree has no `.agenthub` of its own and no hub; this read-only command
+then reads the main worktree's hub, so an agent in a worktree gets the same
+answer as the project root (#1411 T2). `ahub doctor`'s
 `shared config` row compares whether `.agenthub/config.json` is committed with the
 block's role sentence: `tracked` and `untracked (by choice)` pass; a block that
 points at an uncommitted or ignored file, a committed file the block calls per
@@ -1387,9 +1383,10 @@ interactive session (`conductorEligible` and a non-headless start mode, read the
 the loader and `ahub doctor` read them, so `config.local.json` wins over the shared
 file), a planner needs a planner-eligible kind, a reviewer a kind that can receive
 `hub_review`. `--conductor none` leaves the person conducting from `ahub console`;
-`--reviewer person` writes no reviewer peer, and the init summary says reviews go to the
-person. Moving the conductor writes both peers in one change, so the single-holder rule
-is not tripped. A `planner` setting, or a `config.local.json` `roles` entry for a peer
+`--reviewer person` leaves the audit-only reviewer role without a peer holder.
+AREV still reviews submissions, and the person can override the verdict with
+hub_review. Moving the conductor writes both peers in one change, so the
+single-holder rule is not tripped. A `planner` setting, or a `config.local.json` `roles` entry for a peer
 the choice would change, would outrank the write, so init refuses it and names the key.
 `--dry-run` shows each changed peer as a `roles.<peer>` row. The guided prompt asks the
 three after the agents question, offering only eligible peers with installed agents first
@@ -1495,8 +1492,10 @@ routing, a reservation, `ahub task assign` and `hub_task_accept` all refuse it b
   it (#1427): a re-filed `hub_task_done` whose branch tip is still the
   commit the hub recorded completes, pushing nothing when the remote already has it, so a push or PR step that
   failed after the hub's own commit is finished by the next call rather than repeated (#2002). After the push the hub opens a draft PR,
-  or reuses the open PR for that exact branch and head, records the PR and head, and reports both; only the reviewer marks
-  the approved draft ready. The owner reads the PR's review threads and required checks at the recorded head with
+  or reuses the open PR for that exact branch and head, records the PR and head, and reports both;
+  only the authorized operator marks a draft ready after AREV approval or an
+  authorized override verdict. The owner reads the PR's review threads and
+  required checks at the recorded head with
   `hub_task_pr {id}` and replies to one thread with `hub_task_pr_reply {id, pr, thread, body}`; both run on the host,
   thread text comes back marked untrusted, and a private turn or PII task is refused (#2002). Only the network calls (that probe, the default-branch `ls-remote` and the push) keep the person's credential helper, so an HTTPS remote authenticates; every other git call clears it, and a repository config naming `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof`, `remote.*.pushurl` or `remote.*.uploadpack` refuses the worktree (#2039, #1427). The two probes
   are bounded at 20 s rather than the push's 90 s, so a slow remote costs a probe. A branch that moved is accepted only when `git patch-id --stable` gives the recorded commit and the new tip the same patch, each against its own parent, and the new tip's parent is an ancestor of origin's default branch — the rebase onto that branch that resolved a conflict outside the change, so nothing was inserted below the tip — and the new tip is recorded then; any other move is refused naming both checks, and the hub never force-pushes. A failed git step
@@ -1613,10 +1612,14 @@ Held bodies use the current public queue projection. Private/missing tasks and p
 
 An explicit Claude push-channel session can settle or discard its own accepted row with the shown revision and a public-safe reason, but an `accepted` receipt still means transport acceptance only. If the session sends neither native completion nor an explicit disposition within `bus.accepted_settle_ms`, the next maintenance sweep moves the row to `needs_review` with a fixed timeout cause; no replay occurs. The default is ten minutes (range 1,000-86,400,000 ms). A live `hub_inbox` result includes that session's own accepted and held row ids and revisions, including when the accepted delivery blocks pulling, so it can inspect the row and use `hub_delivery_resolve`. If held metadata cannot be read, the response carries a fixed unavailable sentinel; the plugin keeps any pulled messages and directs the session to `ahub queue list --peer <peer-id>`, without exposing the metadata error. Important, task and review timeouts publish one status notice to the configured conductor with only delivery id, peer id and revision when `conductor.feed` is on; `feed: off` remains the existing opt-out, and no conductor role is forced. The timeout row is excluded from task-state superseding and remains visible until a person or the explicit channel session records a disposition. Recovery refuses a target without `accepted_delivery_settlement` while such a timeout row is retained; projects without one remain compatible with older targets. The row transition is durable before notice publication; if the hub crashes or notice publication is refused by journal storage after the transition, the held row remains authoritative and visible and the host does not invent a replay path.
 
-The hub picks no peer reviewer (#2004): a peer reviews a task only when the person or
-the conductor assigns it on the board, and AREV runs the review on submission. A
-`[classes.review]` table still loads with one deprecation notice and routes
-nothing: it chooses no reviewer and no owner of a review-class card. The shipped
+AREV handles PR review on task submission (#2004). If a run is unavailable, the
+task stays in review. The person can record a verdict directly with `hub_review`
+after `arev resolve`; a configured conductor can explicitly name a task reviewer
+with `hub_task_assign` (`role: reviewer`), and that task's current reviewer then
+records the verdict with `hub_review`. No peer reviewer is assigned automatically,
+though explicit assignment is available.
+A `[classes.review]` table still loads with one deprecation notice and routes
+nothing: it chooses no owner of a review-class card. The shipped
 template has no such table since 0.63.0; a file written by an earlier `ahub init`
 still does. Pi and the local worker can own a review-class card only when the
 table sets `local_allowed = true` (the boolean, unquoted); with it, a card whose
@@ -1755,11 +1758,14 @@ The acon console reads the same page through a provider port, with no new panel,
 action or protocol message, and a fixture receipt measures large boards (T3); native
 causal coverage remains unverified. See [the address contract](design/execution-reference.md).
 
-## A two-agent task and review
+## A task and its AREV review
 
-Choose an owner explicitly. Since 0.58.0 (#2004) routing selects no peer reviewer:
-name one on the board when a peer should review, otherwise AREV reviews on
-submission and the person is the fallback. Inspect the task before work begins:
+Choose an owner explicitly. AREV reviews each submitted task head; no peer reviewer
+is assigned automatically. The person can record a verdict with `hub_review` after
+`arev resolve` or when the AREV run is unavailable. A configured conductor can
+explicitly name a task reviewer with `hub_task_assign` (`role: reviewer`); that
+task's current reviewer records the verdict with `hub_review`. Inspect the task
+before work begins:
 
 ```bash
 ahub task propose implement "Update the parser" --owner codex --path src/parser.ts
@@ -1779,8 +1785,11 @@ cut.
 keep the whole title and the full SDLC advice.
 
 The owner accepts with `hub_task_accept`, makes the change, and reports with
-`hub_task_done` including a summary and refs. A named reviewer receives a review
-request and responds with `hub_review`. A console review uses:
+`hub_task_done` including a summary and refs. AREV records the review verdict from
+its ledger. The person may record an override with `hub_review`. A configured
+conductor starts an explicit override by naming a reviewer with `hub_task_assign`
+(`role: reviewer`); that task's current reviewer then records the verdict with
+`hub_review`. A console review uses:
 
 ```bash
 ahub review <task-id> approved "verified against the requested behavior"
@@ -1802,16 +1811,18 @@ the task in progress (`check interrupted`); the owner marks it done again.
 
 The owner may call `hub_task_done` again while the task is in review, or approved with its PR not merged, with a
 different full lowercase commit SHA in `refs.commit` (#1000, #1021, #1047). It replaces the
-delivered artifact, not a verdict: the reviewer gets a fresh request for the new
-head, the old CI watch is replaced, stale observed, reviewed and merge evidence is
-cleared, and open Important findings, spec acceptance and the rejection count stay.
+delivered artifact, not a verdict: AREV runs for the new head, the old CI watch is replaced, stale observed, review
+and merge evidence is cleared, and open Important findings, spec acceptance and the
+rejection count stay.
 A configured completion check first returns the task to in progress until it passes.
 The same head, a malformed SHA, another owner or a running check refuse without
 effect, and a verdict started on the old request no longer applies. Reopening an
 approval first reads the PR state with `gh`: a merged PR, an unreadable state or a
 private task with a linked PR refuses without effect, and an approved task with no
-reviewer goes to the person. The reviewer may instead withdraw an approval of an
-unmerged PR with `hub_review` `changes_requested`, which returns the task to its owner.
+reviewer goes to the person. The person may record an override with `hub_review`
+`changes_requested`, which returns the task to its owner. A configured conductor
+may first name a reviewer with `hub_task_assign` (`role: reviewer`); that task's
+current reviewer then records the verdict with `hub_review`.
 
 While the project root checkout is on a branch other than its default
 (`origin/HEAD`, else `main`), finishing a task adds `the main checkout is on
@@ -8305,26 +8316,15 @@ Count-only `records capture`, `records forwarded`, `records brief` and `records 
 
 The Claude Code companion moved to [STAIxBWLB/ahub-claude](https://github.com/STAIxBWLB/ahub-claude) (#1387). Its code, tests and receipts live there; nothing of it remains in this repository. It is separate from the channel plugin `plugins/agent-hub` that ahub ships. It stays `fixture_only` with manual session-only placement, and its native receipts are person-run and not run.
 
-## Reviewer quota admission and review caps (#1446)
+## Reviewer quota accounting and review caps (#1446)
 
-`review.gate` accepts a finite number in `0..1` or `"off"` and defaults to `0.8`; a declared reviewer with known account usage at or above that floor is skipped. `review.unknown_quota` defaults to `skip`, so unknown, missing or stale quota evidence is skipped. Setting `review.unknown_quota = "pass"` admits unknown readings while keeping the numeric floor for known readings. An admitted unknown candidate never supplies quota-wait evidence. Setting `review.gate = "off"` disables the floor, unknown-reading check and every quota wait. Actual Budget pauses and manual pauses still block under either opt-out, as do the existing role, health, failed-reviewer and same-family constraints. Neither setting turns unknown usage into a known reading or clears a cleanup hold.
+Since 0.58.0 (#2004), there is no automatic reviewer-pool selection. `review.gate` and `review.unknown_quota` remain accepted for configuration and controlled-recovery compatibility, but they no longer filter peer reviewers or create quota waits. Explicit reviewer assignments still use the named-reviewer admission and same-family/independence checks. A hard native quota response pauses the canonical account; if an assigned reviewer cannot run, existing reviewer-failure handling returns the task to the person.
 
-Both keys use the existing registered settings path and the same tier and `raises` risk as `review.gate`: use a person terminal or an `ahub ui --settings` session. An ordinary dashboard session or conductor does not gain write authority. These examples change the machine-local override through that guarded path:
-
-```bash
-ahub settings set review.gate off
-ahub settings set review.gate 0.8
-ahub settings set review.unknown_quota pass
-ahub settings set review.unknown_quota skip
-ahub settings set review.unknown_quota inherit
-ahub settings set review.gate inherit
-```
-
-`inherit` removes only the machine-local override; a project value or default still applies. `ahub route explain`, the routing line and `ahub budget` name the active quota admission rule. The unknown-quota skip reason names both opt-outs. These commands change admission policy only: there is no new account source, transport or resume path.
+`review.gate` and `review.unknown_quota` retain their existing risk guard and settings path for compatibility. Changing them does not affect active peer-review assignment.
 
 `review.max_minutes` defaults to `20` and caps each actual native review child once, regardless of activity. A cap uses owned process cleanup and records `reviewerFailure.reason = "review time cap"`; the task remains reviewable through the existing fallback.
 
-With the numeric gate enabled, a quota wait requires every declared candidate to be actually quota-paused or skipped at the known floor, with a known reset for each, and no other blocker. The routing history names each candidate, paused/floor state and reset. The earliest reset only wakes a recheck, including Budget's existing reset plus 60-second expiry grace. `task_sweep.review_min` supplies the sole hard deadline; its initial deadline is bound to task incarnation/head/repository and survives restart without extension. Unknown evidence under the default skip policy, another blocker or expiry uses existing planner/person fallback. With unknown pass, an otherwise eligible unknown candidate is admitted instead of waiting; with gate off, no quota wait is retained. Head, privacy, close and shutdown changes cancel the old timer. Quota refusals never permanently exclude that reviewer for the head.
+The earlier automatic quota-wait loop over declared candidates and `task_sweep.review_min` deadline are superseded by #2004 since 0.58.0. Existing wait records remain readable and settle through compatibility paths; no new automatic pool waits are created.
 
 Hard reviewer refusals pause the canonical account and its siblings through Budget when observed, independently of eventual task reroute. A stop or cleanup failure cannot discard the observation. Account handoff waits until the owned group/watch settles; Kimi stderr remains admissible only after that settlement. Existing attached Codex account siblings supply the #1440 reads; reviewer-only children have no additional account transport. Without an attached source there is no claim of early reset observation. Only the existing Budget resume policy can release a hard pause; credit flags never do so.
 

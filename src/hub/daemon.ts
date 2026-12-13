@@ -4944,7 +4944,7 @@ export async function startDaemon(opts: DaemonOptions) {
     })) } : {}),
     roleInfo: Object.fromEntries(peerIds.map(id => [id, { flowRoles: config.roles[id] ?? [], catalogRoles: roleState(id), ...roleVisibility(id), ...(config.roles[id]?.includes("planner") ? { planner: plannerSource } : {}) }])),
     planner: { peers: plannerPeers(), source: plannerSource },
-    // #1411 T2: the review settings routing reads when no reviewer can run (assign() decides; `ahub roles` only reports them).
+    // #1411 T2: report configured review settings; roles output checks the hub version before naming the PR-review path.
     reviewFallback: { required: config.review.pool !== undefined, sameFamily: config.review.same_family ?? "fallback" },
     ...(pendingPermissionDefaults.size ? { permissionDefaults: [...pendingPermissionDefaults].map(([peer, source]) => ({ peer, mode: "never-ask", source })) } : {}),
     ...(modelRuntime.modelRelay ? { models: modelRuntime.modelRelay.status() } : {}),

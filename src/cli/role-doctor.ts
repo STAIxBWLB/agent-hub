@@ -37,6 +37,6 @@ export function rolesRow(input: RolesRowInput): RolesRow {
 /** #2004: the informational row for a configured reviewer holder; the role is audit-only, so it never warns and is absent when nobody holds it. */
 export function reviewerRoleRow(roles: RolesRowInput["roles"]): string | undefined {
   return Object.values(roles).some(list => list.includes("reviewer"))
-    ? "audit-only: a reviewer verifies and settles hub_audit_report findings for a peer other than the finder and is not offered review work; hub_review stays the person's and conductor's override"
+    ? "audit-only: a reviewer verifies and settles hub_audit_report findings for a peer other than the finder and is not offered review work; the person can record a verdict with hub_review, while a configured conductor first assigns a reviewer with hub_task_assign"
     : undefined;
 }
