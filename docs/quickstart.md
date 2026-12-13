@@ -11,6 +11,7 @@ Needs [Bun](https://bun.sh) <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor -
 With [Agent Suite](https://github.com/STAIxBWLB/agent-suite#install) on macOS or Linux, preview the selection, then install and check which executable your shell finds.
 
 ```sh
+export PATH="$HOME/.local/bin:$PATH"
 asuite install ahub --dry-run
 asuite install ahub
 command -v ahub
@@ -28,10 +29,11 @@ The registry package uses the `staix` organization scope. Install from npm:
 
 ```bash
 bun add -g @staix/agent-hub                 # installs `ahub` (also as `agent-hub`)
-ahub setup                                # installs the channel plugin, a project-neutral hook and the instruction hooks in each Claude home in use, and the hub skills on the other agent hosts, then runs doctor
+command -v ahub
+ahub version
 ```
 
-Or use the matching GitHub release:
+Alternatively, use the matching GitHub release. Run the first line alone, then check `command -v ahub` and `ahub version` before running the setup line.
 
 <!-- facts:install-tag -->
 ```bash
@@ -40,7 +42,9 @@ ahub setup
 ```
 <!-- /facts:install-tag -->
 
-From a clone instead: `git clone`, `bun install`, `bun link`.
+From a clone instead, use `git clone`, `bun install` and `bun link`, then check `command -v ahub` and `ahub version`.
+
+After verifying your chosen install, run `ahub setup` once in your terminal. It installs the channel plugin, a project-neutral hook and the instruction hooks in each Claude home in use, installs the hub skills on other agent hosts, then runs doctor.
 
 ### Installed with dotfiles
 
@@ -79,7 +83,7 @@ A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 
 ### Choose the matching upgrade command
 
-The `bun add -g` commands in the version notes below apply only to standalone Bun installs. For Suite or dotfiles, substitute the matching command whenever a note, `ahub upgrade` or `ahub doctor` suggests a global Bun install. Do not add a second copy with Bun.
+The `bun add -g` commands in the version notes below apply only to standalone Bun installs. For Suite or dotfiles, substitute the matching command whenever a note, `ahub upgrade` or `ahub doctor` suggests a global Bun install or asks you to update the CLI "the way it was installed". Do not add a second copy with Bun.
 
 | Installer | Current release | Exact release example |
 |---|---|---|

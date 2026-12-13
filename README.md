@@ -32,6 +32,7 @@ ahub version
 With [Agent Suite](https://github.com/STAIxBWLB/agent-suite#install) on macOS or Linux, preview the selection, then install and check which executable your shell finds.
 
 ```sh
+export PATH="$HOME/.local/bin:$PATH"
 asuite install ahub --dry-run
 asuite install ahub
 command -v ahub
