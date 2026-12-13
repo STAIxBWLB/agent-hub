@@ -3362,6 +3362,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get notify() { return notify; },
     get openTurn() { return (peer: PeerId) => { const open = turns.get(peer); return open ? { id: open.id, startedAt: open.start } : undefined; }; },
     get opts() { return opts; },
+    get taskAttribution() { return taskAttribution; },
   });
   const { drainCliAuditsNow, CLI_AUDIT_SWEEP_MS, retainedCliAudits } = auditRuntime;
   const driftRuntime = createDaemonDriftRuntime({
