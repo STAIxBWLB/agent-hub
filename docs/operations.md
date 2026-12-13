@@ -2860,6 +2860,8 @@ hubs. The sidecar accepts only `schema: 1` and a boolean or `null` `enabled`.
 It must be an owner-only 0600 regular file outside project roots. Unsafe
 ownership, permissions, links or location, malformed schema, and missing or
 unset choices preserve the shipped `enabled=true` default.
+The selected hub home must be outside the project folder; if it is inside the
+current folder, run `ahub setup` from another folder.
 
 During `ahub init`, a trusted choice is previewed with its effective value,
 source, security effect and destination. Init writes it only to the ignored
@@ -2881,9 +2883,10 @@ ahub init --dry-run --json  # run from the fresh project's directory
 ahub setup --action-policy-enabled unset
 ```
 
-The init preview's `actionPolicy` object reports `enabled`, `source`, `effect`
-and `destination`; the unset command restores the shipped default for future
-projects.
+When a machine preference is set, `ahub init --dry-run --json` includes an
+`actionPolicy` object even without a settings flag. The object reports
+`enabled`, `source`, `effect` and `destination`; the unset command restores the
+shipped default for future projects.
 
 
 ## Change the participating peers while the hub runs

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyPeerCommand, liveTestRefusal } from "../src/cli/identity.ts";
@@ -54,4 +54,15 @@ test("setup writes or clears the machine preference only for the person", async 
   expect(clear.code, clear.stderr).toBe(0);
   expect(clear.stdout).toContain("Machine action-policy default cleared");
   expect(readMachineActionPolicyDefault(p.home, [p.cwd])).toMatchObject({ enabled: true, source: "unset" });
+});
+
+test("setup explains when its hub home is inside the current project folder", async () => {
+  const p = fixture(), cwd = join(p.root, "home-folder");
+  mkdirSync(cwd);
+  const home = join(cwd, ".agenthub"), env = { ...p.env, AGENTHUB_HOME: home };
+  const refused = await spawnMainCli(["setup", "--action-policy-enabled", "false"], { cwd, env }, 15000);
+  expect(refused.code).not.toBe(0);
+  expect(`${refused.stdout}\n${refused.stderr}`).toContain("hub home must be outside the project folder");
+  expect(`${refused.stdout}\n${refused.stderr}`).toContain("run ahub setup from another folder");
+  expect(existsSync(join(home, "action-policy-default.json"))).toBe(false);
 });

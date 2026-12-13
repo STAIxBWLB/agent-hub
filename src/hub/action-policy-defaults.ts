@@ -6,6 +6,7 @@ import { insideRoot } from "./path-policy.ts";
 
 const FILE = "action-policy-default.json";
 const MAX_BYTES = 4096;
+export const ACTION_POLICY_HOME_SCOPE_REFUSAL = "the hub home must be outside the project folder; run ahub setup from another folder; nothing was written";
 
 export interface MachineActionPolicyDefault {
   enabled: boolean;
@@ -22,7 +23,8 @@ const same = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino && a.siz
 const safeFile = (stat: Stats) => stat.isFile() && stat.nlink === 1 && stat.uid === process.getuid?.() && (stat.mode & 0o777) === 0o600 && stat.size <= MAX_BYTES;
 
 function location(home: string, roots: readonly string[], create: boolean): Stats | undefined {
-  if (!isAbsolute(home) || roots.some(root => insideRoot(relative(canonicalPath(root), canonicalPath(home))))) throw refusal();
+  if (!isAbsolute(home)) throw refusal();
+  if (roots.some(root => insideRoot(relative(canonicalPath(root), canonicalPath(home))))) throw new Error(ACTION_POLICY_HOME_SCOPE_REFUSAL);
   let parent = lstatSync(home, { throwIfNoEntry: false });
   if (!parent && create) { mkdirSync(home, { recursive: true, mode: 0o700 }); parent = lstatSync(home); }
   if (parent && (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== process.getuid?.() || (parent.mode & 0o022) !== 0)) throw refusal();

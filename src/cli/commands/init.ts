@@ -63,7 +63,7 @@ export async function run(context: CommandContext) {
     try {
       result = await runInitPrompt({ ask, print: line => console.log(terminalText(line)) },
         { ...(machine.startAgents ? { machineAgents: machine.startAgents } : {}), machineResearch: initResearchDefault(cwd, initMachine?.researchEnabled), installedPeers: installedPeers(), packs: [...loadPacks(cwd).packs.keys()], discoverChecks: async () => (await discoverInitChecks(cwd)).names, shadowAvailable: shadowOffered(repoOf(cwd)) }, preview);
-    } catch { return fail(".agenthub/config.local.json is tracked or could not be verified; untrack the file or check git status, then run ahub help init; nothing was written"); }
+    }
     finally { rl.close(); }
     if (!result.ok) { if (result.reason === "refused") console.error(errorLines(`init: ${result.message}`, undefined, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n")); else warn(`init: ${result.reason === "interrupted" ? `interrupted: ${result.message}` : result.message}`); process.exitCode = result.reason === "refused" ? 1 : 0; return; }
     requestedProfile = result.answers.profile; request = result.answers.request; asked = Object.keys(request.values).length > 0; shadow = result.answers.shadow; releaseGuard = result.answers.releaseGuard;
@@ -71,7 +71,7 @@ export async function run(context: CommandContext) {
   request = withInitResearch(cwd, request, initMachine?.researchEnabled);
   if (initActionPolicy) {
     try { request = withInitActionPolicy(cwd, request, initActionPolicy); }
-    catch { return fail(".agenthub/config.local.json is tracked or could not be verified; untrack the file or check git status, then run ahub help init; nothing was written"); }
+    catch (error) { return fail(`${error instanceof Error ? error.message : String(error)}; see ahub help init`); }
   }
   try { request = await withInitChecks(cwd, request); } catch (error) { return fail((error as Error).message); }
   // `--autonomy off` skips the machine inheritance on a new project; `inherit` is today's behaviour. Neither changes an existing project.
@@ -87,7 +87,7 @@ export async function run(context: CommandContext) {
     // #1627 A: the hub-owned jcode home is part of the plan, never written by a dry run.
     const homePlan = args.includes("--no-jcode-home") ? undefined : initJcodeHome();
     if (homePlan?.applicable) for (const line of homePlan.lines) plan.push({ action: homePlan.plan?.exists ? "modify" : "create", path: homePlan.plan!.home, reason: line.trim() });
-    // Without a settings flag the preview is the bare list of file rows, as it always was; with one it is { changes, settings }.
+    // A machine action-policy preference adds actionPolicy to the JSON object, even without a settings flag.
     if (args.includes("--json")) {
       if (actionPolicyPreview) {
         return console.log(JSON.stringify(asked ? { changes: plan, settings: rows, actionPolicy: actionPolicyPreview } : { changes: plan, actionPolicy: actionPolicyPreview }, null, 2));

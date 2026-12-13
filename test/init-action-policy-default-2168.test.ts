@@ -6,6 +6,7 @@ import { spawnMainCli } from "./helpers/cli-spawn.ts";
 import { setupActionPolicyDefault } from "../src/cli/setup-action-policy.ts";
 import { loadConfig } from "../src/hub/config.ts";
 import { hubGitSync } from "../src/hub/git.ts";
+import { realPath } from "../src/hub/project.ts";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -21,9 +22,10 @@ function fixture() {
     expect(hubGitSync(["init", "-q"], { cwd, env, encoding: "utf8", timeout: 3000 }).status).toBe(0);
     return cwd;
   };
+  const plain = (name: string) => { const cwd = join(root, name); mkdirSync(cwd); return cwd; };
   const run = (cwd: string, args: string[]) => spawnMainCli(["init", ...args], { cwd, env }, 20000);
   const local = (cwd: string) => join(cwd, ".agenthub", "config.local.json");
-  return { root, home, env, repo, run, local };
+  return { root, home, env, repo, plain, run, local };
 }
 const output = (result: { stdout: string; stderr: string }) => `${result.stdout}\n${result.stderr}`;
 
@@ -44,7 +46,7 @@ test("a trusted machine false is previewed and inherited only by a fresh project
   const preview = JSON.parse(dry.stdout) as { changes: { path: string; reason?: string }[]; actionPolicy: { enabled: boolean; source: string; effect: string; destination: string } };
   expect(preview.actionPolicy).toMatchObject({ enabled: false, source: "trusted machine preference", destination: "ignored .agenthub/config.local.json" });
   expect(preview.actionPolicy.effect).toContain("including floor-covered actions");
-  expect(preview.changes.some(change => change.path === p.local(fresh))).toBe(true);
+  expect(preview.changes.some(change => change.path === join(realPath(fresh), ".agenthub", "config.local.json"))).toBe(true);
   expect(existsSync(join(fresh, ".agenthub"))).toBe(false);
 
   const applied = await p.run(fresh, ["--no-jcode-home"]);
@@ -122,7 +124,7 @@ test("untrusted preference falls back to true and a tracked local config refuses
   const dry = await p.run(untrusted, ["--dry-run", "--json", "--no-jcode-home"]);
   expect(dry.code, output(dry)).toBe(0);
   expect(JSON.parse(dry.stdout).actionPolicy).toMatchObject({ enabled: true });
-  expect(JSON.parse(dry.stdout).actionPolicy.source).toContain("untrusted machine preference is ignored");
+  expect(JSON.parse(dry.stdout).actionPolicy.source).toContain("machine preference is untrusted and ignored");
   expect(existsSync(join(untrusted, ".agenthub"))).toBe(false);
   expect((await p.run(untrusted, ["--no-jcode-home"])).code).toBe(0);
   expect(loadConfig(untrusted).action_policy?.enabled ?? true).toBe(true);
@@ -135,8 +137,28 @@ test("untrusted preference falls back to true and a tracked local config refuses
   expect(hubGitSync(["add", "--", ".agenthub/config.local.json"], { cwd: tracked, env: p.env, encoding: "utf8", timeout: 3000 }).status).toBe(0);
   const refused = await p.run(tracked, ["--no-jcode-home"]);
   expect(refused.code).not.toBe(0);
-  expect(output(refused)).toContain(".agenthub/config.local.json is tracked");
+  expect(output(refused)).toContain(".agenthub/config.local.json is committed to git");
   expect(readFileSync(local, "utf8")).toBe("{}\n");
   expect(existsSync(join(tracked, ".agenthub/config.json"))).toBe(false);
   expect(existsSync(join(tracked, "AGENTS.md"))).toBe(false);
+});
+
+test("without a Git repository, init previews and loads the shipped true fallback without inheriting the machine choice", async () => {
+  const p = fixture(), cwd = p.plain("no-repository");
+  setupActionPolicyDefault(p.home, [cwd], false);
+
+  const dry = await p.run(cwd, ["--dry-run", "--json", "--no-jcode-home"]);
+  expect(dry.code, output(dry)).toBe(0);
+  const preview = JSON.parse(dry.stdout) as { changes: { path: string }[]; actionPolicy: { enabled: boolean; source: string; destination: string } };
+  expect(preview.actionPolicy).toMatchObject({ enabled: true, destination: "no local value is written" });
+  expect(preview.actionPolicy.source).toContain("no Git repository");
+  expect(preview.changes.some(change => change.path === p.local(cwd))).toBe(false);
+
+  const applied = await p.run(cwd, ["--no-jcode-home"]);
+  expect(applied.code, output(applied)).toBe(0);
+  const shared = JSON.parse(readFileSync(join(cwd, ".agenthub/config.json"), "utf8"));
+  const local = existsSync(p.local(cwd)) ? JSON.parse(readFileSync(p.local(cwd), "utf8")) as Record<string, unknown> : {};
+  expect(shared.action_policy).toBeUndefined();
+  expect(local.action_policy).toBeUndefined();
+  expect(loadConfig(cwd).action_policy?.enabled ?? true).toBe(true);
 });

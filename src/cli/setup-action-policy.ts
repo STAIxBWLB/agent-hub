@@ -1,4 +1,6 @@
-import { readMachineActionPolicyDefault, writeMachineActionPolicyDefault } from "../hub/action-policy-defaults.ts";
+import { ACTION_POLICY_HOME_SCOPE_REFUSAL, readMachineActionPolicyDefault, writeMachineActionPolicyDefault } from "../hub/action-policy-defaults.ts";
+
+export { ACTION_POLICY_HOME_SCOPE_REFUSAL };
 
 export const ACTION_POLICY_SETUP_HELP = "set only the machine action_policy.enabled default for new projects (person only; true|false|unset; existing projects and live settings are unchanged)";
 export const ACTION_POLICY_SETUP_USAGE = "[--action-policy-enabled true|false|unset]";

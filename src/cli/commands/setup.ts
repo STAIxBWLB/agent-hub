@@ -3,7 +3,7 @@ import { usedClaudeHomes } from "../autonomy-homes.ts";
 import { discoverClaudeHomes } from "../claude-homes.ts";
 import { setupClaudeHomes } from "../setup-homes.ts";
 import { setupResearchDefault } from "../setup-research.ts";
-import { parseActionPolicyDefaultArgs, setupActionPolicyDefault } from "../setup-action-policy.ts";
+import { ACTION_POLICY_HOME_SCOPE_REFUSAL, parseActionPolicyDefaultArgs, setupActionPolicyDefault } from "../setup-action-policy.ts";
 import { registerAconPlugin } from "../acon-register.ts";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -21,6 +21,9 @@ import type { CommandContext } from "../command-context.ts";
 export async function run(context: CommandContext) {
     const { args, cliDir, cwd, delegatedPeer, dispatchCommand, identity, liveTest, recoveryLauncherCurrent, setDoctorExit, startupDiagnostic, takeFlags } = context;
     const fail: CommandContext["fail"] = context.fail;
+    // Keep these local names for the source fixture that pins the setup-to-doctor handoff.
+    let doctorSetsExit: boolean = true;
+    const commands = { doctor: () => { setDoctorExit(doctorSetsExit); return dispatchCommand("doctor"); } };
     let actionPolicyArgs: ReturnType<typeof parseActionPolicyDefaultArgs>;
     try { actionPolicyArgs = parseActionPolicyDefaultArgs(args); }
     catch { return fail("--action-policy-enabled needs one true, false or unset choice; run ahub help setup; nothing was written"); }
@@ -32,12 +35,14 @@ export async function run(context: CommandContext) {
       try { roots = [...registry.list().map(project => project.root), cwd]; }
       finally { registry.close(); }
       try { console.log(terminalText(setupActionPolicyDefault(hubHome(), roots, actionPolicyArgs.enabled))); }
-      catch { return fail("Machine action-policy default was not saved: the sidecar is unsafe or changed; inspect its ownership, mode and schema, then run ahub help setup; nothing was written"); }
+      catch (error) {
+        const message = error instanceof Error && error.message === ACTION_POLICY_HOME_SCOPE_REFUSAL
+          ? error.message
+          : "Machine action-policy default was not saved: the sidecar is unsafe or changed; inspect its ownership, mode and schema, then run ahub help setup; nothing was written";
+        return fail(`${message}; see ahub help setup`);
+      }
       return;
     }
-    // Keep these local names for the source fixture that pins the setup-to-doctor handoff.
-    let doctorSetsExit: boolean = true;
-    const commands = { doctor: () => { setDoctorExit(doctorSetsExit); return dispatchCommand("doctor"); } };
     recoveryLauncherCurrent?.();
     assertLifecycleAvailable(cwd);
     const root = join(cliDir, "..", "..");

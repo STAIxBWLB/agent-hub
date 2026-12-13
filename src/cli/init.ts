@@ -13,7 +13,7 @@ import { hubGitArgv, hubGitEnv, hubGitSync } from "../hub/git.ts";
 import { KIMI_MCP_FILE } from "./kimi-mcp.ts";
 import { AGY_PLUGIN_FILES } from "./agy-mcp.ts";
 import { DEFAULT_CONFIG, loadConfig } from "../hub/config.ts";
-import { ALL_MACHINE_LOCAL } from "../hub/config-trust.ts";
+import { ALL_MACHINE_LOCAL, configRefusal, configRepositoryPresent } from "../hub/config-trust.ts";
 import { requiredChecksFor } from "../hub/sdlc-merge.ts";
 import { githubOriginRepository } from "../hub/task-repository.ts";
 import { loadSdlc, sdlcConfig } from "../hub/sdlc.ts";
@@ -506,7 +506,7 @@ export function planInit(cwd: string, profile?: string, shadow = false, releaseG
 export function initSettingRows(cwd: string, profile?: string, shadow = false, releaseGuard = false, settings?: InitSettingsRequest): InitSettingRow[] {
   return changes(cwd, profile, shadow, releaseGuard, settings).settingRows;
 }
-/** A pre-existing local project choice wins; missing or unreadable machine defaults keep the shipped ask behavior. Validation still runs before any write. */
+/** A pre-existing local project choice wins; missing or unreadable machine defaults are off. Validation still runs before any write. */
 export function initResearchDefault(cwd: string, machineValue: boolean | undefined): boolean {
   const local = join(cwd, ".agenthub", "config.local.json");
   try {
@@ -533,25 +533,31 @@ function localActionPolicy(cwd: string): { present: boolean; value?: unknown } {
       : { present: false };
   } catch { return { present: false }; }
 }
-function refuseTrackedLocalConfig(cwd: string): void {
-  const repository = hubGitSync(["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", timeout: 3000 });
-  if (repository.status === 128) return;
-  if (repository.status !== 0) throw new Error("git could not confirm that .agenthub/config.local.json is untracked; nothing was written");
-  const tracked = hubGitSync(["ls-files", "--error-unmatch", "--", ".agenthub/config.local.json"], { cwd, encoding: "utf8", timeout: 3000 });
-  if (tracked.status === 0) throw new Error(".agenthub/config.local.json is tracked; remove it from git before inheriting the machine action-policy default");
-  if (tracked.status !== 1) throw new Error("git could not confirm that .agenthub/config.local.json is untracked; nothing was written");
+type LocalActionPolicyTrust = { kind: "no-repository" } | { kind: "trusted" } | { kind: "refused"; reason: string };
+function localActionPolicyTrust(cwd: string): LocalActionPolicyTrust {
+  if (!configRepositoryPresent(cwd)) return { kind: "no-repository" };
+  const reason = configRefusal(cwd, "config.local.json");
+  return reason ? { kind: "refused", reason } : { kind: "trusted" };
+}
+function refuseUntrustedLocalConfig(trust: LocalActionPolicyTrust): void {
+  if (trust.kind === "refused") throw new Error(`${trust.reason}; nothing was written`);
 }
 /** Apply only a trusted machine choice to a new project's private file; a local value always wins. */
 export function withInitActionPolicy(cwd: string, request: InitSettingsRequest, machine: MachineActionPolicyDefault): InitSettingsRequest {
-  if (existsSync(join(cwd, ".agenthub", "config.json")) || machine.source !== "machine" || localActionPolicy(cwd).present) return request;
-  refuseTrackedLocalConfig(cwd);
+  if (existsSync(join(cwd, ".agenthub", "config.json")) || machine.source !== "machine") return request;
+  const trust = localActionPolicyTrust(cwd);
+  if (trust.kind === "no-repository") return request;
+  refuseUntrustedLocalConfig(trust);
+  if (localActionPolicy(cwd).present) return request;
   return { ...request, machineActionPolicyEnabled: machine.enabled };
 }
 /** The plan detail names the preference source, security effect and ignored destination. */
 function actionPolicyInheritanceChange(cwd: string, request: InitSettingsRequest): InitChange | undefined {
   const enabled = request.machineActionPolicyEnabled;
   if (enabled === undefined || existsSync(join(cwd, ".agenthub", "config.json")) || localActionPolicy(cwd).present) return undefined;
-  refuseTrackedLocalConfig(cwd);
+  const trust = localActionPolicyTrust(cwd);
+  if (trust.kind === "no-repository") return undefined;
+  refuseUntrustedLocalConfig(trust);
   const path = join(cwd, ".agenthub", "config.local.json");
   const effect = enabled ? "always-ask action prompts stay enabled" : "all always-ask prompts are disabled, including floor-covered actions";
   return { action: existsSync(path) ? "modify" : "create", path,
@@ -565,10 +571,17 @@ interface ActionPolicyInitPreview {
 }
 /** A read-only init preview; it reports the value, source, effect and destination without exposing machine paths or file contents. */
 export function actionPolicyInitPreview(cwd: string, newProject: boolean, machine?: MachineActionPolicyDefault): ActionPolicyInitPreview {
-  const local = localActionPolicy(cwd);
   const effect = (enabled: boolean) => enabled
     ? "always-ask action prompts stay enabled; other permission controls are unchanged"
     : "all always-ask prompts are disabled, including floor-covered actions; other permission controls are unchanged";
+  const trust = localActionPolicyTrust(cwd);
+  if (trust.kind === "no-repository") {
+    return { enabled: true, source: "shipped default (no Git repository; machine preference is not applied)", effect: effect(true), destination: "no local value is written" };
+  }
+  if (trust.kind === "refused") {
+    return { enabled: true, source: `shipped default (${trust.reason}; machine preference is not applied)`, effect: effect(true), destination: "no local value is written" };
+  }
+  const local = localActionPolicy(cwd);
   if (local.present && typeof local.value === "boolean") {
     return { enabled: local.value, source: "project config.local.json", effect: effect(local.value), destination: "existing config.local.json, preserved" };
   }
