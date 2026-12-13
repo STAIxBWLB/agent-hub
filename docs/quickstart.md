@@ -48,7 +48,7 @@ After verifying your chosen install, run `ahub setup` once in your terminal. It 
 
 ### Installed with dotfiles
 
-Current `dot ai family` commands delegate to `asuite`. If you use dotfiles, install the manager once with `dot ai suite install`, then run `dot ai family install ahub`. If you previously installed with Bun, [switch launchers](#switch-from-a-standalone-bun-install) first. Check `command -v ahub` and `ahub version` before running `ahub setup`. For an older dotfiles store, preview the migration with `asuite adopt` and review any conflicts before making changes.
+Current `dot ai family` commands delegate to `asuite`. If you use dotfiles, install the manager once with `dot ai suite install`, then run `dot ai family install ahub`. After the managed install finishes, former Bun users should [switch launchers](#switch-from-a-standalone-bun-install) before setup. Check `command -v ahub` and `ahub version` before running `ahub setup`. For an older dotfiles store, preview the migration with `asuite adopt` and review any conflicts before making changes.
 
 - To update the managed CLI, run `dot ai family update ahub`, then `ahub setup` and restart affected Claude sessions. To restore the previous managed version, use `dot ai family rollback ahub`.
 
