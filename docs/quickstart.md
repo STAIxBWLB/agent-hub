@@ -42,10 +42,11 @@ From a clone instead: `git clone`, `bun install`, `bun link`.
 
 ### Installed with dotfiles
 
-If the dotfiles CLI manages ahub (`dot ai family install ahub`), `ahub` runs from `~/.local/share/dotfiles/tools/ahub/<version>/`. Keep that the only copy:
+Current `dot ai family` commands delegate to `asuite`. If you use dotfiles, install the manager once with `dot ai suite install`, then run `dot ai family install ahub`. Check `command -v ahub` and `ahub version` before running `ahub setup`. For an older dotfiles store, preview the migration with `asuite adopt` and review any conflicts before making changes.
 
-- To update the global CLI, run `dot ai family install ahub --version <version>`, then `ahub setup`, and restart Claude sessions. Use this wherever an upgrade note says `bun add -g @staix/agent-hub@<version>`, or wherever `ahub upgrade` or `ahub doctor` says to update the global CLI the way it was installed. `dot ai rollback ahub` switches back.
-- Do not also install with `bun add -g`. Check with `readlink -f "$(command -v ahub)"`, and remove a bun copy with `bun remove -g @staix/agent-hub` before running `ahub setup`.
+- To update the managed CLI, run `dot ai family update ahub`, then `ahub setup` and restart affected Claude sessions. To restore the previous managed version, use `dot ai family rollback ahub`.
+- Keep one installer in charge. If a standalone Bun copy shadows the managed launcher, check `command -v ahub` and verify the managed version with `asuite list` before removing the Bun copy.
+
 - Moving from a bun install to dotfiles, `ahub setup` can refuse with `refused marketplace removal ... non-user plugin rows were preserved`. Claude still lists an older project- or local-scope agent-hub row (`claude plugin list --json`; after 0.33.0 the refusal names each row). Hub-launched sessions do not load it.
   - Remove it with `claude plugin uninstall agent-hub@agent-hub --scope project`, run from that row's project directory.
   - If the row's project path is your home directory, do not: there the project settings file is `~/.claude/settings.json`. Instead back up `<claude home>/plugins/installed_plugins.json` and delete only that row from it.
