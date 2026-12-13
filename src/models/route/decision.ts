@@ -22,6 +22,7 @@ export interface DecisionTrace {
   decisionMode: NonNullable<HubRoute["decision_mode"]>;
   chosenAlias: string | null; chosenEffort: string | null; margin?: number; decisionLatencyMs?: number;
   decisionReason?: string; fallbackApplied?: boolean;
+  adecId?: string; adecApplied?: boolean;
   decider?: { provider: string; model: string; version?: string; latencyMs: number } | null;
 }
 interface Context {
@@ -85,7 +86,23 @@ export class DecisionRouteController {
     const checked = (selection: Selection): Selection => {
       this.fence(context, privacy);
       const apply = config.decision_mode === "enforce" ? selection.apply ?? options.current : undefined;
-      return { ...selection, ...(apply ? { apply } : {}), check: () => { this.fence(context, privacy); selection.check?.(); } };
+      let trace = selection.trace;
+      const proposed = trace?.chosenAlias && trace.chosenEffort
+        ? { alias: trace.chosenAlias, effort: trace.chosenEffort }
+        : undefined;
+      if (config.type === "decision" && trace?.adecId && proposed) {
+        let adecApplied: boolean | undefined;
+        if (config.decision_mode === "enforce" && apply) {
+          adecApplied = proposed.alias === apply.alias && proposed.effort === apply.effort;
+        } else if (
+          config.decision_mode === "shadow" && context.heuristic && proposed.alias !== context.heuristic
+        ) {
+          // Shadow executes the heuristic alias without an explicit effort, so only an alias mismatch is knowable.
+          adecApplied = false;
+        }
+        if (adecApplied !== undefined) trace = { ...trace, adecApplied };
+      }
+      return { ...selection, ...(trace ? { trace } : {}), ...(apply ? { apply } : {}), check: () => { this.fence(context, privacy); selection.check?.(); } };
     };
     try { return checked(await this.select(config, context, "decision", options)); }
     catch (error) {
@@ -275,6 +292,7 @@ export class DecisionRouteController {
     return { ...(apply ? { apply } : {}), check: () => this.publicationFence(context, attempt.privacy),
       trace: { decisionMode: config.decision_mode ?? "off", chosenAlias: d.alias, chosenEffort: d.effort, margin: d.margin,
         decisionLatencyMs: Math.max(0, performance.now() - began), decisionReason: d.reason, fallbackApplied: d.fallbackApplied,
+        adecId: d.id,
         ...(decider === undefined ? {} : { decider }) } };
   }
   private async request(config: HubRoute, context: Context, initial: Privacy, state: State, key: string, options: Options, purpose: DecisionPurpose): Promise<Attempt> {
