@@ -1256,13 +1256,37 @@ repository. `test/companion-contract.test.ts` holds ahub to the file.
 ## Install and start
 
 Use Bun <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or newer. Source checks and CI use the version pinned in
-`.bun-version` (currently <!-- facts:bun-pinned -->1.4.4<!-- /facts:bun-pinned -->). Install the released package and install its Claude
-channel plugin:
+`.bun-version` (currently <!-- facts:bun-pinned -->1.4.4<!-- /facts:bun-pinned -->). Choose one CLI installation path.
 
-```bash
+### Standalone install
+
+Keep the directory printed by `bun pm bin -g` on `PATH` in new shells.
+
+```sh
 bun add -g @staix/agent-hub
+ahub version
+```
+
+### Install with asuite
+
+With [Agent Suite](https://github.com/STAIxBWLB/agent-suite#install) on macOS or Linux, preview the selection, then install and check which executable your shell finds.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+asuite install ahub --dry-run
+asuite install ahub
+command -v ahub
+ahub version
+```
+
+Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](quickstart.md#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy.
+
+### Start a project
+
+Run the following in your terminal from the project root to set up the channel plugin and start the hub.
+
+```sh
 ahub setup
-cd <project>
 ahub init
 ahub up
 ```
@@ -4441,7 +4465,8 @@ are not active pruning references.
 Entries the worker never touches (bare coordinator sources, registry installs, unknown layouts) are the person's to inspect and remove (#1781). `ahub releases list [--json]` classifies each entry under `$AGENTHUB_HOME/releases` as `capture`, `coordinator-source`, `registry-install` or `unknown`, with version, digest, size and what refers to it: a registered project's `runtime.json`, a recovery receipt, the live manager, a running process or the CLI itself. `ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]` previews the removable set and removes nothing without `--apply`. An entry changed within the last hour is kept unless `--older-than 0` is given, because an upgrade or a stage writes its source before its receipt or `runtime.json` exists. With `--apply`, every entry is rechecked immediately before it moves, under the registry writer lock the worker uses, and then removed through a reserved `.runtime-prune-` quarantine name. It reads references through the worker's own observation, so an unreadable registry, project state directory, recovery directory or process table keeps every entry and prints the cause and the next step; `unknown` entries and symlinks are listed and never removed, and a legacy install that holds one (a leftover `.runtime-prune-*` quarantine, a symlinked source, a referenced capture) is kept whole. Each entry's identity and children are compared again under the lock against the listing, so an entry that changed since `list` is skipped. If deleting a quarantined entry fails, the command names the `releases/.runtime-prune-*` path and `ahub doctor` reports it; delete it by hand. Both commands are the person's own: an agent session is refused.
 
 A scoped upgrade leaves the global CLI and shared Claude plugin unchanged.
-Update the CLI separately with `bun add --global @staix/agent-hub@<version>`, then
+Update the CLI separately with `asuite update ahub` for Suite, `dot ai family update ahub` for dotfiles or `bun add --global @staix/agent-hub@<version>` for standalone Bun.
+For a specific version, use the [matching upgrade command](quickstart.md#choose-the-matching-upgrade-command). Then
 run `ahub setup` for the plugin. `ahub doctor` reports either tool when its known
 version is older than the selected running daemon; it installs nothing. After a
 completed or scheduled upgrade, `ahub upgrade` prints the same step when the CLI

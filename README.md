@@ -16,9 +16,39 @@ declared and never cause an external fetch. See [execution lineage](docs/operati
 
 You need [Bun](https://bun.sh) <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or later on PATH.
 
-```bash
-bun add -g @staix/agent-hub && ahub setup
-cd <your project> && ahub init && ahub up   # daemon, claude and codex, then the operator console
+Choose one way to install the CLI.
+
+### Standalone install
+
+Keep the directory printed by `bun pm bin -g` on `PATH` in new shells.
+
+```sh
+bun add -g @staix/agent-hub
+ahub version
+```
+
+### Install with asuite
+
+With [Agent Suite](https://github.com/STAIxBWLB/agent-suite#install) on macOS or Linux, preview the selection, then install and check which executable your shell finds.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+asuite install ahub --dry-run
+asuite install ahub
+command -v ahub
+ahub version
+```
+
+Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](docs/quickstart.md#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy.
+
+### Set up the hub
+
+Run `ahub setup` in your terminal for the plugin and hooks. Then run these project commands from the directory you want to initialize.
+
+```sh
+ahub setup
+ahub init
+ahub up
 ```
 
 `ahub up` opens the default agents (claude and codex; choose them at `ahub setup`,
@@ -205,10 +235,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
 Background: on 2026-12-07 the hub pinned agent-review 0.20.1 (contract 1.1.0) while the installed arev 0.21.0 (contract 1.2.0) wrote to the same ledger. The hub now declares agent-review as `>=0.25.0 <1.0.0` and loads its core only at a supported contract major (#2024).
 
 Run `ahub upgrade` in a project while its hub is running (`--project` selects
-another); other projects keep their version. Update the global CLI
-(`bun add -g @staix/agent-hub@<version>`) and run `ahub setup` for the plugin
-yourself; `ahub upgrade` names that step when either is older than the daemon it
-installed. Read the notes for your version in
+another); other projects keep their version. Update the CLI with `asuite update ahub` for a Suite installation or
+`bun add -g @staix/agent-hub@<version>` for a standalone Bun installation.
+Run `ahub setup` yourself to update the plugin. `ahub upgrade` names the
+required step when either is older than the daemon it installed. Read the notes for your version in
 the [Quickstart](docs/quickstart.md) ("Upgrading to ...") and the
 [Changelog](CHANGELOG.md) first: some releases need a one-time step, such as
 refreshing an agent's MCP entry.

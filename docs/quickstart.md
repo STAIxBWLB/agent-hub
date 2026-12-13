@@ -6,15 +6,34 @@ agent-hub lets the coding agents on one machine work as peers in one project dir
 
 Needs [Bun](https://bun.sh) <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or newer and macOS (Linux works without the `local` worker's `bash` and `git` tools, which need the macOS sandbox).
 
+### Install with asuite
+
+With [Agent Suite](https://github.com/STAIxBWLB/agent-suite#install) on macOS or Linux, preview the selection, then install and check which executable your shell finds.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+asuite install ahub --dry-run
+asuite install ahub
+command -v ahub
+ahub version
+```
+
+Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. Skip the standalone commands below.
+
+### Standalone install
+
+Keep the directory printed by `bun pm bin -g` on `PATH` in new shells.
+
 Node alone is not supported. Keep `bun` on PATH even if you install with npm.
 The registry package uses the `staix` organization scope. Install from npm:
 
 ```bash
 bun add -g @staix/agent-hub                 # installs `ahub` (also as `agent-hub`)
-ahub setup                                # installs the channel plugin, a project-neutral hook and the instruction hooks in each Claude home in use, and the hub skills on the other agent hosts, then runs doctor
+command -v ahub
+ahub version
 ```
 
-Or use the matching GitHub release:
+Alternatively, use the matching GitHub release. Run the first line alone, then check `command -v ahub` and `ahub version` before running the setup line.
 
 <!-- facts:install-tag -->
 ```bash
@@ -23,14 +42,27 @@ ahub setup
 ```
 <!-- /facts:install-tag -->
 
-From a clone instead: `git clone`, `bun install`, `bun link`.
+From a clone instead, use `git clone`, `bun install` and `bun link`, then check `command -v ahub` and `ahub version`.
+
+After verifying your chosen install, run `ahub setup` once in your terminal. It installs the channel plugin, a project-neutral hook and the instruction hooks in each Claude home in use, installs the hub skills on other agent hosts, then runs doctor.
 
 ### Installed with dotfiles
 
-If the dotfiles CLI manages ahub (`dot ai family install ahub`), `ahub` runs from `~/.local/share/dotfiles/tools/ahub/<version>/`. Keep that the only copy:
+Current `dot ai family` commands delegate to `asuite`. Install the manager once with `dot ai suite install`. Keep `$HOME/.local/bin` first on `PATH` in new shells. Choose one path before running `ahub setup`.
 
-- To update the global CLI, run `dot ai family install ahub --version <version>`, then `ahub setup`, and restart Claude sessions. Use this wherever an upgrade note says `bun add -g @staix/agent-hub@<version>`, or wherever `ahub upgrade` or `ahub doctor` says to update the global CLI the way it was installed. `dot ai rollback ahub` switches back.
-- Do not also install with `bun add -g`. Check with `readlink -f "$(command -v ahub)"`, and remove a bun copy with `bun remove -g @staix/agent-hub` before running `ahub setup`.
+- For an older dotfiles store, preview the migration with `asuite adopt`. Check `ls -l "$HOME/.local/bin/ahub"` and review any conflicts. Only if the link points to the old dotfiles store and you intend to replace it, run `dot ai family install ahub --adopt` to switch just this launcher. Stop if ownership is unclear. A plain install can leave the old link in place.
+- For a new installation, run `dot ai family install ahub`. If you previously installed with Bun, [switch launchers](#switch-from-a-standalone-bun-install) after the managed install and before setup.
+
+Check `command -v ahub` and the launcher target with `ls -l "$HOME/.local/bin/ahub"`. Compare `ahub version` with the active version in `asuite list`. Once the managed launcher is selected, run `ahub setup` in your terminal.
+
+- To update the managed CLI, run `dot ai family update ahub`, then `ahub setup` and restart affected Claude sessions. To restore the previous managed version, use `dot ai family rollback ahub`.
+
+### Switch from a standalone Bun install
+
+Before running `ahub setup` with Suite or dotfiles, confirm that `asuite list` shows an active `ahub`. Check `command -v ahub` and `bun pm bin -g`. If you previously installed the package globally with Bun, remove that copy with `bun remove -g @staix/agent-hub` before setup. Keep the Bun runtime installed.
+
+Open a fresh shell with `$HOME/.local/bin` first on `PATH`. If the installer preserved the old executable, rerun `asuite install ahub` or `dot ai family install ahub` after removing the Bun copy. Verify the managed launcher with `command -v ahub` and compare `ahub version` with `asuite list`. Run `ahub setup` only after these checks pass, then restart affected Claude sessions.
+
 - Moving from a bun install to dotfiles, `ahub setup` can refuse with `refused marketplace removal ... non-user plugin rows were preserved`. Claude still lists an older project- or local-scope agent-hub row (`claude plugin list --json`; after 0.33.0 the refusal names each row). Hub-launched sessions do not load it.
   - Remove it with `claude plugin uninstall agent-hub@agent-hub --scope project`, run from that row's project directory.
   - If the row's project path is your home directory, do not: there the project settings file is `~/.claude/settings.json`. Instead back up `<claude home>/plugins/installed_plugins.json` and delete only that row from it.
@@ -52,12 +84,23 @@ For managed launchers, two-agent task/review work, approvals, graceful shutdown,
 and upgrade or crash recovery, see the [operations guide](operations.md). To
 move a running project to a newer release later, run `ahub upgrade` in a
 terminal in that project: it reviews the plan with you, applies it and follows
-it; other projects keep their version. It then names the `bun add -g` and
-`ahub setup` step when your global CLI or plugin is older than the new daemon.
+it. Other projects keep their version. If your CLI or plugin is older than
+the daemon, follow the [installer-specific steps](#choose-the-matching-upgrade-command).
 A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
 --all-stopped --to <version>` does that for every stopped project at once
 (`--dry-run` lists each one first).
+
+### Choose the matching upgrade command
+
+The `bun add -g` commands in the version notes below apply only to standalone Bun installs. For Suite or dotfiles, substitute the matching command whenever a note, `ahub upgrade` or `ahub doctor` suggests a global Bun install or asks you to update the CLI "the way it was installed". Do not add a second copy with Bun.
+
+| Installer | Current release | Exact release example |
+|---|---|---|
+| Agent Suite | `asuite update ahub` | `asuite install ahub --version 0.63.0` |
+| dotfiles | `dot ai family update ahub` | `dot ai family install ahub --version 0.63.0` |
+
+Replace `0.63.0` with the requested version. Check `ahub version` and run `ahub setup` in your terminal after either update.
 
 ## Upgrading to 0.63.0
 
@@ -65,7 +108,7 @@ Nothing changes until you use something new, with four exceptions that apply on 
 
 Pi 1.10.0 is a verified version and needs no `ahub agents trust` (#2153). The board and `ahub status` read less on a project with many tasks or tracked files (#2161, #2160, #2158, #2159).
 
-`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.63.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: use the [matching upgrade command](#choose-the-matching-upgrade-command) or, for a standalone Bun install, `bun add -g @staix/agent-hub@0.63.0`. Then run `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.62.0
 
