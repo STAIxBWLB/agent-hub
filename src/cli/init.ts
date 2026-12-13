@@ -99,7 +99,7 @@ function sharedIgnoreRepository(cwd: string, unknown = false): { gitDir: string;
   return { gitDir, root: realPath(root) };
 }
 /** Git evaluates planned project rules in a disposable worktree; the real index/config are never written. */
-function verifySharedIgnores(cwd: string, text: string, tracked: readonly string[], repository: ReturnType<typeof sharedIgnoreRepository>): void {
+function verifySharedIgnores(cwd: string, text: string, tracked: readonly string[], repository: ReturnType<typeof sharedIgnoreRepository>, protectedPaths?: readonly string[]): void {
   if (!repository || repository.root !== realPath(cwd)) return;
   const { gitDir } = repository;
   const excludes = hubGitSync(["config", "--path", "--get", "core.excludesFile"], { cwd, encoding: "utf8", timeout: 3000 });
@@ -113,13 +113,14 @@ function verifySharedIgnores(cwd: string, text: string, tracked: readonly string
     mkdirSync(join(scratch, ".agenthub"));
     const nested = join(cwd, ".agenthub", ".gitignore");
     if (existsSync(nested)) writeFileSync(join(scratch, ".agenthub", ".gitignore"), readFileSync(nested, "utf8"));
-    const protectedPaths = [".agenthub/state/", ".agenthub/config.local.json", ".agenthub/routing.local.toml", ...SHARED_CONFIG.filter(name => !tracked.includes(name)).map(name => `.agenthub/${name}`)];
-    for (const path of [...tracked.map(name => `.agenthub/${name}`), ...protectedPaths]) {
+    const pathsToIgnore = protectedPaths ?? [".agenthub/state/", ".agenthub/config.local.json", ".agenthub/routing.local.toml", ...SHARED_CONFIG.filter(name => !tracked.includes(name)).map(name => `.agenthub/${name}`)];
+    const trackedPaths = new Set(tracked.map(name => `.agenthub/${name}`));
+    for (const path of [...trackedPaths, ...pathsToIgnore]) {
       const verdict = hubGitSync([...excludeArgs, `--git-dir=${gitDir}`, `--work-tree=${scratch}`, "check-ignore", "-v", "-z", "--no-index", "--stdin"], { cwd: scratch, encoding: "utf8", timeout: 3000, input: `${path}\0` });
       if (verdict.status !== 0 && verdict.status !== 1) throw new Error("git could not evaluate the planned ignore rules; run git status and retry ahub init");
       const [source, line, pattern] = verdict.stdout.split("\0");
       const ignored = verdict.status === 0 && pattern !== undefined && !pattern.startsWith("!");
-      if (tracked.includes(path.slice(".agenthub/".length)) ? ignored : !ignored)
+      if (trackedPaths.has(path) ? ignored : !ignored)
         throw new Error(`${path} ${ignored ? `is ignored by ${source}:${line}:${pattern}` : "would be exposed by the planned rules"}; change the project ignore rule and retry ahub init`);
     }
   } catch (error) {
@@ -449,6 +450,12 @@ function changes(cwd: string, requestedName?: string, shadow = false, releaseGua
   const actionPolicyChange = settings ? actionPolicyInheritanceChange(cwd, settings) : undefined;
   if (actionPolicyChange && settings?.machineActionPolicyEnabled !== undefined) {
     const path = actionPolicyChange.path;
+    const ignorePath = join(cwd, ".gitignore");
+    const plannedIgnore = changed.find(entry => entry.path === ignorePath && entry.next !== undefined)?.next
+      ?? (existsSync(ignorePath) ? readFileSync(ignorePath, "utf8") : "");
+    const ignoreRepository = sharedIgnoreRepository(cwd);
+    if (!ignoreRepository || ignoreRepository.root !== realPath(cwd)) throw new Error("action-policy inheritance could not verify ignore rules at this project root; run ahub init from the repository root and retry; nothing was written");
+    verifySharedIgnores(cwd, plannedIgnore, [], ignoreRepository, [".agenthub/config.local.json"]);
     const row = changed.find(entry => entry.path === path && entry.next !== undefined);
     const before = row?.next ?? (existsSync(path) ? readFileSync(path, "utf8") : "{}\n");
     let current: unknown;

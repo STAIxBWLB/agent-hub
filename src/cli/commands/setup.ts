@@ -32,12 +32,20 @@ export async function run(context: CommandContext) {
       if (identity.role !== "console" || liveTest || delegatedPeer || recoveryLauncherCurrent) return fail("only the person may choose the machine action-policy default; run ahub setup from your own terminal");
       if (actionPolicyArgs.rest.some(arg => arg !== "--yes")) return fail("--action-policy-enabled is a standalone machine-default choice; run ahub help setup, then rerun with only that choice; nothing was written");
       const home = hubHome();
-      const roots = [...registeredProjects(home).map(project => project.root), cwd];
+      const registryFailure = (error: unknown): never => fail(`project registry could not be read (${error instanceof Error ? error.message : String(error)}); inspect and restore valid registry state, then rerun ahub setup; the machine preference was not changed`);
+      let roots: string[];
+      try { roots = [...registeredProjects(home).map(project => project.root), cwd]; }
+      catch (error) { return registryFailure(error); }
       const initial = readMachineActionPolicyDefault(home, roots);
       if (initial.notice === ACTION_POLICY_HOME_SCOPE_NOTICE) return fail(`${ACTION_POLICY_HOME_SCOPE_REFUSAL}; see ahub help setup`);
-      const registry = new Registry();
+      let registry: Registry;
+      try { registry = new Registry(); }
+      catch (error) { return registryFailure(error); }
       try {
-        const currentRoots = [...registry.list().map(project => project.root), cwd];
+        let currentRows;
+        try { currentRows = registry.list(); }
+        catch (error) { return registryFailure(error); }
+        const currentRoots = [...currentRows.map(project => project.root), cwd];
         const expectedFingerprint = readMachineActionPolicyDefault(home, currentRoots).fingerprint;
         let line: string;
         try {

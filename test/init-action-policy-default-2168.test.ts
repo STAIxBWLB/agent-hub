@@ -164,6 +164,23 @@ test("without a Git repository, init previews and loads the shipped true fallbac
   expect(loadConfig(cwd).action_policy?.enabled ?? true).toBe(true);
 });
 
+test("init refuses machine inheritance when a nested ignore rule exposes config.local.json", async () => {
+  const p = fixture(), cwd = p.repo("nested-ignore");
+  setupActionPolicyDefault(p.home, [cwd], false);
+  mkdirSync(join(cwd, ".agenthub"));
+  writeFileSync(join(cwd, ".agenthub", ".gitignore"), "!config.local.json\n");
+
+  const refused = await p.run(cwd, ["--no-jcode-home"]);
+  expect(refused.code, output(refused)).not.toBe(0);
+  expect(output(refused)).toContain(".agenthub/config.local.json would be exposed");
+  expect(output(refused)).toContain("nothing was written");
+  expect(existsSync(p.local(cwd))).toBe(false);
+  expect(existsSync(join(cwd, ".agenthub/config.json"))).toBe(false);
+  expect(existsSync(join(cwd, "AGENTS.md"))).toBe(false);
+  expect(existsSync(join(cwd, ".gitignore"))).toBe(false);
+  expect(readFileSync(join(cwd, ".agenthub", ".gitignore"), "utf8")).toBe("!config.local.json\n");
+});
+
 test("init ignores a valid-looking preference when the hub home is inside another registered project", async () => {
   const p = fixture(), registered = p.repo("registered"), home = join(registered, ".agenthub", "hub-home");
   mkdirSync(home, { recursive: true, mode: 0o700 });

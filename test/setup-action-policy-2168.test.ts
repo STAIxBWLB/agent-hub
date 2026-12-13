@@ -113,7 +113,10 @@ test("setup reports registry read failures without blaming the preference file",
   writeFileSync(join(p.home, "registry.db"), "not a sqlite database");
   const result = await p.run(["setup", "--action-policy-enabled", "false"]);
   expect(result.code, output(result)).not.toBe(0);
+  expect(output(result)).toContain("project registry could not be read");
   expect(output(result)).toContain("database");
+  expect(output(result)).toContain("inspect and restore valid registry state");
+  expect(output(result)).toContain("rerun ahub setup");
   expect(output(result)).not.toContain("sidecar is unsafe or changed");
   expect(existsSync(join(p.home, "action-policy-default.json"))).toBe(false);
 });
