@@ -1383,9 +1383,10 @@ interactive session (`conductorEligible` and a non-headless start mode, read the
 the loader and `ahub doctor` read them, so `config.local.json` wins over the shared
 file), a planner needs a planner-eligible kind, a reviewer a kind that can receive
 `hub_review`. `--conductor none` leaves the person conducting from `ahub console`;
-`--reviewer person` writes no reviewer peer, and the init summary says reviews go to the
-person. Moving the conductor writes both peers in one change, so the single-holder rule
-is not tripped. A `planner` setting, or a `config.local.json` `roles` entry for a peer
+`--reviewer person` leaves the audit-only reviewer role without a peer holder.
+AREV still reviews submissions, and the person can override the verdict with
+hub_review. Moving the conductor writes both peers in one change, so the
+single-holder rule is not tripped. A `planner` setting, or a `config.local.json` `roles` entry for a peer
 the choice would change, would outrank the write, so init refuses it and names the key.
 `--dry-run` shows each changed peer as a `roles.<peer>` row. The guided prompt asks the
 three after the agents question, offering only eligible peers with installed agents first
@@ -1491,8 +1492,10 @@ routing, a reservation, `ahub task assign` and `hub_task_accept` all refuse it b
   it (#1427): a re-filed `hub_task_done` whose branch tip is still the
   commit the hub recorded completes, pushing nothing when the remote already has it, so a push or PR step that
   failed after the hub's own commit is finished by the next call rather than repeated (#2002). After the push the hub opens a draft PR,
-  or reuses the open PR for that exact branch and head, records the PR and head, and reports both; only the authorized operator marks
-  the AREV-approved draft ready. The owner reads the PR's review threads and required checks at the recorded head with
+  or reuses the open PR for that exact branch and head, records the PR and head, and reports both;
+  only the authorized operator marks a draft ready after AREV approval or an
+  authorized override verdict. The owner reads the PR's review threads and
+  required checks at the recorded head with
   `hub_task_pr {id}` and replies to one thread with `hub_task_pr_reply {id, pr, thread, body}`; both run on the host,
   thread text comes back marked untrusted, and a private turn or PII task is refused (#2002). Only the network calls (that probe, the default-branch `ls-remote` and the push) keep the person's credential helper, so an HTTPS remote authenticates; every other git call clears it, and a repository config naming `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof`, `remote.*.pushurl` or `remote.*.uploadpack` refuses the worktree (#2039, #1427). The two probes
   are bounded at 20 s rather than the push's 90 s, so a slow remote costs a probe. A branch that moved is accepted only when `git patch-id --stable` gives the recorded commit and the new tip the same patch, each against its own parent, and the new tip's parent is an ancestor of origin's default branch — the rebase onto that branch that resolved a conflict outside the change, so nothing was inserted below the tip — and the new tip is recorded then; any other move is refused naming both checks, and the hub never force-pushes. A failed git step

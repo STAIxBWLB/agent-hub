@@ -24,6 +24,8 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 - **Brief.** `review_brief` builds its file list, exclusions and rule groups from the arev packet core for the same head and merge base. Hub-only sections (symbols, spec report, risk tier, structure budget, plan conformance, security pass) stay in the hub and are appended as hub sections.
 - **One answer per head.** Each `hub_review` bound to a task head records through the arev core's record function (the same validation as `arev record`, never a raw `appendEvent`, never a child process) into the ledger the hub already owns (`$AGENTHUB_HOME/review/<project-id>/`): reviewer = the reviewing peer and its model family, implementer = the task owner, verdict and findings as filed. A later disposition of a hub finding appends an arev resolution event, never a rewrite. Then `arev gate --head <task head>` and the hub verdict agree.
 - **`unmet` items.** A `hub_review` whose `unmet` items have no structured finding records each item as a blocking finding with a semantic id `compliance:unmet-<item slug>` (never positional). `arev gate` ignores the verdict word and fails only on open blocking findings and its other conditions, so a verdict-only record would pass a head the hub rejected. Each item is settled with `arev resolve`. Agent-review 0.22.0 refuses an approval that carries an open blocking finding, so the ledger verdict is `approved` only when no mapped finding (structured, unmet or the rejection fallback) is open and blocking, and `changes_requested` otherwise; the board keeps the verdict the reviewer gave, and `arev gate` fails until each item is settled (#2024). A person's accepted finding is always recorded open and then resolved `accepted` after the record is written, never written as fixed. Known limitation: agent-review counts a head as a review round when its record has an open blocker at record time and ignores later resolutions, so a person's approval that accepts a new important finding counts as a round until agent-review counts accepted resolutions (STAIxBWLB/agent-review#205).
+**Current status (since 0.58.0, #2004).** This historical reviewer-selection proposal is superseded. AREV reviews submitted PRs; a peer receives a review request only after explicit assignment as the named reviewer.
+
 - **Reviewer selection.** Import arev's pure `chooseHost` ordering (implementer skipped, chosen only when it is the last one left). The hub supplies the candidates: peers online, within budget and allowed by the family rule. Tasks without a PR pass the task id where the PR number goes. The chosen peer and its model family go into the record. The hub keeps routing and budget authority.
 - **Privacy.** A `[pii]` task or a private turn never produces a packet, record or copy outside the hub. Its head has no arev record, so `arev gate` does not pass it; the hub states that in the task view. The hub screens the filed head's changed paths against the project privacy policy before spawning and pins the checked base and head for PR reviews. A no-PR checkout can still move between that check and packet construction until agent-review#222 adds local subject pins.
 - **Lineage.** Add `arev` to `EXECUTION_PRODUCERS` so a task can point at a review record (`ExecutionReferenceV1`).
@@ -42,6 +44,8 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 - [x] For an approved and a changes_requested `hub_review` on a fixture repository, `arev gate --head <head>` gives the matching answer, and a later finding resolution changes it as `arev gate` defines.
 - [x] A `[pii]` task review writes nothing under the arev ledger, packet or copy paths (test asserts the directory is unchanged).
 - [x] A `hub_review` with `unmet` items and no findings makes `arev gate` fail until each `compliance:unmet-*` finding is resolved.
+**Current status (since 0.58.0, #2004).** This historical acceptance criterion is superseded. AREV reviews submitted PRs; a peer receives a review request only after explicit assignment as the named reviewer.
+
 - [x] Reviewer choice for a fixture pool matches `chooseHost` for the same candidates, and the record names the chosen peer and family.
 - [x] `arev` is an accepted execution producer and round-trips through `parseExecutionReference`.
 - [x] `docs/addons/open-code-review.md` says retired; stored `tooling` events with `open-code-review` still parse.
@@ -57,6 +61,8 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 ## Decisions
 
 - 2026-12-03: The hub records through the imported arev core record function, not `appendEvent` and not an `arev record` child process. Basis: owner approved the recommendation; a child process needs a report file and packet on disk and has the same lock gap (agent-review#127).
+**Current status (since 0.58.0, #2004).** This dated reviewer-ordering decision is preserved as history and superseded for current routing. AREV reviews submitted PRs; a peer receives a review request only after explicit assignment as the named reviewer.
+
 - 2026-12-03: Reviewer ordering comes from arev `chooseHost`; the candidate list stays hub policy. Basis: owner approved the recommendation; keeps one rotation rule without moving routing out of the hub.
 - 2026-12-03: `unmet` items without findings become blocking `compliance:unmet-<slug>` findings. Basis: owner approved the recommendation; `arev gate` does not read the verdict (`src/gate.ts` pass conditions in agent-review 0.12.0).
 
@@ -67,7 +73,11 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 
 The owner approved V4 on 2026-12-04. Agent-review 0.17.1 publishes
 `@staix/agent-review/core` with `CORE_CONTRACT = "1.0.0"` and
-`@staix/agent-review/fixtures/review-cases.json`. The hub declares agent-review as the floor range `>=0.25.0 <1.0.0` (#2024; 0.17.1 at approval, exact pins until 0.24.0). The floor is the first release that publishes `coreContract` in its package.json and accepts the expect flags the hub sends. The hub checks `CORE_CONTRACT` before building review packets, writing or resolving ledger records, starting an automated review, or walking the reviewer pool. Unsupported majors refuse with `asuite update arev ahub` as the repair command. Majors 2 and 3 are supported (#2131). Hub commands and board reads remain available. Recovery reads `coreContract` from the staged package.json (never from `src/core.ts`) and accepts an installed agent-review that is in range with a supported contract; a legacy exact pin from before 0.25.0 predates the field and keeps only its exact-version check. A new contract major is a reviewed raise. `test/arev-core-contract.test.ts` tests the range. Agent-review 1.0.0 waits for
+`@staix/agent-review/fixtures/review-cases.json`. The hub declares agent-review as the floor range `>=0.25.0 <1.0.0` (#2024; 0.17.1 at approval, exact pins until 0.24.0). The floor is the first release that publishes `coreContract` in its package.json and accepts the expect flags the hub sends.
+
+**Current status (since 0.58.0, #2004).** The historical reviewer-pool walk mentioned below is superseded. AREV reviews submitted PRs; a peer receives a review request only after explicit assignment as the named reviewer.
+
+The hub checks `CORE_CONTRACT` before building review packets, writing or resolving ledger records, starting an automated review, or walking the reviewer pool. Unsupported majors refuse with `asuite update arev ahub` as the repair command. Majors 2 and 3 are supported (#2131). Hub commands and board reads remain available. Recovery reads `coreContract` from the staged package.json (never from `src/core.ts`) and accepts an installed agent-review that is in range with a supported contract; a legacy exact pin from before 0.25.0 predates the field and keeps only its exact-version check. A new contract major is a reviewed raise. `test/arev-core-contract.test.ts` tests the range. Agent-review 1.0.0 waits for
 this adoption to verify the contract.
 
 Agent-review 0.17.3 pins `@staix/mcp-stdio` 1.3.0 and `@staix/cli-output` 0.1.6. The hub's locked
@@ -78,6 +88,8 @@ agent-mem 0.50.0 uses mcp-stdio 1.2.1 and the same cli-output 0.1.6, so the depe
 1. Hub task 1313 promotes this specification.
 2. Hub task 1314 pins the core, checks the contract, adopts findings, anchors and the shared fixture, and updates the runtime dependency convention in `AGENTS.md`. Recovery captures the AREV core source and manifest with its reviewed siblings, and pruning recognizes that captured layout.
 3. Hub task 1348 adopts packet data in review briefs (done in PR #1934; it replaced hub task 1315).
+**Current status (since 0.58.0, #2004).** This historical delivery step is superseded for reviewer selection. AREV reviews submitted PRs; a peer receives a review request only after explicit assignment as the named reviewer.
+
 4. Hub task 1346 adopts `chooseHost` for declared-kind rotation, adds the `arev` execution producer and retires the OCR note. Hub instance admission and reviewer continuity remain local policy. Step 4 can run alongside step 3 after step 2.
 5. Hub task 1349 integrates recording and resolution with the AREV ledger and tests gate parity (done; it replaced hub tasks 1317, 1318 and 1347: `src/hub/review-ledger.ts`, `test/review-ledger.test.ts`).
 

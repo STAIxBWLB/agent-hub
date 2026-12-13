@@ -150,7 +150,7 @@ export function roleSummaryLines(choices: Partial<Record<RoleKey, unknown>>): st
   if (conductor === NO_CONDUCTOR) lines.push("- Conductor: none. You conduct from ahub console.");
   else if (typeof conductor === "string") lines.push(`- Conductor: ${conductor}. It must run interactively; ahub doctor shows who holds each role.`);
   if (Array.isArray(planner)) lines.push(`- Planner: ${planner.join(", ")}.`);
-  if (reviewer === PERSON_REVIEWS) lines.push("- Reviewer: person. No peer holds the reviewer role, so reviews go to you.");
+  if (reviewer === PERSON_REVIEWS) lines.push("- Reviewer: person. No peer holds the reviewer role, so reviews go to you. AREV still reviews submissions; you can override its verdict.");
   else if (Array.isArray(reviewer)) lines.push(`- Reviewer: ${reviewer.join(", ")}.`);
   return lines;
 }
