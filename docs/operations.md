@@ -1610,8 +1610,11 @@ Held bodies use the current public queue projection. Private/missing tasks and p
 An explicit Claude push-channel session can settle or discard its own accepted row with the shown revision and a public-safe reason, but an `accepted` receipt still means transport acceptance only. If the session sends neither native completion nor an explicit disposition within `bus.accepted_settle_ms`, the next maintenance sweep moves the row to `needs_review` with a fixed timeout cause; no replay occurs. The default is ten minutes (range 1,000-86,400,000 ms). A live `hub_inbox` result includes that session's own accepted and held row ids and revisions, including when the accepted delivery blocks pulling, so it can inspect the row and use `hub_delivery_resolve`. If held metadata cannot be read, the response carries a fixed unavailable sentinel; the plugin keeps any pulled messages and directs the session to `ahub queue list --peer <peer-id>`, without exposing the metadata error. Important, task and review timeouts publish one status notice to the configured conductor with only delivery id, peer id and revision when `conductor.feed` is on; `feed: off` remains the existing opt-out, and no conductor role is forced. The timeout row is excluded from task-state superseding and remains visible until a person or the explicit channel session records a disposition. Recovery refuses a target without `accepted_delivery_settlement` while such a timeout row is retained; projects without one remain compatible with older targets. The row transition is durable before notice publication; if the hub crashes or notice publication is refused by journal storage after the transition, the held row remains authoritative and visible and the host does not invent a replay path.
 
 AREV handles PR review on task submission (#2004). If a run is unavailable, the
-task stays in review; the person or configured conductor can use `hub_review`
-after `arev resolve` or as an override. Peers are not assigned PR-review work.
+task stays in review. The person can record a verdict directly with `hub_review`
+after `arev resolve`; a configured conductor can explicitly name a task reviewer
+with `hub_task_assign` (`role: reviewer`), and that task's current reviewer then
+records the verdict with `hub_review`. No peer reviewer is assigned automatically,
+though explicit assignment is available.
 A `[classes.review]` table still loads with one deprecation notice and routes
 nothing: it chooses no owner of a review-class card. The `reviewer` role is
 audit-only: it verifies and settles `hub_audit_report` findings for a peer other
@@ -1746,9 +1749,11 @@ causal coverage remains unverified. See [the address contract](design/execution-
 ## A task and its AREV review
 
 Choose an owner explicitly. AREV reviews each submitted task head; no peer reviewer
-is assigned automatically. The person or configured conductor can use `hub_review`
-after `arev resolve` or when the AREV run is unavailable. Inspect the task before
-work begins:
+is assigned automatically. The person can record a verdict with `hub_review` after
+`arev resolve` or when the AREV run is unavailable. A configured conductor can
+explicitly name a task reviewer with `hub_task_assign` (`role: reviewer`); that
+task's current reviewer records the verdict with `hub_review`. Inspect the task
+before work begins:
 
 ```bash
 ahub task propose implement "Update the parser" --owner codex --path src/parser.ts
@@ -1769,8 +1774,10 @@ keep the whole title and the full SDLC advice.
 
 The owner accepts with `hub_task_accept`, makes the change, and reports with
 `hub_task_done` including a summary and refs. AREV records the review verdict from
-its ledger. The person may use `ahub review`, and the configured conductor may use
-`hub_review`, for an explicit override. A console review uses:
+its ledger. The person may record an override with `hub_review`. A configured
+conductor starts an explicit override by naming a reviewer with `hub_task_assign`
+(`role: reviewer`); that task's current reviewer then records the verdict with
+`hub_review`. A console review uses:
 
 ```bash
 ahub review <task-id> approved "verified against the requested behavior"
@@ -1800,8 +1807,10 @@ The same head, a malformed SHA, another owner or a running check refuse without
 effect, and a verdict started on the old request no longer applies. Reopening an
 approval first reads the PR state with `gh`: a merged PR, an unreadable state or a
 private task with a linked PR refuses without effect, and an approved task with no
-reviewer goes to the person. The person or configured conductor may instead record an override with `hub_review`
-`changes_requested`, which returns the task to its owner.
+reviewer goes to the person. The person may record an override with `hub_review`
+`changes_requested`, which returns the task to its owner. A configured conductor
+may first name a reviewer with `hub_task_assign` (`role: reviewer`); that task's
+current reviewer then records the verdict with `hub_review`.
 
 While the project root checkout is on a branch other than its default
 (`origin/HEAD`, else `main`), finishing a task adds `the main checkout is on

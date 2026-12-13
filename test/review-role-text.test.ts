@@ -8,14 +8,15 @@ const peerPrReviewOffer = [
   /\bpeer receives a review request\b/i,
 ];
 
-test("review role text is audit-only and hub_review is a person/conductor override", () => {
+test("review role text is audit-only and overrides use the person or assigned reviewer", () => {
   const reviewDescription = TASK_TOOLS.find(tool => tool.name === "hub_review")?.description;
   expect(reviewDescription).toBeDefined();
   const description = reviewDescription ?? "";
   expect(ROLE_TEXT.reviewer).toContain("audit-only");
   expect(ROLE_TEXT.reviewer).toContain("hub_audit_report");
   expect(ROLE_TEXT.reviewer).toContain("you are not offered review work");
-  expect(description).toContain("person or configured conductor's explicit override");
+  expect(description).toContain("Record a task verdict directly as the person or as the task's current reviewer");
+  expect(description).toContain("naming a reviewer with `hub_task_assign` (role reviewer)");
   expect(description).toContain("after `arev resolve`");
   expect(description).toContain("when the AREV run is unavailable");
 

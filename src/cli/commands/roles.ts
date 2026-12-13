@@ -25,6 +25,6 @@ export async function run(context: CommandContext) {
       const { status } = await hub.request({ t: "status" });
       const view = rolesView(status);
       if (options.json) return console.log(JSON.stringify(view, null, 2));
-      printOutput(renderRoles(view, options.columns), options.color);
+      printOutput(renderRoles(view, options.columns, typeof status?.version === "string" ? status.version : undefined), options.color);
     } finally { hub.close(); }
   }

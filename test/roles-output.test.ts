@@ -54,7 +54,7 @@ function fixture(status: Record<string, unknown>) {
 }
 
 test("ahub roles prints each rostered peer's settled roles for a person, and --json is the view as data (#1411 T2)", async () => {
-  const f = fixture(STATUS);
+  const f = fixture({ ...STATUS, version: "0.58.0" });
   const human = await f.run(["--color=never"], f.project, { COLUMNS: "200" });
   expect(human.code, human.stderr).toBe(0);
   expect(parses(human.stdout)).toBe(false);
@@ -81,9 +81,12 @@ test("ahub roles run from a task worktree without .agenthub prints what the proj
 });
 
 test("ahub roles reports AREV review policy; an older hub reads as unknown (#1411 T2)", () => {
-  const line = (reviewFallback: unknown, planner: unknown = { peers: ["claude"], source: "roles" }) => text(renderRoles(rolesView({ ...STATUS, planner, reviewFallback }), 200));
-  expect(line({ required: true, sameFamily: "fallback" })).toContain("PR review: AREV; no peer reviewer is assigned automatically");
-  expect(line({ required: true, sameFamily: "never" })).toContain("PR review: AREV; no peer reviewer is assigned automatically");
-  expect(line({ required: false, sameFamily: "fallback" }, { peers: [], source: "none" })).toContain("PR review: AREV; no peer reviewer is assigned automatically");
-  expect(line(undefined)).toContain("unknown: this hub does not report it");
+  const line = (reviewFallback: unknown, version?: string, planner: unknown = { peers: ["claude"], source: "roles" }) => text(renderRoles(rolesView({ ...STATUS, planner, reviewFallback }), 200, version));
+  expect(line({ required: true, sameFamily: "fallback" }, "0.58.0")).toContain("PR review: AREV; no peer reviewer is assigned automatically");
+  expect(line({ required: true, sameFamily: "never" }, "0.58.0")).toContain("PR review: AREV; no peer reviewer is assigned automatically");
+  expect(line({ required: false, sameFamily: "fallback" }, "0.58.0", { peers: [], source: "none" })).toContain("PR review: AREV; no peer reviewer is assigned automatically");
+  expect(line({ required: true, sameFamily: "fallback" }, "0.57.0")).toContain("PR review: unknown: upgrade the running hub to confirm PR-review routing");
+  expect(line({ required: true, sameFamily: "fallback" })).toContain("PR review: unknown: upgrade the running hub to confirm PR-review routing");
+  expect(line({ required: true, sameFamily: "fallback" }, "not-a-version")).toContain("PR review: unknown: upgrade the running hub to confirm PR-review routing");
+  expect(line(undefined, "0.58.0")).toContain("unknown: this hub does not report it");
 });
