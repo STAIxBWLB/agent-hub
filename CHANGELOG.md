@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.63.0
+
+- Release N-1 for 0.63.x is published 0.62.0, which declares agent-mem `>=0.50.0 <1.0.0`; the N-1 fixture lock pins agent-mem 0.50.0 through an override, with control protocol 17 (descriptor floor 16). Wire and protocol, `hub.db` schema, memory store formats and MCP tool names are unchanged and compatible both ways; the one CLI addition is `ahub sdlc audit start --auditor`. Rolling back to 0.62.0 drops that option and `turnId` on the permission, question, `agent_cli`, token and usage export rows, refuses Pi 1.10.0 unless the machine trusts it, and offers review-class cards to the peers of a `[classes.review]` table again.
 - Interactive status batches exact tracked paths during live spec checks and still rechecks the working tree on every request (Refs #2159).
 - Pi 1.10.0 is verified for the model-free extension load, RPC session identity and managed tool receipt path (#2153).
 - Events emitted during a hub-dispatched turn now carry its turn ID on permission, question, `agent_cli`, token and usage rows; schema v1 remains unchanged (Refs #1732).
