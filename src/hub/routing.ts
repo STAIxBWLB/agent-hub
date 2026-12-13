@@ -586,7 +586,9 @@ export function assign(
     if (pii && (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.trust.onPrem !== true) return deny("pii", "pii: on-prem peers only");
     const nativeRouting = (opts.adapterCatalog?.definitionOf ?? definitionOf)(peer, opts.instances)?.routing;
     // Review is a judgment class: pi and local need the boolean local_allowed = true, with or without the deprecated table (#2004). A quoted or numeric value is not consent.
-    if (nativeRouting?.localAllowedRefusal && (task.class === "review" ? policy?.local_allowed !== true : policy?.local_allowed === false)) return deny("policy", nativeRouting.localAllowedRefusal);
+    if (nativeRouting?.localAllowedRefusal && (task.class === "review" ? policy?.local_allowed !== true : policy?.local_allowed === false)) {
+      return deny("policy", task.class === "review" ? "a review card needs local_allowed = true (unquoted) under [classes.review] in .agenthub/routing.toml for this peer, or name another owner" : nativeRouting.localAllowedRefusal);
+    }
     if (nativeRouting?.longContext === "backend-limit" && task.signals.includes("long_context")) {
       const backend = policy?.pi_backend ?? "dgx";
       const limit = backend === "mlx" ? routing.pi.mlx_max_context_tokens : routing.pi.dgx_max_context_tokens;

@@ -131,10 +131,11 @@ export function projectEventRow(line: string): EventExportFields | undefined {
   const task = kind === "task" ? raw.id : (kind === "envelope" || kind === "stale") && typeof raw.task === "string" && /^[1-9][0-9]*$/.test(raw.task) ? Number(raw.task) : raw.task;
   if (kind === "task" && (!nonnegative(task) || task === 0)) return undefined;
   const pii = raw.pii === true || kind === "pii_screen" && raw.label === "pii";
-  // #1732: the kinds that gained turnId there leave it off a PII row, which keeps taskId and usage counts.
-  const attributed = !pii && (kind === "permission" || kind === "question" || kind === "agent_cli" || kind === "tokens" || kind === "usage");
+  const attributed = kind === "permission" || kind === "question" || kind === "agent_cli" || kind === "tokens" || kind === "usage";
   const turn = attributed || kind === "turn_start" || kind === "turn_end" || kind === "supervision_turn" || kind === "route" ? raw.turn : kind === "route_outcome" ? raw.turnId : undefined;
   if (turn !== undefined && (typeof turn !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.#_:-]{0,127}$/.test(turn))) return undefined;
+  // #1732: the kinds that gained turnId there leave it off a PII or private row, which keeps taskId and usage counts.
+  const turnId = attributed && (pii || raw.private === true) ? undefined : turn;
   const usage: Usage = {};
   if (kind === "tokens") {
     if (!nonnegative(raw.n)) return undefined;
@@ -150,7 +151,7 @@ export function projectEventRow(line: string): EventExportFields | undefined {
   return {
     at: new Date(at).toISOString(), kind,
     ...(nonnegative(task) && task > 0 ? { taskId: task } : {}),
-    ...(typeof turn === "string" ? { turnId: turn } : {}),
+    ...(typeof turnId === "string" ? { turnId } : {}),
     ...(Object.keys(usage).length ? { usage } : {}),
     ...(pii ? {} : labels(kind, raw)),
     pii,

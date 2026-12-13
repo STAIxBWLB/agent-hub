@@ -68,6 +68,10 @@ test("the events export projects turn for all attributed event rows", () => {
     const projected = row(kind, { ...fields, turn: "local#abc.1", pii: true });
     expect(projected, kind).toMatchObject({ kind, pii: true });
     expect(projected, kind).not.toHaveProperty("turnId");
+    // A private question can have no task, so only the private mark is there to say so.
+    expect(row(kind, { ...fields, turn: "local#abc.1", private: true }), kind).not.toHaveProperty("turnId");
+    // A damaged turn is unparsed on these rows as on a public one, never a quiet pass.
+    for (const mark of [{}, { pii: true }, { private: true }]) expect(row(kind, { ...fields, turn: 7, ...mark }), kind).toBeUndefined();
   }
   expect(row("usage", { peer: "local", source: "omniroute", id: "u1", inputTokens: 3, turn: "local#abc.1", pii: true })?.usage).toEqual({ inputTokens: 3 });
   const ofTask = row("usage", { peer: "local", source: "omniroute", id: "u1", inputTokens: 3, task: 7, turn: "local#abc.1", pii: true });
