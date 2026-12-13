@@ -148,3 +148,59 @@ test("a down adec writes no shadow note, and a real abstain is recorded as one",
   await Bun.sleep(150);
   expect(JSON.stringify(abstain.board.get(t2.id) ?? {})).toContain("adec abstain beside implement");
 });
+
+test("#1976 approval before a shadow reply labels the right decision exactly once", async () => {
+  const pending = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
+  const labels: unknown[] = [];
+  let index = 0;
+  const endpoint = "http://127.0.0.1:8740/v1/systemone";
+  const t = new TriageAdec({ mode: () => "shadow", endpoint: () => endpoint, log: () => {},
+    fetch: (async (url, init) => {
+      if (url === endpoint) return pending[index++]!.promise;
+      labels.push(JSON.parse(String(init?.body)));
+      return Response.json({ ok: true });
+    }) as typeof fetch });
+  const question = { title: "same", detail: "private text", pii: true, current: "implement" as const };
+  const first = t.ask(question, 1), second = t.ask(question, 2);
+  await t.settled(question.title, question.detail, "plan", 1);
+  await t.settled(question.title, question.detail, "plan", 1);
+  expect(labels).toEqual([]);
+  pending[1]!.resolve(Response.json(reply("implement", false, "second")));
+  await second;
+  expect(labels).toEqual([]);
+  pending[0]!.resolve(Response.json(reply(null, true, "first")));
+  await first;
+  await t.settled(question.title, question.detail, "test", 2);
+  await t.settled(question.title, question.detail, "plan", 1);
+  expect(labels).toEqual([{ id: "first", label: "plan" }, { id: "second", label: "test" }]);
+});
+
+test("#1976 a failed shadow question cannot label a future one, and switching off suppresses a late label", async () => {
+  let mode: TriageAdecMode = "shadow";
+  const endpoint = "http://127.0.0.1:8740/v1/systemone";
+  let response = Promise.withResolvers<Response>();
+  const labels: unknown[] = [];
+  const t = new TriageAdec({ mode: () => mode, endpoint: () => endpoint, log: () => {},
+    fetch: (async (url, init) => {
+      if (url === endpoint) return response.promise;
+      labels.push(init?.body);
+      return Response.json({ ok: true });
+    }) as typeof fetch });
+  const q = { title: "t", detail: "", pii: false, current: undefined };
+  const failed = t.ask(q);
+  await t.settled("t", "", "plan");
+  response.resolve(new Response("failed", { status: 500 }));
+  await failed;
+  response = Promise.withResolvers<Response>();
+  const next = t.ask(q);
+  response.resolve(Response.json(reply("test", false, "fresh")));
+  await next;
+  expect(labels).toEqual([]);
+  response = Promise.withResolvers<Response>();
+  const last = t.ask({ ...q, title: "off" });
+  await t.settled("off", "", "test");
+  mode = "off";
+  response.resolve(Response.json(reply("test", false, "disabled")));
+  await last;
+  expect(labels).toEqual([]);
+});

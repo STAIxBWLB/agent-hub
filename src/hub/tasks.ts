@@ -2783,7 +2783,7 @@ export class Tasks {
     if (adecShadow && this.d.triage?.adec) {
       // The class adec named, or `abstain`, beside the hub's own; never the text. A failure records nothing.
       const shadowTask = task.id, own = cls;
-      void this.d.triage.adec.ask(adecShadow).then(answer => {
+      void this.d.triage.adec.ask(adecShadow, shadowTask).then(answer => {
         if (!answer.cls && !answer.abstain) return; // a down, slow or malformed adec is not an abstention
         this.d.board.update(shadowTask, "hub", "adec shadow", {}, `adec ${answer.cls ?? "abstain"} beside ${own ?? "no class"} (inference.triage_adec = shadow)`);
       }).catch(() => {});
@@ -7514,7 +7514,7 @@ export class Tasks {
       // Under enforce the class adec itself named is not an outcome: it would label its own answer.
       const adecNamedClass = this.adecNamed.get(next.id);
       this.adecNamed.delete(next.id);
-      if (adecNamedClass !== next.class) void this.d.triage?.adec?.settled(next.title, next.detail, next.class).catch(() => {});
+      if (adecNamedClass !== next.class) void this.d.triage?.adec?.settled(next.title, next.detail, next.class, next.id).catch(() => {});
       // #554 H4a: the first verdict is the task-model observation's outcome label; the count stays on the board.
       void this.d.taskModelSettled?.(next.id, { accepted: true, rejections: task.rejections });
       this.writePlannerNotices(next, capacity, next.state === "approved");

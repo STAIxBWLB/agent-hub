@@ -46,19 +46,27 @@ interface TriageAnswer { cls?: TaskClass; id?: string; /** true only when adec i
 
 const key = (title: string, detail: string) => createHash("sha256").update(`${title}\0${detail}`).digest("hex");
 
+interface Decision { endpoint: string; id?: string; label?: string; posting?: boolean }
+
 export class TriageAdec {
   // ponytail: decision ids live in memory, so a restart before approval drops the label; the upgrade is a board field.
-  private readonly ids = new Map<string, string>();
+  private readonly decisions = new Map<string | number, Decision>();
   constructor(private readonly d: TriageAdecDeps) {}
 
   get mode(): TriageAdecMode { return this.d.mode(); }
 
   /** One question. Never throws: a down, slow, abstaining or malformed adec is no answer and the caller keeps its own class. */
-  async ask(input: TriageAsk): Promise<TriageAnswer> {
+  async ask(input: TriageAsk, taskId?: number): Promise<TriageAnswer> {
     const mode = this.d.mode();
     if (mode === "off") return {};
     const endpoint = this.d.endpoint();
     if (!isTriageEndpoint(endpoint)) return {};
+    // A shadow question has a board ID before dispatch. Enforce still runs before the task exists.
+    const k = taskId ?? key(input.title, input.detail);
+    const decision: Decision = { endpoint };
+    this.decisions.delete(k);
+    this.decisions.set(k, decision);
+    while (this.decisions.size > REMEMBERED) this.decisions.delete(this.decisions.keys().next().value!);
     try {
       const body = {
         state: [input.title.slice(0, 500), input.detail.slice(0, 2000)].filter(Boolean).join("\n"),
@@ -72,35 +80,42 @@ export class TriageAdec {
       if (!res.ok) return {};
       const answer = JSON.parse(text) as { answers?: { decision?: { choice?: unknown } }; adec?: { id?: unknown; abstain?: unknown } } | null;
       const id = typeof answer?.adec?.id === "string" ? answer.adec.id : undefined;
-      if (id) this.remember(key(input.title, input.detail), id);
+      if (id && this.decisions.get(k) === decision) {
+        decision.id = id;
+        if (decision.label) await this.post(k, decision);
+      }
       if (answer?.adec?.abstain === true) return { abstain: true, ...(id ? { id } : {}) };
       const cls = CLASSES.find(name => name === answer?.answers?.decision?.choice);
       return { ...(cls ? { cls } : {}), ...(id ? { id } : {}) };
     } catch (error) {
       this.d.log(`triage adec not used: ${(error as Error).name}`);
       return {};
+    } finally {
+      if (!decision.id && this.decisions.get(k) === decision) this.decisions.delete(k);
     }
   }
 
   /** The class a task settled on, posted as the outcome of the decision it was asked under. Id and class only, never text. */
-  async settled(title: string, detail: string, cls: string): Promise<void> {
+  async settled(title: string, detail: string, cls: string, taskId?: number): Promise<void> {
     if (this.d.mode() === "off" || !CLASSES.includes(cls as TaskClass)) return;
-    const k = key(title, detail), id = this.ids.get(k);
-    const endpoint = this.d.endpoint();
-    if (!id || !isTriageEndpoint(endpoint)) return;
-    try {
-      const res = await (this.d.fetch ?? fetch)(labelEndpoint(endpoint), { method: "POST", redirect: "error", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id, label: cls }), signal: AbortSignal.timeout(this.d.timeoutMs ?? TIMEOUT_MS) });
-      await res.text();
-      if (res.ok) this.ids.delete(k);
-    } catch (error) {
-      this.d.log(`triage label not posted: ${(error as Error).name}`);
-    }
+    const k = taskId !== undefined && this.decisions.has(taskId) ? taskId : key(title, detail);
+    const decision = this.decisions.get(k);
+    if (!decision) return;
+    decision.label ??= cls;
+    if (decision.id) await this.post(k, decision);
   }
 
-  private remember(k: string, id: string): void {
-    this.ids.delete(k);
-    this.ids.set(k, id);
-    while (this.ids.size > REMEMBERED) this.ids.delete(this.ids.keys().next().value as string);
+  private async post(k: string | number, decision: Decision): Promise<void> {
+    const { id, endpoint, label } = decision;
+    if (!id || !label || decision.posting || this.d.mode() === "off" || this.d.endpoint() !== endpoint) return;
+    decision.posting = true;
+    try {
+      const res = await (this.d.fetch ?? fetch)(labelEndpoint(endpoint), { method: "POST", redirect: "error", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, label }), signal: AbortSignal.timeout(this.d.timeoutMs ?? TIMEOUT_MS) });
+      await res.text();
+      if (res.ok && this.decisions.get(k) === decision) this.decisions.delete(k);
+    } catch (error) {
+      this.d.log(`triage label not posted: ${(error as Error).name}`);
+    } finally { decision.posting = false; }
   }
 }
