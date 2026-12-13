@@ -61,7 +61,7 @@ test("ahub roles prints each rostered peer's settled roles for a person, and --j
   expect(human.stdout).toContain("planner, reviewer, conductor"); expect(human.stdout).toContain("implementer, verifier");
   expect(human.stdout).toContain("codex-review"); expect(human.stdout).not.toContain("kimi"); // off the roster
   expect(human.stdout).toContain("planner: claude (roles)");
-  expect(human.stdout).toContain("when no reviewer can run: a planner other than the task's owner (claude), another family first, else the person");
+  expect(human.stdout).toContain("PR review: AREV; no peer reviewer is assigned automatically");
   const json = await f.run(["--json"]);
   expect(json.code, json.stderr).toBe(0);
   expect(json.stdout).toBe(JSON.stringify(rolesView({ ...STATUS }), null, 2) + "\n");
@@ -80,10 +80,10 @@ test("ahub roles run from a task worktree without .agenthub prints what the proj
   expect(fromWorktree.stdout).toBe(fromRoot.stdout);
 });
 
-test("who reviews when no reviewer can run follows review.pool and review.same_family; an older hub reads as unknown (#1411 T2)", () => {
+test("ahub roles reports AREV review policy; an older hub reads as unknown (#1411 T2)", () => {
   const line = (reviewFallback: unknown, planner: unknown = { peers: ["claude"], source: "roles" }) => text(renderRoles(rolesView({ ...STATUS, planner, reviewFallback }), 200));
-  expect(line({ required: true, sameFamily: "fallback" })).toContain("the person (review.pool is set)");
-  expect(line({ required: true, sameFamily: "never" })).toContain("a planner of another family than the task's owner (claude), else the person");
-  expect(line({ required: false, sameFamily: "fallback" }, { peers: [], source: "none" })).toContain("the person (no planner)");
+  expect(line({ required: true, sameFamily: "fallback" })).toContain("PR review: AREV; no peer reviewer is assigned automatically");
+  expect(line({ required: true, sameFamily: "never" })).toContain("PR review: AREV; no peer reviewer is assigned automatically");
+  expect(line({ required: false, sameFamily: "fallback" }, { peers: [], source: "none" })).toContain("PR review: AREV; no peer reviewer is assigned automatically");
   expect(line(undefined)).toContain("unknown: this hub does not report it");
 });

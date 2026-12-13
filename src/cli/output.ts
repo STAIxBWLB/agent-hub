@@ -91,23 +91,16 @@ export function rolesView(status: any): RolesView {
   const reviewFallback = fallback && typeof fallback.required === "boolean" ? { required: fallback.required, sameFamily: String(fallback.sameFamily ?? "fallback") } : null;
   return { peers, planner, reviewFallback };
 }
-/** Who reviews when no pool reviewer can run, as routing decides it (src/hub/routing.ts assign()); an older hub sends no settings, so unknown. */
-function reviewFallbackLine(view: RolesView): string {
-  const fallback = view.reviewFallback;
-  if (!fallback || !view.planner) return "unknown: this hub does not report it; upgrade the running hub";
-  if (fallback.required && fallback.sameFamily !== "never") return "the person (review.pool is set)";
-  const planners = view.planner.peers.join(", ");
-  if (!planners) return "the person (no planner)";
-  return fallback.sameFamily === "never"
-    ? `a planner of another family than the task's owner (${planners}), else the person`
-    : `a planner other than the task's owner (${planners}), another family first, else the person`;
+/** PR reviews use AREV; an older hub omits reviewFallback from its status reply. */
+function reviewPolicyLine(view: RolesView): string {
+  return view.reviewFallback ? "AREV; no peer reviewer is assigned automatically" : "unknown: this hub does not report it; upgrade the running hub";
 }
 export function renderRoles(view: RolesView, columns?: number): Span[][] {
   return [
     ...rows(["PEER", "ROLES"], view.peers.map(row => [span(row.peer, peerTone(row.peer), true), span(row.roles.length ? row.roles.join(", ") : "-", row.roles.length ? undefined : "muted")]), columns),
     [],
     ...lines(`planner: ${view.planner ? `${view.planner.peers.join(", ") || "nobody"} (${view.planner.source})` : "unknown"}`, columns),
-    ...lines(`when no reviewer can run: ${reviewFallbackLine(view)}`, columns),
+    ...lines(`PR review: ${reviewPolicyLine(view)}`, columns),
   ];
 }
 export function outputWidth(env: { isTTY: boolean; columns?: number; COLUMNS?: string }): number | undefined {

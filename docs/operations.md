@@ -1323,14 +1323,10 @@ paths a broader rule already ignores.
 
 `ahub roles [--json]` prints each rostered peer's flow roles as the running hub
 settled them (defaults, overrides and ceilings applied), the planner with how it
-was chosen, and a line on who reviews when no reviewer can run. Since 0.58.0
-(#2004) assignment no longer nominates a planner or pool reviewer, so that line
-still names the 0.57.x routing until the role output is updated: the person when
-`review.pool` is set, otherwise a planner other than the task's owner (another
-family first, or only another family under `review.same_family = "never"`), else
-the person. A task worktree has no `.agenthub` of its own and no hub; this
-read-only command then reads the main worktree's hub, so an agent in a worktree
-gets the same answer as the project root (#1411 T2). `ahub doctor`'s
+was chosen, and `PR review: AREV; no peer reviewer is assigned automatically`.
+A task worktree has no `.agenthub` of its own and no hub; this read-only command
+then reads the main worktree's hub, so an agent in a worktree gets the same
+answer as the project root (#1411 T2). `ahub doctor`'s
 `shared config` row compares whether `.agenthub/config.json` is committed with the
 block's role sentence: `tracked` and `untracked (by choice)` pass; a block that
 points at an uncommitted or ignored file, a committed file the block calls per
@@ -1495,8 +1491,8 @@ routing, a reservation, `ahub task assign` and `hub_task_accept` all refuse it b
   it (#1427): a re-filed `hub_task_done` whose branch tip is still the
   commit the hub recorded completes, pushing nothing when the remote already has it, so a push or PR step that
   failed after the hub's own commit is finished by the next call rather than repeated (#2002). After the push the hub opens a draft PR,
-  or reuses the open PR for that exact branch and head, records the PR and head, and reports both; only the reviewer marks
-  the approved draft ready. The owner reads the PR's review threads and required checks at the recorded head with
+  or reuses the open PR for that exact branch and head, records the PR and head, and reports both; only the authorized operator marks
+  the AREV-approved draft ready. The owner reads the PR's review threads and required checks at the recorded head with
   `hub_task_pr {id}` and replies to one thread with `hub_task_pr_reply {id, pr, thread, body}`; both run on the host,
   thread text comes back marked untrusted, and a private turn or PII task is refused (#2002). Only the network calls (that probe, the default-branch `ls-remote` and the push) keep the person's credential helper, so an HTTPS remote authenticates; every other git call clears it, and a repository config naming `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof`, `remote.*.pushurl` or `remote.*.uploadpack` refuses the worktree (#2039, #1427). The two probes
   are bounded at 20 s rather than the push's 90 s, so a slow remote costs a probe. A branch that moved is accepted only when `git patch-id --stable` gives the recorded commit and the new tip the same patch, each against its own parent, and the new tip's parent is an ancestor of origin's default branch — the rebase onto that branch that resolved a conflict outside the change, so nothing was inserted below the tip — and the new tip is recorded then; any other move is refused naming both checks, and the hub never force-pushes. A failed git step
@@ -1613,12 +1609,13 @@ Held bodies use the current public queue projection. Private/missing tasks and p
 
 An explicit Claude push-channel session can settle or discard its own accepted row with the shown revision and a public-safe reason, but an `accepted` receipt still means transport acceptance only. If the session sends neither native completion nor an explicit disposition within `bus.accepted_settle_ms`, the next maintenance sweep moves the row to `needs_review` with a fixed timeout cause; no replay occurs. The default is ten minutes (range 1,000-86,400,000 ms). A live `hub_inbox` result includes that session's own accepted and held row ids and revisions, including when the accepted delivery blocks pulling, so it can inspect the row and use `hub_delivery_resolve`. If held metadata cannot be read, the response carries a fixed unavailable sentinel; the plugin keeps any pulled messages and directs the session to `ahub queue list --peer <peer-id>`, without exposing the metadata error. Important, task and review timeouts publish one status notice to the configured conductor with only delivery id, peer id and revision when `conductor.feed` is on; `feed: off` remains the existing opt-out, and no conductor role is forced. The timeout row is excluded from task-state superseding and remains visible until a person or the explicit channel session records a disposition. Recovery refuses a target without `accepted_delivery_settlement` while such a timeout row is retained; projects without one remain compatible with older targets. The row transition is durable before notice publication; if the hub crashes or notice publication is refused by journal storage after the transition, the held row remains authoritative and visible and the host does not invent a replay path.
 
-The hub picks no peer reviewer (#2004): a peer reviews a task only when the person or
-the conductor assigns it on the board, and AREV runs the review on submission. A
-`[classes.review]` table still loads with one deprecation notice and routes
-nothing: it chooses no reviewer and no owner of a review-class card. The
-`reviewer` role is audit-only: it verifies and settles `hub_audit_report`
-findings for a peer other than the finder.
+AREV handles PR review on task submission (#2004). If a run is unavailable, the
+task stays in review; the person or configured conductor can use `hub_review`
+after `arev resolve` or as an override. Peers are not assigned PR-review work.
+A `[classes.review]` table still loads with one deprecation notice and routes
+nothing: it chooses no owner of a review-class card. The `reviewer` role is
+audit-only: it verifies and settles `hub_audit_report` findings for a peer other
+than the finder.
 
 Pi 0.86 assistant usage is forwarded at `message_end`, including tool-loop messages,
 and recorded before settlement. If a model supplies no usable count, `ahub report`
@@ -1746,11 +1743,12 @@ The acon console reads the same page through a provider port, with no new panel,
 action or protocol message, and a fixture receipt measures large boards (T3); native
 causal coverage remains unverified. See [the address contract](design/execution-reference.md).
 
-## A two-agent task and review
+## A task and its AREV review
 
-Choose an owner explicitly. Since 0.58.0 (#2004) routing selects no peer reviewer:
-name one on the board when a peer should review, otherwise AREV reviews on
-submission and the person is the fallback. Inspect the task before work begins:
+Choose an owner explicitly. AREV reviews each submitted task head; no peer reviewer
+is assigned automatically. The person or configured conductor can use `hub_review`
+after `arev resolve` or when the AREV run is unavailable. Inspect the task before
+work begins:
 
 ```bash
 ahub task propose implement "Update the parser" --owner codex --path src/parser.ts
@@ -1770,8 +1768,9 @@ cut.
 keep the whole title and the full SDLC advice.
 
 The owner accepts with `hub_task_accept`, makes the change, and reports with
-`hub_task_done` including a summary and refs. A named reviewer receives a review
-request and responds with `hub_review`. A console review uses:
+`hub_task_done` including a summary and refs. AREV records the review verdict from
+its ledger. The person may use `ahub review`, and the configured conductor may use
+`hub_review`, for an explicit override. A console review uses:
 
 ```bash
 ahub review <task-id> approved "verified against the requested behavior"
@@ -1793,16 +1792,16 @@ the task in progress (`check interrupted`); the owner marks it done again.
 
 The owner may call `hub_task_done` again while the task is in review, or approved with its PR not merged, with a
 different full lowercase commit SHA in `refs.commit` (#1000, #1021, #1047). It replaces the
-delivered artifact, not a verdict: the reviewer gets a fresh request for the new
-head, the old CI watch is replaced, stale observed, reviewed and merge evidence is
-cleared, and open Important findings, spec acceptance and the rejection count stay.
+delivered artifact, not a verdict: AREV runs for the new head, the old CI watch is replaced, stale observed, review
+and merge evidence is cleared, and open Important findings, spec acceptance and the
+rejection count stay.
 A configured completion check first returns the task to in progress until it passes.
 The same head, a malformed SHA, another owner or a running check refuse without
 effect, and a verdict started on the old request no longer applies. Reopening an
 approval first reads the PR state with `gh`: a merged PR, an unreadable state or a
 private task with a linked PR refuses without effect, and an approved task with no
-reviewer goes to the person. The reviewer may instead withdraw an approval of an
-unmerged PR with `hub_review` `changes_requested`, which returns the task to its owner.
+reviewer goes to the person. The person or configured conductor may instead record an override with `hub_review`
+`changes_requested`, which returns the task to its owner.
 
 While the project root checkout is on a branch other than its default
 (`origin/HEAD`, else `main`), finishing a task adds `the main checkout is on

@@ -46,7 +46,7 @@ home to refresh a legacy hook that doctor reports as outdated.
 
 `ahub doctor` tells you what is installed, running and configured. Rows you do not need can stay red: the hub works with any subset of the peers.
 
-Who conducts, plans and reviews is yours to choose, including with no commercial agent at all: see [choosing who conducts, plans and reviews](roles.md#choosing-who-conducts-plans-and-reviews).
+Choose who conducts and plans; the reviewer role is audit-only, and AREV reviews submitted task heads. The person or configured conductor can override a verdict with `hub_review`: see [choosing who conducts, plans and reviews](roles.md#choosing-who-conducts-plans-and-reviews).
 
 For managed launchers, two-agent task/review work, approvals, graceful shutdown,
 and upgrade or crash recovery, see the [operations guide](operations.md). To
@@ -101,7 +101,7 @@ Nothing changes unless agent-suite v0.1.20 or later is installed with its govern
 
 ## Upgrading to 0.58.0
 
-Nothing changes until you use something new, with two exceptions that apply on upgrade. First, the hub no longer picks a peer reviewer: assignment and `ahub route explain` stop walking `review.pool` and stop nominating the planner, so a peer reviews a task only when the person or the conductor assigns it as the reviewer on the board, and that assignment stays when ownership changes. A completion without one stays in review for AREV (on by default) with you as the fallback reviewer. `review.pool` is still accepted but no longer changes assignment, and `ahub roles` still prints the 0.57.x fallback line. Second, automatic AREV review skips a head whose changed paths match the project privacy policy and logs only the cause and the commit ID; review such a head yourself. New: `ahub export --format jsonl --read-only` resumes a content-free event export without a daemon, and `ahub launch-line <kind> --json --command <string>` takes a companion's one-string launch command. Release N-1 for 0.58.x is 0.57.0, and it reads the same AREV ledger (see `docs/operations.md`, release N-1).
+Nothing changes until you use something new, with two exceptions that apply on upgrade. First, task review runs through AREV on submission; assignment and `ahub route explain` do not nominate a peer reviewer from `review.pool` or the planner. The reviewer role remains audit-only, and a `[classes.review]` table routes no work. If an AREV run is unavailable, the task stays in review; the person or configured conductor can use `hub_review` after `arev resolve` or as an override. `review.pool` remains accepted but does not choose a PR reviewer, and `ahub roles` reports AREV with no peer reviewer assigned automatically. Second, automatic AREV review skips a head whose changed paths match the project privacy policy and logs only the cause and the commit ID; review such a head yourself. New: `ahub export --format jsonl --read-only` resumes a content-free event export without a daemon, and `ahub launch-line <kind> --json --command <string>` takes a companion's one-string launch command. Release N-1 for 0.58.x is 0.57.0, and it reads the same AREV ledger (see `docs/operations.md`, release N-1).
 
 `ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.58.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
@@ -611,14 +611,15 @@ The normal lifecycle is:
 7. **Owner:** call `hub_task_done` while the PR is still open, with its full
    commit in `refs.commit`, the summary and check evidence. Follow any queued
    check or readiness result before asking for a verdict.
-8. **Assigned reviewer:** review that head and record the verdict with
-   `hub_review`. The person's equivalent is
-   `ahub review <task> approved --head <head>` or a changes-requested verdict.
+8. **AREV:** reviews that head and records the verdict. After `arev resolve` or
+   when the run is unavailable, the person can use `ahub review <task> approved
+   --head <head>`, and the person or configured conductor can use `hub_review`
+   for an explicit override.
 9. **Person or current configured conductor:** preview with
    `ahub sdlc merge <task> --dry-run`. Actual guarded merge requires an explicit
    `auto_merge = "on"` policy for the repository (default off). After applying
    that file change with a hub restart, use `ahub sdlc merge <task>`. If the policy
-   was already enabled when the reviewer approved, the automatic path can merge
+    was already enabled when AREV approved, the automatic path can merge
    after that verdict. See
    [guarded merge](sdlc.md#guarded-merge-786) for every evidence gate.
 
@@ -662,10 +663,10 @@ or set `OMNIROUTE_API_KEY`. The `.agenthub/routing.toml` that `ahub init` writes
 | Command | What for |
 | --- | --- |
 | `ahub say [@peer] <text>` | talk; start with `[STATUS]` to let it batch, `[FYI]` for the record only |
-| `ahub task propose [--class <c>] <title>` | put work on the board; the hub picks an owner and a reviewer, and the class if you name none |
+| `ahub task propose [--class <c>] <title>` | put work on the board; the hub picks an owner and the class if you name none, while AREV handles PR review |
 | `ahub board` | who has what, one line per task at a terminal width; `--full` for whole titles and SDLC advice, `ahub task show <id>` for one task |
 | `ahub task cancel <id> --reason <text>` | close obsolete work without approving it or stopping a native turn |
-| `ahub roles` | who conducts, plans, implements, verifies and reviews, as the running hub settled them, and who reviews when no reviewer can run |
+| `ahub roles` | settled flow roles and planner, plus the PR review policy: AREV with no peer reviewer assigned automatically |
 | `ahub settings set planner <peer>[,<peer>...]` | pin up to eight planners; status reports whether they came from settings, roles or the automatic choice |
 | `ahub settings reload` | apply edited config files without a restart; guarded values wait for your `y` in this terminal, and restart-only keys stay pending |
 | `ahub settings edit <file> set <path> <json>` | change an instance, the review block or the `sdlc.toml` lifecycle with a validated diff and a backup; `ahub settings backups` lists the backups |
