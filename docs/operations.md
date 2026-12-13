@@ -1279,7 +1279,7 @@ command -v ahub
 ahub version
 ```
 
-Keep `$HOME/.local/bin` on `PATH`. If another copy takes precedence, check its location before updating. Use `asuite update ahub` for the Suite-managed copy.
+Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](quickstart.md#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy.
 
 ### Start a project
 

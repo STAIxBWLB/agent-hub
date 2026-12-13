@@ -18,7 +18,7 @@ command -v ahub
 ahub version
 ```
 
-Keep `$HOME/.local/bin` on `PATH`. If another copy takes precedence, check its location before updating. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. Skip the standalone commands below.
+Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. Skip the standalone commands below.
 
 ### Standalone install
 
@@ -48,10 +48,15 @@ After verifying your chosen install, run `ahub setup` once in your terminal. It 
 
 ### Installed with dotfiles
 
-Current `dot ai family` commands delegate to `asuite`. If you use dotfiles, install the manager once with `dot ai suite install`, then run `dot ai family install ahub`. Check `command -v ahub` and `ahub version` before running `ahub setup`. For an older dotfiles store, preview the migration with `asuite adopt` and review any conflicts before making changes.
+Current `dot ai family` commands delegate to `asuite`. If you use dotfiles, install the manager once with `dot ai suite install`, then run `dot ai family install ahub`. If you previously installed with Bun, [switch launchers](#switch-from-a-standalone-bun-install) first. Check `command -v ahub` and `ahub version` before running `ahub setup`. For an older dotfiles store, preview the migration with `asuite adopt` and review any conflicts before making changes.
 
 - To update the managed CLI, run `dot ai family update ahub`, then `ahub setup` and restart affected Claude sessions. To restore the previous managed version, use `dot ai family rollback ahub`.
-- Keep one installer in charge. If a standalone Bun copy shadows the managed launcher, check `command -v ahub` and verify the managed version with `asuite list` before removing the Bun copy.
+
+### Switch from a standalone Bun install
+
+Before running `ahub setup` with Suite or dotfiles, confirm that `asuite list` shows an active `ahub`. Check `command -v ahub` and `bun pm bin -g`. If you previously installed the package globally with Bun, remove that copy with `bun remove -g @staix/agent-hub` before setup. Keep the Bun runtime installed.
+
+Open a fresh shell with `$HOME/.local/bin` first on `PATH`. If the installer preserved the old executable, rerun `asuite install ahub` or `dot ai family install ahub` after removing the Bun copy. Verify the managed launcher with `command -v ahub` and compare `ahub version` with `asuite list`. Run `ahub setup` only after these checks pass, then restart affected Claude sessions.
 
 - Moving from a bun install to dotfiles, `ahub setup` can refuse with `refused marketplace removal ... non-user plugin rows were preserved`. Claude still lists an older project- or local-scope agent-hub row (`claude plugin list --json`; after 0.33.0 the refusal names each row). Hub-launched sessions do not load it.
   - Remove it with `claude plugin uninstall agent-hub@agent-hub --scope project`, run from that row's project directory.
