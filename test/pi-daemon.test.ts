@@ -17,6 +17,7 @@ import { DEFAULT_CONFIG, startDaemon, type DaemonOptions } from "../src/hub/daem
 import { PI_CEILING_KIND, PI_CEILING_UNIT } from "../src/pi/ceiling.ts";
 import { piFailureText } from "../src/hub/pi-failure.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
+import { untilThrowTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // Emulated native peers probe no real account; isolated runner availability remains real and disabled.
 const fakeSpecTools = () => ({
@@ -1265,6 +1266,70 @@ async function offlineUnpersistedPi() {
   writeFileSync(selected, history);
   return { ...h, previous, owner, post, missing, selected, history, replace: (extra: Record<string, unknown> = {}) => h.console_.request({ t: "start", peer: "pi", args: { mode: "headless", sessionFile: selected, replaceSession: true, ...extra } }) };
 }
+
+test("#2108 a late pi.auto_start and conductor start preserve an unpersisted TUI owner for explicit replacement", async () => {
+  // Hold the startup tool probe until a claimed owner has shut down. Both starts must recheck that owner before opening.
+  const probe = Promise.withResolvers<{ available: boolean }>();
+  const dir = mkdtempSync(join(tmpdir(), "pi-exited-start-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const cmd = [process.execPath, fakePi(dir)];
+  let opened = 0;
+  const daemon = await startDaemon({
+    cwd: dir, stateDir: dir, projectId: "pi-exited-start", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    terminal: () => ({ available: () => ({ ok: true, via: "fake" }), open: async () => { opened++; return { ok: true, via: "fake" }; } }),
+    boundedTools: { ...fakeSpecTools(), specAvailable: () => probe.promise },
+    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, roles: { ...DEFAULT_CONFIG.roles, claude: ["conductor"] },
+      peers: { pi: { start_mode: "tui" } }, pi: { ...DEFAULT_CONFIG.pi, enabled: true, cmd, auto_start: true } },
+  });
+  cleanup.push(() => daemon.stop());
+  cleanup.push(() => probe.resolve({ available: false }));
+  const previous = new PiPeer("pi", { cwd: dir, stateDir: dir, mode: "tui", cmd, backend: "dgx",
+    relay: { url: "http://127.0.0.1:9/v1", token: "t", models: [{ id: "dgx/coding" }] }, tools: [], executeTool: async () => "ok" });
+  daemon.bus.add(previous);
+  await previous.start();
+  const owner = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdout: "ignore", stderr: "ignore" });
+  cleanup.push(async () => { if (owner.exitCode === null) owner.kill(); await owner.exited; });
+  const { env } = previous.tuiLaunch!;
+  const post = (body: unknown) => fetch(`${env.AGENTHUB_PI_BRIDGE_URL}/event`, { method: "POST", headers: {
+    authorization: `Bearer ${env.AGENTHUB_PI_BRIDGE_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const missing = join(dir, "pi-sessions", "missing.jsonl");
+  expect((await post({ type: "session_start", sessionId: "lost", sessionFile: missing, ownerToken: env.AGENTHUB_PI_OWNER_TOKEN,
+    pid: owner.pid, signature: processSignature(owner.pid) })).ok).toBe(true);
+  expect(previous.state).toBe("idle");
+  expect((await post({ type: "session_shutdown" })).ok).toBe(true);
+  owner.kill(); await owner.exited;
+  expect(previous.replacementReady).toBe(true);
+  probe.resolve({ available: true });
+  await until(() => readFileSync(join(dir, "hub.log"), "utf8").includes("pi.auto_start did not start Pi: Pi source session is offline"), "Pi auto-start refusal");
+  const lead = await ControlClient.connect(dir, { role: "tools", peer: "claude" }); cleanup.push(() => lead.close());
+  const refused = await lead.request({ t: "task", op: "hub_peer_start", args: { peer: "pi" } });
+  expect(refused.ok).toBe(false);
+  expect(refused.error).toContain("ahub pi --replace-session --session-file <managed-file>");
+  expect(opened).toBe(0);
+  expect(daemon.bus.peers.get("pi")).toBe(previous);
+  const selected = join(dir, "pi-sessions", "preserved.jsonl");
+  writeFileSync(selected, JSON.stringify({ type: "session", id: "preserved", cwd: dir }) + "\n");
+  const client = await ControlClient.connect(dir, { role: "console" }); cleanup.push(() => client.close());
+  const replaced = await client.request({ t: "start", peer: "pi", args: { mode: "headless", replaceSession: true, sessionFile: selected } });
+  expect(replaced.ok).toBe(true);
+  expect(daemon.bus.peers.get("pi")?.nativeSession).toBe("preserved");
+  expect(existsSync(missing)).toBe(false);
+}, 20_000);
+
+test("#2108 stop closes only a proven-gone Pi terminal bridge and preserves its replacement evidence", async () => {
+  const h = await offlineUnpersistedPi();
+  const stop = () => h.console_.request({ t: "peer_stop", peer: "pi" });
+  expect((await stop()).ok).toBe(false);
+  await h.post({ type: "session_shutdown" });
+  expect((await stop()).ok).toBe(false);
+  expect(h.owner.exitCode).toBeNull();
+  h.owner.kill(); await h.owner.exited;
+  expect(await stop()).toMatchObject({ ok: true, state: "offline" });
+  expect(h.daemon.bus.peers.get("pi")).toBe(h.previous);
+  expect(h.previous.replacementReady).toBe(true);
+  expect((await h.replace()).ok).toBe(true);
+  expect(readFileSync(h.selected, "utf8")).toBe(h.history);
+}, 20_000);
 
 test("explicit Pi replacement preserves history, queue and private prior identity; ordinary restart stays strict", async () => {
   const h = await offlineUnpersistedPi();
