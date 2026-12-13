@@ -34,7 +34,7 @@ export function createDaemonOwnerRelease(scope: DaemonOwnerReleaseScope) {
     }
   };
   const releaseOwners = async (limit: number) => {
-    const owners = new Set(scope.board.list().filter((t) => t.owner && ["proposed", "in_progress", "changes_requested"].includes(t.state)).map((t) => t.owner!));
+    const owners = new Set(scope.board.statusTasks().filter((t) => t.owner && ["proposed", "in_progress", "changes_requested"].includes(t.state)).map((t) => t.owner!));
     for (const owner of owners) {
       if (scope.stopping || scope.recoveryActive()) return;
       if (owner === USER || owner === "hub" || scope.bus.isPaused(owner) || scope.bus.stateOf(owner) !== "offline") continue;
@@ -50,5 +50,6 @@ export function createDaemonOwnerRelease(scope: DaemonOwnerReleaseScope) {
 
   return {
     offlineSince,
+    releaseGoneOwners,
   };
 }

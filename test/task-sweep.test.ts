@@ -369,3 +369,46 @@ test("ordinary ready-unassigned auto-assignment retains quota preference ranking
   expect(f.board.get(task.id)?.owner).toBe("kimi");
   expect(f.notices.join("\n")).toContain("Owner reassignment suggestion: kimi.");
 });
+
+test("sweep and gone-owner discovery skip archive rows and use distinct state sets (#2158)", async () => {
+  const f = await fixture();
+  const done = f.make("in_review");
+  f.board.update(done.id, "claude", "approved", { state: "approved" });
+  const first = f.make("in_review"), redo = f.make("in_review");
+  f.board.update(redo.id, "claude", "changes requested", { state: "changes_requested" });
+  const second = f.make(), third = f.make("in_progress");
+  const cancelled = f.make();
+  f.board.update(cancelled.id, HUB, "cancelled", { state: "cancelled" });
+  const lists = spyOn(f.board, "list");
+  const gets = spyOn(f.board, "get");
+  await f.tasks.sweep(0);
+  await f.tasks.releaseFromGone("codex", 30); // attached again by the time each ID is rechecked
+  expect(lists.mock.calls.filter(args => !args[0])).toHaveLength(0);
+  expect(gets.mock.calls.map(([id]) => id)).toEqual([redo.id, second.id, third.id]);
+  expect(f.board.sweepCandidates().map(t => t.id)).toEqual([first.id, second.id, third.id]);
+});
+
+test("the owner timer discovers only open owners and still runs ready and rescreen first (#2158)", async () => {
+  const { createDaemonOwnerRelease } = await import("../src/hub/daemon-owner-release.ts");
+  const { DEFAULT_CONFIG } = await import("../src/hub/config.ts");
+  const f = await fixture();
+  const review = f.make("in_review");
+  f.board.update(review.id, HUB, "owner changed", { owner: "kimi" });
+  const redo = f.make("in_review");
+  f.board.update(redo.id, "claude", "changes requested", { state: "changes_requested" });
+  f.peers.codex!.set("offline");
+  f.peers.kimi!.set("offline");
+  const calls: string[] = [];
+  f.tasks.releaseReady = async () => { calls.push("ready"); };
+  f.tasks.rescreen = async () => { calls.push("rescreen"); };
+  f.tasks.releaseFromGone = async owner => { calls.push(owner); return []; };
+  const lists = spyOn(f.board, "list");
+  const intervals: NodeJS.Timeout[] = [];
+  const timer = createDaemonOwnerRelease({ board: f.board, bus: f.bus, tasks: f.tasks, config: DEFAULT_CONFIG,
+    intervals, hubStartedAt: 0, log() {}, notify() {}, recoveryActive: () => false, releasing: false, stopping: false });
+  try {
+    await timer.releaseGoneOwners();
+    expect(calls).toEqual(["ready", "rescreen", "codex"]);
+    expect(lists).not.toHaveBeenCalled();
+  } finally { intervals.forEach(clearInterval); }
+});

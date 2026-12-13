@@ -191,3 +191,40 @@ test("the person's console keeps the full array, so the CLI JSON contract is sta
   expect(paged.json.next).toBeDefined();
 }, 120_000);
 
+
+test("explicit ids skip unrelated rows and retain visibility, state and input order (#2160)", async () => {
+  const r = await hub(6);
+  const board = new Board(join(r.stateDir, "hub.db"));
+  try {
+    const hidden = board.propose("user", { title: "hidden", class: "implement", backlog: true });
+    board.update(3, "user", "accepted", { state: "in_progress", owner: "codex" });
+    const ids = [5, hidden.id, 3, 9999, 2];
+    const selected = await list(r.tools, { ids, state: "proposed" });
+    expect(selected.json.tasks.map((row: { id: number }) => row.id)).toEqual([5, 2]);
+    expect(selected.json.total).toBe(2);
+    expect((await list(r.tools, { ids })).json.tasks.map((row: { id: number }) => row.id)).toEqual([5, 3, 2]);
+    expect((await list(r.person, { ids })).json.total).toBe(4);
+    expect(board.listByIds([5, 2], "proposed").map(t => t.id)).toEqual([2, 5]);
+  } finally { board.close(); }
+});
+
+test("paged reads hydrate only current IDs in cursor order after visibility filtering (#2161)", () => {
+  const board = new Board(":memory:");
+  try {
+    for (let id = 1; id <= 15; id++) board.propose("user", { title: "task " + id, class: "test", backlog: id % 3 === 0 });
+    const expected = board.list().filter(t => t.state !== "backlog");
+    const calls: number[][] = [];
+    const lookup = board.listByIds.bind(board);
+    board.listByIds = ids => { calls.push([...ids]); return lookup(ids); };
+    let cursor: string | undefined;
+    for (let i = 0; i < 3; i++) {
+      const query = parseListQuery({ limit: 4, cursor }, true)!;
+      const page = board.taskPage(query, undefined, row => row.state !== "backlog");
+      expect(page).toEqual(pageTasks(expected, query));
+      expect(calls[i]).toEqual(page.rows.map(t => t.id));
+      cursor = page.next;
+    }
+    expect(calls.flat()).toHaveLength(10);
+    expect(cursor).toBeUndefined();
+  } finally { board.close(); }
+});

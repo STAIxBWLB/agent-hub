@@ -1,5 +1,7 @@
 import { ALL_PLAN_KEYS, CLASSES, type TaskClass } from "./task-classes.ts";
 export { ALL_PLAN_KEYS, CLASSES, PLAN_KEYS, type TaskClass } from "./task-classes.ts";
+import { pageTasks } from "./task-list-page.ts";
+import type { RiskCard } from "./risk-tier.ts";
 import { specReportHistory } from "./spec-report-history.ts";
 import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
@@ -2607,6 +2609,40 @@ export class Board {
   list(state?: TaskState): Task[] {
     const rows = state ? this.db.query(`${TASK_SELECT} WHERE state = ? ORDER BY id`).all(state) : this.db.query(`${TASK_SELECT} ORDER BY id`).all();
     return (rows as Record<string, unknown>[]).map(parse);
+  }
+
+  /** Choose the page on structural fields. Hydrate only its rows, from the same SQLite snapshot. */
+  taskPage(query: Parameters<typeof pageTasks>[1], state: TaskState | undefined, visible: (row: Pick<Task, "state" | "release">) => boolean) {
+    return this.db.transaction(() => {
+      const keys = this.db.query("SELECT id, updated, state, release FROM tasks WHERE ? IS NULL OR state = ?")
+        .all(state || null, state || null) as Pick<Task, "id" | "updated" | "state" | "release">[];
+      const page = pageTasks(keys.filter(visible), query);
+      const byId = new Map(this.listByIds(page.rows.map(row => row.id)).map(t => [t.id, t]));
+      return { ...page, rows: page.rows.map(row => byId.get(row.id)!) };
+    })();
+  }
+
+  /** Explicit list requests are already bounded and validated by parseListQuery. */
+  listByIds(ids: readonly number[], state?: TaskState): Task[] {
+    const rows = this.db.query(`${TASK_SELECT} WHERE id IN (SELECT value FROM json_each(?)) AND (? IS NULL OR state = ?) ORDER BY id`)
+      .all(JSON.stringify(ids), state || null, state || null);
+    return (rows as Record<string, unknown>[]).map(parse);
+  }
+
+  /** The three states nextSweep can act on, in one pre-await snapshot. */
+  sweepCandidates(): Task[] {
+    const rows = this.db.query(`${TASK_SELECT} WHERE state IN ('proposed','in_progress','in_review') ORDER BY id`).all();
+    return (rows as Record<string, unknown>[]).map(parse);
+  }
+
+  /** Keep verifier order across pages. Do not deserialize bodies or histories to match a head. */
+  riskCards(): RiskCard[] {
+    const rows = this.db.query("SELECT id, class, state, owner, refs FROM tasks WHERE class='test' AND state='approved' AND owner IS NOT NULL ORDER BY id")
+      .all() as (RiskCard & { refs: string })[];
+    return rows.map(({ refs, ...card }) => {
+      const { repo, branch, commit } = JSON.parse(refs) as TaskRefs;
+      return { ...card, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}), ...(commit ? { commit } : {}) };
+    });
   }
 
   /** A bounded, read-only source projection. Unknown/capped results never authorize carry. */

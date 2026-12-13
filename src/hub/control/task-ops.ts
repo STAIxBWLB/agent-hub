@@ -518,10 +518,14 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       }
       // #1083: an agent always pages (default 50 compact rows) because the whole board is over every tool-output limit; the person's console keeps the full array unless it names a paging argument.
       const listQuery = parseListQuery(a, by !== USER);
-      const shown = scope.board.list(a.ready === true ? "proposed" : a.state).filter((t) => (by === USER || t.state !== "backlog") && (releaseId === undefined || t.release === releaseId) && (a.ready !== true || !scope.tasks.waitsFor(t).length));
-      const listRow = (t: Task) => { const publicTask = scope.tasks.publicView(t); const view: Record<string, unknown> = onPrem ? { ...t, ...scope.holderReasons(publicTask) } : publicTask; const { history: _h, ...rest } = view; return { ...rest, flowRevision: t.history.length, ...(a.columnMetadata === true ? { started: taskHasStarted(t) } : {}) }; };
-      if (!listQuery) return JSON.stringify(shown.map(listRow));
-      const page = pageTasks(shown, listQuery);
+      const state = a.ready === true ? "proposed" : a.state;
+      const visible = (t: Pick<Task, "state" | "release">) => (by === USER || t.state !== "backlog") && (releaseId === undefined || t.release === releaseId);
+      const shown = () => (listQuery?.ids ? scope.board.listByIds(listQuery.ids, state) : scope.board.list(state))
+        .filter(t => visible(t) && (a.ready !== true || !scope.tasks.waitsFor(t).length));
+      const project = scope.tasks.publicListView();
+      const listRow = (t: Task) => { const publicTask = project(t); const view: Record<string, unknown> = onPrem ? { ...t, ...scope.holderReasons(publicTask) } : publicTask; const { history: _h, ...rest } = view; return { ...rest, flowRevision: t.history.length, ...(a.columnMetadata === true ? { started: taskHasStarted(t) } : {}) }; };
+      if (!listQuery) return JSON.stringify(shown().map(listRow));
+      const page = listQuery.ids || a.ready === true ? pageTasks(shown(), listQuery) : scope.board.taskPage(listQuery, state, visible);
       return JSON.stringify({ tasks: page.rows.map(t => listQuery.detail ? listRow(t) : compactRow(listRow(t))), total: page.total, ...(page.next ? { next: page.next } : {}) });
     }
   }
