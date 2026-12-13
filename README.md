@@ -109,9 +109,12 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   back as task messages.
   Who conducts and plans, and which peers hold the audit-only reviewer role, is chosen at
   `ahub init` (`--conductor`, `--planner`, `--reviewer`) and printed by `ahub roles`.
-  AREV reviews submitted tasks; only the person or configured conductor can use
-  `hub_review` as an override. The conductor must run interactively, and a project
-  without one is conducted by the person from `ahub console`
+  AREV reviews submitted tasks. The person may record an override directly with
+  `hub_review`. A configured conductor first assigns a reviewer with
+  `hub_task_assign` (`role: reviewer`); that task's current reviewer then records
+  the verdict. The conductor role alone does not authorize a verdict. The
+  conductor must run interactively, and a project without one is conducted by
+  the person from `ahub console`
   ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).
   With the lifecycle on, changes under `[security]` paths need a recorded security
   pass, and `ahub sdlc audit start|show` runs a read-only security audit with a
@@ -179,8 +182,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   person changes it from a terminal with `ahub settings set instructed.mode off|exact|intent`.
   Budgets forecast when each quota window would reach its limit (`ahub budget`) and pause an
   agent before it runs out of quota (at 99% of a window by default, the
-  `budget.gate` setting; the opt-in `budget.rotate` for hub-owned sessions is off by default, and its `shadow` mode only reports when a session would rotate), a reviewer is skipped when its known usage reaches 80% or
-  its quota is unknown (`review.gate`, `review.unknown_quota`), and recovery never
+  `budget.gate` setting; the opt-in `budget.rotate` for hub-owned sessions is off by default, and its `shadow` mode only reports when a session would rotate). AREV reviews PRs; a peer reviews only after explicit assignment, and `review.max_minutes` caps its native review child. The former reviewer-pool quota filter is no longer used. Recovery never
   replays an effect whose outcome is unknown.
 - **Operations.** A terminal console and a local dashboard, one hub per repository or
   worktree with a machine-wide view, live settings reload, machine-local schedules

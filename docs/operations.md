@@ -1323,7 +1323,7 @@ paths a broader rule already ignores.
 
 `ahub roles [--json]` prints each rostered peer's flow roles as the running hub
 settled them (defaults, overrides and ceilings applied), the planner with how it
-was chosen, and `PR review: AREV; no peer reviewer is assigned automatically`.
+was chosen, and a human-readable PR-review line. It names `PR review: AREV; no peer reviewer is assigned automatically` only when `reviewFallback` is present and the running hub reports version 0.58.0 or later. If `reviewFallback` is absent, it prints `unknown: this hub does not report it; upgrade the running hub`. If that field is present but the version is missing, unparsable or older than 0.58.0, it prints `unknown: upgrade the running hub to confirm PR-review routing`. The `--json` view is unchanged.
 A task worktree has no `.agenthub` of its own and no hub; this read-only command
 then reads the main worktree's hub, so an agent in a worktree gets the same
 answer as the project root (#1411 T2). `ahub doctor`'s
@@ -8293,26 +8293,15 @@ Count-only `records capture`, `records forwarded`, `records brief` and `records 
 
 The Claude Code companion moved to [STAIxBWLB/ahub-claude](https://github.com/STAIxBWLB/ahub-claude) (#1387). Its code, tests and receipts live there; nothing of it remains in this repository. It is separate from the channel plugin `plugins/agent-hub` that ahub ships. It stays `fixture_only` with manual session-only placement, and its native receipts are person-run and not run.
 
-## Reviewer quota admission and review caps (#1446)
+## Reviewer quota accounting and review caps (#1446)
 
-`review.gate` accepts a finite number in `0..1` or `"off"` and defaults to `0.8`; a declared reviewer with known account usage at or above that floor is skipped. `review.unknown_quota` defaults to `skip`, so unknown, missing or stale quota evidence is skipped. Setting `review.unknown_quota = "pass"` admits unknown readings while keeping the numeric floor for known readings. An admitted unknown candidate never supplies quota-wait evidence. Setting `review.gate = "off"` disables the floor, unknown-reading check and every quota wait. Actual Budget pauses and manual pauses still block under either opt-out, as do the existing role, health, failed-reviewer and same-family constraints. Neither setting turns unknown usage into a known reading or clears a cleanup hold.
+Since 0.58.0 (#2004), there is no automatic reviewer-pool selection. `review.gate` and `review.unknown_quota` remain accepted for configuration and controlled-recovery compatibility, but they no longer filter peer reviewers or create quota waits. Explicit reviewer assignments still use the named-reviewer admission and same-family/independence checks. A hard native quota response pauses the canonical account; if an assigned reviewer cannot run, existing reviewer-failure handling returns the task to the person.
 
-Both keys use the existing registered settings path and the same tier and `raises` risk as `review.gate`: use a person terminal or an `ahub ui --settings` session. An ordinary dashboard session or conductor does not gain write authority. These examples change the machine-local override through that guarded path:
-
-```bash
-ahub settings set review.gate off
-ahub settings set review.gate 0.8
-ahub settings set review.unknown_quota pass
-ahub settings set review.unknown_quota skip
-ahub settings set review.unknown_quota inherit
-ahub settings set review.gate inherit
-```
-
-`inherit` removes only the machine-local override; a project value or default still applies. `ahub route explain`, the routing line and `ahub budget` name the active quota admission rule. The unknown-quota skip reason names both opt-outs. These commands change admission policy only: there is no new account source, transport or resume path.
+`review.gate` and `review.unknown_quota` retain their existing risk guard and settings path for compatibility. Changing them does not affect active peer-review assignment.
 
 `review.max_minutes` defaults to `20` and caps each actual native review child once, regardless of activity. A cap uses owned process cleanup and records `reviewerFailure.reason = "review time cap"`; the task remains reviewable through the existing fallback.
 
-With the numeric gate enabled, a quota wait requires every declared candidate to be actually quota-paused or skipped at the known floor, with a known reset for each, and no other blocker. The routing history names each candidate, paused/floor state and reset. The earliest reset only wakes a recheck, including Budget's existing reset plus 60-second expiry grace. `task_sweep.review_min` supplies the sole hard deadline; its initial deadline is bound to task incarnation/head/repository and survives restart without extension. Unknown evidence under the default skip policy, another blocker or expiry uses existing planner/person fallback. With unknown pass, an otherwise eligible unknown candidate is admitted instead of waiting; with gate off, no quota wait is retained. Head, privacy, close and shutdown changes cancel the old timer. Quota refusals never permanently exclude that reviewer for the head.
+The earlier automatic quota-wait loop over declared candidates and `task_sweep.review_min` deadline are superseded by #2004 since 0.58.0. Existing wait records remain readable and settle through compatibility paths; no new automatic pool waits are created.
 
 Hard reviewer refusals pause the canonical account and its siblings through Budget when observed, independently of eventual task reroute. A stop or cleanup failure cannot discard the observation. Account handoff waits until the owned group/watch settles; Kimi stderr remains admissible only after that settlement. Existing attached Codex account siblings supply the #1440 reads; reviewer-only children have no additional account transport. Without an attached source there is no claim of early reset observation. Only the existing Budget resume policy can release a hard pause; credit flags never do so.
 

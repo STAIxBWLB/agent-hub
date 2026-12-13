@@ -233,7 +233,7 @@ export function parseRouting(text: string, overlay?: RoutingOverlay): Routing {
   const retired: string[] = [];
   if (Object.hasOwn(raw, "targets")) retired.push('[targets] is retired and ignored: name gateway aliases directly in hub_routes efficient/capable/judge or fixed_model');
   if (Object.hasOwn(raw, "routes")) retired.push('[routes] is retired and ignored: replace stage_router with hub_routes type="stage" (efficient_target -> efficient, capable_target -> capable, same confidence_threshold), passthrough with fixed_model and no route, and llm_classifier escalation with hub_routes type="escalation"');
-  // #2004 item 3b: peer reviews are no longer routed (hub_review is the person's or conductor's override), so the table routes nothing: no reviewer, and no owner of a review-class card. It still loads; the notice names what to delete.
+  // #2004 item 3b: peer reviews are no longer routed (the person records a verdict directly; a configured conductor first assigns a reviewer), so the table routes nothing: no reviewer, and no owner of a review-class card. It still loads; the notice names what to delete.
   // The notice reads the merged policy, so a [classes.review] table that only the machine-local overlay sets is named too (#2004 follow-up); only the unmodified shipped template stays quiet.
   // ponytail: the unmodified shipped template still carries the table and stays quiet; the release PR drops it from the template (and the existing #553 template test and routing.test.ts fixtures) and this exemption goes with it.
   const overlayReviews = overlay !== undefined && Object.hasOwn(overlay.classes ?? {}, "review");
