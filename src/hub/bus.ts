@@ -5,6 +5,7 @@ import { remoteEnvelope, appendNote, DIGEST, frame, HUB, USER, isInvocationKind,
 import type { PeerAdapter, DeliveryReceipt } from "./peers.ts";
 import type { DoingKind } from "./peer-doing.ts";
 import type { QueuePressure } from "./queue-backpressure.ts";
+import { mergeQueueMetadata, queuedById, queueMetadata, type QueueMetadata } from "./queue-metadata.ts";
 import { ACCEPTED_SETTLE_TIMEOUT_REASON, DeliveryJournal, MAX_ENVELOPE_BODY, type JournalDelivery, type JournalDeliveryState, type JournalResolution } from "./delivery-journal.ts";
 import { DELIVERY_RETRY_WARNING } from "./delivery-hints.ts";
 import { MAX_DEFERRED_HUB, RecoveryDeferredHubError, validateDeferredHub } from "./deferred-hub.ts";
@@ -300,7 +301,7 @@ export class Bus {
       const bus = state.bus as BusSnapshot;
       if (state.revision > 0 && bus && bus.schemaVersion === 1) this.loadSnapshot(bus);
       for (const id of state.manualPaused) { this.manualPaused.add(id); this.paused.add(id); }
-      for (const row of this.journal.list()) {
+      for (const row of this.journal.initialDeliveries()) {
         for (const env of row.originals) if (env.kind === "invocation") this.invocationDeliveries.set(env.id, row.id);
         if (row.state === "dispatching" || row.state === "accepted" || row.state === "needs_review" && holdsPeerWide(row.peer, row.originals, row.holdsSelf)) this.recoveryHeldPeers.add(row.peer); // #1946: a plain uncertainty row holds only itself, for a local peer as for a room peer
         if (row.state === "needs_review" && !remoteId(row.peer) && !holdsPeerWide(row.peer, row.originals, row.holdsSelf)) this.restoredPlainHolds.add(row.peer);
@@ -713,6 +714,11 @@ export class Bus {
     if (!this.queues.has(peer)) this.queues.set(peer, []);
   }
 
+  queueMetadata(peer?: string): QueueMetadata[] {
+    if (!this.journal) return this.queueList(peer).map(queueMetadata);
+    return mergeQueueMetadata(this.journal.listMetadata(peer), this.queues, this.journal.revision(), peer);
+  }
+
   queueList(peer?: string, unresolvedOnly = false): JournalDelivery[] {
     if (this.journal) {
       const rows = (unresolvedOnly ? this.journal.unresolved(peer) : this.journal.list(peer)).filter((row) => !row.reason?.startsWith("grouped into delivery "));
@@ -733,7 +739,9 @@ export class Bus {
     catch { this.storageError = "delivery journal unavailable"; return undefined; }
   }
 
-  queueShow(id: string): JournalDelivery | undefined { return this.journal?.get(id) ?? this.queueList().find((d) => d.id === id); }
+  queueShow(id: string): JournalDelivery | undefined {
+    return this.journal?.get(id) ?? queuedById(this.queues, id, this.journal);
+  }
 
   heldDeliveryHints(peer: string, includeAccepted = false) {
     const adapter = this.peers.get(peer);
