@@ -709,8 +709,6 @@
   "src/hub/sdlc.ts:mergeRepos:inline:String(name).slice=60#0",
   "src/hub/security-baseline.ts:MAX_ALERTS:constant:MAX_ALERTS=1000#0",
   "src/hub/security-baseline.ts:deadline:inline:deadline=20_000#0",
-  "src/hub/security-baseline.ts:openAlerts:inline:page <= MAX_ALERTS / 100=100#0",
-  "src/hub/security-baseline.ts:reply:inline:run=256#0",
   "src/hub/session-identity.ts:base:inline:peer.slice=32#0",
   "src/hub/session-identity.ts:mintSessionId:inline:random().slice=4#0",
   "src/hub/settings.ts:LEARN_LINES_MAX:constant:LEARN_LINES_MAX=16#0",

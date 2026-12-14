@@ -19,7 +19,18 @@ function world(counts: { dependabot: number | null; secret_scanning: number | nu
   const calls: string[][] = [];
   const run: SdlcGh = async args => {
     calls.push(args);
-    const match = /repos\/([^/]+\/[^/]+)\/(dependabot|secret-scanning|code-scanning)\/alerts\?state=open&per_page=100&page=(\d+)/.exec(args[1] ?? "");
+    if (args[1]?.includes("/dependabot/alerts")) {
+      if (/[?&]page=/.test(args[1])) return { code: 1, stdout: "HTTP 400" };
+      if (args.join(" ") !== "api repos/o/r/dependabot/alerts?state=open&per_page=100 --paginate --jq length" || counts.dependabot === null) return { code: 1, stdout: "" };
+      // gh follows each Link cursor and prints one count per page.
+      const pages = [];
+      for (let left = counts.dependabot; ; left -= 100) {
+        pages.push(Math.min(left, 100));
+        if (left <= 100) break;
+      }
+      return { code: 0, stdout: pages.join("\n") + "\n" };
+    }
+    const match = /repos\/([^/]+\/[^/]+)\/(secret-scanning|code-scanning)\/alerts\?state=open&per_page=100&page=(\d+)/.exec(args[1] ?? "");
     if (!match || args[0] !== "api" || args[2] !== "--jq" || args[3] !== "length") return { code: 1, stdout: "" };
     const source = match[2]!.replace("-", "_") as keyof typeof counts, total = counts[source];
     if (total === null) return { code: 1, stdout: "" };
@@ -57,8 +68,11 @@ test("the reader counts open alerts per source with fixed argv, pages exactly, a
   const w = world({ dependabot: 250, secret_scanning: 3, code_scanning: 0 });
   const scan = await readSecurityScan("o/r", ["dependabot", "secret_scanning", "code_scanning"], w.run);
   expect(scan).toEqual({ repo: "o/r", sources: ["dependabot", "secret_scanning", "code_scanning"], counts: { dependabot: 250, secret_scanning: 3, code_scanning: 0 }, total: 253 });
-  expect(w.calls.every(args => args[0] === "api" && args[2] === "--jq" && args[3] === "length" && /^repos\/o\/r\/(dependabot|secret-scanning|code-scanning)\/alerts\?state=open&per_page=100&page=\d+$/.test(args[1]!))).toBe(true);
-  expect(w.calls.filter(args => args[1]!.includes("dependabot"))).toHaveLength(3); // 100 + 100 + 50
+  expect(w.calls).toEqual([
+    ["api", "repos/o/r/dependabot/alerts?state=open&per_page=100", "--paginate", "--jq", "length"],
+    ["api", "repos/o/r/secret-scanning/alerts?state=open&per_page=100&page=1", "--jq", "length"],
+    ["api", "repos/o/r/code-scanning/alerts?state=open&per_page=100&page=1", "--jq", "length"],
+  ]);
 });
 
 test("a source GitHub will not read is unknown, never zero alerts; an over-cap source is unknown, not a clipped count", async () => {
@@ -162,4 +176,20 @@ test("a configured window of 200 loads enough scans for the baseline and the new
   expect(r.board.securityScans("o/r", "dependabot", 5, true).every(scan => scan.total !== null)).toBe(true);
   expect(r.board.securityScans("o/r", "dependabot", 5, true)).toHaveLength(5);
   expect(r.board.securityScans("o/r", "dependabot", 5).filter(scan => scan.total === null).length).toBeGreaterThan(0);
+});
+
+test("#1844 Dependabot follows cursors and rejects incomplete or over-cap count output", async () => {
+  for (const n of [0, 49, 100, 101, 250, 1000, 1001]) {
+    const w = world({ dependabot: n, secret_scanning: 0, code_scanning: 0 });
+    const scan = await readSecurityScan("o/r", ["dependabot"], w.run);
+    const expected = n <= 1000 ? n : null;
+    expect(scan).toEqual({ repo: "o/r", sources: ["dependabot"], counts: { dependabot: expected }, total: expected });
+    expect(w.calls).toEqual([["api", "repos/o/r/dependabot/alerts?state=open&per_page=100", "--paginate", "--jq", "length"]]);
+  }
+  for (const stdout of ["", " ", "100\n\n3", "100\n-1", "101", "3.5", "1e2", "alert text", "100\n".repeat(11)]) {
+    const scan = await readSecurityScan("o/r", ["dependabot"], async () => ({ code: 0, stdout }));
+    expect(scan).toEqual({ repo: "o/r", sources: ["dependabot"], counts: { dependabot: null }, total: null });
+  }
+  const partial = await readSecurityScan("o/r", ["dependabot"], async () => ({ code: 1, stdout: "100\n" }));
+  expect(partial?.counts.dependabot).toBeNull();
 });

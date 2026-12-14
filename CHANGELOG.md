@@ -16,6 +16,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - An offline Pi terminal session with no verified saved state now reports how to replace it before opening a new terminal. `ahub stop pi` recognizes a proven exit once pending work has settled (#2108).
 - `ahub stop pi` issued right after the Pi terminal process ends checks that process itself, so it no longer asks to end a terminal that is already gone. A running or unidentifiable owner is still refused (#2183).
 - A person can set the machine `action_policy.enabled` default for fresh Git projects; init inherits it only when the registry roots can be checked and the hub home is outside them. Missing, untrusted or in-project choices and folders without a Git repository keep `enabled=true`; values go only to ignored `config.local.json`. When set, `ahub init --dry-run --json` includes an `actionPolicy` object even without a settings flag (Refs #2168).
+- SDLC security scans now count open Dependabot alerts across cursor pages. Failed reads and totals above 1,000 remain unknown (#1844).
 
 - Shared hosts refuse to start with an untrusted socket directory or a socket that cannot be restricted to its owner (#1904).
 
