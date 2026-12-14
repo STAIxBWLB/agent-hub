@@ -2,6 +2,13 @@ import { createHash } from "node:crypto";
 
 /** Safe, process-local view of the most recent machine memory sync. */
 export type MemorySyncCause = "declined" | "remote" | "binding" | "stopped" | "transport" | "writer" | "unknown";
+const DEFAULT_MEMORY_SYNC_INTERVAL_MIN = 10;
+
+/** Keep startup, periodic scheduling and availability on the same default while preserving an explicit zero. */
+export function effectiveMemorySyncIntervalMin(configured: number | undefined): number {
+  return configured ?? DEFAULT_MEMORY_SYNC_INTERVAL_MIN;
+}
+
 type MemorySyncSkipReason = "busy" | "recent-success" | "unknown";
 /** Closed words of a refused writer attestation (agent-mem `PlacementWriterContextError`); never its message, a path or a version. */
 interface MemorySyncWriterRefusal { writerCategory?: string; writerCauseClass?: string }

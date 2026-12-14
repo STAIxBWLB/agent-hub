@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { realPath, syncMemory, type SyncResult } from "@staix/agent-mem";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { effectiveMemorySyncIntervalMin } from "../src/hub/memory-sync-state.ts";
 import { memorySyncLine } from "../src/cli/status-lines.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
@@ -27,7 +28,7 @@ function fixture() {
   return { cwd, stateDir };
 }
 
-async function start(f: ReturnType<typeof fixture>, results: SyncResult[]) {
+async function start(f: ReturnType<typeof fixture>, results: SyncResult[], syncIntervalMin: number | undefined = 10, manualSync = true) {
   let syncNow: (() => Promise<void>) | undefined;
   const options: Array<Parameters<typeof syncMemory>[1]> = [];
   const daemon = await startDaemon({
@@ -39,9 +40,10 @@ async function start(f: ReturnType<typeof fixture>, results: SyncResult[]) {
       if (!result) throw new Error("test sync result exhausted");
       return result;
     },
-    memorySyncTrigger: run => { syncNow = run; },
+    ...(manualSync ? { memorySyncTrigger: (run: () => Promise<void>) => { syncNow = run; } } : {}),
     config: { ...DEFAULT_CONFIG, batch_ms: 0, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
-      memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: true, sync_interval_min: 10 } },
+      memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: true,
+        ...(syncIntervalMin === undefined ? {} : { sync_interval_min: syncIntervalMin }) } },
   });
   cleanup.push(() => daemon.stop());
   const person = await ControlClient.connect(f.stateDir, { role: "console" });
@@ -56,6 +58,29 @@ async function start(f: ReturnType<typeof fixture>, results: SyncResult[]) {
     },
   };
 }
+
+test("an omitted sync interval uses the 10-minute recent-success window", async () => {
+  const f = fixture();
+  const h = await start(f, [{ ok: true, pushed: true, entries: 1 }], undefined);
+  await h.syncNow();
+  expect(h.options[0]?.ifRecentOkWithinMs).toBe(600_000);
+});
+
+test("a configured sync interval supplies the recent-success window in milliseconds", async () => {
+  const f = fixture();
+  const h = await start(f, [{ ok: true, pushed: true, entries: 1 }], 7);
+  await h.syncNow();
+  expect(h.options[0]?.ifRecentOkWithinMs).toBe(7 * 60_000);
+});
+
+test("zero keeps memory sync disabled and schedules no periodic pass", async () => {
+  const f = fixture();
+  expect(effectiveMemorySyncIntervalMin(0)).toBe(0);
+  const h = await start(f, [], 0, false);
+  expect(await h.status()).toEqual({ state: "disabled" });
+  await Bun.sleep(5_100);
+  expect(h.options).toHaveLength(0);
+}, 10_000);
 
 test("skipped periodic syncs preserve the prior result and are visible without failure noise (#1979)", async () => {
   const f = fixture();

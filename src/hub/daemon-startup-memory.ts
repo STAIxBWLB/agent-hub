@@ -7,7 +7,7 @@ import { DEFAULT_CONFIG, type HubConfig } from "./config.ts";
 import { MEMORY_SPLIT_INCOMPLETE, memoryProjectFor, openProfileMemory, type MemoryProfileBinding } from "./memory-profile.ts";
 import { promotionScreen, withoutPii } from "./memory-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";
-import { classifyMemorySyncFailure, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncNextStep, memorySyncPlacementCounts, reduceMemorySync } from "./memory-sync-state.ts";
+import { classifyMemorySyncFailure, effectiveMemorySyncIntervalMin, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncNextStep, memorySyncPlacementCounts, reduceMemorySync } from "./memory-sync-state.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync-policy.ts";
 import { MIN_MS } from "./schedules.ts";
 import type { Routing } from "./routing.ts";
@@ -111,7 +111,7 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
         attestation = hostPlacementAttestation(memoryStore!.profile.home);
         const r = await (opts.memorySync ?? syncMemory)(memoryStore!, {
           signal: syncStop.signal,
-          ifRecentOkWithinMs: (config.memory.sync_interval_min ?? DEFAULT_CONFIG.memory.sync_interval_min!) * MIN_MS,
+          ifRecentOkWithinMs: effectiveMemorySyncIntervalMin(config.memory.sync_interval_min) * MIN_MS,
           placementAttestation: attestation.attest,
           placementCheckpoint: true,
           screen: row => policy.screen(row, true).ok,
