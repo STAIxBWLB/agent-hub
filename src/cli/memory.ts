@@ -27,6 +27,8 @@ import { currentRouting, detectSignals } from "../hub/routing.ts";
 import { loadConfig } from "../hub/config.ts";
 import { bindProfileMemory, memoryProjectFor, memoryProjectForStore, openProfileMemory, MemoryProfileBinding, MEMORY_PROFILE_UNAVAILABLE, MEMORY_SPLIT_INCOMPLETE, type MemoryProfileReceipt, type ProfileMemoryOptions } from "../hub/memory-profile.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows, projectMemorySyncText } from "../hub/memory-sync-policy.ts";
+import { hostPlacementAttestation, type WriterRefusal } from "../hub/memory-sync-attestation.ts";
+import { memorySyncNextStep } from "../hub/memory-sync-state.ts";
 
 const GOAL_USAGE = goalUsage(AHUB_NAMES.goal);
 const MEMORY_USAGE = `${memoryUsage(AHUB_NAMES.memory)} | decay [--days N] [--json] | declined [--json] | profile-check [--json] | review on|off|status [--json]`;
@@ -95,7 +97,7 @@ function createHubMemorySyncPolicy(cwd: string, home: string, boundProject: stri
 
 /** Preserve any trusted caller's stricter sync screen and bind its epoch into the host policy stamp. */
 // used-by: test/memory-sync-cli-policy.test.ts
-export function composeMemorySyncOptions(host: Pick<SyncOptions, "screen" | "policyVersion">, caller?: Omit<SyncOptions, "remote">, canonical = false): Omit<SyncOptions, "remote"> {
+export function composeMemorySyncOptions(host: Pick<SyncOptions, "screen" | "policyVersion" | "placementAttestation">, caller?: Omit<SyncOptions, "remote">, canonical = false): Omit<SyncOptions, "remote"> {
   return {
     ...caller,
     screen: row => {
@@ -106,7 +108,29 @@ export function composeMemorySyncOptions(host: Pick<SyncOptions, "screen" | "pol
       catch { return false; }
     },
     policyVersion: () => JSON.stringify([host.policyVersion?.() ?? null, caller?.policyVersion?.() ?? null]),
+    ...(host.placementAttestation ? { placementAttestation: host.placementAttestation } : {}),
   };
+}
+
+function writerRefusalText(refusal: WriterRefusal): string {
+  return `writer attestation refused: ${refusal.category}, ${refusal.causeClass}; next: ${memorySyncNextStep("writer")}`;
+}
+
+/** Replace package error text after a typed refusal with the host's closed, path-free cause. */
+function writerRefusalJson(text: string | undefined, refusal: WriterRefusal): string {
+  let pushed = false, entries = 0;
+  if (text) {
+    try {
+      const value: unknown = JSON.parse(text);
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        const row = value as { pushed?: unknown; entries?: unknown };
+        pushed = row.pushed === true;
+        if (typeof row.entries === "number" && Number.isSafeInteger(row.entries) && row.entries >= 0) entries = row.entries;
+      }
+    } catch { /* The refusal receipt below is complete without package output. */ }
+  }
+  return JSON.stringify({ ok: false, pushed, entries, error: writerRefusalText(refusal), writerRefusal: refusal,
+    nextStep: memorySyncNextStep("writer") }, null, 2);
 }
 
 /** Bind each command at entry; the CLI closes default opens and injected stores remain caller-owned. */
@@ -255,9 +279,14 @@ async function memoryCommandBody(args: string[], cwd: string, opts: { store?: Me
     context.binding.assertCurrent();
     let boundSyncPolicy: ReturnType<typeof createHubMemorySyncPolicy> | undefined;
     const syncPolicy = () => boundSyncPolicy ??= createHubMemorySyncPolicy(cwd, context.binding.home, project, context.binding.status(context.store));
-    const text = await rawMemoryCommand(args, cwd, { ...opts, names: AHUB_NAMES, project, store: context.store, open: () => context.store,
+    const isSync = args.find(arg => arg !== "--json") === "sync";
+    const attestation = isSync ? hostPlacementAttestation(context.binding.home) : undefined;
+    let text: string;
+    try {
+      text = await rawMemoryCommand(args, cwd, { ...opts, names: AHUB_NAMES, project, store: context.store, open: () => context.store,
       sync: composeMemorySyncOptions({ screen: row => syncPolicy().policy.screen(row, true).ok,
-        policyVersion: () => { context.binding.assertCurrent(); return hostSyncPolicyInputs(cwd, context.binding.home, project, context.binding.status(context.store)).version; } }, opts.sync, true),
+        policyVersion: () => { context.binding.assertCurrent(); return hostSyncPolicyInputs(cwd, context.binding.home, project, context.binding.status(context.store)).version; },
+        ...(attestation ? { placementAttestation: attestation.attest } : {}) }, opts.sync, true),
       readable: notes => {
       const paths = privatePaths(), visible = withoutPii(notes, currentRouting(cwd), cwd, paths);
       if (args[0] !== "show" || args.includes("--json")) return visible;
@@ -269,7 +298,18 @@ async function memoryCommandBody(args: string[], cwd: string, opts: { store?: Me
       const routing = currentRouting(cwd), policy = privatePaths();
       return text => detectSignals({ title: text, detail: "", refs: {} }, routing, cwd).includes("pii") || mentionsPrivatePath(text, [], policy, cwd);
     },
-    });
+      });
+    } catch (error) {
+      const refusal = attestation?.refusal();
+      if (!refusal) throw error;
+      if (args.includes("--json")) text = writerRefusalJson(undefined, refusal);
+      else throw new Error(writerRefusalText(refusal));
+    }
+    const writerRefusal = attestation?.refusal();
+    if (writerRefusal) {
+      if (args.includes("--json")) text = writerRefusalJson(text, writerRefusal);
+      else throw new Error(writerRefusalText(writerRefusal));
+    }
     return profileOutput(showStale ? `${text}\n(stale?)` : text, args.includes("--json"), context.binding.status(context.store), person);
   } finally { if (context.owned) context.store.close(); }
 }
