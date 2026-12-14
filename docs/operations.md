@@ -4092,6 +4092,21 @@ owner offer, and the task sweep reports no stall. Planner grooming lists the car
 as `scheduled`. The card becomes eligible at the planned start itself. A planner's
 explicit pull or a person's assignment is unchanged.
 
+## Checking for old instruction hook spools
+
+Earlier versions could create `.agenthub/state/cli-audit/` in a non-project
+working directory. From a directory you want to inspect, list candidates with
+this read-only command.
+
+```sh
+find . -type d -path '*/.agenthub/state/cli-audit' -print -prune
+```
+
+Check each printed path. Keep Git worktrees, configured or registered projects,
+and any directory with other hub state. If a directory belongs to no project
+and contains only old `instruction-hook` rows, you can archive that spool
+manually. The hook never removes previous rows.
+
 ## Resetting a project's hub
 
 `ahub reset` returns a project's hub to a clean state. Without `--yes` it is a

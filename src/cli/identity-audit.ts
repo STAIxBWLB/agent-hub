@@ -1,6 +1,14 @@
-import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cliCommandLabel } from "./identity.ts";
+import { inheritedStateDir, type ProjectContext } from "../hub/project.ts";
+
+/** The fallback cwd is not a project. A previous hook's stray spool is not evidence of one either. */
+export function hasHookAuditProject({ root, stateDir }: ProjectContext): boolean {
+  return existsSync(join(root, ".git")) || existsSync(join(root, ".agenthub", "config.json"))
+    || existsSync(join(stateDir, "project.json")) || existsSync(join(stateDir, "status.json"))
+    || inheritedStateDir(root) === stateDir;
+}
 
 interface CliAudit {
   v: 1; id: string; at: number; peer: string; command: string; outcome: "run" | "refused" | "invalid" | "delegated"; instructed?: true;
