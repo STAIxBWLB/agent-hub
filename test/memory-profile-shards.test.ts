@@ -417,8 +417,11 @@ test("#2157: a revision-only selector change is distinct from an invalidated mat
     const evidence = hubEvidence(home, home, { ...bound });
     const changed = evaluateMemoryProfileCheck(current, [evidence]);
     expect(changed.daemons[0]).toMatchObject({ ready: false, diagnosis: "selection-changed" });
+    expect(changed.daemons[0]?.nextStep).toMatch(/quiesce.*close.*reopen.*ahub memory profile-check/i);
+    expect(formatMemoryProfileCheck(changed)).toContain(changed.daemons[0]!.nextStep!);
     const raced = evaluateMemoryProfileCheck(prior, [evidence]);
     expect(raced.daemons[0]).toMatchObject({ ready: false, diagnosis: "unknown" });
+    expect(raced.daemons[0]?.nextStep).toBeUndefined();
     for (const report of [changed, raced]) expect(formatMemoryProfileCheck(report)).not.toContain("ahub restart");
   } finally { store.close(); }
 });

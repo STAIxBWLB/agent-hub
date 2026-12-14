@@ -43,6 +43,7 @@ interface CheckedMemoryDaemon {
   ready: boolean;
   quiesced?: true;
   diagnosis?: keyof typeof diagnostics;
+  nextStep?: string;
   reason?: string;
 }
 interface MemoryProfileCheck {
@@ -98,6 +99,13 @@ const diagnostics = {
   "unknown": "Current project selection unknown. Retry the profile check when the home is stable.",
 };
 
+function setDiagnosis(row: CheckedMemoryDaemon, diagnosis: keyof typeof diagnostics): void {
+  row.diagnosis = diagnosis;
+  if (diagnosis === "selection-changed") {
+    row.nextStep = "Quiesce all consumers of this memory home and close their handles. Confirm the intended selection, reopen consumers through the session-preserving lifecycle, then run ahub memory profile-check again.";
+  }
+}
+
 /** Only a daemon's authenticated receipt can establish its running version and handle state. */
 // used-by: test/memory-profile-shards.test.ts
 export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evidence: readonly ProfileEvidence[]): MemoryProfileCheck {
@@ -124,8 +132,9 @@ export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evid
         result.ready = true; result.quiesced = true; result.reason = `memory handle ${bound.state}; quiesced`;
       } else result.reason = "running memory binding is not ready";
       if (bound.state !== "disabled") {
-        result.diagnosis = diagnoseUnavailable(expected, project.root, bound);
-        result.reason += `. ${diagnostics[result.diagnosis]}`;
+        const diagnosis = diagnoseUnavailable(expected, project.root, bound);
+        setDiagnosis(result, diagnosis);
+        result.reason += `. ${diagnostics[diagnosis]}`;
       }
       daemons.push(result); continue;
     }
@@ -133,7 +142,7 @@ export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evid
     let want: ExpectedMemoryProfile = expected;
     try { want = shardProfileForProject(expected.home, project.root) ?? expected; }
     catch (e) { reject((e as Error).message === MEMORY_SPLIT_INCOMPLETE ? MEMORY_SPLIT_INCOMPLETE : "running memory binding differs from the selected profile"); continue; }
-    if (!matchesSelection(bound, want)) { result.diagnosis = "selection-changed"; reject("running memory binding differs from the selected profile"); continue; }
+    if (!matchesSelection(bound, want)) { setDiagnosis(result, "selection-changed"); reject("running memory binding differs from the selected profile"); continue; }
     result.ready = true; daemons.push(result);
   }
   const relevant = daemons.filter(row => row.scope !== "different-home");
@@ -209,6 +218,9 @@ export function formatMemoryProfileCheck(result: MemoryProfileCheck): string {
   const lines = [`memory profile-check: ${result.ready ? "ready" : "not ready"}${unbound ? ` (${unbound} unbound)` : ""}`, `home: ${result.expected.home}`, `selected: ${result.expected.profile}${result.expected.generation ? ` ${result.expected.generation}` : ""}`];
   if (result.registryHome) lines.push(`registry inventory: ${result.registryHome}`, "scope: this registry only; check other custom registries separately before migration");
   if (result.reason) lines.push(result.reason);
-  for (const row of result.daemons) lines.push(`${row.projectId} pid:${row.pid ?? "unknown"} hub:${row.hubVersion ?? "unknown"} agent-mem:${row.agentMemVersion ?? "unknown"} ${row.quiesced ? "unbound" : row.memoryProfile?.profile ?? "unknown"}${row.memoryProfile?.generation ? ` ${row.memoryProfile.generation}` : ""}: ${row.quiesced ? row.reason : row.ready ? "ready" : row.reason ?? "not ready"}`);
+  for (const row of result.daemons) {
+    lines.push(`${row.projectId} pid:${row.pid ?? "unknown"} hub:${row.hubVersion ?? "unknown"} agent-mem:${row.agentMemVersion ?? "unknown"} ${row.quiesced ? "unbound" : row.memoryProfile?.profile ?? "unknown"}${row.memoryProfile?.generation ? ` ${row.memoryProfile.generation}` : ""}: ${row.quiesced ? row.reason : row.ready ? "ready" : row.reason ?? "not ready"}`);
+    if (row.nextStep) lines.push(`  ${row.nextStep}`);
+  }
   return lines.join("\n");
 }

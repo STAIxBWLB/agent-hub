@@ -17,16 +17,20 @@ export function memoryIndexExists(memoryDir: string): boolean {
   try { return readdirSync(memoryDir).some(name => /^index(-v\d+)?\.db$/.test(name)); } catch { return false; }
 }
 
+// Only host-authored compatibility refusals may reach the CLI. Package metadata can contain arbitrary text.
+class AgentMemCompatibilityError extends Error {}
+const releaseLabel = (value: unknown) => typeof value === "string" && /^\d+\.\d+\.\d+$/.test(value) ? value : "unknown";
+const apiLabel = (value: unknown) => Number.isSafeInteger(value) ? value : "unknown";
+
 /** Validate metadata located through the actual imported entry, never the declared range alone. */
 // used-by: test/memory-profile.test.ts
 export function assertAgentMemVersion(metadata: unknown, range: string = AGENT_MEM_RANGE, hostApi?: { min?: unknown; version?: unknown }): string {
   const value = (metadata ?? {}) as { name?: unknown; version?: unknown };
   if (value.name !== "@staix/agent-mem" || !agentMemVersionInRange(value.version, range)) {
-    const loaded = typeof value.version === "string" ? value.version : "unknown";
-    throw new Error(`the loaded agent-mem ${loaded} is not a plain release inside the declared range ${range}; install a release in that range with \`bun install --frozen-lockfile\`, or raise the range in package.json with a compatibility review`);
+    throw new AgentMemCompatibilityError(`the loaded agent-mem ${releaseLabel(value.version)} is not a plain release inside the declared range ${range}. Install a release in that range with \`bun install --frozen-lockfile\`, or raise the range in package.json with a compatibility review`);
   }
   if (hostApi && !agentMemHostApiOk(hostApi.min, hostApi.version)) {
-    throw new Error(`the loaded agent-mem ${value.version as string} declares host API ${String(hostApi.min)}..${String(hostApi.version)}, which does not intersect the supported ${AGENT_MEM_HOST_API_RANGE[0]}..${AGENT_MEM_HOST_API_RANGE[1]} (or HOST_API_MIN and HOST_API_VERSION are missing or invalid); install a release that exports a compatible host API with \`bun install --frozen-lockfile\`, or review the hub for the new host API`);
+    throw new AgentMemCompatibilityError(`the loaded agent-mem ${value.version as string} declares host API ${apiLabel(hostApi.min)}..${apiLabel(hostApi.version)}, which does not intersect the supported ${AGENT_MEM_HOST_API_RANGE[0]}..${AGENT_MEM_HOST_API_RANGE[1]} (or HOST_API_MIN and HOST_API_VERSION are missing or invalid). Install a release that exports a compatible host API with \`bun install --frozen-lockfile\`, or review the hub for the new host API`);
   }
   return value.version as string;
 }
@@ -39,13 +43,15 @@ const loadedAgentMem = (() => {
     // The package exports src/index.ts. Bundles without this resolvable layout
     // cannot attest the imported implementation and must refuse to open memory.
     const metadata: unknown = JSON.parse(readFileSync(new URL("../package.json", entry), "utf8"));
-    const actual = metadata && typeof metadata === "object" && typeof (metadata as { version?: unknown }).version === "string"
-      ? (metadata as { version: string }).version : "unknown";
+    const actual = releaseLabel((metadata as { version?: unknown } | null)?.version);
     // Read through the namespace, never a named import: a package without the constants must refuse with a cause, not fail at module link.
     const exported = agentMemExports as unknown as { HOST_API_MIN?: unknown; HOST_API_VERSION?: unknown };
     try { return { version: assertAgentMemVersion(metadata, AGENT_MEM_RANGE, { min: exported.HOST_API_MIN, version: exported.HOST_API_VERSION }), valid: true, reason: undefined }; }
-    catch (error) { return { version: actual, valid: false, reason: (error as Error).message }; }
-  } catch (error) { return { version: "unknown", valid: false, reason: `the loaded agent-mem could not be attested: ${(error as Error).message}` }; }
+    catch (error) {
+      if (!(error instanceof AgentMemCompatibilityError)) throw error;
+      return { version: actual, valid: false, reason: error.message };
+    }
+  } catch { return { version: "unknown", valid: false, reason: "the loaded agent-mem could not be attested. Restore the pinned dependencies with `bun install --frozen-lockfile`" }; }
 })();
 export const AGENT_MEM_VERSION = loadedAgentMem.version;
 function assertLoadedAgentMem(): void {
@@ -253,9 +259,9 @@ function profileLockAbsent(home: string): boolean {
 
 /** Inspect selection without constructing a store, index, or candidate sidecar. */
 export function selectedMemoryProfile(opts: StoreOptions = {}): MemoryProfileReceipt {
+  assertLoadedAgentMem();
   let home: string | undefined;
   try {
-    assertLoadedAgentMem();
     home = homeFor(opts);
     if (!splitMarked(home)) return receipt(resolveProfile(home), "ready");
     // #536: the sealed user shard names the active generation and selector revision on a split home.

@@ -33,10 +33,12 @@ The affected row explains the result. `--json` also reports it as `diagnosis` (#
 - `missing-handle` means the hub opened no handle and the project selection now verifies. The hub remains quiesced for the migration check.
 - `invalidated` means the current profile, generation and selector revision match the failed binding and verify again. The old handle remains unusable and blocks migration readiness.
 - `unopenable` means the current profile or shard still fails validation. Inspect the selection and shard before attempting recovery.
-- `selection-changed` means the old binding differs from the current selection. Follow the cutover procedure above.
+- `selection-changed` means the old binding differs from the current selection. The row and its JSON `nextStep` field give the cutover procedure. Quiesce all consumers of this home and close their handles. Confirm the intended selection, reopen consumers through the session-preserving lifecycle, then run `ahub memory profile-check` again.
 - `unknown` means the check was inconclusive. Retry when the home is stable and the project is accessible.
 
 For `missing-handle` or `invalidated`, preview a session-preserving restart in the affected project with `ahub restart --dry-run`. Review the plan before running `ahub restart --yes`, then check the binding again. The diagnosis leaves the migration readiness rules and exit code unchanged.
+
+If the CLI cannot verify its loaded agent-mem release or host API, follow the installation guidance in the refusal before checking the profile again.
 
 For a standalone CLI refusal, inspect the selector and generation state and run `ahub memory profile-check`. If deliberately abandoning the selected generation, use the person-only `amem migrate --deactivate` recovery path; a CLI error does not itself require restarting a hub.
 
