@@ -289,6 +289,12 @@ export class PiPeer extends BasePeer {
     if (this.opts.mode === "headless") return !this.proc || this.proc.exitCode !== null || this.proc.signalCode !== null;
     return this.stopping && !this.ownerClaimed && !!this.ownerPid && processLiveness(this.ownerPid, this.ownerSignature) === "gone";
   }
+  /** Acknowledge a proven exit without signaling a terminal or losing the identity needed for replacement. */
+  settleExitedTerminal(): boolean {
+    if (this.opts.mode !== "tui" || !this.replacementReady) return false;
+    this.closeBridge();
+    return true;
+  }
   /** Stable across turns, invalidated when the verified native owner/session changes. Not caller supplied. */
   get sessionGeneration(): string | undefined {
     return this.ownerClaimed && this.ownerPid && this.ownerSignature ? `${this.ownerPid}:${this.ownerSignature}:${this.sessionId ?? ""}` : undefined;
@@ -318,12 +324,22 @@ export class PiPeer extends BasePeer {
   }
   get verifiedRecordSession(): string | undefined { return this.verifiedOwner() ? this.nativeSession : undefined; }
 
+  /** An unclaimed launch has no source to capture and can still use the ordinary launch path. */
+  get terminalStartRefusal(): string | undefined {
+    return this.state === "offline" && this.sessionId ? this.offlineResumeRefusal() : undefined;
+  }
+
+  private offlineResumeRefusal(): string | undefined {
+    if (this.canReuseVerifiedEmptyResume() || this.recoveryReady && this.sessionFile && existsSync(this.sessionFile)) return;
+    return "Pi source session is offline and has no verified persisted resume state; inspect preserved history, then a person may run ahub pi --replace-session --session-file <managed-file>";
+  }
+
   /** Verify the live source before choosing ID-only restoration. Never infer emptiness from a missing file. */
   async captureResume(): Promise<Record<string, unknown>> {
     if (this.state === "offline") {
-      if (this.canReuseVerifiedEmptyResume()) return this.recoveryMetadata();
-      if (this.recoveryReady && this.sessionFile && existsSync(this.sessionFile)) return this.recoveryMetadata();
-      throw new Error("Pi source session is offline and has no verified persisted resume state; inspect preserved history, then a person may run ahub pi --replace-session --session-file <managed-file>");
+      const refusal = this.offlineResumeRefusal();
+      if (refusal) throw new Error(refusal);
+      return this.recoveryMetadata();
     }
     this.emptyResumeVerified = false;
     if (this.state !== "idle" || this.stopping || this.activeTools) throw new Error("Pi must settle before session capture");
@@ -787,16 +803,21 @@ export class PiPeer extends BasePeer {
     // that could not be stopped stays recorded, so a later stop tries it again.
     let failed: unknown;
     if (proc) await stopOwnedProcess(proc, { group: true }).then(() => { if (this.proc === proc) this.proc = undefined; }, (error: unknown) => { failed = error; });
-    for (const waiter of this.tuiWaiters) { clearTimeout(waiter.timer); waiter.resolve(undefined); }
-    this.tuiWaiters = [];
     for (const pending of this.tuiCommands.values()) pending.reject(new Error("Pi owner stopped"));
     this.tuiCommands.clear(); this.tuiQueue = [];
     for (const pending of this.pending.values()) pending.reject(new Error("Pi owner stopped"));
     this.pending.clear();
-    this.server?.stop(true); this.server = undefined; this.setState("offline");
+    this.closeBridge();
+    this.setState("offline");
     if (failed) throw failed;
     if (tuiExit) this.reportExit(tuiExit); // the verified owner is gone; never invent an exit for an unclaimed launch
     if (unsettled) throw unsettled;
+  }
+
+  private closeBridge(): void {
+    for (const waiter of this.tuiWaiters) { clearTimeout(waiter.timer); waiter.resolve(undefined); }
+    this.tuiWaiters = [];
+    this.server?.stop(true); this.server = undefined;
   }
 
   /**

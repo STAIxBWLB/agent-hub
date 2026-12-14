@@ -216,6 +216,12 @@
     "reason": "Host checkout-evidence read: only a daemon-owned Claude channel WsPeer reports the cwd it reads in, and the verdict's record names that source; a generic adapter has no checkout the hub could name, so it records the project checkout instead (#1646)."
   },
   {
+    "predicate": "isPiPeer",
+    "function": "src/hub/daemon.ts:startDaemon.stopPeer",
+    "count": 1,
+    "reason": "Only Pi can prove a previously claimed terminal process is gone and release its idle bridge while retaining the session identity for explicit replacement (#2108)."
+  },
+  {
     "predicate": "isQwenDualPeer",
     "function": "src/hub/daemon.ts:startDaemon.stopPeer",
     "count": 1,
