@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - `ahub memory sync` now supplies fresh writer attestation for placement and returns a failing exit status for refused JSON results while successful skips remain successful (Refs #2165).
+- The bundled MCP relay forwards notifications and replies even with 128 pending requests. An incoming request with a matching ID no longer hides a lost call on disconnect (#2130).
 - `ahub roles` names AREV as the PR-review path only when the running hub is 0.58.0 or later and reports `reviewFallback`; older or unknown versions ask for a hub upgrade. Its JSON view stays unchanged (Refs #2004).
 - `hub_review` now describes direct person verdicts and verdicts from a task's explicitly assigned current reviewer: a configured conductor names that reviewer with `hub_task_assign` before they act. AREV stop notices follow the same authority path, and no peer reviewer is assigned automatically. Init help and the init summary say `--reviewer person` leaves the audit-only role without a peer holder; AREV reviews submissions, and the person can override (Refs #2004).
 - `ahub export --format jsonl --read-only` route rows can carry ADEc's row id and whether its proposed alias and effort were applied; collectors that reject unknown fields must accept `adecId` and `adecApplied` before reading the hub tag that ships them (Refs #2154).
