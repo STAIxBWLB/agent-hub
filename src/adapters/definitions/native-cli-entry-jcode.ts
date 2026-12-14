@@ -5,7 +5,7 @@ import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
 import type { ControlClient } from "../../hub/control-client.ts";
 import type { JcodeTuiBinding, JcodeTuiState } from "../jcode.ts";
 import { JCODE_HEADLESS_AFTER_RECOVERY } from "./jcode-launch.ts";
-import { bundleInStatus, rosterInStatus } from "../../hub/status-roster.ts";
+import { rosterInStatus } from "../../hub/status-roster.ts";
 
 const WAITING = "jcode's TUI opens after its first hub turn; send it work, or Ctrl-C";
 
@@ -124,7 +124,9 @@ export async function runJcodeEntry(ctx: NativeCliEntryContext): Promise<void> {
         console.log(reply.command ?? "Jcode terminal requested"); return;
       }
     }
-    const written = configureJcodeMcp(cwd, stateDir, bundleInStatus(snapshot) ?? resolve(cliDir, "../../plugins/agent-hub/server.js"));
+    const written = configureJcodeMcp(cwd, stateDir, {
+      version: snapshot.version, pluginBundle: snapshot.pluginBundle, fallback: resolve(cliDir, "../../plugins/agent-hub/server.js"),
+    });
     if (written.tracked) console.error(".jcode/mcp.json is tracked; review this local machine-path change before committing it");
     const reply = await hub.request({ t: "start", peer, args: { mode, ...options }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION }, 65_000);
     if (interruptedWait()) return;

@@ -2,6 +2,8 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { hubGitSync } from "../../hub/git.ts";
+import { bundleInStatus } from "../../hub/status-roster.ts";
+import { VERSION } from "../../version.ts";
 import { sameDirectory, shownValue } from "../same-directory.ts";
 
 export const JCODE_MCP_FILE = ".jcode/mcp.json", JCODE_MCP_NAME = "agent-hub-jcode";
@@ -41,9 +43,26 @@ function foreignField(entry: unknown, cwd: string): string | undefined {
   return undefined;
 }
 
-/** `bundle` is the plugin's `server.js`, as status reports it; the entry starts the relay launcher beside it (#2137). */
-export function jcodeMcpEntry(cwd: string, stateDir: string, bundle: string) {
-  return { command: "bun", args: ["run", join(dirname(bundle), "relay-launcher.js")], shared: false, env: { AGENTHUB_MODE: "tools", AGENTHUB_DELIVERY_ONLY: "true", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd } };
+/** Status always names server.js. This daemon and the hub-owned home use the relay launcher beside it (#2137). */
+export function jcodeMcpEntry(cwd: string, stateDir: string, bundle: string, format: "server" | "relay" = "relay") {
+  const script = format === "server" ? bundle : join(dirname(bundle), "relay-launcher.js");
+  return { command: "bun", args: ["run", script], shared: false, env: { AGENTHUB_MODE: "tools", AGENTHUB_DELIVERY_ONLY: "true", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd } };
+}
+
+type JcodeMcpTarget = { version: unknown; pluginBundle: unknown; fallback: string };
+
+/** #2163: the authenticated daemon status selects the entry it compares exactly. Both scripts can exist in either package. */
+function targetEntry(cwd: string, stateDir: string, target: JcodeMcpTarget, existing: unknown) {
+  const { version } = target, bundle = bundleInStatus(target);
+  // #502: keep first-time setup for an unversioned hub, but never guess over a working entry.
+  if (version === undefined && existing === undefined && (bundle || target.pluginBundle === undefined)) {
+    return jcodeMcpEntry(cwd, stateDir, bundle ?? target.fallback);
+  }
+  // #685 introduced the peer-independent shape in 0.13.0. #2137 switched the script in 0.62.0.
+  if (bundle && typeof version === "string" && /^0\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version) && Bun.semver.satisfies(version, `>=0.13.0 <=${VERSION}`)) {
+    return jcodeMcpEntry(cwd, stateDir, bundle, Bun.semver.order(version, "0.62.0") < 0 ? "server" : "relay");
+  }
+  throw new Error("cannot verify the running hub's Jcode MCP entry format or bundle. The project file was not changed. Run ahub status --json and retry ahub jcode with the CLI matching the daemon version.");
 }
 /** The native loader reads later project files last. Never shadow a foreign definition. */
 function inspect(cwd: string): Document {
@@ -61,11 +80,12 @@ export function jcodeMcpReady(cwd: string, stateDir: string, bundle: string): bo
   return JSON.stringify(entry) === JSON.stringify(jcodeMcpEntry(cwd, stateDir, bundle));
 }
 /** Only the console launcher calls this; daemon starts use jcodeMcpReady read-only. */
-export function configureJcodeMcp(cwd: string, stateDir: string, bundle: string, remove = false): { changed: boolean; tracked: boolean } {
+export function configureJcodeMcp(cwd: string, stateDir: string, target: string | JcodeMcpTarget, remove = false): { changed: boolean; tracked: boolean } {
   const current = inspect(cwd), servers = { ...map(current) }, existing = servers[JCODE_MCP_NAME];
   const why = existing === undefined ? undefined : foreignField(existing, cwd);
   if (why !== undefined) throw new Error(`agent-hub-jcode is a foreign MCP entry (${why}); it was not changed. If it is the hub's own entry from before the project moved, remove the ${JCODE_MCP_NAME} key from ${JCODE_MCP_FILE} and run ahub jcode again.`);
-  if (remove) delete servers[JCODE_MCP_NAME]; else servers[JCODE_MCP_NAME] = jcodeMcpEntry(cwd, stateDir, bundle);
+  if (remove) delete servers[JCODE_MCP_NAME];
+  else servers[JCODE_MCP_NAME] = typeof target === "string" ? jcodeMcpEntry(cwd, stateDir, target) : targetEntry(cwd, stateDir, target, existing);
   const key = current.servers !== undefined ? "servers" : "mcpServers";
   const next = { ...current, ...(current[key] !== undefined || !remove ? { [key]: servers } : {}) };
   const tracked = hubGitSync(["ls-files", "--error-unmatch", "--", JCODE_MCP_FILE], { cwd, encoding: "utf8", timeout: 3000 }).status === 0;

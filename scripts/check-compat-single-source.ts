@@ -20,6 +20,7 @@ export const NOT_A_CLI_VERSION: Readonly<Record<string, string>> = {
   "src/hub/board.ts:Board.appendRunnerReceipt:0.26.0": "the agent-hub release recorded with a database schema step",
   "src/cli/kimi-plugin.ts:manifest.version:1.0.0": "the version of the plugin manifest the hub writes, not the Kimi CLI",
   "src/cli/launch-line-plan.ts:LAUNCH_LINE_MIN_DAEMON:0.53.0": "the oldest agent-hub daemon a launch line may rest on (companion CLI contract v2), not an agent CLI",
+  "src/adapters/definitions/native-cli-jcode-mcp.ts:targetEntry:0.62.0": "the agent-hub daemon release that switched the Jcode MCP entry to the relay launcher (#2137)",
 };
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;

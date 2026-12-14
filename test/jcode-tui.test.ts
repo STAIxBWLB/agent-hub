@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { definitionOf } from "../src/adapters/registry.ts";
@@ -7,6 +7,10 @@ import { peerStartConfig, startModeOf } from "../src/hub/start-mode.ts";
 import { launcherPreview } from "../src/cli/preview.ts";
 import { jcodeTuiCauseMessage, runJcodeEntry, waitForJcodeTui } from "../src/adapters/definitions/native-cli-entry-jcode.ts";
 import type { NativeCliEntryContext } from "../src/adapters/definitions/native-cli-entry-types.ts";
+import { JcodePeer } from "../src/adapters/jcode.ts";
+import { configureJcodeMcp, JCODE_MCP_FILE, JCODE_MCP_NAME } from "../src/cli/jcode-mcp.ts";
+import { realPath } from "../src/hub/project.ts";
+import { VERSION } from "../src/version.ts";
 
 test("Jcode defaults to TUI and accepts a configured headless override (#464)", () => {
   const definition = definitionOf("jcode")!;
@@ -241,4 +245,63 @@ test("a restored headless Jcode gets the stop-and-start instruction instead of t
     message.t === "status" ? { status: { roster: [{ peer: "jcode", on: true }] } } : { ok: false, code: "socket_changed" }, close() {} }) as never;
   entryFixture.context.helpers.readControl = (() => ({ features: ["native_tui_launch"], startModes: { jcode: "tui" } })) as never;
   await expect(runJcodeEntry(entryFixture.context)).rejects.toThrow(jcodeTuiCauseMessage("socket_changed")!);
+});
+
+test("Jcode headless uses the running hub's exact MCP entry with both scripts present (#2163)", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-jcode-target-")));
+  const stateDir = join(cwd, "state"), home = join(cwd, "home"), file = join(cwd, JCODE_MCP_FILE);
+  const plugin = join(cwd, "plugins/agent-hub"), pluginBundle = join(plugin, "server.js"), launcher = join(plugin, "relay-launcher.js");
+  try {
+    mkdirSync(plugin, { recursive: true }); writeFileSync(pluginBundle, ""); writeFileSync(launcher, "");
+    mkdirSync(home); writeFileSync(join(home, "mcp.json"), "{}");
+    mkdirSync(join(cwd, ".jcode")); writeFileSync(file, JSON.stringify({ servers: { other: { command: "keep" } } }));
+    configureJcodeMcp(cwd, stateDir, pluginBundle); // A newer CLI already wrote the relay entry.
+    const { context } = entry(["--mode", "headless"]);
+    context.cwd = cwd; context.stateDir = stateDir; context.helpers.configureJcodeMcp = configureJcodeMcp;
+    const status = { roster: [{ peer: "jcode", on: true }], pluginBundle, version: "0.61.0" };
+    let starts = 0;
+    context.connect = async () => ({ close() {}, request: async (message: { t: string }) => {
+      if (message.t === "status") return { status };
+      expect(message.t).toBe("start");
+      const { servers } = JSON.parse(readFileSync(file, "utf8"));
+      expect(servers.other).toEqual({ command: "keep" });
+      // Independent of the writer: the 0.61.0 daemon checks even property order with JSON.stringify.
+      const expected = { command: "bun", args: ["run", status.version === "0.61.0" ? pluginBundle : launcher], shared: false,
+        env: { AGENTHUB_MODE: "tools", AGENTHUB_DELIVERY_ONLY: "true", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd } };
+      expect(JSON.stringify(servers[JCODE_MCP_NAME])).toBe(JSON.stringify(expected));
+      const peer = new JcodePeer({ command: [process.execPath, join(import.meta.dir, "fakes/jcode-agent.ts")], cwd, home });
+      try { await peer.start(); expect(peer.state).toBe("idle"); starts++; }
+      finally { await peer.stop(); }
+      return { ok: true };
+    } } as never);
+    for (const version of ["0.61.0", "0.62.0", VERSION]) { status.version = version; await runJcodeEntry(context); }
+    expect(starts).toBe(3);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+}, 30_000);
+
+test("Jcode refuses an unverified target or project override before rewriting a working entry or starting (#2163)", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-jcode-refusal-")));
+  try {
+    const { context } = entry(["--mode", "headless"]), pluginBundle = join(cwd, "plugins/agent-hub/server.js");
+    context.cwd = cwd; context.stateDir = join(cwd, "state"); context.helpers.configureJcodeMcp = configureJcodeMcp;
+    configureJcodeMcp(cwd, context.stateDir, pluginBundle);
+    const file = join(cwd, JCODE_MCP_FILE), before = readFileSync(file, "utf8");
+    let starts = 0;
+    const run = (version: unknown, bundle: unknown) => {
+      context.connect = async () => ({ close() {}, request: async (message: { t: string }) => {
+        if (message.t === "status") return { status: { roster: [{ peer: "jcode", on: true }], version, pluginBundle: bundle } };
+        starts++; return { ok: true };
+      } } as never);
+      return runJcodeEntry(context);
+    };
+    for (const version of [undefined, null, "bad", "0.62.0-rc.1", "99.0.0"]) {
+      await expect(run(version, pluginBundle)).rejects.toThrow("CLI matching the daemon version");
+    }
+    for (const bundle of [undefined, "relative/server.js", "/tmp/other.js"]) {
+      await expect(run("0.61.0", bundle)).rejects.toThrow("CLI matching the daemon version");
+    }
+    writeFileSync(join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { [JCODE_MCP_NAME]: {} } }));
+    await expect(run("0.61.0", pluginBundle)).rejects.toThrow("overrides");
+    expect(starts).toBe(0); expect(readFileSync(file, "utf8")).toBe(before);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
