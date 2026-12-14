@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- ADEc shadow triage now posts the final class even when the task is approved before its decision arrives (#1976).
 
 - `ahub memory sync` now supplies fresh writer attestation for placement and returns a failing exit status for refused JSON results while successful skips remain successful (Refs #2165).
 - Periodic memory sync requires `@staix/agent-mem` 0.54.0 or later for recent-success skips, uses a 10-minute default when `memory.sync_interval_min` is omitted, preserves 0 as off, and treats only agent-mem's typed `busy` and `recent-success` outcomes as skipped without replacing the prior outcome; legacy lock-error text remains failed with cause `unknown` (agent-mem#911) (Refs #1979).
