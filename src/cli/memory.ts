@@ -154,12 +154,21 @@ export async function memoryCommand(args: string[], cwd: string, opts: { store?:
   const sub = args.find(arg => arg !== "--json");
   // #1522: an agent runs the family as itself. The recording commands run inside amem's agent attribution, so every writer stamps the agent (never "user")
   // and amem applies its screened-visibility checks to each target; with no agent peer id, or no way to attribute, a change is refused rather than run as the person.
+  let output: string;
   if (!person && sub !== undefined && AGENT_MEMORY_RECORDING_SUBS.includes(sub)) {
     const peer = opts.agent ?? (() => { const identity = detectCliIdentity(process.env); return identity.role === "tools" ? identity.peer : undefined; })();
     if (peer === undefined) fail(`memory ${sub} changes memory and needs an identified agent or the person; no agent identity was found, so nothing was run`);
-    return withAgentAttribution(peer!, cwd, () => memoryCommandBody(args, cwd, opts, person));
+    output = await withAgentAttribution(peer!, cwd, () => memoryCommandBody(args, cwd, opts, person));
+  } else {
+    output = await memoryCommandBody(args, cwd, opts, person);
   }
-  return memoryCommandBody(args, cwd, opts, person);
+  if (sub === "sync" && args.includes("--json")) {
+    try {
+      const result: unknown = JSON.parse(output);
+      if (!result || typeof result !== "object" || Array.isArray(result) || (result as { ok?: unknown }).ok !== true) process.exitCode = 1;
+    } catch { process.exitCode = 1; }
+  }
+  return output;
 }
 
 /**

@@ -17,14 +17,5 @@ export async function run(context: CommandContext) {
       return;
     }
     // #1522: an agent shell runs this as itself; its peer id, not the person, is what amem records for a change.
-    try {
-      const output = await memoryCommand(args, cwd, { person: caller.role === "console", ...(caller.role === "tools" ? { agent: caller.peer } : {}) });
-      console.log(output);
-      if (args.find(arg => arg !== "--json") === "sync" && args.includes("--json")) {
-        try {
-          const result: unknown = JSON.parse(output);
-          if (!result || typeof result !== "object" || Array.isArray(result) || (result as { ok?: unknown }).ok !== true) process.exitCode = 1;
-        } catch { process.exitCode = 1; }
-      }
-    } catch (e) { fail((e as Error).message); }
+    try { console.log(await memoryCommand(args, cwd, { person: caller.role === "console", ...(caller.role === "tools" ? { agent: caller.peer } : {}) })); } catch (e) { fail((e as Error).message); }
   }
