@@ -31,6 +31,8 @@ import { hostPlacementAttestation, memorySyncErrorText, type WriterRefusal } fro
 import { memorySyncNextStep, memorySyncProgress, memorySyncRealmMayHavePublished, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
 
 const GOAL_USAGE = goalUsage(AHUB_NAMES.goal);
+// Deliberately abandoning a generation is a standalone CLI choice, never a remedy for a stale daemon handle.
+const CLI_PROFILE_UNAVAILABLE = `${MEMORY_PROFILE_UNAVAILABLE}; use amem migrate --deactivate only to stop using the selected generation`;
 const MEMORY_USAGE = `${memoryUsage(AHUB_NAMES.memory)} | decay [--days N] [--json] | declined [--json] | profile-check [--json] | review on|off|status [--json]`;
 
 const fail = (message: string): never => { throw new Error(message); };
@@ -143,9 +145,6 @@ function writerRefusalJson(text: string | undefined, refusal: WriterRefusal): st
     error: writerRefusalText(refusal, progress), writerRefusal: refusal,
     nextStep: memorySyncNextStep("writer") }, null, 2);
 }
-
-// Deliberately abandoning a generation is a standalone CLI choice, never a remedy for a stale daemon handle.
-const CLI_PROFILE_UNAVAILABLE = `${MEMORY_PROFILE_UNAVAILABLE}; use amem migrate --deactivate only to stop using the selected generation`;
 
 /** Bind each command at entry; the CLI closes default opens and injected stores remain caller-owned. */
 function commandStores(provided: MemoryStore | undefined, options: ProfileMemoryOptions, cwd: string) {
