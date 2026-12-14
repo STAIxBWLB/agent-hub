@@ -9,6 +9,7 @@ import { USER } from "../src/hub/envelope.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { until5000MsAt10Ms as eventually } from "./helpers/until.ts";
 
 // #2187: every approval path posts the settled class once, not only a reviewer's verdict.
 const HEAD = "a".repeat(40), NEXT = "b".repeat(40);
@@ -16,22 +17,22 @@ const endpoint = "http://127.0.0.1:8740/v1/systemone";
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
 
-function rig(mode: "shadow" | "enforce", named: string, answer: Promise<unknown> = Promise.resolve(), lost = false) {
+function rig(mode: "shadow" | "enforce", named: string | null, answer: Promise<unknown> = Promise.resolve(), label: "saved" | "lost" | "refused" = "saved") {
   const root = mkdtempSync(join(tmpdir(), "ahub-2187-")), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 });
-  const labels: unknown[] = [], verdicts: unknown[] = [];
+  const logs: string[] = [], labels: unknown[] = [], verdicts: unknown[] = [];
   let asked = 0, merged = true;
-  const adec = new TriageAdec({ mode: () => mode, endpoint: () => endpoint, log: () => {}, fetch: (async (url, init) => {
+  const adec = new TriageAdec({ mode: () => mode, endpoint: () => endpoint, log: line => logs.push(line), fetch: (async (url, init) => {
     if (url !== endpoint) {
       labels.push(JSON.parse(String(init?.body)));
-      if (lost) throw new DOMException("the reply never came", "TimeoutError");
-      return Response.json({ ok: true });
+      if (label === "lost") throw new DOMException("the reply never came", "TimeoutError");
+      return Response.json({ ok: label === "saved" }, { status: label === "refused" ? 409 : 200 });
     }
     const id = `dec-${++asked}`;
     await answer;
-    return Response.json({ answers: { decision: { choice: named } }, adec: { id } });
+    return Response.json({ answers: { decision: { choice: named } }, adec: { id, abstain: named === null } });
   }) as typeof fetch });
   const tasks = new Tasks({ board, bus, cwd: root, project: "fixture", repository: "owner/repo", routing: () => loadRouting(root), notify: () => {}, capable: () => true,
-    triage: { classify: async () => "summarize", onCampus: async () => true, adec },
+    triage: { classify: async title => title === "unclear" ? undefined : "summarize", onCampus: async () => true, adec },
     taskModelSettled: (task, outcome) => { verdicts.push({ task, ...outcome }); },
     sdlc: { config: () => sdlcConfig({ mode: "advise", required_checks: ["gate"] }), gh: async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
       headRefOid: HEAD, state: merged ? "MERGED" : "OPEN", reviewDecision: null, isDraft: false, mergeCommit: { oid: NEXT },
@@ -47,10 +48,9 @@ function rig(mode: "shadow" | "enforce", named: string, answer: Promise<unknown>
     await Bun.sleep(0);
     return task.id;
   };
-  return { board, tasks, labels, verdicts, asking, merged: (value: boolean) => { merged = value; } };
+  return { board, tasks, logs, labels, verdicts, asking, merged: (value: boolean) => { merged = value; } };
 }
 const settled = () => Bun.sleep(20);
-async function eventually(done: () => boolean) { for (let i = 0; i < 500 && !done(); i++) await Bun.sleep(1); expect(done()).toBe(true); }
 
 test("a task approved without a reviewer posts its final class once", async () => {
   const f = rig("shadow", "plan"), id = await f.asking();
@@ -104,7 +104,7 @@ test("a re-filed approval does not post a second label", async () => {
 });
 
 test("a lost label reply is not posted again on a re-approval", async () => {
-  const f = rig("shadow", "plan", undefined, true), id = await f.asking();
+  const f = rig("shadow", "plan", undefined, "lost"), id = await f.asking();
   await f.tasks.done("codex", id, "done", { commit: HEAD });
   await settled();
   f.merged(false);
@@ -112,6 +112,15 @@ test("a lost label reply is not posted again on a re-approval", async () => {
   expect((await f.tasks.review(USER, id, "approved")).state).toBe("approved");
   await settled();
   expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
+  expect(f.logs).toEqual([expect.stringContaining("not confirmed: TimeoutError")]);
+});
+
+test("a refused label is logged as refused and not sent again", async () => {
+  const f = rig("shadow", "plan", undefined, "refused"), id = await f.asking();
+  await f.tasks.done("codex", id, "done");
+  await settled();
+  expect(f.labels).toHaveLength(1);
+  expect(f.logs).toEqual([expect.stringContaining("refused: HTTP 409")]);
 });
 
 test("a reviewer's first approval before adec answers labels the late decision once", async () => {
@@ -138,13 +147,22 @@ test("under enforce two reviewer approvals never post the class adec named", asy
 });
 
 test("a task with the same text never labels another task's enforce decision", async () => {
-  const f = rig("enforce", "abstains"), asked = await f.asking();
+  const f = rig("enforce", null), asked = await f.asking();
   const twin = await f.tasks.propose(USER, { title: "summarize the log", class: "test" });
   f.board.update(twin.id, USER, "accepted", { state: "in_progress", owner: "codex" });
   expect((await f.tasks.done("codex", twin.id, "done")).state).toBe("approved");
   await settled();
   expect(f.labels).toEqual([]);
   await f.tasks.done("codex", asked, "done");
+  await settled();
+  expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
+});
+
+test("refused proposals never push out a waiting task's enforce decision", async () => {
+  const f = rig("enforce", null), id = await f.asking();
+  // As many as TriageAdec remembers: each is asked about, abstained on and then refused for want of a class.
+  for (let i = 0; i < 256; i++) await expect(f.tasks.propose(USER, { title: "unclear" })).rejects.toThrow("class is required");
+  await f.tasks.done("codex", id, "done");
   await settled();
   expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
 });

@@ -47,26 +47,27 @@ interface TriageAnswer { cls?: TaskClass; id?: string; /** true only when adec i
 const key = (title: string, detail: string) => createHash("sha256").update(`${title}\0${detail}`).digest("hex");
 
 interface Decision { endpoint: string; id?: string; label?: string }
+/** An enforce question asked before its task exists. The caller holds the decision, so a refused proposal leaves nothing behind (#2187). */
+export interface TriageClaim { decision?: Decision }
 
 export class TriageAdec {
   // ponytail: decision ids live in memory, so a restart before approval drops the label; the upgrade is a board field.
-  private readonly decisions = new Map<string | number | symbol, Decision>();
+  private readonly decisions = new Map<string | number, Decision>();
   constructor(private readonly d: TriageAdecDeps) {}
 
   get mode(): TriageAdecMode { return this.d.mode(); }
 
   /** One question. Never throws: a down, slow, abstaining or malformed adec is no answer and the caller keeps its own class. */
-  async ask(input: TriageAsk, asked?: number | symbol): Promise<TriageAnswer> {
+  async ask(input: TriageAsk, asked?: number | TriageClaim): Promise<TriageAnswer> {
     const mode = this.d.mode();
     if (mode === "off") return {};
     const endpoint = this.d.endpoint();
     if (!isTriageEndpoint(endpoint)) return {};
-    // A shadow question has a board ID before dispatch. Enforce asks before the task exists, under a symbol `bind` trades for the ID.
-    const k = asked ?? key(input.title, input.detail);
+    // A shadow question has a board ID before dispatch. Enforce asks before the task exists and keeps its claim until `bind`.
     const decision: Decision = { endpoint };
-    this.decisions.delete(k);
-    this.decisions.set(k, decision);
-    while (this.decisions.size > REMEMBERED) this.decisions.delete(this.decisions.keys().next().value!);
+    const k = typeof asked === "object" ? undefined : asked ?? key(input.title, input.detail);
+    if (typeof asked === "object") asked.decision = decision;
+    if (k !== undefined) this.remember(k, decision);
     try {
       const body = {
         state: [input.title.slice(0, 500), input.detail.slice(0, 2000)].filter(Boolean).join("\n"),
@@ -80,10 +81,8 @@ export class TriageAdec {
       if (!res.ok) return {};
       const answer = JSON.parse(text) as { answers?: { decision?: { choice?: unknown } }; adec?: { id?: unknown; abstain?: unknown } } | null;
       const id = typeof answer?.adec?.id === "string" ? answer.adec.id : undefined;
-      if (id && this.decisions.get(k) === decision) {
-        decision.id = id;
-        if (decision.label) await this.post(k, decision);
-      }
+      if (id) decision.id = id;
+      if (k !== undefined && decision.label && this.decisions.get(k) === decision) await this.post(k, decision);
       if (answer?.adec?.abstain === true) return { abstain: true, ...(id ? { id } : {}) };
       const cls = CLASSES.find(name => name === answer?.answers?.decision?.choice);
       return { ...(cls ? { cls } : {}), ...(id ? { id } : {}) };
@@ -91,18 +90,19 @@ export class TriageAdec {
       this.d.log(`triage adec not used: ${(error as Error).name}`);
       return {};
     } finally {
-      if (!decision.id && this.decisions.get(k) === decision) this.decisions.delete(k);
+      if (k !== undefined && !decision.id && this.decisions.get(k) === decision) this.decisions.delete(k);
     }
   }
 
-  /**
-   * Gives an enforce decision the task it was asked for. Without a task it is dropped: adec's own answer became the class,
-   * which never changes, so posting it would grade adec with itself (#2187).
-   */
-  bind(asked: symbol, taskId?: number): void {
-    const decision = this.decisions.get(asked);
-    this.decisions.delete(asked);
-    if (decision && taskId !== undefined) this.decisions.set(taskId, decision);
+  private remember(k: string | number, decision: Decision): void {
+    this.decisions.delete(k);
+    this.decisions.set(k, decision);
+    while (this.decisions.size > REMEMBERED) this.decisions.delete(this.decisions.keys().next().value!);
+  }
+
+  /** Files an enforce decision under the task it was asked for, once the board has one. */
+  bind(claim: TriageClaim, taskId: number): void {
+    if (claim.decision?.id) this.remember(taskId, claim.decision);
   }
 
   /**
@@ -118,7 +118,7 @@ export class TriageAdec {
     if (decision.id) await this.post(k, decision);
   }
 
-  private async post(k: string | number | symbol, decision: Decision): Promise<void> {
+  private async post(k: string | number, decision: Decision): Promise<void> {
     const { id, endpoint, label } = decision;
     if (!id || !label || this.d.mode() === "off" || this.d.endpoint() !== endpoint) return;
     // At most once: adec appends a row per label, and a lost reply does not say whether it saved this one (#2187).
@@ -127,9 +127,9 @@ export class TriageAdec {
       const res = await (this.d.fetch ?? fetch)(labelEndpoint(endpoint), { method: "POST", redirect: "error", headers: { "content-type": "application/json" },
         body: JSON.stringify({ id, label }), signal: AbortSignal.timeout(this.d.timeoutMs ?? TIMEOUT_MS) });
       await res.text();
-      if (!res.ok) this.d.log(`triage label not posted: HTTP ${res.status}`);
+      if (!res.ok) this.d.log(`triage label refused: HTTP ${res.status}; it is not sent again, see the adec service log for the cause`);
     } catch (error) {
-      this.d.log(`triage label not posted: ${(error as Error).name}`);
+      this.d.log(`triage label not confirmed: ${(error as Error).name}; adec may have saved it, so it is not sent again; check adec's shadow records`);
     }
   }
 }

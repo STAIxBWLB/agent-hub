@@ -1,3 +1,4 @@
+import type { TriageClaim } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
 import { requireConductor, taskShowAllowed } from "./conductor-access.ts";
@@ -2732,7 +2733,7 @@ export class Tasks {
     let triaged = false;
     let fenced = false; // a PII task off campus: triage is not asked
     let adecClass = false;
-    const adecAsked = Symbol();
+    const adecAsked: TriageClaim = {};
     let adecShadow: { title: string; detail: string; current: TaskClass | undefined; pii: boolean } | undefined;
     if (!cls && this.d.triage) {
       // Signals first: a PII task's text may only go to a model that is reached without leaving the campus network.
@@ -2777,7 +2778,8 @@ export class Tasks {
     task = this.linkOnWrite(task); // #723
     if (goal) this.linkNative(task, goal, by);
     if (triaged) task = this.d.board.update(task.id, "hub", "triaged", {}, adecClass ? `class ${cls} named by adec (inference.triage_adec = enforce)` : `class ${cls} named by the hub's model`);
-    this.d.triage?.adec?.bind(adecAsked, adecClass ? undefined : task.id);
+    // A class adec named never changes, so its label would grade adec with its own answer: that decision is not filed (#2187).
+    if (!adecClass) this.d.triage?.adec?.bind(adecAsked, task.id);
     if (adecShadow && this.d.triage?.adec) {
       // The class adec named, or `abstain`, beside the hub's own; never the text. A failure records nothing.
       const shadowTask = task.id, own = cls;
