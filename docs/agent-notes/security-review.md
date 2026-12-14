@@ -55,4 +55,4 @@ An audit task (`ahub sdlc audit start`, `docs/sdlc.md`) is a review-class task t
 - This repository is public: put the boundary and the path of an open important finding in the tool only. Never in a message, a note, a commit or an issue. The person decides what is published.
 - Run target code only inside the hub's sandboxed runners; otherwise the finding is `needs_validation` and names the missing fact.
 
-The entries under "Things the agent gets wrong" in `AGENTS.md` (PII, real paths, rendered bodies, loopback servers, lock files, remote dependency volume) hold the incidents behind these lines.
+Related rules are in `AGENTS.md` under "Things the agent gets wrong" and `dependencies.md` under "Remote dependency volumes". Incident history is in the [background](README.md#recurring-mistakes).
