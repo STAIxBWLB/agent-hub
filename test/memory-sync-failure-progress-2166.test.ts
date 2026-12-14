@@ -83,8 +83,11 @@ function realPlacementFixture(): RealPlacementFixture {
   for (const project of projects) gitProject(project);
   const init = Bun.spawnSync(["git", "init", "-q", "--bare", remote], { stdout: "pipe", stderr: "pipe" });
   if (init.exitCode !== 0) throw new Error("synthetic remote setup failed");
-  writeFileSync(join(testBin, "ps"), "#!/bin/sh\ncase \"$*\" in\n  *\"-axo pid=,args=\"*) exit 0 ;;\n  *\"lstart=,comm=\"*) printf 'Thu Jan  1 00:00:00 1970 synthetic\\n' ;;\n  *) exit 0 ;;\nesac\n", { mode: 0o700 });
-  chmodSync(join(testBin, "ps"), 0o700);
+  // Isolate writer discovery only. Process identities, including the gate's ownership ledger, must be real.
+  writeFileSync(join(testBin, "ps"), `#!/bin/sh
+if [ "$*" = "-axo pid=,args=" ]; then exit 0; fi
+PATH=/usr/bin:/bin exec ps "$@"
+`, { mode: 0o700 });
   const prior = { HOME: process.env.HOME, AMEM_HOME: process.env.AMEM_HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME, PATH: process.env.PATH };
   process.env.HOME = home;
   process.env.AMEM_HOME = memoryDir;
