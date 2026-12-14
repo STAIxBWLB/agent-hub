@@ -2851,6 +2851,7 @@
   "src/hub/security-audit.ts:MAX_REPORT_UNITS:constant:MAX_REPORT_UNITS=64#0": "safety floor",
   "src/hub/security-audit.ts:parseUnitReports:inline:JSON.stringify(key).slice=40#0": "safety floor",
   "src/hub/security-audit.ts:settled:inline:settled=0#0": "contract",
+  "src/hub/security-baseline.ts:PER_PAGE:constant:PER_PAGE=100#0": "contract",
   "src/hub/security-pass.ts:MAX_UNITS:constant:MAX_UNITS=32#0": "safety floor",
   "src/hub/security-pass.ts:MAX_UNIT_BYTES:constant:MAX_UNIT_BYTES=120#0": "safety floor",
   "src/hub/settings.ts:<anonymous>:inline:def.path.slice=2#0": "contract",

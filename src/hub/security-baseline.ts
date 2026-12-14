@@ -11,34 +11,33 @@ interface SecurityScan { repo: string; sources: SecuritySource[]; counts: Partia
 const PATH: Record<SecuritySource, string> = { dependabot: "dependabot/alerts", secret_scanning: "secret-scanning/alerts", code_scanning: "code-scanning/alerts" };
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const MAX_ALERTS = 1000;
+const PER_PAGE = 100;
 
 /** Open alerts of one source, exactly (paged to the cap), or null when the source cannot be read completely. Counts only: no alert text, name or location is kept. */
 async function openAlerts(repo: string, source: SecuritySource, run: SdlcGh, deadline: number): Promise<number | null> {
-  if (source === "dependabot") {
-    // GitHub supplies Link cursors, not page numbers. gh emits only one line of digits per page.
-    const left = deadline - performance.now();
-    if (left <= 0) return null;
-    const maxPages = MAX_ALERTS / 100;
-    const reply = await run(["api", `repos/${repo}/${PATH[source]}?state=open&per_page=100`, "--paginate", "--jq", "length"],
-      Math.min(10_000, left), undefined, maxPages * "100\n".length).catch(() => undefined);
-    if (!reply || reply.code !== 0) return null;
-    const pages = reply.stdout.replace(/\n$/, "").split("\n");
-    if (pages.length > maxPages || !pages.every(n => /^(?:0|[1-9]\d?|100)$/.test(n))) return null;
-    const count = pages.reduce((sum, n) => sum + Number(n), 0);
-    return count <= MAX_ALERTS ? count : null;
-  }
+  const cursor = source === "dependabot", maxPages = MAX_ALERTS / PER_PAGE;
+  const url = `repos/${repo}/${PATH[source]}?state=open&per_page=${PER_PAGE}`;
   let total = 0;
-  for (let page = 1; page <= MAX_ALERTS / 100; page++) {
+  for (let page = 1; page <= maxPages; page++) {
     const left = deadline - performance.now();
     if (left <= 0) return null;
-    const reply = await run(["api", `repos/${repo}/${PATH[source]}?state=open&per_page=100&page=${page}`, "--jq", "length"], Math.min(10_000, left), undefined, 256).catch(() => undefined);
+    // gh follows Dependabot's Link cursors and prints one count per page. Other sources keep numbered requests.
+    const args = cursor ? ["api", url, "--paginate", "--jq", "length"] : ["api", `${url}&page=${page}`, "--jq", "length"];
+    const reply = await run(args, Math.min(10_000, left), undefined, maxPages * (String(PER_PAGE).length + 1)).catch(() => undefined);
     if (!reply || reply.code !== 0) return null;
-    const n = Number(reply.stdout.trim());
-    if (!Number.isSafeInteger(n) || n < 0 || n > 100) return null;
-    total += n;
-    if (n < 100) return total;
+    const counts = reply.stdout.replace(/\n$/, "").split("\n");
+    if (counts.length > (cursor ? maxPages : 1)) return null;
+    for (const count of counts) {
+      if (!/^(?:0|[1-9]\d*)$/.test(count)) return null;
+      const n = Number(count);
+      if (n > PER_PAGE) return null;
+      total += n;
+      if (total > MAX_ALERTS) return null;
+      if (!cursor && n < PER_PAGE) return total;
+    }
+    if (cursor) return total;
   }
-  return null; // more than the cap: unknown, not a clipped number
+  return null; // A full last numbered page cannot prove the total.
 }
 
 /** Fixed argv, bounded time and output. The total is known only when every named source was read. */
