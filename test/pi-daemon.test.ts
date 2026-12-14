@@ -1331,6 +1331,32 @@ test("#2108 stop closes only a proven-gone Pi terminal bridge and preserves its 
   expect(readFileSync(h.selected, "utf8")).toBe(h.history);
 }, 20_000);
 
+test("#2183 stop checks a Pi terminal owner itself instead of waiting for the next monitor tick", async () => {
+  const h = await offlineUnpersistedPi();
+  const stop = () => h.console_.request({ t: "peer_stop", peer: "pi" });
+  const inTerminal = "belongs to a native TUI terminal; end it in its terminal";
+  clearInterval((h.previous as any).ownerMonitor); // no tick runs again, so only the stop itself can see the exit
+  expect((await stop()).error).toContain(inTerminal); // live owner
+  const read = (h.previous as any).readOwnerSignature;
+  (h.previous as any).readOwnerSignature = () => undefined;
+  expect((await stop()).error).toContain(inTerminal); // unreadable identity is not an exit
+  (h.previous as any).readOwnerSignature = read;
+  expect(h.owner.exitCode).toBeNull();
+  expect(h.previous.state).toBe("idle");
+  h.owner.kill(); await h.owner.exited;
+  expect(h.previous.state).toBe("idle");
+  const db = new Database(join(h.stateDir, "hub.db"));
+  try {
+    db.query("INSERT INTO pi_tool_receipts(session,call_id,fingerprint,state) VALUES(?,?,?,'pending')").run("lost-session", "uncertain", "test");
+    expect((await stop()).error).toContain("unsettled receipts");
+    db.query("DELETE FROM pi_tool_receipts WHERE call_id=?").run("uncertain");
+  } finally { db.close(); }
+  expect(await stop()).toMatchObject({ ok: true, state: "offline" });
+  expect(h.daemon.bus.peers.get("pi")).toBe(h.previous);
+  expect(h.previous.replacementReady).toBe(true);
+  expect(readFileSync(join(h.stateDir, "hub.log"), "utf8").split("Pi exited (owner_lost)")).toHaveLength(2); // reported once
+}, 20_000);
+
 test("explicit Pi replacement preserves history, queue and private prior identity; ordinary restart stays strict", async () => {
   const h = await offlineUnpersistedPi();
   expect((await h.replace()).error).toContain("offline, settled"); // live owner

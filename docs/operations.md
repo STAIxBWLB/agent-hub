@@ -6342,7 +6342,10 @@ command is available.
 Claude, Codex and Pi in TUI mode belong to their native terminals: end them
 in those terminals. The upgrade plan's end-agents action closes a TUI through
 its verified terminal binding and uses `peer_stop` for a headless runtime.
-Unknown and already-offline peers are refused with a next action. A recovery
+Unknown and already-offline peers are refused with a next action. The exception
+is a Pi terminal whose process is proven gone: `ahub stop pi` checks that process
+when you run it and, once pending work has settled, records the exit
+([explicit Pi history replacement](#explicit-pi-history-replacement)). A recovery
 operation or shutdown holds stop mutations; finish that operation first.
 A peer's concurrent start, stop or permission-mode change must also finish
 before another lifecycle change is admitted, and an upgrade or restart does not

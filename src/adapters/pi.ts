@@ -289,6 +289,8 @@ export class PiPeer extends BasePeer {
     if (this.opts.mode === "headless") return !this.proc || this.proc.exitCode !== null || this.proc.signalCode !== null;
     return this.stopping && !this.ownerClaimed && !!this.ownerPid && processLiveness(this.ownerPid, this.ownerSignature) === "gone";
   }
+  /** Run the monitor's owner check now, so a stop does not act on its last tick (#2183). Refreshes an active monitor only; a cleared or uninstalled one stays as it is. */
+  refreshTerminalOwner(): void { if (this.ownerMonitor) this.checkOwner(); }
   /** Acknowledge a proven exit without signaling a terminal or losing the identity needed for replacement. */
   settleExitedTerminal(): boolean {
     if (this.opts.mode !== "tui" || !this.replacementReady) return false;
@@ -906,7 +908,8 @@ export class PiPeer extends BasePeer {
         return;
       }
       if (!attempted) {
-        this.activeEnvs = []; this.setState("idle");
+        this.activeEnvs = [];
+        if ((this.state as string) !== "offline") this.setState("idle"); // an owner lost during preflight stays offline (#2183)
         if (deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: error instanceof Error ? error.message : String(error) });
         throw error;
       }
@@ -1224,11 +1227,11 @@ export class PiPeer extends BasePeer {
   }
   private checkOwner(): void {
     if (!this.ownerPid) { this.terminalOwnerObservation = undefined; return; }
-    const current = this.readOwnerSignature(this.ownerPid);
-    if (current !== undefined && current === this.ownerSignature) { this.rememberTerminalOwner(); return; }
+    const liveness = processLiveness(this.ownerPid, this.ownerSignature, (pid) => this.readOwnerSignature(pid));
+    if (liveness === "live") { this.rememberTerminalOwner(); return; }
     this.terminalOwnerObservation = undefined;
     // Unknown process identity retains the existing live-owner fence, but is never terminal proof.
-    if (current === undefined) { try { process.kill(this.ownerPid, 0); return; } catch { /* positively gone */ } }
+    if (liveness === "unknown") return;
     const exit = this.exitMetadata("owner_lost");
     this.stopping = true; this.ownerClaimed = false; this.clearOwnerMonitor();
     this.resolveTuiExit?.(); this.resolveTuiExit = undefined;

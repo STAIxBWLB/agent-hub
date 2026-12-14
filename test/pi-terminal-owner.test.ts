@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PiPeer } from "../src/adapters/pi.ts";
+import { newEnvelope } from "../src/hub/envelope.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 
 async function fixture() {
@@ -131,5 +132,41 @@ test("#576 fresh Pi effect admission rejects a changed signature before the moni
     expect(response.status).toBe(409);
     expect(f.reads()).toBeGreaterThan(before);
     expect(await response.json()).toMatchObject({ error: "stale Pi budget request" });
+  } finally { await f.close(); }
+}, 10_000);
+
+test("#2183 a denied probe of an unreadable Pi owner is not an exit", async () => {
+  const f = await fixture();
+  const kill = process.kill;
+  try {
+    clearInterval((f.peer as any).ownerMonitor);
+    f.mode("unknown");
+    process.kill = () => { throw Object.assign(new Error("denied"), { code: "EPERM" }); };
+    f.peer.refreshTerminalOwner();
+    process.kill = kill;
+    expect(f.peer.state).toBe("idle");
+    f.mode("live"); f.peer.refreshTerminalOwner();
+    expect(f.peer.terminalOwner("launch")).toBeDefined(); // the claim survived
+  } finally { process.kill = kill; await f.close(); }
+}, 10_000);
+
+test("#2183 a Pi owner lost before the model acknowledgement stays offline and replaceable", async () => {
+  const f = await fixture();
+  const receipts: { state: string }[] = [];
+  f.peer.onDelivery = (receipt) => { receipts.push(receipt); };
+  (f.peer as any).opts.selectModel = async () => "mlx/fast";
+  try {
+    clearInterval((f.peer as any).ownerMonitor);
+    const delivery = f.peer.deliver([newEnvelope("user", "work", { to: ["pi"] })], "lost-preflight").then(() => undefined, (error) => error);
+    const { env } = f.peer.tuiLaunch!;
+    const { command } = await (await fetch(`${env.AGENTHUB_PI_BRIDGE_URL}/commands`, { headers: { authorization: `Bearer ${env.AGENTHUB_PI_BRIDGE_TOKEN}` } })).json() as any;
+    expect(command.type).toBe("set_model");
+    f.owner.kill(); await f.owner.exited;
+    f.peer.refreshTerminalOwner();
+    expect(f.peer.settleExitedTerminal()).toBe(true);
+    expect(await delivery).toBeInstanceOf(Error);
+    expect(f.peer.state).toBe("offline");
+    expect(f.peer.replacementReady).toBe(true);
+    expect(receipts).toEqual([expect.objectContaining({ state: "failed_safe" })]);
   } finally { await f.close(); }
 }, 10_000);

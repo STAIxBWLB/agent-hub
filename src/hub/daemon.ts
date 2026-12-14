@@ -5646,12 +5646,17 @@ export async function startDaemon(opts: DaemonOptions) {
     if (isQwenDualPeer(owner)) return { ok: false, error: "Qwen belongs to its own terminal; end it there (the hub never signals a person's Qwen)" };
     if (!owner || owner.hubOwned !== true) return { ok: false, error: "unknown or non-owned peer; run ahub status and choose a hub-owned headless peer" };
     if (starting.has(peer) || requestedPeerStops.has(peer) || permissionChanges.has(peer)) return { ok: false, error: "peer lifecycle or permission change is in progress; wait for ahub status before retrying" };
-    if (owner.form === "tui" && owner.state === "offline" && isPiPeer(owner)) {
-      if (piEffectsPending(peer)) return { ok: false, error: "Pi has unsettled receipts or approvals; inspect prior work and settle pending effects before retrying" };
-      if (!owner.settleExitedTerminal()) return { ok: false, error: "Pi TUI terminal exit or tool settlement is unverified; inspect the terminal and ahub status before retrying" };
-      return { ok: true, state: "offline" };
+    if (owner.form === "tui") {
+      if (isPiPeer(owner)) {
+        owner.refreshTerminalOwner();
+        if (owner.state === "offline") {
+          if (piEffectsPending(peer)) return { ok: false, error: "Pi has unsettled receipts or approvals; inspect prior work and settle pending effects before retrying" };
+          if (!owner.settleExitedTerminal()) return { ok: false, error: "Pi TUI terminal exit or tool settlement is unverified; inspect the terminal and ahub status before retrying" };
+          return { ok: true, state: "offline" };
+        }
+      }
+      return { ok: false, error: `${definitionOf(peer)?.displayName ?? peer} belongs to a native TUI terminal; end it in its terminal` };
     }
-    if (owner.form === "tui") return { ok: false, error: `${definitionOf(peer)?.displayName ?? peer} belongs to a native TUI terminal; end it in its terminal` };
     if (owner.state === "offline" && (isExternalInstance(peer) ? owner.pendingOwnedProcess === false : owner.pendingOwnedProcess !== true)) return { ok: false, error: `peer is already offline; start it with ${startCommand(peer)} before stopping it` };
     requestedPeerStops.add(peer); // fence delivery, starts and recovery before the first asynchronous stop step
     try {
