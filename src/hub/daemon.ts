@@ -881,7 +881,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // silence without facts would leave overlapping owners blind. Facts and silence ask the same question, so both switch
   // together. Cached until the board changes: it is asked per recipient of every message.
   let turnFreeNow: boolean | undefined;
-  const turns = new Map<PeerId, { capture?: boolean; id: string; start: number; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; deliveryTask?: number; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number }[]; taskEffect?: boolean; effectsPending?: number }>();
+  const turns = new Map<PeerId, { capture?: boolean; id: string; start: number; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number }[]; taskEffect?: boolean; effectsPending?: number }>();
   const ownerWriteStarts = new Map<number, { owner: string; acceptance: number; at: number; root: string; tree: string }>();
   const turnFree = (): boolean => (config.coordination === "turn-free" || tasks.cohorts.list().some(cohort => cohort.silent)) && ![...turns.values()].some(turn => turn.private) && (turnFreeNow ??= !board.list().some((t) => !isClosedTaskState(t.state) && tasks.isPii(t)));
   /**
@@ -2812,10 +2812,18 @@ export async function startDaemon(opts: DaemonOptions) {
   // Turns and their tokens for telemetry (issue #40). Turn ids carry the hub run, so they stay unique across restarts.
   const runId = Date.now().toString(36);
   let turnSeq = 0;
-  const pendingDeliveryTask = new Map<PeerId, number>();
-  const taskAttribution = (peer: PeerId, delivery = turns.get(peer)?.deliveryTask): TaskAttribution => {
+  const pendingDeliveryTask = new Map<PeerId, { task?: number; allowLaunch: boolean }>();
+  const openTurn = (peer: PeerId) => {
     const open = turns.get(peer);
-    const result = attribute(delivery, board.list("in_progress").filter(t => t.owner === peer).map(t => t.id));
+    return open ? { id: open.id, startedAt: open.start } : undefined;
+  };
+  const taskAttribution = (peer: PeerId, requestTask?: number, launch?: number): TaskAttribution => {
+    const open = turns.get(peer);
+    // A request can repeat its launch task. Keep the original basis instead of treating it as a delivery.
+    const start = open?.attribution;
+    const result = start && (start.attribution === "delivery" || start.attribution === "launch_env")
+      && (requestTask === undefined || requestTask === start.task) ? start
+      : attribute(requestTask, board.list("in_progress").filter(t => t.owner === peer).map(t => t.id), launch);
     const task = result.task === undefined ? undefined : board.get(result.task);
     return { ...result, ...(task && tasks.isPii(task) ? { pii: true as const } : {}), ...(open ? { turn: open.id } : {}) };
   };
@@ -2846,9 +2854,8 @@ export async function startDaemon(opts: DaemonOptions) {
       deliveredAwaitingTurn.set(peer, Date.now());
       const timer = setTimeout(() => settleCheck(peer), AWAITING_TURN_MS + 50); timer.unref?.(); // a delivery that never starts a turn must not hold a signalled run open
     }
-    pendingDeliveryTask.delete(peer);
-    const task = deliveryTask(originals);
-    if (task !== undefined) pendingDeliveryTask.set(peer, task);
+    // A condensed digest must not turn conflicting or malformed original refs into a launch-only match.
+    pendingDeliveryTask.set(peer, { task: deliveryTask(originals), allowLaunch: originals.every(env => env.refs?.task === undefined) });
   };
   bus.onDelivered = (peer, originals, deliveryId) => {
     if (peer.includes("@")) return;
@@ -3360,7 +3367,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const auditRuntime = createDaemonAuditRuntime({
     get event() { return event; },
     get notify() { return notify; },
-    get openTurn() { return (peer: PeerId) => { const open = turns.get(peer); return open ? { id: open.id, startedAt: open.start } : undefined; }; },
+    openTurn,
     get opts() { return opts; },
     get taskAttribution() { return taskAttribution; },
   });
@@ -4605,6 +4612,7 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   const { claudeSession, instructionReceipts, claudeVersion } = nativeSessionRuntime;
   const profileUsageRuntime = createDaemonProfileUsage({
+    openTurn,
     get addTokens() { return addTokens; },
     get bus() { return bus; },
     get channelPeers() { return channelPeers; },
@@ -5210,7 +5218,7 @@ export async function startDaemon(opts: DaemonOptions) {
         markRotationActivity(e.peer);
         const delivery = pendingDeliveryTask.get(e.peer);
         pendingDeliveryTask.delete(e.peer);
-        const attribution = taskAttribution(e.peer, delivery);
+        const attribution = taskAttribution(e.peer, delivery?.task, delivery?.allowLaunch ? bus.peers.get(e.peer)?.launchHintTask : undefined);
         const id = `${e.peer}#${runId}.${++turnSeq}`, startedAt = Date.now();
         // A turn of a peer with a PII task open is not snapshotted: what it writes would stay in git's object store until
         // gc. It is still recorded, without trees, so an overlapping turn's undo knows its changes are unknown.
@@ -5228,7 +5236,7 @@ export async function startDaemon(opts: DaemonOptions) {
         } catch (error) { snapshotFailure(`the write scope of ${id}`, error, start?.routine); }
         finishRoutineSnapshot(start?.routine);
         const preparedRoles = preparedSessionRoleIdentities.get(e.peer)?.map(role => ({ ...role })) ?? null;
-        turns.set(e.peer, { id, capture, start: startedAt, tokens: 0, writeTasks, branches, writeScope, deliveryTask: delivery, attribution, preparedRoles, ...(start ? { tree: start.tree, head: start.head, commit: start.commit, reflog: start.reflog, snapshotMs: start.ms } : {}), ...(pii ? { private: true } : {}) });
+        turns.set(e.peer, { id, capture, start: startedAt, tokens: 0, writeTasks, branches, writeScope, attribution, preparedRoles, ...(start ? { tree: start.tree, head: start.head, commit: start.commit, reflog: start.reflog, snapshotMs: start.ms } : {}), ...(pii ? { private: true } : {}) });
         const modelBoundary = modelBoundaries.get(e.peer);
         if (modelBoundary && modelBoundary.owner === bus.peers.get(e.peer)) modelBoundary.turn = turns.get(e.peer);
         const supervised = supervisionTurns.get(e.peer);
@@ -6061,7 +6069,13 @@ export async function startDaemon(opts: DaemonOptions) {
       };
       const routing = activeRouting();
       startCurrent?.();
+      const piLaunch = (envs: Envelope[]) => {
+        let task: string | undefined;
+        try { task = tasks.turnPolicy(envs)?.task; } catch { /* Hints never block a turn or tool. */ }
+        return { task, context: turnAttribution(envs, { task: Number(task), scheduled: scheduledTask }) };
+      };
       const pi: PiPeer = adapter!.start.create!({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["pi-rpc"]({
+        launchAttribution: envs => piLaunch(envs).context,
         getModelOverride: () => modelSelection(peer),
         cwd: executionCwd, stateDir: nativeRoot, ...(declarations[peer] ? { hubStateDir: opts.stateDir } : {}), cmd: config.pi.cmd, mode, backend,
         model: args.model,
@@ -6075,11 +6089,8 @@ export async function startDaemon(opts: DaemonOptions) {
           if (signal?.aborted) return "error: turn cancelled before tool effects";
           if (stopping || (recoveryActive() && recoveryPhase !== "preparing")) return "error: recovery is holding tool effects";
           const humanBash = context?.userBash === true && name === "bash";
-          const attributionEnvs = humanBash ? [] : pi.budgetEnvelopes;
-          let attributionTask: string | undefined;
-          try { if (!humanBash) attributionTask = tasks.turnPolicy(attributionEnvs)?.task; } catch { /* Hints never block a tool. */ }
-          // The one context the sandbox env is built from: the hint is exactly what AGENTHUB_TASK_ID carries, never turnPolicy's pick from a multi-task digest.
-          const launchContext: TurnAttribution = humanBash ? { trigger: "manual" } : turnAttribution(attributionEnvs, { task: attributionTask === undefined ? undefined : Number(attributionTask), scheduled: scheduledTask });
+          const launch = humanBash ? undefined : piLaunch(pi.budgetEnvelopes);
+          const launchContext: TurnAttribution = launch?.context ?? { trigger: "manual" };
           let exitCode: number | null = null;
           const result = await piReceipts!.execute(sessionId ?? "", callId, name, humanBash ? { origin: "verified-user-bash", args: raw } : raw, async () => {
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "error: invalid tool arguments";
@@ -6087,7 +6098,7 @@ export async function startDaemon(opts: DaemonOptions) {
             const output = TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name) ? await (name === "hub_ask" && signal ? invocationRequestSignal.run({ signal, current: () => !signal.aborted }, () => taskOp(peer, name, raw as Record<string, unknown>, true)) : taskOp(peer, name, raw as Record<string, unknown>, true)) : await runTool(name, JSON.stringify(raw), { ...ctx, signal,
               sandboxEnv: applyTurnAttribution(ctx.sandboxEnv ?? {}, launchContext) as Record<string, string>,
               ...(humanBash ? { onProcessExit: (code: number | null) => { exitCode = code; } } : {}),
-              ...(!humanBash ? { editGuard: editGuardFor(peer, attributionTask, () => !signal?.aborted && context?.isCurrent?.() !== false && bus.peers.get(peer) === pi) } : {}),
+              ...(!humanBash ? { editGuard: editGuardFor(peer, launch?.task, () => !signal?.aborted && context?.isCurrent?.() !== false && bus.peers.get(peer) === pi) } : {}),
               shellExecutionCheck: input => signal?.aborted || context?.isCurrent?.() === false || bus.peers.get(peer) !== pi ? "aborted" : humanBash ? "valid" : shellProofs.check(input),
               permit: async (title, tool, toolSignal, path, _observe, originalPath, input, policy) => {
                 const picked = humanBash ? (toolSignal?.aborted || context?.isCurrent() !== true ? "aborted" : true) : await piPermit(title, tool ?? name, toolSignal, path, context?.isCurrent, context?.onApproval, originalPath, input, policy);

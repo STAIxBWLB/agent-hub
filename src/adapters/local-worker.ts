@@ -375,7 +375,8 @@ export class LocalPeer extends BasePeer {
     clearTimeout(this.budgetTimer); this.budgetTimer = undefined;
     this.activeDeliveryId = deliveryId;
     this.abort = new AbortController();
-    this.setState("busy");
+    const requestedPolicy = this.opts.turnPolicy?.(envs);
+    this.setState("busy", turnAttribution(envs, { task: Number(requestedPolicy?.task) }));
     let selected: ModelOverrideSelection | undefined, modelFailure: Error | undefined;
     try {
       selected = this.opts.getModelOverride?.();
@@ -392,7 +393,6 @@ export class LocalPeer extends BasePeer {
     // never leave a tool call without its result (strict servers reject that history forever after).
     const msgs: ChatMessage[] = [{ role: "user", content: [envs.some(env => env.private || remoteEnvelope(env)) ? undefined : this.opts.titlePreface?.(), renderDigest(envs, true)].filter(Boolean).join("\n") }];
     const progress = { sideEffects: 0, last: "", answerComplete: false };
-    const requestedPolicy = this.opts.turnPolicy?.(envs);
     const policy = envs.some(env => env.private) ? { ...requestedPolicy, pii: true } : requestedPolicy;
     const remoteTurn = envs.some(remoteEnvelope);
     const reviewScope = { excluded: envs.some(isReviewObserverExcluded) };

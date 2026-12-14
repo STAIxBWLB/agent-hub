@@ -68,7 +68,7 @@ Schema v2 is additive: a v1 file still loads (a v1 row reads as `outcome: "appro
 | `firstPass` | approved on its first review with no failed check and no changes requested |
 | `stuck`, `overlaps`, `conflicts` | escalation verdicts, overlap warnings and file conflicts about the task |
 | `tests` | route outcomes that ran tests: `pass`, `fail` counts |
-| `tokens` | attributed tokens: `total`, `byPeer`, and `byAttribution` (`delivery`, `single_open`, the #200 rules); unattributed tokens are in no record |
+| `tokens` | attributed tokens: `total`, `byPeer`, and `byAttribution` (`delivery`, `launch_env`, `single_open`, see [events](events.md)); unattributed tokens are in no record |
 | `usage` | provider usage per peer: `input`, `output`, `cacheRead`, `total` (null when never reported) |
 | `usageByModel` | provider-reported total tokens per served (else requested) model |
 | `models` | model routes and served models of the attributed requests; a judge model-choice observation (a `route` event with `decisionTarget: "judge"`, #1389) is skipped before any accumulation, so it adds no route, peer or attribution |
@@ -140,7 +140,7 @@ record file names). It is built to leave the machine, so it is an allowlist:
 `gapMs`, `stalenessP95Ms` between readings, and `clock`: how many readings used the event's time or their own
 `measuredAt`), `budget` (pauses and resumes per family, and `handoffs`: the owner moves a budget pause drove, counted from the `reassigned` task events whose board reason is `budget`, once per move; null when the window holds no task event at all, never 0), `outcomes` per family of the last owner and class, `events`
 (the types present with counts, and the ones the report expects that did not occur, plus `preface` (#1330): how many session prefaces were injected in the window, their total `bytes` and memory `lines`, and how many were `ordered` by observed use; null when none was recorded), `checkpoints` (#1331): how many `hub_checkpoint` calls the hub accepted in the window (`total`), how many carried 0, 1 and up to 5 of the structured fields (`byFieldCount`, keyed by that number) and how many carried each field (`byField`, keyed `done`, `in_progress`, `next`, `verified_by`, `traps`); field names only, never checkpoint text; null when none was saved), and `tokenAttribution` (`total` and the
-share by `delivery`, `single_open`, `unattributed`; null shares when nothing was counted). The 2026-10-21 field analysis found
+share by `delivery`, `launch_env` when present, `single_open` and `unattributed`, with null shares when nothing was counted). The 2026-10-21 field analysis found
 40.2% of token increments unattributed: a dataset now says so itself.
 
 ## Label record (`kind: "label"`)

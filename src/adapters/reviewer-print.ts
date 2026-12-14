@@ -340,7 +340,7 @@ export class ReviewerPrintPeer extends BasePeer {
     const generation = ++this.generation;
     this.activeDeliveryId = deliveryId;
     this.batch = { targets: envs.map(reviewTarget), next: 0, failures: [] };
-    this.setState("busy");
+    this.setState("busy", turnAttribution(envs, { task: this.batch.targets.find(target => target !== undefined)?.task, cloud: true }));
     if (deliveryId) this.delivery({ id: deliveryId, state: "accepted" });
     void this.run(envs, generation).catch((error: Error) => {
       if (generation !== this.generation) return;

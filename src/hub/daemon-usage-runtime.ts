@@ -52,14 +52,16 @@ export function createDaemonUsageRuntime(scope: DaemonUsageRuntimeScope) {
     }
   };
   scope.startupTimings.mark("token_seed");
-  const addTokens = (peer: PeerId, n: number, task?: number): number => {
+  const addTokens = (peer: PeerId, n: number, task?: number, measured?: TaskAttribution): number => {
     if (n > 0 && noQuotaPeer(peer)) hubTokenWindow(peer).add(Date.now(), Math.round(n));
     const supervisionTurn = scope.supervisionTurns.get(peer);
-    if (supervisionTurn && Number.isFinite(n) && n >= 0) supervisionTurn.tokens = (supervisionTurn.tokens ?? 0) + n;
+    if (supervisionTurn && Number.isFinite(n) && n >= 0 && (!measured || (supervisionTurn.nativeTurn ?? supervisionTurn.id) === measured.turn)) {
+      supervisionTurn.tokens = (supervisionTurn.tokens ?? 0) + n;
+    }
     if (n > 0) {
-      scope.event({ type: "tokens", peer, n, ...scope.taskAttribution(peer, task) });
+      scope.event({ type: "tokens", peer, n, ...(measured ?? scope.taskAttribution(peer, task)) });
       const turn = scope.turns.get(peer);
-      if (turn) turn.tokens += n;
+      if (turn && (!measured || turn.id === measured.turn)) turn.tokens += n;
     }
     return n;
   };

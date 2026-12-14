@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { renderDigest, remoteEnvelope, replyAudience, replyParent, type Envelope, type PeerId } from "../hub/envelope.ts";
 import { BasePeer, type SessionTitleResult } from "../hub/peers.ts";
+import type { TurnAttribution } from "../hub/turn-attribution.ts";
 import type { DeliveryFailureCause } from "../hub/delivery-failure.ts";
 import { peerChildEnv, stopOwnedProcess, trackGroup } from "../hub/child-process.ts";
 import { assessVersion, COMPAT, type CompatVerdict } from "./compat.ts";
@@ -45,6 +46,7 @@ class PiPromptNotStarted extends Error {
 }
 class PiPromptUncertain extends Error {}
 export interface PiOptions {
+  launchAttribution?: (envs: Envelope[]) => TurnAttribution;
   /** stateDir owns this native instance; hubStateDir retains the canonical daemon binding. */
   hubStateDir?: string;
   cwd: string; stateDir: string; cmd?: string[]; mode: "headless" | "tui"; backend: "auto" | "dgx" | "mlx"; sessionFile?: string; sessionId?: string;
@@ -851,7 +853,7 @@ export class PiPeer extends BasePeer {
     // ponytail: host turn starts at busy before async model preflight. Later workflow
     // notices wait for the following turn; closing that window needs an ACK-safe prepare/commit port.
     this.turnObserved = false;
-    this.setState("busy"); this.activeEnvs = envs; this.currentReply = replyParent(envs); this.settledText = "";
+    this.setState("busy", this.opts.launchAttribution?.(envs)); this.activeEnvs = envs; this.currentReply = replyParent(envs); this.settledText = "";
     const rosterEpoch = this.rosterEpoch;
     let attempted = false;
     let promptId: string | undefined;
