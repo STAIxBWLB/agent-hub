@@ -1,12 +1,13 @@
 import type { WebSocketHandler } from "bun";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, rmSync } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
 import { join } from "node:path";
 import type { Project, Registry } from "./registry.ts";
 import { hubHome } from "./project.ts";
 import { processSignature } from "../pi/process-signature.ts";
+import { ensureHostDirectory } from "./host-directory.ts";
 
 /** #1779 T3a: one process that owns several project daemons of the same runtime. Off by default (`host.shared`). */
 
@@ -180,11 +181,13 @@ export type HostReply = { ok: true; hostId: string; ids?: string[] } | { ok: fal
  * Serve the host's requests on its socket. The directory is owner-only, so the file system is the authority. Call it only as the holder of the runtime's host claim
  * (`claimHostSocket`): the holder is the only process that may remove a stale socket file, so no second starter can unlink a live host's socket.
  */
-export function serveHost(host: Host, runtimeRoot: string, home = hubHome(), admit: (project: Project) => Project = project => project): { path: string; server: Server; listening: Promise<void>; close(): void } {
+export function serveHost(host: Host, runtimeRoot: string, home = hubHome(), admit: (project: Project) => Project = project => project, setMode = chmodSync): { path: string; server: Server; listening: Promise<void>; close(): void } {
   const path = hostSocketPath(runtimeRoot, home);
-  mkdirSync(join(home, "hosts"), { recursive: true, mode: 0o700 });
+  ensureHostDirectory(home);
   rmSync(path, { force: true });
+  let ready = false;
   const server = createServer(socket => {
+    if (!ready) { socket.destroy(); return; }
     let buffer = "";
     socket.on("error", () => {});
     socket.on("data", chunk => {
@@ -198,7 +201,21 @@ export function serveHost(host: Host, runtimeRoot: string, home = hubHome(), adm
   });
   const listening = new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(path, () => { try { chmodSync(path, 0o600); } catch { /* the owner-only directory still guards it */ } resolve(); });
+    server.listen(path, () => {
+      try {
+        setMode(path, 0o600);
+        const info = lstatSync(path);
+        if (!info.isSocket() || info.uid !== process.getuid?.() || (info.mode & 0o777) !== 0o600) throw new Error("unexpected socket owner or mode");
+        ready = true;
+        resolve();
+      } catch (cause) {
+        server.close(() => {
+          try { rmSync(path, { force: true }); }
+          catch (error) { reject(error); return; }
+          reject(new Error(`could not secure shared host socket ${path} at mode 0600. Check the hosts directory and retry`, { cause }));
+        });
+      }
+    });
   });
   return { path, server, listening, close() { server.close(); rmSync(path, { force: true }); } };
 }
@@ -239,15 +256,17 @@ export type HostSocket = { served: { close(): void } } | { served?: undefined; h
  * A project the client names is admitted only as the registry holds it (same root and state directory), as `startProject` requires.
  */
 export async function claimHostSocket(host: Host, runtimeRoot: string, registry: Registry, home = hubHome()): Promise<HostSocket> {
-  const claim = registry.claimHost(runtimeRoot, host.id, process.pid, processSignature(process.pid));
+  const claim = registry.claimHost(runtimeRoot, host.id, process.pid, processSignature(process.pid), home);
   if (!claim.claimed) return { holderPid: claim.holderPid };
   const admit = (project: Project): Project => {
     const row = registry.get(project.id);
     if (!row || row.root !== project.root || row.stateDir !== project.stateDir) throw new Error("project registration changed; refresh before starting");
     return row;
   };
-  const server = serveHost(host, runtimeRoot, home, admit);
-  try { await server.listening; }
+  try {
+    const server = serveHost(host, runtimeRoot, home, admit);
+    await server.listening;
+    return { served: { close() { server.close(); registry.releaseHost(runtimeRoot, host.id); } } };
+  }
   catch (error) { registry.releaseHost(runtimeRoot, host.id); throw error; }
-  return { served: { close() { server.close(); registry.releaseHost(runtimeRoot, host.id); } } };
 }

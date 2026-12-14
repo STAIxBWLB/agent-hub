@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AcpPeer } from "../src/adapters/acp.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
-import { Host, askHost, serveHost, type Launch } from "../src/hub/host.ts";
+import { Host, askHost, claimHostSocket, hostSocketPath, serveHost, type Launch } from "../src/hub/host.ts";
 import { hostedProjectContext, realPath } from "../src/hub/project.ts";
 import type { Project } from "../src/hub/registry.ts";
 
@@ -245,3 +245,72 @@ test("#1779 the host adds a project only as the registry holds it, and refuses a
     socket.served!.close();
   } finally { await host.stopAll().catch(() => {}); registry.close(); rmSync(home, { recursive: true, force: true }); for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+test("#1904 a public host directory is refused before stale socket removal, and a private retry can claim", async () => {
+  const { Registry } = await import("../src/hub/registry.ts");
+  const home = realPath(mkdtempSync(join(tmpdir(), "host-")));
+  const registry = new Registry(join(home, "registry.db"));
+  const dir = join(home, "hosts"), runtime = "/fixture/private";
+  const path = hostSocketPath(runtime, home);
+  try {
+    mkdirSync(dir);
+    chmodSync(dir, 0o755);
+    writeFileSync(path, "untouched");
+    await expect(claimHostSocket(new Host({ launch }), runtime, registry, home)).rejects.toThrow("chmod 700");
+    expect(lstatSync(dir).mode & 0o777).toBe(0o755);
+    expect(readFileSync(path, "utf8")).toBe("untouched");
+    chmodSync(dir, 0o700);
+    const retry = await claimHostSocket(new Host({ launch }), runtime, registry, home);
+    try {
+      expect(retry.served).toBeDefined();
+      expect(lstatSync(path).mode & 0o777).toBe(0o600);
+    } finally { retry.served?.close(); }
+  } finally { registry.close(); rmSync(home, { recursive: true, force: true }); }
+});
+
+test("#1904 even a link to a private directory is refused before removing anything", () => {
+  const home = realPath(mkdtempSync(join(tmpdir(), "host-")));
+  try {
+    const target = join(home, "target"), runtime = "/fixture/link";
+    mkdirSync(target, { mode: 0o700 });
+    symlinkSync(target, join(home, "hosts"));
+    const path = hostSocketPath(runtime, home);
+    writeFileSync(path, "untouched");
+    expect(() => serveHost(new Host({ launch }), runtime, home)).toThrow("real directory");
+    expect(readFileSync(path, "utf8")).toBe("untouched");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("#1904 a failed socket chmod or a wrong resulting mode closes the listener and removes the socket", async () => {
+  const home = realPath(mkdtempSync(join(tmpdir(), "host-")));
+  try {
+    for (const fail of [true, false]) {
+      const served = serveHost(new Host({ launch }), "/fixture/chmod", home, undefined, path => {
+        if (fail) throw new Error("fixture chmod failure");
+        chmodSync(path, 0o644);
+      });
+      try {
+        await expect(served.listening).rejects.toThrow("mode 0600");
+        expect(served.server.listening).toBe(false);
+        expect(existsSync(served.path)).toBe(false);
+      } finally { if (served.server.listening) served.close(); }
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("#1904 host directory preparation is idempotent and never replaces a regular file", async () => {
+  const { ensureHostDirectory } = await import("../src/hub/host-directory.ts");
+  const home = realPath(mkdtempSync(join(tmpdir(), "host-dir-")));
+  const dir = join(home, "hosts");
+  try {
+    writeFileSync(dir, "preserve");
+    expect(() => ensureHostDirectory(home)).toThrow("real directory");
+    expect(readFileSync(dir, "utf8")).toBe("preserve");
+    rmSync(dir);
+    ensureHostDirectory(home);
+    const first = lstatSync(dir);
+    expect(first.mode & 0o077).toBe(0);
+    ensureHostDirectory(home);
+    expect(lstatSync(dir).ino).toBe(first.ino);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

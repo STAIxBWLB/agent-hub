@@ -5,6 +5,7 @@ import { idFor } from "./project-id.ts";
 import { canonicalPath, hubHome, projectRoot } from "./project.ts";
 import { recoverProjectMove } from "./project-move.ts";
 import { processLiveness } from "../pi/process-signature.ts";
+import { ensureHostDirectory } from "./host-directory.ts";
 
 const BASE_PORT = 4600;
 const STRIDE = 10;
@@ -162,7 +163,8 @@ export class Registry {
    * #1779 T3a: claim the host of a runtime root. Atomic in one immediate transaction: the claim is refused while another host's process is live or uncertain,
    * and taken over only when that process is gone. Only the winner may remove a stale socket file and listen; a loser joins the answering host or fails closed.
    */
-  claimHost(runtimeRoot: string, hostId: string, pid: number, signature?: string): { claimed: true } | { claimed: false; holderPid: number } {
+  claimHost(runtimeRoot: string, hostId: string, pid: number, signature?: string, home = dirname(this.path)): { claimed: true } | { claimed: false; holderPid: number } {
+    ensureHostDirectory(home);
     let outcome: { claimed: true } | { claimed: false; holderPid: number } = { claimed: true };
     const tx = this.db.transaction(() => {
       const row = this.db.query("SELECT host_id, pid, pid_signature FROM host_claims WHERE runtime_root = ?").get(runtimeRoot) as { host_id: string; pid: number; pid_signature: string | null } | null;
