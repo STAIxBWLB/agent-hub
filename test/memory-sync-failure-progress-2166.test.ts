@@ -211,7 +211,7 @@ test("structured returned failures expose only a closed category, phase and next
       placementPublication: { outcome: "unknown", withheld: 1, exported: 0, attemptHash: canaries[2], policyCeiling: "last-positive-check-before-in-flight-push", refusal: { category: "policy", phase: "policy-evaluation" } } },
     { ok: false, pushed: false, entries: 0, error: canaries[0], failure: { cause: "bound" },
       placementPublication: { outcome: "not-needed", withheld: 0, exported: 0, policyCeiling: "last-positive-check-before-in-flight-push", bound: { kind: "journal-objects", phase: "publication-plan", limit: 256, observed: 257 } } },
-    { ok: false, pushed: false, entries: 0, error: canaries[0], failure: { cause: "writer-renewal", category: "writer-pin" },
+    { ok: false, pushed: false, entries: 0, error: canaries[0], failure: { cause: "refusal", category: "writer-pin" },
       placementPublication: { outcome: "unknown", withheld: 0, exported: 0, policyCeiling: "last-positive-check-before-in-flight-push", refusal: { category: "writer-pin", phase: "writer-verification" } } },
     { ok: false, pushed: false, entries: 0, error: canaries[0], failure: { cause: "unavailable" } },
     new Error(canaries.join(" ")),
@@ -502,6 +502,11 @@ test("startup memory preserves typed refusals over quiet text and malformed retu
     expect(status).toMatchObject({ state: "failed", cause, origin: "returned" });
     expect(status.lastAttempt).toBeUndefined();
     expect(status.activity).toBeUndefined();
+    if (cause === "writer") {
+      expect(memorySyncLine(status)).toContain("writer attestation refused: home floor, unavailable");
+      expect(status.nextStep).toContain("repair the amem install");
+      expect(logs.join("\n")).toContain(status.nextStep!);
+    }
     assertRedacted(status, memorySyncLine(status), logs.join("\n"), ["PRIVATE"]);
   }
   expect(traps).toBe(0);
@@ -529,10 +534,96 @@ test("a typed stop is neutral before publication and preserves a possible public
     { ok: false, pushed: true, entries: 1, failure: { cause: "stopped" }, error: "stopped PRIVATE" },
   ]);
   await h.syncNow();
-  expect(await h.status()).toMatchObject({ state: "stopped" });
+  expect(await h.status()).toMatchObject({ state: "stopped", nextStep: "retry after hub restart" });
   expect(h.log()).not.toContain("hub memory sync failed:");
   await h.syncNow();
   const status = await h.status();
   expect(status).toMatchObject({ state: "failed", cause: "stopped", progress: { entries: 1, mayHavePublished: true } });
+  expect(status.nextStep).toBe("recheck amem sync --status and the private remote before retrying");
+  for (const line of [memorySyncLine(status), h.log()]) {
+    expect(line).toContain(status.nextStep);
+    expect(line).not.toContain("retry after hub restart");
+  }
   assertRedacted(status, memorySyncLine(status), h.log(), ["PRIVATE"]);
+});
+
+test("a post-sync binding change keeps the returned phase and partial publication in status and log", async () => {
+  const f = fixture(), canary = "PRIVATE-SELECTOR-2166";
+  const h = await start(f, [async () => {
+    writeFileSync(join(f.memoryDir, "profile.json"), canary);
+    return { ok: false, pushed: true, entries: 5, error: canary, failure: { cause: "refusal", category: "policy" },
+      placementPublication: { outcome: "unknown", exported: 4, withheld: 1, policyCeiling: "last-positive-check-before-in-flight-push",
+        refusal: { category: "policy", phase: "publication" } },
+      placementRealms: [{ realm: "user", publication: 1, outcome: "committed" }, { realm: "0123456789abcdef", publication: 2, outcome: "unknown" }] };
+  }]);
+  await h.syncNow();
+  const status = await h.status();
+  expect(status).toMatchObject({ state: "failed", cause: "binding", origin: "returned", phase: "publication", nextStep: "ahub memory profile-check",
+    progress: { entries: 5, exportedCount: 4, withheldCount: 1, completedPublications: 1, publications: 2, mayHavePublished: true } });
+  const log = h.log().split("\n").find(line => line.includes("hub memory sync failed:"))!;
+  for (const line of [memorySyncLine(status), log]) {
+    for (const detail of ["binding", "returned", "phase publication", "5 entries processed", "1/2 publications complete",
+      "some data may already have been published", "ahub memory profile-check"]) expect(line).toContain(detail);
+  }
+  assertRedacted(status, memorySyncLine(status), log, [canary, "0123456789abcdef"]);
+});
+
+test("a pending writer renewal differs from a typed attestation refusal", async () => {
+  const h = await start(fixture(), [
+    { ok: false, pushed: false, entries: 0, failure: { cause: "writer-renewal" }, error: "PRIVATE" },
+    { ok: false, pushed: false, entries: 0, failure: { cause: "refusal", category: "writer-pin" }, error: "PRIVATE" },
+  ]);
+  await h.syncNow();
+  const renewal = await h.status();
+  expect(renewal).toMatchObject({ state: "failed", cause: "writer", category: "writer-renewal" });
+  expect(renewal).not.toHaveProperty("writerCategory");
+  for (const line of [memorySyncLine(renewal), h.log()]) {
+    expect(line).toContain("writer renewal pending");
+    expect(line).not.toContain("attestation refused");
+    for (const mode of ["--dry-run", "--resume", "--abandon"]) expect(line).toContain("amem migrate --sync-placement " + mode);
+    expect(line).toContain(renewal.nextStep);
+    expect(line).not.toContain("PRIVATE");
+  }
+  await h.syncNow();
+  const pin = await h.status();
+  expect(pin).toMatchObject({ state: "failed", cause: "writer", category: "writer-pin" });
+  expect(memorySyncLine(pin)).toContain("writer pin mismatch");
+  expect(memorySyncLine(pin)).not.toContain("attestation refused");
+  expect(h.log()).toContain(pin.nextStep);
+});
+
+test("a legacy stop with partial publication keeps its warning and safe next step", async () => {
+  const h = await start(fixture(), [{ ok: false, pushed: true, entries: 1, error: "stopped" }]);
+  await h.syncNow();
+  const status = await h.status();
+  expect(status).toMatchObject({ state: "failed", cause: "stopped", progress: { mayHavePublished: true } });
+  expect(status.nextStep).toContain("private remote");
+  expect(h.log()).toContain(status.nextStep);
+});
+
+test("the post-return checkMemory throw preserves progress even with an unchanged policy version", async () => {
+  const { cwd, stateDir, memoryDir } = fixture();
+  const board = new Board(join(stateDir, "hub.db"));
+  cleanup.push(() => board.close());
+  const logs: string[] = [];
+  const memory = createDaemonStartupMemory({
+    opts: { cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, memorySync: async () => {
+      writeFileSync(join(memoryDir, "profile.json"), "PRIVATE-BINDING");
+      return { ok: false, pushed: false, entries: 3, failure: { cause: "refusal", category: "policy" },
+        placementPublication: { outcome: "unknown", exported: 2, withheld: 1, policyCeiling: "last-positive-check-before-in-flight-push",
+          refusal: { category: "policy", phase: "receipt" } } };
+    } },
+    board, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, native: true } },
+    startupCleanup: cleanup, activeRouting: () => loadRouting(cwd), stopping: false, controlWriteTelemetry: undefined,
+    memorySyncPolicyVersion: () => "unchanged", memoryProblem: undefined, quietSyncError, log: line => logs.push(line),
+  });
+  await memory.syncNow();
+  expect(memory.syncStop.signal.aborted).toBe(true);
+  expect(memory.memorySyncState.outcome).toMatchObject({ state: "failed", cause: "binding", origin: "returned", phase: "receipt",
+    progress: { mayHavePublished: true, entries: 3, exportedCount: 2, withheldCount: 1 } });
+  const status = memorySyncView(memory.memorySyncState, "unavailable");
+  expect(status.nextStep).toBe("ahub memory profile-check");
+  expect(memorySyncView(memory.memorySyncState, "disabled")).toEqual({ state: "disabled" });
+  expect(logs.join("\n")).toContain("some data may already have been published");
+  assertRedacted(status, memorySyncLine(status), logs.join("\n"), ["PRIVATE-BINDING", memoryDir]);
 });

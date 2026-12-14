@@ -3184,43 +3184,73 @@ function memorySyncLine(sync) {
   if (!sync || typeof sync.state !== 'string') return 'Machine sync: unknown';
   const hasTimestamp = sync.at !== undefined, validTimestamp = Number.isSafeInteger(sync.at) && Math.abs(sync.at) <= 8640000000000000;
   const stamp = hasTimestamp ? ' / last ' + (validTimestamp ? time(sync.at) : 'unknown') : '';
+  // Standalone copy of MEMORY_SYNC_GUIDANCE. The parity test compares every entry and rendered decision.
+  const guidance = {
+    "causes": {
+      "declined": { "nextStep": "ahub memory declined" },
+      "remote": { "nextStep": "configure a private sync remote" },
+      "binding": { "nextStep": "ahub memory profile-check" },
+      "stopped": { "nextStep": "retry after hub restart", "published": "unknown-outcome" },
+      "transport": { "nextStep": "run ahub memory sync as a person" },
+      "writer": { "label": "writer details unknown, unavailable", "nextStep": "repair the amem install and its host pin, then a person runs amem migrate --sync-placement --dry-run" },
+      "unknown": { "nextStep": "run ahub memory sync as a person" },
+      "bound": { "nextStep": "retain the inputs and report the memory sync bound before retrying" },
+      "policy": { "nextStep": "reload the host with the current memory privacy policy, then retry ahub memory sync as a person" },
+      "lock": { "nextStep": "inspect the lock with amem sync --status, then wait for its owner or repair the lock before retrying" },
+      "unknown-outcome": { "nextStep": "recheck amem sync --status and the private remote before retrying" },
+      "unavailable": { "nextStep": "inspect the active inventory with amem migrate --sync-placement --dry-run and check for held projects requiring remote opt-in" },
+      "checkpoint-pending": { "nextStep": "a person runs amem migrate --sync-placement --checkpoint --resume or, only before commit starts, amem migrate --sync-placement --checkpoint --abandon" },
+      "checkpoint-refused": { "nextStep": "a person reviews the writer inventory and previews amem migrate --sync-placement --checkpoint --discovered-writers" }
+    },
+    "categories": {
+      "category:bound": null,
+      "category:refusal": { "for": ["unknown"], "label": "placement refused", "nextStep": "run ahub memory sync as a person and report the category and phase if it refuses again" },
+      "category:unknown-outcome": null,
+      "category:writer-renewal": { "for": ["writer"], "label": "writer renewal pending", "nextStep": "preview with amem migrate --sync-placement --dry-run, then a person runs amem migrate --sync-placement --resume for the saved intent or amem migrate --sync-placement --abandon only before commit starts or for orphan staging" },
+      "category:remote": { "for": ["remote"], "nextStep": "check that the sync remote is configured, private and reachable, then check for unadmitted realms or pending purge work before retrying" },
+      "category:stopped": null,
+      "category:unavailable": null,
+      "category:checkpoint-pending": null,
+      "category:checkpoint-refused": null,
+      "category:epoch": { "for": ["binding"], "nextStep": "inspect the active epoch with amem migrate --sync-placement --dry-run and keep the current placement markers" },
+      "category:source-selection": { "for": ["binding"], "nextStep": "close other memory writers, then rerun ahub memory sync" },
+      "category:policy": null,
+      "category:writer-pin": { "for": ["writer"], "label": "writer pin mismatch", "nextStep": "restore the pinned writer or have a person preview amem migrate --sync-placement --dry-run with --writer-root for each install" },
+      "category:size-bound": null,
+      "category:lock": null,
+      "category:other": { "for": ["unknown"], "label": "placement unavailable", "nextStep": "check the epoch, sources, policy, private remote and writer pins, then rerun ahub memory sync and report the category and phase if it refuses again" },
+      "category:lock-owner-unknown": { "for": ["lock", "unknown-outcome"], "nextStep": "inspect the lock with amem sync --status, then verify its owner or repair the lock before retrying" },
+      "category:unknown": null,
+      "category:local": { "for": ["unknown"], "label": "local sync failure", "nextStep": "check the local memory binding with ahub memory profile-check, then run ahub memory sync as a person" }
+    },
+    "writerCategories": ["running CLI", "host package", "setup receipt", "declared writer", "active locator", "home floor", "writer renewal", "unknown"],
+    "writerCauseClasses": ["missing", "changed", "unavailable"]
+  };
+  const { causes, categories } = guidance;
   if (sync.state === 'not-configured' || sync.state === 'stopped') {
-    const next = sync.state === 'stopped' ? 'retry after hub restart' : 'configure a private sync remote';
+    const next = sync.state === 'stopped' ? causes.stopped.nextStep : causes.remote.nextStep;
     return 'Machine sync: ' + sync.state + stamp + ' / next: ' + next;
   }
   if (sync.state === 'ok' && Number.isSafeInteger(sync.withheldCount) && sync.withheldCount >= 0 && Number.isSafeInteger(sync.exportedCount) && sync.exportedCount >= 0)
     return 'Machine sync: ok' + stamp + ' / ' + sync.withheldCount + ' row' + (sync.withheldCount === 1 ? '' : 's') + ' withheld locally / ' + sync.exportedCount + ' exported';
   if (sync.state !== 'failed') return 'Machine sync: ' + (['disabled','unavailable','notrun','ok','unknown'].includes(sync.state) ? sync.state : 'unknown') + stamp;
-  const causes = ['declined','remote','binding','stopped','transport','writer','unknown',
-    'bound','policy','lock','unknown-outcome','unavailable','checkpoint-pending','checkpoint-refused'];
-  const cause = causes.includes(sync.cause) ? sync.cause : 'unknown';
+  const cause = typeof sync.cause === 'string' && Object.hasOwn(causes, sync.cause) ? sync.cause : 'unknown';
   if (cause === 'declined' && sync.placementActive === false) {
     const declined = Number.isSafeInteger(sync.declinedCount) && sync.declinedCount >= 0 ? String(sync.declinedCount) : 'unknown';
     return 'machine sync blocked: ' + declined + ' declined rows; per-row placement is not active on this store. Activation is person-only: preview with `amem migrate --sync-placement --dry-run` and declare every writer via --writer-root. Inspect with `ahub memory declined`.';
   }
-  if (cause === 'writer') {
-    const category = ['running CLI','host package','setup receipt','declared writer','active locator','home floor','writer renewal','unknown'].includes(sync.writerCategory) ? sync.writerCategory : 'unknown';
-    const causeClass = ['missing','changed','unavailable'].includes(sync.writerCauseClass) ? sync.writerCauseClass : 'unavailable';
-    return 'Machine sync: failed (writer attestation refused: ' + category + ', ' + causeClass + ')' + stamp + ' / next: repair the amem install and its host pin, then a person runs amem migrate --sync-placement --dry-run';
-  }
+  const attested = cause === 'writer' && guidance.writerCategories.includes(sync.writerCategory) && guidance.writerCauseClasses.includes(sync.writerCauseClass);
+  const key = typeof sync.category === 'string' ? 'category:' + sync.category : '';
+  const row = Object.hasOwn(categories, key) ? categories[key] : null;
+  const override = !attested && row?.for.includes(cause) ? row : undefined;
+  const base = causes[cause];
+  const label = attested ? 'writer attestation refused: ' + sync.writerCategory + ', ' + sync.writerCauseClass : override?.label ?? base.label ?? cause;
+  const possible = sync.progress?.mayHavePublished === true;
+  const next = possible && base.published ? causes[base.published].nextStep : override?.nextStep ?? base.nextStep;
   const count = Number.isSafeInteger(sync.declinedCount) && sync.declinedCount >= 0 ? ' / ' + sync.declinedCount + ' declined' : '';
-  const ids = cause === 'declined' && sync.declinedIdsKnown === false ? ' / declined ID set unknown' : '';
-  // Keep the dashboard aligned with memorySyncNextStep without displaying payload text.
-  const next = cause === 'remote' && sync.category === 'remote' ? 'check that the sync remote is configured, private and reachable, then retry ahub memory sync'
-    : cause === 'binding' && sync.category === 'source-selection' ? 'close other memory writers, then rerun ahub memory sync'
-    : cause === 'policy' || sync.category === 'policy' ? 'check the current memory privacy policy, then retry ahub memory sync as a person'
-    : sync.category === 'lock-owner-unknown' ? 'inspect the lock with amem sync --status; verify its owner or repair the lock before retrying'
-    : cause === 'lock' || sync.category === 'lock' ? 'inspect the lock with amem sync --status; wait for its owner or repair the lock before retrying'
-    : cause === 'bound' || sync.category === 'size-bound' ? 'retain the inputs and review the reported memory sync bound before retrying'
-    : cause === 'unknown-outcome' ? 'recheck amem sync --status and the private remote before retrying'
-    : cause === 'checkpoint-pending' || cause === 'checkpoint-refused' ? 'review amem migrate --sync-placement --dry-run before continuing the placement checkpoint'
-    : cause === 'unavailable' ? 'inspect the active placement and writer inventory with amem migrate --sync-placement --dry-run'
-    : cause === 'declined' ? 'ahub memory declined'
-    : cause === 'remote' ? 'configure a private sync remote'
-    : cause === 'binding' ? 'ahub memory profile-check'
-    : cause === 'stopped' ? 'retry after hub restart'
-    : 'run ahub memory sync as a person';
-  return 'Machine sync: failed (' + cause + count + ')' + stamp + ids + ' / next: ' + next;
+  const ids = sync.declinedIdsKnown === false ? ' / declined ID set unknown' : '';
+  const warning = possible ? ' / some data may already have been published' : '';
+  return 'Machine sync: failed (' + label + count + ')' + stamp + ids + warning + ' / next: ' + next;
 }
 function renderMemory(memory, sync) {
   $('memory-sync-status').textContent = memorySyncLine(sync);

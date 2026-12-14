@@ -1,6 +1,6 @@
 import { projectRoomUnavailable } from "../rooms/status.ts";
 import type { ContextView } from "../hub/context-window.ts";
-import { MEMORY_SYNC_FAILURE_CATEGORIES, MEMORY_SYNC_PHASES, memorySyncBound, memorySyncNextStep, WRITER_CATEGORIES, WRITER_CAUSE_CLASSES, type MemorySyncCause, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
+import { MEMORY_SYNC_FAILURE_CATEGORIES, MEMORY_SYNC_GUIDANCE, MEMORY_SYNC_PHASES, memorySyncBound, memorySyncGuidance, memorySyncProgressLine, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
 // What `ahub status` prints for a peer and for a model backend, kept pure so it can be checked.
 
 export interface PeerRow { permissionMode?: string; context?: ContextView; state?: string; queued?: number; queuedImportant?: number; needsReview?: number; heldBy?: string; holdNote?: string; reviewObserverHoldNote?: string; liveAccepted?: string[]; oldestQueuedAt?: number; importantWaitingSince?: number; importantWaitingNote?: string; attached?: boolean; attachMode?: "channel" | "tools-only"; attachEvidence?: string; toolsOnly?: string; pullOnly?: boolean; lastInboxAt?: number | null; permissionNote?: string; reviewerUnavailable?: string; paused?: string; servedBy?: string; requestedModel?: string }
@@ -41,7 +41,7 @@ export function memorySyncLine(sync: MemorySyncRow, time = (at: number) => new D
     return `in progress (started ${started}); previous ${memorySyncLine({ ...sync, activity: undefined }, time)}`;
   }
   if (sync.partialProgress) {
-    const partial = safeProgressLine(sync.partialProgress);
+    const partial = memorySyncProgressLine(sync.partialProgress);
     const line = memorySyncLine({ ...sync, partialProgress: undefined }, time);
     return partial ? `${line}; partial busy pass: ${partial}` : line;
   }
@@ -52,18 +52,17 @@ export function memorySyncLine(sync: MemorySyncRow, time = (at: number) => new D
     const previous = memorySyncLine({ ...sync, lastAttempt: undefined }, time);
     return `skipped (${reason})${attemptAt}; previous ${previous}`;
   }
-  if (state === "not-configured" || state === "stopped") return `${state}${stamp}; next: ${memorySyncNextStep(state === "stopped" ? "stopped" : "remote")}`;
+  if (state === "not-configured" || state === "stopped") return `${state}${stamp}; next: ${MEMORY_SYNC_GUIDANCE.causes[state === "stopped" ? "stopped" : "remote"].nextStep}`;
   if (state === "ok" && Number.isSafeInteger(sync.withheldCount) && sync.withheldCount! >= 0
     && Number.isSafeInteger(sync.exportedCount) && sync.exportedCount! >= 0)
     return `ok${stamp}; ${sync.withheldCount} row${sync.withheldCount === 1 ? "" : "s"} withheld locally; ${sync.exportedCount} exported`;
   if (state !== "failed") return `${state}${stamp}`;
-  const causes = ["declined", "remote", "binding", "stopped", "transport", "writer", "unknown", "bound", "policy", "lock", "unknown-outcome", "unavailable", "checkpoint-pending", "checkpoint-refused"];
-  const cause = (causes.includes(sync.cause ?? "") ? sync.cause : "unknown") as MemorySyncCause;
-  const category = MEMORY_SYNC_FAILURE_CATEGORIES.includes(sync.category as typeof MEMORY_SYNC_FAILURE_CATEGORIES[number]) ? sync.category : undefined;
+  const category = MEMORY_SYNC_FAILURE_CATEGORIES.find(value => value === sync.category);
+  const { cause, label, nextStep } = memorySyncGuidance(sync);
   const phase = MEMORY_SYNC_PHASES.includes(sync.phase as typeof MEMORY_SYNC_PHASES[number]) ? sync.phase : undefined;
   const origin = sync.origin === "returned" || sync.origin === "thrown" ? sync.origin : undefined;
   const bound = memorySyncBound(sync.bound);
-  const progress = safeProgressLine(sync.progress);
+  const progress = memorySyncProgressLine(sync.progress);
   const progressText = progress ? `; ${progress}` : "";
   const lastSuccess = sync.lastSuccess && Number.isSafeInteger(sync.lastSuccess.at) && Number.isFinite(new Date(sync.lastSuccess.at!).getTime())
     ? `; last success ${time(sync.lastSuccess.at!)}` : "";
@@ -73,28 +72,9 @@ export function memorySyncLine(sync: MemorySyncRow, time = (at: number) => new D
     const declined = Number.isSafeInteger(sync.declinedCount) && sync.declinedCount! >= 0 ? String(sync.declinedCount) : "unknown";
     return "machine sync blocked: " + declined + " declined rows; per-row placement is not active on this store. Activation is person-only: preview with `amem migrate --sync-placement --dry-run` and declare every writer via --writer-root. Inspect with `ahub memory declined`." + diagnosis;
   }
-  if (cause === "writer") {
-    const category = WRITER_CATEGORIES.includes(sync.writerCategory ?? "") ? sync.writerCategory : "unknown", causeClass = WRITER_CAUSE_CLASSES.includes(sync.writerCauseClass ?? "") ? sync.writerCauseClass : "unavailable";
-    return `failed (writer attestation refused: ${category}, ${causeClass})${stamp}${diagnosis}; next: ${memorySyncNextStep("writer")}`;
-  }
   const count = Number.isSafeInteger(sync.declinedCount) && sync.declinedCount! >= 0 ? `, ${sync.declinedCount} declined` : "";
-  const ids = cause === "declined" && sync.declinedIdsKnown === false ? "; declined ID set unknown" : "";
-  return `failed (${cause}${count})${stamp}${ids}${diagnosis}; next: ${memorySyncNextStep(cause, category as typeof MEMORY_SYNC_FAILURE_CATEGORIES[number] | undefined)}`;
-}
-
-function safeProgressLine(progress: MemorySyncRow["progress"]): string | undefined {
-  if (!progress) return undefined;
-  const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-  const entries = count(progress.entries), withheld = count(progress.withheldCount), exported = count(progress.exportedCount);
-  const publications = count(progress.publications), completed = count(progress.completedPublications);
-  const parts = [
-    progress.mayHavePublished === true ? "some data may already have been published" : undefined,
-    entries !== undefined ? `${entries} entries processed` : undefined,
-    exported !== undefined ? `${exported} exported` : undefined,
-    withheld !== undefined ? `${withheld} withheld` : undefined,
-    publications !== undefined && completed !== undefined && completed <= publications ? `${completed}/${publications} publications complete` : undefined,
-  ].filter((part): part is string => part !== undefined);
-  return parts.length ? `progress ${parts.join(", ")}` : undefined;
+  const ids = sync.declinedIdsKnown === false ? "; declined ID set unknown" : "";
+  return `failed (${label}${count})${stamp}${ids}${diagnosis}; next: ${nextStep}`;
 }
 
 /** Public-safe status guidance; never print journal exception text or provenance contents. */

@@ -84,3 +84,115 @@ test("typed placement refusals distinguish remote access, source drift and unver
   expect(syncState.memorySyncNextStep("remote")).toBe("configure a private sync remote");
   expect(syncState.memorySyncNextStep("binding")).toBe("ahub memory profile-check");
 });
+
+test("the standalone dashboard embeds the entire typed guidance table unchanged", () => {
+  const literal = html.slice(start, end).match(/const guidance = (\{[\s\S]*?\n  \});/);
+  if (!literal?.[1]) throw new Error("dashboard sync guidance literal missing");
+  expect(JSON.parse(literal[1])).toEqual(syncState.MEMORY_SYNC_GUIDANCE);
+  expect(Object.keys(syncState.MEMORY_SYNC_GUIDANCE.categories).sort()).toEqual([...new Set(syncState.MEMORY_SYNC_FAILURE_CATEGORIES)].map(category => "category:" + category).sort());
+});
+
+test("every cause and category agrees across status, the actual log formatter and the standalone dashboard", () => {
+  const causes = Object.keys(syncState.MEMORY_SYNC_GUIDANCE.causes) as syncState.MemorySyncCause[];
+  for (const cause of causes) {
+    for (const category of [undefined, ...new Set(syncState.MEMORY_SYNC_FAILURE_CATEGORIES)]) {
+      for (const progress of [undefined, { mayHavePublished: true as const }]) {
+        const { state } = syncState.reduceMemorySync(syncState.initialMemorySyncState(), { type: "failure", at: 1, cause, category, progress });
+        const view = syncState.memorySyncView(state, "enabled");
+        const expected = syncState.memorySyncNextStep(cause, category, progress);
+        expect(expected.trim()).not.toBe("");
+        expect(view.nextStep).toBe(expected);
+        const untrusted = { ...view, nextStep: canary, writerCategory: canary, writerCauseClass: canary, error: canary, label: canary };
+        const cli = memorySyncLine(untrusted), ui = dashboard(untrusted), log = syncState.memorySyncFailureLine(untrusted);
+        const label = cli.match(/^failed \(([^)]+)\)/)?.[1];
+        if (!label) throw new Error("missing failure wording for " + cause);
+        expect(ui).toContain("failed (" + label + ")");
+        expect(log).toStartWith("hub memory sync failed: " + label + "; next: " + expected);
+        for (const line of [cli, ui, log]) {
+          expect(line).toContain("next: " + expected);
+          expect(line).not.toContain(canary);
+          expect(line).not.toContain("attestation refused");
+          expect(line.includes("some data may already have been published")).toBe(!!progress);
+        }
+        expect(cli).toEndWith("next: " + expected);
+        expect(ui).toEndWith("next: " + expected);
+      }
+    }
+  }
+});
+
+test("the pinned refusal categories and non-refusal causes choose their own recovery", () => {
+  for (const [cause, category, action] of [
+    ["binding", "epoch", "active epoch"],
+    ["binding", "source-selection", "close other memory writers"],
+    ["policy", "policy", "reload the host"],
+    ["remote", "remote", "private and reachable"],
+    ["writer", "writer-pin", "--writer-root"],
+    ["bound", "size-bound", "retain the inputs"],
+    ["lock", "lock", "wait for its owner"],
+    ["unknown", "other", "report the category and phase"],
+    ["unknown", "refusal", "report the category and phase"],
+    ["unknown", "local", "profile-check"],
+    ["transport", undefined, "run ahub memory sync as a person"],
+    ["unknown-outcome", "policy", "recheck amem sync --status and the private remote"],
+    ["unavailable", "unavailable", "held projects"],
+    ["checkpoint-pending", "checkpoint-pending", "--checkpoint --resume"],
+    ["checkpoint-refused", "checkpoint-refused", "--checkpoint --discovered-writers"],
+  ] as const) expect(syncState.memorySyncNextStep(cause, category)).toContain(action);
+  expect(syncState.memorySyncStructuredFailure({ failure: { cause: "writer-renewal", category: "writer-pin" } }))
+    .toEqual({ cause: "writer", category: "writer-renewal" });
+});
+
+test("a latched refusal outranks renewal, but renewal alone never fabricates attestation fields", () => {
+  const failure = { type: "failure", cause: "writer", category: "writer-renewal", at: 1 } as const;
+  for (const writer of [{}, { writerCategory: "host package", writerCauseClass: "changed" }]) {
+    const { state } = syncState.reduceMemorySync(syncState.initialMemorySyncState(), { ...failure, ...writer });
+    const view = syncState.memorySyncView(state, "enabled");
+    const latched = !!view.writerCategory;
+    const label = latched ? "writer attestation refused: host package, changed" : "writer renewal pending";
+    expect(view.nextStep).toContain(latched ? "repair the amem install" : "amem migrate --sync-placement --resume");
+    for (const line of [memorySyncLine(view), dashboard(view)]) expect(line).toContain(label);
+    const log = syncState.memorySyncFailureLine(view);
+    expect(log).toContain(latched ? "writer (host package, changed)" : label);
+    for (const line of [memorySyncLine(view), dashboard(view), log]) {
+      expect(line).toContain(view.nextStep!);
+      expect(line.includes("--abandon")).toBe(!latched);
+    }
+  }
+});
+
+test("unknown fields and prototype keys never supply sync guidance", () => {
+  for (const key of [canary, "__proto__", "constructor", "toString"]) {
+    const sync = { state: "failed", cause: key, category: key, writerCategory: canary, writerCauseClass: canary, nextStep: canary };
+    for (const line of [memorySyncLine(sync), dashboard(sync)]) {
+      expect(line).toContain("failed (unknown)");
+      expect(line).not.toContain(key);
+      expect(line).not.toContain(canary);
+    }
+  }
+});
+
+test("a configured legacy remote that fails lookup gets reachability guidance", () => {
+  const failure = syncState.classifyMemorySyncFailure("generation remote lookup failed");
+  expect(syncState.memorySyncGuidance(failure).nextStep).toContain("private and reachable");
+});
+
+test("the daemon log ignores malformed diagnostics as well as payload advice", () => {
+  const payload = JSON.parse(JSON.stringify({ state: "failed", cause: canary, origin: canary, phase: canary, category: canary,
+    bound: { kind: canary, observed: 2, limit: 1 }, nextStep: canary, declinedCount: canary, progress: { entries: canary,
+      exportedCount: canary, withheldCount: canary, completedPublications: canary, publications: canary } }));
+  for (const line of [syncState.memorySyncFailureLine(payload), memorySyncLine(payload), dashboard(payload)]) {
+    expect(line).not.toContain(canary);
+    expect(line).toContain("run ahub memory sync as a person");
+  }
+});
+
+test("unrecognized writer details keep the legacy fallback without claiming a refusal or renewal", () => {
+  const sync = { state: "failed", cause: "writer", writerCategory: canary, nextStep: canary } as const;
+  for (const line of [memorySyncLine(sync), dashboard(sync), syncState.memorySyncFailureLine(sync)]) {
+    expect(line).toContain("unknown, unavailable");
+    expect(line).not.toContain("attestation refused");
+    expect(line).not.toContain("renewal pending");
+    expect(line).not.toContain(canary);
+  }
+});

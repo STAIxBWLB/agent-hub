@@ -8237,9 +8237,9 @@ Corrupt or unreadable provenance stays unknown and held. The status next step di
 
 ## Memory sync diagnosis (#1173)
 
-A ready memory profile does not prove a successful sync. Read the separate automatic-sync result and timestamp in `ahub status` or Memory. It resets to not run after daemon restart; it is not a machine-global record of manual CLI attempts. Missing remote configuration on shared v1, generation and sharded homes yields `not-configured`. A stop before publication yields `stopped`. Neither produces a failure log. A stopped placement pass that may have published a batch keeps a failure record.
+A ready memory profile does not prove a successful sync. Read the separate automatic-sync result and timestamp in `ahub status` or Memory. It resets to not run after daemon restart; it is not a machine-global record of manual CLI attempts. Missing remote configuration on shared v1, generation and sharded homes yields `not-configured`. A stop before publication yields `stopped`. Neither produces a failure log. If a stopped pass may have published a batch, the daemon records a failure. Recheck `amem sync --status` and the private remote before retrying.
 
-For a placement refusal with category `remote`, check that the configured remote is private and reachable before retrying. For `source-selection`, close other memory writers and rerun `ahub memory sync`.
+For a placement failure with category `remote`, check that the configured remote is private and reachable. Check for realms outside the inventory or pending purge work before retrying. For `source-selection`, close other memory writers and rerun `ahub memory sync`.
 
 For policy-declined rows, a person or an agent shell runs `ahub memory declined --json` to inspect IDs and safe rule categories, never note text. The agent-mem public `inspectSyncPolicy` API (0.32.1 and later) bounds physical outbound inspection for shared-v1 and generation profiles. A complete result supplies the declined IDs and rules; `complete:false` means the scan is unavailable, stale or over its diagnostic bound, not zero declined rows. The command stays read-only and rechecks its profile binding. No migration or policy edit is performed automatically.
 
@@ -8249,9 +8249,11 @@ A legacy store without active per-row placement still blocks a sync containing d
 
 The bounded diagnostic addresses #1173 AC4; AC5 has result projection and the host attestation. Whether an activated store syncs on a person's machine is not established by the isolated fixtures.
 
-For a transport or unknown failure, run `ahub memory sync` as a person to see the local diagnostic.
+For a transport failure or an unclassified error, run `ahub memory sync` as a person to see the local diagnostic. If the daemon reports a local exception, check `ahub memory profile-check` first.
 
-The daemon logs the cause and next step once per unchanged failure episode. When available, it includes the origin (`returned` or `thrown`), category, phase, bound kind with observed value and limit, entries processed, completed and total observed publications, and a warning that data may already have been published. Declines include the known count. Writer refusals include the writer category and cause class. The log excludes raw errors, paths, note text, policy material and identifiers. Complete declined-ID sets can distinguish changed failures without logging the IDs. Incomplete inspection leaves the set unknown. Existing write-time screening and profile/privacy fences remain. SDK adoption and isolated fixtures do not prove live rollout or a successful sync of the person's memory home.
+A pending writer renewal has its own recovery path. Preview with `amem migrate --sync-placement --dry-run`. A person can resume the saved intent with `amem migrate --sync-placement --resume`. Use `amem migrate --sync-placement --abandon` only before the commit starts or for orphan staging, then preview again.
+
+The daemon logs the cause and next step once per unchanged failure episode. When available, it includes the origin (`returned` or `thrown`), category, phase, bound kind with observed value and limit, entries processed, exported and withheld counts, completed and total observed publications, and a warning that data may already have been published. Declines include the known count. Attestation refusals include the writer category and cause class. The log excludes raw errors, paths, note text, policy material and identifiers. Complete declined-ID sets can distinguish changed failures without logging the IDs. Incomplete inspection leaves the set unknown. Existing write-time screening and profile/privacy fences remain. SDK adoption and isolated fixtures do not prove live rollout or a successful sync of the person's memory home.
 
 ### Room health diagnostics (#1204 T4)
 
