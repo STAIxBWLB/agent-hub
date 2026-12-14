@@ -202,4 +202,28 @@ test("an approval while adec is off drops the decision without a label", async (
   f.turn("shadow");
   await f.adec.settled("", "", "summarize", id);
   expect(f.labels).toEqual([]);
+
+  const reply = Promise.withResolvers<void>();
+  const late = rig("shadow", "plan", reply.promise), waiting = await late.asking();
+  late.turn("off");
+  await late.tasks.done("codex", waiting, "done");
+  late.turn("shadow");
+  reply.resolve();
+  await settled();
+  expect(late.labels).toEqual([]);
+});
+
+test("a cancellation after an approval does not take the late label back", async () => {
+  const reply = Promise.withResolvers<void>();
+  const f = rig("shadow", "plan", reply.promise), id = await f.asking({ reviewer: "claude" });
+  await f.tasks.done("codex", id, "done", { commit: HEAD });
+  expect((await f.tasks.review("claude", id, "approved")).state).toBe("approved");
+  f.merged(false);
+  await f.tasks.done("codex", id, "revised", { commit: NEXT });
+  await f.tasks.cancel(id, USER, { reason: "not needed" });
+  reply.resolve();
+  await eventually(() => f.labels.length === 1);
+  await settled();
+  expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
+  expect(f.board.get(id)?.state).toBe("cancelled");
 });

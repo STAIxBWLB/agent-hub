@@ -50,7 +50,7 @@ interface Decision { endpoint: string; id?: string; label?: string }
 export interface TriageClaim { decision?: Decision }
 
 export class TriageAdec {
-  // A task's decision stays until its label is posted or the task is cancelled, so the map never outgrows the open tasks and needs no count limit (#2187).
+  // A task's decision waits here until its first approval or its cancellation, so the map never outgrows the open tasks and needs no count limit (#2187).
   // ponytail: decision ids live in memory, so a restart before approval drops the label; the upgrade is a board field.
   private readonly decisions = new Map<string | number, Decision>();
   constructor(private readonly d: TriageAdecDeps) {}
@@ -82,7 +82,7 @@ export class TriageAdec {
       const answer = JSON.parse(text) as { answers?: { decision?: { choice?: unknown } }; adec?: { id?: unknown; abstain?: unknown } } | null;
       const id = typeof answer?.adec?.id === "string" ? answer.adec.id : undefined;
       if (id) decision.id = id;
-      if (k !== undefined && decision.label && this.decisions.get(k) === decision) await this.post(k, decision);
+      if (decision.label) await this.post(decision); // approved before this answer: `settled` took the decision and left the label to us
       if (answer?.adec?.abstain === true) return { abstain: true, ...(id ? { id } : {}) };
       const cls = CLASSES.find(name => name === answer?.answers?.decision?.choice);
       return { ...(cls ? { cls } : {}), ...(id ? { id } : {}) };
@@ -99,7 +99,7 @@ export class TriageAdec {
     if (claim.decision?.id) this.decisions.set(taskId, claim.decision);
   }
 
-  /** A cancelled task settles no class, so its decision is dropped without a label. */
+  /** A task cancelled before any approval settles no class, so its decision is dropped without a label. */
   drop(taskId: number): void { this.decisions.delete(taskId); }
 
   /**
@@ -110,15 +110,19 @@ export class TriageAdec {
     const k = taskId ?? key(title, detail);
     const decision = this.decisions.get(k);
     if (!decision) return;
-    decision.label ??= cls;
-    if (decision.id) await this.post(k, decision);
+    // The first approval takes the decision: adec appends a row per label, and a lost reply does not say whether it saved this one,
+    // so a label is sent at most once, and a later cancellation cannot take an approved one back (#2187).
+    this.decisions.delete(k);
+    if (!CLASSES.includes(cls as TaskClass) || !this.accepts(decision)) return;
+    decision.label = cls;
+    if (decision.id) await this.post(decision);
   }
 
-  private async post(k: string | number, decision: Decision): Promise<void> {
+  private accepts(decision: Decision): boolean { return this.d.mode() !== "off" && this.d.endpoint() === decision.endpoint; }
+
+  private async post(decision: Decision): Promise<void> {
     const { id, endpoint, label } = decision;
-    // At most once: adec appends a row per label, and a lost reply does not say whether it saved this one (#2187).
-    this.decisions.delete(k);
-    if (!id || !CLASSES.includes(label as TaskClass) || this.d.mode() === "off" || this.d.endpoint() !== endpoint) return;
+    if (!id || !this.accepts(decision)) return;
     try {
       const res = await (this.d.fetch ?? fetch)(labelEndpoint(endpoint), { method: "POST", redirect: "error", headers: { "content-type": "application/json" },
         body: JSON.stringify({ id, label }), signal: AbortSignal.timeout(this.d.timeoutMs ?? TIMEOUT_MS) });
