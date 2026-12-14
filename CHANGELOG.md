@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- `ahub capabilities` now lists skills and commands from Kimi Code 2.10.0 without a trust override. Fresh reviews and TUI completion receipts remain disabled by default on that version (Refs #888).
 - ADEc shadow triage now posts the final class even when the task is approved before its decision arrives (#1976).
 - The triage outcome label is also posted when a task is approved without a reviewer or by adopting its merged PR, not only on a reviewer's verdict (#2187).
 
