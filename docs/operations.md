@@ -6282,6 +6282,10 @@ alone is insufficient. Add `--headless` to run the selected history in backgroun
 
 Replacement requires an existing offline owner whose native process is proven
 gone, with settled tools, receipts and approvals, outside a recovery operation.
+For a Pi terminal session with no verified resume state, automatic and conductor
+starts report the recovery step before opening a new terminal. Once the process
+is proven gone and pending work has settled, `ahub stop pi` can acknowledge
+the exit without discarding the owner needed for explicit replacement.
 An unclaimed pending TUI launch uses the ordinary restart path instead. Before
 revoking the old owner, the hub durably saves private previous/selected session
 metadata in `pi-session-replacements/` beside `pi-sessions/`. Failed validation or

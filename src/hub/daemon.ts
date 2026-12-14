@@ -5458,6 +5458,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const piRestartLedger = new PiRestartLedger(); // #1967 T1
   const replacingPi = new Set<PiPeer>();
   const piReplacementAuthority = Symbol("console Pi replacement");
+  const piEffectsPending = (peer: string) => piReceiptLedgers.get(peer)?.unsettled || [...permissions.values()].some(p => p.peer === peer);
   /** pi.auto_start at hub start (#269): in Pi's start mode, and said out loud when it could not be done. */
   const autoStartPi = () => void hubStart(autoStartAdapter!.kind, "pi.auto_start").then(
     (result) => { if (result.ok !== true) notify(`pi.auto_start did not start Pi: ${String(result.error)}`); },
@@ -5582,14 +5583,18 @@ export async function startDaemon(opts: DaemonOptions) {
     }
     if (mode === "tui" && definitionOf(peer)?.start.refreshTools) { await ensureSpec(true); await refreshRunner(); }
     const owner = bus.peers.get(peer);
+    const pi = isPiPeer(owner) ? owner : undefined;
     if (mode === "headless") {
       // A Pi a person runs in a terminal is theirs: a start made for them never takes it over as a headless one.
       // ponytail: an attached terminal Pi only. A terminal launch that the TUI has not claimed yet reads as offline,
       // like one whose terminal was closed, so a headless start in that window replaces it; record when a launch was
       // issued to tell the two apart.
-      if (isPiPeer(owner) && owner.state !== "offline" && owner.mode === "tui") return { ok: false, error: "Pi runs in a terminal; end it there before starting a headless one", command: "ahub pi --headless" };
+      if (pi && pi.state !== "offline" && pi.mode === "tui") return { ok: false, error: "Pi runs in a terminal; end it there before starting a headless one", command: "ahub pi --headless" };
       return openWatchPane(peer, await startPeer(peer, definitionOf(peer)?.start.explicitHeadlessMode ? { mode: "headless", ...(resume ?? {}) } : {}));
     }
+    // #2108: refuse before reserving or opening a terminal whose ordinary launch cannot resume the owner.
+    const refusal = pi?.terminalStartRefusal;
+    if (refusal) return { ok: false, error: refusal };
     // #559 N1: only the console's own start reopens a frontend on an attached owned-ACP peer. The conductor and the
     // dashboard answer `already`, so a repeated call never adds another TUI writer to the live session.
     if (owner && owner.state !== "offline" && !(definitionOf(peer)?.start.daemonPort === "owned-acp" && by === "the console")) return { ok: true, already: true, mode };
@@ -5640,9 +5645,14 @@ export async function startDaemon(opts: DaemonOptions) {
     if (stopNotice) return { ok: false, error: stopNotice };
     if (isQwenDualPeer(owner)) return { ok: false, error: "Qwen belongs to its own terminal; end it there (the hub never signals a person's Qwen)" };
     if (!owner || owner.hubOwned !== true) return { ok: false, error: "unknown or non-owned peer; run ahub status and choose a hub-owned headless peer" };
+    if (starting.has(peer) || requestedPeerStops.has(peer) || permissionChanges.has(peer)) return { ok: false, error: "peer lifecycle or permission change is in progress; wait for ahub status before retrying" };
+    if (owner.form === "tui" && owner.state === "offline" && isPiPeer(owner)) {
+      if (piEffectsPending(peer)) return { ok: false, error: "Pi has unsettled receipts or approvals; inspect prior work and settle pending effects before retrying" };
+      if (!owner.settleExitedTerminal()) return { ok: false, error: "Pi TUI terminal exit or tool settlement is unverified; inspect the terminal and ahub status before retrying" };
+      return { ok: true, state: "offline" };
+    }
     if (owner.form === "tui") return { ok: false, error: `${definitionOf(peer)?.displayName ?? peer} belongs to a native TUI terminal; end it in its terminal` };
     if (owner.state === "offline" && (isExternalInstance(peer) ? owner.pendingOwnedProcess === false : owner.pendingOwnedProcess !== true)) return { ok: false, error: `peer is already offline; start it with ${startCommand(peer)} before stopping it` };
-    if (starting.has(peer) || requestedPeerStops.has(peer) || permissionChanges.has(peer)) return { ok: false, error: "peer lifecycle or permission change is in progress; wait for ahub status before retrying" };
     requestedPeerStops.add(peer); // fence delivery, starts and recovery before the first asynchronous stop step
     try {
       return await permissionChange(peer, async () => {
@@ -5755,7 +5765,7 @@ export async function startDaemon(opts: DaemonOptions) {
     if (args.replaceSession) {
       if (recoveryActive()) return { ok: false, error: "recovery is holding session replacement" };
       if (!args.sessionFile || args.sessionId || args.fresh) return { ok: false, error: "Pi replacement requires --replace-session --session-file <managed-file>, without --session-id or fresh" };
-      if (!isPiPeer(existing) || !existing.replacementReady || piReceiptLedgers.get(peer)?.unsettled || [...permissions.values()].some(p => p.peer === peer)) return { ok: false, error: "Pi replacement requires an existing offline, settled owner with no live/unknown process, tools, receipts or approvals" };
+      if (!isPiPeer(existing) || !existing.replacementReady || piEffectsPending(peer)) return { ok: false, error: "Pi replacement requires an existing offline, settled owner with no live/unknown process, tools, receipts or approvals" };
       const selected = validatePiSession(nativeStateDir(peer), executionCwd, args.sessionFile);
       const previous = existing.recoveryMetadata();
       recordPiReplacement(nativeStateDir(peer), instanceId, previous, selected);
