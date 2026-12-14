@@ -4,7 +4,7 @@
   "workspaces": {
     "": {
       "dependencies": {
-        "@staix/agent-hub": "0.62.0",
+        "@staix/agent-hub": "0.63.0",
       },
     },
   },
@@ -12,7 +12,7 @@
     "@staix/agent-mem": "0.50.0",
   },
   "packages": {
-    "@staix/agent-hub": ["@staix/agent-hub@0.62.0", "", { "dependencies": { "@staix/agent-mem": ">=0.50.0 <1.0.0", "@staix/agent-review": ">=0.25.0 <1.0.0", "@staix/cli-output": "0.1.6" }, "bin": { "ahub": "src/cli/main.js", "agent-hub": "src/cli/main.js" } }, "sha512-MaPNB/Qbp6htzpP/M6dJeXrC/4gHQnq7v7c3J5l1ryDgclKzvsxvNtFVhKtAwoPg4vN78DmyGaMdqzzWPiSclQ=="],
+    "@staix/agent-hub": ["@staix/agent-hub@0.63.0", "", { "dependencies": { "@staix/agent-mem": ">=0.50.0 <1.0.0", "@staix/agent-review": ">=0.25.0 <1.0.0", "@staix/cli-output": "0.1.6" }, "bin": { "ahub": "src/cli/main.js", "agent-hub": "src/cli/main.js" } }, "sha512-3byw02rTQzD8PZXXfvQJOi0eRNI4+g0STDLI+MfWi+hQa1r6e1p2TSLuCWmoC+gan9TaOnfK6E2gZC2vqehnkQ=="],
 
     "@staix/agent-mem": ["@staix/agent-mem@0.50.0", "", { "dependencies": { "@staix/cli-output": "0.1.6", "@staix/mcp-stdio": "1.2.1" }, "bin": { "amem": "bin/amem.js" } }, "sha512-DhApB+gBw+vwYT3GR2DPkn4UKFwCPdTRGgQr7AoZM9tYsxLsVy+n+TTpiFqypezPAcv2LVfSmjOf0zTXKwC6Fw=="],
 
