@@ -123,6 +123,7 @@ test("#1732 Pi dispatch snapshots the hint before its first tool and keeps the s
       daemon.bus.publish(newEnvelope(USER, "fixture", { to: ["pi"] }));
       await until(() => peer.state === "busy");
     };
+    const beforeLaunch = Date.now() - 1;
     await dispatch();
     expect(peer.launchHintTask).toBe(7);
     hint = undefined;
@@ -132,7 +133,7 @@ test("#1732 Pi dispatch snapshots the hint before its first tool and keeps the s
     // Still inside the audit freshness bound, but written before this launch.
     const id = crypto.randomUUID();
     writeFileSync(join(stateDir, "cli-audit", id + ".json"), JSON.stringify({
-      v: 1, id, at: Date.parse(start.at) - 1, peer: "pi", command: "status", outcome: "refused",
+      v: 1, id, at: beforeLaunch, peer: "pi", command: "status", outcome: "refused",
     }));
     const audits = () => events().filter(e => e.type === "agent_cli" && e.peer === "pi");
     await until(() => audits().length === 2);

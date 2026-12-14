@@ -222,6 +222,8 @@ When the hub starts a child, the host constructs its environment, binds its laun
 
 Per-turn print children and local/Pi sandbox tools may receive the host's task ID and trigger as environment hints (#1516). A research attempt ID is set only when the host knows the `ra-<12 hex>` identity for that turn; dispatch currently has no persisted attempt link. Missing, invalid, ambiguous or private cloud task context leaves the corresponding value unset. The host removes inherited or configured values before setting its own. These hints confer no identity or authority, and long-lived session environments do not gain per-turn values.
 
+For accounting (#1732), the local worker, Pi and print adapters expose that validated task through `PeerAdapter.launchHintTask` when they enter `busy`. The daemon takes one snapshot for a dispatched turn. A unique original delivery task wins. Only a delivery without task references can use `launch_env`. Later tool calls cannot change that basis, and leaving `busy` clears the hint.
+
 Fresh Kimi reviews keep the complete synchronous isolation fence before spawn and
 at verdict/task-MCP authority boundaries. Periodic full checks use one review-owned
 worker with expected paths and fingerprints, no serialized task text or inherited
