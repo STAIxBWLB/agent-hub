@@ -28,7 +28,9 @@ Source and synthetic fixture checks do not authorize migration of the person's m
 
 When a running hub reports memory unavailable, run `ahub memory profile-check` as the person. For an authenticated hub using the same home, the CLI checks the current project key, alias and profile with a fresh binding. On a split home it verifies the project's admission, lifecycle, seal and user overlay. This read-only check opens no store, creates no shard or lease, and leaves the running binding unchanged. It checks selection metadata with the CLI's memory library. It cannot prove a future store open will succeed or establish what caused the earlier failure.
 
-The affected row explains the result. `--json` also reports it as `diagnosis` (#2157).
+If the CLI cannot verify the selected profile, it exits with code 1 before checking individual hubs. Inspect the profile selector and, on a split home, the user shard. Then rerun `ahub memory profile-check`.
+
+For each affected hub, the row explains the result. `--json` also reports it as `diagnosis` (#2157).
 
 - `missing-handle` means the hub opened no handle and the project selection now verifies. The hub remains quiesced for the migration check.
 - `invalidated` means the current profile, generation and selector revision match the failed binding and verify again. The old handle remains unusable and blocks migration readiness.

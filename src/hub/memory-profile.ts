@@ -271,7 +271,7 @@ export function selectedMemoryProfile(opts: StoreOptions = {}): MemoryProfileRec
     // The CLI prints this refusal directly. Never forward a package error or a local identifier.
     if (home && !profileLockAbsent(home)) throw new Error("memory profile unknown; retry the check when the home is accessible and stable");
     if (error instanceof Error && error.message === MEMORY_SPLIT_INCOMPLETE) throw error;
-    throw new Error("memory profile unavailable; could not verify the selected profile");
+    throw new Error("memory profile unavailable; could not verify the selected profile. Inspect the profile selector and any user shard, then rerun ahub memory profile-check.");
   }
 }
 

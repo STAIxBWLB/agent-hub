@@ -335,6 +335,16 @@ test("#2155 doctor names an unbound hub's cause without leaking a path", () => {
   expect(hubMemoryRow(undefined)).toBeUndefined();
 });
 
+const selectionRefusal = /^memory profile unavailable; could not verify the selected profile\. Inspect the profile selector and any user shard, then rerun ahub memory profile-check\.$/;
+
+test("#2157: a malformed selector gives a safe next step and leaves the selector intact", () => {
+  const { home, memory } = seeded();
+  const selector = join(memory, "profile.json");
+  writeFileSync(selector, "{private-selector-detail");
+  expect(() => selectedMemoryProfile({ home })).toThrow(selectionRefusal);
+  expect(readFileSync(selector, "utf8")).toBe("{private-selector-detail");
+});
+
 test("#2157: a damaged shard still refuses, and a verified selection never repairs a failed handle", async () => {
   const { home, memory } = seeded();
   await split(memory);
@@ -375,7 +385,8 @@ test("#2157: a damaged shard still refuses, and a verified selection never repai
     const overlay = join(userShardDir(memory), "generation-seal.json"), overlayBytes = readFileSync(overlay);
     writeFileSync(overlay, "{}");
     expect(check(invalidated).daemons[0]?.diagnosis).toBe("unopenable");
-    expect(() => selectedMemoryProfile({ home })).toThrow(/^memory profile unavailable; could not verify the selected profile$/);
+    expect(() => selectedMemoryProfile({ home })).toThrow(selectionRefusal);
+    expect(readFileSync(overlay, "utf8")).toBe("{}");
     writeFileSync(overlay, overlayBytes);
     appendLifecycle(memory, { op: "archive", key: A, machine: store.machine.id, actor: "person" });
     const archived = check(missing);
