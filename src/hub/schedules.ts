@@ -59,6 +59,7 @@ const MAX_CRON_LENGTH = 100;
  */
 const CRON_HORIZON_DAYS = 146_097;
 const DAY_MS = 86_400_000, MIN_MS = 60_000;
+export { MIN_MS };
 
 function cronField(text: string, name: string, min: number, max: number): number[] {
   const values = new Set<number>();

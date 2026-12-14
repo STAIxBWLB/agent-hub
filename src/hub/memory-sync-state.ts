@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 /** Safe, process-local view of the most recent machine memory sync. */
 export type MemorySyncCause = "declined" | "remote" | "binding" | "stopped" | "transport" | "writer" | "unknown";
+type MemorySyncSkipReason = "busy" | "recent-success" | "unknown";
 /** Closed words of a refused writer attestation (agent-mem `PlacementWriterContextError`); never its message, a path or a version. */
 interface MemorySyncWriterRefusal { writerCategory?: string; writerCauseClass?: string }
 export const WRITER_CATEGORIES: readonly string[] = ["running CLI", "host package", "setup receipt", "declared writer", "active locator", "home floor", "writer renewal", "unknown"];
@@ -17,12 +18,15 @@ type MemorySyncOutcome =
 
 interface MemorySyncState {
   outcome: MemorySyncOutcome;
+  /** Most recent automatic pass can be skipped without replacing its last completed outcome. */
+  lastAttempt?: { state: "skipped"; at: number; reason: MemorySyncSkipReason };
   /** Private dedupe key: never include this in a status or log line. */
   failureSignature?: string;
 }
 
 type MemorySyncEvent =
   | { type: "success"; at: number; withheldCount?: number; exportedCount?: number }
+  | { type: "skipped"; at: number; reason: MemorySyncSkipReason }
   | { type: "quiet"; at: number; state: "not-configured" | "stopped" }
   | { type: "failure"; at: number; cause: MemorySyncCause; declinedCount?: number; declinedIdsFingerprint?: string; declinedIdsKnown?: false; failureDetailHash?: string; placementActive?: false } & MemorySyncWriterRefusal;
 
@@ -54,6 +58,7 @@ export function memorySyncPlacementCounts(value: unknown): MemorySyncPlacementCo
 /** Reduces one completed sync. The boolean says whether this failure is a new loggable episode. */
 export function reduceMemorySync(state: MemorySyncState, event: MemorySyncEvent): { state: MemorySyncState; logFailure: boolean } {
   if (event.type === "success") return { state: { outcome: { state: "ok", at: event.at, ...placementCounts(event.withheldCount, event.exportedCount) } }, logFailure: false };
+  if (event.type === "skipped") return { state: { ...state, lastAttempt: { state: "skipped", at: event.at, reason: event.reason } }, logFailure: false };
   if (event.type === "quiet") return { state: { outcome: { state: event.state, at: event.at } }, logFailure: false };
   const signature = [event.cause, event.declinedCount ?? "", event.declinedIdsFingerprint ?? (event.declinedIdsKnown === false ? "ids-unknown" : ""), event.failureDetailHash ?? "", event.cause === "writer" ? closedWriter(event.writerCategory, WRITER_CATEGORIES) ?? "" : "", event.cause === "writer" ? closedWriter(event.writerCauseClass, WRITER_CAUSE_CLASSES) ?? "" : ""].join("\0");
   const changed = state.failureSignature !== signature;
@@ -81,6 +86,7 @@ interface MemorySyncView {
   writerCategory?: string;
   writerCauseClass?: string;
   nextStep?: string;
+  lastAttempt?: { state: "skipped"; at: number; reason: MemorySyncSkipReason };
 }
 
 export function memorySyncNextStep(cause: MemorySyncCause): string {
@@ -96,18 +102,20 @@ export function memorySyncNextStep(cause: MemorySyncCause): string {
 export function memorySyncView(state: MemorySyncState, availability: "enabled" | "disabled" | "unavailable" | "unknown"): MemorySyncView {
   if (availability !== "enabled") return { state: availability };
   const outcome = state.outcome;
-  if (outcome.state === "notrun") return { state: "notrun" };
-  if (outcome.state === "not-configured") return { state: "not-configured", at: outcome.at, nextStep: memorySyncNextStep("remote") };
-  if (outcome.state === "stopped") return { state: "stopped", at: outcome.at, nextStep: memorySyncNextStep("stopped") };
-  if (outcome.state === "ok") return { state: "ok", at: outcome.at, ...placementCounts(outcome.withheldCount, outcome.exportedCount) };
-  return {
+  const lastAttempt = state.lastAttempt;
+  const withLastAttempt = <T extends MemorySyncView>(view: T): T => lastAttempt ? { ...view, lastAttempt } : view;
+  if (outcome.state === "notrun") return withLastAttempt({ state: "notrun" });
+  if (outcome.state === "not-configured") return withLastAttempt({ state: "not-configured", at: outcome.at, nextStep: memorySyncNextStep("remote") });
+  if (outcome.state === "stopped") return withLastAttempt({ state: "stopped", at: outcome.at, nextStep: memorySyncNextStep("stopped") });
+  if (outcome.state === "ok") return withLastAttempt({ state: "ok", at: outcome.at, ...placementCounts(outcome.withheldCount, outcome.exportedCount) });
+  return withLastAttempt({
     state: "failed", at: outcome.at, cause: outcome.cause,
     ...(outcome.declinedCount === undefined ? {} : { declinedCount: outcome.declinedCount }),
     ...(outcome.declinedIdsKnown === false ? { declinedIdsKnown: false } : {}),
     ...(outcome.cause === "declined" && outcome.placementActive === false ? { placementActive: false } : {}),
     ...writerFields(outcome),
     nextStep: memorySyncNextStep(outcome.cause),
-  };
+  });
 }
 
 /** Map the upstream free-form reason into a closed, non-sensitive status cause. */

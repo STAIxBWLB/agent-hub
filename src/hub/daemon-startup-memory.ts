@@ -3,12 +3,13 @@ import { looksSecret, memoryHome, memoryProjectKey, syncMemory, taskKey, type Me
 import type { Board } from "./board.ts";
 import type { ControlWriteTelemetry } from "./control-write-trace.ts";
 import type { DaemonOptions } from "./daemon.ts";
-import type { HubConfig } from "./config.ts";
+import { DEFAULT_CONFIG, type HubConfig } from "./config.ts";
 import { MEMORY_SPLIT_INCOMPLETE, memoryProjectFor, openProfileMemory, type MemoryProfileBinding } from "./memory-profile.ts";
 import { promotionScreen, withoutPii } from "./memory-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";
 import { classifyMemorySyncFailure, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncNextStep, memorySyncPlacementCounts, reduceMemorySync } from "./memory-sync-state.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync-policy.ts";
+import { MIN_MS } from "./schedules.ts";
 import type { Routing } from "./routing.ts";
 
 interface StartupMemoryScope {
@@ -110,6 +111,7 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
         attestation = hostPlacementAttestation(memoryStore!.profile.home);
         const r = await (opts.memorySync ?? syncMemory)(memoryStore!, {
           signal: syncStop.signal,
+          ifRecentOkWithinMs: (config.memory.sync_interval_min ?? DEFAULT_CONFIG.memory.sync_interval_min!) * MIN_MS,
           placementAttestation: attestation.attest,
           placementCheckpoint: true,
           screen: row => policy.screen(row, true).ok,
@@ -122,6 +124,12 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
           return;
         }
         checkMemory();
+        if (r.skipped !== undefined) {
+          const reason = r.skipped === "busy" || r.skipped === "recent-success" ? r.skipped : "unknown";
+          memorySyncState = reduceMemorySync(memorySyncState, { type: "skipped", at: Date.now(), reason }).state;
+          log(`hub memory sync skipped: ${reason}`);
+          return;
+        }
         if (r.ok) {
           memorySyncState = reduceMemorySync(memorySyncState, { type: "success", at: Date.now(), ...memorySyncPlacementCounts(r.placementPublication) }).state;
           if (r.warning) log("hub memory sync completed with a warning");

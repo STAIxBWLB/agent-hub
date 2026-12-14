@@ -1,0 +1,112 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { realPath, syncMemory, type SyncResult } from "@staix/agent-mem";
+import { ControlClient } from "../src/hub/control-client.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { memorySyncLine } from "../src/cli/status-lines.ts";
+
+const cleanup: (() => unknown | Promise<unknown>)[] = [];
+afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+
+function fixture() {
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-sync-skipped-1979-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, "project"), memoryDir = join(root, "memory"), stateDir = join(cwd, "state");
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(memoryDir, { recursive: true });
+  const prior = { AMEM_HOME: process.env.AMEM_HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME };
+  process.env.AMEM_HOME = memoryDir;
+  process.env.AGENTHUB_HOME = join(root, "parent");
+  cleanup.push(() => {
+    for (const key of ["AMEM_HOME", "AGENTHUB_HOME"] as const) {
+      if (prior[key] === undefined) delete process.env[key]; else process.env[key] = prior[key];
+    }
+  });
+  return { cwd, stateDir };
+}
+
+async function start(f: ReturnType<typeof fixture>, results: SyncResult[]) {
+  let syncNow: (() => Promise<void>) | undefined;
+  const options: Array<Parameters<typeof syncMemory>[1]> = [];
+  const daemon = await startDaemon({
+    cwd: f.cwd, stateDir: f.stateDir, projectId: "p-sync-skipped-1979", instanceId: "i-sync-skipped-1979",
+    controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    memorySync: async (_memory, syncOptions) => {
+      options.push(syncOptions);
+      const result = results.shift();
+      if (!result) throw new Error("test sync result exhausted");
+      return result;
+    },
+    memorySyncTrigger: run => { syncNow = run; },
+    config: { ...DEFAULT_CONFIG, batch_ms: 0, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
+      memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: true, sync_interval_min: 10 } },
+  });
+  cleanup.push(() => daemon.stop());
+  const person = await ControlClient.connect(f.stateDir, { role: "console" });
+  cleanup.push(() => person.close());
+  return {
+    options,
+    syncNow: async () => { if (!syncNow) throw new Error("sync trigger not bound"); await syncNow(); },
+    status: async () => {
+      const reply = await person.request({ t: "status" });
+      expect(reply.t).toBe("status");
+      return reply.status.memoryProfile.sync;
+    },
+  };
+}
+
+test("skipped periodic syncs preserve the prior result and are visible without failure noise (#1979)", async () => {
+  const f = fixture();
+  const h = await start(f, [
+    { ok: false, pushed: false, entries: 0, error: "push failed: synthetic transport detail" },
+    { ok: true, pushed: false, entries: 0, skipped: "busy" },
+    { ok: true, pushed: true, entries: 4 },
+    { ok: true, pushed: false, entries: 0, skipped: "busy" },
+    { ok: true, pushed: false, entries: 0, skipped: "recent-success" },
+    { ok: false, pushed: false, entries: 0, error: "push failed: control failure" },
+    { ok: true, pushed: true, entries: 2 },
+  ]);
+
+  await h.syncNow();
+  const failed = await h.status();
+  expect(failed).toMatchObject({ state: "failed", cause: "transport" });
+  await h.syncNow();
+  const busyAfterFailure = await h.status();
+  expect(busyAfterFailure).toMatchObject({ state: "failed", cause: "transport", at: failed.at,
+    lastAttempt: { state: "skipped", reason: "busy" } });
+  expect(memorySyncLine(busyAfterFailure)).toContain("skipped (busy)");
+  expect(memorySyncLine(busyAfterFailure)).toContain("previous failed (transport)");
+
+  await h.syncNow();
+  const succeeded = await h.status();
+  expect(succeeded.state).toBe("ok");
+  const lastSuccessAt = succeeded.at;
+  await h.syncNow();
+  const busyAfterSuccess = await h.status();
+  expect(busyAfterSuccess).toMatchObject({ state: "ok", at: lastSuccessAt,
+    lastAttempt: { state: "skipped", reason: "busy" } });
+  expect(memorySyncLine(busyAfterSuccess)).toContain("skipped (busy)");
+  expect(memorySyncLine(busyAfterSuccess)).toContain("previous ok");
+
+  await h.syncNow();
+  const recentSuccess = await h.status();
+  expect(recentSuccess).toMatchObject({ state: "ok", at: lastSuccessAt,
+    lastAttempt: { state: "skipped", reason: "recent-success" } });
+  expect(memorySyncLine(recentSuccess)).toContain("skipped (recent-success)");
+
+  await h.syncNow();
+  expect((await h.status()).state).toBe("failed");
+  await h.syncNow();
+  const controlSuccess = await h.status();
+  expect(controlSuccess.state).toBe("ok");
+  expect(controlSuccess).not.toHaveProperty("lastAttempt");
+
+  expect(h.options).toHaveLength(7);
+  for (const options of h.options) expect(options?.ifRecentOkWithinMs).toBe(600_000);
+  const log = readFileSync(join(f.stateDir, "hub.log"), "utf8");
+  expect(log.match(/hub memory sync skipped: busy/g)).toHaveLength(2);
+  expect(log.match(/hub memory sync skipped: recent-success/g)).toHaveLength(1);
+  expect(log).not.toContain("hub memory sync failed: unknown");
+});
