@@ -3,7 +3,7 @@ import { looksSecret, memoryHome, memoryProjectKey, syncMemory, taskKey, type Me
 import type { Board } from "./board.ts";
 import type { ControlWriteTelemetry } from "./control-write-trace.ts";
 import type { DaemonOptions } from "./daemon.ts";
-import { DEFAULT_CONFIG, type HubConfig } from "./config.ts";
+import type { HubConfig } from "./config.ts";
 import { MEMORY_SPLIT_INCOMPLETE, memoryProjectFor, openProfileMemory, type MemoryProfileBinding } from "./memory-profile.ts";
 import { promotionScreen, withoutPii } from "./memory-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";

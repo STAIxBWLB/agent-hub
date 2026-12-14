@@ -28,9 +28,12 @@ function fixture() {
   return { cwd, stateDir };
 }
 
-async function start(f: ReturnType<typeof fixture>, results: SyncResult[], syncIntervalMin: number | undefined = 10, manualSync = true) {
+async function start(f: ReturnType<typeof fixture>, results: SyncResult[], syncIntervalMin?: number, manualSync = true) {
   let syncNow: (() => Promise<void>) | undefined;
   const options: Array<Parameters<typeof syncMemory>[1]> = [];
+  const config = { ...DEFAULT_CONFIG, batch_ms: 0, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
+    memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: true,
+      ...(syncIntervalMin === undefined ? {} : { sync_interval_min: syncIntervalMin }) } };
   const daemon = await startDaemon({
     cwd: f.cwd, stateDir: f.stateDir, projectId: "p-sync-skipped-1979", instanceId: "i-sync-skipped-1979",
     controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
@@ -41,14 +44,13 @@ async function start(f: ReturnType<typeof fixture>, results: SyncResult[], syncI
       return result;
     },
     ...(manualSync ? { memorySyncTrigger: (run: () => Promise<void>) => { syncNow = run; } } : {}),
-    config: { ...DEFAULT_CONFIG, batch_ms: 0, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
-      memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: true,
-        ...(syncIntervalMin === undefined ? {} : { sync_interval_min: syncIntervalMin }) } },
+    config,
   });
   cleanup.push(() => daemon.stop());
   const person = await ControlClient.connect(f.stateDir, { role: "console" });
   cleanup.push(() => person.close());
   return {
+    config,
     options,
     syncNow: async () => { if (!syncNow) throw new Error("sync trigger not bound"); await syncNow(); },
     status: async () => {
@@ -61,7 +63,8 @@ async function start(f: ReturnType<typeof fixture>, results: SyncResult[], syncI
 
 test("an omitted sync interval uses the 10-minute recent-success window", async () => {
   const f = fixture();
-  const h = await start(f, [{ ok: true, pushed: true, entries: 1 }], undefined);
+  const h = await start(f, [{ ok: true, pushed: true, entries: 1 }]);
+  expect(Object.hasOwn(h.config.memory, "sync_interval_min")).toBe(false);
   await h.syncNow();
   expect(h.options[0]?.ifRecentOkWithinMs).toBe(600_000);
 });
@@ -92,7 +95,7 @@ test("skipped periodic syncs preserve the prior result and are visible without f
     { ok: true, pushed: false, entries: 0, skipped: "recent-success" },
     { ok: false, pushed: false, entries: 0, error: "push failed: control failure" },
     { ok: true, pushed: true, entries: 2 },
-  ]);
+  ], 10);
 
   await h.syncNow();
   const failed = await h.status();
