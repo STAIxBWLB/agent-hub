@@ -157,7 +157,7 @@ sending a manifest-bound verdict that an older hub could silently downgrade.
 
 - Initialize with `ahub init --profile general`.
 - Propose plan for an event checklist, do for the agreed deliverable, and check for the declared acceptance criteria. Their bases are plan, implement and test.
-- Name deliverable paths and section anchors before starting, then report observed outcomes and unknowns. Select `reviewer: user` through the existing routing policy when a person's decision is required.
+- Name deliverable paths and section anchors before starting, then report observed outcomes and unknowns. When a person needs to override the review, they can record a verdict with `hub_review`.
 
 # Current scope and remaining slices
 

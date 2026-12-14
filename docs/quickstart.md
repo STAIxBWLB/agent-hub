@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.63.0
+bun add -g github:STAIxBWLB/agent-hub#v0.64.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -97,10 +97,22 @@ The `bun add -g` commands in the version notes below apply only to standalone Bu
 
 | Installer | Current release | Exact release example |
 |---|---|---|
-| Agent Suite | `asuite update ahub` | `asuite install ahub --version 0.63.0` |
-| dotfiles | `dot ai family update ahub` | `dot ai family install ahub --version 0.63.0` |
+| Agent Suite | `asuite update ahub` | `asuite install ahub --version 0.64.0` |
+| dotfiles | `dot ai family update ahub` | `dot ai family install ahub --version 0.64.0` |
 
-Replace `0.63.0` with the requested version. Check `ahub version` and run `ahub setup` in your terminal after either update.
+Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub setup` in your terminal after either update.
+
+## Upgrading to 0.64.0
+
+Before upgrading, check these settings and integrations.
+
+- Shared hosts require an owner-only `hosts` directory in the hub home. If startup refuses it, verify its owner and permissions as described in [Security](security.md). The hub leaves existing permissions alone.
+- A periodic memory sync now runs every 10 minutes when `memory.sync_interval_min` is omitted. An explicit zero still disables it. A busy or recently successful sync can skip a pass without replacing the previous outcome. Scripts that use `ahub memory sync --json` should handle a nonzero exit on refusal and check for partial publication before retrying.
+- JSONL consumers that reject unknown fields must accept optional `adecId` and `adecApplied` on route rows. A rollback to 0.63.0 removes these fields and the expanded sync diagnostics.
+
+To choose the action prompt default for future Git projects, run `ahub setup --action-policy-enabled true|false|unset` separately. Existing projects keep their settings. Older CLIs ignore the machine choice.
+
+Use the [matching upgrade command](#choose-the-matching-upgrade-command) for Agent Suite or dotfiles. For a standalone Bun install, run `bun add -g @staix/agent-hub@0.64.0`. Then run `ahub setup` to refresh the shared Claude plugin. `ahub upgrade` updates only the project runtime. `ahub doctor` warns while the global CLI or plugin is older than a running daemon.
 
 ## Upgrading to 0.63.0
 

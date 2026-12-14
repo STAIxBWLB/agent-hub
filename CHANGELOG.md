@@ -3,10 +3,13 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+
+## 0.64.0
+
+- Release N-1 for 0.64.x is published 0.63.0. Its `@staix/agent-mem` range starts at 0.50.0 and its fixture pins that version. The new minimum is 0.54.0. Control protocol 17, descriptor floor 16, `hub.db` schema, memory formats and MCP tool names stay compatible in both directions. The older CLI ignores the new action policy default and lacks the setup flag and expanded sync diagnostics. Strict JSONL readers must allow the optional route fields `adecId` and `adecApplied` (#2154).
 - `ahub capabilities` now lists skills and commands from Kimi Code 2.10.0 without a trust override. Fresh reviews and TUI completion receipts remain disabled by default on that version (Refs #888).
 - ADEc shadow triage now posts the final class even when the task is approved before its decision arrives (#1976).
 - The triage outcome label is also posted when a task is approved without a reviewer or by adopting its merged PR, not only on a reviewer's verdict (#2187).
-
 - `ahub memory sync` now supplies fresh writer attestation for placement and returns a failing exit status for refused JSON results while successful skips remain successful (Refs #2165).
 - Periodic memory sync requires `@staix/agent-mem` 0.54.0 or later for recent-success skips, uses a 10-minute default when `memory.sync_interval_min` is omitted, preserves 0 as off, and treats only agent-mem's typed `busy` and `recent-success` outcomes as skipped without replacing the prior outcome; legacy lock-error text remains failed with cause `unknown` (agent-mem#911) (Refs #1979).
 - `ahub status` now shows a running memory sync and retains failure details, partial counts and the last success. If a writer changes mid-sync, `ahub memory sync` warns that earlier batches may have published data and exits nonzero (Refs #2166).
@@ -20,7 +23,6 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - `ahub stop pi` issued right after the Pi terminal process ends checks that process itself, so it no longer asks to end a terminal that is already gone. A running or unidentifiable owner is still refused (#2183).
 - A person can set the machine `action_policy.enabled` default for fresh Git projects; init inherits it only when the registry roots can be checked and the hub home is outside them. Missing, untrusted or in-project choices and folders without a Git repository keep `enabled=true`; values go only to ignored `config.local.json`. When set, `ahub init --dry-run --json` includes an `actionPolicy` object even without a settings flag (Refs #2168).
 - SDLC security scans now count open Dependabot alerts across cursor pages. Failed reads and totals above 1,000 remain unknown (#1844).
-
 - Shared hosts refuse to start with an untrusted socket directory or a socket that cannot be restricted to its owner (#1904).
 
 ## 0.63.0

@@ -2,6 +2,10 @@
 
 Human explanation. Agent instructions: the area notes in this directory.
 
+On 2026-12-14, the Jcode launch note was updated for #2163. Older daemons
+expect `server.js` in the project entry. Version 0.62.0 switched to
+`relay-launcher.js`, and both files may be present in one installation.
+
 Issue #1381 records the package-only release guard blocking a project with no package manifest or documentation checker. The release policy was bound to the candidate commit because choosing a different source or exempting docs relaxes that guard; the shared committed file makes that choice reviewable in the same Git candidate. The runtime/local configuration is a different authority and does not define this consent.
 
 On 2026-11-10, #1352 R1 separated newly authored stage evidence, fallback and
