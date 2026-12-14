@@ -2749,21 +2749,28 @@ before this Kimi prerequisite can be marked verified.
 
 ## Amendment: per-task usage attribution (issue #200)
 
-Task usage is attributed by a rule at write time, never by a proportional guess:
+The hub snapshots task attribution at turn start using the first applicable rule (#1732). It never divides usage proportionally.
 
-- A turn whose original delivery names exactly one distinct positive `refs.task` uses that id and `attribution: "delivery"`, even when the peer does not own the task. Two distinct delivery task ids fall through to the next rule.
-- Otherwise a peer with exactly one owned `in_progress` task uses that id and `attribution: "single_open"`.
-- Otherwise the record carries `attribution: "unattributed"` and no task id.
+- A turn whose original delivery names exactly one distinct positive `refs.task` uses that ID and `attribution: "delivery"`, even when the peer does not own the task.
+- If the original delivery has no task reference and the host supplies one validated launch task, the turn uses that ID and `attribution: "launch_env"`. Two distinct delivery task IDs do not qualify. Only the Claude implementer can currently supply an independent chat task. Pi, the local worker and print reviewers derive their hints from the delivery.
+- Otherwise a peer with exactly one owned `in_progress` task uses that ID and `attribution: "single_open"`.
+- Otherwise the record carries `attribution: "unattributed"` and no task ID.
 
 The bus calls `onDeliver(peer, originals)` immediately before `peer.deliver`,
 after retaining the original delivery. The daemon consumes pending delivery
 identity during the synchronous busy/turn-start transition and clears it on
 delivery admission/failure. A user-started native turn cannot inherit an older
-delivery. Tokens and usage use the rule at write time; turn ends preserve the
-start-time attribution. Local worker usage carries its request-bound route
-policy task when one exists. Relay usage would use a route decision's task when
-present; the current daemon has no such relay usage writer, so collection is
-unchanged. Attributed PII records carry only a task id and `pii: true`.
+delivery. `turn_end` preserves the start-time attribution. Token and usage
+events reuse the snapshot's `delivery` or `launch_env` basis when a request
+either omits the task or names the same task. A request-bound task takes
+precedence when it differs, including the local worker's route policy task.
+Without a delivery, launch or request task, the hub evaluates `single_open`
+and `unattributed` at write time.
+
+Delayed Kimi records use the unique captured turn interval matching the native
+timestamp. Claude transcript usage and its token increment require a measurement
+within the still-open turn for task credit. The daemon has no task-bearing relay
+usage writer. Attributed PII records carry only a task ID and `pii: true`.
 
 `ahub report --by task` and `--by task --json` use only events, never the board or
 task text. They report latest task class/outcome, attributed turn ends, first

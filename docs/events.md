@@ -216,19 +216,22 @@ docs/research.md), null for a task that began before the first `hub_start` with
 `personAttribution`; person events no task owns are counted apart by peer and as
 `unattributed`, never folded into a task (#1278).
 
-At write time, the first applicable attribution rule wins:
+The hub applies these rules in order when a turn starts.
 
-- `delivery`: the current turn's original delivery names exactly one distinct positive task id, including work by a peer that does not own it.
-- `launch_env` applies when the original delivery has no task reference and the host has one validated task hint for the launch. Pi, the local worker and Claude implementer and reviewer turns provide this hint before the first tool call. The hub ignores inherited environment values and withholds private cloud hints.
-- `single_open`: otherwise the peer owns exactly one `in_progress` task.
-- `unattributed`: otherwise no task is assigned to the record.
+- `delivery` applies when the original delivery names exactly one distinct positive task ID, even if another peer owns the task.
+- `launch_env` requires an original delivery with no task reference and one validated host task hint. Only the Claude implementer can currently record it. For a chat message without a task reference, the host can identify the implementer's sole non-private `in_progress` task. Pi, the local worker and print reviewers derive their task hint from the delivery itself, so `delivery` takes precedence. The hub ignores inherited environment values and withholds private cloud hints.
+- `single_open` applies if neither rule matched and the peer owns exactly one `in_progress` task.
+- `unattributed` leaves the record without a task ID when no rule matched.
 
 `Bus.onDeliver` observes originals immediately before `peer.deliver` starts the
 turn. Pending task identity is consumed at turn start and cleared on delivery
-admission/failure, so later user-started native turns do not inherit it. A launch
-hint stays fixed for that turn, including `turn_end`. An outbox command that
-predates the turn cannot inherit its launch hint. Local usage keeps its
-request-bound route policy task when present.
+admission/failure, so later user-started native turns do not inherit it.
+`turn_end` keeps the start-time snapshot. Token and usage events reuse its
+`delivery` or `launch_env` attribution unless the request identifies a different
+task. Without a delivery, launch or request task, the hub checks open tasks at
+write time. Local usage keeps its request-bound route policy task when present.
+
+An outbox command that predates the turn cannot inherit its launch hint.
 A delayed Kimi row uses the unique captured turn interval selected by its native
 timestamp. Claude transcript usage and its token increment count toward a task
 only when the measurement falls within the still-open turn. Missing, invalid,
