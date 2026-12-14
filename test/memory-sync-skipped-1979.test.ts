@@ -1,8 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { realPath, syncMemory, type SyncResult } from "@staix/agent-mem";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -31,8 +30,7 @@ function fixture() {
   return { cwd, stateDir };
 }
 
-async function start(f: ReturnType<typeof fixture>, results: SyncResult[], syncIntervalMin?: number, manualSync = true,
-  beforeResult?: (options: Parameters<typeof syncMemory>[1]) => void) {
+async function start(f: ReturnType<typeof fixture>, results: SyncResult[], syncIntervalMin?: number, manualSync = true) {
   let syncNow: (() => Promise<void>) | undefined;
   const options: Array<Parameters<typeof syncMemory>[1]> = [];
   const config = { ...DEFAULT_CONFIG, batch_ms: 0, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
@@ -43,7 +41,6 @@ async function start(f: ReturnType<typeof fixture>, results: SyncResult[], syncI
     controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
     memorySync: async (_memory, syncOptions) => {
       options.push(syncOptions);
-      beforeResult?.(syncOptions);
       const result = results.shift();
       if (!result) throw new Error("test sync result exhausted");
       return result;
@@ -94,7 +91,7 @@ test("skipped periodic syncs preserve the prior result and are visible without f
   const f = fixture();
   const h = await start(f, [
     { ok: false, pushed: false, entries: 0, error: "push failed: synthetic transport detail" },
-    { ok: false, pushed: false, entries: 0, error: "another sync is running on this machine" },
+    { ok: true, pushed: false, entries: 0, skipped: "busy" },
     { ok: true, pushed: true, entries: 4 },
     { ok: true, pushed: false, entries: 0, skipped: "busy" },
     { ok: true, pushed: false, entries: 0, skipped: "recent-success" },
@@ -144,99 +141,28 @@ test("skipped periodic syncs preserve the prior result and are visible without f
   expect(log).not.toContain("hub memory sync failed: unknown");
 });
 
-test("legacy agent-mem lock contention is a private busy skip, while near-miss errors remain failures", async () => {
+test("legacy lock-error text remains an unknown failure without exposing the text", async () => {
   const f = fixture();
-  const contentionErrors = [
+  const lockErrors = [
     "another sync is running on this machine",
-    "another memory mutation is running on this machine",
-    "another generation mutation is running",
-    "another generation sync is running or its owner is unknown",
-    "another shard sync mutation is running",
     "another shard sync is running or its owner is unknown",
-    "another home selection mutation is running",
     "user shard: another source mutation is running",
-    "project shard 0123456789abcdef: another source mutation is running",
-  ];
-  const entry = fileURLToPath(import.meta.resolve("@staix/agent-mem"));
-  const packageRoot = dirname(dirname(entry));
-  const packageSources = ["sync.ts", "generation-sync.ts", "shard-sync.ts"]
-    .map(file => readFileSync(join(packageRoot, "src", "memory", file), "utf8"));
-  const packageContentionForms = [
-    "another sync is running on this machine",
-    "another memory mutation is running on this machine",
-    "another generation mutation is running",
-    "another generation sync is running or its owner is unknown",
-    "another shard sync mutation is running",
-    "another shard sync is running or its owner is unknown",
-    "another home selection mutation is running",
-    "${shardSyncLabel(target.realm)}: another source mutation is running",
-  ];
-  const sourceLiterals = packageSources.flatMap(source =>
-    [...source.matchAll(/"([^"\\\n]*(?:\\.[^"\\\n]*)*)"|'([^'\\\n]*(?:\\.[^'\\\n]*)*)'|`([^`\\\n]*(?:\\.[^`\\\n]*)*)`/g)]
-      .map(match => match[1] ?? match[2] ?? match[3] ?? ""));
-  const detectedContentionForms = sourceLiterals.filter(literal => literal.includes("another ") && literal.includes(" is running"));
-  expect(detectedContentionForms).toHaveLength(8);
-  expect([...detectedContentionForms].sort()).toEqual([...packageContentionForms].sort());
-
-  const nearMisses = [
-    "another sync is running on this machine (lock owner unknown)",
-    "project shard 0123456789abcde: another source mutation is running",
-    "project shard ABCDEF0123456789: another source mutation is running",
-    "unexpected shard: another source mutation is running",
-    "user shard: another source mutation is running trailing text",
   ];
   const h = await start(f, [
     { ok: true, pushed: true, entries: 1 },
-    ...contentionErrors.map(error => ({ ok: false as const, pushed: false, entries: 0, error })),
-    ...nearMisses.map(error => ({ ok: false as const, pushed: false, entries: 0, error })),
+    ...lockErrors.map(error => ({ ok: false as const, pushed: false, entries: 0, error })),
   ], 10);
   await h.syncNow();
   const success = await h.status();
-  const lastSuccessAt = success.at;
-  for (const error of contentionErrors) {
+  expect(success.state).toBe("ok");
+  for (const error of lockErrors) {
     await h.syncNow();
     const status = await h.status();
-    expect(status).toMatchObject({ state: "ok", at: lastSuccessAt, lastAttempt: { state: "skipped", reason: "busy" } });
+    expect(status).toMatchObject({ state: "failed", cause: "unknown" });
+    expect(status).not.toHaveProperty("lastAttempt");
     expect(JSON.stringify(status)).not.toContain(error);
-    expect(memorySyncLine(status)).toContain("skipped (busy)");
     expect(memorySyncLine(status)).not.toContain(error);
-    expect(JSON.stringify(status)).not.toContain("0123456789abcdef");
-  }
-  for (const error of nearMisses) {
-    await h.syncNow();
-    const failed = await h.status();
-    expect(failed).toMatchObject({ state: "failed", cause: "unknown" });
-    expect(failed).not.toHaveProperty("lastAttempt");
-    expect(JSON.stringify(failed)).not.toContain(error);
   }
   const log = readFileSync(join(f.stateDir, "hub.log"), "utf8");
-  expect(log.match(/hub memory sync skipped: busy/g)).toHaveLength(contentionErrors.length);
-  expect(log).not.toContain("0123456789abcdef");
-  for (const error of [...contentionErrors, ...nearMisses]) expect(log).not.toContain(error);
-});
-
-test("a writer refusal outranks a returned legacy lock-contention result", async () => {
-  const f = fixture();
-  const h = await start(f, [{ ok: false, pushed: false, entries: 0, error: "another sync is running on this machine" }], 10, true, options => {
-    try { options?.placementAttestation?.(); } catch { /* The transport can replace a typed refusal with a generic result. */ }
-  });
-  await h.syncNow();
-  expect(await h.status()).toMatchObject({
-    state: "failed", cause: "writer", writerCategory: "home floor", writerCauseClass: "unavailable",
-  });
-  const log = readFileSync(join(f.stateDir, "hub.log"), "utf8");
-  expect(log).toContain("hub memory sync failed: writer (home floor, unavailable)");
-  expect(log).not.toContain("hub memory sync skipped: busy");
-});
-
-test("a thrown contention-shaped error remains a failure", async () => {
-  const f = fixture();
-  const h = await start(f, [], 10, true, () => { throw new Error("another sync is running on this machine"); });
-  await h.syncNow();
-  const status = await h.status();
-  expect(status).toMatchObject({ state: "failed", cause: "unknown" });
-  expect(status).not.toHaveProperty("lastAttempt");
-  const log = readFileSync(join(f.stateDir, "hub.log"), "utf8");
-  expect(log).toContain("hub memory sync failed: unknown");
-  expect(log).not.toContain("another sync is running on this machine");
+  for (const error of lockErrors) expect(log).not.toContain(error);
 });
