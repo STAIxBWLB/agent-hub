@@ -125,6 +125,20 @@ export function memorySyncView(state: MemorySyncState, availability: "enabled" |
   });
 }
 
+const LEGACY_SYNC_CONTENTION_ERRORS = new Set([
+  "another sync is running on this machine",
+  "another memory mutation is running on this machine",
+  "another generation mutation is running",
+  "another generation sync is running or its owner is unknown",
+  "another shard sync mutation is running",
+  "another shard sync is running or its owner is unknown",
+]);
+
+/** Map exact legacy agent-mem lock failures to the closed `busy` skip reason. */
+export function memorySyncSkipReason(error: unknown): "busy" | undefined {
+  return typeof error === "string" && LEGACY_SYNC_CONTENTION_ERRORS.has(error) ? "busy" : undefined;
+}
+
 /** Map the upstream free-form reason into a closed, non-sensitive status cause. */
 export function classifyMemorySyncFailure(error: unknown): { cause: "declined"; declinedCount: number } | { cause: Exclude<MemorySyncCause, "declined">; declinedCount?: never } {
   const text = typeof error === "string" ? error : "";

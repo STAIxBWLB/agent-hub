@@ -7,7 +7,7 @@ import type { HubConfig } from "./config.ts";
 import { MEMORY_SPLIT_INCOMPLETE, memoryProjectFor, openProfileMemory, type MemoryProfileBinding } from "./memory-profile.ts";
 import { promotionScreen, withoutPii } from "./memory-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";
-import { classifyMemorySyncFailure, effectiveMemorySyncIntervalMin, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncNextStep, memorySyncPlacementCounts, reduceMemorySync } from "./memory-sync-state.ts";
+import { classifyMemorySyncFailure, effectiveMemorySyncIntervalMin, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncNextStep, memorySyncPlacementCounts, memorySyncSkipReason, reduceMemorySync } from "./memory-sync-state.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync-policy.ts";
 import { MIN_MS } from "./schedules.ts";
 import type { Routing } from "./routing.ts";
@@ -124,8 +124,9 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
           return;
         }
         checkMemory();
-        if (r.skipped !== undefined) {
-          const reason = r.skipped === "busy" || r.skipped === "recent-success" ? r.skipped : "unknown";
+        const skipped = r.skipped ?? (!r.ok ? memorySyncSkipReason(r.error) : undefined);
+        if (skipped !== undefined) {
+          const reason = skipped === "busy" || skipped === "recent-success" ? skipped : "unknown";
           memorySyncState = reduceMemorySync(memorySyncState, { type: "skipped", at: Date.now(), reason }).state;
           log(`hub memory sync skipped: ${reason}`);
           return;
