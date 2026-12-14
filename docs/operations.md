@@ -5594,10 +5594,12 @@ the seven classes as criteria, the hub's answer as `current`, the closed tag `ko
 when the title or detail holds Hangul, and `pii: true` for a PII task. The board
 class stays the hub model's answer. A PII task asks adec only where the hub model
 was reachable (on campus); off campus neither is asked. When the task is approved,
-its class is posted to `/v1/shadow/label` with the decision id and the class only.
+by a verdict, without a reviewer or by adopting its merged PR, its class is posted
+at most once to `/v1/shadow/label` with the decision id and the class only; a post
+that fails or times out is not repeated, because adec may already have saved it.
 A down, slow, abstaining or malformed adec changes nothing and never fails or
-blocks a task. The decision id is kept in memory, so a restart before approval
-drops that label.
+blocks a task. The decision id is kept in memory until the task is approved or
+cancelled, so a restart before approval drops that label.
 
 With `enforce`, a non-abstaining adec class replaces the hub model's; an
 abstention, timeout or failure keeps the hub model's class. The hub never flips
