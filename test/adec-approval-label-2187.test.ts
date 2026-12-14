@@ -16,15 +16,19 @@ const endpoint = "http://127.0.0.1:8740/v1/systemone";
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
 
-function rig(mode: "shadow" | "enforce", named: string, answer: Promise<unknown> = Promise.resolve()) {
+function rig(mode: "shadow" | "enforce", named: string, answer: Promise<unknown> = Promise.resolve(), lost = false) {
   const root = mkdtempSync(join(tmpdir(), "ahub-2187-")), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 });
   const labels: unknown[] = [], verdicts: unknown[] = [];
   let asked = 0, merged = true;
   const adec = new TriageAdec({ mode: () => mode, endpoint: () => endpoint, log: () => {}, fetch: (async (url, init) => {
-    if (url !== endpoint) { labels.push(JSON.parse(String(init?.body))); return Response.json({ ok: true }); }
-    asked++;
+    if (url !== endpoint) {
+      labels.push(JSON.parse(String(init?.body)));
+      if (lost) throw new DOMException("the reply never came", "TimeoutError");
+      return Response.json({ ok: true });
+    }
+    const id = `dec-${++asked}`;
     await answer;
-    return Response.json({ answers: { decision: { choice: named } }, adec: { id: "dec-1" } });
+    return Response.json({ answers: { decision: { choice: named } }, adec: { id } });
   }) as typeof fetch });
   const tasks = new Tasks({ board, bus, cwd: root, project: "fixture", repository: "owner/repo", routing: () => loadRouting(root), notify: () => {}, capable: () => true,
     triage: { classify: async () => "summarize", onCampus: async () => true, adec },
@@ -37,9 +41,9 @@ function rig(mode: "shadow" | "enforce", named: string, answer: Promise<unknown>
   cleanups.push(() => { tasks.stopCiWatchers(); tasks.stopQueuePressureRechecks(); bus.closeJournal(); board.close(); rmSync(root, { recursive: true, force: true }); });
   /** An in-progress task adec was asked about. */
   const asking = async (over: Record<string, unknown> = {}) => {
-    const task = await tasks.propose(USER, { title: "summarize the log" });
+    const before = asked, task = await tasks.propose(USER, { title: "summarize the log" });
     board.update(task.id, USER, "accepted", { state: "in_progress", owner: "codex", ...over });
-    await eventually(() => asked === 1);
+    await eventually(() => asked === before + 1);
     await Bun.sleep(0);
     return task.id;
   };
@@ -95,6 +99,52 @@ test("a re-filed approval does not post a second label", async () => {
   f.merged(false);
   expect((await f.tasks.done("codex", id, "revised", { commit: NEXT })).state).toBe("in_review");
   expect((await f.tasks.review(USER, id, "approved")).state).toBe("approved");
+  await settled();
+  expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
+});
+
+test("a lost label reply is not posted again on a re-approval", async () => {
+  const f = rig("shadow", "plan", undefined, true), id = await f.asking();
+  await f.tasks.done("codex", id, "done", { commit: HEAD });
+  await settled();
+  f.merged(false);
+  await f.tasks.done("codex", id, "revised", { commit: NEXT });
+  expect((await f.tasks.review(USER, id, "approved")).state).toBe("approved");
+  await settled();
+  expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
+});
+
+test("a reviewer's first approval before adec answers labels the late decision once", async () => {
+  const reply = Promise.withResolvers<void>();
+  const f = rig("shadow", "plan", reply.promise), id = await f.asking();
+  f.board.update(id, "codex", "filed", { state: "in_review", reviewer: USER });
+  expect((await f.tasks.review(USER, id, "approved")).state).toBe("approved");
+  expect(f.labels).toEqual([]);
+  reply.resolve();
+  await eventually(() => f.labels.length === 1);
+  await settled();
+  expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
+});
+
+test("under enforce two reviewer approvals never post the class adec named", async () => {
+  const f = rig("enforce", "plan"), id = await f.asking({ refs: { commit: HEAD } });
+  f.merged(false);
+  f.board.update(id, "codex", "filed", { state: "in_review", reviewer: USER });
+  expect((await f.tasks.review(USER, id, "approved")).state).toBe("approved");
+  expect((await f.tasks.done("codex", id, "revised", { commit: NEXT })).state).toBe("in_review");
+  expect((await f.tasks.review(USER, id, "approved")).state).toBe("approved");
+  await settled();
+  expect(f.labels).toEqual([]);
+});
+
+test("a task with the same text never labels another task's enforce decision", async () => {
+  const f = rig("enforce", "abstains"), asked = await f.asking();
+  const twin = await f.tasks.propose(USER, { title: "summarize the log", class: "test" });
+  f.board.update(twin.id, USER, "accepted", { state: "in_progress", owner: "codex" });
+  expect((await f.tasks.done("codex", twin.id, "done")).state).toBe("approved");
+  await settled();
+  expect(f.labels).toEqual([]);
+  await f.tasks.done("codex", asked, "done");
   await settled();
   expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
 });

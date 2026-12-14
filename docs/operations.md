@@ -5595,7 +5595,8 @@ when the title or detail holds Hangul, and `pii: true` for a PII task. The board
 class stays the hub model's answer. A PII task asks adec only where the hub model
 was reachable (on campus); off campus neither is asked. When the task is approved,
 by a verdict, without a reviewer or by adopting its merged PR, its class is posted
-once to `/v1/shadow/label` with the decision id and the class only.
+at most once to `/v1/shadow/label` with the decision id and the class only; a post
+that fails or times out is not repeated, because adec may already have saved it.
 A down, slow, abstaining or malformed adec changes nothing and never fails or
 blocks a task. The decision id is kept in memory, so a restart before approval
 drops that label.

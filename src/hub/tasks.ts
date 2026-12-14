@@ -1,4 +1,3 @@
-import { REMEMBERED } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
 import { requireConductor, taskShowAllowed } from "./conductor-access.ts";
@@ -603,14 +602,9 @@ export class Tasks {
     catch { throw new PreEffectToolRefusal("comment resolution requires the task owner and sent comment ids; refresh the task review before hub_task_done"); }
   }
   private readonly planReviewRequests = new Map<number, string>();
-  /** #1936: tasks whose class adec named under enforce, so approval does not post that class back as adec's outcome. */
-  private readonly adecNamed = new Map<number, TaskClass>();
-  /**
-   * #1936, #2187: every approval posts the settled class as the outcome label of adec's triage decision; a down adec never blocks it.
-   * Under enforce the class adec itself named is not an outcome: it would label its own answer. The entry stays (bounded) for a re-approval.
-   */
+  /** #1936, #2187: every approval posts the settled class as the outcome label of adec's triage decision; a down adec never blocks it. */
   private settleTriage(task: Task): void {
-    if (this.adecNamed.get(task.id) !== task.class) void this.d.triage?.adec?.settled(task.title, task.detail, task.class, task.id).catch(() => {});
+    void this.d.triage?.adec?.settled(task.title, task.detail, task.class, task.id).catch(() => {});
   }
   private readonly repositories: TaskRepositories;
   private get incomingBacklog() { return this.backlog.incomingBacklog; }
@@ -2738,6 +2732,7 @@ export class Tasks {
     let triaged = false;
     let fenced = false; // a PII task off campus: triage is not asked
     let adecClass = false;
+    const adecAsked = Symbol();
     let adecShadow: { title: string; detail: string; current: TaskClass | undefined; pii: boolean } | undefined;
     if (!cls && this.d.triage) {
       // Signals first: a PII task's text may only go to a model that is reached without leaving the campus network.
@@ -2753,7 +2748,7 @@ export class Tasks {
       if (adec && adec.mode !== "off") {
         // Shadow adds no latency: it is asked after the board write below. Only enforce waits, because its answer is the class.
         if (adec.mode === "enforce") {
-          const answer = await adec.ask({ title: text.title, detail: text.detail, current: cls, pii }).catch(() => ({} as { cls?: TaskClass }));
+          const answer = await adec.ask({ title: text.title, detail: text.detail, current: cls, pii }, adecAsked).catch(() => ({} as { cls?: TaskClass }));
           requestCheck();
           if (answer.cls) { cls = answer.cls; adecClass = true; }
         } else adecShadow = { title: text.title, detail: text.detail, current: cls, pii };
@@ -2782,11 +2777,7 @@ export class Tasks {
     task = this.linkOnWrite(task); // #723
     if (goal) this.linkNative(task, goal, by);
     if (triaged) task = this.d.board.update(task.id, "hub", "triaged", {}, adecClass ? `class ${cls} named by adec (inference.triage_adec = enforce)` : `class ${cls} named by the hub's model`);
-    if (adecClass) {
-      this.adecNamed.set(task.id, cls as TaskClass);
-      // Bounded like TriageAdec.decisions: the oldest entry goes first.
-      while (this.adecNamed.size > REMEMBERED) this.adecNamed.delete(this.adecNamed.keys().next().value as number);
-    }
+    this.d.triage?.adec?.bind(adecAsked, adecClass ? undefined : task.id);
     if (adecShadow && this.d.triage?.adec) {
       // The class adec named, or `abstain`, beside the hub's own; never the text. A failure records nothing.
       const shadowTask = task.id, own = cls;
