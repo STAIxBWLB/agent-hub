@@ -28,7 +28,7 @@ import { loadConfig } from "../hub/config.ts";
 import { bindProfileMemory, memoryProjectFor, memoryProjectForStore, openProfileMemory, MemoryProfileBinding, MEMORY_PROFILE_UNAVAILABLE, MEMORY_SPLIT_INCOMPLETE, type MemoryProfileReceipt, type ProfileMemoryOptions } from "../hub/memory-profile.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows, projectMemorySyncText } from "../hub/memory-sync-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, type WriterRefusal } from "../hub/memory-sync-attestation.ts";
-import { memorySyncNextStep, memorySyncProgress, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
+import { memorySyncNextStep, memorySyncProgress, memorySyncRealmMayHavePublished, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
 
 const GOAL_USAGE = goalUsage(AHUB_NAMES.goal);
 const MEMORY_USAGE = `${memoryUsage(AHUB_NAMES.memory)} | decay [--days N] [--json] | declined [--json] | profile-check [--json] | review on|off|status [--json]`;
@@ -127,8 +127,11 @@ function syncProgressFromJson(text: string | undefined): MemorySyncProgressView 
 function syncProgressFromFailure(error: unknown): MemorySyncProgressView | undefined {
   const text = memorySyncErrorText(error);
   if (!text) return undefined;
-  const mayHavePublished = /^(?:realm (?:user|[a-f0-9]{16}): (?:committed|unknown)(?: \(publication [1-9][0-9]*\))?|Placement sync stopped with a retained attempt that may have published; recheck its exact receipts before another publication\.)$/m.test(text);
-  return mayHavePublished ? { mayHavePublished: true } : undefined;
+  for (const match of text.matchAll(/^realm (?:user|[a-f0-9]{16}): ([a-z-]+)(?: \(publication [1-9][0-9]*\))?$/gm)) {
+    if (memorySyncRealmMayHavePublished(match[1])) return { mayHavePublished: true };
+  }
+  return /^Placement sync stopped with a retained attempt that may have published; recheck its exact receipts before another publication\.$/m.test(text)
+    ? { mayHavePublished: true } : undefined;
 }
 
 /** Replace package error text after a typed refusal with the host's closed, path-free cause. */

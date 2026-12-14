@@ -116,6 +116,11 @@ export function memorySyncBound(value: unknown): MemorySyncBoundView | undefined
     ? { kind, limit, observed } : undefined;
 }
 
+/** A realm can commit without a push. An unknown outcome may also have reached the private remote. */
+export function memorySyncRealmMayHavePublished(outcome: unknown): boolean {
+  return outcome === "committed" || outcome === "unknown";
+}
+
 function safePlacementProgress(value: unknown): MemorySyncProgressView | undefined {
   const read = ownRecord(value);
   if (!read) return undefined;
@@ -125,6 +130,7 @@ function safePlacementProgress(value: unknown): MemorySyncProgressView | undefin
   const exportedCount = publication ? safeCount(publication("exported")) : undefined;
   const outcome = publication?.("outcome");
   const realms = read("placementRealms");
+  let realmMayHavePublished = false;
   const publications = new Set<number>(), completed = new Set<number>();
   if (Array.isArray(realms) && !types.isProxy(realms)) {
     try {
@@ -133,6 +139,7 @@ function safePlacementProgress(value: unknown): MemorySyncProgressView | undefin
         const item = ownRecord(Object.getOwnPropertyDescriptor(realms, index)?.value);
         const publicationNumber = item ? safeCount(item("publication")) : undefined;
         const realmOutcome = item?.("outcome");
+        realmMayHavePublished ||= memorySyncRealmMayHavePublished(realmOutcome);
         if (publicationNumber !== undefined && publicationNumber > 0) {
           publications.add(publicationNumber);
           if (realmOutcome === "committed" || realmOutcome === "not-needed") completed.add(publicationNumber);
@@ -140,7 +147,7 @@ function safePlacementProgress(value: unknown): MemorySyncProgressView | undefin
       }
     } catch { /* An invalid row is simply not counted. */ }
   }
-  const mayHavePublished = pushed || outcome === "unknown" || (read("skipped") === "busy" && !!entries) || (exportedCount !== undefined && exportedCount > 0);
+  const mayHavePublished = realmMayHavePublished || pushed || outcome === "unknown" || (read("skipped") === "busy" && !!entries) || (exportedCount !== undefined && exportedCount > 0);
   if (!pushed && !entries && !withheldCount && !exportedCount && !publications.size && !mayHavePublished) return undefined;
   return {
     ...(pushed ? { pushed: true as const } : {}), ...(entries !== undefined ? { entries } : {}),
@@ -265,6 +272,8 @@ interface MemorySyncView {
 }
 
 export function memorySyncNextStep(cause: MemorySyncCause, category?: MemorySyncFailureCategory): string {
+  if (cause === "remote" && category === "remote") return "check that the sync remote is configured, private and reachable, then retry ahub memory sync";
+  if (cause === "binding" && category === "source-selection") return "close other memory writers, then rerun ahub memory sync";
   if (category === "policy" || cause === "policy") return "check the current memory privacy policy, then retry ahub memory sync as a person";
   if (category === "lock-owner-unknown") return "inspect the lock with amem sync --status; verify its owner or repair the lock before retrying";
   if (category === "lock" || cause === "lock") return "inspect the lock with amem sync --status; wait for its owner or repair the lock before retrying";
