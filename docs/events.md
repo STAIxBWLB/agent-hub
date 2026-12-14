@@ -233,9 +233,11 @@ write time. Local usage keeps its request-bound route policy task when present.
 
 An outbox command that predates the turn cannot inherit its launch hint.
 A delayed Kimi row uses the unique captured turn interval selected by its native
-timestamp. Claude transcript usage and its token increment count toward a task
-only when the measurement falls within the still-open turn. Missing, invalid,
-future and earlier timestamps leave both rows unattributed and preserve peer totals.
+timestamp. When no hub turn is open, Claude transcript usage and its token
+increment use the write-time `single_open` rule without a turn ID. This is the
+usual case for a channel with permission-only hooks. During an open turn,
+both rows receive task credit only for measurements within that turn. Missing,
+invalid, future and earlier timestamps leave both rows unattributed and preserve peer totals.
 The existing relay has no task-bearing route usage event; this change adds no
 new usage source. Schema version 1 and the control protocol are unchanged.
 

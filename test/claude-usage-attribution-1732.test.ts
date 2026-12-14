@@ -3,14 +3,62 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { definitionOf } from "../src/adapters/registry.ts";
+import { Board } from "../src/hub/board.ts";
 import type { Budget } from "../src/hub/budget.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { DEFAULT_CONFIG } from "../src/hub/config.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
+import { startDaemon } from "../src/hub/daemon.ts";
 import { createDaemonProfileUsage } from "../src/hub/daemon-profile-usage.ts";
 import { createDaemonUsageRuntime } from "../src/hub/daemon-usage-runtime.ts";
-import type { HubEvent } from "../src/hub/events.ts";
+import { readEvents, type HubEvent } from "../src/hub/events.ts";
 import { readStartupEventSeeds } from "../src/hub/startup-event-seeds.ts";
 import { StartupTimings } from "../src/hub/startup-timing.ts";
+
+for (const count of [0, 1, 2]) {
+  test(`#1732 advisory Claude channel without a hub turn uses the write-time rule for ${count} open tasks`, async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ahub-advisory-usage-"));
+    const instanceId = "fixture", sessionId = "session-canary", transcriptPath = join(cwd, "transcript.jsonl");
+    try {
+      const board = new Board(join(cwd, "hub.db"));
+      try {
+        for (let i = 0; i < count; i++) {
+          const task = board.propose("user", { title: "fixture", class: "review", signals: ["pii"] });
+          board.update(task.id, "claude", "accepted", { owner: "claude", state: "in_progress" });
+        }
+      } finally { board.close(); }
+      const daemon = await startDaemon({ cwd, stateDir: cwd, instanceId, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+        configWatch: false, agentDrift: false, config: { ...DEFAULT_CONFIG,
+          memory: { ...DEFAULT_CONFIG.memory, native: false, enabled: false },
+          inference: { ...DEFAULT_CONFIG.inference, enabled: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false } } });
+      let channel: ControlClient | undefined;
+      try {
+        channel = await ControlClient.connect(cwd, { role: "peer", peer: "claude", channel: true });
+        writeFileSync(transcriptPath, JSON.stringify({ type: "assistant", sessionId, timestamp: new Date().toISOString(),
+          message: { id: "msg-canary", stop_reason: "end_turn", usage: { input_tokens: 7, output_tokens: 3 } } }) + "\n");
+        writeFileSync(join(cwd, "claude-session.json"), JSON.stringify({ instanceId, sessionId, transcriptPath }));
+      } finally {
+        channel?.close();
+        await daemon.stop(); // The final transcript drain is deterministic even before the first timed poll.
+      }
+      const events = readEvents(join(cwd, "events.jsonl"));
+      expect(events.some(e => e.type === "turn_start" && e.peer === "claude")).toBe(false);
+      const rows = events.filter(e => (e.type === "tokens" || e.type === "usage") && e.peer === "claude");
+      expect(rows).toHaveLength(2);
+      expect(rows.find(e => e.type === "tokens")).toMatchObject({ n: 10 });
+      expect(rows.find(e => e.type === "usage")).toMatchObject({ source: "claude_transcript", inputTokens: 7, outputTokens: 3 });
+      for (const row of rows) {
+        expect(row).not.toHaveProperty("turn");
+        if (count === 1) expect(row).toMatchObject({ task: 1, attribution: "single_open", pii: true });
+        else {
+          expect(row).toMatchObject({ attribution: "unattributed" });
+          expect(row).not.toHaveProperty("task");
+        }
+      }
+      expect(JSON.stringify(rows)).not.toContain("canary");
+    } finally { rmSync(cwd, { recursive: true, force: true }); }
+  });
+}
 
 test("#1732 late Claude transcript usage never credits the next turn or task", () => {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-claude-usage-")), transcriptPath = join(cwd, "transcript.jsonl");

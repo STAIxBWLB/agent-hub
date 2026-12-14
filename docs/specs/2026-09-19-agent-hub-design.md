@@ -2768,8 +2768,9 @@ Without a delivery, launch or request task, the hub evaluates `single_open`
 and `unattributed` at write time.
 
 Delayed Kimi records use the unique captured turn interval matching the native
-timestamp. Claude transcript usage and its token increment require a measurement
-within the still-open turn for task credit. The daemon has no task-bearing relay
+timestamp. With no open hub turn, Claude transcript usage and its token increment
+use the write-time `single_open` rule and carry no turn ID. During an open turn,
+task credit requires a measurement within that turn. The daemon has no task-bearing relay
 usage writer. Attributed PII records carry only a task ID and `pii: true`.
 
 `ahub report --by task` and `--by task --json` use only events, never the board or

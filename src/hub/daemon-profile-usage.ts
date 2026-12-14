@@ -67,12 +67,15 @@ export function createDaemonProfileUsage(scope: DaemonProfileUsageScope) {
     for (const record of readClaudeTranscriptUsage(session.sessionId, session.transcriptPath)) {
       if (claudeNativeUsageSeen.has(record.id)) continue;
       claudeNativeUsageSeen.add(record.id);
-      // Polling can discover an older message after the next task has started. Keep the count and privacy flag,
-      // but only credit a task and its turn when the measurement falls inside the still-open turn.
+      // Advisory channels can run without native turn hooks. Preserve their write-time board fallback,
+      // but never give a delayed row the task or turn of a newer, observed turn.
       const at = record.at ? Date.parse(record.at) : NaN;
-      const turn = at <= Date.now() ? eventTurnId(origin, scope.openTurn(peer), at) : undefined;
+      const current = scope.openTurn(peer);
+      const turn = at <= Date.now() ? eventTurnId(origin, current, at) : undefined;
       const live = scope.taskAttribution(peer);
-      const measured: TaskAttribution = turn ? { ...live, turn } : { attribution: "unattributed", ...(live.pii ? { pii: true } : {}) };
+      const untracked = !origin && !current && live.turn === undefined && live.attribution === "single_open";
+      const measured: TaskAttribution = turn ? { ...live, turn } : untracked ? live
+        : { attribution: "unattributed", ...(live.pii ? { pii: true } : {}) };
       const reported = claudeReportedTokens(record.usage);
       if (reported !== undefined) scope.addTokens(peer, reported, undefined, measured);
       scope.event({ type: "usage", peer, source: "claude_transcript", id: record.id, ...record.usage, ...measured, ...(record.servedModel ? { servedModel: record.servedModel } : {}), ...(record.at ? { measuredAt: record.at } : {}) });
