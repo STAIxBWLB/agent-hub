@@ -5,7 +5,7 @@ import { memorySyncNextStep, WRITER_CATEGORIES, WRITER_CAUSE_CLASSES, type Memor
 
 export interface PeerRow { permissionMode?: string; context?: ContextView; state?: string; queued?: number; queuedImportant?: number; needsReview?: number; heldBy?: string; holdNote?: string; reviewObserverHoldNote?: string; liveAccepted?: string[]; oldestQueuedAt?: number; importantWaitingSince?: number; importantWaitingNote?: string; attached?: boolean; attachMode?: "channel" | "tools-only"; attachEvidence?: string; toolsOnly?: string; pullOnly?: boolean; lastInboxAt?: number | null; permissionNote?: string; reviewerUnavailable?: string; paused?: string; servedBy?: string; requestedModel?: string }
 interface BackendRow { kind?: string; alias?: string; state?: string; active?: number; requestedModel?: string; actualModel?: string; provider?: string; coolingUntil?: string; failures?: number; failingUntil?: string }
-interface MemorySyncRow { state?: string; at?: number; cause?: string; declinedCount?: number; declinedIdsKnown?: false; withheldCount?: number; exportedCount?: number; placementActive?: false; writerCategory?: string; writerCauseClass?: string; nextStep?: string }
+interface MemorySyncRow { state?: string; at?: number; cause?: string; declinedCount?: number; declinedIdsKnown?: false; withheldCount?: number; exportedCount?: number; placementActive?: false; writerCategory?: string; writerCauseClass?: string; nextStep?: string; lastAttempt?: { state?: string; at?: number; reason?: string } }
 interface ReviewInputHealthRow { state?: string; cause?: string | null }
 
 /** Aliases are already namespaced ("dgx/coding"); only an alias that is not gets its kind in front of it. */
@@ -27,6 +27,13 @@ export function memorySyncLine(sync: MemorySyncRow, time = (at: number) => new D
   const hasTimestamp = sync.at !== undefined;
   const validTimestamp = Number.isSafeInteger(sync.at) && Math.abs(sync.at!) <= 8_640_000_000_000_000;
   const stamp = hasTimestamp ? `; automatic, last ${validTimestamp ? time(sync.at!) : "unknown"}` : "";
+  if (sync.lastAttempt?.state === "skipped") {
+    const reason = ["busy", "recent-success"].includes(sync.lastAttempt.reason ?? "") ? sync.lastAttempt.reason : "unknown";
+    const attemptAt = Number.isSafeInteger(sync.lastAttempt.at) && Number.isFinite(new Date(sync.lastAttempt.at!).getTime())
+      ? `; attempted ${time(sync.lastAttempt.at!)}` : "; attempted unknown";
+    const previous = memorySyncLine({ ...sync, lastAttempt: undefined }, time);
+    return `skipped (${reason})${attemptAt}; previous ${previous}`;
+  }
   if (state === "not-configured" || state === "stopped") return `${state}${stamp}; next: ${memorySyncNextStep(state === "stopped" ? "stopped" : "remote")}`;
   if (state === "ok" && Number.isSafeInteger(sync.withheldCount) && sync.withheldCount! >= 0
     && Number.isSafeInteger(sync.exportedCount) && sync.exportedCount! >= 0)

@@ -136,7 +136,7 @@ import { GROOM_FYI_WINDOW_SETTING, taskOperationalReaders } from "./operational-
 import { modelOperationalReaders } from "./operational-settings.ts";
 import { adapterOperationalReaders } from "./operational-settings.ts";
 import { busOperationalReaders } from "./operational-settings.ts";
-import { scheduleKeyOf, scheduleViews } from "./schedules.ts";
+import { MIN_MS, scheduleKeyOf, scheduleViews } from "./schedules.ts";
 import { RunTracker, outcomeOf, settleVerdict, type Run } from "./completions.ts";
 import { resultDetail, type ResultDetail } from "./completion-detail.ts";
 import { CompletionStore } from "./completions-store.ts";
@@ -254,7 +254,7 @@ import { SourceRegistry, SOURCE_UTF8_PROJECTION_VERSION } from "./sources.ts";
 import { evidenceSnapshotKey, readEvidenceSource } from "./source-read.ts";
 import { MEMORY_READ_TOOLS, validateMemoryRead } from "./read-tools.ts";
 import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
-import { memorySyncView } from "./memory-sync-state.ts";
+import { effectiveMemorySyncIntervalMin, memorySyncView } from "./memory-sync-state.ts";
 
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { DEFAULT_WIP_LIMIT } from "./planning.ts";
@@ -1235,7 +1235,7 @@ export async function startDaemon(opts: DaemonOptions) {
       state: config.memory.native ? "unavailable" : "disabled", home: memoryHome(), agentMemVersion: AGENT_MEM_VERSION,
       ...(memoryProblem ? { error: memoryProblem } : {}),
     } satisfies UnboundMemoryProfileReceipt);
-    const memorySyncAvailability = !config.memory.native || (config.memory.sync_interval_min ?? 10) <= 0
+    const memorySyncAvailability = !config.memory.native || effectiveMemorySyncIntervalMin(config.memory.sync_interval_min) <= 0
       ? "disabled" as const
       : !memoryStore || memoryProblem ? "unavailable" as const : "enabled" as const;
     const withSync = { ...value, sync: memorySyncView(memoryStartup.memorySyncState, memorySyncAvailability) };
@@ -3506,13 +3506,13 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   const rescheduleMemorySync = (firstPass: boolean) => {
     clearMemorySyncTimers();
-    const every = config.memory.sync_interval_min ?? 10;
+    const every = effectiveMemorySyncIntervalMin(config.memory.sync_interval_min);
     if (!memoryStore || opts.memorySyncTrigger || every <= 0) return;
     if (firstPass) {
       memorySyncFirst = setTimeout(() => void syncNow(), 5_000);
       memorySyncFirst.unref?.();
     }
-    memorySyncTimer = setInterval(() => void syncNow(), every * 60_000);
+    memorySyncTimer = setInterval(() => void syncNow(), every * MIN_MS);
     memorySyncTimer.unref?.();
   };
   startupCleanup.push(clearMemorySyncTimers);

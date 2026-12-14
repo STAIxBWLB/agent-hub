@@ -2163,7 +2163,7 @@ var init_package = __esm(() => {
       bun: ">=1.4.4"
     },
     dependencies: {
-      "@staix/agent-mem": ">=0.50.0 <1.0.0",
+      "@staix/agent-mem": ">=0.54.0 <1.0.0",
       "@staix/agent-review": ">=0.25.0 <1.0.0",
       "@staix/cli-output": "0.1.6"
     },
