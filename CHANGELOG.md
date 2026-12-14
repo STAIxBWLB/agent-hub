@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 - ADEc shadow triage now posts the final class even when the task is approved before its decision arrives (#1976).
+- The triage outcome label is also posted when a task is approved without a reviewer or by adopting its merged PR, not only on a reviewer's verdict (#2187).
 
 - `ahub memory sync` now supplies fresh writer attestation for placement and returns a failing exit status for refused JSON results while successful skips remain successful (Refs #2165).
 - Periodic memory sync requires `@staix/agent-mem` 0.54.0 or later for recent-success skips, uses a 10-minute default when `memory.sync_interval_min` is omitted, preserves 0 as off, and treats only agent-mem's typed `busy` and `recent-success` outcomes as skipped without replacing the prior outcome; legacy lock-error text remains failed with cause `unknown` (agent-mem#911) (Refs #1979).
