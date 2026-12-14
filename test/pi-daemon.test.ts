@@ -1279,7 +1279,7 @@ test("#2108 a late pi.auto_start and conductor start preserve an unpersisted TUI
     terminal: () => ({ available: () => ({ ok: true, via: "fake" }), open: async () => { opened++; return { ok: true, via: "fake" }; } }),
     boundedTools: { ...fakeSpecTools(), specAvailable: () => probe.promise },
     config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, roles: { ...DEFAULT_CONFIG.roles, claude: ["conductor"] },
-      peers: { pi: { start_mode: "tui" } }, pi: { ...DEFAULT_CONFIG.pi, enabled: true, cmd, auto_start: true } },
+      peers: { pi: { start_mode: "tui" } }, pi: { ...DEFAULT_CONFIG.pi, enabled: true, cmd: cmd, auto_start: true } },
   });
   cleanup.push(() => daemon.stop());
   cleanup.push(() => probe.resolve({ available: false }));
