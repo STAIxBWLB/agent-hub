@@ -7,6 +7,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - `ahub memory sync` now supplies fresh writer attestation for placement and returns a failing exit status for refused JSON results while successful skips remain successful (Refs #2165).
 - Periodic memory sync requires `@staix/agent-mem` 0.54.0 or later for recent-success skips, uses a 10-minute default when `memory.sync_interval_min` is omitted, preserves 0 as off, and treats only agent-mem's typed `busy` and `recent-success` outcomes as skipped without replacing the prior outcome; legacy lock-error text remains failed with cause `unknown` (agent-mem#911) (Refs #1979).
+- `ahub status` now shows a running memory sync and retains failure details, partial counts and the last success. If a writer changes mid-sync, `ahub memory sync` warns that earlier batches may have published data and exits nonzero (Refs #2166).
 - The bundled MCP relay forwards notifications and replies even with 128 pending requests. An incoming request with a matching ID no longer hides a lost call on disconnect (#2130).
 - `ahub roles` names AREV as the PR-review path only when the running hub is 0.58.0 or later and reports `reviewFallback`; older or unknown versions ask for a hub upgrade. Its JSON view stays unchanged (Refs #2004).
 - `ahub instruction-hook` skips the local audit spool when the working directory has no project. It still records agent invocations inside projects (#1915).

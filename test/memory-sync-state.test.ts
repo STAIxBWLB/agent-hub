@@ -14,7 +14,7 @@ test("memory sync status distinguishes disabled, unavailable, not run, success a
   const parsed = classifyMemorySyncFailure(error);
   expect(parsed).toEqual({ cause: "declined", declinedCount: 12 });
   state = reduceMemorySync(state, { type: "failure", at: 20, ...parsed, declinedIdsFingerprint: "a".repeat(64) }).state;
-  expect(memorySyncView(state, "enabled")).toEqual({ state: "failed", at: 20, cause: "declined", declinedCount: 12, nextStep: "ahub memory declined" });
+  expect(memorySyncView(state, "enabled")).toEqual({ state: "failed", at: 20, cause: "declined", declinedCount: 12, nextStep: "ahub memory declined", lastSuccess: { at: 10 } });
   expect(JSON.stringify(memorySyncView(state, "enabled"))).not.toContain("aaaaaaaa");
 });
 

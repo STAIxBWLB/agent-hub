@@ -27,8 +27,8 @@ import { currentRouting, detectSignals } from "../hub/routing.ts";
 import { loadConfig } from "../hub/config.ts";
 import { bindProfileMemory, memoryProjectFor, memoryProjectForStore, openProfileMemory, MemoryProfileBinding, MEMORY_PROFILE_UNAVAILABLE, MEMORY_SPLIT_INCOMPLETE, type MemoryProfileReceipt, type ProfileMemoryOptions } from "../hub/memory-profile.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows, projectMemorySyncText } from "../hub/memory-sync-policy.ts";
-import { hostPlacementAttestation, type WriterRefusal } from "../hub/memory-sync-attestation.ts";
-import { memorySyncNextStep } from "../hub/memory-sync-state.ts";
+import { hostPlacementAttestation, memorySyncErrorText, type WriterRefusal } from "../hub/memory-sync-attestation.ts";
+import { memorySyncNextStep, memorySyncProgress, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
 
 const GOAL_USAGE = goalUsage(AHUB_NAMES.goal);
 const MEMORY_USAGE = `${memoryUsage(AHUB_NAMES.memory)} | decay [--days N] [--json] | declined [--json] | profile-check [--json] | review on|off|status [--json]`;
@@ -112,24 +112,32 @@ export function composeMemorySyncOptions(host: Pick<SyncOptions, "screen" | "pol
   };
 }
 
-function writerRefusalText(refusal: WriterRefusal): string {
-  return `writer attestation refused: ${refusal.category}, ${refusal.causeClass}; next: ${memorySyncNextStep("writer")}`;
+function writerRefusalText(refusal: WriterRefusal, progress?: MemorySyncProgressView): string {
+  const partial = progress?.mayHavePublished ? "; some data may already have been published; inspect sync status before retrying" : "";
+  return `writer attestation refused: ${refusal.category}, ${refusal.causeClass}${partial}; next: ${memorySyncNextStep("writer")}`;
+}
+
+/** Read only fixed, non-sensitive aggregate fields from the package's JSON result. */
+function syncProgressFromJson(text: string | undefined): MemorySyncProgressView | undefined {
+  if (!text) return undefined;
+  try { return memorySyncProgress(JSON.parse(text)); } catch { return undefined; }
+}
+
+/** Text mode has no result object; recognize only the package's fixed realm outcome lines, never expose their labels. */
+function syncProgressFromFailure(error: unknown): MemorySyncProgressView | undefined {
+  const text = memorySyncErrorText(error);
+  if (!text) return undefined;
+  const mayHavePublished = /^(?:realm (?:user|[a-f0-9]{16}): (?:committed|unknown)(?: \(publication [1-9][0-9]*\))?|Placement sync stopped with a retained attempt that may have published; recheck its exact receipts before another publication\.)$/m.test(text);
+  return mayHavePublished ? { mayHavePublished: true } : undefined;
 }
 
 /** Replace package error text after a typed refusal with the host's closed, path-free cause. */
 function writerRefusalJson(text: string | undefined, refusal: WriterRefusal): string {
-  let pushed = false, entries = 0;
-  if (text) {
-    try {
-      const value: unknown = JSON.parse(text);
-      if (value && typeof value === "object" && !Array.isArray(value)) {
-        const row = value as { pushed?: unknown; entries?: unknown };
-        pushed = row.pushed === true;
-        if (typeof row.entries === "number" && Number.isSafeInteger(row.entries) && row.entries >= 0) entries = row.entries;
-      }
-    } catch { /* The refusal receipt below is complete without package output. */ }
-  }
-  return JSON.stringify({ ok: false, pushed, entries, error: writerRefusalText(refusal), writerRefusal: refusal,
+  const progress = syncProgressFromJson(text);
+  const { pushed = false, entries = 0 } = progress ?? {};
+  return JSON.stringify({ ok: false, pushed, entries, ...(progress ? { progress } : {}),
+    ...(progress?.mayHavePublished ? { mayHavePublished: true } : {}),
+    error: writerRefusalText(refusal, progress), writerRefusal: refusal,
     nextStep: memorySyncNextStep("writer") }, null, 2);
 }
 
@@ -311,13 +319,13 @@ async function memoryCommandBody(args: string[], cwd: string, opts: { store?: Me
     } catch (error) {
       const refusal = attestation?.refusal();
       if (!refusal) throw error;
-      if (args.includes("--json")) text = writerRefusalJson(undefined, refusal);
-      else throw new Error(writerRefusalText(refusal));
+      if (!args.includes("--json")) throw new Error(writerRefusalText(refusal, syncProgressFromFailure(error)));
+      text = "";
     }
     const writerRefusal = attestation?.refusal();
     if (writerRefusal) {
       if (args.includes("--json")) text = writerRefusalJson(text, writerRefusal);
-      else throw new Error(writerRefusalText(writerRefusal));
+      else throw new Error(writerRefusalText(writerRefusal, syncProgressFromFailure(text)));
     }
     return profileOutput(showStale ? `${text}\n(stale?)` : text, args.includes("--json"), context.binding.status(context.store), person);
   } finally { if (context.owned) context.store.close(); }

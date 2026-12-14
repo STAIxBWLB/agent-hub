@@ -7,7 +7,9 @@ import type { HubConfig } from "./config.ts";
 import { MEMORY_SPLIT_INCOMPLETE, memoryProjectFor, openProfileMemory, type MemoryProfileBinding } from "./memory-profile.ts";
 import { promotionScreen, withoutPii } from "./memory-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";
-import { classifyMemorySyncFailure, effectiveMemorySyncIntervalMin, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncNextStep, memorySyncPlacementCounts, reduceMemorySync } from "./memory-sync-state.ts";
+import { LOCAL_SYNC_FAILURE, classifyMemorySyncFailure, effectiveMemorySyncIntervalMin, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncNextStep,
+  memorySyncPlacementCounts, memorySyncProgress, memorySyncResultFields, memorySyncStructuredFailure, reduceMemorySync, type MemorySyncBoundView, type MemorySyncFailureCategory,
+  type MemorySyncFailureOrigin, type MemorySyncPhase, type MemorySyncProgressView } from "./memory-sync-state.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync-policy.ts";
 import { MIN_MS } from "./schedules.ts";
 import type { Routing } from "./routing.ts";
@@ -80,36 +82,50 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
   function syncNow(): Promise<void> {
     if (!memoryStore || syncRun || scope.stopping) return syncRun ?? Promise.resolve();
     let attestation: ReturnType<typeof hostPlacementAttestation> | undefined;
-    const recordFailure = (cause: ReturnType<typeof classifyMemorySyncFailure> & { declinedIdsFingerprint?: string; declinedIdsKnown?: false; failureDetailHash?: string; placementActive?: false; writerCategory?: string; writerCauseClass?: string }, errorText?: string) => {
-      if (cause.cause !== "writer" && quietSyncError(errorText)) {
+    type Failure = ReturnType<typeof classifyMemorySyncFailure> & { declinedIdsFingerprint?: string; declinedIdsKnown?: false; failureDetailHash?: string; placementActive?: false;
+      writerCategory?: string; writerCauseClass?: string; category?: MemorySyncFailureCategory; phase?: MemorySyncPhase; origin?: MemorySyncFailureOrigin;
+      bound?: MemorySyncBoundView; progress?: MemorySyncProgressView };
+    const recordFailure = (cause: Failure, errorText?: string, allowQuiet = true) => {
+      if (allowQuiet && cause.cause !== "writer" && quietSyncError(errorText)) {
         const state = errorText?.startsWith("stopped") ? "stopped" : "not-configured";
         memorySyncState = reduceMemorySync(memorySyncState, { type: "quiet", at: Date.now(), state }).state;
         return;
       }
       const reduced = reduceMemorySync(memorySyncState, { type: "failure", at: Date.now(), ...cause });
       memorySyncState = reduced.state;
-      if (reduced.logFailure) log(`hub memory sync failed: ${cause.cause}${cause.cause === "declined" ? ` (${cause.declinedCount ?? 0} declined)` : cause.cause === "writer" ? ` (${cause.writerCategory ?? "unknown"}, ${cause.writerCauseClass ?? "unavailable"}); next: ${memorySyncNextStep("writer")}` : ""}`);
+      if (reduced.logFailure) {
+        const details = [cause.origin, cause.category ? `category ${cause.category}` : undefined, cause.phase ? `phase ${cause.phase}` : undefined,
+          cause.bound ? `bound ${cause.bound.kind} (${cause.bound.observed}/${cause.bound.limit})` : undefined,
+          cause.progress?.mayHavePublished ? "some data may already have been published" : undefined,
+          cause.progress?.entries !== undefined ? `${cause.progress.entries} entries processed` : undefined,
+          cause.progress?.publications !== undefined && cause.progress.completedPublications !== undefined
+            ? `${cause.progress.completedPublications}/${cause.progress.publications} publications complete` : undefined].filter(Boolean).join("; ");
+        const summary = cause.cause === "declined" ? ` (${cause.declinedCount ?? 0} declined)`
+          : cause.cause === "writer" ? ` (${cause.writerCategory ?? "unknown"}, ${cause.writerCauseClass ?? "unavailable"}); next: ${memorySyncNextStep("writer")}` : "";
+        log(`hub memory sync failed: ${cause.cause}${summary}${details ? `; ${details}` : ""}${cause.cause === "writer" ? "" : `; next: ${memorySyncNextStep(cause.cause, cause.category)}`}`);
+      }
     };
     /** #1173: a refused writer attestation is its own closed cause with its category and next step, never a silent skip or a generic unknown. */
-    const writerFailure = (refusal: WriterRefusal) => ({ cause: "writer" as const, writerCategory: refusal.category, writerCauseClass: refusal.causeClass });
+    const writerFailure = (refusal: WriterRefusal) => ({ cause: "writer" as const, category: "writer-pin" as const, writerCategory: refusal.category, writerCauseClass: refusal.causeClass });
     const recordUnexpectedFailure = (error: unknown) => {
       const refusal = attestation?.refusal() ?? writerRefusalOf(error);
-      if (refusal) { recordFailure(writerFailure(refusal), undefined); return; }
+      if (refusal) { recordFailure({ ...writerFailure(refusal), origin: "thrown" }, undefined); return; }
       const errorText = memorySyncErrorText(error);
       if (quietSyncError(errorText)) {
-        recordFailure(classifyMemorySyncFailure(error), errorText);
+        recordFailure({ ...classifyMemorySyncFailure(errorText), origin: "thrown" }, errorText);
         return;
       }
-      recordFailure({ cause: "unknown", failureDetailHash: memorySyncFailureDetailHash(error) }, errorText);
+      recordFailure({ ...LOCAL_SYNC_FAILURE, failureDetailHash: memorySyncFailureDetailHash(errorText) });
     };
     const run = async () => {
       try {
+        memorySyncState = reduceMemorySync(memorySyncState, { type: "started", at: Date.now() }).state;
         checkMemory();
         const policy = currentMemorySyncPolicy();
         const policyVersion = scope.memorySyncPolicyVersion();
         // Fresh per pass: agent-mem re-measures every writer install on each check; the legacy transport ignores it.
         attestation = hostPlacementAttestation(memoryStore!.profile.home);
-        const r = await (opts.memorySync ?? syncMemory)(memoryStore!, {
+        const result = await (opts.memorySync ?? syncMemory)(memoryStore!, {
           signal: syncStop.signal,
           ifRecentOkWithinMs: effectiveMemorySyncIntervalMin(config.memory.sync_interval_min) * MIN_MS,
           placementAttestation: attestation.attest,
@@ -118,16 +134,30 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
           policyVersion: () => scope.memorySyncPolicyVersion(),
         });
         const refused = attestation.refusal();
-        if (refused) { recordFailure(writerFailure(refused)); return; }
+        const r = memorySyncResultFields(result);
+        const progress = memorySyncProgress(result);
+        if (refused) {
+          const phase = memorySyncStructuredFailure(result)?.phase;
+          recordFailure({ ...writerFailure(refused), origin: "returned", phase, progress });
+          return;
+        }
         if (scope.memorySyncPolicyVersion() !== policyVersion) {
-          recordFailure({ cause: "binding" }, "binding changed");
+          recordFailure({ cause: "binding", origin: "returned", progress }, "binding changed");
           return;
         }
         checkMemory();
-        const skipped = r.skipped;
-        if (skipped !== undefined) {
-          const reason = skipped === "busy" || skipped === "recent-success" ? skipped : "unknown";
-          memorySyncState = reduceMemorySync(memorySyncState, { type: "skipped", at: Date.now(), reason }).state;
+        const structured = !r.ok ? memorySyncStructuredFailure(result) : undefined;
+        if (structured) {
+          if (structured.cause === "stopped" && !progress?.mayHavePublished) {
+            memorySyncState = reduceMemorySync(memorySyncState, { type: "quiet", at: Date.now(), state: "stopped" }).state;
+            return;
+          }
+          recordFailure({ ...structured, origin: "returned", progress, failureDetailHash: memorySyncFailureDetailHash(r.error) }, r.error, false);
+          return;
+        }
+        if (r.ok && r.skipped !== undefined) {
+          const reason = r.skipped;
+          memorySyncState = reduceMemorySync(memorySyncState, { type: "skipped", at: Date.now(), reason, ...(progress ? { progress } : {}) }).state;
           log(`hub memory sync skipped: ${reason}`);
           return;
         }
@@ -138,8 +168,9 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
           const failure = classifyMemorySyncFailure(r.error);
           if (failure.cause === "declined") {
             const inspected = inspectDeclinedMemoryRows(memoryStore!, policy, scope.memorySyncPolicyVersion);
-            recordFailure({ ...memorySyncDeclinedDetails(failure, inspected), ...(memoryStore!.profile.publicationFormat !== "agent-mem.sync-placement/v1" ? { placementActive: false as const } : {}) }, r.error);
-          } else recordFailure({ ...failure, failureDetailHash: memorySyncFailureDetailHash(r.error) }, r.error);
+            recordFailure({ ...memorySyncDeclinedDetails(failure, inspected), origin: "returned", ...(progress ? { progress } : {}),
+              ...(memoryStore!.profile.publicationFormat !== "agent-mem.sync-placement/v1" ? { placementActive: false as const } : {}) }, r.error);
+          } else recordFailure({ ...failure, origin: "returned", ...(progress ? { progress } : {}), failureDetailHash: memorySyncFailureDetailHash(r.error) }, r.error);
         }
       } catch (error) { recordUnexpectedFailure(error); }
     };
