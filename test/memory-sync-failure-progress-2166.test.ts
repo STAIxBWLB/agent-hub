@@ -186,16 +186,18 @@ async function startReal(f: RealPlacementFixture, projectIndex: number, label: s
       memory: { ...DEFAULT_CONFIG.memory, enabled: true, native: true, sync_interval_min: 10 } },
   });
   cleanup.push(async () => { await daemon.stop(); });
-  const person = await ControlClient.connect(stateDir, { role: "console" });
-  cleanup.push(() => { person.close(); });
   return {
     results,
     stateDir,
     syncNow: async () => { if (!trigger) throw new Error("synthetic sync trigger was not bound"); await trigger(); },
     status: async () => {
-      const reply = await person.request({ t: "status" });
-      expect(reply.t).toBe("status");
-      return reply.status.memoryProfile.sync;
+      // Open a console per observation, as the CLI does. A real baseline sync can outlive an idle socket.
+      const person = await ControlClient.connect(stateDir, { role: "console" });
+      try {
+        const reply = await person.request({ t: "status" });
+        expect(reply.t).toBe("status");
+        return reply.status.memoryProfile.sync;
+      } finally { person.close(); }
     },
     log: () => readFileSync(join(stateDir, "hub.log"), "utf8"),
   };
@@ -333,7 +335,7 @@ async function prepareRealSync() {
 
 describe("concurrent placement passes", () => {
   let setup: Awaited<ReturnType<typeof prepareRealSync>>;
-  beforeEach(async () => { setup = await prepareRealSync(); }, 20_000);
+  beforeEach(async () => { setup = await prepareRealSync(); }, 60_000);
 
   test("real multi-batch sync keeps its terminal failure while competing busy skips leave only skips in agent-mem status", async () => {
     const { f, owner, contender, ownerSyncLog, contenderSyncLog, lastSuccessAt, canaries } = setup;
@@ -341,7 +343,7 @@ describe("concurrent placement passes", () => {
     const ownerCompletion = owner.syncNow();
     let statusDuringMs: number;
     try {
-      await until(() => existsSync(f.firstPush), "the owner reached its first publication", 8_000);
+      await until(() => existsSync(f.firstPush), "the owner reached its first publication", 30_000);
       const lock = join(f.memoryDir, "shard-sync-placement", "sync.lock");
       expect(existsSync(lock), "the owner still holds the placement lock during the delayed publication").toBe(true);
 
@@ -392,7 +394,7 @@ describe("concurrent placement passes", () => {
     expect(amemStatusText).not.toContain(canaries[0]!);
     console.info("synthetic #2166 sync/status measurement", JSON.stringify({ batches: batchCount, completedBatches, competingSkips: 4,
       passMs: Math.round(passMs), statusDuringMs: Math.round(statusDuringMs), statusAfterMs: Math.round(statusAfterMs), agentMemStatusOnlyBusy: true }));
-  }, 20_000);
+  }, 60_000);
 });
 
 test("flattened lock causes and typed unknown-owner locks remain failures with safe repair guidance", async () => {

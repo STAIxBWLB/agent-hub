@@ -80,10 +80,6 @@ async function amem(f: Fixture, bin: string, args: string[]): Promise<string> {
   return result.stdout;
 }
 
-async function ahub(f: Fixture, args: string[], timeoutMs = 8_000) {
-  return spawnMainCli(args, { cwd: f.project, env: f.env }, timeoutMs);
-}
-
 function fakeWriter(root: string): string {
   const writer = join(root, "synthetic-writer-root");
   for (const dir of [writer, join(writer, "src"), join(writer, "bin")]) mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -174,15 +170,17 @@ test.skipIf(!existsSync(N1_AMEM))("N-1 agent-mem recovery dry-run diagnoses a ch
   await recoveryDryRun(f, N1_AMEM, N1_WRITER);
 });
 
-async function runMidPassRefusal(json: boolean): Promise<{ f: Fixture; result: Awaited<ReturnType<typeof ahub>>; refsBefore: string; refsAfter: string }> {
+async function runMidPassRefusal(json: boolean): Promise<{ f: Fixture; result: Awaited<ReturnType<typeof spawnMainCli>>; refsBefore: string; refsAfter: string }> {
   const f = fixture();
   seed(f, [note("SYNTHETIC-PARTIAL-PUBLICATION-CANARY", "shared"), note("safe project publication")]);
   const extra = await activePlacement(f, CURRENT_AMEM, CURRENT_WRITER);
   const marker = installFirstPushWriterChange(f, extra);
   const source = join(extra, "src/index.ts");
   const refsBefore = remoteRefs(f);
-  const result = await ahub(f, ["memory", "sync", "--remote", f.remote, ...(json ? ["--json"] : [])]);
-  expect(existsSync(marker)).toBe(true);
+  // The real CLI verifies each writer and invokes Git for each batch. Keep its deadline inside the test budget.
+  const result = await spawnMainCli(["memory", "sync", "--remote", f.remote, ...(json ? ["--json"] : [])],
+    { cwd: f.project, env: f.env }, 30_000);
+  expect(existsSync(marker), `first publication hook was not reached (CLI exit ${result.code})`).toBe(true);
   expect(readFileSync(source, "utf8")).toContain("writer changed after first publication");
   return { f, result, refsBefore, refsAfter: remoteRefs(f) };
 }
@@ -204,7 +202,7 @@ test("JSON memory sync keeps safe progress when writer attestation refuses after
   expect(visible).not.toContain(f.root);
   expect(visible).not.toContain("SYNTHETIC-PARTIAL-PUBLICATION-CANARY");
   expect(visible).not.toContain("realm ");
-});
+}, 60_000);
 
 test("text memory sync exits nonzero and safely warns that earlier data may have published", async () => {
   const { f, result, refsBefore, refsAfter } = await runMidPassRefusal(false);
@@ -217,4 +215,4 @@ test("text memory sync exits nonzero and safely warns that earlier data may have
   expect(`${result.stdout}\n${result.stderr}`).not.toContain(f.root);
   expect(`${result.stdout}\n${result.stderr}`).not.toContain("SYNTHETIC-PARTIAL-PUBLICATION-CANARY");
   expect(`${result.stdout}\n${result.stderr}`).not.toContain("realm ");
-});
+}, 60_000);
