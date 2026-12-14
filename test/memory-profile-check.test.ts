@@ -8,6 +8,7 @@ import { Registry } from "../src/hub/registry.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 import { realPath } from "../src/hub/project.ts";
+import { AGENT_MEM_VERSION } from "../src/hub/memory-profile.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -179,4 +180,35 @@ test("unbound receipts still require capable version and authenticated known hom
   const bound = evidence(); ((bound.status as Record<string, unknown>).memoryProfile as Record<string, unknown>).state = "unavailable";
   const blocked = evaluateMemoryProfileCheck(expected, [bound]);
   expect(blocked.ready).toBe(false); expect(blocked.daemons[0]?.quiesced).toBeUndefined();
+});
+
+test("#2157: inconclusive checks cannot prescribe a restart or promote a failed binding", () => {
+  const missingRoot = join(temp(), "absent-project"), home = temp();
+  const selected = { ...expected, home };
+  const item = evidence({ canonicalHome: home });
+  item.project.root = item.descriptor!.cwd = missingRoot;
+  const status = item.status as Record<string, unknown>;
+  status.cwd = missingRoot;
+  const reported = { ...selected, state: "unavailable", agentMemVersion: AGENT_MEM_VERSION, error: "sensitive exception" };
+  status.memoryProfile = reported;
+  const report = evaluateMemoryProfileCheck(selected, [item]);
+  expect(report.daemons[0]).toMatchObject({ diagnosis: "unknown", ready: false });
+  expect(formatMemoryProfileCheck(report)).not.toContain("ahub restart");
+  expect(JSON.stringify(report)).not.toContain(reported.error);
+  expect(existsSync(missingRoot)).toBe(false);
+  expect(readdirSync(home)).toEqual([]);
+
+  for (const memoryProfile of [{ ...reported, profile: ["generation"] }, { ...reported, state: ["unavailable"] },
+    { home, state: ["unavailable"], agentMemVersion: reported.agentMemVersion }]) {
+    status.memoryProfile = memoryProfile;
+    const malformed = evaluateMemoryProfileCheck(selected, [item]);
+    expect(malformed.ready).toBe(false);
+    expect(malformed.daemons[0]?.diagnosis).toBeUndefined();
+  }
+  status.memoryProfile = { home, state: "disabled", agentMemVersion: reported.agentMemVersion };
+  expect(evaluateMemoryProfileCheck(selected, [item]).daemons[0]?.diagnosis).toBeUndefined();
+  status.memoryProfile = reported;
+  for (const unverified of [{ ...item, descriptor: undefined }, { ...item, canonicalHome: temp() }]) {
+    expect(evaluateMemoryProfileCheck(selected, [unverified]).daemons[0]?.diagnosis).toBeUndefined();
+  }
 });

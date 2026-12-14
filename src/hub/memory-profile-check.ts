@@ -5,7 +5,7 @@ import { ControlClient, readControl, type ControlDescriptor } from "./control-cl
 import { canonicalPath, hubHome, realPath } from "./project.ts";
 import { processLiveness, type Liveness } from "../pi/process-signature.ts";
 import type { Project } from "./registry.ts";
-import { MEMORY_SPLIT_INCOMPLETE, isMemoryCause, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
+import { inspectProjectSelection, MEMORY_SPLIT_INCOMPLETE, isMemoryCause, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
 import { isRecord as object } from "../primitives.ts";
 
 // used-by: test/memory-profile-check.test.ts
@@ -42,6 +42,7 @@ interface CheckedMemoryDaemon {
   scope: "same-home" | "different-home" | "unknown";
   ready: boolean;
   quiesced?: true;
+  diagnosis?: keyof typeof diagnostics;
   reason?: string;
 }
 interface MemoryProfileCheck {
@@ -59,22 +60,45 @@ const generationCapable = (version: string): boolean => {
 };
 function receipt(value: unknown): ReportedMemoryProfile | undefined {
   if (!object(value) || typeof value.home !== "string" || !value.home || value.home.length > 4096 || typeof value.agentMemVersion !== "string") return undefined;
-  if (!Object.hasOwn(value, "profile") && ["disabled", "unavailable"].includes(String(value.state))) {
+  if (!Object.hasOwn(value, "profile") && (value.state === "disabled" || value.state === "unavailable")) {
     if (["generation", "selectorRevision", "skippedRows"].some(field => Object.hasOwn(value, field))) return undefined;
     // #2155: an unbound daemon may name the cause it recorded, but only a closed one; raw package text and paths never pass.
-    return { home: value.home, agentMemVersion: value.agentMemVersion, state: value.state as UnboundMemoryProfile["state"],
+    return { home: value.home, agentMemVersion: value.agentMemVersion, state: value.state,
       ...(isMemoryCause(value.error) ? { error: value.error } : {}) };
   }
-  if (!["shared-v1", "generation"].includes(String(value.profile)) || !["ready", "stale", "unavailable"].includes(String(value.state)) || !revision(value.selectorRevision)
-    || value.profile === "generation" && (typeof value.generation !== "string" || !/^[a-f0-9]{32}$/.test(value.generation))
+  if (value.profile !== "shared-v1" && value.profile !== "generation") return undefined;
+  if (value.state !== "ready" && value.state !== "stale" && value.state !== "unavailable") return undefined;
+  if (!revision(value.selectorRevision) || value.profile === "generation" && (typeof value.generation !== "string" || !/^[a-f0-9]{32}$/.test(value.generation))
     || value.profile === "shared-v1" && value.generation !== undefined
     || value.skippedRows !== undefined && (!Number.isSafeInteger(value.skippedRows) || Number(value.skippedRows) < 0)) return undefined;
-  return { home: value.home, profile: value.profile as RunningMemoryProfile["profile"], ...(value.generation ? { generation: value.generation as string } : {}),
-    selectorRevision: value.selectorRevision, state: value.state as RunningMemoryProfile["state"], agentMemVersion: value.agentMemVersion,
+  return { home: value.home, profile: value.profile, ...(value.generation ? { generation: value.generation as string } : {}),
+    selectorRevision: value.selectorRevision, state: value.state, agentMemVersion: value.agentMemVersion,
     ...(value.skippedRows !== undefined ? { skippedRows: value.skippedRows as number } : {}) };
 }
 
-/** Evaluate finite evidence only; installed package metadata is deliberately not an input. */
+function matchesSelection(a: ExpectedMemoryProfile, b: ExpectedMemoryProfile): boolean {
+  return a.profile === b.profile && a.generation === b.generation && a.selectorRevision === b.selectorRevision;
+}
+
+/** Diagnose only authenticated, same-home failures. This evidence never grants migration readiness. */
+function diagnoseUnavailable(expected: ExpectedMemoryProfile, root: string, bound: ReportedMemoryProfile): keyof typeof diagnostics {
+  const fresh = inspectProjectSelection(expected.home, root);
+  if (typeof fresh === "string") return fresh;
+  if (fresh.home !== expected.home || !matchesSelection(fresh, expected)) return "unknown";
+  if (bound.profile === undefined) return "missing-handle";
+  return matchesSelection(bound, fresh) ? "invalidated" : "selection-changed";
+}
+
+const reopen = "In the affected project, preview a session-preserving restart with ahub restart --dry-run, then run ahub restart --yes after reviewing the plan.";
+const diagnostics = {
+  "unopenable": "The current project selection cannot open. Inspect the selected profile and shard.",
+  "missing-handle": `The project selection now verifies. ${reopen}`,
+  "invalidated": `The selection still matches and verifies. The running binding remains invalidated. ${reopen}`,
+  "selection-changed": "The running binding differs from the selected profile.",
+  "unknown": "Current project selection unknown. Retry the profile check when the home is stable.",
+};
+
+/** Only a daemon's authenticated receipt can establish its running version and handle state. */
 // used-by: test/memory-profile-shards.test.ts
 export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evidence: readonly ProfileEvidence[]): MemoryProfileCheck {
   const daemons: CheckedMemoryDaemon[] = [];
@@ -95,16 +119,21 @@ export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evid
     if (item.canonicalHome !== expected.home) { result.scope = "different-home"; result.reason = "different canonical memory home"; daemons.push(result); continue; }
     result.scope = "same-home";
     if (!result.hubVersion || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(result.hubVersion) || !generationCapable(bound.agentMemVersion)) { reject("running memory library does not confirm generation support"); continue; }
-    if (bound.profile === undefined) {
-      // #2155: when the daemon recorded a closed cause, the row names it and its next step instead of a bare quiesce notice.
-      result.ready = true; result.quiesced = true; result.reason = bound.error ?? `memory handle ${bound.state}; quiesced`; daemons.push(result); continue;
+    if (bound.profile === undefined || bound.state !== "ready") {
+      if (bound.profile === undefined) {
+        result.ready = true; result.quiesced = true; result.reason = `memory handle ${bound.state}; quiesced`;
+      } else result.reason = "running memory binding is not ready";
+      if (bound.state !== "disabled") {
+        result.diagnosis = diagnoseUnavailable(expected, project.root, bound);
+        result.reason += `. ${diagnostics[result.diagnosis]}`;
+      }
+      daemons.push(result); continue;
     }
-    if (bound.state !== "ready") { reject("running memory binding is not ready"); continue; }
     // #536: on a split home each hub is bound to its own project's shard, so compare like with like.
     let want: ExpectedMemoryProfile = expected;
     try { want = shardProfileForProject(expected.home, project.root) ?? expected; }
     catch (e) { reject((e as Error).message === MEMORY_SPLIT_INCOMPLETE ? MEMORY_SPLIT_INCOMPLETE : "running memory binding differs from the selected profile"); continue; }
-    if (bound.profile !== want.profile || bound.generation !== want.generation || bound.selectorRevision !== want.selectorRevision) { reject("running memory binding differs from the selected profile"); continue; }
+    if (!matchesSelection(bound, want)) { result.diagnosis = "selection-changed"; reject("running memory binding differs from the selected profile"); continue; }
     result.ready = true; daemons.push(result);
   }
   const relevant = daemons.filter(row => row.scope !== "different-home");

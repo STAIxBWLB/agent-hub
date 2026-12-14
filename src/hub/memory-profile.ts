@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  CandidateStore, MemoryStore, aliasLogPath, realPath, memoryHome, memoryProjectKey, openShardStore, readShardedSelection, resolveAlias, resolveProfile,
+  CandidateStore, MemoryStore, aliasLogPath, assertProjectActive, realPath, memoryHome, memoryProjectKey, openShardStore, readProfileJSON, readShardedSelection, resolveAlias, resolveProfile,
   resolveShardProfile, shardDir, shardKeyHash,
   type BoundProfile, type ProfileInput, type StoreOptions,
 } from "@staix/agent-mem";
@@ -53,7 +53,7 @@ function assertLoadedAgentMem(): void {
 }
 /** #1611: why the loaded agent-mem is refused (version or host API, loaded and supported ranges, next step); undefined when it is usable. */
 export const AGENT_MEM_REFUSAL: string | undefined = loadedAgentMem.valid ? undefined : loadedAgentMem.reason;
-export const MEMORY_PROFILE_UNAVAILABLE = "memory profile unavailable; inspect the selector and generation state, run ahub memory profile-check; use amem migrate --deactivate only to stop using the selected generation";
+export const MEMORY_PROFILE_UNAVAILABLE = "memory profile unavailable; inspect the selector and generation state, run ahub memory profile-check";
 const UNAVAILABLE = MEMORY_PROFILE_UNAVAILABLE;
 /** agent-mem#15 T2: a split marker that is not active (captured, malformed) is never read as an empty or legacy store. */
 export const MEMORY_SPLIT_INCOMPLETE = "memory home has a curated split that is not active; finish it with amem migrate --shards --resume, then restart the hub";
@@ -246,15 +246,27 @@ export function memoryProjectForStore(store: MemoryStore, cwd: string): string {
   return resolveAlias(canonicalHome(store.profile.home), memoryProjectKey(cwd));
 }
 
+function profileLockAbsent(home: string): boolean {
+  try { return lstatSync(join(home, "profile.lock"), { throwIfNoEntry: false }) === undefined; }
+  catch { return false; }
+}
+
 /** Inspect selection without constructing a store, index, or candidate sidecar. */
 export function selectedMemoryProfile(opts: StoreOptions = {}): MemoryProfileReceipt {
-  assertLoadedAgentMem();
-  const home = homeFor(opts);
-  if (!splitMarked(home)) return receipt(resolveProfile(home), "ready");
-  // #536: a split home selects through shards.json, not the legacy selector. The user shard is sealed by every split,
-  // so it names the active generation and selector revision without opening a store; an inactive split throws the resume remedy.
-  assertActiveSplit(home);
-  return receipt(resolveShardProfile(home, { user: true }), "ready");
+  let home: string | undefined;
+  try {
+    assertLoadedAgentMem();
+    home = homeFor(opts);
+    if (!splitMarked(home)) return receipt(resolveProfile(home), "ready");
+    // #536: the sealed user shard names the active generation and selector revision on a split home.
+    assertActiveSplit(home);
+    return receipt(resolveShardProfile(home, { user: true }), "ready");
+  } catch (error) {
+    // The CLI prints this refusal directly. Never forward a package error or a local identifier.
+    if (home && !profileLockAbsent(home)) throw new Error("memory profile unknown; retry the check when the home is accessible and stable");
+    if (error instanceof Error && error.message === MEMORY_SPLIT_INCOMPLETE) throw error;
+    throw new Error("memory profile unavailable; could not verify the selected profile");
+  }
 }
 
 /**
@@ -267,6 +279,34 @@ export function shardProfileForProject(canonicalMemoryHome: string, projectRoot:
   if (!splitMarked(canonicalMemoryHome)) return undefined;
   assertActiveSplit(canonicalMemoryHome);
   return receipt(resolveShardProfile(canonicalMemoryHome, { project: resolveAlias(canonicalMemoryHome, memoryProjectKey(projectRoot)) }), "ready");
+}
+
+/** #2157: check a fresh binding without opening a store (which can create a shard, a lease or an index).
+ * A concurrent writer, uncertain project identity or a failed second fence cannot prove a stable refusal. */
+export function inspectProjectSelection(home: string, projectRoot: string): MemoryProfileReceipt | "unopenable" | "unknown" {
+  try {
+    assertLoadedAgentMem();
+    if (!profileLockAbsent(home) || !lstatSync(home).isDirectory()) return "unknown";
+    const projectKey = memoryProjectKey(projectRoot, { strictGitErrors: true, repositoryIsolation: true });
+    const project = resolveAlias(home, projectKey);
+    let binding: MemoryProfileBinding;
+    try {
+      binding = new MemoryProfileBinding({ project, projectKey }, undefined, home);
+      if (binding.profile.sharded) {
+        assertProjectActive(home, project);
+        resolveShardProfile(home, { user: true });
+      } else if (binding.profile.kind === "shared-v1") {
+        // An implicit empty profile is not evidence of a previously initialized store.
+        const machine = readProfileJSON(join(home, "machine.json")) as { id?: unknown } | undefined;
+        if (!machine) return "unknown";
+        if (typeof machine.id !== "string" || !/^[a-f0-9]{16}$/.test(machine.id)) return "unopenable";
+      }
+    } catch {
+      return profileLockAbsent(home) ? "unopenable" : "unknown";
+    }
+    binding.assertCurrent();
+    return profileLockAbsent(home) ? receipt(binding.profile, "ready") : "unknown";
+  } catch { return "unknown"; }
 }
 
 export class MemoryProfileBinding {

@@ -26,6 +26,18 @@ Candidate/counter data stays at `M/candidates.db`, independently of the selected
 
 Source and synthetic fixture checks do not authorize migration of the person's memory home. Before real migration, every hub sharing the memory home must run 0.12.30 or later. Real rollout still needs separately approved installation, matching live package/root/profile/selector bindings, synthetic cross-write and prune readbacks, and a supported quiesce/close/reopen sequence before separately confirmed real migration. Every running hub using this home needs an authenticated receipt: a matching ready binding, or a generation-capable unbound receipt (`disabled` when native memory is off, `unavailable` when opening failed) proving it holds no memory handle. An unbound daemon and zero running hubs are quiesced for memory; a stale bound handle, unreadable registry or unknown runtime is not ready. Real account/device sync, native capture and live memory receipts remain distinct acceptance legs. See [agent-mem migration and prune](https://github.com/STAIxBWLB/agent-mem#generation-migration-and-exact-entry-prune) for the person CLI and recovery limits.
 
+When a running hub reports memory unavailable, run `ahub memory profile-check` as the person. For an authenticated hub using the same home, the CLI checks the current project key, alias and profile with a fresh binding. On a split home it verifies the project's admission, lifecycle, seal and user overlay. This read-only check opens no store, creates no shard or lease, and leaves the running binding unchanged. It checks selection metadata with the CLI's memory library. It cannot prove a future store open will succeed or establish what caused the earlier failure.
+
+The affected row explains the result. `--json` also reports it as `diagnosis` (#2157).
+
+- `missing-handle` means the hub opened no handle and the project selection now verifies. The hub remains quiesced for the migration check.
+- `invalidated` means the current profile, generation and selector revision match the failed binding and verify again. The old handle remains unusable and blocks migration readiness.
+- `unopenable` means the current profile or shard still fails validation. Inspect the selection and shard before attempting recovery.
+- `selection-changed` means the old binding differs from the current selection. Follow the cutover procedure above.
+- `unknown` means the check was inconclusive. Retry when the home is stable and the project is accessible.
+
+For `missing-handle` or `invalidated`, preview a session-preserving restart in the affected project with `ahub restart --dry-run`. Review the plan before running `ahub restart --yes`, then check the binding again. The diagnosis leaves the migration readiness rules and exit code unchanged.
+
 For a standalone CLI refusal, inspect the selector and generation state and run `ahub memory profile-check`. If deliberately abandoning the selected generation, use the person-only `amem migrate --deactivate` recovery path; a CLI error does not itself require restarting a hub.
 
 ## Turning it on and off
