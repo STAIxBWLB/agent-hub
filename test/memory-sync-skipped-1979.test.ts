@@ -153,18 +153,42 @@ test("legacy agent-mem lock contention is a private busy skip, while near-miss e
     "another generation sync is running or its owner is unknown",
     "another shard sync mutation is running",
     "another shard sync is running or its owner is unknown",
+    "another home selection mutation is running",
+    "user shard: another source mutation is running",
+    "project shard 0123456789abcdef: another source mutation is running",
   ];
   const entry = fileURLToPath(import.meta.resolve("@staix/agent-mem"));
   const packageRoot = dirname(dirname(entry));
   const packageSources = ["sync.ts", "generation-sync.ts", "shard-sync.ts"]
-    .map(file => readFileSync(join(packageRoot, "src", "memory", file), "utf8")).join("\n");
-  for (const error of contentionErrors) expect(packageSources).toContain(error);
+    .map(file => readFileSync(join(packageRoot, "src", "memory", file), "utf8"));
+  const packageContentionForms = [
+    "another sync is running on this machine",
+    "another memory mutation is running on this machine",
+    "another generation mutation is running",
+    "another generation sync is running or its owner is unknown",
+    "another shard sync mutation is running",
+    "another shard sync is running or its owner is unknown",
+    "another home selection mutation is running",
+    "${shardSyncLabel(target.realm)}: another source mutation is running",
+  ];
+  const sourceLiterals = packageSources.flatMap(source =>
+    [...source.matchAll(/"([^"\\\n]*(?:\\.[^"\\\n]*)*)"|'([^'\\\n]*(?:\\.[^'\\\n]*)*)'|`([^`\\\n]*(?:\\.[^`\\\n]*)*)`/g)]
+      .map(match => match[1] ?? match[2] ?? match[3] ?? ""));
+  const detectedContentionForms = sourceLiterals.filter(literal => literal.includes("another ") && literal.includes(" is running"));
+  expect(detectedContentionForms).toHaveLength(8);
+  expect([...detectedContentionForms].sort()).toEqual([...packageContentionForms].sort());
 
-  const nearMiss = "another sync is running on this machine (lock owner unknown)";
+  const nearMisses = [
+    "another sync is running on this machine (lock owner unknown)",
+    "project shard 0123456789abcde: another source mutation is running",
+    "project shard ABCDEF0123456789: another source mutation is running",
+    "unexpected shard: another source mutation is running",
+    "user shard: another source mutation is running trailing text",
+  ];
   const h = await start(f, [
     { ok: true, pushed: true, entries: 1 },
     ...contentionErrors.map(error => ({ ok: false as const, pushed: false, entries: 0, error })),
-    { ok: false, pushed: false, entries: 0, error: nearMiss },
+    ...nearMisses.map(error => ({ ok: false as const, pushed: false, entries: 0, error })),
   ], 10);
   await h.syncNow();
   const success = await h.status();
@@ -176,15 +200,19 @@ test("legacy agent-mem lock contention is a private busy skip, while near-miss e
     expect(JSON.stringify(status)).not.toContain(error);
     expect(memorySyncLine(status)).toContain("skipped (busy)");
     expect(memorySyncLine(status)).not.toContain(error);
+    expect(JSON.stringify(status)).not.toContain("0123456789abcdef");
   }
-  await h.syncNow();
-  const failed = await h.status();
-  expect(failed).toMatchObject({ state: "failed", cause: "unknown" });
-  expect(failed).not.toHaveProperty("lastAttempt");
-  expect(JSON.stringify(failed)).not.toContain(nearMiss);
+  for (const error of nearMisses) {
+    await h.syncNow();
+    const failed = await h.status();
+    expect(failed).toMatchObject({ state: "failed", cause: "unknown" });
+    expect(failed).not.toHaveProperty("lastAttempt");
+    expect(JSON.stringify(failed)).not.toContain(error);
+  }
   const log = readFileSync(join(f.stateDir, "hub.log"), "utf8");
   expect(log.match(/hub memory sync skipped: busy/g)).toHaveLength(contentionErrors.length);
-  for (const error of [...contentionErrors, nearMiss]) expect(log).not.toContain(error);
+  expect(log).not.toContain("0123456789abcdef");
+  for (const error of [...contentionErrors, ...nearMisses]) expect(log).not.toContain(error);
 });
 
 test("a writer refusal outranks a returned legacy lock-contention result", async () => {

@@ -132,11 +132,13 @@ const LEGACY_SYNC_CONTENTION_ERRORS = new Set([
   "another generation sync is running or its owner is unknown",
   "another shard sync mutation is running",
   "another shard sync is running or its owner is unknown",
+  "another home selection mutation is running",
 ]);
+const SHARD_SOURCE_CONTENTION_ERROR = /^(?:user shard|project shard [0-9a-f]{16}): another source mutation is running$/;
 
-/** Map exact legacy agent-mem lock failures to the closed `busy` skip reason. */
+/** Map closed legacy agent-mem lock failures to the `busy` skip reason without retaining realm labels. */
 export function memorySyncSkipReason(error: unknown): "busy" | undefined {
-  return typeof error === "string" && LEGACY_SYNC_CONTENTION_ERRORS.has(error) ? "busy" : undefined;
+  return typeof error === "string" && (LEGACY_SYNC_CONTENTION_ERRORS.has(error) || SHARD_SOURCE_CONTENTION_ERROR.test(error)) ? "busy" : undefined;
 }
 
 /** Map the upstream free-form reason into a closed, non-sensitive status cause. */
