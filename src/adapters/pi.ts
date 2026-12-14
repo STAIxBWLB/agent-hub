@@ -289,6 +289,8 @@ export class PiPeer extends BasePeer {
     if (this.opts.mode === "headless") return !this.proc || this.proc.exitCode !== null || this.proc.signalCode !== null;
     return this.stopping && !this.ownerClaimed && !!this.ownerPid && processLiveness(this.ownerPid, this.ownerSignature) === "gone";
   }
+  /** Run the monitor's owner check now, so a stop does not act on its last tick (#2183). Without a monitor there is no claimed owner to check. */
+  refreshTerminalOwner(): void { if (this.ownerMonitor) this.checkOwner(); }
   /** Acknowledge a proven exit without signaling a terminal or losing the identity needed for replacement. */
   settleExitedTerminal(): boolean {
     if (this.opts.mode !== "tui" || !this.replacementReady) return false;
