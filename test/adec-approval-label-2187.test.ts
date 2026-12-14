@@ -17,7 +17,7 @@ const endpoint = "http://127.0.0.1:8740/v1/systemone";
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
 
-function rig(mode: "shadow" | "enforce", named: string | null, answer: Promise<unknown> = Promise.resolve(), label: "saved" | "lost" | "refused" = "saved") {
+function rig(mode: "off" | "shadow" | "enforce", named: string | null, answer: Promise<unknown> = Promise.resolve(), label: "saved" | "lost" | "refused" = "saved") {
   const root = mkdtempSync(join(tmpdir(), "ahub-2187-")), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 });
   const logs: string[] = [], labels: unknown[] = [], verdicts: unknown[] = [];
   let asked = 0, merged = true;
@@ -25,7 +25,7 @@ function rig(mode: "shadow" | "enforce", named: string | null, answer: Promise<u
     if (url !== endpoint) {
       labels.push(JSON.parse(String(init?.body)));
       if (label === "lost") throw new DOMException("the reply never came", "TimeoutError");
-      return Response.json({ ok: label === "saved" }, { status: label === "refused" ? 409 : 200 });
+      return Response.json({ ok: label === "saved" }, { status: label === "refused" ? 400 : 200 });
     }
     const id = `dec-${++asked}`;
     await answer;
@@ -48,7 +48,7 @@ function rig(mode: "shadow" | "enforce", named: string | null, answer: Promise<u
     await Bun.sleep(0);
     return task.id;
   };
-  return { board, tasks, logs, labels, verdicts, asking, merged: (value: boolean) => { merged = value; } };
+  return { board, tasks, adec, logs, labels, verdicts, asking, merged: (value: boolean) => { merged = value; }, turn: (value: typeof mode) => { mode = value; } };
 }
 const settled = () => Bun.sleep(20);
 
@@ -115,12 +115,16 @@ test("a lost label reply is not posted again on a re-approval", async () => {
   expect(f.logs).toEqual([expect.stringContaining("not confirmed: TimeoutError")]);
 });
 
-test("a refused label is logged as refused and not sent again", async () => {
+test("a refused label is logged as refused and not posted again on a re-approval", async () => {
   const f = rig("shadow", "plan", undefined, "refused"), id = await f.asking();
-  await f.tasks.done("codex", id, "done");
+  await f.tasks.done("codex", id, "done", { commit: HEAD });
   await settled();
-  expect(f.labels).toHaveLength(1);
-  expect(f.logs).toEqual([expect.stringContaining("refused: HTTP 409")]);
+  f.merged(false);
+  await f.tasks.done("codex", id, "revised", { commit: NEXT });
+  expect((await f.tasks.review(USER, id, "approved")).state).toBe("approved");
+  await settled();
+  expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
+  expect(f.logs).toEqual([expect.stringMatching(/refused: HTTP 400; .*ADEC_HOME/)]);
 });
 
 test("a reviewer's first approval before adec answers labels the late decision once", async () => {
@@ -160,9 +164,42 @@ test("a task with the same text never labels another task's enforce decision", a
 
 test("refused proposals never push out a waiting task's enforce decision", async () => {
   const f = rig("enforce", null), id = await f.asking();
-  // As many as TriageAdec remembers: each is asked about, abstained on and then refused for want of a class.
+  // Each is asked about, abstained on and then refused for want of a class.
   for (let i = 0; i < 256; i++) await expect(f.tasks.propose(USER, { title: "unclear" })).rejects.toThrow("class is required");
   await f.tasks.done("codex", id, "done");
   await settled();
   expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
+});
+
+test("a waiting decision is kept however many other tasks wait", async () => {
+  const f = rig("shadow", "plan"), id = await f.asking();
+  for (let other = id + 1; other <= id + 300; other++) await f.adec.ask({ title: "another task", detail: "", current: "summarize", pii: false }, other);
+  await f.tasks.done("codex", id, "done");
+  await settled();
+  expect(f.labels).toEqual([{ id: "dec-1", label: "summarize" }]);
+});
+
+test("a cancelled task's decision is dropped, also when adec answers after the cancellation", async () => {
+  for (const mode of ["shadow", "enforce"] as const) {
+    const f = rig(mode, null), id = await f.asking();
+    await f.tasks.cancel(id, USER, { reason: "not needed" });
+    await f.adec.settled("", "", "summarize", id);
+    expect(f.labels).toEqual([]);
+  }
+  const reply = Promise.withResolvers<void>();
+  const late = rig("shadow", "plan", reply.promise), id = await late.asking();
+  await late.tasks.cancel(id, USER, { reason: "not needed" });
+  reply.resolve();
+  await settled();
+  await late.adec.settled("", "", "summarize", id);
+  expect(late.labels).toEqual([]);
+});
+
+test("an approval while adec is off drops the decision without a label", async () => {
+  const f = rig("shadow", "plan"), id = await f.asking();
+  f.turn("off");
+  await f.tasks.done("codex", id, "done");
+  f.turn("shadow");
+  await f.adec.settled("", "", "summarize", id);
+  expect(f.labels).toEqual([]);
 });

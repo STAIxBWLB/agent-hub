@@ -5598,8 +5598,8 @@ by a verdict, without a reviewer or by adopting its merged PR, its class is post
 at most once to `/v1/shadow/label` with the decision id and the class only; a post
 that fails or times out is not repeated, because adec may already have saved it.
 A down, slow, abstaining or malformed adec changes nothing and never fails or
-blocks a task. The decision id is kept in memory, so a restart before approval
-drops that label.
+blocks a task. The decision id is kept in memory until the task is approved or
+cancelled, so a restart before approval drops that label.
 
 With `enforce`, a non-abstaining adec class replaces the hub model's; an
 abstention, timeout or failure keeps the hub model's class. The hub never flips

@@ -266,7 +266,7 @@ export interface TasksDeps {
   /** Optional: name a class for a task proposed without one. `onCampus` says whether the model call stays on campus. */
   triage?: { classify: (title: string, detail: string) => Promise<TaskClass | undefined>; onCampus: () => Promise<boolean>;
     /** #1936: adec's triage question and the outcome label; absent or `off` changes nothing. */
-    adec?: Pick<TriageAdec, "mode" | "ask" | "bind" | "settled"> };
+    adec?: Pick<TriageAdec, "mode" | "ask" | "bind" | "drop" | "settled"> };
   /**
    * #554 H4a: a shadow-only model/effort observation for a native owner's task turn. Absent or `off` changes nothing;
    * the observer records a route event and never applies a model.
