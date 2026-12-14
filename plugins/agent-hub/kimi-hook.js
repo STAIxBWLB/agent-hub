@@ -1457,9 +1457,13 @@ function decodeAgyHook(event, value) {
   const editPath = call?.name === "edit_file" ? native?.Path : call?.name === "replace_file_content" ? native?.TargetFile : undefined;
   const oldStr = call?.name === "edit_file" ? native?.Target : call?.name === "replace_file_content" ? native?.TargetContent : undefined;
   const newStr = call?.name === "edit_file" ? native?.Replacement : call?.name === "replace_file_content" ? native?.ReplacementContent : undefined;
+  const rawEdits = call?.name === "edit_file" && typeof native?.Target !== "string" && Array.isArray(native?.Edits) ? native.Edits : undefined;
+  const mappedEdits = rawEdits && rawEdits.length > 0 && rawEdits.every((item) => isRecord(item) && typeof item.Target === "string" && typeof item.Replacement === "string") ? rawEdits.map((item) => ({ old_string: item.Target, new_string: item.Replacement, replace_all: false })) : undefined;
   const observedEdit = typeof editPath === "string";
-  const tool = observedRead ? "Read" : observedWrite ? "Write" : observedEdit ? "Edit" : typeof call?.name === "string" ? call.name : "";
-  const input = observedRead ? { file_path: readPath, ...range } : observedWrite ? { file_path: writePath, ...typeof writeContent === "string" && native?.Append !== true ? { content: writeContent } : {} } : observedEdit ? { file_path: editPath, ...typeof oldStr === "string" && typeof newStr === "string" ? { old_string: oldStr, new_string: newStr, replace_all: native?.AllowMultiple === true } : {} } : native ?? {};
+  const observedMultiEdit = observedEdit && rawEdits !== undefined;
+  const observedRun = call?.name === "run_command" && typeof native?.CommandLine === "string";
+  const tool = observedRead ? "Read" : observedWrite ? "Write" : observedMultiEdit ? "MultiEdit" : observedEdit ? "Edit" : observedRun ? "Bash" : typeof call?.name === "string" ? call.name : "";
+  const input = observedRead ? { file_path: readPath, ...range } : observedWrite ? { file_path: writePath, ...typeof writeContent === "string" && native?.Append !== true ? { content: writeContent } : {} } : observedMultiEdit ? { file_path: editPath, ...mappedEdits ? { edits: mappedEdits } : {} } : observedEdit ? { file_path: editPath, ...typeof oldStr === "string" && typeof newStr === "string" ? { old_string: oldStr, new_string: newStr, replace_all: native?.AllowMultiple === true } : {} } : observedRun ? { command: native.CommandLine, ...typeof value.cwd === "string" && isAbsolute(value.cwd) && value.cwd.length <= 4096 ? { cwd: value.cwd } : {} } : native ?? {};
   const phase = { SessionStart: "session", PreInvocation: "start", PostInvocation: "post", PreToolUse: "pre", PostToolUse: "post", Stop: "stop" }[event];
   return {
     event,
@@ -1475,9 +1479,12 @@ function decodeAgyHook(event, value) {
     ...event === "Stop" ? { fullyIdle: value.fullyIdle, terminationReason: typeof value.terminationReason === "string" ? value.terminationReason : "" } : {}
   };
 }
-function encodeAgyHook(event, text) {
+function encodeAgyHook(event, text, decision) {
   if (text && (event === "SessionStart" || event === "PreInvocation"))
-    return { injectSteps: [{ ephemeralMessage: text }] };
+    return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
+  if (event === "PreToolUse" && decision && (decision.decision === "deny" || decision.decision === "force_ask") && typeof decision.reason === "string" && decision.reason.length > 0) {
+    return { decision: decision.decision, reason: decision.reason };
+  }
   return;
 }
 function readAgyTranscript(session, transcript, options) {
@@ -1576,7 +1583,7 @@ function readAgyTranscript(session, transcript, options) {
       closeSync(fd);
   }
 }
-var AGY_FACTS_HOOK = { decode: decodeAgyHook, encode: encodeAgyHook, read: readAgyTranscript };
+var AGY_FACTS_HOOK = { decode: decodeAgyHook, encode: encodeAgyHook, read: readAgyTranscript, preToolPolicy: true };
 
 // src/adapters/kimi-tui-facts.ts
 init_project();
@@ -2089,7 +2096,9 @@ async function factsHook(stdin, stateDir, peer, timeoutMs = 2000, nativeEvent) {
     const hub = await ControlClient.connect(stateDir, { role: "tools", peer, ...nativeHookIdentity(stateDir, peer).nativeLaunchId ? { launchId: nativeHookIdentity(stateDir, peer).nativeLaunchId } : {} }, timeoutMs);
     try {
       const reply = await hub.request({ t: "native_facts", event: nativeEvent, payload: forwarded, ...nativeHookIdentity(stateDir, peer), startedMs: performance.now() }, timeoutMs);
-      const output = reply.ok ? port.encode(nativeEvent, typeof reply.text === "string" ? reply.text : undefined) : undefined;
+      const rawDecision = reply.ok && reply.decision && typeof reply.decision === "object" && !Array.isArray(reply.decision) ? reply.decision : undefined;
+      const decision = rawDecision && (rawDecision.decision === "deny" || rawDecision.decision === "force_ask") && typeof rawDecision.reason === "string" && rawDecision.reason.length > 0 && rawDecision.reason.length <= 512 ? { decision: rawDecision.decision, reason: rawDecision.reason } : undefined;
+      const output = reply.ok ? port.encode(nativeEvent, typeof reply.text === "string" ? reply.text : undefined, decision) : undefined;
       return output ? JSON.stringify(output) : undefined;
     } finally {
       hub.close();

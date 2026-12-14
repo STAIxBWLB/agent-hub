@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { safeModelLabel } from "../../omniroute/usage.ts";
-import type { NativeFactsInput, NativeFactsPort, NativeFactsReadOptions, NativeFactsTranscript } from "../registry-types.ts";
+import type { NativeFactsInput, NativeFactsPort, NativeFactsReadOptions, NativeFactsTranscript, NativeHookDecision } from "../registry-types.ts";
 import { isRecord as record } from "../../primitives.ts";
 
 const EVENTS = ["SessionStart", "PreInvocation", "PostInvocation", "PreToolUse", "PostToolUse", "Stop"] as const;
@@ -43,19 +43,29 @@ export function decodeAgyHook(event: string, value: unknown): NativeFactsInput |
   const writePath = call?.name === "write_file" ? native?.Path : call?.name === "write_to_file" ? native?.TargetFile : undefined;
   const writeContent = call?.name === "write_file" ? native?.Content : call?.name === "write_to_file" ? native?.CodeContent : undefined;
   const observedWrite = typeof writePath === "string";
-  // 1.4.2 names edits replace_file_content(TargetFile, TargetContent, ReplacementContent); 1.4.3+ names them edit_file(Path, Target, Replacement).
+  // 1.4.2 names edits replace_file_content(TargetFile, TargetContent, ReplacementContent); 1.4.3+ names them edit_file(Path, Target, Replacement, or Edits[]).
   const editPath = call?.name === "edit_file" ? native?.Path : call?.name === "replace_file_content" ? native?.TargetFile : undefined;
   const oldStr = call?.name === "edit_file" ? native?.Target : call?.name === "replace_file_content" ? native?.TargetContent : undefined;
   const newStr = call?.name === "edit_file" ? native?.Replacement : call?.name === "replace_file_content" ? native?.ReplacementContent : undefined;
+  const rawEdits = call?.name === "edit_file" && typeof native?.Target !== "string" && Array.isArray(native?.Edits) ? native.Edits : undefined;
+  const mappedEdits = rawEdits && rawEdits.length > 0 && rawEdits.every(item => record(item) && typeof item.Target === "string" && typeof item.Replacement === "string")
+    ? rawEdits.map(item => ({ old_string: (item as Record<string, unknown>).Target as string, new_string: (item as Record<string, unknown>).Replacement as string, replace_all: false }))
+    : undefined;
   const observedEdit = typeof editPath === "string";
-  const tool = observedRead ? "Read" : observedWrite ? "Write" : observedEdit ? "Edit" : typeof call?.name === "string" ? call.name : "";
+  const observedMultiEdit = observedEdit && rawEdits !== undefined;
+  const observedRun = call?.name === "run_command" && typeof native?.CommandLine === "string";
+  const tool = observedRead ? "Read" : observedWrite ? "Write" : observedMultiEdit ? "MultiEdit" : observedEdit ? "Edit" : observedRun ? "Bash" : typeof call?.name === "string" ? call.name : "";
   const input = observedRead
     ? { file_path: readPath, ...range }
     : observedWrite
       ? { file_path: writePath, ...(typeof writeContent === "string" && native?.Append !== true ? { content: writeContent } : {}) }
-      : observedEdit
-        ? { file_path: editPath, ...(typeof oldStr === "string" && typeof newStr === "string" ? { old_string: oldStr, new_string: newStr, replace_all: native?.AllowMultiple === true } : {}) }
-        : native ?? {};
+      : observedMultiEdit
+        ? { file_path: editPath, ...(mappedEdits ? { edits: mappedEdits } : {}) }
+        : observedEdit
+          ? { file_path: editPath, ...(typeof oldStr === "string" && typeof newStr === "string" ? { old_string: oldStr, new_string: newStr, replace_all: native?.AllowMultiple === true } : {}) }
+          : observedRun
+            ? { command: native!.CommandLine as string, ...(typeof value.cwd === "string" && isAbsolute(value.cwd) && value.cwd.length <= 4096 ? { cwd: value.cwd } : {}) }
+            : native ?? {};
   const phase = ({ SessionStart: "session", PreInvocation: "start", PostInvocation: "post", PreToolUse: "pre", PostToolUse: "post", Stop: "stop" } as const)[event as typeof EVENTS[number]];
   return { event: event as NativeFactsInput["event"], phase, sessionId: value.conversationId, transcriptPath: value.transcriptPath,
     workspacePaths: value.workspacePaths as string[], tool, input,
@@ -66,9 +76,12 @@ export function decodeAgyHook(event: string, value: unknown): NativeFactsInput |
 }
 
 // used-by: test/agy-hooks.test.ts
-export function encodeAgyHook(event: string, text?: string): Record<string, unknown> | undefined {
+export function encodeAgyHook(event: string, text?: string, decision?: NativeHookDecision): Record<string, unknown> | undefined {
   // `allow` does not override native approval. Until a prompt mapping is proven, leave all native permissions alone.
-  if (text && (event === "SessionStart" || event === "PreInvocation")) return { injectSteps: [{ ephemeralMessage: text }] };
+  if (text && (event === "SessionStart" || event === "PreInvocation")) return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
+  if (event === "PreToolUse" && decision && (decision.decision === "deny" || decision.decision === "force_ask") && typeof decision.reason === "string" && decision.reason.length > 0) {
+    return { decision: decision.decision, reason: decision.reason };
+  }
   return undefined;
 }
 
@@ -143,4 +156,4 @@ export function readAgyTranscript(session: string, transcript: string, options?:
   } catch { return empty; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
-export const AGY_FACTS_HOOK: NativeFactsPort = { decode: decodeAgyHook, encode: encodeAgyHook, read: readAgyTranscript };
+export const AGY_FACTS_HOOK: NativeFactsPort = { decode: decodeAgyHook, encode: encodeAgyHook, read: readAgyTranscript, preToolPolicy: true };

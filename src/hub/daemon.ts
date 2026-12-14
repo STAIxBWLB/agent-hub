@@ -4307,6 +4307,11 @@ export async function startDaemon(opts: DaemonOptions) {
       const mode = owner.permissionModeState;
       return mode === "ask" ? { enforced: true } : { enforced: false, reason: mode === "unknown" || mode === "unmanaged" ? "its native approval mode is not managed by the hub, so a request may never be sent" : `its native mode ${mode} sends no request for a call it allows` };
     }
+    if (definitionOf(peer)?.hooks?.factsHook?.preToolPolicy) {
+      const launch = nativeHookLaunches.current(peer);
+      const live = !!owner && owner.state !== "offline" && !!launch && launch.generation === owner.sessionGeneration;
+      return { enforced: false, reason: live ? "PreToolUse hook emits force_ask/deny, but workspace hooks fail open and native prompt enforcement is unverified" : "no live native pre-tool hook session" };
+    }
     return { enforced: false, reason: "this adapter has no hub pre-tool approval path" };
   };
   const permissionMode = (peer: string): PermissionMode => permissionModes.get(peer) ?? "ask";

@@ -1,10 +1,12 @@
 import { until3000MsAt10Ms as until } from "./helpers/until.ts";
 import { FakeMemoryClient } from "./fakes/mem-worker.ts";
 import { expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ADAPTERS, definitionOf, isSupportedPeer } from "../src/adapters/registry.ts";
+import { factsHook } from "../src/cli/facts-hook.ts";
 import { assign, loadRouting } from "../src/hub/routing.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
@@ -324,4 +326,164 @@ test("agy claiming hook waiters are capped and every admitted request settles af
     expect((await facts("SessionStart")).ok).toBe(false);
     release(); expect((await Promise.all(waiting)).every(result => result.ok === true)).toBe(true);
   });
+}, 10000);
+
+test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and keeps idle attribution (#1280)", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ahub-agy-policy-doing-")), root = join(home, "project"), stateDir = join(home, "state"), savedHome = process.env.HOME;
+  const savedEnv = {
+    AGENTHUB_STATE_DIR: process.env.AGENTHUB_STATE_DIR,
+    AGENTHUB_PEER_ID: process.env.AGENTHUB_PEER_ID,
+    AGENTHUB_INSTANCE_ID: process.env.AGENTHUB_INSTANCE_ID,
+    AGENTHUB_LAUNCH_ID: process.env.AGENTHUB_LAUNCH_ID,
+    AGENTHUB_HOOK_PURPOSE: process.env.AGENTHUB_HOOK_PURPOSE,
+  };
+  process.env.HOME = home;
+  const session = "ee5ab2ab-7319-4a81-82ca-bf2fc84678d0";
+  const logs = join(home, ".gemini/antigravity-cli/brain", session, ".system_generated/logs"), transcript = join(logs, "transcript_full.jsonl");
+  const artifact = join(home, ".gemini/antigravity-cli/brain", session, "notes.md");
+  mkdirSync(logs, { recursive: true }); writeFileSync(transcript, "");
+  mkdirSync(join(root, ".agenthub"), { recursive: true });
+  expect(spawnSync("git", ["-C", root, "init", "-q"]).status).toBe(0);
+  const routing = (await Bun.file(join(import.meta.dir, "../templates/routing.toml")).text())
+    .replace(/^pii_patterns = .*$/m, 'pii_patterns = ["PRIVATE-MARKER"]')
+    .replace(/^pi_backend = "mlx"$/gm, 'pi_backend = "dgx"');
+  writeFileSync(join(root, ".agenthub/routing.toml"), routing);
+  writeFileSync(join(root, "GEMINI.md"), "# rules\n");
+  writeFileSync(join(root, "ro.txt"), "readonly\n");
+  writeFileSync(join(root, "hard.txt"), "original\n");
+  linkSync(join(root, "hard.txt"), join(root, "hard-alias.txt"));
+  const config = {
+    ...DEFAULT_CONFIG,
+    roster: { agy: true },
+    batch_ms: 0,
+    protect_instruction_files: false,
+    action_policy: { enabled: true, always_ask: ["publish", "external-write", "destroy", "install"] satisfies ("publish" | "external-write" | "destroy" | "install")[], budgets: { publish: 1, "external-write": 5, destroy: 3, install: 2 } },
+    data: { ...DEFAULT_CONFIG.data, readonly: ["ro.txt"] },
+    memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false },
+    inference: { ...DEFAULT_CONFIG.inference, enabled: false, triage: false },
+    pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false },
+    snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
+    mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
+  };
+  writeFileSync(join(root, ".agenthub/config.json"), JSON.stringify(config));
+  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config });
+  const person = await ControlClient.connect(stateDir, { role: "console" });
+  const tools = await ControlClient.connect(stateDir, { role: "tools", peer: "agy" });
+  let peer: ControlClient | undefined;
+  try {
+    const admission = await person.request({ t: "native_hook_launch", op: "begin", peer: "agy" });
+    expect(admission.ok).toBe(true);
+    peer = await ControlClient.connect(stateDir, { role: "peer", peer: "agy", channel: false });
+    await until(() => daemon.bus.peers.get("agy")?.state === "idle");
+    expect((await person.request({ t: "status" })).status.actionPolicyInfo.agy).toMatchObject({
+      enforceable: false,
+      note: expect.stringContaining("no live native pre-tool hook session"),
+    });
+
+    process.env.AGENTHUB_STATE_DIR = stateDir;
+    process.env.AGENTHUB_PEER_ID = "agy";
+    process.env.AGENTHUB_INSTANCE_ID = admission.instanceId;
+    process.env.AGENTHUB_LAUNCH_ID = admission.launchId;
+    process.env.AGENTHUB_HOOK_PURPOSE = "facts";
+
+    const basePayload = { conversationId: session, transcriptPath: transcript, workspacePaths: [root], invocationNum: 0 };
+    const runHook = async (event: string, extra: Record<string, unknown> = {}) => {
+      const out = await factsHook(JSON.stringify({ ...basePayload, ...extra }), stateDir, "agy", 2000, event);
+      return out ? JSON.parse(out) : undefined;
+    };
+
+    expect(await runHook("PreInvocation")).toBeUndefined();
+    expect((await person.request({ t: "status" })).status.actionPolicyInfo.agy).toMatchObject({
+      enforceable: false,
+      note: expect.stringContaining("workspace hooks fail open and native prompt enforcement is unverified"),
+    });
+
+    // Protected project paths return deny; outside brain artifacts and normal project files do not.
+    for (const target of [
+      join(root, ".git/config"),
+      join(root, ".agenthub/config.json"),
+      join(root, ".agents/plugins/agent-hub/hooks.json"),
+      join(root, "ro.txt"),
+      join(root, "hard-alias.txt"),
+    ]) {
+      const deniedWrite = await runHook("PreToolUse", { stepIdx: 1, toolCall: { name: "write_file", args: { Path: target, Content: "x" } } });
+      expect(deniedWrite?.decision, target).toBe("deny");
+      expect(typeof deniedWrite?.reason).toBe("string");
+      const deniedMulti = await runHook("PreToolUse", { stepIdx: 2, toolCall: { name: "edit_file", args: { Path: target, Edits: [{ Target: "a", Replacement: "b" }] } } });
+      expect(deniedMulti?.decision, `${target} multi`).toBe("deny");
+    }
+    expect(await runHook("PreToolUse", { stepIdx: 3, toolCall: { name: "write_file", args: { Path: artifact, Content: "# plan\n" } } })).toBeUndefined();
+    expect(await runHook("PreToolUse", { stepIdx: 4, toolCall: { name: "write_file", args: { Path: join(root, "normal.txt"), Content: "ok\n" } } })).toBeUndefined();
+
+    // Instruction files are allowed when protect_instruction_files is false and denied once scoped_grants.protect_instructions is enabled.
+    expect(await runHook("PreToolUse", { stepIdx: 5, toolCall: { name: "edit_file", args: { Path: join(root, "GEMINI.md"), Target: "# rules", Replacement: "# updated" } } })).toBeUndefined();
+    expect((await person.request({ t: "settings_set", key: "scoped_grants.protect_instructions", value: true })).ok).toBe(true);
+    expect((await runHook("PreToolUse", { stepIdx: 5, toolCall: { name: "write_file", args: { Path: join(root, "GEMINI.md"), Content: "# blocked\n" } } }))?.decision).toBe("deny");
+
+    // Always-ask action classes return force_ask on PreToolUse; ordinary shell commands return nothing.
+    const forcedGit = await runHook("PreToolUse", { stepIdx: 6, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "git push --force origin main" } } });
+    expect(forcedGit).toEqual({ decision: "force_ask", reason: "agent-hub always-ask: publish" });
+    const forcedNpm = await runHook("PreToolUse", { stepIdx: 7, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "npm publish" } } });
+    expect(forcedNpm).toEqual({ decision: "force_ask", reason: "agent-hub always-ask: publish" });
+    expect(await runHook("PreToolUse", { stepIdx: 8, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "git status" } } })).toBeUndefined();
+
+    // update_steps drives DOING (screened for PII) and SessionStart resets it.
+    expect(await runHook("PreToolUse", {
+      stepIdx: 9,
+      toolCall: { name: "update_steps", args: { steps: [{ title: "Completed step", status: "done" }, { title: "Implement hook floor", status: "in_progress" }] } },
+    })).toBeUndefined();
+    expect((await person.request({ t: "status" })).status.peers.agy.doing).toMatchObject({ text: "Implement hook floor", source: "todo" });
+
+    expect(await runHook("PreToolUse", {
+      stepIdx: 10,
+      toolCall: { name: "update_steps", args: { steps: [{ title: "Handle PRIVATE-MARKER data", status: "in_progress" }] } },
+    })).toBeUndefined();
+    expect((await person.request({ t: "status" })).status.peers.agy.doing).toMatchObject({ text: "[private]", source: "todo" });
+
+    expect(await runHook("PreToolUse", {
+      stepIdx: 11,
+      toolCall: { name: "update_steps", args: { steps: [{ title: "All done", status: "done" }] } },
+    })).toBeUndefined();
+    expect((await person.request({ t: "status" })).status.peers.agy.doing).toBeUndefined();
+
+    expect(await runHook("PreToolUse", {
+      stepIdx: 12,
+      toolCall: { name: "update_steps", args: { steps: [{ title: "Keep working", status: "in_progress" }] } },
+    })).toBeUndefined();
+    expect((await person.request({ t: "status" })).status.peers.agy.doing).toMatchObject({ text: "Keep working", source: "todo" });
+    expect(await runHook("SessionStart")).toBeUndefined();
+    expect((await person.request({ t: "status" })).status.peers.agy.doing).toBeUndefined();
+
+    // PostToolUse arriving while idle must not overwrite previous turn's attribution for a late-flushed usage row.
+    const op = async (client: ControlClient, name: string, args: unknown) => (await client.request({ t: "task", op: name, args })).text as string;
+    await op(person, "hub_task_propose", { title: "agy first", class: "implement", owner: "agy" });
+    await op(peer, "hub_task_accept", { id: 1 });
+    await tools.request({ t: "native_facts", event: "PreInvocation", payload: basePayload, nativeInstanceId: admission.instanceId, nativeLaunchId: admission.launchId });
+    writeFileSync(transcript, JSON.stringify({ step_index: 2, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "turn 1 done" }) + "\n");
+    await tools.request({ t: "native_facts", event: "Stop", payload: { ...basePayload, fullyIdle: true, terminationReason: "NO_TOOL_CALL" }, nativeInstanceId: admission.instanceId, nativeLaunchId: admission.launchId });
+    await until(() => daemon.bus.peers.get("agy")?.state === "idle");
+
+    await op(person, "hub_task_cancel", { id: 1, reason: "switch task" });
+    await op(person, "hub_task_propose", { title: "agy second", class: "implement", owner: "agy" });
+    await op(peer, "hub_task_accept", { id: 2 });
+    await tools.request({ t: "native_facts", event: "PostToolUse", payload: { ...basePayload, stepIdx: 13, toolCall: { name: "read_file", args: { Path: join(root, "normal.txt") } } }, nativeInstanceId: admission.instanceId, nativeLaunchId: admission.launchId });
+    appendFileSync(transcript, JSON.stringify({ step_index: 3, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-12-15T00:00:00Z", input_tokens: 150, output_tokens: 25, content: "late flush" }) + "\n");
+    await tools.request({ t: "native_facts", event: "PreInvocation", payload: basePayload, nativeInstanceId: admission.instanceId, nativeLaunchId: admission.launchId });
+    const usage = readEvents(join(stateDir, "events.jsonl")).filter((ev: any) => ev.type === "usage" && ev.peer === "agy" && ev.source === "agy_transcript");
+    expect(usage).toMatchObject([{ inputTokens: 150, outputTokens: 25, totalTokens: 175, task: 1, attribution: "single_open" }]);
+
+    expect((await person.request({ t: "native_hook_launch", op: "end", peer: "agy", launchId: admission.launchId })).ok).toBe(true);
+    expect((await person.request({ t: "status" })).status.actionPolicyInfo.agy).toMatchObject({
+      enforceable: false,
+      note: expect.stringContaining("no live native pre-tool hook session"),
+    });
+  } finally {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    peer?.close(); tools.close(); person.close(); await daemon.stop();
+    if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
+    rmSync(home, { recursive: true, force: true });
+  }
 }, 10000);

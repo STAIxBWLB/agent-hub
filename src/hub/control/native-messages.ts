@@ -2,6 +2,7 @@
 import { isWsPeer } from "../../adapters/channel-peer.ts";
 import { isLocalPeer } from "../../adapters/local-worker.ts";
 import { isFixedBuiltinDefinition } from "../../adapters/registry.ts";
+import type { NativeFactsInput, NativeHookDecision } from "../../adapters/registry-types.ts";
 import { projectFileTool, scopedWriteBlocked } from "../../cli/facts-hook.ts";
 import { classifyPeerCommand, cliCommandLabel } from "../../cli/identity.ts";
 import { shellQuote } from "../../cli/terminal-recovery.ts";
@@ -20,6 +21,8 @@ import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-
 import { instructedRuntimeAllowed } from "../instructed-runtime.ts";
 import { MAX_PROMPT_BYTES } from "../instruction-receipt.ts";
 import { reviewCaptureExcluded } from "../memory-policy.ts";
+import { insideRoot, matchesPolicy, policyRealPath } from "../path-policy.ts";
+import { hardLinked, isAgentConfigPath, isHubWritePath, isInstructionPath } from "../permission-paths.ts";
 import { eventTurnId } from "../turn-attribution.ts";
 import { ClaudeTodoSource, readAiTitle } from "../peer-doing.ts";
 import { normalizeClaudeObservation } from "../progress.ts";
@@ -29,7 +32,7 @@ import { readClaudeTranscriptCompletion, waitForClaudeCompletion } from "../usag
 import { createHash } from "node:crypto";
 import { chmodSync, closeSync, openSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import type { TaskAttribution } from "../attribution.ts";
 import type { Sock } from "../daemon.ts";
 import type { PeerId } from "../envelope.ts";
@@ -190,6 +193,46 @@ export function nativeHookLaunchMessage(scope: DaemonScope, m: ControlMessage): 
   catch (error) { return void reply({ ok: false, error: (error as Error).message }); }
 }
 
+function nativeProtectedWriteReason(tool: string, input: Record<string, unknown>, projectRoot: string, protectInstructions: boolean, readOnly: string[]): string | undefined {
+  if (tool !== "Write" && tool !== "Edit" && tool !== "MultiEdit") return undefined;
+  const filePath = input.file_path;
+  if (typeof filePath !== "string" || !filePath) return undefined;
+  try {
+    const root = realPath(projectRoot), requested = resolve(root, filePath), lexical = relative(root, requested);
+    const resolvedTarget = policyRealPath(requested), canonical = relative(root, resolvedTarget);
+    const inside = (rel: string) => rel !== "" && insideRoot(rel);
+    if (isHubWritePath(resolvedTarget) || (inside(lexical) && isHubWritePath(lexical)) || (inside(canonical) && isHubWritePath(canonical))) {
+      return "agent-hub policy: .git and .agenthub paths are protected";
+    }
+    const inProject = inside(lexical) || inside(canonical);
+    if (!inProject) return undefined;
+    if ((inside(lexical) && isAgentConfigPath(lexical)) || (inside(canonical) && isAgentConfigPath(canonical))) {
+      return "agent-hub policy: agent configuration paths are protected";
+    }
+    if (protectInstructions && ((inside(lexical) && isInstructionPath(lexical)) || (inside(canonical) && isInstructionPath(canonical)))) {
+      return "agent-hub policy: instruction files are protected";
+    }
+    if (hardLinked(resolvedTarget)) return "agent-hub policy: hard-linked file writes are blocked";
+    if (matchesPolicy(root, filePath, readOnly, true)) return "agent-hub policy: path is read-only";
+    return undefined;
+  } catch {
+    return "agent-hub policy: target path could not be verified";
+  }
+}
+
+function observeNativeDoing(scope: DaemonScope, peer: PeerId, native: NativeFactsInput): void {
+  try {
+    if (native.event === "SessionStart") { scope.observeDoing(peer, "reset"); return; }
+    if (native.event === "PreToolUse" && native.tool === "update_steps" && Array.isArray(native.input.steps)) {
+      const active = native.input.steps.find(step => step && typeof step === "object" && !Array.isArray(step)
+        && (step as Record<string, unknown>).status === "in_progress"
+        && typeof (step as Record<string, unknown>).title === "string"
+        && ((step as Record<string, unknown>).title as string).trim().length > 0) as Record<string, unknown> | undefined;
+      scope.observeDoing(peer, "todo", active ? active.title : undefined);
+    }
+  } catch { /* display observation never breaks a native hook reply */ }
+}
+
 export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void {
   const { c, msg, reply } = m;
   const peer = c.peer, port = peer ? scope.definitionOf(peer)?.hooks?.factsHook : undefined;
@@ -266,6 +309,7 @@ export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void 
       scope.activeAt.set(peer, Date.now()); owner.nativeStarted(native.sessionId);
     }
     owner.bindNativeSession(native.sessionId);
+    observeNativeDoing(scope, peer, native);
     const startsTurn = (native.event === "PreInvocation" || native.event === "PreToolUse") && (!launch.active || native.event === "PreInvocation" && native.invocation === 0);
     if (native.event === "PreInvocation" || native.event === "PreToolUse") {
       if (startsTurn) {
@@ -286,7 +330,7 @@ export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void 
       acknowledge(readback, activeCtx);
     }
     const stopCtx = { hubTurnId: scope.turns.get(peer)?.id ?? scope.agyTurnContext.get(launch)?.hubTurnId, baseline: launch.baseline ?? -1, attribution: scope.taskAttribution(peer) };
-    scope.agyTurnContext.set(launch, stopCtx);
+    if (launch.active) scope.agyTurnContext.set(launch, stopCtx);
     if (native.event === "Stop" && native.terminationReason !== undefined) {
       if (!launch.active || native.fullyIdle !== true) return void reply({ ok: false });
       const terminalReason = ({ USER_CANCELED: "user_canceled", ERROR: "error", MAX_INVOCATIONS: "max_invocations", MAX_FORCED_INVOCATIONS: "max_forced_invocations", MAX_TOKEN_BUDGET_EXCEEDED: "max_token_budget_exceeded", TERMINAL_STEP_TYPE: "terminal_step_type", TERMINAL_CUSTOM_HOOK: "terminal_custom_hook" } as const)[native.terminationReason];
@@ -343,13 +387,28 @@ export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void 
     const waiting = scope.bus.queued(peer), important = scope.bus.queuedImportant(peer);
     const inboxHint = modelBoundary && waiting ? `[agent-hub: ${waiting} message(s) waiting${important ? ` (${important} important)` : ""}; call hub_inbox]` : undefined;
     const offered = offeredFacts || inboxHint ? { ...(offeredFacts ?? {}), text: [offeredFacts?.text, inboxHint].filter(Boolean).join("\n") } : undefined;
+    let decision: NativeHookDecision | undefined;
+    if (native.event === "PreToolUse" && port.preToolPolicy === true) {
+      const writeRoot = scope.executionRoot(peer) ?? scope.opts.cwd;
+      const protectedReason = nativeProtectedWriteReason(native.tool, native.input, writeRoot, scope.config.protect_instruction_files, scope.config.data?.readonly ?? []);
+      if (protectedReason) {
+        decision = { decision: "deny", reason: protectedReason };
+      } else {
+        try {
+          const classes = claudeActionClasses(scope.actionBudgets, native.tool, native.input, writeRoot, scope.floorFacts(peer));
+          if (classes.length) decision = { decision: "force_ask", reason: `agent-hub always-ask: ${classes.join(", ")}` };
+        } catch {
+          decision = { decision: "force_ask", reason: "agent-hub always-ask: policy check failed" };
+        }
+      }
+    }
     // The decoded native read (agy view_file or read_file, as `Read`) is a peer fact: its target is observed before it runs and the
     // view moves after it. Nothing is offered here: agy's hook encodes an offer only on SessionStart/PreInvocation.
     if (launch.active && current() && (native.event === "PreToolUse" || native.event === "PostToolUse"))
       scope.tasks.skillReads?.hook(scope.turns.get(peer), native.phase, native.toolUseId, native.tool, native.input);
-    if (scope.factsOn() && native.event === "PreToolUse") scope.factsFor(peer).preTool(peer, native.toolUseId, native.tool, native.input);
+    if (scope.factsOn() && native.event === "PreToolUse" && decision?.decision !== "deny") scope.factsFor(peer).preTool(peer, native.toolUseId, native.tool, native.input);
     if (scope.factsOn() && native.event === "PostToolUse") scope.factsFor(peer).postTool(peer, native.toolUseId, native.tool, native.input);
-    return void reply({ ok: true, ...(offered ? { text: offered.text } : {}) });
+    return void reply({ ok: true, ...(offered ? { text: offered.text } : {}), ...(decision ? { decision } : {}) });
   };
   if (owner.claiming) {
     void owner.waitForAttach(launch.generation).then(attached => {
