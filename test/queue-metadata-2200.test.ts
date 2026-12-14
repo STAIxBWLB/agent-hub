@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { queueMessage } from "../src/hub/control/delivery-messages.ts";
 import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
@@ -95,16 +96,17 @@ test("#2200 list still rejects malformed retained envelopes and legacy metadata,
   const bus = new Bus({ journal });
   const writer = new Database(journal.file);
   try {
-    const original = inspect(bus);
+    const [original] = inspect(bus).deliveries as { revision: number }[];
     for (const [field, invalid] of [["originals", "{"], ["out_json", JSON.stringify([{ ...env("out"), hop: 5 }])],
       ["originals", JSON.stringify([{ ...env("x"), refs: { paths: [42] } }])], ["failure_cause", "bogus"], ["attempt", 101]] as const) {
       const row = writer.query("SELECT * FROM deliveries WHERE id='legacy'").get() as Record<string, string | number | null>;
-      const update = writer.query("UPDATE deliveries SET " + field + "=? WHERE id='legacy'");
+      const update = writer.query("UPDATE deliveries SET " + field + "=?, revision=revision+1 WHERE id='legacy'");
       update.run(invalid);
       expect(inspect(bus, { peer: "other" })).toEqual({ ok: true, deliveries: [] });
       expect(() => inspect(bus)).toThrow();
+      expect(() => new Bus({ journal })).toThrow();
       update.run(row[field]!);
-      expect(inspect(bus)).toEqual(original);
+      expect(inspect(bus)).toEqual({ ok: true, deliveries: [{ ...original, revision: Number(row.revision) + 2 }] });
     }
   } finally { writer.close(); }
 });
@@ -168,15 +170,58 @@ test("#2200 metadata follows pruning, transition, resolution and rollback withou
   expect(JSON.stringify(inspect(bus, { all: true }))).not.toContain("canary");
 });
 
+function trackDecodes(journal: DeliveryJournal) {
+  const list = journal.list.bind(journal), get = journal.get.bind(journal);
+  const decoded: string[] = [];
+  journal.list = peer => { const rows = list(peer); decoded.push(...rows.map(row => row.id)); return rows; };
+  journal.get = id => { const row = get(id); if (row) decoded.push(id); return row; };
+  return decoded;
+}
+
+test("#2200 Board commits on another connection never decode unchanged deliveries", () => {
+  const { journal, put } = fixture();
+  const board = new Board(journal.file);
+  close.push(() => board.close());
+  put("one", "completed", [{ ...env("one"), body: "x".repeat(4096) }]);
+  put("two", "completed", [env("two")], { peer: "away" });
+  const bus = new Bus({ journal });
+  const original = inspect(bus);
+  const decoded = trackDecodes(journal);
+  for (const query of [{}, { peer: "worker" }, { all: true }]) {
+    const before = inspect(bus, query);
+    board.propose("user", { title: "unrelated fixture", class: "implement" });
+    expect(inspect(bus, query)).toEqual(before);
+  }
+  expect(inspect(bus)).toEqual(original);
+  expect(decoded).toEqual([]);
+});
+
+test("#2200 the first disposition after interruption can reuse the recovered row's revision", () => {
+  const { journal, put } = fixture();
+  put("retained", "completed", [env("retained")]);
+  put("interrupted", "accepted", [env("active")]);
+  journal.close();
+  const recovered = new DeliveryJournal({ file: journal.file, projectRoot: journal.projectRoot, projectId: journal.projectId, instanceId: "recovered" });
+  close.push(() => recovered.close());
+  const bus = new Bus({ journal: recovered });
+  const held = recovered.get("interrupted")!;
+  expect(held.state).toBe("needs_review");
+  expect(inspect(bus).deliveries).toContainEqual(expect.objectContaining({ id: held.id, state: held.state }));
+  const settled = recovered.resolve(held.id, held.revision, "discard", "fixture");
+  expect(settled.revision).toBe(held.revision);
+  const decoded = trackDecodes(recovered);
+  expect(inspect(bus, { all: true }).deliveries).toContainEqual(expect.objectContaining({
+    id: held.id, state: "discarded", revision: settled.revision, updatedAt: settled.updatedAt,
+  }));
+  expect(decoded).toEqual([held.id]);
+});
+
 test("#2200 peer-scoped refresh keeps the other peers' validated rows and rechecks changed history", () => {
   const { journal, put } = fixture();
   put("one", "completed", [env("one")]);
   put("two", "completed", [env("two")], { peer: "away" });
   const bus = new Bus({ journal });
-  const list = journal.list.bind(journal), get = journal.get.bind(journal);
-  const decoded: string[] = [];
-  journal.list = peer => { const rows = list(peer); decoded.push(...rows.map(row => row.id)); return rows; };
-  journal.get = id => { const row = get(id); if (row) decoded.push(id); return row; };
+  const decoded = trackDecodes(journal);
   put("three", "completed", [env("three")]);
   expect(inspect(bus, { peer: "away" }).deliveries).toHaveLength(1);
   expect(decoded).toEqual([]);
@@ -184,8 +229,9 @@ test("#2200 peer-scoped refresh keeps the other peers' validated rows and rechec
   expect(decoded).toEqual(["three"]);
   const writer = new Database(journal.file);
   try {
-    writer.query("UPDATE deliveries SET originals=? WHERE id='one'").run(JSON.stringify([{ ...env("updated"), priority: "important" }]));
+    writer.query("UPDATE deliveries SET originals=?, revision=revision+1 WHERE id='one'").run(JSON.stringify([{ ...env("updated"), priority: "important" }]));
     expect(inspect(bus, { peer: "worker" }).deliveries).toContainEqual(expect.objectContaining({ id: "one", envelopeIds: ["updated"], important: true }));
+    expect(decoded).toEqual(["three", "one"]);
     const count = decoded.length;
     expect(inspect(bus, { peer: "worker" }).deliveries).toHaveLength(2);
     expect(decoded).toHaveLength(count);

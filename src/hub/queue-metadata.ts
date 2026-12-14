@@ -22,9 +22,20 @@ function stamp(db: Database, project: string) {
   return { ...row, data_version };
 }
 
-/** Only cache projections of fully decoded rows. A journal write advances the affected row's revision.
- * Another connection can replace even a legacy payload without advancing it, so revalidate after external
- * commits. Never publish a cache from inside a transaction that could still roll back. */
+/** The journal never edits either envelope array in place. After recoverInterrupted increments just
+ * the row revision, the next transition can reuse that number. Compare the mutable list fields too. */
+type DeliveryKey = Pick<QueueMetadata, "id" | "peer" | "revision" | "state" | "createdAt" | "updatedAt"> & {
+  failureCause: string | null;
+  grouped: number | null;
+};
+
+function matches(row: QueueMetadata, key: DeliveryKey): boolean {
+  return row.revision === key.revision && row.peer === key.peer && row.state === key.state
+    && row.createdAt === key.createdAt && row.updatedAt === key.updatedAt
+    && row.failureCause === (key.failureCause ?? undefined) && row.grouped === (key.grouped === 1);
+}
+
+/** Only cache projections of fully decoded rows. Never publish a cache from a transaction that could roll back. */
 export class QueueMetadataIndex {
   private rows: QueueMetadata[] = [];
   private seen?: ReturnType<typeof stamp>;
@@ -45,21 +56,21 @@ export class QueueMetadataIndex {
     const project = journal.projectId;
     return db.transaction(() => {
       const now = stamp(db, project), prior = this.seen;
-      const sameWriter = prior !== undefined && now.data_version === prior.data_version;
       const covered = this.onlyPeer === undefined || this.onlyPeer === peer;
-      if (covered && sameWriter && now.changes === prior.changes) {
+      if (covered && prior && now.data_version === prior.data_version && now.changes === prior.changes && now.revision === prior.revision) {
         return peer === undefined ? this.rows.slice() : this.rows.filter(row => row.peer === peer);
       }
-      // After a local journal mutation, only new or revised deliveries need their two arrays decoded.
-      // An external change or an untracked local write requires full validation within the requested scope.
-      if (sameWriter && (now.revision > prior.revision || now.changes === prior.changes)) {
+      // data_version also changes on unrelated board and usage writes to hub.db. Reconcile keys
+      // after a commit on either connection, decoding only new or changed rows in the requested scope.
+      if (prior) {
         const saved = new Map(this.rows.map(row => [row.id, row]));
-        const keys = db.query("SELECT id,peer,revision FROM deliveries WHERE project_id=? ORDER BY created_at,id")
-          .all(project) as { id: string; peer: string; revision: number }[];
+        const keys = db.query(`SELECT id,peer,revision,state,created_at AS createdAt,updated_at AS updatedAt,
+          failure_cause AS failureCause,reason GLOB 'grouped into delivery *' AS grouped
+          FROM deliveries WHERE project_id=? ORDER BY created_at,id`).all(project) as DeliveryKey[];
         const refreshed: QueueMetadata[] = [];
         for (const key of keys) {
           const known = saved.get(key.id);
-          if (known && known.revision === key.revision) refreshed.push(known);
+          if (known && matches(known, key)) refreshed.push(known);
           else if (peer === undefined || key.peer === peer) refreshed.push(queueMetadata(journal.get(key.id)!));
         }
         this.rows = refreshed;
