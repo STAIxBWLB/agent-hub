@@ -35,6 +35,10 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
       const openTurn = fresh ? scope.openTurn(audit.peer) : undefined;
       const turn = eventTurnId(openTurn, openTurn, audit.at);
       if (turn) attribution.turn = turn;
+      else if (attribution.attribution === "launch_env") {
+        delete attribution.task;
+        attribution.attribution = "unattributed";
+      }
       if (!scope.event({ type: "agent_cli", peer: audit.peer, command: audit.command, refused, ...(delegated ? { delegated: true } : {}), ...(audit.instructed ? { instructed: true } : {}), ...attribution })) {
         throw new Error("CLI audit event was not retained");
       }

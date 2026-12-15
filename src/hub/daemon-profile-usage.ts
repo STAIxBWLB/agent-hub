@@ -6,6 +6,7 @@ import { claudeReportedTokens, readClaudeTranscriptUsage } from "./usage.ts";
 import { lstatSync } from "node:fs";
 import { type Bus } from "./bus.ts";
 import { type TaskAttribution } from "./attribution.ts";
+import { eventTurnId, type OpenHubTurn } from "./turn-attribution.ts";
 import { type PeerId } from "./envelope.ts";
 import { VERSION } from "../version.ts";
 import type { DaemonOptions } from "./daemon.ts";
@@ -15,7 +16,7 @@ import type { HubEvent, StampedEvent } from "./events.ts";
 import type { readStartupEventSeeds } from "./startup-event-seeds.ts";
 
 interface DaemonProfileUsageScope {
-  readonly addTokens: (peer: PeerId, n: number, task?: number) => number;
+  readonly addTokens: (peer: PeerId, n: number, task?: number, measured?: TaskAttribution) => number;
   readonly bus: Bus;
   readonly channelPeers: string[];
   readonly claudeSession: (peer: string) => { sessionId?: string; transcriptPath?: string; launchId?: string; };
@@ -24,6 +25,7 @@ interface DaemonProfileUsageScope {
   readonly definitionOf: (peer: string) => AdapterDefinition | undefined;
   readonly event: (e: HubEvent) => boolean;
   readonly intervals: NodeJS.Timeout[];
+  readonly openTurn: (peer: PeerId) => OpenHubTurn | undefined;
   readonly opts: DaemonOptions;
   readonly startupEvents: StampedEvent[];
   readonly startupSeeds: ReturnType<typeof readStartupEventSeeds>;
@@ -61,12 +63,22 @@ export function createDaemonProfileUsage(scope: DaemonProfileUsageScope) {
   const collectClaudeUsage = () => { for (const peer of scope.channelPeers) {
     const session = scope.claudeSession(peer);
     if (!session.sessionId || !session.transcriptPath) continue;
+    const origin = scope.openTurn(peer);
     for (const record of readClaudeTranscriptUsage(session.sessionId, session.transcriptPath)) {
       if (claudeNativeUsageSeen.has(record.id)) continue;
       claudeNativeUsageSeen.add(record.id);
+      // Advisory channels can run without native turn hooks. Preserve their write-time board fallback,
+      // but never give a delayed row the task or turn of a newer, observed turn.
+      const at = record.at ? Date.parse(record.at) : NaN;
+      const current = scope.openTurn(peer);
+      const turn = at <= Date.now() ? eventTurnId(origin, current, at) : undefined;
+      const live = scope.taskAttribution(peer);
+      const untracked = !origin && !current && live.turn === undefined && live.attribution === "single_open";
+      const measured: TaskAttribution = turn ? { ...live, turn } : untracked ? live
+        : { attribution: "unattributed", ...(live.pii ? { pii: true } : {}) };
       const reported = claudeReportedTokens(record.usage);
-      if (reported !== undefined) scope.addTokens(peer, reported);
-      scope.event({ type: "usage", peer, source: "claude_transcript", id: record.id, ...record.usage, ...scope.taskAttribution(peer), ...(record.servedModel ? { servedModel: record.servedModel } : {}), ...(record.at ? { measuredAt: record.at } : {}) });
+      if (reported !== undefined) scope.addTokens(peer, reported, undefined, measured);
+      scope.event({ type: "usage", peer, source: "claude_transcript", id: record.id, ...record.usage, ...measured, ...(record.servedModel ? { servedModel: record.servedModel } : {}), ...(record.at ? { measuredAt: record.at } : {}) });
     }
   } };
   const claudeUsageTimer = setInterval(collectClaudeUsage, 2000);

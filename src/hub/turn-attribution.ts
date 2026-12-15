@@ -40,14 +40,20 @@ export function turnAttribution(envs: readonly Envelope[], options: { task?: num
     ...(envs.some(env => env.private) ? { private: true } : {}), ...(options.cloud ? { cloud: true } : {}) };
 }
 
+/** The task the host may put in this launch's environment. Never read it back from a child. */
+export function launchHintTask(context?: TurnAttribution): number | undefined {
+  if (context?.private && context.cloud) return undefined;
+  const task = context?.task;
+  return task !== undefined && Number.isSafeInteger(task) && task > 0 ? task : undefined;
+}
+
 /** Strip inherited/configured hints and add only validated host-provided values. */
 export function applyTurnAttribution(source: NodeJS.ProcessEnv, context?: TurnAttribution): NodeJS.ProcessEnv {
   const env = { ...source };
   delete env.AGENTHUB_TASK_ID; delete env.AGENTHUB_ATTEMPT_ID; delete env.AGENTHUB_TRIGGER;
-  const hidden = context?.private === true && context.cloud === true;
-  const hasTask = !hidden && context?.task !== undefined && Number.isSafeInteger(context.task) && context.task > 0;
-  if (hasTask) env.AGENTHUB_TASK_ID = String(context!.task);
-  if (hasTask && typeof context?.attempt === "string" && /^ra-[0-9a-f]{12}$/.test(context.attempt)) env.AGENTHUB_ATTEMPT_ID = context.attempt;
+  const task = launchHintTask(context);
+  if (task !== undefined) env.AGENTHUB_TASK_ID = String(task);
+  if (task !== undefined && typeof context?.attempt === "string" && /^ra-[0-9a-f]{12}$/.test(context.attempt)) env.AGENTHUB_ATTEMPT_ID = context.attempt;
   if (context?.trigger && ["assign", "review", "message", "manual", "schedule"].includes(context.trigger)) env.AGENTHUB_TRIGGER = context.trigger;
   return env;
 }

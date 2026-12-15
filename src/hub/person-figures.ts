@@ -5,7 +5,7 @@ import type { StampedEvent } from "./events.ts";
  * One accumulator serves `ahub report --by task` and the research record, so the two cannot show different numbers. Ids, counts and recorded durations only: none of these events holds a
  * prompt, an option, a command or an answer.
  *
- * - An interaction counts for a task only when its event names one (`attribution` of `delivery` or `single_open`). `unattributed` is counted apart and never folded into a task.
+ * - An interaction counts for a task only when its event names one (`attribution` of `delivery`, `launch_env` or `single_open`). `unattributed` is counted apart and never folded into a task.
  * - Unknown is null, never 0: a log with no attributed person event at all (written before this version, or by a hub that never saw one) says nothing about any task, so every figure is null.
  * - Minutes: `latencyMs.sum` adds only recorded latencies of PERSON-answered permissions and questions (an answer with a `surface`: the console, the dashboard, the terminal, acon). A person
  *   answer with no latency reading raises `n` and `unknown` and adds nothing to `sum`. An automatic answer, an expiry and a cancellation are counted but are not the person's minutes.
@@ -86,4 +86,4 @@ export const startsAttribution = (e: StampedEvent): boolean => e.type === "hub_s
 
 /** The task an attributed event names, or undefined for an unattributed or pre-attribution one. */
 export const personTask = (e: PersonEvent): number | undefined =>
-  (e.attribution === "delivery" || e.attribution === "single_open") && typeof e.task === "number" && Number.isSafeInteger(e.task) && e.task > 0 ? e.task : undefined;
+  (e.attribution === "delivery" || e.attribution === "launch_env" || e.attribution === "single_open") && typeof e.task === "number" && Number.isSafeInteger(e.task) && e.task > 0 ? e.task : undefined;

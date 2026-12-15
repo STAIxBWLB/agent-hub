@@ -1,4 +1,5 @@
 import type { ActivityKind } from "./peer-activity.ts";
+import { launchHintTask, type TurnAttribution } from "./turn-attribution.ts";
 import type { DeliveryFailureCause } from "./delivery-failure.ts";
 import type { Envelope, EnvelopeOpts, PeerId, PeerState } from "./envelope.ts";
 import type { PermissionMode } from "./permission-mode.ts";
@@ -52,6 +53,8 @@ export interface FrontendProxyPort {
 
 export interface PeerAdapter {
   readonly id: PeerId;
+  /** Host launch hint for accounting at the busy transition. Never task authority. */
+  readonly launchHintTask?: number;
   /** Fixed builtin only. Synchronously compare the caller's home in memory. Undefined delegates to the next-launch comparison. */
   compareQuotaHome?(callerHome: string | undefined): "same" | "different" | "unknown" | undefined;
   /** Fixed builtin only. Ask the current process for a bounded quota reading after a saved renewal. */
@@ -206,13 +209,16 @@ export abstract class BasePeer implements PeerAdapter {
     this.nextWatchdogMs = ms;
   }
 
-  protected setState(next: PeerState): void {
+  private launchTask?: number;
+  get launchHintTask(): number | undefined { return this.launchTask; }
+  protected setState(next: PeerState, launch?: TurnAttribution): void {
     if (next === "busy") {
       if (this._state !== "busy" && this.nextWatchdogMs !== undefined) this.watchdogMs = this.nextWatchdogMs;
       this.touch();
     }
     else this.clearWatchdog();
     if (next === this._state) return;
+    this.launchTask = next === "busy" ? launchHintTask(launch) : undefined;
     this._state = next;
     this.onState?.(next);
   }

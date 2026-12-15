@@ -203,6 +203,14 @@ export class ClaudeImplementerPeer extends BasePeer {
     void work.finally(() => { if (this.stopping === work) { this.stopping = undefined; this.stoppingTarget = undefined; } }).catch(() => {});
     return work;
   }
+  private launchAttribution(envs: Envelope[], task?: number) {
+    const context = turnAttribution(envs, { task, cloud: true, scheduled: this.options.scheduledTask });
+    if (task !== undefined) {
+      try { if (this.options.taskHintAllowed?.(task) !== true) context.private = true; }
+      catch { context.private = true; }
+    }
+    return context;
+  }
   async deliver(envs: Envelope[], deliveryId?: string): Promise<void> {
     if (this.state !== "idle" || this.owned || this.running || this.stopping) throw new Error("Claude implementer is not idle");
     if (envs.some(env => env.private)) throw new Error("Claude implementer refuses private delivery");
@@ -217,7 +225,8 @@ export class ClaudeImplementerPeer extends BasePeer {
       group.envs.push(env);
     }
     const generation = this.generation; this.deliveryId = deliveryId; this.inputReleased = false;
-    this.abort = new AbortController(); this.setState("busy");
+    this.abort = new AbortController();
+    this.setState("busy", groups.length === 1 ? this.launchAttribution(envs, groups[0]!.task) : undefined);
     let selection: ModelOverrideSelection | undefined, modelFailure: Error | undefined;
     try {
       selection = this.options.getModelOverride?.();
@@ -263,10 +272,8 @@ export class ClaudeImplementerPeer extends BasePeer {
         const mcp = JSON.stringify({ mcpServers: { "agent-hub": { command: process.execPath, args: ["run", this.options.server], env } } });
         let result = false, failed = false;
         if (!current() || !this.binding?.() || group.envs.some(env => env.private || !this.options.admit(env))) throw new Error("Claude implementer admission changed before child start");
-        let taskPrivate = group.task !== undefined;
-        try { if (group.task !== undefined) taskPrivate = this.options.taskHintAllowed?.(group.task) !== true; } catch { /* Unknown is private. */ }
-        const attribution = turnAttribution(group.envs, { task: group.task, cloud: true, scheduled: this.options.scheduledTask });
-        if (taskPrivate) attribution.private = true;
+        // Recheck cloud eligibility at child start even though accounting took its snapshot at busy.
+        const attribution = this.launchAttribution(group.envs, group.task);
         // agent-suite v1 applies no overrides to existing sessions. Keep persistent task homes
         // stable from their first child so a later resume can find the transcript.
         const plan = turn.resume ? undefined : this.launchPlan;
