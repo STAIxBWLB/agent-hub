@@ -1,7 +1,7 @@
 // #1280: the write policy a managed native pre-tool hook (agy) applies before a call runs. The hub's own write rules
 // live here so the control handler keeps only the decision it sends back.
 import { isAbsolute, relative, resolve } from "node:path";
-import { shellCommandTargets } from "./shell-targets.ts";
+import { shellCommandTargets, type ShellTarget } from "./shell-targets.ts";
 import { insideRoot, matchesPolicy, policyRealPath } from "./path-policy.ts";
 import { hardLinked, isAgentConfigPath, isHubWritePath, isInstructionPath } from "./permission-paths.ts";
 import { realPath } from "./project.ts";
@@ -53,17 +53,22 @@ function nativeShellBase(input: Record<string, unknown>, projectRoot: string): s
  * (`cp`/`mv`/`tee`/`install`/`sed -i`) and deny those, and stop asking for a word that is only read.
  */
 function nativeShellWriteReason(input: Record<string, unknown>, projectRoot: string, protectInstructions: boolean, readOnly: string[]): NativeWritePolicy | undefined {
-  const targets = shellCommandTargets("Bash", input);
-  if (!targets) return { decision: "force_ask", reason: POLICY_SHELL_UNVERIFIED };
   const base = nativeShellBase(input, projectRoot);
-  for (const target of targets.writes) {
-    const reason = nativeTargetReason(target, projectRoot, base, protectInstructions, readOnly, "write");
-    if (reason) return reason;
-  }
-  for (const word of targets.words) {
-    const reason = nativeTargetReason(word, projectRoot, base, protectInstructions, readOnly, "word");
-    if (reason) return reason;
-  }
+  const targets = shellCommandTargets("Bash", input, [base]);
+  if (!targets) return { decision: "force_ask", reason: POLICY_SHELL_UNVERIFIED };
+  // A target is judged under every cwd its line may have reached: an absolute one needs none, a relative one under an unsettled cwd
+  // asks rather than passing, and a protected one under any settled cwd is denied (and asks, for a word).
+  const judge = (item: ShellTarget, mode: "write" | "word"): NativeWritePolicy | undefined => {
+    if (isAbsolute(item.target)) return nativeTargetReason(item.target, projectRoot, base, protectInstructions, readOnly, mode);
+    if (!item.cwds.length || item.cwds.includes("")) return { decision: "force_ask", reason: POLICY_SHELL_UNVERIFIED };
+    for (const cwd of item.cwds) {
+      const reason = nativeTargetReason(item.target, projectRoot, cwd, protectInstructions, readOnly, mode);
+      if (reason) return reason;
+    }
+    return undefined;
+  };
+  for (const item of targets.writes) { const reason = judge(item, "write"); if (reason) return reason; }
+  for (const item of targets.words) { const reason = judge(item, "word"); if (reason) return reason; }
   return undefined;
 }
 

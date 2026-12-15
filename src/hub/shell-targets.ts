@@ -1,26 +1,47 @@
-// #1280 AREV round 3: the shell write-target reader, kept out of action-class.ts so the classifier module stays under its
-// 800-line structure budget. It reads the tokenizer's full parse (`parseCommands`), never the prefix `commands()` returns.
+// #1280: the shell write-target reader, kept out of action-class.ts for its 800-line structure budget. It reads the tokenizer's full
+// parse (`parseCommands`) and the classifier's own cwd step (`stepCwd`), so every target is judged under the directory its line reached.
 import { basename } from "node:path";
 import { asRecord as object } from "../primitives.ts";
-import { OPAQUE, SHELL_TOOLS, parseCommands, unwrapped, type Command } from "./action-class.ts";
+import { OPAQUE, SHELL_TOOLS, parseCommands, stepCwd, unwrapped, type Command } from "./action-class.ts";
+
+/** A target and the cwd candidates of the command that names it: an empty string is a directory the line could not settle. */
+export type ShellTarget = { target: string; cwds: string[] };
+
+/** A program-level directory switch: the line's files move where the shell's own cwd does not. */
+const DIRECTORY_SWITCHES = new Set(["-C", "--chdir", "--directory", "--git-dir", "--work-tree"]);
 
 /**
- * The write targets a shell call's redirects name, and every other word it runs: undefined when the call is not a shell, is unreadable, or
- * did not fully parse (a here-document, an unterminated quote) — unverified, never "no target". A wrapper's own string (`sh -c '...'`)
- * is read as classifyAction reads one. ponytail: past depth 2 it asks; teaching the tokenizer the unread forms is the upgrade path.
+ * The write targets a shell call's redirects name, and every other word it runs, each with the cwds it runs under: undefined when the
+ * call is not a shell, is unreadable, or did not fully parse (a here-document, an unterminated quote) — unverified, never "no target".
+ * A wrapper's own string (`sh -c '...'`) and a substitution start from the cwd of the command that holds them, and their `cd` does not
+ * flow back out, as in `sequence()`/`classify()`.
+ * ponytail: a wrapper past depth 2, a substitution past the tokenizer's fourth level and a program-level directory switch (`git -C ..`,
+ * `--chdir=`) all come back undefined, which the policy turns into one force_ask; learning each program's directory operand is the
+ * upgrade path.
  */
-export function shellCommandTargets(tool: string, args: unknown): { writes: string[]; words: string[] } | undefined {
+export function shellCommandTargets(tool: string, args: unknown, startCwd: string[] = [""]): { writes: ShellTarget[]; words: ShellTarget[] } | undefined {
   if (!SHELL_TOOLS.has(tool.toLowerCase())) return undefined;
   const input = object(args), raw = input?.command ?? input?.cmd;
   if (typeof raw !== "string") return undefined;
   const parsed = parseCommands(raw);
   if (!parsed?.complete) return undefined;
-  const writes = new Set<string>(), words = new Set<string>();
+  const writes: ShellTarget[] = [], words: ShellTarget[] = [], writeKeys = new Set<string>(), wordKeys = new Set<string>();
   let unverified = false;
-  const collect = (list: Command[], depth: number): void => {
+  const add = (into: ShellTarget[], keys: Set<string>, target: string, cwds: string[]) => {
+    const key = `${cwds.join("\u0000")}\u0001${target}`;
+    if (keys.has(key)) return;
+    keys.add(key);
+    into.push({ target, cwds });
+  };
+  const collect = (list: Command[], depth: number, initial: string[]): void => {
+    const cwd = new Set(initial);
     for (const command of list) {
-      for (const target of command.writes ?? []) writes.add(target);
-      for (const word of command.words) words.add(word);
+      const cwds = [...cwd];
+      for (const target of command.writes ?? []) add(writes, writeKeys, target, cwds);
+      for (const word of command.words) {
+        add(words, wordKeys, word, cwds);
+        if (DIRECTORY_SWITCHES.has(word) || [...DIRECTORY_SWITCHES].some(flag => flag.startsWith("--") && word.startsWith(`${flag}=`))) unverified = true;
+      }
       const shell = unwrapped(command.words), program = basename(shell.shift() ?? "");
       if (["sh", "bash", "zsh"].includes(program)) {
         const rest = [...shell];
@@ -39,15 +60,15 @@ export function shellCommandTargets(tool: string, args: unknown): { writes: stri
         else {
           if (rest[0] === "--") rest.shift();
           const script = rest[0];
-          // Past the depth the classifier reads, or with no string to read, the wrapper's targets are unknown rather than none.
           const inner = depth >= 2 || script === undefined ? undefined : parseCommands(script.replaceAll(OPAQUE, "$_"));
           if (!inner?.complete) unverified = true;
-          else collect(inner.list, depth + 1);
+          else collect(inner.list, depth + 1, cwds);
         }
       }
-      for (const group of command.nested ?? []) collect(group, depth);
+      for (const group of command.nested ?? []) collect(group, depth, cwds);
+      stepCwd(cwd, command);
     }
   };
-  collect(parsed.list, 0);
-  return unverified ? undefined : { writes: [...writes], words: [...words] };
+  collect(parsed.list, 0, startCwd);
+  return unverified ? undefined : { writes, words };
 }

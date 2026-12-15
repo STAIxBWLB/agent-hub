@@ -467,6 +467,18 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
     expect(wrappedShell?.decision).toBe("deny");
     expect(wrappedShell?.reason).toContain("choose an unprotected target");
     expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "sh -c 'cat normal.txt'" } } })).toBeUndefined();
+    // Round 4: the line's cwd is tracked per command (stepCwd), so a redirect after a cd is judged where it lands.
+    for (const command of ["cd sub && printf x >> ../.git/config", "sh -c 'cd sub && echo x >> ../.git/config'", "echo $(cd sub; pwd) > .git/config"]) {
+      const cdDenied = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: command } } });
+      expect(cdDenied?.decision, command).toBe("deny");
+      expect(cdDenied?.reason, command).toContain("choose an unprotected target");
+    }
+    // An unknown cd, pushd/popd and a program-level directory switch leave the target unsettled: the call asks.
+    for (const command of ['cd "$X" && echo x >> .git/config', "pushd sub; echo x > ../.git/config", "git -C .. config user.name x"]) {
+      const cdAsked = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: command } } });
+      expect(cdAsked?.decision, command).toBe("force_ask");
+      expect(cdAsked?.reason, command).toContain("inspect the target before retrying");
+    }
 
     // Instruction files are allowed when protect_instruction_files is false and denied once scoped_grants.protect_instructions is enabled.
     expect(await runHook("PreToolUse", { stepIdx: 5, toolCall: { name: "edit_file", args: { Path: join(root, "GEMINI.md"), Target: "# rules", Replacement: "# updated" } } })).toBeUndefined();

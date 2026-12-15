@@ -504,7 +504,7 @@ for (const [command, expected] of r3Cases) {
 }
 
 test("#1280 shell redirect targets: writes records > and >> while outputs keeps the destroy rule's targets", () => {
-  const targets = (command: string) => shellCommandTargets("Bash", { command });
+  const targets = (command: string, start: string[] = [""]) => { const found = shellCommandTargets("Bash", { command }, start); return found && { writes: found.writes.map(item => item.target), words: found.words.map(item => item.target) }; };
   // `>` and `>|` are writes and stay outputs of the destroy rule; `>>` was never an output and is a write now.
   expect(targets("printf x > a.txt")).toEqual({ writes: ["a.txt"], words: ["printf", "x"] });
   expect(targets("printf x >| a.txt")).toEqual({ writes: ["a.txt"], words: ["printf", "x"] });
@@ -521,7 +521,7 @@ test("#1280 shell redirect targets: writes records > and >> while outputs keeps 
 });
 
 test("#1280 shell targets: an unreadable form and a nested shell wrapper are both judged", () => {
-  const targets = (command: string) => shellCommandTargets("Bash", { command });
+  const targets = (command: string, start: string[] = [""]) => { const found = shellCommandTargets("Bash", { command }, start); return found && { writes: found.writes.map(item => item.target), words: found.words.map(item => item.target) }; };
   // The tokenizer stops at a here-document, so what follows it is a prefix, never a full parse: the line is unverified.
   expect(targets("cat <<EOF\nx\nEOF\nprintf x > .git/config")).toBeUndefined();
   expect(targets("printf x > a.txt\nprintf y > b.txt")).toEqual({ writes: ["a.txt", "b.txt"], words: ["printf", "x", "y"] });
@@ -535,7 +535,7 @@ test("#1280 shell targets: an unreadable form and a nested shell wrapper are bot
 });
 
 test("#1280 shell targets: a wrapper option or script it cannot read past is unverified", () => {
-  const targets = (command: string) => shellCommandTargets("Bash", { command });
+  const targets = (command: string, start: string[] = [""]) => { const found = shellCommandTargets("Bash", { command }, start); return found && { writes: found.writes.map(item => item.target), words: found.words.map(item => item.target) }; };
   // A no-argument option before -c is skipped, so the script is still read.
   expect(targets("sh -x -c 'printf x > .git/config'")?.writes).toEqual([".git/config"]);
   expect(targets("bash -e -o pipefail -c 'printf x > .git/config'")?.writes).toEqual([".git/config"]);
@@ -547,7 +547,7 @@ test("#1280 shell targets: a wrapper option or script it cannot read past is unv
 });
 
 test("#1280 shell targets: a substitution past the nesting cutoff is unverified", () => {
-  const targets = (command: string) => shellCommandTargets("Bash", { command });
+  const targets = (command: string, start: string[] = [""]) => { const found = shellCommandTargets("Bash", { command }, start); return found && { writes: found.writes.map(item => item.target), words: found.words.map(item => item.target) }; };
   expect(targets("echo $(printf x > .git/config)")?.writes).toEqual([".git/config"]);
   expect(targets("echo $(echo $(echo $(echo $(printf x > .git/config))))")?.writes).toEqual([".git/config"]);
   expect(targets("echo $(echo $(echo $(echo $(echo $(printf x > .git/config)))))")).toBeUndefined();
@@ -564,5 +564,34 @@ test("#1280 a command word the policy cannot resolve asks instead of passing", (
     for (const command of ["cp normal.txt normal-copy.txt", "printf x > new-file.txt", "git status", "ls -la", "echo x", "cat missing.txt"]) {
       expect(nativeProtectedWriteReason("Bash", { command }, dir, false, []), command).toBeUndefined();
     }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 shell targets: each command is judged under the cwd its line reached", () => {
+  const root = "/work/project";
+  const writes = (command: string) => shellCommandTargets("Bash", { command }, [root])?.writes;
+  // A literal cd retains both outcomes (it may fail) and flows into the next command of the line.
+  expect(writes("cd subdir && printf x >> ../.git/config")).toEqual([{ target: "../.git/config", cwds: [root, `${root}/subdir`] }]);
+  // An unknown cd, and pushd/popd, leave the rest of the line in a directory the hub cannot settle.
+  expect(writes(`cd "$X" && echo x >> .git/config`)).toEqual([{ target: ".git/config", cwds: [root, ""] }]);
+  expect(writes("pushd sub; echo x > ../.git/config")).toEqual([{ target: "../.git/config", cwds: [root, ""] }]);
+  // A wrapper's own string starts from its holder's cwd, and its cd does not flow back out.
+  expect(writes(`sh -c 'cd sub && echo x >> ../.git/config'`)).toEqual([{ target: "../.git/config", cwds: [root, `${root}/sub`] }]);
+  // A substitution's cd stays inside it: the outer redirect keeps the outer cwd.
+  expect(writes("echo $(cd sub; pwd) > .git/config")).toEqual([{ target: ".git/config", cwds: [root] }]);
+  // A program-level directory switch moves files where the shell's cwd does not, so the line is unread.
+  expect(shellCommandTargets("Bash", { command: "git -C .. config user.name x" }, [root])).toBeUndefined();
+});
+
+test("#1280 shell cwd: a literal cd past the candidate cap asks instead of dropping the new directory", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-cwd-cap-"));
+  try {
+    mkdirSync(join(dir, ".git"));
+    // Seven literal cds grow the candidate set to the 128 cap, so the eighth cannot keep every branch: the line is unsettled and asks.
+    const deep = "cd a; cd b; cd c; cd d; cd e; cd f; cd g; cd sub && printf x >> ../../../../../../../../.git/config";
+    expect(nativeProtectedWriteReason("Bash", { command: deep }, dir, false, [])?.decision).toBe("force_ask");
+    // Under the cap the shape is unchanged: the cd is kept and the target is judged where it lands.
+    expect(shellCommandTargets("Bash", { command: "cd sub && printf x >> t.txt" }, [dir])?.writes).toEqual([{ target: "t.txt", cwds: [dir, `${dir}/sub`] }]);
+    expect(nativeProtectedWriteReason("Bash", { command: "cd sub && printf x >> t.txt" }, dir, false, [])).toBeUndefined();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

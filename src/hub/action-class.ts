@@ -627,18 +627,26 @@ function sequence(parsed: Command[], root: string, initial: string[], found: Set
   for (const command of parsed) {
     classify(command, root, [...cwd], found, depth, facts);
     if (facts && !floorInert(command, root, [...cwd], facts)) facts = undefined;
-    const [program, ...args] = unwrapped(command.words);
-    const target = args[0] === "--" ? args[1] : args[0];
-    // Retain both outcomes: cd may fail, or be in a pipeline/conditional branch.
-    if (program === "cd" && (!target || target.startsWith("~") || opaque(target))) {   // an unknown directory is an unknown cwd
-      if (!cwd.has("") && cwd.size >= 128) cwd.delete(cwd.values().next().value!);
-      cwd.add("");
-    }
-    else if (program === "cd" && target && !target.startsWith("-") && !"$`*?[]".split("").some(c => target.includes(c))) {
-      for (const current of [...cwd]) {
-        if (cwd.size >= 128) break;
-        cwd.add(current || isAbsolute(target) ? resolve(current, target) : "");
-      }
+    stepCwd(cwd, command);
+  }
+}
+
+/**
+ * #1280: the cwd candidates a command leaves for the rest of its line, from the one place both the classifier and the shell write
+ * policy read it. A `cd` retains both outcomes (it may fail, or sit in a pipeline or conditional branch); `pushd` and `popd` leave
+ * the line's directory unknown.
+ */
+export function stepCwd(cwd: Set<string>, command: Command): void {
+  const [program, ...args] = unwrapped(command.words);
+  const target = args[0] === "--" ? args[1] : args[0];
+  // An unknown directory, `pushd`/`popd`, and a literal `cd` whose every branch the 128 cap cannot hold all leave the line unsettled.
+  const unsettle = () => { if (!cwd.has("") && cwd.size >= 128) cwd.delete(cwd.values().next().value!); cwd.add(""); };
+  if (program === "pushd" || program === "popd" || (program === "cd" && (!target || target.startsWith("~") || opaque(target)))) unsettle();
+  else if (program === "cd" && target && !target.startsWith("-") && !"$`*?[]".split("").some(c => target.includes(c))) {
+    for (const current of [...cwd]) {
+      // A candidate the cap drops would take the line's real directory with it, so the new directory is not fully kept: unsettle instead.
+      if (cwd.size >= 128) { unsettle(); return; }
+      cwd.add(current || isAbsolute(target) ? resolve(current, target) : "");
     }
   }
 }
