@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { validateLineageLink, validateLineageReply } from "../src/cli/lineage.ts";
 import { taskOpBody } from "../src/hub/control/hub-tools.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
@@ -95,3 +96,71 @@ test("#1732 the host only observes the same peer, task and open turn through adm
     expect(await seen(7)).toBeUndefined();
   }
 });
+
+async function protocol17Turn() {
+  const prior = (file: string) => pathToFileURL(join(import.meta.dir, "fixtures/release-n-1/node_modules/@staix/agent-hub/src", file)).href;
+  const { ControlClient, DAEMON_FEATURES } = await import(prior("hub/control-client.ts")) as typeof import("../src/hub/control-client.ts");
+  const cli = await import(prior("cli/lineage.ts")) as typeof import("../src/cli/lineage.ts");
+  const f = await roadmapDaemonRig(cleanup)({ prefix: "ahub-link-wire-", projectId: "link-wire", opTimeoutMs: 3000, columns: "120", cliTimeoutMs: 8000 });
+  const peer = new TurnPeer("codex");
+  f.daemon.bus.add(peer);
+  await peer.start();
+  const old = await ControlClient.connect(f.stateDir, { role: "tools", peer: peer.id, projectRoot: f.cwd }, 3000, 17);
+  cleanup.push(() => old.close());
+  const viewer = await ControlClient.connect(f.stateDir, { role: "console", projectRoot: f.cwd }, 3000, 17);
+  cleanup.push(() => viewer.close());
+  expect(old.protocol).toBe(17);
+  expect(viewer.protocol).toBe(17);
+  // Once N-1 gains the new capability, keep exercising the no-opt-in path.
+  if ((DAEMON_FEATURES as readonly string[]).includes("execution_lineage_turn")) {
+    for (const client of [old, viewer]) client.features = client.features.filter(f => f !== "execution_lineage_turn");
+  }
+  const task = f.board.propose("user", { title: "Link compatibility", class: "implement" });
+  const current = f.board.update(task.id, "user", "accepted", { owner: peer.id, state: "in_progress" });
+  const input = { taskId: task.id, taskCreated: task.created, flowRevision: current.history.length, reference };
+  f.daemon.bus.publish(newEnvelope("user", "dispatch", { to: [peer.id], refs: { task: String(task.id) } }));
+  await until(() => peer.state === "busy");
+  return { old, viewer, cli, input, ordinary: f.ordinary, board: f.board };
+}
+
+test("#1732 protocol 17 confirms the original link and its replay after an observed write", async () => {
+  const { old, ordinary, cli, input, board } = await protocol17Turn();
+  const request = { t: "lineage_link", ...input };
+  const first = await old.request(request);
+  expect<boolean>(first.ok, first.error).toBe(true);
+  const saved = board.executionReferencesIntegrity();
+  expect(saved.count).toBe(1);
+  expect(board.hasExecutionReferenceTurns()).toBe(true);
+  const expected = { id: first.link.id, taskId: input.taskId, reference, strength: "declared", already: false } as const;
+  expect(cli.validateLineageLink(first.link, input)).toEqual(expected);
+  const replay = await old.request(request);
+  expect(cli.validateLineageLink(replay.link, input)).toEqual({ ...expected, already: true });
+  const tool = await old.request({ t: "task", op: "hub_lineage_link", args: input });
+  expect(cli.validateLineageLink(JSON.parse(tool.text).link, input)).toEqual({ ...expected, already: true });
+  const current = validateLineageLink((await ordinary.request(request)).link, input);
+  expect(current).toMatchObject({ id: expected.id, strength: "host-observed", already: true });
+  expect(current.turn).toStartWith("codex#");
+  expect(board.executionReferencesIntegrity()).toEqual(saved);
+}, 20_000);
+
+test("#1732 protocol 17 CLI, console and tool readers keep their closed edge shape", async () => {
+  const { old, viewer, ordinary, cli, input } = await protocol17Turn();
+  const link = await ordinary.request({ t: "lineage_link", ...input });
+  const query = { taskId: input.taskId };
+  const request = { t: "lineage_show", ...query };
+  const current = validateLineageReply((await ordinary.request(request)).lineage);
+  if (current.state !== "available") throw new Error("missing current page");
+  expect(current.edges[0]?.turn).toStartWith("codex#");
+  expect(current.edges[0]?.turn).toBe(link.link.turn);
+  const legacy = { ...current, edges: current.edges.map(({ turn, ...edge }) => edge) };
+  const tools = await old.request({ t: "task", op: "hub_lineage_show", args: query });
+  for (const page of [(await old.request(request)).lineage, (await viewer.request(request)).lineage, JSON.parse(tools.text).lineage]) {
+    expect(cli.validateLineageReply(page)).toEqual(legacy);
+  }
+  // In the other direction an older daemon would reject an extra selector. With only
+  // execution_lineage advertised, even the current client must send the old request.
+  ordinary.features = ["execution_lineage"];
+  expect(cli.validateLineageReply((await ordinary.request(request)).lineage)).toEqual(legacy);
+  const replay = await ordinary.request({ t: "lineage_link", ...input });
+  expect(cli.validateLineageLink(replay.link, input)).toMatchObject({ strength: "declared", already: true });
+}, 20_000);

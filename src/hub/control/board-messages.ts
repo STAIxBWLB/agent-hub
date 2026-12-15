@@ -3,11 +3,13 @@ import { conductorPeer } from "../conductor.ts";
 import { readControl } from "../control-client.ts";
 import { dogfoodLines } from "../dogfood-read.ts";
 import { HUB, USER } from "../envelope.ts";
+import type { LineageResult } from "../execution-lineage.ts";
+import type { LineageLinkReceipt } from "../execution-links.ts";
 import { EXECUTION_REFERENCE_LIMITS, executionText } from "../execution-reference.ts";
 import { GuidanceProbeError, probeSessionGeneration } from "../guidance-probes.ts";
 import type { ProbePublicReceipt, ProbePublicStatus, ProbeReceiptExport } from "../guidance-probes.ts";
 import { HandoffRefusal } from "../handoff.ts";
-import { IMPLEMENTER_HUB_TOOL_NAMES } from "../hub-tools.ts";
+import { IMPLEMENTER_HUB_TOOL_NAMES, LINEAGE_TOOL_NAMES } from "../hub-tools.ts";
 import { CONDUCTOR_DAEMON_OPERATIONS, CONDUCTOR_TASK_OPS, OperationalAuthorityError, conductorLocalOperation } from "../operational-authority.ts";
 import { inspectSelectedOrphans, orphanProcessPorts, stopSelectedOrphan } from "../orphan-process.ts";
 import type { PeerAdapter } from "../peers.ts";
@@ -230,13 +232,28 @@ export function guidanceProbeMessage(scope: DaemonScope, m: ControlMessage): voi
   }
 }
 
+/** Protocol 17 readers without the opt-in require a five-field declaration and four-field edges.
+ * Project only the reply. A replay and a first write must describe the same stored link. */
+function lineageReply(body: Record<string, unknown> & { link?: LineageLinkReceipt; lineage?: LineageResult }, turns: boolean): Record<string, unknown> {
+  if (turns) return body;
+  if (body.link?.strength === "host-observed") {
+    const { id, taskId, reference, already } = body.link;
+    return { ...body, link: { id, taskId, reference, strength: "declared", already } };
+  }
+  if (body.lineage?.state === "available") {
+    const edges = body.lineage.edges.map(({ turn, ...edge }) => edge);
+    return { ...body, lineage: { ...body.lineage, edges } };
+  }
+  return body;
+}
+
 // lineage_show, lineage_link
 export function lineageMessage(scope: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
   {
     const role = c.role, actor = role === "console" ? USER : role === "tools" && typeof c.peer === "string" && scope.peerIdPattern.test(c.peer) ? c.peer : undefined;
     if (!actor) return void reply({ ok: false, error: "execution lineage is unavailable for this caller; use an authorized project session" });
-    const { t: _t, rid: _rid, ...input } = msg;
+    const { t: _t, rid: _rid, lineageTurn, ...input } = msg;
     const ownedCurrent = c.toolsOwner ? scope.captureImplementerTools(c) : undefined;
     const current = () => {
       if (sock.data !== c || c.closed || sock.readyState !== WebSocket.OPEN || c.role !== role || (role === "tools" && c.peer !== actor) || scope.stopping) throw new PreEffectToolRefusal("execution lineage caller changed; reconnect and retry");
@@ -245,9 +262,9 @@ export function lineageMessage(scope: DaemonScope, m: ControlMessage): void {
     const op = msg.t === "lineage_show" ? "hub_lineage_show" : "hub_lineage_link";
     try { current(); } catch (error) { return void reply({ ok: false, error: (error as Error).message }); }
     // A pure read is checked and serialized in this stack, without a new policy-change await.
-    if (op === "hub_lineage_show") return void reply(scope.executionLineageRead(actor, input));
+    if (op === "hub_lineage_show") return void reply(lineageReply(scope.executionLineageRead(actor, input), lineageTurn === true));
     void scope.childToolAuthority.run({ by: actor, current: () => { try { current(); return true; } catch { return false; } } }, () => scope.taskOp(actor, op, input)).then(
-      text => { try { current(); reply(JSON.parse(text)); } catch { reply({ ok: false, error: "execution lineage caller changed; reconnect and retry" }); } },
+      text => { try { current(); reply(lineageReply(JSON.parse(text), lineageTurn === true)); } catch { reply({ ok: false, error: "execution lineage caller changed; reconnect and retry" }); } },
       error => reply({ ok: false, error: error instanceof Error ? error.message : "execution lineage unavailable; inspect the project task and retry" }));
     return;
   }
@@ -360,6 +377,8 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
     } }, run) : run());
     if (invocation) void execute().then(text => reply({ t: "task", ok: true, text }), (error: Error) => reply({ t: "task", ok: false, error: error.message }))
       .finally(() => { if (c.invocationRequests?.get(msg.rid) === invocation) c.invocationRequests.delete(msg.rid); });
+    else if (msg.lineageTurn !== true && LINEAGE_TOOL_NAMES.has(String(msg.op)))
+      runTaskRequest(async () => JSON.stringify(lineageReply(JSON.parse(await execute()), false)));
     else runTaskRequest(execute);
     return;
 }

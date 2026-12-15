@@ -356,6 +356,10 @@ export class ControlClient {
       try { wire = { ...msg, requestId: newToolRequestId(this.instanceId ?? "") }; }
       catch { return Promise.resolve({ ok: false, error: "write request identity is unavailable; inspect ahub status before retrying" }); }
     }
+    // Protocol 17 has closed lineage replies. Only opt in when the daemon also knows this request field.
+    const lineage = msg.t === "lineage_link" || msg.t === "lineage_show"
+      || msg.t === "task" && (msg.op === "hub_lineage_link" || msg.op === "hub_lineage_show");
+    if (lineage && this.features.includes("execution_lineage_turn")) wire = { ...wire, lineageTurn: true };
     const requestId = typeof wire.requestId === "string" ? wire.requestId : undefined;
     const uncertain = (cause: string) => toolWriteUnknownReply(wire, requestId,
       this.features.includes(TOOL_WRITE_FEATURE) ? cause : `${cause}; this daemon does not advertise replay protection`);

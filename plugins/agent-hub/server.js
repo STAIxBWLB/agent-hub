@@ -2470,6 +2470,9 @@ class ControlClient {
         return Promise.resolve({ ok: false, error: "write request identity is unavailable; inspect ahub status before retrying" });
       }
     }
+    const lineage = msg.t === "lineage_link" || msg.t === "lineage_show" || msg.t === "task" && (msg.op === "hub_lineage_link" || msg.op === "hub_lineage_show");
+    if (lineage && this.features.includes("execution_lineage_turn"))
+      wire = { ...wire, lineageTurn: true };
     const requestId = typeof wire.requestId === "string" ? wire.requestId : undefined;
     const uncertain = (cause) => toolWriteUnknownReply(wire, requestId, this.features.includes(TOOL_WRITE_FEATURE) ? cause : `${cause}; this daemon does not advertise replay protection`);
     timeoutMs = controlRequestTimeout(msg, timeoutMs);

@@ -199,6 +199,13 @@ the record `declared` without a turn. Callers cannot supply either field.
 The host observes the act of linking. The `declared-external` edge carries the
 optional `turn` and keeps `strength: "declared"`.
 
+Protocol 17 clients opt in with `lineageTurn: true` on the control request only
+after the daemon advertises `execution_lineage_turn`. This applies to direct
+`lineage_link` and `lineage_show` requests and their `task` equivalents. Without
+the opt-in, first writes and replays return the original five-field `declared`
+receipt and pages omit `turn` on edges. The choice of reply format leaves
+stored observations and recovery checks unchanged.
+
 The nullable `turn` column stores the host identifier (up to 128 bytes). A null
 turn preserves the original record shape and recovery digest. A retained turn
 enters the digest and requires a target advertising `execution_lineage_turn`
