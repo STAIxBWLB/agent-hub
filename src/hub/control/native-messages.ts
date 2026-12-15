@@ -368,9 +368,9 @@ export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void 
       } else {
         try {
           const classes = claudeActionClasses(scope.actionBudgets, native.tool, native.input, writeRoot, scope.floorFacts(peer));
-          if (classes.length) decision = { decision: "force_ask", reason: `agent-hub always-ask: ${classes.join(", ")}` };
+          if (classes.length) decision = { decision: "force_ask", reason: `agent-hub always-ask: ${classes.join(", ")}; approve it, or revise the command` };
         } catch {
-          decision = { decision: "force_ask", reason: "agent-hub always-ask: policy check failed" };
+          decision = { decision: "force_ask", reason: "agent-hub always-ask: policy check failed; inspect the command and retry" };
         }
       }
     }

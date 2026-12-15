@@ -514,3 +514,17 @@ test("#1280 shell redirect targets: writes records > and >> while outputs keeps 
   expect(shellCommandTargets("Write", { file_path: "a.txt" })).toBeUndefined();
   expect(targets(`printf x > a.txt; ${"#".repeat(17_000)}`)).toBeUndefined();
 });
+
+test("#1280 shell targets: an unreadable form and a nested shell wrapper are both judged", () => {
+  const targets = (command: string) => shellCommandTargets("Bash", { command });
+  // The tokenizer stops at a here-document, so what follows it is a prefix, never a full parse: the line is unverified.
+  expect(targets("cat <<EOF\nx\nEOF\nprintf x > .git/config")).toBeUndefined();
+  expect(targets("printf x > a.txt\nprintf y > b.txt")).toEqual({ writes: ["a.txt", "b.txt"], words: ["printf", "x", "y"] });
+  // A wrapper's own string is read like classifyAction already reads it.
+  expect(targets("sh -c 'printf x > .git/config'")?.writes).toEqual([".git/config"]);
+  expect(targets("bash -lc 'printf x >> .agenthub/config.json'")?.writes).toEqual([".agenthub/config.json"]);
+  expect(targets("sh -c 'cat normal.txt'")).toEqual({ writes: [], words: ["sh", "-c", "cat normal.txt", "cat", "normal.txt"] });
+  // Two wrappers are read too; deeper than the classifier reads is unverified rather than assumed clean.
+  expect(targets(`sh -c "sh -c 'printf x > .git/config'"`)?.writes).toEqual([".git/config"]);
+  expect(targets(`sh -c "sh -c 'sh -c \\"printf x > .git/config\\"'"`)).toBeUndefined();
+});

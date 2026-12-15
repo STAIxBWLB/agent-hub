@@ -102,9 +102,11 @@ function expansion(text: string, at: number, quoted: boolean, nest = 0): { end: 
 }
 
 /** Shell words, literal where they can be read. An expansion becomes an opaque word and the commands it runs are read too; unsupported syntax discards only its unfinished segment. */
-function commands(text: string, nest = 0): Command[] | undefined {
+/** `complete: false` means the tokenizer met a form it cannot read past (a here-document, an unterminated quote, an unsupported redirect): `list` is then only the prefix it collected, never the whole line. */
+function parseCommands(text: string, nest = 0): { list: Command[]; complete: boolean } | undefined {
   if (text.length > LIMIT || text.includes("\0") || !segmentLimit(text)) return;
-  const result: Command[] = [];
+  const result: Command[] = [], partial = () => ({ list: result, complete: false });
+  let nestedIncomplete = false;
   let words: string[] = [], outputs: string[] = [], writes: string[] = [], word = "", active = false, quote = "";
   let redirect: false | "overwrite" | "append" | "skip" = false, redirected = false;
   const flush = () => {
@@ -121,7 +123,7 @@ function commands(text: string, nest = 0): Command[] | undefined {
     if (quote === "'") { if (c === "'") quote = ""; else word += c; continue; }
     if (c === "\\") {
       const next = text[++i];
-      if (next === undefined) return result;
+      if (next === undefined) return partial();
       if (quote === '"' && !['$', '`', '"', "\\", "\n"].includes(next)) word += "\\";
       if (next !== "\n") word += next;
       active = true; continue;
@@ -129,7 +131,7 @@ function commands(text: string, nest = 0): Command[] | undefined {
     if (c === "$" || c === "`") {
       const found = expansion(text, i, quote === '"');
       if (!found) { word += c; active = true; continue; }         // a lone `$` is a literal dollar
-      if (nest < 4) for (const text of found.inners) { const inner = commands(text, nest + 1); if (inner?.length) nested.push(inner); }
+      if (nest < 4) for (const text of found.inners) { const inner = parseCommands(text, nest + 1); if (inner && !inner.complete) nestedIncomplete = true; if (inner?.list.length) nested.push(inner.list); }
       if (!found.drop) { word += OPAQUE; active = true; }
       i = found.end - 1; continue;
     }
@@ -137,17 +139,17 @@ function commands(text: string, nest = 0): Command[] | undefined {
     if (c === "'" || c === '"') { quote = c; active = true; continue; }
     if (c === "#" && !active) { while (i < text.length && text[i] !== "\n") i++; finish(); continue; }
     if ("(){}".includes(c)) {
-      if (redirect && !active) return result;
+      if (redirect && !active) return partial();
       finish(); continue;
     }
     if (c === ">" || c === "<") {
-      if (redirect && !active) return result;
+      if (redirect && !active) return partial();
       if (redirect) flush();
-      if (c === "<" && text[i + 1] === "<") return result;
+      if (c === "<" && text[i + 1] === "<") return partial();
       if (active && /^\d+$/.test(word)) { word = ""; active = false; } else flush();
       if (text[i + 1] === "&") {
         const duplicate = text.slice(i + 2).match(/^(?:\d+|-)(?=$|[ \t\r\n;|&(){}<>])/);
-        if (!duplicate) return result;
+        if (!duplicate) return partial();
         i += 1 + duplicate[0].length; continue;
       }
       redirect = c === "<" ? "skip" : text[i + 1] === ">" ? "append" : "overwrite";
@@ -157,18 +159,21 @@ function commands(text: string, nest = 0): Command[] | undefined {
     }
     if (/[ \t\r]/.test(c)) { flush(); continue; }
     if (";|&\n".includes(c)) {
-      if (redirect && !active) return result;
+      if (redirect && !active) return partial();
       finish();
       if (text[i + 1] === c && (c === "|" || c === "&")) i++;
       continue;
     }
     word += c; active = true;
-    if (words.length + outputs.length > 256) return result;
+    if (words.length + outputs.length > 256) return partial();
   }
-  if (quote || (redirect && !active)) return result;
+  if (quote || (redirect && !active)) return partial();
   finish();
-  return result;
+  return { list: result, complete: !nestedIncomplete };
 }
+
+/** The tokenizer's commands as every earlier caller received them: a line it gave up on keeps the prefix it collected. `shellCommandTargets` reads `parseCommands` instead, because a prefix is not a full parse. */
+function commands(text: string, nest = 0): Command[] | undefined { return parseCommands(text, nest)?.list; }
 
 /**
  * #725 (#1193): the device files a redirect can name without writing any file: `2>/dev/null` is the common case. Matched as the exact literal the command wrote, never as a resolved path, so
@@ -751,21 +756,40 @@ export function classifyAction(tool: string, args: unknown, executionRoot: strin
   return ACTION_CLASSES.filter(value => found.has(value));
 }
 
-/** The write targets a shell call's redirects name, and every other word it runs: undefined when the call is not a shell, is unreadable, or does not parse. */
+/**
+ * The write targets a shell call's redirects name, and every other word it runs: undefined when the call is not a shell, is unreadable, or
+ * did not fully parse (a here-document, an unterminated quote) — unverified, never "no target". A wrapper's own string (`sh -c '...'`)
+ * is read as classifyAction reads one. ponytail: past depth 2 it asks; teaching the tokenizer the unread forms is the upgrade path.
+ */
 export function shellCommandTargets(tool: string, args: unknown): { writes: string[]; words: string[] } | undefined {
   if (!SHELL_TOOLS.has(tool.toLowerCase())) return undefined;
   const input = object(args), raw = input?.command ?? input?.cmd;
   if (typeof raw !== "string") return undefined;
-  const parsed = commands(raw);
-  if (!parsed) return undefined;
+  const parsed = parseCommands(raw);
+  if (!parsed?.complete) return undefined;
   const writes = new Set<string>(), words = new Set<string>();
-  const collect = (commands: Command[]) => {
-    for (const command of commands) {
+  let unverified = false;
+  const collect = (list: Command[], depth: number): void => {
+    for (const command of list) {
       for (const target of command.writes ?? []) writes.add(target);
       for (const word of command.words) words.add(word);
-      for (const group of command.nested ?? []) collect(group);
+      const shell = unwrapped(command.words), program = basename(shell.shift() ?? "");
+      if (["sh", "bash", "zsh"].includes(program)) {
+        const rest = [...shell];
+        while (["--noprofile", "--norc"].includes(rest[0] ?? "")) rest.shift();
+        const mode = rest.shift();
+        if (mode && /^-[A-Za-z]*c[A-Za-z]*$/.test(mode)) {
+          if (rest[0] === "--") rest.shift();
+          const script = rest[0];
+          // Past the depth the classifier reads, or with no string to read, the wrapper's targets are unknown rather than none.
+          const inner = depth >= 2 || script === undefined ? undefined : parseCommands(script.replaceAll(OPAQUE, "$_"));
+          if (!inner?.complete) unverified = true;
+          else collect(inner.list, depth + 1);
+        }
+      }
+      for (const group of command.nested ?? []) collect(group, depth);
     }
   };
-  collect(parsed);
-  return { writes: [...writes], words: [...words] };
+  collect(parsed.list, 0);
+  return unverified ? undefined : { writes: [...writes], words: [...words] };
 }

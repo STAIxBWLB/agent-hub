@@ -454,6 +454,14 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
     expect(unreadableShell?.reason).toContain("inspect the target before retrying");
     expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "printf x > normal-shell.txt" } } })).toBeUndefined();
     expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "cp normal.txt normal-copy.txt" } } })).toBeUndefined();
+    // A form the tokenizer cannot read past, and a write inside a shell wrapper, are judged too (#1280 AREV round 2).
+    const hereDocShell = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "cat <<EOF\nx\nEOF\nprintf x > .git/config" } } });
+    expect(hereDocShell?.decision).toBe("force_ask");
+    expect(hereDocShell?.reason).toContain("inspect the target before retrying");
+    const wrappedShell = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "sh -c 'printf x > .git/config'" } } });
+    expect(wrappedShell?.decision).toBe("deny");
+    expect(wrappedShell?.reason).toContain("choose an unprotected target");
+    expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "sh -c 'cat normal.txt'" } } })).toBeUndefined();
 
     // Instruction files are allowed when protect_instruction_files is false and denied once scoped_grants.protect_instructions is enabled.
     expect(await runHook("PreToolUse", { stepIdx: 5, toolCall: { name: "edit_file", args: { Path: join(root, "GEMINI.md"), Target: "# rules", Replacement: "# updated" } } })).toBeUndefined();
@@ -468,9 +476,9 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
 
     // Always-ask action classes return force_ask on PreToolUse; ordinary shell commands return nothing.
     const forcedGit = await runHook("PreToolUse", { stepIdx: 6, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "git push --force origin main" } } });
-    expect(forcedGit).toEqual({ decision: "force_ask", reason: "agent-hub always-ask: publish" });
+    expect(forcedGit).toEqual({ decision: "force_ask", reason: "agent-hub always-ask: publish; approve it, or revise the command" });
     const forcedNpm = await runHook("PreToolUse", { stepIdx: 7, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "npm publish" } } });
-    expect(forcedNpm).toEqual({ decision: "force_ask", reason: "agent-hub always-ask: publish" });
+    expect(forcedNpm).toEqual({ decision: "force_ask", reason: "agent-hub always-ask: publish; approve it, or revise the command" });
     expect(await runHook("PreToolUse", { stepIdx: 8, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "git status" } } })).toBeUndefined();
 
     // update_steps drives DOING (screened for PII) and SessionStart resets it.
