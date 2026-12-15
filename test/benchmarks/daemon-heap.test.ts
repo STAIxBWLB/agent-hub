@@ -35,8 +35,10 @@ for (const blocked of [false, true]) test(`#2128 pre-ready child retains its fix
   };
   try {
     const run = measureRun({ smoke: true, size: 0, smol: false, copy: false }, new AbortController().signal, launch);
-    await expect(run).rejects.toThrow(blocked ? "scratch retained" : "child readiness");
+    const failure = await run.then(() => undefined, (error: Error) => error.message);
+    expect(failure).toContain(blocked ? "scratch retained" : "child readiness");
     if (blocked) {
+      expect(failure).toContain(root);
       expect(child!.exitCode).toBeNull();
       expect(child!.signalCode).toBeNull();
       expect(existsSync(join(root, "state", "hub.db"))).toBe(true);
@@ -47,8 +49,28 @@ for (const blocked of [false, true]) test(`#2128 pre-ready child retains its fix
     }
   } finally {
     restore?.();
+    if (blocked) child?.ref();
     if (child) await stopOwnedProcess(child, { termMs: 100 });
     if (root) rmSync(root, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test("#2128 the readiness deadline reaps a silent child before removing its scratch directory", async () => {
+  let child: ChildProcessWithoutNullStreams | undefined, root = "", exited = false;
+  try {
+    const run = measureRun({ smoke: true, size: 0, smol: false, copy: false }, new AbortController().signal, (cwd, env) => {
+      root = dirname(cwd);
+      child = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(1), 30000)"], { cwd, env });
+      child.once("exit", () => { exited = true; });
+      return child;
+    }, 100);
+    await expect(run).rejects.toThrow("child timeout");
+    expect(exited).toBe(true);
+    expect(child!.signalCode).toBe("SIGTERM");
+    expect(existsSync(root)).toBe(false);
+  } finally {
+    if (child) await stopOwnedProcess(child);
+    if (exited) rmSync(root, { recursive: true, force: true });
   }
 }, 20_000);
 

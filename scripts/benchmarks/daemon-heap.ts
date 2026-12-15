@@ -1,13 +1,12 @@
 // #2128. Run on macOS with dot admit --project . -- bun scripts/benchmarks/daemon-heap.ts --synthetic
 import { heapStats } from "bun:jsc";
 import { Database } from "bun:sqlite";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { stopOwnedProcess } from "../../src/hub/child-process.ts";
 import type { ControlClient } from "../../src/hub/control-client.ts";
 import type { Tasks } from "../../src/hub/tasks.ts";
 import type { Budget } from "../../src/hub/budget.ts";
@@ -208,16 +207,12 @@ async function vacuumCopy(destination: string): Promise<string> {
   return projectState;
 }
 
-function launchHeapChild(cwd: string, env: NodeJS.ProcessEnv, rules: string[], smol: boolean) {
-  return spawn("/usr/bin/sandbox-exec", ["-p", rules.join("\n"), process.execPath, ...(smol ? ["--smol"] : []), script, "--child"],
-    { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
-}
-
 class HeapExitUnconfirmed extends Error {
-  constructor() { super("Benchmark child exit unconfirmed, scratch retained."); }
+  constructor(root: string) { super("Benchmark child exit unconfirmed, scratch retained at " + root); }
 }
 
-export async function measureRun(options: RunOptions, signal: AbortSignal, launch = launchHeapChild) {
+export async function measureRun(options: RunOptions, signal: AbortSignal,
+  launch?: (cwd: string, env: NodeJS.ProcessEnv) => ChildProcessWithoutNullStreams, readinessMs = watchdog) {
   const { isolatedStartupEnvironment, databaseProfile } = await import("./startup-1232.ts");
   const { seedHeapFixture, parseFootprint } = await import("./daemon-heap-fixture.ts");
   const { realPath } = await import("../../src/hub/project.ts");
@@ -227,7 +222,7 @@ export async function measureRun(options: RunOptions, signal: AbortSignal, launc
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-heap-")));
   const cwd = join(root, project), stateDir = join(root, state), file = join(stateDir, "hub.db");
   const { size, copy, smol, smoke } = options;
-  let active: ReturnType<typeof launchHeapChild> | undefined;
+  let active = false;
   try {
     for (let d = root; d !== dirname(d); d = dirname(d)) check(!existsSync(join(d, ".git")), "scratch in repository");
     mkdirSync(cwd); mkdirSync(stateDir);
@@ -246,32 +241,36 @@ export async function measureRun(options: RunOptions, signal: AbortSignal, launc
     finally { db.close(); }
 
     const started = performance.now();
-    const child = launch(cwd, env, rules, smol);
-    // Keep the direct child handle across sandbox-exec's exec. An error (e.g. a failed
-    // signal) can fail a command, but only exit releases the child's scratch directory.
-    active = child;
+    const child = launch && smoke && !copy ? launch(cwd, env)
+      : spawn("/usr/bin/sandbox-exec", ["-p", rules.join("\n"), process.execPath, ...(smol ? ["--smol"] : []), script, "--child"],
+        { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    active = child.pid !== undefined;
     const exited = new Promise<number | null>(done => {
-      child.once("exit", code => { active = undefined; done(code); });
-      child.on("error", () => done(null));
+      child.once("exit", code => { active = false; done(code); });
+      // A signal error is not an exit. Only a failed spawn has no child to reap.
+      child.on("error", () => { if (child.pid === undefined) done(null); });
     });
-    child.stderr.resume();
-    child.stdin.on("error", () => child.stdin.destroy());
-    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-    const command = async (op?: string) => {
-      signal.throwIfAborted();
-      if (op) child.stdin.write(op + "\n");
-      const line = await bounded(lines.next());
-      check(!line.done, "child ended");
-      return JSON.parse(line.value);
-    };
     let client: ControlClient | undefined, inbox: ControlClient | undefined;
     const pid = child.pid!;
+    // The direct child is ours across sandbox-exec's exec. Once Bun is identified,
+    // every sample and signal must also match that signature.
+    let signature: string | undefined;
+    const owned = () => active && child.exitCode === null && child.signalCode === null
+      && (signature === undefined || processLiveness(pid, signature) === "live");
     try {
+      child.stderr.resume();
+      child.stdin.on("error", () => child.stdin.destroy());
+      const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+      const command = async (op?: string) => {
+        signal.throwIfAborted();
+        if (op) child.stdin.write(op + "\n");
+        const line = await bounded(lines.next(), op === undefined ? readinessMs : watchdog);
+        check(!line.done, "child ended");
+        return JSON.parse(line.value);
+      };
       check((await command()).ready === 1, "child readiness");
-      // The launcher has now exec'd Bun under the same PID. Bind samples to the running image.
-      const signature = processSignature(pid);
-      const owned = () => child.exitCode === null && child.signalCode === null && signature && processLiveness(pid, signature) === "live";
-      check(owned(), "child identity");
+      signature = processSignature(pid);
+      check(signature && owned(), "child identity");
       const startupMs = performance.now() - started;
       const descriptor = readControl(stateDir);
       check(descriptor?.pid === pid && descriptor.cwd === cwd && descriptor.instanceId, "fixture descriptor");
@@ -317,15 +316,23 @@ export async function measureRun(options: RunOptions, signal: AbortSignal, launc
       return { ...options, profile, startupMs, start, idleMs, idle, steps, trace };
     } finally {
       client?.close(); inbox?.close();
+      if (active && !child.stdin.writableEnded) child.stdin.end();
+      for (const stop of ["SIGTERM", "SIGKILL"] as const) {
+        if (!active) break;
+        if (owned()) {
+          try { child.kill(stop); } catch { /* Only the exit event confirms termination. */ }
+        }
+        try { await bounded(exited, stop === "SIGTERM" ? 1000 : 2000); }
+        catch { /* Recheck ownership before escalating. */ }
+      }
+      if (active) {
+        // An unconfirmed child and its pipes must not keep the failed runner alive.
+        child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
+        child.unref();
+      }
     }
   } finally {
-    const pending = active;
-    if (pending?.pid !== undefined) {
-      if (!pending.stdin.writableEnded) pending.stdin.end();
-      try { await stopOwnedProcess(pending); }
-      catch { throw new HeapExitUnconfirmed(); }
-      if (active) throw new HeapExitUnconfirmed();
-    }
+    if (active) throw new HeapExitUnconfirmed(root);
     rmSync(root, { recursive: true, force: true });
     check(!existsSync(root), "scratch cleanup");
   }
