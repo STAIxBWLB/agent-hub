@@ -2440,6 +2440,7 @@
   "src/hub/native-permission-request.ts:acceptsNativePermissionRequest:inline:args.tool_use_id.length > 256=256#0": "safety floor",
   "src/hub/native-permission-request.ts:validateNativePermissionRequest:inline:id.length <= 256=256#0": "safety floor",
   "src/hub/native-permission-request.ts:validateNativePermissionRequest:inline:tool.length <= 128=128#0": "safety floor",
+  "src/hub/native-write-policy.ts:nativeShellBase:inline:location.length <= 4096=4096#0": "safety floor",
   "src/hub/operational-settings.ts:ESCALATE_AFTER:constant:ESCALATE_AFTER=3#0": "operational",
   "src/hub/operational-settings.ts:max:inline:max=1000#0": "contract",
   "src/hub/operational-settings.ts:max:inline:max=1000#1": "contract",
