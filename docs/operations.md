@@ -3860,9 +3860,10 @@ but cannot show pushes, so it attaches tools-only (protocol 16, issue #205):
   has no `hub_delivery_done`. A read the model never saw (the tool call was
   cancelled, the plugin died) cannot be retried: `ahub queue show <id>` of the
   `completed` row prints the messages to send again.
-- Whatever holds pushes holds `hub_inbox` too (`needs_review`, recovery,
-  `ahub pause`, a budget pause, a conductor hold): it reads nothing and says
-  which hold applies.
+- When only `needs_review` holds automatic pushes, an explicit `hub_inbox`
+  read can take later queued work once. The earlier delivery stays held.
+  Its read-only inspection copy is separate from new work. Recovery,
+  `ahub pause`, a budget pause or a conductor hold still blocks the pull.
 - Restarting Claude with `ahub claude` takes the peer over and pushes what still
   waits; the plain session stands by. The other way round, a plain session
   started while an `ahub claude` session holds the peer stands by and attaches
@@ -3929,8 +3930,9 @@ bridge currently receives no positive per-server activation signal.
 A Claude session started with `ahub claude` receives pushes when it is idle. While it is busy:
 
 - Every hub tool result carries fresh counts, `(N queued hub message(s), M important hub message(s) waiting: call hub_inbox before starting long local work)`, when important work waits. A zero count clears an earlier hint. Under a delivery hold that refuses pulls, the counts and held rows stay but the `hub_inbox` advice is dropped.
-- `hub_inbox` reads the daemon queue (and any local failed-push buffer) in a channel session too. A read is one `completed` delivery, like a tools-only read; holds refuse it the same way.
-- An important message is pushed into the running turn (steered) instead of waiting for the turn to end. Mid-turn reading was verified on Claude Code 2.1.302; an older client that drops it leaves the delivery `accepted` until a person resolves it. Ordinary messages still wait for the idle push or `hub_inbox`.
+- `hub_inbox` reads the daemon queue and any local failed-push buffer. Each pull of new work is one `completed` delivery. An outstanding `accepted` delivery blocks the pull. A `needs_review` hold alone allows an explicit read of later work without replaying or releasing the held delivery.
+- An important message can be pushed into the running turn. Mid-turn reading was verified on Claude Code 2.1.302. If a client accepts the push but never confirms handling it or records a disposition, the next eligible sweep at or after the `bus.accepted_settle_ms` deadline moves it to `needs_review`. There is no automatic resend. Ordinary messages wait for an idle push or `hub_inbox`.
+- If `hub_delivery_done` arrives late, check your own held rows with `hub_inbox`. Leave an already settled delivery alone. For a listed row, check earlier effects before acting. If your session permits it, call `hub_delivery_resolve` with the shown `delivery_id` and `revision`, an `action` of `completed` or `discard`, and a public `reason`. If the outcome is uncertain, the metadata is unavailable or access is restricted, ask the person or conductor. Only the person can settle an invocation.
 - Do not use `[FYI]` for PR ready, done, submitted, ruling-needed, blocker or changed-contract messages: they need action. `hub_task_done` and `hub_review` already notify their recipients.
 - Turn completion is read backwards in 4 MiB chunks, up to 64 MiB plus one row-boundary byte, whatever the transcript's size. A row crossing chunks is reconstructed whole; a row starting outside the bound stays unavailable. When no completed turn is found within that bound, the console says once per turn that the peer stays busy and its messages wait in its queue (#517).
 
