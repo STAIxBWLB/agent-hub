@@ -139,3 +139,50 @@ candidates = [{alias="coding", efforts=["high"]}]
   expect(model.requests[0]!.body.model).toBe(mode === "enforce" ? "coding" : "fast");
   expect(model.requests[0]!.body.reasoning_effort).toBe(mode === "enforce" ? "high" : undefined);
 }, 20_000);
+
+test("profile Table and Shadow preserve the local gateway payload and model-call budget", async () => {
+  const env = newEnvelope("user", "why does this test fail?");
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-profile-"));
+  clean.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const questions: any[] = [];
+  let arrived!: () => void;
+  const asked = new Promise<void>(resolve => { arrived = resolve; });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+    questions.push(await request.json());
+    arrived();
+    return Response.json({ id: "0123456789abcdef0123456789abcdef", policyId: "pilot.v1", alias: "coding",
+      effort: "high", margin: 0.9, abstain: false, reason: "ok", fallbackApplied: false, pinned: false, rules: [], decider: null });
+  } });
+  clean.push(() => server.stop(true));
+  const payloads: string[] = [];
+  for (const mode of ["off", "shadow", "enforce"] as const) {
+    const config: HubRoute = {
+      type: "decision", decision_backend: "adec", policy_id: "pilot.v1", decision_mode: mode,
+      adec_endpoint: `http://127.0.0.1:${server.port}/v1/route`, efficient: "fast", capable: "coding",
+      candidates: [{ alias: "fast", efforts: ["low"] }, { alias: "coding", efforts: ["high"] }],
+      profile: { output_tokens: 512, table: [], targets: [
+        { alias: "fast", tier: "efficient", context_tokens: 100000 },
+        { alias: "coding", tier: "capable", context_tokens: 100000 },
+      ] },
+    };
+    const f = await fixture(mode, { cwd, hubRoutes: () => ({ "hub/test": config }), routeUnderBudget: () => false });
+    f.model.state.script = async () => {
+      if (mode === "shadow") await asked;
+      return { content: "done" };
+    };
+    await f.run([env]);
+    expect(f.answers).toEqual(["done"]);
+    expect(f.model.requests).toHaveLength(1);
+    const body = f.model.requests[0]!.body;
+    expect(body.model).toBe(mode === "enforce" ? "coding" : "fast");
+    expect(body.max_tokens).toBe(512);
+    expect(body.tools.length).toBeGreaterThan(0);
+    expect(body.reasoning_effort).toBe(mode === "enforce" ? "high" : undefined);
+    expect(f.units).toHaveLength(mode === "enforce" ? 2 : 1);
+    payloads.push(JSON.stringify(body));
+  }
+  expect(payloads[1]).toBe(payloads[0]);
+  expect(questions).toHaveLength(2);
+  expect(questions[0].turnId).not.toBe(questions[1].turnId);
+  expect(JSON.stringify(questions)).not.toContain("why does this test fail?");
+});

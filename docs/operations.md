@@ -5598,6 +5598,63 @@ The optional stage classifier is described below. The manual offline triage
 evaluation runs separately. Fake-service tests cover routing behavior and
 gateway requests.
 
+#### Optional activity profile (#2196)
+
+For a local `decision` route, add a `profile` to choose a Table alias by
+tier and activity. Existing routes without this table keep their behavior.
+The example below uses placeholders from [the example policy](../templates/adec/ahub.activity.v1.json).
+Replace them with reviewed aliases and measured limits. Keep your existing
+`[local] fixed_model` and select the route by name on the intended local class.
+An explicit model bypasses the route.
+
+```toml
+[hub_routes."hub/activity"]
+type = "decision"
+decision_backend = "adec"
+decision_mode = "off"
+policy_id = "ahub.activity.v1"
+efficient = "replace-me-fast"
+capable = "replace-me-capable"
+candidates = [
+  { alias = "replace-me-fast", efforts = ["low"] },
+  { alias = "replace-me-debug", efforts = ["medium"] },
+  { alias = "replace-me-capable", efforts = ["high"] }
+]
+
+[hub_routes."hub/activity".profile]
+output_tokens = 1024
+targets = [
+  { alias = "replace-me-fast", tier = "efficient", context_tokens = 16000 },
+  { alias = "replace-me-debug", tier = "efficient", context_tokens = 32000 },
+  { alias = "replace-me-capable", tier = "capable", context_tokens = 64000 }
+]
+table = [{ tier = "efficient", activity = "diagnose", alias = "replace-me-debug" }]
+```
+
+- `off` runs Table without consulting adec. `shadow` sends the same executor
+  request and separately observes at most one adec proposal per user turn.
+  A task under an execution budget skips this comparison. Observations can
+  incur provider cost even though they do not consume executor admission.
+- `enforce` runs Auto. The configured policy ranks narrowed options and
+  returns one proposal. An abstention, error or invalid effort keeps Table
+  without adding an effort. A changed authority or an empty eligible set
+  stops dispatch. The profiled path never retries through `fixed_model`.
+- Declare both tier defaults and one target per candidate. Use `available = false`
+  to hold a target out of rotation. The input estimate includes tool schemas.
+  The worker reserves `output_tokens` and sends it as `max_tokens`.
+  Both token settings accept positive integers up to 200000. Each tier can
+  map each of `diagnose`, `implement`, `explore`, `review` and `other` once.
+- Inspect local `route` and `route_outcome` records by `decision`. A pending
+  comparison at settlement has no usable result. Check the reported served
+  identity separately. A Shadow disagreement supplies no outcome for Auto.
+  New profile metadata stays outside the v1 event export.
+- Use a fresh policy ID when the objective, model or calibration changes.
+  Review matched cases, label coverage, p95 overhead, abstentions, retries,
+  first-pass success and tokens per success by activity and language.
+  Missing groups or regressions block promotion. A person sets `enforce`
+  after review, returns to `shadow` on quality regression or `off` to stop
+  observation. Remove `profile` with mode `off` to restore the legacy baseline.
+
 #### Triage shadow and enforce switch (#1936)
 
 `routing.toml` takes an optional `[inference]` table, read from that file only

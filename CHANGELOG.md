@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Local decision routes can map activity and tier to a model, compare adec proposals in Shadow without delaying dispatch, and opt into eligible model and effort choices with Auto (Refs #2196).
 - `ahub doctor` now lists all rostered planners selected by project settings, including local overrides and eligible instances, and reports the automatic choice when no planner is designated (Refs #2233).
 
 - In `[lean]` advise mode, public review briefs and `ahub sdlc check` show cached quality counts without waiting for alean. When the engine is missing, available file and line counts still appear (Refs #2219).

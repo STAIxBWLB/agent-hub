@@ -1,10 +1,12 @@
 import { DecisionRouteController, type DecisionHost, type DecisionTrace, type DecisionSelection, DecisionPolicyChangedError } from "./decision.ts";
+import { safeModelLabel } from "../../omniroute/usage.ts";
 import type { ChatMessage, ChatResult, ChatOptions } from "../../omniroute/client.ts";
 import { AdvisorTrigger } from "./advisor-trigger.ts";
 import { buildAdvisorRequest, buildEscalationRequest, planningInstruction, redoFeedback } from "./hub-prompts.ts";
 import { captureJudgeConversation, captureRouteView } from "./conversation-view.ts";
 import { parseAdvisorReply, parseEscalationReply } from "./judge-replies.ts";
 import { runHostJudge, type HostChoicePurpose } from "./judge-choice.ts";
+import { planProfile, type ProfileTrace } from "./activity-profile.ts";
 import type { HubRoute } from "./config.ts";
 import { RouteLabelTracker, type RouteLabelEvent, type RouteTurnContext, type RouteTurnOutcome } from "./labels.ts";
 import { captureStageInput, estimateStageInputTokens } from "./stage-input.ts";
@@ -16,13 +18,17 @@ import { PlanPhase } from "./plan-execute-choice.ts";
 
 export interface RouteEvent extends Partial<SwitchTrace>, Partial<DecisionTrace> {
   decisionTarget?: "judge";
+  profile?: ProfileTrace;
   route: string; tier: string; source: "override" | "dimensions" | "hold" | "classifier" | "default" | "decision"; score: number; ms: number;
   decision?: string; turn?: string; task?: number; pii?: boolean; severity?: number; spinning?: number; exploring?: number; production?: number;
 }
 export interface AdvisorEvent { route: string; trigger: string; verdict: "approve" | "redo" | "failed"; discardedChars: number }
-interface RouteState { fingerprint: string; stage: FallbackStageState; pin?: Tier; plan: PlanPhase; escalation: EscalationControl; advisor: AdvisorTrigger }
+interface RouteState { fingerprint: string; stage: FallbackStageState; pin?: Tier; profilePin?: string; plan: PlanPhase; escalation: EscalationControl; advisor: AdvisorTrigger }
 export interface RouteHost extends DecisionHost {
-  execute: (model: string, messages: ChatMessage[], judge: boolean, signal: AbortSignal, maxTokens?: number, decisionChoice?: ChatOptions["decisionChoice"]) => Promise<ChatResult>;
+  execute: (model: string, messages: ChatMessage[], judge: boolean, signal: AbortSignal, maxTokens?: number, decisionChoice?: ChatOptions["decisionChoice"],
+    admission?: { tools: unknown[]; assertCurrent(): void }) => Promise<ChatResult>;
+  profileCurrent?: (route: string, fingerprint: string) => boolean;
+  shadowAllowed?: () => boolean;
   /** Read on every stage call (#197); absent is the shadow default. */
   staySwitch?: () => StaySwitchPolicy | undefined;
   onRoute?: (event: RouteEvent) => void;
@@ -38,15 +44,34 @@ export class HubRouteRuntime {
   private readonly labels: RouteLabelTracker;
   private readonly decisions: DecisionRouteController;
   private judgeOffUntil = 0;
+  private comparison?: { turn: string; abort: AbortController };
   constructor(private readonly host: RouteHost, private readonly judgeTimeoutMs = 8000, private readonly proof?: RouteProofPorts) {
     this.decisions = new DecisionRouteController(host, judgeTimeoutMs);
-    this.labels = new RouteLabelTracker(event => this.host.onRouteOutcome?.(event));
+    this.labels = new RouteLabelTracker(event => this.publishOutcome(event));
   }
 
-  beginTurn(context: RouteTurnContext): void { try { this.labels.beginTurn(context); } catch { /* labels are optional telemetry */ } }
+  private publishOutcome(event: RouteLabelEvent): void {
+    if (event.profile) {
+      try {
+        if (!this.decisions.profileAllowed(event.pii)) delete event.profile;
+      } catch { delete event.profile; }
+    }
+    this.host.onRouteOutcome?.(event);
+  }
+
+  beginTurn(context: RouteTurnContext): void {
+    this.cancelComparison();
+    try { this.labels.beginTurn(context); } catch { /* labels are optional telemetry */ }
+  }
+
+  private cancelComparison(): void {
+    this.comparison?.abort.abort();
+    this.comparison = undefined;
+  }
 
   endTurn(turnId: string, outcome: RouteTurnOutcome): void {
-    try { this.labels.endTurn(turnId, outcome, event => this.host.onRouteOutcome?.(event)); } catch { /* labels are optional telemetry */ }
+    if (this.comparison?.turn === turnId) this.cancelComparison();
+    try { this.labels.endTurn(turnId, outcome, event => this.publishOutcome(event)); } catch { /* labels are optional telemetry */ }
   }
 
   observeResults(decisionId: string | undefined, assistant: ChatMessage, toolMessages: ChatMessage[]): void {
@@ -62,9 +87,14 @@ export class HubRouteRuntime {
   }
 
   /** Executor failures retry the fixed model only in the caller; no tool has run yet. */
-  async call(route: string, config: HubRoute, messages: ChatMessage[], scope: string, pii: boolean, signal: AbortSignal): Promise<ChatResult> {
+  async call(route: string, config: HubRoute, messages: ChatMessage[], scope: string, pii: boolean, signal: AbortSignal, tools?: unknown[]): Promise<ChatResult> {
     const labelTurn = this.labels.captureTurn();
     this.decisions.checkEntry(config, pii);
+    // A sensitive or observer-excluded request uses the ordinary baseline and produces no profile evidence.
+    if (config.profile && labelTurn?.context.pii && !pii) throw new DecisionPolicyChangedError();
+    if (config.profile && !this.decisions.profileAllowed(pii)) {
+      config = { ...config, profile: undefined, decision_mode: "off" };
+    }
     const started = performance.now(), state = this.state(route, config, scope);
     const input = captureStageInput(messages) ?? { turn: "other" as const, incomplete: true, assistantTurns: 0, results: [] };
     const evidence = buildStageEvidence(input), dimensions = evidence.dimensions;
@@ -75,6 +105,13 @@ export class HubRouteRuntime {
     if (config.type === "stage" || config.type === "decision") {
       const decision = selectFallbackStage(evidence, { confidenceThreshold: config.confidence_threshold, holdTurns: config.hold_turns }, state.stage);
       state.stage = decision.state;
+      if (config.type === "decision" && config.profile) {
+        const stay = this.host.staySwitch?.();
+        const inputTokens = estimateStageInputTokens(messages, tools);
+        if (inputTokens === undefined) throw new Error("profile input size unavailable");
+        const plan = planProfile(config, config.profile, evidence, decision, messages, inputTokens, stay, state.profilePin);
+        return this.callProfile(route, config, scope, state, plan, messages, tools, signal, decision, dimensions, started);
+      }
       // Public planner sizing is separate from local full-context admission. Sensitive size is omitted.
       const staged = planStageSwitch(this.host.staySwitch?.(), state.pin, decision, input.turn, { inputTokens: pii ? undefined : estimateStageInputTokens(messages), fits: () => true });
       state.pin = staged.pin;
@@ -133,6 +170,69 @@ export class HubRouteRuntime {
     // The discarded efficient response is not inserted into history or executed as a tool batch.
     decisionId = this.emitRoute({ route, tier: capable, source: "classifier", score: 0, ms: performance.now() - started }, labelTurn, dimensions, pii, messages);
     return this.withDecision(await this.host.execute(capable, messages, false, signal), decisionId);
+  }
+
+  private async callProfile(route: string, config: HubRoute, scope: string, state: RouteState, plan: ReturnType<typeof planProfile>,
+    messages: ChatMessage[], tools: unknown[] | undefined, signal: AbortSignal, fallback: ReturnType<typeof selectFallbackStage>,
+    dimensions: CodingAgentDimensions, started: number): Promise<ChatResult> {
+    const turn = this.labels.captureTurn(), trace = plan.trace;
+    const current = () => {
+      if (signal.aborted || turn?.closed || this.labels.captureTurn() !== turn) return false;
+      const stay = this.host.staySwitch?.();
+      return stay?.stay_switch === plan.stayMode && stay?.max_switch_prefill_tokens === plan.prefillLimit
+        && state.fingerprint === JSON.stringify(config) && (this.host.profileCurrent?.(route, state.fingerprint) ?? true);
+    };
+    if (!this.decisions.profileAllowed(false)) throw new DecisionPolicyChangedError();
+    const assertCurrent = this.decisions.captureGuard(false, current);
+    assertCurrent();
+    const context = { route, scope, turn, messages, dimensions, pii: false, signal, current, heuristic: trace.table, profile: plan };
+    let picked: DecisionSelection = {};
+    if (config.decision_mode === "shadow") {
+      // One independent observation per user turn. Contention or uncertain budget means no comparison.
+      trace.shadow = "skipped";
+      let allow = false;
+      try { allow = this.host.shadowAllowed?.() ?? true; } catch { /* skip */ }
+      if (turn && allow && !this.comparison) {
+        const abort = new AbortController();
+        this.comparison = { turn: turn.context.turn, abort };
+        trace.shadow = "pending";
+        const comparisonSignal = AbortSignal.any([signal, abort.signal]);
+        void this.decisions.pick(config, { ...context, signal: comparisonSignal,
+          current: () => !comparisonSignal.aborted && current() }).then(value => {
+          if (comparisonSignal.aborted || !current()) return;
+          const result = this.decisions.confirm(value).trace;
+          // The live path sent no effort. A matching alias alone proves nothing about the executed pair.
+          trace.shadow = result ?? "unavailable";
+        }).catch(() => { trace.shadow = "unavailable"; });
+      }
+    } else if (config.decision_mode === "enforce") {
+      picked = await this.decisions.pick(config, context);
+      assertCurrent();
+      this.decisions.confirm(picked);
+    }
+    const model = picked.apply?.alias ?? trace.table;
+    trace.attempted = model;
+    if (picked.apply) trace.effort = picked.apply.effort;
+    const selectionMs = performance.now() - started;
+    const guard = () => {
+      assertCurrent();
+      this.decisions.confirm(picked);
+      if (estimateStageInputTokens(messages, tools) !== plan.inputTokens) throw new DecisionPolicyChangedError();
+    };
+    guard();
+    const result = await this.host.execute(model, messages, false, signal, config.profile!.output_tokens,
+      picked.apply ? { effort: picked.apply.effort, assertCurrent: guard } : undefined, { tools: tools ?? [], assertCurrent: guard });
+    assertCurrent();
+    state.profilePin = model;
+    if (result.servedModelExact && result.servedModel && safeModelLabel(result.servedModel) === result.servedModel) {
+      trace.served = result.servedModel;
+    }
+    // A refused or cancelled admission must never publish an applied pair.
+    const decisionId = this.emitRoute({ route, tier: model, source: picked.apply ? "decision" : fallback.source,
+      score: fallback.score, ms: selectionMs, ...plan.switchTrace, ...picked.trace, profile: { ...trace } },
+      turn, dimensions, false, messages);
+    if (decisionId) this.labels.attachProfile(decisionId, trace);
+    return this.withDecision(result, decisionId);
   }
 
   /** Reviews held no-tool responses. A redo is fed into the same local turn and bounded by its normal step cap. */

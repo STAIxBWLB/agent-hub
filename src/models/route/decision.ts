@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { requestAdecRoute, type AdecPair, type AdecResult, type AdecFailure, type AdecReason, type AdecRouteRequest } from "./adec.ts";
 import { buildDecisionEvidence } from "./decision-evidence.ts";
+import type { planProfile } from "./activity-profile.ts";
 import type { HubRoute } from "./config.ts";
 import type { ChatMessage } from "../../omniroute/client.ts";
 import type { RouteLabelTracker } from "./labels.ts";
@@ -34,6 +35,7 @@ interface Context {
   closed?(): boolean;
   /** #1936: the alias the heuristic picked for this call, sent as adec's `current`. */
   heuristic?: string;
+  profile?: ReturnType<typeof planProfile>;
 }
 /** What one stage classification needs: bounded evidence instead of a conversation projection. */
 interface StageClassifyContext {
@@ -74,7 +76,7 @@ export class DecisionRouteController {
   private readonly issues = new ScopeStore<{ fingerprint: string; reason: AdecFailure | AdecReason | null }>();
   constructor(private readonly host: DecisionHost, private readonly timeoutMs: number) {}
   checkEntry(config: HubRoute, pii: boolean): void {
-    if (config.type !== "decision" || (config.decision_mode ?? "off") === "off") return;
+    if (config.type !== "decision" || !config.profile && (config.decision_mode ?? "off") === "off") return;
     const current = this.privacy(pii);
     if ((current.pii || current.private) && !pii) throw new DecisionPolicyChangedError();
   }
@@ -82,10 +84,10 @@ export class DecisionRouteController {
     if (config.type !== "decision" || (config.decision_mode ?? "off") === "off") { this.issues.delete(context.route); return {}; }
     if (context.signal.aborted || context.turn?.closed) throw ended();
     const privacy = this.privacy(context.pii);
-    const options = this.decisionOptions(config, context.heuristic);
+    const options = this.decisionOptions(config, context.heuristic, context.profile?.candidates);
     const checked = (selection: Selection): Selection => {
       this.fence(context, privacy);
-      const apply = config.decision_mode === "enforce" ? selection.apply ?? options.current : undefined;
+      const apply = config.decision_mode === "enforce" ? selection.apply ?? (context.profile ? undefined : options.current) : undefined;
       let trace = selection.trace;
       const proposed = trace?.chosenAlias && trace.chosenEffort
         ? { alias: trace.chosenAlias, effort: trace.chosenEffort }
@@ -95,9 +97,9 @@ export class DecisionRouteController {
         if (config.decision_mode === "enforce" && apply) {
           adecApplied = proposed.alias === apply.alias && proposed.effort === apply.effort;
         } else if (
-          config.decision_mode === "shadow" && context.heuristic && proposed.alias !== context.heuristic
+          (config.decision_mode === "shadow" || context.profile) && context.heuristic && proposed.alias !== context.heuristic
         ) {
-          // Shadow executes the heuristic alias without an explicit effort, so only an alias mismatch is knowable.
+          // A Shadow or profile fallback request has no explicit effort. Only an alias mismatch is knowable.
           adecApplied = false;
         }
         if (adecApplied !== undefined) trace = { ...trace, adecApplied };
@@ -150,11 +152,13 @@ export class DecisionRouteController {
   private hold(state: State, key: string, trace: Partial<DecisionTrace>, context: Context): void {
     try { state.held = { turn: key, trace, privacy: this.privacy(context.pii) }; } catch { state.held = undefined; }
   }
-  private turnKey(purpose: DecisionPurpose, context: Context): string {
-    return createHash("sha256").update(JSON.stringify([purpose, context.route, context.scope, context.turn?.context.turn])).digest("hex");
+  private turnKey(purpose: DecisionPurpose, context: Context, revision?: string): string {
+    const parts = [purpose, context.route, context.scope, context.turn?.context.turn];
+    if (revision) parts.push(revision);
+    return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
   }
-  private decisionOptions(config: HubRoute, heuristic?: string): Options {
-    const pairs = config.candidates?.flatMap(candidate => candidate.efforts.map(effort => ({ alias: candidate.alias, effort }))) ?? [];
+  private decisionOptions(config: HubRoute, heuristic?: string, candidates = config.candidates): Options {
+    const pairs = candidates?.flatMap(candidate => candidate.efforts.map(effort => ({ alias: candidate.alias, effort }))) ?? [];
     // #1936: the pair the route would use without adec (the alias the heuristic picked, else the efficient alias, else the first offered), so the shadow rows carry what adec is compared with.
     const current = pairs.find(pair => pair.alias === (heuristic ?? config.efficient)) ?? pairs.find(pair => pair.alias === config.efficient) ?? pairs[0];
     return { pairs, candidates: [...new Set(pairs.map(pair => pair.alias))], ...(current ? { current } : {}) };
@@ -246,6 +250,10 @@ export class DecisionRouteController {
   confirm(selection: Selection): Selection {
     selection.check?.(); return selection;
   }
+  profileAllowed(pii: boolean): boolean {
+    const facts = this.privacy(pii);
+    return !facts.private && !facts.pii && !facts.excluded;
+  }
   private privacy(pii: boolean): Privacy {
     try {
       const current = this.host.decisionContext?.() ?? { private: pii, excluded: false };
@@ -270,7 +278,8 @@ export class DecisionRouteController {
     if (privacy.excluded) return this.skip(config, "observer_excluded");
     // A newly private board context is not permission to reuse a public delivery's text.
     if ((privacy.pii || privacy.private) && !context.pii) throw new DecisionPolicyChangedError();
-    const state = this.state(config, context, purpose), key = this.turnKey(purpose, context);
+    const state = this.state(config, context, purpose);
+    const key = this.turnKey(purpose, context, context.profile ? JSON.stringify(config) : undefined);
     const began = performance.now();
     const attempt: Attempt = state.failure?.turn === key ? { result: state.failure.result, privacy } : await this.request(config, context, privacy, state, key, options, purpose);
     return this.selection(config, context, attempt, began);
@@ -300,7 +309,8 @@ export class DecisionRouteController {
     return "skipped" in prepared ? prepared : this.sendRequest(config, context, prepared, state, key);
   }
   private async prepareRequest(config: HubRoute, context: Context, initial: Privacy, key: string, options: Options, purpose: DecisionPurpose): Promise<PreparedRequest> {
-    await this.host.admitDecision?.();
+    // Profile Shadow has its own bounded allowance. A comparison must never spend an executor slot.
+    if (!context.profile || config.decision_mode !== "shadow") await this.host.admitDecision?.();
     if (context.closed?.() || !context.current()) throw ended();
     const privacy = this.privacy(context.pii);
     if (!this.same(initial, privacy)) throw new DecisionPolicyChangedError();
@@ -310,6 +320,10 @@ export class DecisionRouteController {
     const sensitive = privacy.pii || privacy.private;
     let evidence: string | undefined;
     if (purpose === "stage") evidence = stagePacket(context, sensitive);
+    else if (context.profile && !sensitive) {
+      const { tier, activity, band } = context.profile;
+      evidence = JSON.stringify({ tier, activity, band, current: options.current });
+    }
     else if (purpose === "decision") evidence = buildDecisionEvidence(sensitive ? [] : context.messages, context.dimensions, text => this.host.publicDecisionText?.(text) === true);
     else if (context.stageEvidence && context.hostChoice) evidence = hostChoicePacket(context.stageEvidence, context.hostChoice.purpose, context.hostChoice.phase, sensitive);
     if (evidence === undefined) return { skipped: "unavailable" };
@@ -319,7 +333,7 @@ export class DecisionRouteController {
     const timeoutMs = Math.min(config.decision_timeout_ms ?? this.timeoutMs, remaining === undefined ? Infinity : Math.ceil(remaining));
     return { privacy, options, timeoutMs, input: {
       policyId: config.policy_id ?? "", turnId: `ahub:${key}`, evidence,
-      constraints: { contextTokens: sensitive ? 0 : estimateInputTokens(context.messages), pii: privacy.pii, private: privacy.private,
+      constraints: { contextTokens: sensitive ? 0 : context.profile?.inputTokens ?? estimateInputTokens(context.messages), pii: privacy.pii, private: privacy.private,
         ...(options.current === undefined ? {} : { current: options.current }) },
       candidates: options.candidates,
     } };

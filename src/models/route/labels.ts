@@ -1,3 +1,4 @@
+import type { ProfileTrace } from "./activity-profile.ts";
 import { randomUUID } from "node:crypto";
 import type { ChatMessage } from "../../omniroute/client.ts";
 import { projectOutcomeWithContext, priorFailureContext, type RetainedObservationFailure } from "./observation-signals.ts";
@@ -14,6 +15,7 @@ export interface RouteLabelEvent {
   pii: boolean;
   task?: number;
   latched: boolean;
+  profile?: ProfileTrace;
   next?: { severity: 0 | 0.3 | 0.7 | 1; tests: RouteTestOutcome; repeat: boolean };
   advisor?: RouteAdvisorOutcome;
 }
@@ -21,6 +23,7 @@ export interface RouteLabelEvent {
 interface DecisionLabel {
   id: string;
   dimensions: RouteDimensions;
+  profile?: ProfileTrace;
   baselineFingerprints: readonly RetainedObservationFailure[] | undefined;
   next?: RouteLabelEvent["next"];
   advisor?: RouteAdvisorOutcome;
@@ -63,6 +66,12 @@ export class RouteLabelTracker {
     if (turn && !turn.closed && this.turns.get(turn.context.turn) === turn) turn.latched ||= latched;
   }
 
+  attachProfile(id: string, trace: ProfileTrace): void {
+    const turn = this.decisionOwners.get(id);
+    const decision = turn?.decisions.get(id);
+    if (turn && !turn.closed && !turn.context.pii && decision) decision.profile = trace;
+  }
+
   observeResults(decisionId: string | undefined, assistant: ChatMessage, tools: ChatMessage[]): void {
     const turn = decisionId ? this.decisionOwners.get(decisionId) : undefined;
     if (!turn || turn.closed || this.turns.get(turn.context.turn) !== turn || !decisionId) return;
@@ -99,6 +108,7 @@ export class RouteLabelTracker {
         turn: outcome,
         pii: turn.context.pii,
         latched: turn.latched,
+        ...(decision.profile ? { profile: { ...decision.profile } } : {}),
         ...(turn.context.task === undefined ? {} : { task: turn.context.task }),
         ...(decision.next === undefined ? {} : { next: decision.next }),
         ...(decision.advisor === undefined ? {} : { advisor: decision.advisor }),

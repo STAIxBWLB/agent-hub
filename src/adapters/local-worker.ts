@@ -57,6 +57,7 @@ export interface LocalOptions {
   /** Current host public-view screen for bounded decision evidence; absent means no text is released. */
   routeEvidencePublic?: (text: string) => boolean;
   routeDecisionContext?: DecisionHost["decisionContext"];
+  routeUnderBudget?: (envs: Envelope[]) => boolean;
   /** routing.toml `stay_switch` for hub stage routes (#197). */
   staySwitch?: () => StaySwitchPolicy | undefined;
   onRoute?: (event: RouteEvent) => void;
@@ -247,15 +248,16 @@ export class LocalPeer extends BasePeer {
   ) {
     super(id, opts.watchdogMs);
     this.routes = new HubRouteRuntime({
-      execute: async (model, messages, judge, signal, maxTokens, decisionChoice) => {
+      execute: async (model, messages, judge, signal, maxTokens, decisionChoice, admission) => {
         if (signal.aborted) throw new Error("turn cancelled before model request");
         const envs = this.routeEnvs, pii = this.routePii, generation = this.turn, task = this.routeTask;
         await this.requireBudget(envs, "model_calls");
         if (generation !== this.turn) throw new Error("route belongs to an ended turn");
         if (signal.aborted) throw new Error("turn cancelled before model request");
-        const tools = judge ? undefined : [...this.toolSchemas(), ...(this.opts.taskTool ? [...profileTaskTools(this.opts.profile, this.opts.sdlcStages, this.opts.sdlcCriteria, this.opts.sdlcAudit, this.opts.sdlcSurvey, this.opts.taskWait).filter(tool => tool.name !== "hub_delivery_retry"), ...CONDUCTOR_TOOLS].concat(SESSION_TITLE_TOOL).map(asFunction) : [])];
+        admission?.assertCurrent();
+        const tools = judge ? undefined : admission?.tools ?? [...this.toolSchemas(), ...(this.opts.taskTool ? [...profileTaskTools(this.opts.profile, this.opts.sdlcStages, this.opts.sdlcCriteria, this.opts.sdlcAudit, this.opts.sdlcSurvey, this.opts.taskWait).filter(tool => tool.name !== "hub_delivery_retry"), ...CONDUCTOR_TOOLS].concat(SESSION_TITLE_TOOL).map(asFunction) : [])];
         this.releaseObserverInput(this.currentObserverInputContext, envs);
-        const result = await this.opts.omni.chat({ model, messages, ...(tools ? { tools } : {}), ...(judge ? { max_tokens: maxTokens ?? 2048 } : {}) }, { signal, ...(pii ? { onCampusOnly: true } : {}), decisionChoice });
+        const result = await this.opts.omni.chat({ model, messages, ...(tools ? { tools } : {}), ...(judge || admission ? { max_tokens: maxTokens ?? 2048 } : {}) }, { signal, ...(pii ? { onCampusOnly: true } : {}), decisionChoice, ...(admission && !decisionChoice ? { assertCurrent: admission.assertCurrent } : {}) });
         this.recordUsage(result, model, task);
         if (generation !== this.turn) throw new Error("route belongs to an ended turn");
         this.lastServedBy = `hub ${model} (provider ${result.provider ?? "?"})`;
@@ -265,6 +267,8 @@ export class LocalPeer extends BasePeer {
       decisionContext: () => this.decisionContext(),
       publicDecisionText: text => this.opts.routeEvidencePublic?.(text) === true,
       admitDecision: () => this.requireBudget(this.routeEnvs, "model_calls"),
+      profileCurrent: (route, fingerprint) => JSON.stringify(this.hubConfig(route)) === fingerprint,
+      shadowAllowed: () => this.opts.routeUnderBudget ? this.opts.routeUnderBudget(this.routeEnvs) === false : !this.opts.admitBudget,
       onDecisionIssue: reason => this.opts.log?.(`decision route ${reason}; using the current route; check adec serve and routing.toml`),
       staySwitch: () => this.opts.staySwitch?.(),
       onRoute: event => this.opts.onRoute?.(event),
@@ -696,7 +700,7 @@ export class LocalPeer extends BasePeer {
     const tools = [...this.toolSchemas(), ...(this.opts.taskTool ? [...profileTaskTools(this.opts.profile, this.opts.sdlcStages, this.opts.sdlcCriteria, this.opts.sdlcAudit, this.opts.sdlcSurvey, this.opts.taskWait).filter(tool => tool.name !== "hub_delivery_retry"), ...CONDUCTOR_TOOLS].concat(SESSION_TITLE_TOOL).map(asFunction) : [])];
     const signal = this.abort!.signal;
     const messages: ChatMessage[] = [{ role: "system", content: fixedPrompt }, ...this.history, ...turnMsgs];
-    const routed = await this.hubCall(route, messages, policy, signal);
+    const routed = await this.hubCall(route, messages, policy, signal, tools);
     if (routed) { selection?.applied(); return routed; }
     await this.requireBudget(envs, "model_calls");
     this.releaseObserverInput(this.currentObserverInputContext, envs);
@@ -780,12 +784,13 @@ export class LocalPeer extends BasePeer {
     return pii ? `${this.sessionId}:pii:${turn}` : this.sessionId;
   }
 
-  private async hubCall(route: string | undefined, messages: ChatMessage[], policy: { pii?: boolean } | undefined, signal: AbortSignal): Promise<ChatResult | undefined> {
+  private async hubCall(route: string | undefined, messages: ChatMessage[], policy: { pii?: boolean } | undefined, signal: AbortSignal, tools: unknown[]): Promise<ChatResult | undefined> {
     const config = this.hubConfig(route);
     if (!route || !config) return undefined;
-    try { return await this.routes.call(route, config, messages, this.routeScope(!!policy?.pii), !!policy?.pii, signal); }
+    try { return await this.routes.call(route, config, messages, this.routeScope(!!policy?.pii), !!policy?.pii, signal, tools); }
     catch (error) {
-      if (signal.aborted || error instanceof ExecutionBudgetStop || error instanceof DecisionPolicyChangedError) throw error;
+      // A fixed-model retry would bypass the profile's eligibility and single-dispatch guarantees.
+      if (config.profile || signal.aborted || error instanceof ExecutionBudgetStop || error instanceof DecisionPolicyChangedError) throw error;
       this.opts.log?.(`hub route ${route} unavailable; using fixed model`);
       return undefined;
     }

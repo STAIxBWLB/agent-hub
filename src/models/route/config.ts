@@ -1,5 +1,6 @@
 import { isAdecRouteEndpoint } from "./adec.ts";
 import { AMBIGUOUS_BAND_DEFAULT, AMBIGUOUS_BAND_MAX } from "./stage-fallback.ts";
+import { parseRouteProfile, type RouteProfile } from "./profile-config.ts";
 
 /** In-process hub model-route policy. */
 export interface HubRoute {
@@ -8,6 +9,7 @@ export interface HubRoute {
   decision_mode?: "off" | "shadow" | "enforce";
   adec_endpoint?: string;
   policy_id?: string;
+  profile?: RouteProfile;
   candidates?: { alias: string; efforts: string[] }[];
   decision_timeout_ms?: number;
   classifier?: "decision";
@@ -46,6 +48,7 @@ export function parseHubRoutes(input: unknown): Record<string, HubRoute> {
     if (r.pattern !== undefined && typeof r.pattern !== "string") throw new Error(`routing.toml: invalid ${id}.pattern`);
     if (r.trigger === "pattern" && !r.pattern) throw new Error(`routing.toml: ${id} requires pattern`);
     if (typeof r.pattern === "string") new RegExp(r.pattern, "u");
+    if (r.type !== "decision" && r.profile !== undefined) throw new Error(`routing.toml: ${id}.profile is only valid on decision routes`);
     if (r.type === "decision") {
       out[id] = parseDecisionConfig(id, r);
     } else if (r.type === "stage") {
@@ -88,7 +91,8 @@ function parseDecisionConfig(id: string, r: Record<string, unknown>): HubRoute {
     if (seen.has(alias) || new Set(efforts).size !== efforts.length || pairCount > 26) problem("candidates", "remove duplicate aliases/efforts and keep at most 26 pairs");
     seen.add(alias); candidates.push({ alias, efforts: [...efforts] });
   }
-  return { ...r, ...service, candidates } as unknown as HubRoute;
+  const profile = r.profile === undefined ? undefined : parseRouteProfile(id, r.profile, r, seen);
+  return { ...r, ...service, candidates, ...(profile === undefined ? {} : { profile }) } as unknown as HubRoute;
 }
 
 const SERVICE_FIELDS = ["decision_backend", "decision_mode", "policy_id", "adec_endpoint", "candidates", "decision_timeout_ms"] as const;
