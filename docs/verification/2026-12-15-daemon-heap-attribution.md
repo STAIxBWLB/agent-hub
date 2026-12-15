@@ -158,3 +158,36 @@ The estimates below are ceilings on observed bursts. They are neither additive n
 1. **Measure a paged console default first.** The unpaged path in `hub_task_list` hydrates all histories through `Board.list` before dropping them. Use the existing `Board.taskPage` path where the caller only needs one page. The large synthetic batch grew by 81.50 MiB physical and the copy by 9.75 MiB. The potential saving is up to those amounts for a first-page read. Callers expecting a full array could miss rows if pagination is implicit.
 2. **Recheck the queue change in #2200 with this same workload.** The pre-change large run spent 34.39 MiB of additional JSC size on queue reads, the copy 22.75 MiB. Avoiding repeated payload decoding could remove part of that burst, with little post-GC saving. Retaining metadata can raise the floor and stale metadata could hide a change. This experiment did not measure the new implementation.
 3. **Test bounded startup validation.** Read retained rows in batches within one consistent snapshot. Even half the startup physical drop would be about 91 MiB on the large fixture and 112 MiB on the copy. These are scenarios, since the startup sample also includes imports, opening stores and recovery. First separate those costs. Batching must preserve validation of every row, journal consistency and startup latency.
+
+## Unpaged console task list after #2200
+
+**At 2,048 tasks the median physical increase across 20 console reads fell from 102.77 to 19.48 MiB by default and from 78.58 to 29.13 MiB with `--smol`.** All three new trials in each mode were below every trial in both earlier runs for that mode. The 128-task median rose by 5.36 MiB against the more recent run, with overlapping ranges.
+
+The console still returns the complete bare array. The board reads one SQLite row at a time in ID order. It parses each history, applies the existing visibility and privacy rules and keeps the projected row for serialization. This lets the runtime collect discarded histories while the cursor is still open. The response still scales with the visible rows. `test/console-task-list-2128.test.ts` compares the serialized bytes with the original full read, including PII, backlog, filters and column metadata.
+
+The original run at `613a3b1c5` predates the queue change. **Before** uses the console samples from the same matrix as the queue follow-up at `ddff329e9`. **After** uses `3a741c44939518cdb3234b6a90f6054011a9f8a3` on the same macOS and Bun versions. All 15 synthetic children completed, with 599.997-600.002 seconds idle. Cleanup left no benchmark child or temporary project. The project copy was not rerun.
+
+Each step is the physical footprint after 20 reads minus that trial's baseline, before forced collection. The change uses unrounded medians in MiB. Ranges cover the three trials.
+
+| Console step | Empty | 128 | 768 | 2048 | 2048 `--smol` |
+|---|---:|---:|---:|---:|---:|
+| Original median | 2.66 | 9.66 | 43.30 | 81.50 | 66.22 |
+| Before median | 3.33 | 15.91 | 125.84 | 102.77 | 78.58 |
+| After median | 2.20 | 21.27 | 52.98 | 19.48 | 29.13 |
+| After minus before | -1.13 | +5.36 | -72.86 | -83.28 | -49.45 |
+| Original range | 1.95-2.73 | 7.06-10.47 | 29.36-68.00 | 28.20-118.38 | 59.63-117.05 |
+| Before range | 2.64-4.42 | 13.89-21.83 | 93.20-168.27 | 82.14-128.64 | 69.05-121.72 |
+| After range | 2.17-2.77 | 19.28-23.11 | 51.17-58.48 | 11.80-23.39 | -3.31 to 38.73 |
+
+The 2,048-task samples below give medians at baseline / after 20 reads / after collection in MiB. Round trip is the median of per-trial request medians. Drop is the median physical decrease across collection within each trial. Subtracting column medians can give a different result.
+
+| Mode | Console | Physical | RSS | JSC size | Capacity | Round trip ms | GC ms | Drop |
+|---|---|---|---|---|---|---:|---:|---:|
+| default | Before | 97.7 / 192.1 / 91.3 | 436.1 / 644.4 / 644.4 | 19.5 / 130.3 / 19.6 | 24.6 / 178.6 / 24.7 | 43.39 | 8.77 | 100.78 |
+| default | After | 94.9 / 109.0 / 89.1 | 429.0 / 458.4 / 458.5 | 19.5 / 46.0 / 19.6 | 24.6 / 68.5 / 24.7 | 43.84 | 5.47 | 19.84 |
+| `--smol` | Before | 92.1 / 170.7 / 89.7 | 437.3 / 619.3 / 619.3 | 19.4 / 136.8 / 19.5 | 24.5 / 179.3 / 24.6 | 44.11 | 8.32 | 76.91 |
+| `--smol` | After | 94.1 / 115.5 / 87.3 | 436.4 / 470.9 / 471.0 | 19.5 / 66.7 / 19.6 | 24.6 / 86.5 / 24.7 | 42.69 | 5.41 | 28.78 |
+
+At 2,048 tasks, median JSC growth during the batch fell from 110.71 to 26.44 MiB by default and from 117.40 to 47.29 MiB with `--smol`. After collection, median growth stayed within 0.12 MiB of baseline in both runs and modes. These samples show a smaller temporary increase on the large fixture. They do not establish a lower steady-state footprint or measure the peak within a request.
+
+At 768 tasks the new median was below the recent run but above the original. The empty and 128-task ranges overlap the recent run. Automatic collections can lower the endpoint even below baseline, as in one `--smol` trial. Other changes landed between runs, including lineage and config changes. Three trials per cell cannot isolate their effects, establish a gain at every size or predict the result on a live board.
