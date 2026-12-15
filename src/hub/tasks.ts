@@ -876,6 +876,7 @@ export class Tasks {
       get publicMetadataText() { return host.publicMetadataText; },
       readbackAdmit: (...args) => host.readbackAdmit(...args),
       readbackCreate: input => host.d.board.readbackCreate(input),
+      recordSpecsCovering: (task, ids) => host.d.board.recordSpecsCovering(task, ids),
       readbackReport: (...args) => host.d.board.readbackReport(...args),
       readbackToolInput: input => host.readbackToolInput(input),
       get repositories() { return host.repositories; },

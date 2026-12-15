@@ -9,7 +9,7 @@ import { ADDONS, addonState, type Addon, type AddonName } from "./addons.ts";
 import { MIN_ATTEMPTS, mulberry32 } from "./bench.ts";
 import { UNKNOWN_MEMORY_FIGURES } from "./research-memory.ts";
 import { addPersonEvent, emptyPersonCounts, isPersonEvent, personCoverage, personFigures, personTask, startsAttribution, type PersonCounts } from "./person-figures.ts";
-import { closedId, journalFigures, mergeBlock, NO_EVIDENCE, reviewBlock, specsBlock, type CancelCause, type CohortKind, type DeliveryBlock, type EditGovernanceBlock, editGovernanceBlock, type HandoffsBlock, type MemoryBlock, type MergeBlock, type PersonBlock, type ResearchEvidence, type ReviewBlock, type SpecsBlock, cancelCauseOf } from "./research-record.ts";
+import { closedId, journalFigures, mergeBlock, NO_EVIDENCE, reviewBlock, specsBlock, specReadFigures, type SpecReadTurn, type CancelCause, type CohortKind, type DeliveryBlock, type EditGovernanceBlock, editGovernanceBlock, type HandoffsBlock, type MemoryBlock, type MergeBlock, type PersonBlock, type ResearchEvidence, type ReviewBlock, type SpecsBlock, cancelCauseOf } from "./research-record.ts";
 export type { CancelCause, CohortKind, DeliveryBlock, EditGovernanceBlock, HandoffsBlock, MemoryBlock, MergeBlock, PersonBlock, ResearchEvidence, ReviewBlock, SpecsBlock } from "./research-record.ts";
 
 /**
@@ -133,6 +133,7 @@ type Acc = Omit<TaskRecord, "schema" | "kind" | "project" | "approvedAt" | "wall
   briefNotes: number; briefFails: number; cohort: "silent" | "advisory" | null;
   /** #1556 T2: each attributed, non-private turn's validated `edits`, in log order. */
   editTurns: TurnEdits[];
+  specTurns: Map<string, SpecReadTurn>;
 };
 /** Keyed by peer ids, model names and reasons, any of which may be `constructor` or `__proto__`: no prototype to inherit from. */
 const keyed = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
@@ -140,7 +141,7 @@ const blank = (task: number): Acc => ({ task, class: null, pii: false, createdAt
   reviewRounds: 0, changesRequested: 0, checkPassed: 0, checkFailed: 0, dones: 0, reassignments: 0, reassignedBy: keyed(), stuck: 0, overlaps: 0, conflicts: 0,
   tests: { pass: 0, fail: 0 }, tokens: { total: 0, byPeer: keyed(), byAttribution: keyed() }, usage: keyed(), usageByModel: keyed(), turns: 0, filesChanged: 0, models: new Set(), observed: new Map(),
   approvedAt: null, lastState: null, tooling: keyed(), peers: new Map(), briefs: { delivered: 0, withFail: 0 }, person: emptyPersonCounts(),
-  cancelledAt: null, declines: 0, escalations: 0, lastDoneMs: null, envelopes: 0, dropped: { fyi: 0, hop: 0 }, briefNotes: 0, briefFails: 0, cohort: null, editTurns: [] });
+  cancelledAt: null, declines: 0, escalations: 0, lastDoneMs: null, envelopes: 0, dropped: { fyi: 0, hop: 0 }, briefNotes: 0, briefFails: 0, cohort: null, editTurns: [], specTurns: new Map() });
 const add = (current: number | null, value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? (current ?? 0) + value : current;
 /** Strongest grade first: `served`, `session`, `configured`. */
 const gradeRank = (grade: ModelEvidence): number => MODEL_EVIDENCE.indexOf(grade);
@@ -231,6 +232,13 @@ export function taskRecords(events: StampedEvent[], projectId: string, writer: T
       involve(a, e.by); involve(a, e.owner, false); involve(a, e.reviewer, false);
       continue;
     }
+    if (e.type === "spec_read") {
+      const a = acc(e.task);
+      if (e.pii || e.private) a.pii = true;
+      a.specTurns.set(e.turn, { specsCoveringCount: e.specsCoveringCount, specsCovering: e.specsCovering, specsReadCount: e.specsReadCount, specsRead: e.specsRead });
+      involve(a, e.peer);
+      continue;
+    }
     if (isPersonEvent(e)) {
       // Before the generic path on purpose: a permission or a question does not make its peer a worker on the task (`peers`, `tooling`).
       const owner = personTask(e);
@@ -273,7 +281,7 @@ export function taskRecords(events: StampedEvent[], projectId: string, writer: T
     // Approved wins over a later reopening (the record the live writer stored at the approval); otherwise the task must end cancelled.
     const outcome: "approved" | "cancelled" | undefined = a.approvedAt ? "approved" : a.lastState === "cancelled" && a.cancelledAt ? "cancelled" : undefined;
     if (!outcome) continue;
-    const { person, approvedAt, lastState: _state, models, observed, tooling: fingerprints, peers, briefs, cancelledAt, declines, escalations, lastDoneMs, envelopes, dropped, briefNotes, briefFails, cohort, editTurns, ...rest } = a;
+    const { person, approvedAt, lastState: _state, models, observed, tooling: fingerprints, peers, briefs, cancelledAt, declines, escalations, lastDoneMs, envelopes, dropped, briefNotes, briefFails, cohort, editTurns, specTurns, ...rest } = a;
     const closedAt = (outcome === "approved" ? approvedAt : cancelledAt)!;
     const start = a.startedAt ? Date.parse(a.startedAt) : NaN, end = Date.parse(closedAt);
     const task = evidence.tasks.get(a.task), board = evidence.board;
@@ -293,7 +301,7 @@ export function taskRecords(events: StampedEvent[], projectId: string, writer: T
       declines, escalations, review,
       delivery: { count: envelopes, ...journal, dropped: { fyi: dropped.fyi, hop: dropped.hop } },
       merge: mergeBlock(task, lastDoneMs, approvedMs),
-      specs: specsBlock(task, a.pii),
+      specs: { ...specsBlock(task, a.pii), ...specReadFigures(specTurns, a.pii) },
       // A task with no brief is a known 0 only when the log shows briefs were being reported at all (memory on); otherwise nothing says whether one was built.
       memory: { briefs: briefs.delivered || (carry.briefReporting ? 0 : null), briefNotes: briefs.delivered ? briefNotes : carry.briefReporting ? 0 : null, fails: briefs.delivered ? briefFails : carry.briefReporting ? 0 : null, ...(evidence.memory?.(a.task) ?? UNKNOWN_MEMORY_FIGURES) },
       person: personFigures(person, covered),

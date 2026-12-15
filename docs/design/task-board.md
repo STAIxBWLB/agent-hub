@@ -18,6 +18,8 @@ paths:
   - src/hub/tasks-handoff.ts
   - src/hub/tasks-release.ts
   - src/hub/tasks-specs.ts
+  - src/hub/specs.ts
+  - src/hub/specs-telemetry.ts
   - src/hub/spec-report-history.ts
   - src/hub/spec-ack-tool.ts
   - src/hub/tasks-study.ts
@@ -194,6 +196,8 @@ A verdict also enforces the review minimum the change's risk tier owes, beside t
 Review independence and declared scope are different controls. Selection excludes conflicts using current implementation history; a `code` reviewer supplies code findings, while full test/CI proof belongs to the merger's gate. Evidence-only inability to run tests is not a code defect. This keeps valuable sandboxed review without inventing CI evidence or accepting self-review ([#744](https://github.com/STAIxBWLB/agent-hub/issues/744), [#852](https://github.com/STAIxBWLB/agent-hub/issues/852)).
 
 Task text and private-turn words can reach owners, reviewers, overlap notices and memory. Public views use the host's current privacy projection; PII tasks remain stubs for unauthorized observers, and private turns cannot write ordinary shared task text. The projection belongs at the shared boundary because filtering individual callers would leave another observer exposed ([#198](https://github.com/STAIxBWLB/agent-hub/issues/198), [#230](https://github.com/STAIxBWLB/agent-hub/issues/230)).
+
+Spec-read telemetry (#1732 T2a) is advisory evidence, never a completion gate. The covering ids named at proposal or acceptance form a bounded set of at most 64. A `hub_specs covers` response read during an attributed turn records each returned spec id and the SHA-256 of the bytes that supplied it; `check` diagnostics alone are not a guidance read. SQLite and `events.jsonl` retain per-turn and per-task summaries. Research and events exports hash spec ids and compute the read ratio over the covering set. A PII task or private turn exports counts only, with no spec id, content hash or turn attribution, and an unavailable hash records no identifier.
 
 ## Startup memory settlement (#1445)
 

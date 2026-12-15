@@ -763,7 +763,6 @@
   "src/hub/tasks-handoff.ts:title:inline:title.slice=300#0",
   "src/hub/tasks-specs.ts:changed:inline:report.changed.slice=20#0",
   "src/hub/tasks-specs.ts:items:inline:visibleItems.slice=20#0",
-  "src/hub/tasks-specs.ts:refs:inline:report.specs.slice=20#0",
   "src/hub/tasks-specs.ts:safe:inline:sanitize(cause).replace(/[\\r\\n\\t]+/g, ).trim().slice=350#0",
   "src/hub/tasks-specs.ts:specs:inline:visibleSpecs.slice=20#0",
   "src/hub/tasks-specs.ts:unchanged:inline:report.unchanged.slice=20#0",

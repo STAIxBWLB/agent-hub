@@ -14,6 +14,7 @@ import { CONDUCTOR_TASK_OPS } from "../operational-authority.ts";
 import { MEMORY_READ_TOOLS, memoryRead, sourceRead, validateMemoryRead, validateSourceRead } from "../read-tools.ts";
 import { sdlcGh } from "../sdlc.ts";
 import { fetchSpec, specRefs } from "../spec-read.ts";
+import { publicSpecReadRows } from "../specs-telemetry.ts";
 import { compactRow, pageTasks, parseListQuery } from "../task-list-page.ts";
 import { PostEffectFailure, PreEffectToolRefusal } from "../tool-refusal.ts";
 import { createHash } from "node:crypto";
@@ -211,9 +212,20 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     return JSON.stringify(scope.publicCheck(receipt));
   }
   switch (op) {
-    case "hub_specs":
+    case "hub_specs": {
       if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "action" && key !== "paths")) throw new PreEffectToolRefusal("hub_specs accepts only action and paths");
-      return JSON.stringify(scope.tasks.specsRead(by, a.action, a.paths));
+      const result = scope.tasks.specsRead(by, a.action, a.paths), origin = scope.turns.get(by), taskId = origin?.attribution.task;
+      const read = publicSpecReadRows(result.specs);
+      if (origin && taskId && read.length && scope.turns.get(by) === origin) {
+        try {
+          const task = scope.board.get(taskId), privateRead = origin.attribution.pii || origin.private || !!(task && scope.tasks.isPii(task));
+          const covering = scope.board.specTelemetry(taskId).specsCoveringCount;
+          const telemetry = privateRead ? { specsCoveringCount: covering, specsCovering: [], specsReadCount: read.length, specsRead: [] } : scope.board.recordSpecsRead(taskId, origin.id, read);
+          scope.event({ type: "spec_read", peer: by, task: taskId, turn: origin.id, ...telemetry, pii: privateRead, ...(origin.private ? { private: true } : {}) });
+        } catch { /* telemetry never refuses the spec read */ }
+      }
+      return JSON.stringify(result);
+    }
     case "hub_delivery_retry": {
       if (by === USER || by === HUB || !a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "delivery_id") || typeof a.delivery_id !== "string" || a.delivery_id.length < 1 || a.delivery_id.length > 256) throw new PreEffectToolRefusal("hub_delivery_retry accepts only your delivery_id; completed and discard require the person");
       if (!scope.deliveryRetryAllowed(scope.bus.peers.get(by))) throw new PreEffectToolRefusal("delivery-only peers require the person to resolve held deliveries");

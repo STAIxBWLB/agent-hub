@@ -11,6 +11,7 @@ import { assign, isRemotePeerId, ownerRoleOfClass } from "./routing.ts";
 import { canonicalStage, carriedSpecAcceptance, localSupersedingTask, readSpecEdit, sdlcConfig, sdlcGh, sdlcReceipt, specState, SPEC_STATE_TEXT, stageDefinition, storedSpecAcceptance, type SdlcGh, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { missingReadbackRefs, type SpecReadbackReport } from "./spec-readback.ts";
 import { DEFAULT_SPECS_CONFIG } from "./specs-config.ts";
+import { MAX_SPECS } from "./specs-telemetry.ts";
 import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import type { TaskRepositories } from "./task-repository.ts";
 import type { Tasks, TasksDeps } from "./tasks.ts";
@@ -35,6 +36,7 @@ interface SpecHost {
   readonly publicMetadataText: Tasks["publicMetadataText"];
   readbackAdmit: (by: PeerId, check: () => void) => void;
   readbackCreate: Board["readbackCreate"];
+  recordSpecsCovering: Board["recordSpecsCovering"];
   readbackReport: Board["readbackReport"];
   readbackToolInput: (input: unknown) => SpecReadbackReport;
   readonly repositories: TaskRepositories;
@@ -306,7 +308,10 @@ export class SpecDomain {
       || current.history.length !== task.history.length || current.owner !== task.owner || current.refs.repo !== task.refs.repo
       || JSON.stringify(current.refs.paths ?? []) !== JSON.stringify(task.refs.paths ?? [])) return "";
     if (!report) return "";
-    const refs = report.specs.slice(0, 20).filter(spec => [spec.id, spec.path, spec.title].every(value => this.host.publicMetadataText(value)));
+    const covering = report.specs.filter(spec => [spec.id, spec.path, spec.title].every(value => this.host.publicMetadataText(value))).slice(0, MAX_SPECS);
+    try { this.host.recordSpecsCovering(task.id, covering.map(spec => spec.id)); }
+    catch { /* telemetry never refuses the spec notice */ }
+    const refs = covering.slice(0, 20);
     const lines = refs.length ? [`Specs covering these paths: ${refs.map(spec => `${spec.id} (${spec.path})`).join(", ")}`] : [];
     if (report.errors) lines.push(`Spec coverage check reports ${report.errors} error${report.errors === 1 ? "" : "s"}; run ahub specs check.`);
     if (report.truncated || report.specs.length > 20 || refs.length < Math.min(report.specs.length, 20)) lines.push("Spec coverage list truncated; run ahub specs covers for the full list.");
@@ -347,7 +352,7 @@ export class SpecDomain {
       }
       const visibleSpecs = report.specs.filter(row => [row.id, row.path, row.title].every(value => this.host.publicMetadataText(value)));
       const specs = visibleSpecs.slice(0, 20)
-        .map(({ id, path, title }) => ({ id: safe(id), path: safe(path), title: safe(title) }));
+        .map(({ id, path, title, sha256 }) => ({ id: safe(id), path: safe(path), title: safe(title), ...(sha256 ? { sha256 } : {}) }));
       const visibleItems = report.items.map(diagnostic).filter((row): row is Record<string, unknown> => !!row);
       const remaining = Math.max(0, 20 - specs.length);
       const items = visibleItems.slice(0, remaining);

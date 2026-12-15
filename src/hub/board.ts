@@ -3,6 +3,7 @@ export { ALL_PLAN_KEYS, CLASSES, PLAN_KEYS, type TaskClass } from "./task-classe
 import { pageTasks } from "./task-list-page.ts";
 import type { RiskCard } from "./risk-tier.ts";
 import { specReportHistory } from "./spec-report-history.ts";
+import { SpecTelemetryStore, type SpecReadRow, type SpecTelemetry } from "./specs-telemetry.ts";
 import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { GUIDANCE_VARIANT_LIMITS, GUIDANCE_PAGE_MAX_RECORDS, GUIDANCE_HASH_HEX_LENGTH, parseGuidanceVariantV1, parseGuidanceExperiment, parseGuidanceStoredRecord, validateGuidanceVariantV1, type GuidanceVariantV1, type GuidanceExperimentRecord, type GuidanceStoredRecord, type GuidanceWriteFence } from "./guidance-variants.ts";
@@ -551,6 +552,7 @@ interface BoardChange { task: Task; previous: Task | undefined; entry: HistoryEn
 /** Task board in `.agenthub/state/hub.db`. It outlives the hub process: `ahub kill` leaves the file. */
 export class Board {
   private readonly db: Database;
+  private readonly specLedger: SpecTelemetryStore;
   private reviewObserverCacheStamp = "";
   private readonly reviewObserverScopeCache = new Map<string, boolean>();
   private pendingChanges: BoardChange[] | undefined;
@@ -606,8 +608,13 @@ export class Board {
     return (this.db.query("SELECT revision FROM board_status_revision WHERE id=1").get() as { revision: number }).revision;
   }
 
+  recordSpecsCovering(task: number, ids: readonly string[]): void { this.specLedger.recordCovering(task, ids); }
+  recordSpecsRead(task: number, turn: string, rows: readonly SpecReadRow[]): SpecTelemetry { return this.specLedger.recordRead(task, turn, rows); }
+  specTelemetry(task: number, turn?: string): SpecTelemetry { return this.specLedger.get(task, turn); }
+
   constructor(path: string) {
     this.db = openHubDatabase(path, { create: true });
+    this.specLedger = new SpecTelemetryStore(this.db);
     this.db.run("PRAGMA journal_mode = WAL");
     this.db.run(`CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', class TEXT NOT NULL,

@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { safeModelLabel } from "../omniroute/usage.ts";
 import type { TaskState } from "./board.ts";
 import { EVENTS_SCHEMA, type HubEvent } from "./events.ts";
 import { CLASSES, type TaskClass } from "./task-classes.ts";
+import { MAX_SPECS, SPEC_ID_MAX } from "./specs-telemetry.ts";
 
 /** Required event fields are checked for presence. Only the export fields below can leave the log. */
 const REQUIRED_FIELDS = {
@@ -54,6 +56,7 @@ const REQUIRED_FIELDS = {
   usage: ["peer", "source", "id"],
   planning: ["by", "fields", "revision"],
   task: ["id", "event", "by", "state", "owner", "reviewer", "class", "pii"],
+  spec_read: ["peer", "task", "turn", "specsCoveringCount", "specsCovering", "specsReadCount", "specsRead", "pii"],
   overlap: ["task", "owner", "others"],
   pii_screen: ["item", "label", "source"],
   conflict: ["peer", "other", "owner", "paths", "concurrent"],
@@ -92,6 +95,10 @@ export interface EventExportFields {
   servedModel?: string;
   adecId?: string;
   adecApplied?: boolean;
+  specsCoveringCount?: number;
+  specsReadCount?: number;
+  specsReadRatio?: number | null;
+  specsRead?: { id: string; sha256: string }[];
   pii: boolean;
   private: boolean;
 }
@@ -127,6 +134,26 @@ function adecRouteFields(
   };
 }
 
+function specFields(raw: Record<string, unknown>, pii: boolean): Pick<EventExportFields, "specsCoveringCount" | "specsReadCount" | "specsReadRatio" | "specsRead"> | undefined {
+  const covering = raw.specsCoveringCount, read = raw.specsReadCount;
+  if (!nonnegative(covering) || covering > MAX_SPECS || !nonnegative(read) || read > MAX_SPECS) return undefined;
+  const counts = { specsCoveringCount: covering, specsReadCount: read, specsReadRatio: null };
+  if (pii) return counts;
+  if (!Array.isArray(raw.specsCovering) || raw.specsCovering.length > MAX_SPECS || !Array.isArray(raw.specsRead) || raw.specsRead.length > MAX_SPECS) return counts;
+  const coveringIds = new Set<string>(), rows: { id: string; sha256: string }[] = [];
+  for (const id of raw.specsCovering) if (typeof id !== "string" || !id || id.length > SPEC_ID_MAX) return counts; else coveringIds.add(id);
+  for (const value of raw.specsRead) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return counts;
+    const row = value as Record<string, unknown>;
+    if (typeof row.id !== "string" || !row.id || row.id.length > SPEC_ID_MAX || typeof row.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(row.sha256)) return counts;
+    rows.push({ id: row.id, sha256: row.sha256 });
+  }
+  const readCovering = rows.filter(row => coveringIds.has(row.id)).length;
+  return { specsCoveringCount: covering, specsReadCount: read,
+    specsReadRatio: covering ? readCovering / covering : null,
+    specsRead: rows.map(row => ({ id: createHash("sha256").update(row.id).digest("hex"), sha256: row.sha256 })) };
+}
+
 export function projectEventRow(line: string): EventExportFields | undefined {
   let raw: Record<string, unknown>;
   try {
@@ -145,7 +172,7 @@ export function projectEventRow(line: string): EventExportFields | undefined {
   const task = kind === "task" ? raw.id : (kind === "envelope" || kind === "stale") && typeof raw.task === "string" && /^[1-9][0-9]*$/.test(raw.task) ? Number(raw.task) : raw.task;
   if (kind === "task" && (!nonnegative(task) || task === 0)) return undefined;
   const pii = raw.pii === true || kind === "pii_screen" && raw.label === "pii";
-  const attributed = kind === "permission" || kind === "question" || kind === "agent_cli" || kind === "tokens" || kind === "usage";
+  const attributed = kind === "spec_read" || kind === "permission" || kind === "question" || kind === "agent_cli" || kind === "tokens" || kind === "usage";
   const turn = attributed || kind === "turn_start" || kind === "turn_end" || kind === "supervision_turn" || kind === "route" ? raw.turn : kind === "route_outcome" ? raw.turnId : undefined;
   if (turn !== undefined && (typeof turn !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.#_:-]{0,127}$/.test(turn))) return undefined;
   // #1732: the kinds that gained turnId there leave it off a PII or private row, which keeps taskId and usage counts.
@@ -168,6 +195,7 @@ export function projectEventRow(line: string): EventExportFields | undefined {
     ...(typeof turnId === "string" ? { turnId } : {}),
     ...(Object.keys(usage).length ? { usage } : {}),
     ...(pii ? {} : { ...labels(kind, raw), ...adecRouteFields(kind, raw) }),
+    ...(kind === "spec_read" ? specFields(raw, pii || raw.private === true) ?? {} : {}),
     pii,
     private: raw.private === true,
   };

@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import type { SpecReadRow } from "./specs-telemetry.ts";
 import type { TurnEdits } from "./events.ts";
 import { join } from "node:path";
 import type { MemoryFigures } from "./research-memory.ts";
@@ -48,7 +50,11 @@ export interface DeliveryBlock {
   dropped: { fyi: number | null; hop: number | null };
 }
 export interface MergeBlock { ciRuns: number | null; ciReruns: number | null; githubReviews: number | null; doneToApprovedMs: number | null; approvedToMergedMs: number | null }
-export interface SpecsBlock { covering: number | null; unchanged: number | null; acked: number | null; errors: number | null }
+export interface SpecsBlock {
+  covering: number | null; unchanged: number | null; acked: number | null; errors: number | null;
+  specsCoveringCount?: number | null; specsReadCount?: number | null; specsReadRatio?: number | null;
+  specsRead?: { id: string; sha256: string }[];
+}
 /** `rendered`, `delivered` and `cited` stay null until #1279 reports them. */
 export interface MemoryBlock {
   briefs: number | null; briefNotes: number | null; fails: number | null; rendered: number | null; delivered: number | null; cited: number | null;
@@ -298,6 +304,27 @@ export function mergeBlock(task: EvidenceTask | undefined, doneAt: number | null
   const gap = (from: number | null, to: number | null) => from !== null && to !== null && to >= from ? to - from : null;
   return { ciRuns: merge?.ciRuns ?? null, ciReruns: merge?.ciReruns ?? null, githubReviews: merge?.reviews ?? null,
     doneToApprovedMs: gap(doneAt, approvedAt), approvedToMergedMs: gap(approvedAt, merge?.mergedAt ?? null) };
+}
+
+export interface SpecReadTurn {
+  specsCoveringCount: number; specsCovering: string[]; specsReadCount: number; specsRead: SpecReadRow[];
+}
+
+export function specReadFigures(turns: ReadonlyMap<string, SpecReadTurn>, pii: boolean): Partial<SpecsBlock> {
+  if (!turns.size) return {};
+  let covering = 0, readCount = 0;
+  const coveringIds = new Set<string>(), read = new Map<string, SpecReadRow>();
+  for (const turn of turns.values()) {
+    covering = Math.max(covering, turn.specsCoveringCount);
+    readCount += turn.specsReadCount;
+    for (const id of turn.specsCovering) coveringIds.add(id);
+    for (const row of turn.specsRead) read.set(row.id, row);
+  }
+  if (pii) return { specsCoveringCount: covering, specsReadCount: readCount, specsReadRatio: null };
+  const rows = [...read.values()], readCovering = rows.filter(row => coveringIds.has(row.id)).length;
+  return { specsCoveringCount: covering, specsReadCount: rows.length,
+    specsReadRatio: covering ? readCovering / covering : null,
+    specsRead: rows.map(row => ({ id: createHash("sha256").update(row.id).digest("hex"), sha256: row.sha256 })) };
 }
 
 /** The specs block from the latest done's report; an incomplete report is unknown, never zero. */
