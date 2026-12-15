@@ -671,6 +671,41 @@
         "src/hub/mcp-bridge-core.ts",
         "src/hub/tasks-*.ts"
       ]
+    },
+    "docs/agent-notes/paths.md": {
+      "verifiedAgainst": "613a3b1c5ace412e3ca159df507db76f49801486",
+      "paths": [
+        "AGENTS.md",
+        "docs/agent-notes/",
+        ".github/workflows/",
+        "plugins/agent-hub/skills/",
+        "src/",
+        "scripts/",
+        "test/"
+      ]
+    },
+    "docs/agent-notes/workflow.md": {
+      "verifiedAgainst": "613a3b1c5ace412e3ca159df507db76f49801486",
+      "paths": [
+        "AGENTS.md",
+        "scripts/release-prepare.ts",
+        "scripts/lib/release-plan.ts",
+        "scripts/release-tag.ts",
+        "scripts/check-docs.mjs",
+        "src/hub/sdlc-merge.ts",
+        ".github/workflows/check.yml"
+      ]
+    },
+    "docs/agent-notes/dependencies.md": {
+      "verifiedAgainst": "613a3b1c5ace412e3ca159df507db76f49801486",
+      "paths": [
+        "package.json",
+        "src/hub/arev-range.ts",
+        "src/hub/check-runner.ts",
+        "src/hub/memory-policy.ts",
+        "src/cli/upgrade*.ts",
+        "test/arev-core-contract.test.ts"
+      ]
     }
   }
 }

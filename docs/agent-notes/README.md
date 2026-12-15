@@ -194,3 +194,22 @@ Issue #1446 separates reviewer admission from the account's hard pause. The revi
 On 2026-11-14, #1473 added shared question-tool exclusions to the daemon progress closure. Its extracted VM fixture omitted the new import, so both hosted OS shard 3 legs failed with `QUESTION_TOOLS is not defined`. The earlier Office render fixture had omitted a new helper too. The tests note now names the progress fixture and actual shared import so question-tool changes include that runtime privacy path; its canary checks preserve the existing ordinary-escalation positive control.
 
 The 0.40.0 release review found that Pi's host-side dependency preparation security boundary was documented in the adapter and security guides but not pointed to by the security-review checklist. The checklist now points to those existing rules rather than duplicating them.
+
+## Root instructions and the area index
+
+On 2026-12-15 the repository instructions occupied 37,104 bytes. The observed Kimi Code 2.10.0 startup context reached 48,435 bytes against a 32,768-byte recommendation (#2205). The earlier split (#158, PR #159) exposed missed wiring paths. The new index retains the overlapping triggers and the root retains the all-area exception. The 12,000-byte budget includes both generated sections. Revisit the split when an edit misses an applicable rule, templates grow, or a model change alters recurring mistakes.
+
+### Architecture and compatibility
+
+- The bus fans out envelopes, deduplicates, caps hops and batches a queue per peer. BasePeer carries the inactivity watchdog. The daemon owns the control WebSocket, state directory and port registry. The Claude plugin runs its channel MCP server inside Claude Code while the Codex app-server and ACP adapters run in the daemon.
+- ask.ts draws on board, memory and log. inference.ts handles digest condensation and task triage. version.ts gets the package version. budget.ts stores quota pauses in hub.db with Claude readings from statusline-tee.ts. board.ts, routing.ts, tasks.ts and hub-tools.ts separate SQLite, assignment, flow and shared tool definitions. The local worker uses the seatbelt runner. CLI main.ts, launch.ts and init.ts handle commands, flags and template blocks. The marketplace copies the plugin directory with its committed bundle.
+- The agent-review 0.25.0 floor was the first release with published coreContract and expect flags. The memory boundary dates to the 2026-10-25 project split and the 2026-11-21 compatibility decision (#1611, agent-mem#13). PR #846 (2026-10-26) grew the volume key from bun.lock to manifests and uncovered lifecycle script inputs beyond the key.
+
+### Recurring mistakes
+
+- A PII turn can leak through worker-authored text, even on ordinary tasks. A sender can be another session, a body can forge a hub header, and web pages can reach loopback. An unanswered unknown rid leaves a newer client waiting on an older daemon.
+- Bun 1.3.14, 1.4.2 and 1.4.3 failed on backslashes. Bun 1.4.4 folded symlink parents lexically on macOS and Linux (2026-11-14). The package helper added disk resolution in agent-mem 0.26.1 (#404). The backslash case in test/project.test.ts captured the earlier failure. On APFS, Bun 1.4.3 and 1.4.4 including native returned another hardlink name 45 and 78 times respectively in 6,000 calls. System realpath did not. Case folding can also make .GIT open .git (#541).
+- Two stale-lock recoverers could delete a new lock and let stale public data overwrite a private upgrade (#329, PR #907 twice, 2026-10-27). Revisit when lock ownership or publication changes.
+- Exact source anchors broke seeded checks twice, most recently in PR #671 (2026-10-22). The issue changes when raw text anchors go away (#684 phase 5). Unresolved threads affected PRs #671, #672, #673 and #678. Mistyped or stale heads blocked hub tasks 302 and 339. Draft and approval changes followed #784, #1490 and #1576.
+- Negated closing text ended the shard design issue prematurely (agent-mem PR #36, 2026-10-24). Board IDs linked unrelated PRs in #1427 and #1428 (2026-11-12). Code-only reviewers lacked CI evidence on #467, #512 and #510 (2026-10-26, #852).
+- A squash orphaned verification stamps in PR #702 (2026-10-22). Hub tasks 931, 932, 933, 936 and 1109 missed release-note or dogfood updates (2026-11-14 to 2026-11-25, #687). Revisit with automated coverage. The unreleased structure section in PR #1834 stopped 0.51.0 (2026-12-01). The protocol date sets the 90-day window, so a premature date can end support early (#787, #1039).
