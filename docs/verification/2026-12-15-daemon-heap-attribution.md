@@ -1,0 +1,160 @@
+# Per-project daemon heap on macOS (#2128)
+
+**The largest repeatable cost was temporary.** On the 2,048-row fixture, median physical footprint went from 267.8 MiB at startup to 86.4 MiB after collection. After the full workload and collection it was 92.6 MiB, about 20 MiB above the empty floor. The unpaged task list produced the largest median physical increase among reads (+81.5 MiB). The local copy showed a different pattern, with status first (+63.9 MiB). Start with a bounded console read experiment and repeat the copy control before extrapolating. The named heap owners explain 55.9% of the incremental snapshot, short of the 70% target.
+
+## Reproduction
+
+The runtime is hub 0.64.0 at `613a3b1c5ace412e3ca159df507db76f49801486`, before the queue changes in #2200. The benchmark and fixture are the only new executable files. Measurements use macOS 27.2.1 on arm64 and Bun 1.4.4. No runtime setting or query in the product changed.
+
+```sh
+dot admit --project . -- bun scripts/benchmarks/daemon-heap.ts --synthetic
+```
+
+Each JSON line describes a fresh child after cleanup. There are three serial trials. Each includes an empty floor, 128, 768 and 2,048 tasks with as many completed deliveries, then a second 2,048-row run with `--smol`. Each child idles for ten minutes. Allow at least 150 minutes for the matrix. For a short isolation check use `--smoke 16` instead of `--synthetic`. Smoke results do not enter the tables.
+
+The runner owns its child from launch, including while waiting for readiness. If startup stalls, it requests termination and escalates to a forced stop if necessary. Once the runner has identified the child image, it verifies that identity again before each signal. If it cannot confirm exit, it retains the private scratch directory and names it in a local error. Confirm the child has exited before deleting any retained copy.
+
+- The fixture gives each task 2 KiB of detail and ten history entries with 1.5 KiB of filler each. Every sixteenth task is proposed and the rest are approved. Each delivery carries the same 4 KiB body in its original and outgoing envelopes.
+- The driver creates private homes and an empty project outside Git. It starts a separate daemon process with an ephemeral control port, no native agents, no memory sync or inference and no outbound network access. The parent checks the child identity and uses only that child's loopback descriptor. The parent handles client transport and decoding. Only the daemon is sampled.
+- The parent measures startup, then idle, then ten workloads in the order below. Each workload starts with a full collection and its own baseline. It makes 20 serial calls, samples immediately after the batch, forces another full collection and samples 500 ms later. The pause time covers only `Bun.gc(true)`. Automatic collections, normal timers and the fixed order can affect results. These are endpoint measurements, so a higher transient peak can go unobserved.
+- Board means the first compact 50-row page. Detail reads the first task and is omitted on the empty board. Inbox is an empty pull through a simulated channel client with no agent. Console means the unpaged task list without histories in the response. Ready filters proposed tasks by dependencies. Task sweep calls `Tasks.sweep(0)` on the daemon's actual instance to scan candidates without advancing deadlines. Budget tick calls `Budget.tick()` with no synthetic quota pressure. Both use existing methods observed at startup. The original methods are restored before measurement.
+- The child reports JSC counters. The parent reads RSS from `ps` and physical footprint from the kernel's `phys_footprint` field in `footprint`. They are distinct samples. The parser checks dirty and reclaimable category sums against both totals. Reclaimable bytes are shown separately and never added to the physical total. All memory figures use MiB.
+
+## Floor and per-project cost (AC1, AC2)
+
+Each pair is the median before / after a forced collection over three fresh processes. The final sample follows the last budget tick. The 15 idle intervals ranged from 599.999 to 600.004 seconds. File sizes for the empty, small, medium and large boards were 0.55, 4.12, 21.97 and 57.68 MiB.
+
+| Rows | Checkpoint | Physical | RSS | JSC size | JSC capacity | GC ms |
+|---:|---|---:|---:|---:|---:|---:|
+| 0 | start | 76.7 / 73.0 | 154.5 / 154.7 | 13.2 / 13.1 | 16.0 / 15.6 | 3.61 |
+| 0 | idle | 69.2 / 69.3 | 156.8 / 156.8 | 10.4 / 10.7 | 13.7 / 13.9 | 1.84 |
+| 0 | end | 72.3 / 72.4 | 163.0 / 163.0 | 14.2 / 14.2 | 18.2 / 18.1 | 2.16 |
+| 128 | start | 92.9 / 74.2 | 167.6 / 167.9 | 16.9 / 13.3 | 23.5 / 16.4 | 3.89 |
+| 128 | idle | 71.3 / 71.2 | 173.3 / 173.3 | 11.3 / 11.5 | 15.7 / 15.2 | 2.33 |
+| 128 | end | 78.7 / 78.7 | 215.0 / 215.0 | 16.2 / 16.2 | 20.4 / 20.3 | 2.30 |
+| 768 | start | 154.0 / 82.1 | 233.7 / 233.8 | 53.3 / 13.6 | 59.4 / 16.8 | 4.50 |
+| 768 | idle | 80.8 / 79.8 | 249.7 / 249.7 | 31.4 / 11.7 | 41.7 / 15.7 | 3.58 |
+| 768 | end | 86.1 / 86.1 | 358.0 / 358.1 | 17.2 / 17.2 | 21.9 / 21.8 | 2.27 |
+| 2048 | start | 267.8 / 86.4 | 356.7 / 356.8 | 14.1 / 13.9 | 26.3 / 17.5 | 5.10 |
+| 2048 | idle | 84.8 / 84.8 | 429.8 / 429.8 | 155.2 / 12.1 | 159.1 / 16.5 | 4.81 |
+| 2048 | end | 92.6 / 92.6 | 640.9 / 640.9 | 19.0 / 18.8 | 24.1 / 23.9 | 2.59 |
+| 2048 --smol | start | 242.3 / 85.9 | 341.5 / 341.6 | 55.0 / 13.9 | 66.5 / 17.5 | 4.89 |
+| 2048 --smol | idle | 83.2 / 82.8 | 450.0 / 450.0 | 155.2 / 12.1 | 159.1 / 16.5 | 4.42 |
+| 2048 --smol | end | 90.8 / 90.8 | 639.4 / 639.4 | 19.0 / 18.8 | 24.0 / 23.7 | 2.43 |
+
+The table below uses **means of paired differences** after GC so the first three components add to the physical delta within rounding. Each trial uses its own empty daemon at the same checkpoint. The `--smol` rows also use the default-mode floor, so they include any fixed cost of that flag.
+
+- Live heap is the post-collection JSC size, a proxy sampled after the settling delay.
+- Heap not returned is estimated as dirty App-Specific Tag 1 minus that live proxy. This residual also includes engine structures and bytecode. JSC does not map individual objects to dirty pages, so it cannot isolate unreturned garbage in those bytes. A negative difference means less residual than on the empty board.
+- Outside is physical footprint minus dirty Tag 1. Spare capacity (JSC capacity minus size) and reclaimable Tag 1 are independent cross-checks. Neither is an extra component.
+
+| Rows | Checkpoint | Above floor | Live | Engine residual | Outside | Spare capacity | Reclaimable Tag 1 |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 128 | idle | 2.73 | 0.87 | 1.04 | 0.82 | 0.49 | 12.08 |
+| 128 | end | 5.99 | 1.96 | 0.24 | 3.80 | 0.22 | 43.19 |
+| 768 | idle | 10.96 | 1.04 | 2.23 | 7.69 | 0.82 | 71.66 |
+| 768 | end | 14.01 | 2.96 | -0.03 | 11.08 | 0.72 | 177.51 |
+| 2048 | idle | 15.31 | 1.43 | 4.42 | 9.46 | 1.22 | 245.77 |
+| 2048 | end | 19.84 | 4.63 | 1.84 | 13.37 | 1.24 | 442.38 |
+| 2048 --smol | idle | 14.02 | 1.40 | 3.14 | 9.48 | 1.21 | 257.09 |
+| 2048 --smol | end | 18.39 | 4.54 | 0.61 | 13.23 | 1.04 | 420.39 |
+
+On the large default board the last 19.84 MiB above the floor includes 13.37 MiB outside Tag 1. Dirty malloc increased from 7.4 to 18.9 MiB, JIT from 2.5 to 3.8 MiB and SQLite from 1.0 to 1.3 MiB. High RSS can persist when formerly dirty pages become reclaimable. For example, the large board's median RSS stayed at 640.7 MiB over the console collection while physical footprint fell from 183.7 to 92.9 MiB.
+
+Selected region counters are dirty / reclaimable, in the default 2,048-row run. The JSON includes both figures at every checkpoint, also for stacks, WebAssembly and the remaining mappings.
+
+| Phase | GC | Tag 1 | SQLite | JIT | Malloc |
+|---|---|---:|---:|---:|---:|
+| Idle | before | 61.5 / 311.6 | 1.2 / 16.5 | 1.5 / 0.2 | 15.7 / 0.0 |
+| Idle | after | 61.4 / 311.7 | 1.2 / 16.5 | 1.5 / 0.2 | 15.7 / 0.0 |
+| Queue | before | 92.9 / 311.7 | 9.5 / 8.3 | 2.0 / 0.0 | 18.6 / 0.0 |
+| Queue | after | 62.1 / 342.5 | 9.2 / 8.5 | 2.0 / 0.0 | 18.6 / 0.0 |
+| Console | before | 154.5 / 421.4 | 1.2 / 16.5 | 3.7 / 0.0 | 18.9 / 0.0 |
+| Console | after | 63.7 / 505.8 | 1.3 / 16.4 | 3.7 / 0.0 | 18.9 / 0.0 |
+
+## What stays live (AC3)
+
+**The named owners account for about 56% of the additional snapshot bytes. The 70% target remains open.** A JSC v3 snapshot runs in memory only after the final timed sample. The script walks the graph from its root, repeats with all incoming references to the actual `Bus`, `Tasks` and `Budget` instances cut, and totals the shallow sizes of nodes that lost their last root path. The union avoids double counting. The method does not attribute shared retainers to individual modules.
+
+| Structure | Empty count | Large count | Empty snapshot MiB | Large snapshot MiB | Large exclusively retained by the three objects, KiB |
+|---|---:|---:|---:|---:|---:|
+| Functions, executable code and module records | 45,427 | 46,215 | 18.98 | 20.69 | 102.35 |
+| Structures, scopes and property storage | 22,446 | 22,950 | 2.37 | 2.73 | 202.23 |
+| Strings | 17,179 | 21,581 | 0.58 | 2.80 | 2,242.09 |
+| Collections and buffers | 2,735 | 3,320 | 0.13 | 0.14 | 11.68 |
+| Plain objects | 3,956 | 6,532 | 0.21 | 0.40 | 193.33 |
+| Other | 6,870 | 6,898 | 1.35 | 1.38 | 3.82 |
+
+Counts come from the last post-GC `heapStats()`. For example, arrays rose from 2,099 to 2,681 and maps from 351 to 352. Snapshot size accounting includes executable storage and differs from JSC heap size (28.13 vs 18.83 MiB on the large board). Use the same source for numerator and denominator. The cut accounts for 2.69 MiB of 28.13 MiB in the whole snapshot (9.57%). Subtracting the empty cut and empty snapshot within each trial leaves 2.52 MiB out of about 4.50 MiB (median share 55.91%, range 55.73-56.15%). Strings dominate the retained increment. About 1.98 MiB still needs attribution, especially executable code and structures also reachable from module, callback or native roots. A type name alone cannot identify a module.
+
+## Allocation steps and collection costs (AC4, AC5)
+
+Each cell is the median change in physical footprint from that workload's own baseline to the end of its batch, before the forced collection. A negative value can reflect reclamation of earlier allocations. The steps do not add up to a single peak.
+
+| Step | Empty | 128 | 768 | 2048 | 2048 --smol |
+|---|---:|---:|---:|---:|---:|
+| status | 1.08 | 1.25 | 6.55 | 8.89 | 8.95 |
+| queue | 0.39 | 23.88 | 61.28 | 34.58 | 5.50 |
+| board | 0.14 | 2.16 | -6.03 | -9.72 | -10.03 |
+| detail | n/a | 3.30 | 1.53 | -0.81 | -0.95 |
+| inbox | 0.73 | 0.59 | -1.55 | 2.30 | 1.28 |
+| console | 2.66 | 9.66 | 43.30 | 81.50 | 66.22 |
+| ready | -0.09 | 0.00 | 0.22 | -0.12 | -0.12 |
+| budget | 0.00 | 0.00 | 0.14 | 0.02 | 0.00 |
+| taskSweep | 0.11 | 0.94 | 6.50 | 8.23 | 8.23 |
+| budgetTick | 0.06 | 0.02 | 0.02 | 0.02 | 0.02 |
+
+Startup was the largest transient charge. On the large board, physical footprint fell by a paired median 182.30 MiB across the startup collection (5.10 ms GC) and by 155.88 MiB under `--smol` (4.89 ms GC). The same operation after idle reduced reported heap size by 143.14 MiB in default mode but physical footprint by just 0.05 MiB. Memory can move between dirty and reclaimable states independently of the logical heap counters.
+
+Large-board controls below are medians at baseline / after 20 requests / after collection. Round trip is the median of the three per-run request medians. The last column is the median paired physical drop between the last two samples. It includes the settling interval. Differences of column medians can differ from paired medians.
+
+| Mode | Read | Physical | RSS | JSC size | Capacity | Round trip ms | GC ms | Drop |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| default | status | 84.8 / 93.6 / 93.6 | 429.8 / 430.4 / 430.4 | 12.1 / 15.1 / 15.3 | 16.5 / 20.5 / 19.6 | 35.06 | 2.00 | 0.02 |
+| default | queue | 93.6 / 128.2 / 97.2 | 430.4 / 473.1 / 473.1 | 15.3 / 49.7 / 15.7 | 19.5 / 69.0 / 19.9 | 30.64 | 5.39 | 30.98 |
+| default | console | 99.0 / 183.7 / 92.9 | 477.3 / 640.7 / 640.7 | 18.7 / 56.2 / 18.8 | 23.8 / 107.1 / 24.0 | 43.77 | 8.74 | 90.50 |
+| --smol | status | 82.8 / 91.8 / 91.5 | 450.0 / 450.8 / 450.8 | 12.1 / 12.1 / 15.2 | 16.5 / 22.5 / 19.7 | 35.61 | 2.22 | 0.19 |
+| --smol | queue | 91.5 / 98.3 / 95.2 | 450.8 / 456.2 / 456.2 | 15.3 / 49.6 / 15.6 | 19.6 / 68.7 / 19.9 | 30.24 | 5.84 | 1.80 |
+| --smol | console | 97.7 / 163.9 / 90.8 | 459.6 / 639.2 / 639.3 | 18.6 / 94.0 / 18.7 | 23.6 / 139.7 / 23.7 | 41.71 | 7.23 | 73.14 |
+
+The full console list and queue list left only 0.08 and 0.38 MiB of additional JSC size respectively after collection. Their pre-collection physical steps varied widely (28.20-118.38 and 34.13-61.36 MiB). In small and medium runs, the queue produced the larger step. Only three trials and the timing of automatic collection make a monotonic size trend hard to establish.
+
+The `--smol` queue step ranged from 5.27 to 19.39 MiB and the full console step from 59.63 to 117.05 MiB. Median child startup took 606 ms with the flag and 625 ms without. The sum of timed operations in a trial was 3,721 ms with the flag (3,719-3,788 ms) and 3,778 ms without (3,726-3,792 ms). The ten post-batch collections cost 33.39 and 34.57 ms respectively, excluding deliberate waits. The final median physical saving was only 1.8 MiB. With overlapping times and near-identical final heap sizes, these runs offer little evidence for a default flag change.
+
+## Local copy and limits (AC7)
+
+One additional default-mode run used `--project-copy` through the same admission tool. The only input was a read-only SQLite `VACUUM INTO` from this project's own database. The runner checked the project binding on the copy, changed the copy's root for the scratch project, and denied the child access to the original state directory. No live daemon was inspected or contacted. No native agent, external service, account or memory sync was used. The copy had no peer or inbox simulation. Its idle interval was 600.001 s.
+
+The copy held 1,570 tasks, 19,582 history records and 2,053 delivery rows in 56.33 MiB. The counts and size are close to the largest fixture, but the distribution differs. For example, combined delivery payloads were 9.04 MiB versus 16.53 MiB. No event log or project configuration was copied.
+
+| Checkpoint | Physical before / after GC | RSS before / after GC | JSC size before / after GC | Capacity before / after GC | GC ms |
+|---|---:|---:|---:|---:|---:|
+| Start | 349.2 / 124.9 | 510.0 / 510.2 | 38.0 / 21.2 | 61.1 / 26.4 | 9.29 |
+| Idle | 114.2 / 114.2 | 575.5 / 575.5 | 18.2 / 18.2 | 24.7 / 24.6 | 2.42 |
+| End | 118.5 / 118.5 | 744.6 / 744.6 | 22.6 / 22.6 | 29.0 / 29.0 | 3.07 |
+
+Each change is measured from that step's own baseline. The final two columns show per-request median time and the full collection after the batch.
+
+| Step | Physical change | Physical change after GC | RSS change | JSC change | JSC change after GC | Call ms | GC ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| status | 63.92 | 9.25 | 94.86 | 7.07 | 1.48 | 30.11 | 3.62 |
+| queue | 0.95 | 0.53 | 0.62 | 22.75 | 0.22 | 23.18 | 5.79 |
+| board | -6.80 | -7.12 | 1.62 | 1.34 | 1.00 | 6.63 | 4.66 |
+| detail | 1.31 | 0.70 | 1.33 | 55.19 | 0.94 | 20.05 | 11.39 |
+| console | 9.75 | 0.95 | 70.47 | 63.30 | 0.30 | 88.47 | 16.60 |
+| ready | -0.23 | 0.06 | 0.02 | 0.00 | 0.02 | 0.66 | 3.01 |
+| budget | 0.00 | 0.00 | 0.00 | 0.00 | 0.04 | 0.17 | 2.86 |
+| taskSweep | -0.22 | -0.22 | 0.09 | 0.00 | 0.24 | 0.58 | 3.49 |
+| budgetTick | 0.00 | 0.00 | 0.00 | 0.00 | 0.01 | 0.00 | 3.07 |
+
+The copy reproduces temporary heap growth, including 22.75 MiB on queue reads and 63.30 MiB on the full task list. It does **not** reproduce the same ranking of physical steps. Status added 63.92 MiB here versus 8.89 MiB on the large fixture. Differences in payload mix, other tables, warmed allocations and automatic collections are plausible confounders. A single offline run cannot explain the fleet's high-water marks after hours of activity.
+
+Only numeric counters, timings and mode flags left the runner. The copied database and all scratch projects were deleted. All synthetic snapshots existed only in child memory and were released on child exit. No copy snapshot was taken. After the runs, checks found zero remaining measurement children and zero scratch project directories.
+
+## Candidates for the owner (AC6)
+
+The estimates below are ceilings on observed bursts. They are neither additive nor promises of steady-state savings. No optimization was made here.
+
+1. **Measure a paged console default first.** The unpaged path in `hub_task_list` hydrates all histories through `Board.list` before dropping them. Use the existing `Board.taskPage` path where the caller only needs one page. The large synthetic batch grew by 81.50 MiB physical and the copy by 9.75 MiB. The potential saving is up to those amounts for a first-page read. Callers expecting a full array could miss rows if pagination is implicit.
+2. **Recheck the queue change in #2200 with this same workload.** The pre-change large run spent 34.39 MiB of additional JSC size on queue reads, the copy 22.75 MiB. Avoiding repeated payload decoding could remove part of that burst, with little post-GC saving. Retaining metadata can raise the floor and stale metadata could hide a change. This experiment did not measure the new implementation.
+3. **Test bounded startup validation.** Read retained rows in batches within one consistent snapshot. Even half the startup physical drop would be about 91 MiB on the large fixture and 112 MiB on the copy. These are scenarios, since the startup sample also includes imports, opening stores and recovery. First separate those costs. Batching must preserve validation of every row, journal consistency and startup latency.
