@@ -34,7 +34,9 @@ export function renderFindingAnchor(finding: ReviewFinding, placement: ReviewAnc
 export interface BriefFile { path: string; status: string; oldPath?: string; insertions?: number; deletions?: number }
 interface BriefExcluded { path: string; status: string; oldPath?: string; reason: string }
 export interface ReviewBrief {
-  symbols?: { state: "known" | "unknown"; provider?: "ripwire" | "alean"; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
+  /** Rendered guidance only. Stored task symbols and memory anchors use the legacy observation. */
+  leanSymbols?: ReviewBrief["symbols"];
+  symbols?: { state: "known" | "unknown"; provider?: "alean"; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
   head: string;
   /** The default branch the head is compared with: origin/HEAD, origin/main or origin/master. */
   base: string;
@@ -322,21 +324,24 @@ function attributes(cwd: string, source: string, paths: string[]): Map<string, {
 export const planSymbolMatches = (left: string, right: string): boolean => symbolsOverlap(left, right);
 /** Project derived names through the host metadata screen before comparing or rendering them. */
 export function withCodeSymbols(brief:ReviewBrief,result:CodeFactResult<CodeSymbol[]>,plan:readonly string[]|undefined,publicMetadataText:(text:string)=>boolean):ReviewBrief {
-  const unknown={...brief,symbols:{state:"unknown" as const,...(result.provider?{provider:result.provider}:{}),files:[],planned:[],unplanned:[],unseen:[]}};
+  const attach = (symbols: NonNullable<ReviewBrief["symbols"]>): ReviewBrief => result.provider === "alean"
+    ? { ...brief, leanSymbols: { ...symbols, provider: "alean" } } : { ...brief, symbols };
+  const unknown=attach({state:"unknown",files:[],planned:[],unplanned:[],unseen:[]});
   if(result.state!=="known")return unknown;
   try {
-    const paths=new Set(brief.reviewable.map(file=>file.path));
-    const changed=result.value.filter(s=>!s.ambiguous && paths.has(s.path) && publicMetadataText(s.path) && publicMetadataText(s.name) && publicMetadataText(s.kind));
+    const paths=new Set(brief.reviewable.map(file=>file.path).filter(path => !result.provider || publicMetadataText(path)));
+    const changed=result.value.filter(s=>!s.ambiguous && paths.has(s.path) && publicMetadataText(s.path) && publicMetadataText(s.name) && publicMetadataText(s.kind)
+      && (!result.provider || publicMetadataText("symbol:" + s.name + "@" + s.path)));
     const planned=(plan??[]).filter(name=>publicMetadataText(name));
     const matches=planSymbolMatches;
     const names=[...new Set(changed.map(s=>s.name))];
-    return {...brief,symbols:{state:"known",provider:result.provider??"ripwire",complete:result.complete!==false && changed.length===result.value.length && brief.withheld===0,files:[...paths].map(path=>({path,symbols:changed.filter(s=>s.path===path)})),
-      planned:names.filter(name=>planned.some(p=>matches(p,name))),unplanned:names.filter(name=>!planned.some(p=>matches(p,name))),unseen:planned.filter(p=>!names.some(name=>matches(p,name)))}};
+    return attach({state:"known",complete:result.complete!==false && changed.length===result.value.length && brief.withheld===0 && (!result.provider || paths.size===brief.reviewable.length),files:[...paths].map(path=>({path,symbols:changed.filter(s=>s.path===path)})),
+      planned:names.filter(name=>planned.some(p=>matches(p,name))),unplanned:names.filter(name=>!planned.some(p=>matches(p,name))),unseen:planned.filter(p=>!names.some(name=>matches(p,name)))});
   } catch { return unknown; }
 }
 
 function renderCodeSymbols(brief:ReviewBrief):string[] {
-  const symbols=brief.symbols;
+  const symbols=brief.leanSymbols ?? brief.symbols;
   if(!symbols)return [];
   if(symbols.state === "unknown")return [symbols.provider === "alean" ? "Changed symbols: unknown (alean review facts unavailable)." : "Changed symbols: unknown (optional code facts unavailable)."];
   const lines=[

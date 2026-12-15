@@ -7,11 +7,16 @@ import { hubGitEnv, hubGitSync } from "./git.ts";
 import { foldSegment } from "./permission-mode.ts";
 import { realPath } from "./project.ts";
 import { releaseTrackedClean } from "./release-worktree.ts";
-import { decodeLeanPrContext, leanPrContextCurrent, prepareLeanPrContext, type LeanPrContextInvocation, type LeanPrContextValue } from "./lean-code-facts.ts";
+import { decodeLeanPrContext, leanPrContextCurrent, prepareLeanPrContext, screenLeanSymbols, type LeanPrContextInvocation, type LeanPrContextValue } from "./lean-code-facts.ts";
 
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
 export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean } | { state: "unknown"; provider?: "alean" };
 interface CodeLocation { repo: string; head: string; private?: boolean; priority?: "optional" }
+interface LeanOptions extends Omit<CodeLocation, "repo" | "head"> {
+  current?: () => boolean;
+  allowed?: (text: string) => boolean;
+  binding?: string;
+}
 // used-by: test/code-facts-priority-684.test.ts
 export const OPTIONAL_CODE_UNKNOWN_TTL_MS = 5000;
 const unknown = (): {state:"unknown"} => ({state:"unknown"});
@@ -31,6 +36,7 @@ const MAX_OUTPUT = 256 * 1024, MAX_SYMBOLS = 256, MAX_FILES = 4096, MAX_TREE_BYT
 const within = (root:string,file:string) => {const r=relative(root,file);return r !== ".." && !r.startsWith("../") && !isAbsolute(r);};
 const text = (value:unknown,cap=512): value is string => typeof value === "string" && !!value && Buffer.byteLength(value)<=cap && !/[\p{Cc}\p{Cf}]/u.test(value);
 const pathName = (value:unknown): value is string => text(value,2048) && !isAbsolute(value) && !value.includes("\\") && !value.split("/").some(p=>!p || [".","..",".git"].includes(foldSegment(p)));
+const leanLimits = { maxOutput: MAX_OUTPUT, maxSymbols: MAX_SYMBOLS, text, pathName };
 const integer = (value:unknown) => typeof value === "string" && /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
 interface Xml { tag:string; attrs:Record<string,string>; children:Xml[] }
 /** Small bounded XML data reader: no DTD, entities, processing instructions or external resources. */
@@ -245,15 +251,28 @@ export class CodeFacts {
     if(!SHA.test(base))return Promise.resolve(unknown());
     return this.query({...options,repo,head},`changed:${base}`,async(cwd,bin)=>{const r=await this.run(bin,[cwd,`--pr-context=${base}`,"--no-cache"],cwd);if(r.code!==0)throw Error();return changed(r.out,head,base,cwd);});
   }
-  async changedSymbolsLean(repo:string,root:string,base:string,head:string,reviewable:readonly string[],options:Omit<CodeLocation,"repo"|"head">={}):Promise<CodeFactResult<CodeSymbol[]>> {
-    const primitives={maxOutput:MAX_OUTPUT,maxSymbols:MAX_SYMBOLS,text,pathName};
-    let prepared:LeanPrContextInvocation;
-    try{prepared=prepareLeanPrContext(repo,root,base,head,reviewable,this.options.env??process.env,primitives);}catch{return{state:"unknown",provider:"alean"};}
-    const result=await this.query<LeanPrContextValue>({...options,repo,head},`lean:${prepared.identity}`,async(cwd,bin)=>{
-      const r=await this.run(bin,prepared.args,cwd,"alean");if(r.code!==0)throw Error();
-      return decodeLeanPrContext(r.out,prepared,base,head,primitives);
-    },prepared);
-    return result.state==="known"?{state:"known",value:result.value.items,complete:result.value.complete,provider:"alean"}:{state:"unknown",provider:"alean"};
+  private leanInput(repo: string, root: string, base: string, head: string, paths: readonly string[]) {
+    return prepareLeanPrContext(repo, root, base, head, paths, this.options.env ?? process.env, leanLimits);
+  }
+  leanIdentity(root: string, base: string, head: string, paths: readonly string[]): string | undefined {
+    try { return this.leanInput(root, root, base, head, paths).identity; } catch { return; }
+  }
+  async changedSymbolsLean(repo: string, root: string, base: string, head: string, reviewable: readonly string[], options: LeanOptions = {}): Promise<CodeFactResult<CodeSymbol[]>> {
+    const unavailable = { state: "unknown", provider: "alean" } as const;
+    try {
+      if (options.private || options.current && !options.current()) return unavailable;
+      const prepared = this.leanInput(repo, root, base, head, reviewable);
+      prepared.current = options.current;
+      const key = JSON.stringify(["alean", prepared.identity, options.binding]);
+      const result = await this.query<LeanPrContextValue>({ ...options, repo, head }, key, async (cwd, bin) => {
+        const r = await this.run(bin, prepared.args, cwd, "alean");
+        if (r.code !== 0 || !leanPrContextCurrent(prepared)) throw Error();
+        return screenLeanSymbols(decodeLeanPrContext(r.out, prepared, base, head, leanLimits), options.allowed);
+      }, prepared);
+      if (result.state !== "known" || !leanPrContextCurrent(prepared)) return unavailable;
+      const screened = screenLeanSymbols(result.value, options.allowed);
+      return { state: "known", value: screened.items, complete: screened.complete, provider: "alean" };
+    } catch { return unavailable; }
   }
   enclosing(repo:string,head:string,file:string,line:number,options:Omit<CodeLocation,"repo"|"head">={}):Promise<CodeFactResult<CodeSymbol[]>> {
     if(!pathName(file)||!Number.isSafeInteger(line)||line<1)return Promise.resolve(unknown());

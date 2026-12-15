@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { isAbsolute, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { realPath } from "./project.ts";
+import { asRecord as object } from "../primitives.ts";
 import type { CodeSymbol } from "./code-facts.ts";
 
 const SHA = /^[a-f0-9]{40}$/;
@@ -21,6 +23,7 @@ export interface LeanPrContextInvocation {
   identity: string;
   reviewable: Set<string>;
   stamp: string;
+  current?: () => boolean;
 }
 
 export interface LeanPrContextValue {
@@ -33,12 +36,18 @@ const within = (root: string, file: string) => {
   return rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel);
 };
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
-const object = (value: unknown): Record<string, unknown> | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const statStamp = (path: string) => {
   const stat = lstatSync(path);
   if (!stat.isFile() && !stat.isSymbolicLink()) throw Error();
-  return [stat.dev, stat.ino, stat.size, stat.mtimeMs].join(":");
+  return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
 };
+
+// Preserve the dispatch basename for Suite. An external PATH directory can itself alias the checkout.
+function executableStamp(root: string, bin: string, target: string): string {
+  const invocation = join(realPath(dirname(bin)), basename(bin));
+  if ([bin, invocation, target].some(file => within(root, file))) throw Error();
+  return JSON.stringify([bin, invocation, statStamp(bin), target, statStamp(target), root]);
+}
 
 export function prepareLeanPrContext(repo: string, root: string, base: string, head: string, reviewable: readonly string[], env: NodeJS.ProcessEnv, primitives: LeanPrimitives): LeanPrContextInvocation {
   if (!SHA.test(base) || !SHA.test(head) || !reviewable.length || reviewable.some(path => !primitives.pathName(path))) throw Error();
@@ -47,19 +56,24 @@ export function prepareLeanPrContext(repo: string, root: string, base: string, h
   const bin = Bun.which("alean", { PATH: env.PATH });
   if (!bin || !isAbsolute(bin)) throw Error();
   const target = realPath(bin);
-  if (within(canonicalRoot, bin) || within(canonicalRoot, target)) throw Error();
-  const binStamp = statStamp(bin), targetStamp = statStamp(target);
   const paths = [...new Set(reviewable)].sort();
-  const stamp = JSON.stringify([bin, binStamp, target, targetStamp, canonicalRoot]);
-  const identity = JSON.stringify(["alean 0.5.0", "pr-context", "changed-lines", canonicalRoot, base, head, paths, stamp]);
+  const stamp = executableStamp(canonicalRoot, bin, target);
+  // The two caches keep a fixed-size key even for packets with hundreds of long paths.
+  const identity = createHash("sha256").update(JSON.stringify(["alean 0.5.0", "pr-context", "changed-lines", canonicalRoot, base, head, paths, stamp])).digest("hex");
   return { root: canonicalRoot, bin, target, args: ["facts", "pr-context", base, "--rev", head, "--root", canonicalRoot, "--changed-lines"], identity, reviewable: new Set(paths), stamp };
 }
 
 export function leanPrContextCurrent(input: LeanPrContextInvocation): boolean {
   try {
-    return realPath(input.root) === input.root && realPath(input.bin) === input.target
-      && JSON.stringify([input.bin, statStamp(input.bin), input.target, statStamp(input.target), input.root]) === input.stamp;
+    return (!input.current || input.current()) && realPath(input.root) === input.root && realPath(input.bin) === input.target
+      && executableStamp(input.root, input.bin, input.target) === input.stamp;
   } catch { return false; }
+}
+
+export function screenLeanSymbols(value: LeanPrContextValue, allowed?: (text: string) => boolean): LeanPrContextValue {
+  if (!allowed) return value;
+  const items = value.items.filter(s => [s.name, s.kind, s.path, `symbol:${s.name}@${s.path}`].every(allowed));
+  return { items, complete: value.complete && items.length === value.items.length };
 }
 
 export function decodeLeanPrContext(raw: string, input: LeanPrContextInvocation, base: string, head: string, primitives: LeanPrimitives): LeanPrContextValue {

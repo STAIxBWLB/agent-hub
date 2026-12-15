@@ -38,6 +38,7 @@ paths:
   - src/hub/review-brief.ts
   - src/hub/code-facts.ts
   - src/hub/lean-code-facts.ts
+  - src/hub/lean-review.ts
   - src/hub/review-scope.ts
   - src/hub/reviewer-pool.ts
   - src/hub/reviewer-pool-config.ts
@@ -183,7 +184,11 @@ Completion binds the submitted full head and any verified deliverable records. I
 
 The review brief takes its file list, exclusions (AREV's reason names: generated, binary, too large; denied is withheld) and per-file rule groups from the AREV packet of the same head and merge base (`@staix/agent-review/core`, #1874), and `coverageGap` is the core's. The hub keeps what only it knows: the spec report, plan conformance, code symbols, the checklist, the hub-verified CI line, the old name of a moved file, and the hub privacy policy, which withholds a path before it is named. A private or `[pii]` task builds no packet: it keeps the hub-local classification (and its own "lockfile" and "generated (linguist-generated)" labels) and writes nothing under the review home.
 
-Optional alean review evidence (#2190 L4) is selected only by `[lean] mode = "advise"` in SDLC settings; an absent section and `off` preserve the ripwire path and default behavior. For an eligible public review, the hub invokes a validated external alean 0.5.0 `facts pr-context BASE --rev HEAD --root ROOT --changed-lines` against the exact packet root without materializing a tree. A known answer must match the root, full base/head, query, scope, engine and lower-bound marker, remain within 256 symbols and 256 KiB, and pass path/span/type checks against the packet's reviewable files. Task, owner and privacy binding are rechecked after execution. Failure, cancellation, a timeout, stale binding or any mismatch is coarse unknown advice, never absence or a review block; raw payload and stderr are discarded. Provider, scope, root and revision pair isolate the cache. Rendered overlaps remain advisory and do not change the AREV file list, coverage or approval semantics. Exists and neighbours stay on the legacy path.
+With `[lean] mode = "advise"` (#2190), the hub asks an external alean 0.5.0 for definitions overlapping changed lines in an eligible public review. It runs `alean facts pr-context BASE --rev HEAD --root ROOT --changed-lines` in the AREV packet root without copying the tree. The hub checks the launcher and target, caps each process at 5 seconds and accepts at most 256 symbols in 256 KiB. It verifies the root, full merge base and head, query, scope, engine, lower-bound marker, spans and types. Only reviewable files and public metadata can enter the brief.
+
+The hub checks the submitted head separately from the previous board head while a submission is in flight. It rechecks the task, owner, privacy policy and provider after asynchronous reads and requires the stored head to match before showing evidence. The cache separates providers, scopes, roots, revision pairs, tasks and reviewable file sets. A failed or cancelled query gives an unavailable result. The hub discards raw output and stderr. Skipped or hidden input cannot establish absence. Advice leaves the AREV file list, coverage and approval rules unchanged.
+
+An absent section or `mode = "off"` keeps the existing ripwire behavior. Memory uses its own legacy observations, including `exists` and `neighbours`. A memory cache hit never suppresses a new review query.
 
 With the lifecycle enabled, a reviewer may reopen a finding last marked
 `false_positive` or person-`accepted` with a screened `reopen_reason` in the
