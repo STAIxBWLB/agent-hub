@@ -2919,6 +2919,7 @@
   "src/hub/settings.ts:presetValue:inline:value.length <= 64=64#0": "safety floor",
   "src/hub/settings.ts:settingDef:inline:key.length > 80=80#0": "safety floor",
   "src/hub/settled-roles.ts:resolveSettledRoles:inline:planner.length > 8=8#0": "contract",
+  "src/hub/skill-roots.ts:SKILL_ROOT_LIMIT:constant:SKILL_ROOT_LIMIT=128#0": "safety floor",
   "src/hub/snapshots.ts:HEAD_LOG_MAX_APPEND_BYTES:constant:HEAD_LOG_MAX_APPEND_BYTES=128 * 1024#0": "safety floor",
   "src/hub/snapshots.ts:HEAD_LOG_MAX_MOVES:constant:HEAD_LOG_MAX_MOVES=64#0": "safety floor",
   "src/hub/snapshots.ts:HEAD_LOG_TAIL_BYTES:constant:HEAD_LOG_TAIL_BYTES=4096#0": "safety floor",
