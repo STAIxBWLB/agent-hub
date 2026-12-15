@@ -141,19 +141,25 @@ test("occupied control and app ports cause reallocation without touching the for
 
 test("incompatible manifest refuses the wrong kill and preserves project state", async () => {
   const root = await makeProject("stale");
+  let pid: number | undefined;
   try {
     expect((await cli(root, ["up"])).code).toBe(0);
+    const registry = new Registry(join(HUB_HOME, "registry.db"));
+    pid = registry.list().find((p) => p.root === realpathSync(root))?.pid ?? undefined;
+    registry.close();
+    if (!pid) throw new Error("fixture daemon pid is missing");
+    process.kill(pid, "SIGSTOP");
     const state = join(root, ".agenthub", "state", "status.json");
     const status = JSON.parse(readFileSync(state, "utf8"));
     writeFileSync(state, JSON.stringify({ ...status, protocol: 6 }));
     const result = await cli(root, ["kill"]);
     expect(result.code).not.toBe(0);
     expect(existsSync(state)).toBe(true);
-    const registry = new Registry(join(HUB_HOME, "registry.db"));
-    const row = registry.list().find((p) => p.root === realpathSync(root));
-    if (row?.pid) { try { process.kill(row.pid, "SIGTERM"); } catch {} }
-    registry.close();
-  } finally { await stopAll(); }
+  } finally {
+    if (pid) { try { process.kill(pid, "SIGCONT"); } catch {} }
+    if (pid) { try { process.kill(pid, "SIGTERM"); } catch {} }
+    await stopAll();
+  }
 });
 
 // `ahub kill` returns only once the hub let go of its registry claim: a `projects remove` or `up` right after it must not
