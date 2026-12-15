@@ -35,7 +35,7 @@ import { inspectMlx } from "../../models/mlx.ts";
 import { type PeerRow } from "../status-lines.ts";
 import { memoryStaleAnchorsCommand } from "../memory.ts";
 import { formatMemoryStaleAnchors } from "../../hub/memory-stale-anchors.ts";
-import { AGENT_MEM_REFUSAL, AGENT_MEM_VERSION } from "../../hub/memory-profile.ts";
+import { AGENT_MEM_REFUSAL, AGENT_MEM_VERSION, isMemoryCause } from "../../hub/memory-profile.ts";
 import { asciiMarkers } from "../console-state.ts";
 import { renderDoctor, renderOrphanCleanup, type DoctorCheck } from "../output.ts";
 import { readSdlcFile, sdlcDoctorRow } from "../sdlc-doctor.ts";
@@ -145,6 +145,9 @@ export async function run(context: CommandContext) {
           daemonVersion = status.version; // Authenticated reply, never the unauthenticated disk manifest.
           const pending = Object.values(status.peers as Record<string, PeerRow>).reduce((n, peer) => n + (peer.needsReview ?? 0), 0);
           row(!status.deliveryError && pending === 0, "delivery recovery", status.deliveryError ?? (pending ? `${pending} deliveries need review; run ahub queue list` : "journal healthy; no deliveries need review"));
+          // #2155 AC2: an unbound hub names its cause and next step here too, and keeps its designed fail-open state a warning.
+          const hubMemory = hubMemoryRow(status.memoryProfile);
+          if (hubMemory) row(hubMemory.ok, hubMemory.name, hubMemory.detail);
           // #285 AC10: where Kimi's number comes from, and whether the hub can trust it right now. An older hub answers without `kimiSource`: no row, not a failure.
           const quota = await hub.request({ t: "budget" });
           const kimiRow = quota.ok ? kimiSourceRow(quota.kimiSource) : undefined;
@@ -289,3 +292,16 @@ export async function run(context: CommandContext) {
       if (doctorSetsExit && checks.some(check => check.level === "fail")) process.exitCode = 1;
     }
   }
+
+/**
+ * #2155 AC2: doctor's row for the authenticated hub memory profile. Only an unbound profile adds one, and it carries the
+ * closed cause when the hub recorded one; a raw package error or a home path never reaches the row.
+ */
+// used-by: test/memory-profile-shards.test.ts
+export function hubMemoryRow(memory: unknown): { ok: boolean | undefined; name: string; detail: string } | undefined {
+  if (!memory || typeof memory !== "object") return undefined;
+  const { profile, state, error } = memory as { profile?: unknown; state?: unknown; error?: unknown };
+  if (profile !== undefined) return undefined;
+  const cause = isMemoryCause(error) ? error : `memory handle ${typeof state === "string" ? state : "unknown"}; quiesced`;
+  return { ok: undefined, name: "hub memory", detail: `${cause}; inspect with ahub memory profile-check` };
+}

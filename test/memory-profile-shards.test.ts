@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { MemoryStore, appendAlias, memoryProjectKey, migrateShards, openShardStore, shardDir, shardKeyHash, type NoteInput } from "@staix/agent-mem";
 import { realPath } from "../src/hub/project.ts";
 import { MEMORY_PROFILE_UNAVAILABLE, MEMORY_REALM_NOT_ADMITTED, MEMORY_SPLIT_INCOMPLETE, bindProfileMemory, memoryCause, memoryProjectFor, memoryProjectForStore, openProfileMemory, profileOpenCause, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
+import { hubMemoryRow } from "../src/cli/commands/doctor.ts";
 import { evaluateMemoryProfileCheck, type ProfileEvidence } from "../src/hub/memory-profile-check.ts";
 import { goalCommand, memoryCommand } from "../src/cli/memory.ts";
 
@@ -316,4 +317,20 @@ test("#2155 every other open failure keeps its own error", () => {
   const { memory } = placementHome({ schema: "agent-mem.profile/v3" }, "none");
   expect(profileOpenCause(memory, undefined, failure)).toBe(failure);
   expect(memoryCause(failure)).toBeUndefined();
+});
+
+// AC2: the doctor row for an unbound hub carries the cause and next step, and never a raw error or a path.
+test("#2155 doctor names an unbound hub's cause without leaking a path", () => {
+  const unbound = { state: "unavailable", home: "/somewhere/private/memory", agentMemVersion: "0.55.0" };
+  const caused = hubMemoryRow({ ...unbound, error: MEMORY_REALM_NOT_ADMITTED });
+  expect(caused).toMatchObject({ ok: undefined, name: "hub memory" });
+  expect(caused?.detail).toContain("amem migrate --sync-placement --admit");
+  expect(caused?.detail).toContain("ahub memory profile-check");
+  const bare = hubMemoryRow(unbound);
+  expect(bare?.detail).toContain("memory handle unavailable; quiesced");
+  const raw = hubMemoryRow({ ...unbound, error: "open /somewhere/private/memory/projects/x failed" });
+  expect(raw?.detail).not.toContain("/somewhere");
+  expect(raw?.detail).toContain("memory handle unavailable");
+  expect(hubMemoryRow({ profile: "generation", state: "ready" })).toBeUndefined();
+  expect(hubMemoryRow(undefined)).toBeUndefined();
 });
