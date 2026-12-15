@@ -520,11 +520,11 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       const listQuery = parseListQuery(a, by !== USER);
       const state = a.ready === true ? "proposed" : a.state;
       const visible = (t: Pick<Task, "state" | "release">) => (by === USER || t.state !== "backlog") && (releaseId === undefined || t.release === releaseId);
-      const shown = () => (listQuery?.ids ? scope.board.listByIds(listQuery.ids, state) : scope.board.list(state))
-        .filter(t => visible(t) && (a.ready !== true || !scope.tasks.waitsFor(t).length));
+      const include = (t: Task) => visible(t) && (a.ready !== true || !scope.tasks.waitsFor(t).length);
       const project = scope.tasks.publicListView();
       const listRow = (t: Task) => { const publicTask = project(t); const view: Record<string, unknown> = onPrem ? { ...t, ...scope.holderReasons(publicTask) } : publicTask; const { history: _h, ...rest } = view; return { ...rest, flowRevision: t.history.length, ...(a.columnMetadata === true ? { started: taskHasStarted(t) } : {}) }; };
-      if (!listQuery) return JSON.stringify(shown().map(listRow));
+      if (!listQuery) return JSON.stringify(scope.board.mapTaskList(state, include, listRow));
+      const shown = () => (listQuery.ids ? scope.board.listByIds(listQuery.ids, state) : scope.board.list(state)).filter(include);
       const page = listQuery.ids || a.ready === true ? pageTasks(shown(), listQuery) : scope.board.taskPage(listQuery, state, visible);
       return JSON.stringify({ tasks: page.rows.map(t => listQuery.detail ? listRow(t) : compactRow(listRow(t))), total: page.total, ...(page.next ? { next: page.next } : {}) });
     }

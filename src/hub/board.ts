@@ -2618,6 +2618,20 @@ export class Board {
     return (rows as Record<string, unknown>[]).map(parse);
   }
 
+  /** Project one row at a time in a single read snapshot. A projection can query the board
+   * again, so keep this cursor independent of the statement cache. */
+  mapTaskList<T>(state: TaskState | undefined, include: (task: Task) => boolean, project: (task: Task) => T): T[] {
+    const statement = this.db.prepare(`${TASK_SELECT} WHERE ? IS NULL OR state = ? ORDER BY id`);
+    const result: T[] = [];
+    try {
+      for (const row of statement.iterate(state || null, state || null)) {
+        const task = parse(row as Record<string, unknown>);
+        if (include(task)) result.push(project(task));
+      }
+      return result;
+    } finally { statement.finalize(); }
+  }
+
   /** Choose the page on structural fields. Hydrate only its rows, from the same SQLite snapshot. */
   taskPage(query: Parameters<typeof pageTasks>[1], state: TaskState | undefined, visible: (row: Pick<Task, "state" | "release">) => boolean) {
     return this.db.transaction(() => {
