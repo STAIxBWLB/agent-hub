@@ -5,7 +5,7 @@ import { ControlClient, readControl, type ControlDescriptor } from "./control-cl
 import { canonicalPath, hubHome, realPath } from "./project.ts";
 import { processLiveness, type Liveness } from "../pi/process-signature.ts";
 import type { Project } from "./registry.ts";
-import { MEMORY_SPLIT_INCOMPLETE, isMemoryCause, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
+import { curatedReadRefusal, inspectProjectSelection, isMemoryCause, memoryCause, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
 import { isRecord as object } from "../primitives.ts";
 
 // used-by: test/memory-profile-check.test.ts
@@ -42,6 +42,8 @@ interface CheckedMemoryDaemon {
   scope: "same-home" | "different-home" | "unknown";
   ready: boolean;
   quiesced?: true;
+  diagnosis?: keyof typeof diagnostics | "unopenable";
+  nextStep?: string;
   reason?: string;
 }
 interface MemoryProfileCheck {
@@ -59,24 +61,68 @@ const generationCapable = (version: string): boolean => {
 };
 function receipt(value: unknown): ReportedMemoryProfile | undefined {
   if (!object(value) || typeof value.home !== "string" || !value.home || value.home.length > 4096 || typeof value.agentMemVersion !== "string") return undefined;
-  if (!Object.hasOwn(value, "profile") && ["disabled", "unavailable"].includes(String(value.state))) {
+  if (!Object.hasOwn(value, "profile") && (value.state === "disabled" || value.state === "unavailable")) {
     if (["generation", "selectorRevision", "skippedRows"].some(field => Object.hasOwn(value, field))) return undefined;
     // #2155: an unbound daemon may name the cause it recorded, but only a closed one; raw package text and paths never pass.
-    return { home: value.home, agentMemVersion: value.agentMemVersion, state: value.state as UnboundMemoryProfile["state"],
+    return { home: value.home, agentMemVersion: value.agentMemVersion, state: value.state,
       ...(isMemoryCause(value.error) ? { error: value.error } : {}) };
   }
-  if (!["shared-v1", "generation"].includes(String(value.profile)) || !["ready", "stale", "unavailable"].includes(String(value.state)) || !revision(value.selectorRevision)
-    || value.profile === "generation" && (typeof value.generation !== "string" || !/^[a-f0-9]{32}$/.test(value.generation))
+  if (value.profile !== "shared-v1" && value.profile !== "generation") return undefined;
+  if (value.state !== "ready" && value.state !== "stale" && value.state !== "unavailable") return undefined;
+  if (!revision(value.selectorRevision) || value.profile === "generation" && (typeof value.generation !== "string" || !/^[a-f0-9]{32}$/.test(value.generation))
     || value.profile === "shared-v1" && value.generation !== undefined
     || value.skippedRows !== undefined && (!Number.isSafeInteger(value.skippedRows) || Number(value.skippedRows) < 0)) return undefined;
-  return { home: value.home, profile: value.profile as RunningMemoryProfile["profile"], ...(value.generation ? { generation: value.generation as string } : {}),
-    selectorRevision: value.selectorRevision, state: value.state as RunningMemoryProfile["state"], agentMemVersion: value.agentMemVersion,
+  return { home: value.home, profile: value.profile, ...(value.generation ? { generation: value.generation as string } : {}),
+    selectorRevision: value.selectorRevision, state: value.state, agentMemVersion: value.agentMemVersion,
     ...(value.skippedRows !== undefined ? { skippedRows: value.skippedRows as number } : {}) };
 }
 
-/** Evaluate finite evidence only; installed package metadata is deliberately not an input. */
+function matchesSelection(a: ExpectedMemoryProfile, b: ExpectedMemoryProfile): boolean {
+  return a.profile === b.profile && a.generation === b.generation && a.selectorRevision === b.selectorRevision;
+}
+
+const reopen = "In the affected project, preview a session-preserving restart with ahub restart --dry-run, then run ahub restart --yes after reviewing the plan.";
+const diagnostics = {
+  "missing-handle": `The project selection now verifies. ${reopen}`,
+  "invalidated": `The selection still matches and verifies. The running binding remains invalidated. ${reopen}`,
+  "selection-changed": "The running binding differs from the selected profile.",
+  "unknown": "Current project selection unknown. Retry when the memory home is stable and the registered project directory is accessible.",
+};
+
+function setDiagnosis(row: CheckedMemoryDaemon, diagnosis: keyof typeof diagnostics): void {
+  row.diagnosis = diagnosis;
+  if (diagnosis === "selection-changed") {
+    row.nextStep = "Quiesce all consumers of this memory home and close their handles. Confirm the intended selection, reopen consumers through the session-preserving lifecycle, then run ahub memory profile-check again.";
+  }
+}
+
+/** Diagnose only authenticated, same-home failures. This evidence never grants migration readiness. */
+function diagnoseUnavailable(expected: ExpectedMemoryProfile, row: CheckedMemoryDaemon, bound: ReportedMemoryProfile, homeRefusal?: string): void {
+  const fresh = homeRefusal ? { refusal: homeRefusal } : inspectProjectSelection(expected.home, row.projectRoot);
+  // Retain a startup remedy in the screened copy only while the same refusal still applies.
+  if (fresh !== "unknown" && "refusal" in fresh) {
+    if (bound.profile === undefined && bound.error !== fresh.refusal) delete bound.error;
+    row.diagnosis = "unopenable";
+    row.reason = fresh.refusal;
+    return;
+  }
+  if (bound.profile === undefined) delete bound.error;
+  let diagnosis: keyof typeof diagnostics;
+  if (fresh === "unknown") {
+    diagnosis = "unknown";
+    row.nextStep = "Check that the registered project directory exists and you can enter it. Restore the directory or your access to it if needed, then rerun ahub memory profile-check.";
+  } else if (fresh.home !== expected.home || !matchesSelection(fresh, expected)) {
+    // The project was accessible, but the selection changed during the check.
+    diagnosis = "unknown";
+  } else if (bound.profile === undefined) diagnosis = "missing-handle";
+  else diagnosis = matchesSelection(bound, fresh) ? "invalidated" : "selection-changed";
+  setDiagnosis(row, diagnosis);
+  row.reason += `. ${diagnostics[diagnosis]}`;
+}
+
+/** Only a daemon's authenticated receipt can establish its running version and handle state. */
 // used-by: test/memory-profile-shards.test.ts
-export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evidence: readonly ProfileEvidence[]): MemoryProfileCheck {
+export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evidence: readonly ProfileEvidence[], homeRefusal?: string): MemoryProfileCheck {
   const daemons: CheckedMemoryDaemon[] = [];
   for (const item of evidence) {
     if (item.liveness === "gone") continue;
@@ -95,16 +141,18 @@ export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evid
     if (item.canonicalHome !== expected.home) { result.scope = "different-home"; result.reason = "different canonical memory home"; daemons.push(result); continue; }
     result.scope = "same-home";
     if (!result.hubVersion || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(result.hubVersion) || !generationCapable(bound.agentMemVersion)) { reject("running memory library does not confirm generation support"); continue; }
-    if (bound.profile === undefined) {
-      // #2155: when the daemon recorded a closed cause, the row names it and its next step instead of a bare quiesce notice.
-      result.ready = true; result.quiesced = true; result.reason = bound.error ?? `memory handle ${bound.state}; quiesced`; daemons.push(result); continue;
+    if (bound.profile === undefined || bound.state !== "ready") {
+      if (bound.profile === undefined) {
+        result.ready = true; result.quiesced = true; result.reason = `memory handle ${bound.state}; quiesced`;
+      } else result.reason = "running memory binding is not ready";
+      if (bound.state !== "disabled") diagnoseUnavailable(expected, result, bound, homeRefusal);
+      daemons.push(result); continue;
     }
-    if (bound.state !== "ready") { reject("running memory binding is not ready"); continue; }
     // #536: on a split home each hub is bound to its own project's shard, so compare like with like.
     let want: ExpectedMemoryProfile = expected;
     try { want = shardProfileForProject(expected.home, project.root) ?? expected; }
-    catch (e) { reject((e as Error).message === MEMORY_SPLIT_INCOMPLETE ? MEMORY_SPLIT_INCOMPLETE : "running memory binding differs from the selected profile"); continue; }
-    if (bound.profile !== want.profile || bound.generation !== want.generation || bound.selectorRevision !== want.selectorRevision) { reject("running memory binding differs from the selected profile"); continue; }
+    catch (error) { reject(memoryCause(error) ?? "running memory binding differs from the selected profile"); continue; }
+    if (!matchesSelection(bound, want)) { setDiagnosis(result, "selection-changed"); reject("running memory binding differs from the selected profile"); continue; }
     result.ready = true; daemons.push(result);
   }
   const relevant = daemons.filter(row => row.scope !== "different-home");
@@ -170,7 +218,10 @@ export async function checkMemoryProfiles(expected: ExpectedMemoryProfile, optio
   catch { return { ready: false, expected, registryHome, daemons: [], reason: "project registry could not be read without mutation" }; }
   const evidence: ProfileEvidence[] = [];
   for (const project of projects) evidence.push(await (options.probe ?? probeMemoryProfile)(project));
-  return { ...evaluateMemoryProfileCheck({ ...expected, home: canonicalPath(expected.home) }, evidence), registryHome };
+  const home = canonicalPath(expected.home);
+  // Check the loaded reader once, after the asynchronous probes and before any restart advice.
+  const refusal = await curatedReadRefusal(home);
+  return { ...evaluateMemoryProfileCheck({ ...expected, home }, evidence, refusal), registryHome };
 }
 
 export function formatMemoryProfileCheck(result: MemoryProfileCheck): string {
@@ -180,6 +231,9 @@ export function formatMemoryProfileCheck(result: MemoryProfileCheck): string {
   const lines = [`memory profile-check: ${result.ready ? "ready" : "not ready"}${unbound ? ` (${unbound} unbound)` : ""}`, `home: ${result.expected.home}`, `selected: ${result.expected.profile}${result.expected.generation ? ` ${result.expected.generation}` : ""}`];
   if (result.registryHome) lines.push(`registry inventory: ${result.registryHome}`, "scope: this registry only; check other custom registries separately before migration");
   if (result.reason) lines.push(result.reason);
-  for (const row of result.daemons) lines.push(`${row.projectId} pid:${row.pid ?? "unknown"} hub:${row.hubVersion ?? "unknown"} agent-mem:${row.agentMemVersion ?? "unknown"} ${row.quiesced ? "unbound" : row.memoryProfile?.profile ?? "unknown"}${row.memoryProfile?.generation ? ` ${row.memoryProfile.generation}` : ""}: ${row.quiesced ? row.reason : row.ready ? "ready" : row.reason ?? "not ready"}`);
+  for (const row of result.daemons) {
+    lines.push(`${row.projectId} pid:${row.pid ?? "unknown"} hub:${row.hubVersion ?? "unknown"} agent-mem:${row.agentMemVersion ?? "unknown"} ${row.quiesced ? "unbound" : row.memoryProfile?.profile ?? "unknown"}${row.memoryProfile?.generation ? ` ${row.memoryProfile.generation}` : ""}: ${row.quiesced ? row.reason : row.ready ? "ready" : row.reason ?? "not ready"}`);
+    if (row.nextStep) lines.push(`  ${row.nextStep}`);
+  }
   return lines.join("\n");
 }

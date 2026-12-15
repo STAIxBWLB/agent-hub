@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evaluateMemoryProfileCheck, readProfileCheckProjects, checkMemoryProfiles, probeMemoryProfile, formatMemoryProfileCheck, type ExpectedMemoryProfile, type ProfileEvidence } from "../src/hub/memory-profile-check.ts";
@@ -8,6 +8,8 @@ import { Registry } from "../src/hub/registry.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 import { realPath } from "../src/hub/project.ts";
+import { AGENT_MEM_VERSION } from "../src/hub/memory-profile.ts";
+import { AGENT_MEM_HOST_API_RANGE, AGENT_MEM_RANGE } from "../src/hub/agent-mem-range.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -179,4 +181,78 @@ test("unbound receipts still require capable version and authenticated known hom
   const bound = evidence(); ((bound.status as Record<string, unknown>).memoryProfile as Record<string, unknown>).state = "unavailable";
   const blocked = evaluateMemoryProfileCheck(expected, [bound]);
   expect(blocked.ready).toBe(false); expect(blocked.daemons[0]?.quiesced).toBeUndefined();
+});
+
+test("#2157: a ready receipt for the wrong selector gives the cutover steps without changing its refusal", () => {
+  const report = evaluateMemoryProfileCheck({ ...expected, selectorRevision: "c".repeat(64) }, [evidence()]);
+  const row = report.daemons[0]!;
+  expect(row).toMatchObject({ diagnosis: "selection-changed", ready: false, reason: "running memory binding differs from the selected profile" });
+  expect(row.nextStep).toMatch(/quiesce.*close.*reopen.*ahub memory profile-check/i);
+  expect(formatMemoryProfileCheck(report)).toContain(row.nextStep!);
+  expect(formatMemoryProfileCheck(report)).not.toContain("ahub restart");
+});
+
+test("#2157: profile selection preserves the loaded library's compatibility remedy without exposing package errors", async () => {
+  // Give the real loader an isolated package descriptor and export surface. The installed package stays untouched.
+  const load = async (version: string, api: unknown, metadataError = false) => {
+    const root = temp(), hub = join(root, "src/hub"), pkg = join(root, "node_modules/@staix/agent-mem");
+    mkdirSync(hub, { recursive: true }); mkdirSync(join(pkg, "src"), { recursive: true });
+    for (const file of ["memory-profile.ts", "agent-mem-range.ts"]) copyFileSync(join(import.meta.dir, "../src/hub", file), join(hub, file));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ dependencies: { "@staix/agent-mem": AGENT_MEM_RANGE } }));
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@staix/agent-mem", version, exports: "./src/index.ts" }));
+    writeFileSync(join(pkg, "src/index.ts"), [
+      'export * from ' + JSON.stringify(import.meta.resolve("@staix/agent-mem")) + ';',
+      'export const HOST_API_MIN = ' + JSON.stringify(api) + ', HOST_API_VERSION = HOST_API_MIN;',
+      ...(metadataError ? ['import { writeFileSync } from "node:fs"; writeFileSync(new URL("../package.json", import.meta.url), "private-canary");'] : []),
+    ].join("\n"));
+    const profile = await import(join(hub, "memory-profile.ts"));
+    expect(profile.AGENT_MEM_REFUSAL).toContain("bun install --frozen-lockfile");
+    expect(() => profile.selectedMemoryProfile({ home: root })).toThrow(profile.AGENT_MEM_REFUSAL);
+    expect(profile.AGENT_MEM_REFUSAL).not.toContain(root);
+    expect(profile.AGENT_MEM_REFUSAL).not.toContain("private-canary");
+    return profile.AGENT_MEM_REFUSAL as string;
+  };
+  expect(await load("0.0.0", 1)).toContain("0.0.0 is not a plain release inside the declared range");
+  const unsupported = AGENT_MEM_HOST_API_RANGE[1] + 1;
+  expect(await load(AGENT_MEM_VERSION, unsupported)).toContain(`host API ${unsupported}..${unsupported}`);
+  expect(await load(AGENT_MEM_VERSION, "private-canary")).toContain("host API");
+  expect(await load("/private-canary", 1)).toContain("declared range");
+  expect(await load(AGENT_MEM_VERSION, 1, true)).toContain("could not be attested");
+});
+
+test("#2157: inconclusive checks cannot prescribe a restart or promote a failed binding", () => {
+  const missingRoot = join(temp(), "absent-project"), home = temp();
+  const selected = { ...expected, home };
+  const item = evidence({ canonicalHome: home });
+  item.project.root = item.descriptor!.cwd = missingRoot;
+  const status = item.status as Record<string, unknown>;
+  status.cwd = missingRoot;
+  const reported = { ...selected, state: "unavailable", agentMemVersion: AGENT_MEM_VERSION, error: "sensitive exception" };
+  status.memoryProfile = reported;
+  const report = evaluateMemoryProfileCheck(selected, [item]);
+  expect(report.daemons[0]).toMatchObject({ diagnosis: "unknown", ready: false });
+  const step = JSON.parse(JSON.stringify(report)).daemons[0].nextStep;
+  expect(step).toMatch(/check.*registered project directory.*restore.*access.*ahub memory profile-check/i);
+  expect(step).not.toContain(missingRoot);
+  expect(step).not.toMatch(/restart|migrate|deactivat|quiesc|unbound/i);
+  expect(formatMemoryProfileCheck(report)).toContain(step);
+  expect(report.ready).toBe(false);
+  expect(formatMemoryProfileCheck(report)).not.toContain("ahub restart");
+  expect(JSON.stringify(report)).not.toContain(reported.error);
+  expect(existsSync(missingRoot)).toBe(false);
+  expect(readdirSync(home)).toEqual([]);
+
+  for (const memoryProfile of [{ ...reported, profile: ["generation"] }, { ...reported, state: ["unavailable"] },
+    { home, state: ["unavailable"], agentMemVersion: reported.agentMemVersion }]) {
+    status.memoryProfile = memoryProfile;
+    const malformed = evaluateMemoryProfileCheck(selected, [item]);
+    expect(malformed.ready).toBe(false);
+    expect(malformed.daemons[0]?.diagnosis).toBeUndefined();
+  }
+  status.memoryProfile = { home, state: "disabled", agentMemVersion: reported.agentMemVersion };
+  expect(evaluateMemoryProfileCheck(selected, [item]).daemons[0]?.diagnosis).toBeUndefined();
+  status.memoryProfile = reported;
+  for (const unverified of [{ ...item, descriptor: undefined }, { ...item, canonicalHome: temp() }]) {
+    expect(evaluateMemoryProfileCheck(selected, [unverified]).daemons[0]?.diagnosis).toBeUndefined();
+  }
 });

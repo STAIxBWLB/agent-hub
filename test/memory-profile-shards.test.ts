@@ -1,13 +1,14 @@
 // #237 (agent-mem#15 T2 host prerequisite): the hub opens a split memory home through openShardStore.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MemoryStore, appendAlias, memoryProjectKey, migrateShards, openShardStore, shardDir, shardKeyHash, type NoteInput } from "@staix/agent-mem";
+import * as agentMem from "@staix/agent-mem";
+import { MemoryStore, appendAlias, appendLifecycle, memoryProjectKey, migrateShards, openShardStore, shardDir, shardKeyHash, userShardDir, type NoteInput } from "@staix/agent-mem";
 import { realPath } from "../src/hub/project.ts";
 import { MEMORY_PROFILE_UNAVAILABLE, MEMORY_REALM_NOT_ADMITTED, MEMORY_SPLIT_INCOMPLETE, bindProfileMemory, memoryCause, memoryProjectFor, memoryProjectForStore, openProfileMemory, profileOpenCause, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
 import { hubMemoryRow } from "../src/cli/doctor-memory-profile.ts";
-import { evaluateMemoryProfileCheck, type ProfileEvidence } from "../src/hub/memory-profile-check.ts";
+import { checkMemoryProfiles, evaluateMemoryProfileCheck, formatMemoryProfileCheck, type ProfileEvidence } from "../src/hub/memory-profile-check.ts";
 import { goalCommand, memoryCommand } from "../src/cli/memory.ts";
 
 const A = "github.com/example/hub-a", B = "github.com/example/hub-b", C = "github.com/example/hub-new";
@@ -333,4 +334,218 @@ test("#2155 doctor names an unbound hub's cause without leaking a path", () => {
   expect(raw?.detail).toContain("memory handle unavailable");
   expect(hubMemoryRow({ profile: "generation", state: "ready" })).toBeUndefined();
   expect(hubMemoryRow(undefined)).toBeUndefined();
+});
+
+const selectionRefusal = /^memory profile unavailable; could not verify the selected profile\. Inspect the profile selector and any user shard, then rerun ahub memory profile-check\.$/;
+
+test("#2157: a retained profile lock preserves only the base selector's fixed migration remedies", async () => {
+  const generation = "a".repeat(32), placementHead = "b".repeat(64);
+  const owner = { pid: process.pid, signature: "c".repeat(64), token: "d".repeat(32) };
+  const unknown = "memory profile unknown; retry the check when the home is accessible and stable";
+  const profile = { schema: "agent-mem.profile/v3", generation, placementHead };
+  const active = { schema: "agent-mem.shards/v3", phase: "active", generation, placementHead };
+  const cases = [
+    ["captured", MEMORY_SPLIT_INCOMPLETE],
+    ["prune", "An interrupted or still-running public-prune view migration retains profile.lock; wait for it to finish or run amem migrate --public-prune-view --resume."],
+    ["activation", "An interrupted or still-running sync-placement activation retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only while both markers retain their original v2 bytes."],
+    ["renewal", "An interrupted or still-running writer-inventory renewal retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only before the first commit-log byte."],
+    ["staging", "An interrupted or still-running writer-inventory renewal retains profile.lock and unpublished intent staging; run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply."],
+    ["plain", unknown],
+  ] as const;
+  for (const [state, expected] of cases) {
+    const { home, memory } = seeded();
+    const write = (name: string, data: object) => writeFileSync(join(memory, name), JSON.stringify(data), { mode: 0o600 });
+    write("profile.lock", owner);
+    // A torn v3 pair can carry a more specific recovery instruction than the split fallback.
+    switch (state) {
+      case "captured": write("shards.json", { schema: "agent-mem.shards/v1", generation, phase: "captured", selectorRevision: "absent" }); break;
+      case "prune": write("public-prune-view.intent.json", { schema: "agent-mem.public-prune-activation/v1", home: memory, generation }); break;
+      case "activation": write("sync-placement-activation.json", { schema: "agent-mem.sync-placement-activation/v1", home: memory, epoch: { generation } }); break;
+      case "renewal":
+        write("profile.json", profile);
+        write("sync-placement-writer-renewal.json", { schema: "agent-mem.sync-placement-writer-renewal/v1", home: memory,
+          revision: { schema: "agent-mem.sync-placement-writer-revision/v1", generation, epochHash: placementHead } });
+        break;
+      case "staging":
+        write("profile.json", profile);
+        write("shards.json", active);
+        write("sync-placement-writer-renewal.json.pending-" + placementHead, {});
+        break;
+      case "plain": write("profile.json", {}); break;
+    }
+    expect(() => selectedMemoryProfile({ home })).toThrow(new Error(expected));
+    if (state === "staging") {
+      expect(() => agentMem.readShardedSelection(memory)).toThrow(new Error(expected));
+      expect(() => openProfileMemory({ home, project: A })).toThrow(new Error(expected));
+    }
+    if (state === "captured") {
+      expect(() => openProfileMemory({ home, project: A })).toThrow(MEMORY_SPLIT_INCOMPLETE);
+      const selected = { home: memory, profile: "shared-v1", selectorRevision: "absent" } as const;
+      const report = evaluateMemoryProfileCheck(selected, [hubEvidence(home, home, { ...selected, state: "ready" })]);
+      expect(report.daemons[0]?.reason).toBe(MEMORY_SPLIT_INCOMPLETE);
+      const prior = process.env.AMEM_HOME;
+      process.env.AMEM_HOME = memory;
+      try {
+        await expect(memoryCommand(["list"], home, { person: true })).rejects.toThrow(MEMORY_SPLIT_INCOMPLETE);
+        await expect(goalCommand(["list"], home, { person: true })).rejects.toThrow(MEMORY_SPLIT_INCOMPLETE);
+      } finally { if (prior === undefined) delete process.env.AMEM_HOME; else process.env.AMEM_HOME = prior; }
+    }
+    if (state === "activation") {
+      const refuse = spyOn(agentMem, "resolveProfile").mockImplementation(() => {
+        throw Object.assign(new Error(expected + " private detail " + memory), { name: "SyncPlacementRuntimeError" });
+      });
+      try {
+        expect(() => selectedMemoryProfile({ home })).toThrow(new Error(unknown));
+        expect(refuse).toHaveBeenCalled();
+      } finally { refuse.mockRestore(); }
+    }
+    expect(readFileSync(join(memory, "profile.lock"), "utf8")).toBe(JSON.stringify(owner));
+  }
+});
+
+test("#2157: a malformed selector gives a safe next step and leaves the selector intact", () => {
+  const { home, memory } = seeded();
+  const selector = join(memory, "profile.json");
+  writeFileSync(selector, "{private-selector-detail");
+  expect(() => selectedMemoryProfile({ home })).toThrow(selectionRefusal);
+  expect(readFileSync(selector, "utf8")).toBe("{private-selector-detail");
+});
+
+test("#2157: the package's curated read gate takes precedence over both restart diagnoses", async () => {
+  const { home, memory } = seeded();
+  const selected = selectedMemoryProfile({ home });
+  const missing = { home: memory, state: "unavailable", error: MEMORY_REALM_NOT_ADMITTED };
+  const check = (reported: object) => {
+    const item = hubEvidence(home, home, { ...reported });
+    return checkMemoryProfiles(selected, { registryHome: home, projects: [item.project], probe: async () => item });
+  };
+  const formats = join(memory, "formats.json");
+  const floor = (surface: string, minReader: string) => JSON.stringify([{ surface, minReader, since: "private-detail" }]);
+  for (const [contents, remedy] of [
+    [floor("curated", "999.0.0"), "Upgrade amem to 999.0.0 or later."],
+    [floor("home", "999.0.0"), "Upgrade amem to 999.0.0 or later."],
+    [floor("curated", "999.0.0-private-detail"), "Upgrade amem to 999.0.0 or later."],
+    ["{private-detail", "Fix or restore the file"],
+  ] as const) {
+    writeFileSync(formats, contents);
+    expect(() => openProfileMemory({ home })).toThrow();
+    const before = readdirSync(memory).sort();
+    for (const receipt of [missing, { ...selected, state: "unavailable" }]) {
+      const report = await check(receipt);
+      const row = report.daemons[0]!;
+      expect(row.diagnosis).toBe("unopenable");
+      expect(row.ready).toBe(receipt === missing);
+      expect(row.reason).toContain(remedy);
+      expect(row.reason).not.toContain(memory);
+      expect(formatMemoryProfileCheck(report)).toContain(row.reason!);
+      expect(JSON.stringify(report)).not.toMatch(/private-detail|ahub restart|--admit|deactivate|FormatFloorError/);
+    }
+    expect(readdirSync(memory).sort()).toEqual(before);
+    expect(readFileSync(formats, "utf8")).toBe(contents);
+  }
+  writeFileSync(formats, floor("capture", "999.0.0"));
+  expect((await check(missing)).daemons[0]?.diagnosis).toBe("missing-handle");
+  writeFileSync(join(memory, "purge-intent.json"), "{}");
+  const pending = await check(missing);
+  expect(pending.daemons[0]?.reason).toBe("A local purge is pending; keep the home closed and use amem doctor to check status.");
+  expect(formatMemoryProfileCheck(pending)).not.toContain("ahub restart");
+});
+
+test("#2157: a damaged shard still refuses, and a verified selection never repairs a failed handle", async () => {
+  const { home, memory } = seeded();
+  await split(memory);
+  const { store, binding } = openProfileMemory({ home, project: A });
+  const { cwd, raw } = aliasedCwd(memory, store.machine.id);
+  const selected = selectedMemoryProfile({ home });
+  const missing = { home: memory, state: "unavailable", error: "private startup exception" };
+  const check = (reported: object) => evaluateMemoryProfileCheck(selected, [hubEvidence(home, cwd, { ...reported })]);
+  const seal = join(store.dir, "generation-seal.json"), bytes = readFileSync(seal);
+  try {
+    expect(binding.status(store).state).toBe("ready");
+    writeFileSync(seal, "{}");
+    expect(() => binding.assertCurrent()).toThrow(MEMORY_PROFILE_UNAVAILABLE);
+    const invalidated = binding.status(store);
+    expect(invalidated.error).not.toContain("deactivate");
+    for (const receipt of [missing, invalidated]) {
+      const refused = check(receipt);
+      expect(refused.daemons[0]?.diagnosis).toBe("unopenable");
+      expect(refused.daemons[0]?.reason).toBe(MEMORY_PROFILE_UNAVAILABLE);
+      expect(formatMemoryProfileCheck(refused)).not.toContain("ahub restart");
+      expect(readFileSync(seal, "utf8")).toBe("{}");
+    }
+    const damaged = check({ ...missing, error: MEMORY_REALM_NOT_ADMITTED });
+    expect(damaged.daemons[0]?.diagnosis).toBe("unopenable");
+    expect(JSON.stringify(damaged)).not.toContain("--admit");
+    writeFileSync(seal, bytes);
+    const recovered = check({ ...missing, error: MEMORY_SPLIT_INCOMPLETE });
+    expect(formatMemoryProfileCheck(recovered)).toStartWith("memory profile-check: ready (1 unbound)");
+    expect(JSON.stringify(recovered)).not.toContain("--resume");
+    for (const [receipt, diagnosis] of [[missing, "missing-handle"], [invalidated, "invalidated"]] as const) {
+      const report = check(receipt), row = report.daemons[0]!;
+      expect(row.diagnosis).toBe(diagnosis);
+      expect(report.ready).toBe(receipt === missing);
+      expect(row.quiesced).toBe(receipt === missing ? true : undefined);
+      const text = formatMemoryProfileCheck(report);
+      expect(text).toContain("ahub restart --dry-run");
+      expect(text).toContain("ahub restart --yes");
+      for (const secret of [raw, A, "private startup exception", "deactivate"]) {
+        expect(text).not.toContain(secret);
+        expect(JSON.stringify(report)).not.toContain(secret);
+      }
+    }
+    expect(() => binding.run(() => store.list({ project: A }))).toThrow(MEMORY_PROFILE_UNAVAILABLE);
+    expect(selectedMemoryProfile({ home })).toEqual(selected);
+    const overlay = join(userShardDir(memory), "generation-seal.json"), overlayBytes = readFileSync(overlay);
+    writeFileSync(overlay, "{}");
+    expect(check(invalidated).daemons[0]?.diagnosis).toBe("unopenable");
+    expect(() => selectedMemoryProfile({ home })).toThrow(selectionRefusal);
+    expect(readFileSync(overlay, "utf8")).toBe("{}");
+    writeFileSync(overlay, overlayBytes);
+    appendLifecycle(memory, { op: "archive", key: A, machine: store.machine.id, actor: "person" });
+    const archived = check(missing);
+    expect(archived.daemons[0]?.diagnosis).toBe("unopenable");
+    expect(JSON.stringify(archived)).not.toContain(A);
+  } finally { store.close(); }
+});
+
+test("#2157: inspecting a missing shard creates nothing and a genuine selector change stays blocked", async () => {
+  const { home, memory } = seeded();
+  const original = openProfileMemory({ home });
+  const machine = original.store.machine.id;
+  original.store.close();
+  await split(memory);
+  const selected = selectedMemoryProfile({ home });
+  const before = readdirSync(memory, { recursive: true }).sort();
+  const missing = evaluateMemoryProfileCheck(selected, [hubEvidence(home, home, { state: "unavailable", home: memory })]);
+  expect(missing.daemons[0]?.diagnosis).toBe("unopenable");
+  expect(formatMemoryProfileCheck(missing)).not.toContain("ahub restart");
+  expect(readdirSync(memory, { recursive: true }).sort()).toEqual(before);
+  const { cwd } = aliasedCwd(memory, machine);
+  expect(() => original.binding.assertCurrent()).toThrow(MEMORY_PROFILE_UNAVAILABLE);
+  const changed = evaluateMemoryProfileCheck(selected, [hubEvidence(home, cwd, { ...original.binding.status() })]);
+  expect(changed).toMatchObject({ ready: false, daemons: [{ diagnosis: "selection-changed", ready: false }] });
+  expect(formatMemoryProfileCheck(changed)).not.toContain("ahub restart");
+});
+
+test("#2157: a revision-only selector change is distinct from an invalidated matching binding", () => {
+  const { home, memory } = seeded();
+  const { store, binding } = openProfileMemory({ home });
+  try {
+    const prior = selectedMemoryProfile({ home });
+    writeFileSync(join(memory, "profile.json"), JSON.stringify({ schema: "agent-mem.profile/v1", kind: "shared-v1" }));
+    const current = selectedMemoryProfile({ home });
+    expect(current.profile).toBe(prior.profile);
+    expect(current.selectorRevision).not.toBe(prior.selectorRevision);
+    const bound = binding.status(store);
+    expect(bound.state).toBe("unavailable");
+    const evidence = hubEvidence(home, home, { ...bound });
+    const changed = evaluateMemoryProfileCheck(current, [evidence]);
+    expect(changed.daemons[0]).toMatchObject({ ready: false, diagnosis: "selection-changed" });
+    expect(changed.daemons[0]?.nextStep).toMatch(/quiesce.*close.*reopen.*ahub memory profile-check/i);
+    expect(formatMemoryProfileCheck(changed)).toContain(changed.daemons[0]!.nextStep!);
+    const raced = evaluateMemoryProfileCheck(prior, [evidence]);
+    expect(raced.daemons[0]).toMatchObject({ ready: false, diagnosis: "unknown" });
+    expect(raced.daemons[0]?.nextStep).toBeUndefined();
+    for (const report of [changed, raced]) expect(formatMemoryProfileCheck(report)).not.toContain("ahub restart");
+  } finally { store.close(); }
 });

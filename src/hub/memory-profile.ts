@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  CandidateStore, MemoryStore, aliasLogPath, realPath, memoryHome, memoryProjectKey, openShardStore, readShardedSelection, resolveAlias, resolveProfile,
+  CandidateStore, MemoryStore, aliasLogPath, assertProjectActive, realPath, memoryHome, memoryProjectKey, openShardStore, readProfileJSON, readShardedSelection, resolveAlias, resolveProfile,
   resolveShardProfile, shardDir, shardKeyHash,
   type BoundProfile, type ProfileInput, type StoreOptions,
 } from "@staix/agent-mem";
@@ -17,16 +17,20 @@ export function memoryIndexExists(memoryDir: string): boolean {
   try { return readdirSync(memoryDir).some(name => /^index(-v\d+)?\.db$/.test(name)); } catch { return false; }
 }
 
+// Only host-authored compatibility refusals may reach the CLI. Package metadata can contain arbitrary text.
+class AgentMemCompatibilityError extends Error {}
+const releaseLabel = (value: unknown) => typeof value === "string" && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(value) ? value : "unknown";
+const apiLabel = (value: unknown) => Number.isSafeInteger(value) ? value : "unknown";
+
 /** Validate metadata located through the actual imported entry, never the declared range alone. */
 // used-by: test/memory-profile.test.ts
 export function assertAgentMemVersion(metadata: unknown, range: string = AGENT_MEM_RANGE, hostApi?: { min?: unknown; version?: unknown }): string {
   const value = (metadata ?? {}) as { name?: unknown; version?: unknown };
   if (value.name !== "@staix/agent-mem" || !agentMemVersionInRange(value.version, range)) {
-    const loaded = typeof value.version === "string" ? value.version : "unknown";
-    throw new Error(`the loaded agent-mem ${loaded} is not a plain release inside the declared range ${range}; install a release in that range with \`bun install --frozen-lockfile\`, or raise the range in package.json with a compatibility review`);
+    throw new AgentMemCompatibilityError(`the loaded agent-mem ${releaseLabel(value.version)} is not a plain release inside the declared range ${range}. Install a release in that range with \`bun install --frozen-lockfile\`, or raise the range in package.json with a compatibility review`);
   }
   if (hostApi && !agentMemHostApiOk(hostApi.min, hostApi.version)) {
-    throw new Error(`the loaded agent-mem ${value.version as string} declares host API ${String(hostApi.min)}..${String(hostApi.version)}, which does not intersect the supported ${AGENT_MEM_HOST_API_RANGE[0]}..${AGENT_MEM_HOST_API_RANGE[1]} (or HOST_API_MIN and HOST_API_VERSION are missing or invalid); install a release that exports a compatible host API with \`bun install --frozen-lockfile\`, or review the hub for the new host API`);
+    throw new AgentMemCompatibilityError(`the loaded agent-mem ${value.version as string} declares host API ${apiLabel(hostApi.min)}..${apiLabel(hostApi.version)}, which does not intersect the supported ${AGENT_MEM_HOST_API_RANGE[0]}..${AGENT_MEM_HOST_API_RANGE[1]} (or HOST_API_MIN and HOST_API_VERSION are missing or invalid). Install a release that exports a compatible host API with \`bun install --frozen-lockfile\`, or review the hub for the new host API`);
   }
   return value.version as string;
 }
@@ -39,13 +43,15 @@ const loadedAgentMem = (() => {
     // The package exports src/index.ts. Bundles without this resolvable layout
     // cannot attest the imported implementation and must refuse to open memory.
     const metadata: unknown = JSON.parse(readFileSync(new URL("../package.json", entry), "utf8"));
-    const actual = metadata && typeof metadata === "object" && typeof (metadata as { version?: unknown }).version === "string"
-      ? (metadata as { version: string }).version : "unknown";
+    const actual = releaseLabel((metadata as { version?: unknown } | null)?.version);
     // Read through the namespace, never a named import: a package without the constants must refuse with a cause, not fail at module link.
     const exported = agentMemExports as unknown as { HOST_API_MIN?: unknown; HOST_API_VERSION?: unknown };
     try { return { version: assertAgentMemVersion(metadata, AGENT_MEM_RANGE, { min: exported.HOST_API_MIN, version: exported.HOST_API_VERSION }), valid: true, reason: undefined }; }
-    catch (error) { return { version: actual, valid: false, reason: (error as Error).message }; }
-  } catch (error) { return { version: "unknown", valid: false, reason: `the loaded agent-mem could not be attested: ${(error as Error).message}` }; }
+    catch (error) {
+      if (!(error instanceof AgentMemCompatibilityError)) throw error;
+      return { version: actual, valid: false, reason: error.message };
+    }
+  } catch { return { version: "unknown", valid: false, reason: "the loaded agent-mem could not be attested. Restore the pinned dependencies with `bun install --frozen-lockfile`" }; }
 })();
 export const AGENT_MEM_VERSION = loadedAgentMem.version;
 function assertLoadedAgentMem(): void {
@@ -53,9 +59,10 @@ function assertLoadedAgentMem(): void {
 }
 /** #1611: why the loaded agent-mem is refused (version or host API, loaded and supported ranges, next step); undefined when it is usable. */
 export const AGENT_MEM_REFUSAL: string | undefined = loadedAgentMem.valid ? undefined : loadedAgentMem.reason;
-export const MEMORY_PROFILE_UNAVAILABLE = "memory profile unavailable; inspect the selector and generation state, run ahub memory profile-check; use amem migrate --deactivate only to stop using the selected generation";
+export const MEMORY_PROFILE_UNAVAILABLE = "memory profile unavailable; inspect the selector and generation state, run ahub memory profile-check";
 const UNAVAILABLE = MEMORY_PROFILE_UNAVAILABLE;
 /** agent-mem#15 T2: a split marker that is not active (captured, malformed) is never read as an empty or legacy store. */
+// used-by: test/memory-profile-shards.test.ts
 export const MEMORY_SPLIT_INCOMPLETE = "memory home has a curated split that is not active; finish it with amem migrate --shards --resume, then restart the hub";
 /**
  * #2155: this project is outside the active sync placement inventory, so it has no curated shard and shared memory is off.
@@ -64,7 +71,16 @@ export const MEMORY_SPLIT_INCOMPLETE = "memory home has a curated split that is 
 // used-by: test/memory-profile-shards.test.ts
 export const MEMORY_REALM_NOT_ADMITTED = "this project is not admitted to the active sync placement inventory, so shared memory is off; preview admission with amem migrate --sync-placement --admit . --dry-run in the project directory, apply it after review, then restart the hub";
 /** The closed, path-free memory causes a caller may print as-is; every other failure keeps the generic text (#2155). */
-const MEMORY_CAUSES: readonly string[] = [MEMORY_SPLIT_INCOMPLETE, MEMORY_REALM_NOT_ADMITTED];
+const MEMORY_CAUSES: readonly string[] = [
+  MEMORY_REALM_NOT_ADMITTED,
+  MEMORY_SPLIT_INCOMPLETE,
+  "An interrupted or still-running public-prune view migration retains profile.lock; wait for it to finish or run amem migrate --public-prune-view --resume.",
+  "An interrupted or still-running sync-placement activation retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only while both markers retain their original v2 bytes.",
+  "An interrupted or still-running writer-inventory renewal retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only before the first commit-log byte.",
+  "An interrupted or still-running writer-inventory renewal retains profile.lock and unpublished intent staging; run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply.",
+  "A local purge is pending; keep the home closed and use amem doctor to check status.",
+  "Memory read refused [cause: home-policy-unavailable]: the configured policy could not be loaded. Run amem doctor.",
+];
 /** True only for one of the closed causes, so a receipt never carries package text or a path (#2155). */
 export function isMemoryCause(value: unknown): value is string {
   return typeof value === "string" && MEMORY_CAUSES.includes(value);
@@ -117,7 +133,8 @@ function sameProfile(a: BoundProfile, b: BoundProfile): boolean {
 const splitMarked = (home: string) => lstatSync(join(home, "shards.json"), { throwIfNoEntry: false }) !== undefined;
 /** Refuse an inactive split before any shard read, so the remedy names resume rather than the generic profile check. */
 function assertActiveSplit(home: string): void {
-  try { readShardedSelection(home); } catch { throw new Error(MEMORY_SPLIT_INCOMPLETE); }
+  try { readShardedSelection(home); }
+  catch (error) { throw new Error(memoryCause(error) ?? MEMORY_SPLIT_INCOMPLETE); }
 }
 /**
  * #2155: the same state agent-mem refuses on (`openShardStore`: a v3 selector and no `generation.json` in this project's
@@ -246,15 +263,28 @@ export function memoryProjectForStore(store: MemoryStore, cwd: string): string {
   return resolveAlias(canonicalHome(store.profile.home), memoryProjectKey(cwd));
 }
 
+function profileLockAbsent(home: string): boolean {
+  try { return lstatSync(join(home, "profile.lock"), { throwIfNoEntry: false }) === undefined; }
+  catch { return false; }
+}
+
 /** Inspect selection without constructing a store, index, or candidate sidecar. */
 export function selectedMemoryProfile(opts: StoreOptions = {}): MemoryProfileReceipt {
   assertLoadedAgentMem();
-  const home = homeFor(opts);
-  if (!splitMarked(home)) return receipt(resolveProfile(home), "ready");
-  // #536: a split home selects through shards.json, not the legacy selector. The user shard is sealed by every split,
-  // so it names the active generation and selector revision without opening a store; an inactive split throws the resume remedy.
-  assertActiveSplit(home);
-  return receipt(resolveShardProfile(home, { user: true }), "ready");
+  let home: string | undefined;
+  try {
+    home = homeFor(opts);
+    if (!splitMarked(home)) return receipt(resolveProfile(home), "ready");
+    // #536: the sealed user shard names the active generation and selector revision on a split home.
+    assertActiveSplit(home);
+    return receipt(resolveShardProfile(home, { user: true }), "ready");
+  } catch (error) {
+    // The CLI prints this refusal directly. Never forward a package error or a local identifier.
+    const remedy = memoryCause(error);
+    if (remedy) throw new Error(remedy);
+    if (home && !profileLockAbsent(home)) throw new Error("memory profile unknown; retry the check when the home is accessible and stable");
+    throw new Error("memory profile unavailable; could not verify the selected profile. Inspect the profile selector and any user shard, then rerun ahub memory profile-check.");
+  }
 }
 
 /**
@@ -267,6 +297,55 @@ export function shardProfileForProject(canonicalMemoryHome: string, projectRoot:
   if (!splitMarked(canonicalMemoryHome)) return undefined;
   assertActiveSplit(canonicalMemoryHome);
   return receipt(resolveShardProfile(canonicalMemoryHome, { project: resolveAlias(canonicalMemoryHome, memoryProjectKey(projectRoot)) }), "ready");
+}
+
+/** #2157: run the same curated floor and purge checks as the store. With no ids the public
+ * read stops before enumerating shards or opening an index. Only the numeric release in a
+ * format error is public. The path, date and any version suffix are local input. */
+export async function curatedReadRefusal(home: string): Promise<string | undefined> {
+  try {
+    await agentMemExports.readCuratedEntries(home, [], { policy: { screen: async () => false } });
+  } catch (error) {
+    const failure = error as { code?: unknown; floor?: { minReader?: unknown } } | undefined;
+    if (failure?.code === "format_floor") {
+      const version = failure.floor?.minReader;
+      const minimum = releaseLabel(typeof version === "string" ? version.replace(/[-+].*$/s, "") : undefined);
+      if (minimum === "unknown") return "The curated format floor exceeds this reader. Upgrade amem to the minimum version recorded in formats.json or later.";
+      return `amem ${AGENT_MEM_VERSION} is below the curated format floor ${minimum}. Upgrade amem to ${minimum} or later.`;
+    }
+    if (failure?.code === "format_floor_unreadable") return "formats.json is unreadable. Fix or restore the file (it is append-only and written by a person).";
+    return memoryCause(error) ?? UNAVAILABLE;
+  }
+}
+
+/** #2157: check a fresh binding without opening a store (which can create a shard, a lease or an index).
+ * A concurrent writer, uncertain project identity or a failed second fence cannot prove a stable refusal. */
+export function inspectProjectSelection(home: string, projectRoot: string): MemoryProfileReceipt | { refusal: string } | "unknown" {
+  try {
+    assertLoadedAgentMem();
+    if (!profileLockAbsent(home) || !lstatSync(home).isDirectory()) return "unknown";
+    const projectKey = memoryProjectKey(projectRoot, { strictGitErrors: true, repositoryIsolation: true });
+    const project = resolveAlias(home, projectKey);
+    let binding: MemoryProfileBinding;
+    try {
+      binding = new MemoryProfileBinding({ project, projectKey }, undefined, home);
+      if (binding.profile.sharded) {
+        assertProjectActive(home, project);
+        resolveShardProfile(home, { user: true });
+      } else if (binding.profile.kind === "shared-v1") {
+        // An implicit empty profile is not evidence of a previously initialized store.
+        const machine = readProfileJSON(join(home, "machine.json")) as { id?: unknown } | undefined;
+        if (!machine) return "unknown";
+        if (typeof machine.id !== "string" || !/^[a-f0-9]{16}$/.test(machine.id)) return { refusal: UNAVAILABLE };
+      }
+    } catch (error) {
+      if (!profileLockAbsent(home)) return "unknown";
+      // Use the same admission decision as a real open, on the current alias-resolved shard.
+      return { refusal: memoryCause(profileOpenCause(home, project, error)) ?? UNAVAILABLE };
+    }
+    binding.assertCurrent();
+    return profileLockAbsent(home) ? receipt(binding.profile, "ready") : "unknown";
+  } catch { return "unknown"; }
 }
 
 export class MemoryProfileBinding {

@@ -31,6 +31,8 @@ import { hostPlacementAttestation, memorySyncErrorText, type WriterRefusal } fro
 import { memorySyncNextStep, memorySyncProgress, memorySyncRealmMayHavePublished, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
 
 const GOAL_USAGE = goalUsage(AHUB_NAMES.goal);
+// Deliberately abandoning a generation is a standalone CLI choice, never a remedy for a stale daemon handle.
+const CLI_PROFILE_UNAVAILABLE = `${MEMORY_PROFILE_UNAVAILABLE}; use amem migrate --deactivate only to stop using the selected generation`;
 const MEMORY_USAGE = `${memoryUsage(AHUB_NAMES.memory)} | decay [--days N] [--json] | declined [--json] | profile-check [--json] | review on|off|status [--json]`;
 
 const fail = (message: string): never => { throw new Error(message); };
@@ -147,14 +149,14 @@ function writerRefusalJson(text: string | undefined, refusal: WriterRefusal): st
 /** Bind each command at entry; the CLI closes default opens and injected stores remain caller-owned. */
 function commandStores(provided: MemoryStore | undefined, options: ProfileMemoryOptions, cwd: string) {
   try { return { ...(provided ? bindProfileMemory(provided, undefined, memoryProjectKey(cwd)) : openProfileMemory(options)), owned: !provided }; }
-  catch (error) { throw new Error(memoryCause(error) ?? MEMORY_PROFILE_UNAVAILABLE); }
+  catch (error) { throw new Error(memoryCause(error) ?? CLI_PROFILE_UNAVAILABLE); }
 }
 /** What a JSON receipt may carry for an agent (#1522): the kind, state and generation prefix, never the home path, selector, version or skip totals the person sees. */
 const shownReceipt = (profile: MemoryProfileReceipt | undefined, person: boolean) =>
   person || !profile ? profile : { profile: profile.profile, state: profile.state, ...(profile.generation ? { generation: profile.generation.slice(0, 8) } : {}) };
 function profileOutput(text: string, json: boolean, profile: MemoryProfileReceipt | undefined, person: boolean): string {
   if (!profile) return text;
-  if (profile.state !== "ready") throw new Error(MEMORY_PROFILE_UNAVAILABLE);
+  if (profile.state !== "ready") throw new Error(CLI_PROFILE_UNAVAILABLE);
   if (json) return text;
   return `${text}\nmemory profile: ${profile.profile}${profile.generation ? ` ${person ? profile.generation : profile.generation.slice(0, 8)}` : ""}${person && profile.skippedRows ? `; skipped malformed legacy rows: ${profile.skippedRows}` : ""}`;
 }
