@@ -9,6 +9,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - `ahub queue list` reuses validated delivery metadata for repeated reads. Looking up a missing delivery ID no longer loads retained messages (Refs #2200).
 - `ahub lineage show` displays the turn in which a peer recorded a link for its dispatched task. The link target remains declared. Recovery checks that the target daemon can preserve observed turns (Refs #1732).
 - `ahub memory sync` skips repeated Git lookups during policy checks in projects with no hub configuration files (Refs #1260).
+- Antigravity `agy` 1.5.30 is verified: all five account-free legs (CLI surface, plugin MCP and hooks, pre-tool gating, normal close and launcher nonce) pass on a scratch copy of the installed executable (Refs #843).
 
 ## 0.64.0
 
