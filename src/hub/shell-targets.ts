@@ -9,20 +9,34 @@ export type ShellTarget = { target: string; cwds: string[] };
 
 /** A program-level directory switch: the line's files move where the shell's own cwd does not. */
 const DIRECTORY_SWITCHES = new Set(["-C", "--chdir", "--directory", "--git-dir", "--work-tree"]);
+/** An attached directory switch in any short cluster (`-Csub`, `-xCsub`, `--git-dir=...`): the checker cannot tell its operand from a word. */
+const ATTACHED_DIRECTORY_SWITCH = /^-[A-Za-z]*C.+/;
+/** Glob and expansion syntax: the shell expands it before the program runs, so the word the checker sees is not the path that is written. */
+const UNSAFE_WORD = /[*?[\]{}~$`]/;
+/**
+ * Programs that run another command line the checker does not read, and `find` actions that do the same.
+ * ponytail: this list is closed on purpose — the allowlist judges a line only when it recognises every part, so a runner that is not
+ * named here is not unsafe, it is unknown, and `UNSAFE_WORD`/the redirect rules leave most of them unverified already. Upgrade path:
+ * recurse into the runners whose argument shape is known (`xargs`, `find -exec` with one command) instead of asking.
+ */
+const RUNNERS = new Set(["eval", "exec", "source", ".", "xargs"]);
+const FIND_RUNNERS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 
 /**
  * The write targets a shell call's redirects name, and every other word it runs, each with the cwds it runs under: undefined when the
- * call is not a shell, is unreadable, or did not fully parse (a here-document, an unterminated quote) — unverified, never "no target".
- * A wrapper's own string (`sh -c '...'`) and a substitution start from the cwd of the command that holds them, and their `cd` does not
+ * call is not a shell, is unreadable, or holds one form the checker does not fully understand — unverified, never "no target". A
+ * wrapper's own string (`sh -c '...'`) and a substitution start from the cwd of the command that holds them, and their `cd` does not
  * flow back out, as in `sequence()`/`classify()`.
- * ponytail: a wrapper past depth 2, a substitution past the tokenizer's fourth level and a program-level directory switch (`git -C ..`,
- * `--chdir=`) all come back undefined, which the policy turns into one force_ask; learning each program's directory operand is the
- * upgrade path.
+ * ponytail: a wrapper past depth 2, a substitution past the tokenizer's fourth level, a here-document and a program-level directory
+ * switch all come back undefined, which the policy turns into one force_ask; learning each form's operand is the upgrade path.
  */
 export function shellCommandTargets(tool: string, args: unknown, startCwd: string[] = [""]): { writes: ShellTarget[]; words: ShellTarget[] } | undefined {
   if (!SHELL_TOOLS.has(tool.toLowerCase())) return undefined;
   const input = object(args), raw = input?.command ?? input?.cmd;
   if (typeof raw !== "string") return undefined;
+  // A read-write redirect (`<>`) and a process substitution (`>(`, `<(`): the tokenizer reads the first as an input redirect whose
+  // target it drops, so the operator itself has to be refused here rather than read as "no write".
+  if (/<>|[<>]\(/.test(raw)) return undefined;
   const parsed = parseCommands(raw);
   if (!parsed?.complete) return undefined;
   const writes: ShellTarget[] = [], words: ShellTarget[] = [], writeKeys = new Set<string>(), wordKeys = new Set<string>();
@@ -33,30 +47,30 @@ export function shellCommandTargets(tool: string, args: unknown, startCwd: strin
     keys.add(key);
     into.push({ target, cwds });
   };
+  const unread = (word: string): boolean => word.includes(OPAQUE) || UNSAFE_WORD.test(word) || ATTACHED_DIRECTORY_SWITCH.test(word) || DIRECTORY_SWITCHES.has(word) || [...DIRECTORY_SWITCHES].some(flag => flag.startsWith("--") && word.startsWith(`${flag}=`));
   const collect = (list: Command[], depth: number, initial: string[]): void => {
     const cwd = new Set(initial);
     for (const command of list) {
       const cwds = [...cwd];
       for (const target of command.writes ?? []) add(writes, writeKeys, target, cwds);
-      for (const word of command.words) {
-        add(words, wordKeys, word, cwds);
-        if (DIRECTORY_SWITCHES.has(word) || [...DIRECTORY_SWITCHES].some(flag => flag.startsWith("--") && word.startsWith(`${flag}=`))) unverified = true;
-      }
+      for (const word of command.words) add(words, wordKeys, word, cwds);
       const shell = unwrapped(command.words), program = basename(shell.shift() ?? "");
+      // A runner, an unread word, or an unread redirect form: the line holds a part the checker does not understand.
+      if (command.words.some(unread) || (command.writes ?? []).some(unread) || RUNNERS.has(program) || (program === "find" && shell.some(word => FIND_RUNNERS.has(word)))) unverified = true;
       if (["sh", "bash", "zsh"].includes(program)) {
         const rest = [...shell];
         while (["--noprofile", "--norc"].includes(rest[0] ?? "")) rest.shift();
         // An option the shell takes no argument for (`-x`, `-e`, `-u`, `-i`, a cluster of them) is skipped and `-o name` takes one.
-        let mode: string | undefined, unread = false;
+        let mode: string | undefined, stopped = false;
         for (;;) {
           const next = rest[0];
-          if (next === undefined) { unread = true; break; }
-          if (next === "-o") { rest.shift(); if (rest.shift() === undefined) unread = true; continue; }
-          if (!/^-[A-Za-z]+$/.test(next)) { unread = true; break; }   // `--posix`, a script file, an expansion
+          if (next === undefined) { stopped = true; break; }
+          if (next === "-o") { rest.shift(); if (rest.shift() === undefined) stopped = true; continue; }
+          if (!/^-[A-Za-z]+$/.test(next)) { stopped = true; break; }   // `--posix`, a script file, an expansion
           if (next.includes("c")) { mode = rest.shift(); break; }
           rest.shift();
         }
-        if (unread || mode === undefined) unverified = true;
+        if (stopped || mode === undefined) unverified = true;
         else {
           if (rest[0] === "--") rest.shift();
           const script = rest[0];

@@ -430,7 +430,6 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
       ["printf x > ro.txt", "ask the person to change the read-only setting"],
       ["printf x > hard-alias.txt", "choose an unprotected target"],
       [`printf x > ${join(home, "outside-hard-alias.txt")}`, "choose an unprotected target"],
-      ["printf x > \"$TARGET\"", "inspect the target before retrying"],
       ["sh -x -c 'printf x > .git/config'", "choose an unprotected target"],
       ["bash -e -o pipefail -c 'printf x > .git/config'", "choose an unprotected target"],
     ] as const) {
@@ -447,6 +446,14 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
       ["cp normal.txt ro.txt", "ask the person to change the read-only setting"],
       ["cp normal.txt dangling", "inspect the target before retrying"],
       ["sh build.sh", "inspect the target before retrying"],
+      ['printf x > "$TARGET"', "inspect the target before retrying"],
+      // Round 5: the checker judges a line only when every part of it is a shape it reads (allowlist, #1280).
+      ["printf x <> .git/config", "inspect the target before retrying"],
+      ["printf x > .g?t/config", "inspect the target before retrying"],
+      ["eval 'printf x > .git/config'", "inspect the target before retrying"],
+      ["cd -P .. && printf x > t.txt", "inspect the target before retrying"],
+      ["git -Csub config user.name x", "inspect the target before retrying"],
+      ["echo $(cd sub; pwd) > .git/config", "inspect the target before retrying"],
     ] as const) {
       const askedShell = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: command } } });
       expect(askedShell?.decision, command).toBe("force_ask");
@@ -459,6 +466,9 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
     expect(unreadableShell?.reason).toContain("inspect the target before retrying");
     expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "printf x > normal-shell.txt" } } })).toBeUndefined();
     expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "cp normal.txt normal-copy.txt" } } })).toBeUndefined();
+    // Allowlist controls: a settled line, a cd the checker reads, and a redirect form it accepts all still pass.
+    expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "cd sub && echo x >> t.txt" } } })).toBeUndefined();
+    expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "bun test 2>&1 | tail -5" } } })).toBeUndefined();
     // A form the tokenizer cannot read past, and a write inside a shell wrapper, are judged too (#1280 AREV round 2).
     const hereDocShell = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "cat <<EOF\nx\nEOF\nprintf x > .git/config" } } });
     expect(hereDocShell?.decision).toBe("force_ask");
@@ -468,7 +478,7 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
     expect(wrappedShell?.reason).toContain("choose an unprotected target");
     expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "sh -c 'cat normal.txt'" } } })).toBeUndefined();
     // Round 4: the line's cwd is tracked per command (stepCwd), so a redirect after a cd is judged where it lands.
-    for (const command of ["cd sub && printf x >> ../.git/config", "sh -c 'cd sub && echo x >> ../.git/config'", "echo $(cd sub; pwd) > .git/config"]) {
+    for (const command of ["cd sub && printf x >> ../.git/config", "sh -c 'cd sub && echo x >> ../.git/config'"]) {
       const cdDenied = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: command } } });
       expect(cdDenied?.decision, command).toBe("deny");
       expect(cdDenied?.reason, command).toContain("choose an unprotected target");

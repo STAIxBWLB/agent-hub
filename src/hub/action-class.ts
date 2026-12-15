@@ -638,16 +638,18 @@ function sequence(parsed: Command[], root: string, initial: string[], found: Set
  */
 export function stepCwd(cwd: Set<string>, command: Command): void {
   const [program, ...args] = unwrapped(command.words);
-  const target = args[0] === "--" ? args[1] : args[0];
+  const operands = args[0] === "--" ? args.slice(1) : args;
+  const target = operands[0];
   // An unknown directory, `pushd`/`popd`, and a literal `cd` whose every branch the 128 cap cannot hold all leave the line unsettled.
   const unsettle = () => { if (!cwd.has("") && cwd.size >= 128) cwd.delete(cwd.values().next().value!); cwd.add(""); };
-  if (program === "pushd" || program === "popd" || (program === "cd" && (!target || target.startsWith("~") || opaque(target)))) unsettle();
-  else if (program === "cd" && target && !target.startsWith("-") && !"$`*?[]".split("").some(c => target.includes(c))) {
-    for (const current of [...cwd]) {
-      // A candidate the cap drops would take the line's real directory with it, so the new directory is not fully kept: unsettle instead.
-      if (cwd.size >= 128) { unsettle(); return; }
-      cwd.add(current || isAbsolute(target) ? resolve(current, target) : "");
-    }
+  if (program === "pushd" || program === "popd") return unsettle();
+  if (program !== "cd") return;
+  // Only `cd <literal dir>` moves the line: an option, a second argument or a word the shell expands leaves its directory unsettled.
+  if (operands.length !== 1 || !target || target.startsWith("-") || target.startsWith("~") || opaque(target) || /[*?[\]{}~$`]/.test(target)) return unsettle();
+  for (const current of [...cwd]) {
+    // A candidate the cap drops would take the line's real directory with it, so the new directory is not fully kept: unsettle instead.
+    if (cwd.size >= 128) { unsettle(); return; }
+    cwd.add(current || isAbsolute(target) ? resolve(current, target) : "");
   }
 }
 function classify(command: Command, root: string, cwd: string[], found: Set<ActionClass>, depth = 0, floor?: FloorFacts): void {

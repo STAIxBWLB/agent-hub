@@ -512,9 +512,10 @@ test("#1280 shell redirect targets: writes records > and >> while outputs keeps 
   // A read redirect names no write; a substitution's own writes count.
   expect(targets("cat < a.txt")).toEqual({ writes: [], words: ["cat"] });
   // A substitution's words are judged too, and the outer word that held it is opaque.
-  expect(targets("echo $(printf y > b.txt)")).toEqual({ writes: ["b.txt"], words: ["echo", "\0", "printf", "y"] });
+  // An expansion word is a shape the checker does not read, so the whole line is unverified (allowlist, #1280 round 5).
+  expect(targets("echo $(printf y > b.txt)")).toBeUndefined();
   // An expansion is opaque, not a path the policy may read.
-  expect(targets("printf x > \"$TARGET\"")?.writes).toEqual(["\0"]);
+  expect(targets('printf x > "$TARGET"')).toBeUndefined();
   // Only a shell call has shell targets, and an unreadable command has none.
   expect(shellCommandTargets("Write", { file_path: "a.txt" })).toBeUndefined();
   expect(targets(`printf x > a.txt; ${"#".repeat(17_000)}`)).toBeUndefined();
@@ -548,8 +549,8 @@ test("#1280 shell targets: a wrapper option or script it cannot read past is unv
 
 test("#1280 shell targets: a substitution past the nesting cutoff is unverified", () => {
   const targets = (command: string, start: string[] = [""]) => { const found = shellCommandTargets("Bash", { command }, start); return found && { writes: found.writes.map(item => item.target), words: found.words.map(item => item.target) }; };
-  expect(targets("echo $(printf x > .git/config)")?.writes).toEqual([".git/config"]);
-  expect(targets("echo $(echo $(echo $(echo $(printf x > .git/config))))")?.writes).toEqual([".git/config"]);
+  expect(targets("echo $(printf x > .git/config)")).toBeUndefined();
+  expect(targets("echo $(echo $(echo $(echo $(printf x > .git/config))))")).toBeUndefined();
   expect(targets("echo $(echo $(echo $(echo $(echo $(printf x > .git/config)))))")).toBeUndefined();
 });
 
@@ -573,12 +574,12 @@ test("#1280 shell targets: each command is judged under the cwd its line reached
   // A literal cd retains both outcomes (it may fail) and flows into the next command of the line.
   expect(writes("cd subdir && printf x >> ../.git/config")).toEqual([{ target: "../.git/config", cwds: [root, `${root}/subdir`] }]);
   // An unknown cd, and pushd/popd, leave the rest of the line in a directory the hub cannot settle.
-  expect(writes(`cd "$X" && echo x >> .git/config`)).toEqual([{ target: ".git/config", cwds: [root, ""] }]);
+  expect(shellCommandTargets("Bash", { command: `cd "$X" && echo x >> .git/config` }, [root])).toBeUndefined();
   expect(writes("pushd sub; echo x > ../.git/config")).toEqual([{ target: "../.git/config", cwds: [root, ""] }]);
   // A wrapper's own string starts from its holder's cwd, and its cd does not flow back out.
   expect(writes(`sh -c 'cd sub && echo x >> ../.git/config'`)).toEqual([{ target: "../.git/config", cwds: [root, `${root}/sub`] }]);
   // A substitution's cd stays inside it: the outer redirect keeps the outer cwd.
-  expect(writes("echo $(cd sub; pwd) > .git/config")).toEqual([{ target: ".git/config", cwds: [root] }]);
+  expect(shellCommandTargets("Bash", { command: "echo $(cd sub; pwd) > .git/config" }, [root])).toBeUndefined();
   // A program-level directory switch moves files where the shell's cwd does not, so the line is unread.
   expect(shellCommandTargets("Bash", { command: "git -C .. config user.name x" }, [root])).toBeUndefined();
 });
