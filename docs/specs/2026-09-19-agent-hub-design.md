@@ -2767,11 +2767,18 @@ precedence when it differs, including the local worker's route policy task.
 Without a delivery, launch or request task, the hub evaluates `single_open`
 and `unattributed` at write time.
 
+Fresh CLI audit rows written before the current turn use the board at drain
+time without the later turn's ID, delivery task or launch hint.
 Delayed Kimi records use the unique captured turn interval matching the native
 timestamp. With no open hub turn, Claude transcript usage and its token increment
 use the write-time `single_open` rule and carry no turn ID. During an open turn,
-task credit requires a measurement within that turn. The daemon has no task-bearing relay
-usage writer. Attributed PII records carry only a task ID and `pii: true`.
+only measurements within the turn receive its ID. A response measured between
+channel delivery and the first observed hook keeps board-only credit when the
+delivery generation, session and launch match and the same sole task is open
+at delivery, at the hook and at collection. The daemon has no task-bearing relay usage writer.
+Attributed PII records carry only a task ID and `pii: true`. An unattributed
+Claude measurement in a PII context keeps the privacy flag so the operational
+view withholds it. Its token increment follows the same rule.
 
 `ahub report --by task` and `--by task --json` use only events, never the board or
 task text. They report latest task class/outcome, attributed turn ends, first

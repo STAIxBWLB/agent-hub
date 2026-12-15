@@ -10,7 +10,7 @@ interface DaemonAuditRuntimeScope {
   readonly notify: (line: string) => void;
   readonly openTurn: (peer: PeerId) => OpenHubTurn | undefined;
   readonly opts: DaemonOptions;
-  readonly taskAttribution: (peer: PeerId, delivery?: number | undefined) => TaskAttribution;
+  readonly taskAttribution: (peer: PeerId, inTurn: boolean) => TaskAttribution;
 }
 
 export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
@@ -28,17 +28,13 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
     for (const audit of drainCliAudits(scope.opts.stateDir)) {
       const delegated = audit.outcome === "delegated";
       const refused = audit.outcome !== "run" && !delegated;
-      // #1278: the audit row is written when the command runs and read here on a later sweep, so the peer's open tasks now may not be the ones then. A row older than the drain's own
-      // freshness bound is `unattributed` (what is known), never matched to whatever is open at drain time; a fresh one uses the rule `turn_end` uses.
+      // #1278: only a fresh audit can use the board or turn at drain time.
       const fresh = Date.now() - audit.at <= CLI_AUDIT_FRESH_MS && Date.now() >= audit.at;
-      const attribution = fresh ? withoutTurn(scope.taskAttribution(audit.peer)) : { attribution: "unattributed" as const };
       const openTurn = fresh ? scope.openTurn(audit.peer) : undefined;
       const turn = eventTurnId(openTurn, openTurn, audit.at);
+      // A command before this turn may match the board, never this turn's delivery or launch.
+      const attribution = fresh ? withoutTurn(scope.taskAttribution(audit.peer, turn !== undefined)) : { attribution: "unattributed" as const };
       if (turn) attribution.turn = turn;
-      else if (attribution.attribution === "launch_env") {
-        delete attribution.task;
-        attribution.attribution = "unattributed";
-      }
       if (!scope.event({ type: "agent_cli", peer: audit.peer, command: audit.command, refused, ...(delegated ? { delegated: true } : {}), ...(audit.instructed ? { instructed: true } : {}), ...attribution })) {
         throw new Error("CLI audit event was not retained");
       }

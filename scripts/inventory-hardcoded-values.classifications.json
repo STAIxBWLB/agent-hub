@@ -1801,6 +1801,7 @@
   "src/hub/daemon.ts:goalLine:inline:g.lease.holder.slice=8#0": "contract",
   "src/hub/daemon.ts:handoffLog:inline:opts.handoffLogWindowMs ?? 15 * 60_000=15 * 60_000#0": "test seam",
   "src/hub/daemon.ts:importantWaitingStatus:inline:Date.now() - since < config.budget.stale_min * 60_000=60_000#0": "operational",
+  "src/hub/daemon.ts:inFlight:inline:deliveredAwaitingTurn.get(peer)?.at ?? 0=0#0": "contract",
   "src/hub/daemon.ts:interval:inline:interval=100#0": "operational",
   "src/hub/daemon.ts:intervals:inline:opts.bandsEveryMs ?? 300_000=300_000#0": "test seam",
   "src/hub/daemon.ts:intervals:inline:opts.claudeUsagePollMs ?? 5_000=5_000#0": "operational",

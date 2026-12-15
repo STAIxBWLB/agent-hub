@@ -6,7 +6,7 @@ import { createDaemonConfiguration } from "./daemon-configuration.ts";
 import { createDaemonStop } from "./daemon-stop.ts";
 import { createDaemonPeerStart } from "./daemon-peer-start.ts";
 import { createDaemonOperationalView } from "./daemon-operational-view.ts";
-import { createDaemonProfileUsage } from "./daemon-profile-usage.ts";
+import { channelDeliveryAtHook, createDaemonProfileUsage, type ChannelDelivery } from "./daemon-profile-usage.ts";
 import { createDaemonModelCommands } from "./daemon-model-commands.ts";
 import { createDaemonDeliverySettlement } from "./daemon-delivery-settlement.ts";
 import { createDaemonOwnerRelease } from "./daemon-owner-release.ts";
@@ -881,7 +881,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // silence without facts would leave overlapping owners blind. Facts and silence ask the same question, so both switch
   // together. Cached until the board changes: it is asked per recipient of every message.
   let turnFreeNow: boolean | undefined;
-  const turns = new Map<PeerId, { capture?: boolean; id: string; start: number; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number }[]; taskEffect?: boolean; effectsPending?: number }>();
+  const turns = new Map<PeerId, { capture?: boolean; id: string; start: number; channelDelivery?: ChannelDelivery; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number }[]; taskEffect?: boolean; effectsPending?: number }>();
   const ownerWriteStarts = new Map<number, { owner: string; acceptance: number; at: number; root: string; tree: string }>();
   const turnFree = (): boolean => (config.coordination === "turn-free" || tasks.cohorts.list().some(cohort => cohort.silent)) && ![...turns.values()].some(turn => turn.private) && (turnFreeNow ??= !board.list().some((t) => !isClosedTaskState(t.state) && tasks.isPii(t)));
   /**
@@ -2815,15 +2815,16 @@ export async function startDaemon(opts: DaemonOptions) {
   const pendingDeliveryTask = new Map<PeerId, { task?: number; allowLaunch: boolean }>();
   const openTurn = (peer: PeerId) => {
     const open = turns.get(peer);
-    return open ? { id: open.id, startedAt: open.start } : undefined;
+    return open ? { id: open.id, startedAt: open.start, channelDelivery: open.channelDelivery } : undefined;
   };
-  const taskAttribution = (peer: PeerId, requestTask?: number, launch?: number): TaskAttribution => {
-    const open = turns.get(peer);
+  const inProgressIds = (peer: PeerId) => board.list("in_progress").filter(t => t.owner === peer).map(t => t.id);
+  const taskAttribution = (peer: PeerId, requestTask?: number, launch?: number, inTurn = true): TaskAttribution => {
+    const open = inTurn ? turns.get(peer) : undefined;
     // A request can repeat its launch task. Keep the original basis instead of treating it as a delivery.
     const start = open?.attribution;
     const result = start && (start.attribution === "delivery" || start.attribution === "launch_env")
       && (requestTask === undefined || requestTask === start.task) ? start
-      : attribute(requestTask, board.list("in_progress").filter(t => t.owner === peer).map(t => t.id), launch);
+      : attribute(requestTask, inProgressIds(peer), launch);
     const task = result.task === undefined ? undefined : board.get(result.task);
     return { ...result, ...(task && tasks.isPii(task) ? { pii: true as const } : {}), ...(open ? { turn: open.id } : {}) };
   };
@@ -2851,7 +2852,11 @@ export async function startDaemon(opts: DaemonOptions) {
     const person = originals.find(env => env.from === USER && env.kind !== "answer");
     if (person && settles(peer)) pendingPersonDelivery.set(peer, { envelope: person.id, private: originals.some(env => env.private === true) });
     if (settles(peer) && originals.some(env => !(env.from === HUB && env.kind === "presence"))) {
-      deliveredAwaitingTurn.set(peer, Date.now());
+      let task: number | undefined;
+      if (channelPeers.includes(peer)) {
+        try { task = attribute(undefined, inProgressIds(peer)).task; } catch { /* No pre-hook credit without board evidence. */ }
+      }
+      deliveredAwaitingTurn.set(peer, { at: Date.now(), generation: bus.peers.get(peer)?.sessionGeneration, task });
       const timer = setTimeout(() => settleCheck(peer), AWAITING_TURN_MS + 50); timer.unref?.(); // a delivery that never starts a turn must not hold a signalled run open
     }
     // A condensed digest must not turn conflicting or malformed original refs into a launch-only match.
@@ -3369,7 +3374,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get notify() { return notify; },
     openTurn,
     get opts() { return opts; },
-    get taskAttribution() { return taskAttribution; },
+    taskAttribution: (peer, inTurn) => taskAttribution(peer, undefined, undefined, inTurn),
   });
   const { drainCliAuditsNow, CLI_AUDIT_SWEEP_MS, retainedCliAudits } = auditRuntime;
   const driftRuntime = createDaemonDriftRuntime({
@@ -4313,7 +4318,7 @@ export async function startDaemon(opts: DaemonOptions) {
    * shows the continuation in that window. Cleared at the turn start or a failed delivery. ponytail: bounded to 10 s, so a delivery that never starts a turn (an adapter that
    * ignored it) cannot hold a run open forever; upgrade: a per-adapter "turn accepted" receipt.
    */
-  const deliveredAwaitingTurn = new Map<PeerId, number>();
+  const deliveredAwaitingTurn = new Map<PeerId, { at: number; generation?: string | number; task?: number }>();
   const AWAITING_TURN_MS = 10_000;
   /** A turn of the open run ended in a failure the adapter reported: a closed fact, never its text. */
   const runFailed = (peer: PeerId): void => { try { runs.note(peer, { failed: true }); } catch { /* advisory */ } };
@@ -4327,7 +4332,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const startsTurn = (env: Envelope): boolean => !(env.from === HUB && env.kind === "presence");
   const queuedContinuations = (peer: PeerId): number => {
     const rows = bus.queueList(peer, true).filter(row => (row.state === "queued" || row.state === "dispatching") && row.originals.some(startsTurn)).length;
-    const inFlight = (deliveredAwaitingTurn.get(peer) ?? 0) + AWAITING_TURN_MS > Date.now() ? 1 : 0;
+    const inFlight = (deliveredAwaitingTurn.get(peer)?.at ?? 0) + AWAITING_TURN_MS > Date.now() ? 1 : 0;
     return Math.max(rows, bus.pendingEnvelopes(peer).filter(startsTurn).length) + inFlight;
   };
   const heldDeliveries = (peer: PeerId): number => {
@@ -5236,7 +5241,8 @@ export async function startDaemon(opts: DaemonOptions) {
         } catch (error) { snapshotFailure(`the write scope of ${id}`, error, start?.routine); }
         finishRoutineSnapshot(start?.routine);
         const preparedRoles = preparedSessionRoleIdentities.get(e.peer)?.map(role => ({ ...role })) ?? null;
-        turns.set(e.peer, { id, capture, start: startedAt, tokens: 0, writeTasks, branches, writeScope, attribution, preparedRoles, ...(start ? { tree: start.tree, head: start.head, commit: start.commit, reflog: start.reflog, snapshotMs: start.ms } : {}), ...(pii ? { private: true } : {}) });
+        const channelDelivery = channelDeliveryAtHook(deliveredAwaitingTurn.get(e.peer), nativeTurnStart.get(e.peer), turnEnded.get(e.peer), attribution);
+        turns.set(e.peer, { id, capture, start: startedAt, channelDelivery, tokens: 0, writeTasks, branches, writeScope, attribution, preparedRoles, ...(start ? { tree: start.tree, head: start.head, commit: start.commit, reflog: start.reflog, snapshotMs: start.ms } : {}), ...(pii ? { private: true } : {}) });
         const modelBoundary = modelBoundaries.get(e.peer);
         if (modelBoundary && modelBoundary.owner === bus.peers.get(e.peer)) modelBoundary.turn = turns.get(e.peer);
         const supervised = supervisionTurns.get(e.peer);
