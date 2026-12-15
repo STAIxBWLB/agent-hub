@@ -1,11 +1,11 @@
 // #237 (agent-mem#15 T2 host prerequisite): the hub opens a split memory home through openShardStore.
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MemoryStore, appendAlias, memoryProjectKey, migrateShards, openShardStore, type NoteInput } from "@staix/agent-mem";
+import { MemoryStore, appendAlias, memoryProjectKey, migrateShards, openShardStore, shardDir, type NoteInput } from "@staix/agent-mem";
 import { realPath } from "../src/hub/project.ts";
-import { MEMORY_PROFILE_UNAVAILABLE, MEMORY_SPLIT_INCOMPLETE, bindProfileMemory, memoryProjectFor, memoryProjectForStore, openProfileMemory, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
+import { MEMORY_PROFILE_UNAVAILABLE, MEMORY_REALM_NOT_ADMITTED, MEMORY_SPLIT_INCOMPLETE, bindProfileMemory, memoryCause, memoryProjectFor, memoryProjectForStore, openProfileMemory, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
 import { evaluateMemoryProfileCheck, type ProfileEvidence } from "../src/hub/memory-profile-check.ts";
 import { goalCommand, memoryCommand } from "../src/cli/memory.ts";
 
@@ -268,4 +268,34 @@ test("#536: an inactive split reports the resume remedy instead of a profile", (
   const report = evaluateMemoryProfileCheck({ home: memory, profile: "shared-v1", selectorRevision: "absent" }, [hubEvidence(home, home, { profile: "shared-v1", state: "ready", selectorRevision: "absent", home: memory })]);
   expect(report.ready).toBe(false);
   expect(report.daemons[0]?.reason).toBe(MEMORY_SPLIT_INCOMPLETE);
+});
+
+// #2155: a project outside the active sync placement inventory names the admission step, never a restart alone.
+test("#2155 a project the placement inventory never admitted names its admission step and creates no shard", async () => {
+  const { home, memory } = seeded();
+  await split(memory);
+  expect((JSON.parse(readFileSync(join(memory, "profile.json"), "utf8")) as { schema?: string }).schema).toBe("agent-mem.profile/v3");
+  const before = readdirSync(join(memory, "projects")).sort();
+  expect(() => openProfileMemory({ home, project: C })).toThrow(MEMORY_REALM_NOT_ADMITTED);
+  // Read-only: the check creates no curated shard, lease or lock for the project.
+  expect(readdirSync(join(memory, "projects")).sort()).toEqual(before);
+});
+
+// AC3: capture data without a curated generation is the same state as no shard at all.
+test("#2155 a capture-only shard answers like an absent one", async () => {
+  const { home, memory } = seeded();
+  await split(memory);
+  rmSync(join(shardDir(memory, A), "generation.json"));
+  expect(() => openProfileMemory({ home, project: A })).toThrow(MEMORY_REALM_NOT_ADMITTED);
+});
+
+// AC4: a damaged generation keeps the generic text, and no closed cause is reported for it.
+test("#2155 a damaged generation is never reported as an admission problem", async () => {
+  const { home, memory } = seeded();
+  await split(memory);
+  writeFileSync(join(shardDir(memory, A), "generation.json"), "{}");
+  let error: unknown;
+  try { openProfileMemory({ home, project: A }); } catch (caught) { error = caught; }
+  expect((error as Error).message).not.toBe(MEMORY_REALM_NOT_ADMITTED);
+  expect(memoryCause(error)).toBeUndefined();
 });
