@@ -97,6 +97,32 @@ test("#1732 Claude chat, print review and local policy expose only a unique hint
   }
 });
 
+test("#1732 local policy failure reports failed_safe before accepting input or calling a model", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-policy-")), key = join(cwd, "key");
+  writeFileSync(key, "fake-test-key");
+  const model = startFakeModelServer({ script: () => ({ content: "done" }) });
+  const receipts: string[] = [];
+  let fail = true, inputs = 0;
+  const local = new LocalPeer("local", { cwd, omni: new OmniRoute({ urls: [model.url], access_hosts: [], api_key_file: key }, () => {}),
+    fixedModel: "vllm/fixed", tools: { deny: [], permit: async () => false }, beforeInput: () => { inputs++; },
+    turnPolicy: () => { if (fail) throw new Error("private board detail"); return { task: "7", pii: false }; } });
+  local.onDelivery = receipt => receipts.push(receipt.state);
+  try {
+    await local.start();
+    await expect(local.deliver([review("7")], "first")).rejects.toThrow("turn policy unavailable");
+    expect(receipts).toEqual(["failed_safe"]);
+    expect(local.state).toBe("idle");
+    expect(local.launchHintTask).toBeUndefined();
+    expect(model.requests).toHaveLength(0);
+    expect(inputs).toBe(0);
+    fail = false;
+    await local.deliver([chat()], "next");
+    await until(() => local.state === "idle");
+    expect(inputs).toBe(1);
+    expect(receipts).toEqual(["failed_safe", "accepted", "completed"]);
+  } finally { await local.stop(); model.stop(); rmSync(cwd, { recursive: true, force: true }); }
+});
+
 test("#1732 Pi dispatch snapshots the hint before its first tool and keeps the same basis to turn_end", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-hint-pi-")), stateDir = join(cwd, "state");
   const daemon = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
@@ -104,9 +130,10 @@ test("#1732 Pi dispatch snapshots the hint before its first tool and keeps the s
       snapshots: { enabled: false, keep: 20 }, inference: { ...DEFAULT_CONFIG.inference, enabled: false },
       pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false } } });
   let hint: number | undefined = 7;
+  let staleHint = false;
   const peer = new PiPeer("pi", { cwd, stateDir, mode: "headless", backend: "dgx", cmd: [process.execPath, join(import.meta.dir, "fakes/pi-rpc.ts")],
     relay: { url: "http://127.0.0.1:9/v1", token: "fixture", models: [{ id: "dgx/coding" }] }, tools: [], executeTool: async () => "ok",
-    launchAttribution: envs => turnAttribution(envs, { task: hint }) });
+    launchAttribution: envs => staleHint ? { task: 7 } : turnAttribution(envs, { task: hint }) });
   const events = () => readEvents(join(stateDir, "events.jsonl"));
   try {
     daemon.bus.add(peer); await peer.start();
@@ -146,6 +173,13 @@ test("#1732 Pi dispatch snapshots the hint before its first tool and keeps the s
     await finish();
     expect(events().find(e => e.type === "turn_end" && e.peer === "pi")).toMatchObject(expected);
     await dispatch(); await finish();
+    expect(events().findLast(e => e.type === "turn_end" && e.peer === "pi")).toMatchObject({ attribution: "unattributed" });
+    // Even an adapter that offers a hint for malformed originals cannot bypass the daemon fence.
+    staleHint = true;
+    daemon.bus.publish(newEnvelope(USER, "fixture", { to: ["pi"], refs: { task: "malformed" } }));
+    await until(() => peer.state === "busy");
+    expect(peer.launchHintTask).toBe(7);
+    await finish();
     expect(events().findLast(e => e.type === "turn_end" && e.peer === "pi")).toMatchObject({ attribution: "unattributed" });
   } finally {
     await peer.stop(); await daemon.stop(); rmSync(cwd, { recursive: true, force: true });

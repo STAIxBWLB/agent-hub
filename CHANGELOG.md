@@ -6,6 +6,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - Turn events now report `launch_env` when only the host's launch hint identifies the task. Claude transcript usage from before an open turn counts toward peer totals without charging that turn. With no open turn, the channel still credits its sole in-progress task (Refs #1732).
 - A late `hub_delivery_done` now points channel recipients to their own held rows in `hub_inbox` and explains when they can record a disposition (Refs #2201).
+- Earlier CLI commands no longer inherit a newer delivery. Claude channel responses between delivery and the first tool hook can keep sole-task credit. A local worker that cannot check its task policy reports a safe failure before accepting input (Refs #1732).
 - `ahub queue list` reuses validated delivery metadata for repeated reads. Looking up a missing delivery ID no longer loads retained messages (Refs #2200).
 - `ahub lineage show` displays the turn in which a peer recorded a link for its dispatched task. The link target remains declared. Recovery checks that the target daemon can preserve observed turns (Refs #1732).
 - `ahub memory sync` skips repeated Git lookups during policy checks in projects with no hub configuration files (Refs #1260).

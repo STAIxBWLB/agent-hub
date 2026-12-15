@@ -361,6 +361,14 @@ export class LocalPeer extends BasePeer {
       if (deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason: `${this.id} is ${this.state}` });
       throw new Error(`${this.id} is ${this.state}`);
     }
+    // Policy also controls private routing. Refuse before consuming input or mutating turn state.
+    let requestedPolicy: ReturnType<NonNullable<LocalOptions["turnPolicy"]>>;
+    try { requestedPolicy = this.opts.turnPolicy?.(envs); }
+    catch {
+      const reason = "local turn policy unavailable";
+      if (deliveryId) this.delivery({ id: deliveryId, state: "failed_safe", reason });
+      throw new Error(reason);
+    }
     const inputContext: OwnedInputContext = Object.freeze({ sessionId: this.observerSessionId, inputId: randomUUID() });
     try { this.opts.beforeInput?.(inputContext, envs); }
     catch {
@@ -375,7 +383,6 @@ export class LocalPeer extends BasePeer {
     clearTimeout(this.budgetTimer); this.budgetTimer = undefined;
     this.activeDeliveryId = deliveryId;
     this.abort = new AbortController();
-    const requestedPolicy = this.opts.turnPolicy?.(envs);
     this.setState("busy", turnAttribution(envs, { task: Number(requestedPolicy?.task) }));
     let selected: ModelOverrideSelection | undefined, modelFailure: Error | undefined;
     try {

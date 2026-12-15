@@ -14,6 +14,25 @@ import type { InstanceConfig } from "./instances.ts";
 import type { AdapterDefinition } from "../adapters/registry-types.ts";
 import type { HubEvent, StampedEvent } from "./events.ts";
 import type { readStartupEventSeeds } from "./startup-event-seeds.ts";
+import type { NativeTurnStart } from "./control/scope.ts";
+
+/** A channel delivery can precede the first observed PreToolUse. This is not a turn start. */
+export interface ChannelDelivery {
+  at: number;
+  hookAt: number;
+  session: string;
+  launch: string;
+  task: number;
+}
+
+export function channelDeliveryAtHook(
+  pushed: { at: number; generation?: string | number; task?: number } | undefined,
+  hook: NativeTurnStart | undefined, previousEnd: number | undefined, attribution: TaskAttribution,
+): ChannelDelivery | undefined {
+  if (!hook || !pushed || pushed.generation !== hook.generation || pushed.at <= (previousEnd ?? 0) || pushed.at > hook.at) return;
+  if (pushed.task === undefined || attribution.attribution !== "single_open" || pushed.task !== attribution.task) return;
+  return { at: pushed.at, hookAt: hook.at, session: hook.session, launch: hook.launch, task: pushed.task };
+}
 
 interface DaemonProfileUsageScope {
   readonly addTokens: (peer: PeerId, n: number, task?: number, measured?: TaskAttribution) => number;
@@ -25,7 +44,7 @@ interface DaemonProfileUsageScope {
   readonly definitionOf: (peer: string) => AdapterDefinition | undefined;
   readonly event: (e: HubEvent) => boolean;
   readonly intervals: NodeJS.Timeout[];
-  readonly openTurn: (peer: PeerId) => OpenHubTurn | undefined;
+  readonly openTurn: (peer: PeerId) => (OpenHubTurn & { channelDelivery?: ChannelDelivery }) | undefined;
   readonly opts: DaemonOptions;
   readonly startupEvents: StampedEvent[];
   readonly startupSeeds: ReturnType<typeof readStartupEventSeeds>;
@@ -73,8 +92,15 @@ export function createDaemonProfileUsage(scope: DaemonProfileUsageScope) {
       const current = scope.openTurn(peer);
       const turn = at <= Date.now() ? eventTurnId(origin, current, at) : undefined;
       const live = scope.taskAttribution(peer);
-      const untracked = !origin && !current && live.turn === undefined && live.attribution === "single_open";
-      const measured: TaskAttribution = turn ? { ...live, turn } : untracked ? live
+      // A tool-using response can already be on disk when PreToolUse opens the turn. Keep the
+      // same board credit as a poll just before that hook, without inventing an earlier turn ID.
+      const delivery = origin?.channelDelivery;
+      const beforeHook = delivery && current?.id === origin.id && delivery.session === session.sessionId
+        && delivery.launch === (session.launchId ?? "") && delivery.task === live.task
+        && at >= delivery.at && at <= delivery.hookAt && at < origin.startedAt && at <= Date.now();
+      const boardOnly = live.attribution === "single_open" && ((!origin && !current && live.turn === undefined) || beforeHook);
+      const measured: TaskAttribution = turn ? { ...live, turn }
+        : boardOnly ? { attribution: "single_open", task: live.task, ...(live.pii ? { pii: true } : {}) }
         : { attribution: "unattributed", ...(live.pii ? { pii: true } : {}) };
       const reported = claudeReportedTokens(record.usage);
       if (reported !== undefined) scope.addTokens(peer, reported, undefined, measured);
