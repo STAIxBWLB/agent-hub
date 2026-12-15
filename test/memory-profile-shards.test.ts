@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { MemoryStore, appendAlias, memoryProjectKey, migrateShards, openShardStore, shardDir, shardKeyHash, type NoteInput } from "@staix/agent-mem";
 import { realPath } from "../src/hub/project.ts";
 import { MEMORY_PROFILE_UNAVAILABLE, MEMORY_REALM_NOT_ADMITTED, MEMORY_SPLIT_INCOMPLETE, bindProfileMemory, memoryCause, memoryProjectFor, memoryProjectForStore, openProfileMemory, profileOpenCause, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
-import { hubMemoryRow } from "../src/cli/commands/doctor.ts";
+import { hubMemoryRow } from "../src/cli/doctor-memory-profile.ts";
 import { evaluateMemoryProfileCheck, type ProfileEvidence } from "../src/hub/memory-profile-check.ts";
 import { goalCommand, memoryCommand } from "../src/cli/memory.ts";
 
