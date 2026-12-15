@@ -1,8 +1,9 @@
 // #237 (agent-mem#15 T2 host prerequisite): the hub opens a split memory home through openShardStore.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as agentMem from "@staix/agent-mem";
 import { MemoryStore, appendAlias, appendLifecycle, memoryProjectKey, migrateShards, openShardStore, shardDir, shardKeyHash, userShardDir, type NoteInput } from "@staix/agent-mem";
 import { realPath } from "../src/hub/project.ts";
 import { MEMORY_PROFILE_UNAVAILABLE, MEMORY_REALM_NOT_ADMITTED, MEMORY_SPLIT_INCOMPLETE, bindProfileMemory, memoryCause, memoryProjectFor, memoryProjectForStore, openProfileMemory, profileOpenCause, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
@@ -336,6 +337,68 @@ test("#2155 doctor names an unbound hub's cause without leaking a path", () => {
 });
 
 const selectionRefusal = /^memory profile unavailable; could not verify the selected profile\. Inspect the profile selector and any user shard, then rerun ahub memory profile-check\.$/;
+
+test("#2157: a retained profile lock preserves only the base selector's fixed migration remedies", async () => {
+  const generation = "a".repeat(32), placementHead = "b".repeat(64);
+  const owner = { pid: process.pid, signature: "c".repeat(64), token: "d".repeat(32) };
+  const unknown = "memory profile unknown; retry the check when the home is accessible and stable";
+  const profile = { schema: "agent-mem.profile/v3", generation, placementHead };
+  const active = { schema: "agent-mem.shards/v3", phase: "active", generation, placementHead };
+  const cases = [
+    ["captured", MEMORY_SPLIT_INCOMPLETE],
+    ["prune", "An interrupted or still-running public-prune view migration retains profile.lock; wait for it to finish or run amem migrate --public-prune-view --resume."],
+    ["activation", "An interrupted or still-running sync-placement activation retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only while both markers retain their original v2 bytes."],
+    ["renewal", "An interrupted or still-running writer-inventory renewal retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only before the first commit-log byte."],
+    ["staging", MEMORY_SPLIT_INCOMPLETE],
+    ["plain", unknown],
+  ] as const;
+  for (const [state, expected] of cases) {
+    const { home, memory } = seeded();
+    const write = (name: string, data: object) => writeFileSync(join(memory, name), JSON.stringify(data), { mode: 0o600 });
+    write("profile.lock", owner);
+    // With shards.json the host maps a refused split read to MEMORY_SPLIT_INCOMPLETE, including a torn v3 pair.
+    // Without it, the public selector can emit a fixed intent diagnostic directly.
+    switch (state) {
+      case "captured": write("shards.json", { schema: "agent-mem.shards/v1", generation, phase: "captured", selectorRevision: "absent" }); break;
+      case "prune": write("public-prune-view.intent.json", { schema: "agent-mem.public-prune-activation/v1", home: memory, generation }); break;
+      case "activation": write("sync-placement-activation.json", { schema: "agent-mem.sync-placement-activation/v1", home: memory, epoch: { generation } }); break;
+      case "renewal":
+        write("profile.json", profile);
+        write("sync-placement-writer-renewal.json", { schema: "agent-mem.sync-placement-writer-renewal/v1", home: memory,
+          revision: { schema: "agent-mem.sync-placement-writer-revision/v1", generation, epochHash: placementHead } });
+        break;
+      case "staging":
+        write("profile.json", profile);
+        write("shards.json", active);
+        write("sync-placement-writer-renewal.json.pending-" + placementHead, {});
+        break;
+      case "plain": write("profile.json", {}); break;
+    }
+    expect(() => selectedMemoryProfile({ home })).toThrow(new Error(expected));
+    if (state === "captured") {
+      expect(() => openProfileMemory({ home, project: A })).toThrow(MEMORY_SPLIT_INCOMPLETE);
+      const selected = { home: memory, profile: "shared-v1", selectorRevision: "absent" } as const;
+      const report = evaluateMemoryProfileCheck(selected, [hubEvidence(home, home, { ...selected, state: "ready" })]);
+      expect(report.daemons[0]?.reason).toBe(MEMORY_SPLIT_INCOMPLETE);
+      const prior = process.env.AMEM_HOME;
+      process.env.AMEM_HOME = memory;
+      try {
+        await expect(memoryCommand(["list"], home, { person: true })).rejects.toThrow(MEMORY_SPLIT_INCOMPLETE);
+        await expect(goalCommand(["list"], home, { person: true })).rejects.toThrow(MEMORY_SPLIT_INCOMPLETE);
+      } finally { if (prior === undefined) delete process.env.AMEM_HOME; else process.env.AMEM_HOME = prior; }
+    }
+    if (state === "activation") {
+      const refuse = spyOn(agentMem, "resolveProfile").mockImplementation(() => {
+        throw Object.assign(new Error(expected + " private detail " + memory), { name: "SyncPlacementRuntimeError" });
+      });
+      try {
+        expect(() => selectedMemoryProfile({ home })).toThrow(new Error(unknown));
+        expect(refuse).toHaveBeenCalled();
+      } finally { refuse.mockRestore(); }
+    }
+    expect(readFileSync(join(memory, "profile.lock"), "utf8")).toBe(JSON.stringify(owner));
+  }
+});
 
 test("#2157: a malformed selector gives a safe next step and leaves the selector intact", () => {
   const { home, memory } = seeded();

@@ -257,6 +257,18 @@ function profileLockAbsent(home: string): boolean {
   catch { return false; }
 }
 
+// A refused shards.json read already has the hub's fixed split remedy. The unsplit selector can
+// surface these intent diagnostics under several error names. Never trust the name or a prefix.
+const migrationRemedies = [
+  MEMORY_SPLIT_INCOMPLETE,
+  "An interrupted or still-running public-prune view migration retains profile.lock; wait for it to finish or run amem migrate --public-prune-view --resume.",
+  "An interrupted or still-running sync-placement activation retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only while both markers retain their original v2 bytes.",
+  "An interrupted or still-running writer-inventory renewal retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only before the first commit-log byte.",
+];
+function memoryMigrationRemedy(error: unknown): string | undefined {
+  return error instanceof Error ? migrationRemedies.find(text => text === error.message) : undefined;
+}
+
 /** Inspect selection without constructing a store, index, or candidate sidecar. */
 export function selectedMemoryProfile(opts: StoreOptions = {}): MemoryProfileReceipt {
   assertLoadedAgentMem();
@@ -269,8 +281,9 @@ export function selectedMemoryProfile(opts: StoreOptions = {}): MemoryProfileRec
     return receipt(resolveShardProfile(home, { user: true }), "ready");
   } catch (error) {
     // The CLI prints this refusal directly. Never forward a package error or a local identifier.
+    const remedy = memoryMigrationRemedy(error);
+    if (remedy) throw new Error(remedy);
     if (home && !profileLockAbsent(home)) throw new Error("memory profile unknown; retry the check when the home is accessible and stable");
-    if (error instanceof Error && error.message === MEMORY_SPLIT_INCOMPLETE) throw error;
     throw new Error("memory profile unavailable; could not verify the selected profile. Inspect the profile selector and any user shard, then rerun ahub memory profile-check.");
   }
 }
