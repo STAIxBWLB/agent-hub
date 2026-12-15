@@ -8,6 +8,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - A late `hub_delivery_done` now points channel recipients to their own held rows in `hub_inbox` and explains when they can record a disposition (Refs #2201).
 - `ahub queue list` reuses validated delivery metadata for repeated reads. Looking up a missing delivery ID no longer loads retained messages (Refs #2200).
 - `ahub lineage show` displays the turn in which a peer recorded a link for its dispatched task. The link target remains declared. Recovery checks that the target daemon can preserve observed turns (Refs #1732).
+- A lineage page for a reader without observed turns is now budgeted on the rows it is sent, so a `--bytes` limit that fits that page no longer returns a short or unavailable one (Refs #1732).
 - `ahub memory sync` skips repeated Git lookups during policy checks in projects with no hub configuration files (Refs #1260).
 - Antigravity `agy` 1.5.30 is verified: all five account-free legs (CLI surface, plugin MCP and hooks, pre-tool gating, normal close and launcher nonce) pass on a scratch copy of the installed executable (Refs #843).
 

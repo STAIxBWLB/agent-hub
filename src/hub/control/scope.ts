@@ -159,7 +159,7 @@ export interface DaemonScope {
   readonly deliveryRetryAllowed: (owner: PeerAdapter | undefined) => boolean;
   readonly ensureSpec: (refresh?: boolean) => Promise<void>;
   readonly event: (e: HubEvent) => boolean;
-  readonly executionLineageRead: (by: PeerId, input: unknown, piiTurn?: boolean) => Record<string, unknown>;
+  readonly executionLineageRead: (by: PeerId, input: unknown, piiTurn?: boolean, turns?: boolean) => Record<string, unknown>;
   readonly executionOwners: Map<string, { owner: PeerAdapter; cwd: string; socket?: Sock; launchId?: string; generation?: string | number; }>;
   readonly executionRoot: (peer: string) => string;
   readonly factsFor: (peer: string) => Facts;

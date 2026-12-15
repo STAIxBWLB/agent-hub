@@ -131,6 +131,11 @@ continuations: a page's edge may refer to a node in another page. Consumers comb
 pages by the complete source reference and never label a truncated page complete.
 Traversal follows only explicit edges in either direction from the named root.
 
+The byte budget measures the page as its reader receives it: a field the reader's
+protocol omits, such as a link `turn` for a reader without observed turns (#1732), is
+not charged against that reader's budget, so a lowered `bytes` never returns a short
+page that the delivered shape would have fit.
+
 After owner privacy projection, snapshot admission bounds query-local work to 2048 nodes, 4096 edges and 4 MiB of
 projected metadata. Oversized sources are unavailable, not an empty or silently
 partial successful graph. The owner must supply a complete indexed neighborhood

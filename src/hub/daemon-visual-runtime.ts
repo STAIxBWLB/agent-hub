@@ -85,9 +85,9 @@ export function createDaemonVisualRuntime(scope: DaemonVisualRuntimeScope) {
       (record, paths) => visualPublic(record, policy) && paths.every(path => visualPathPublic(path, policy))); }
     catch { return []; }
   };
-    function executionLineageRead(by: PeerId, input: unknown, piiTurn = false): Record<string, unknown> {
+    function executionLineageRead(by: PeerId, input: unknown, piiTurn = false, turns = true): Record<string, unknown> {
     const excluded = piiTurn || !!scope.turns.get(by)?.private || scope.contextPii(by) || scope.reviewObserverHeld(by) || scope.reviewObserverInput(by) || scope.bus.lastDeliveredTo(by).some(isReviewObserverExcluded);
-    return { ok: true, lineage: excluded || scope.stopping || scope.recoveryActive() || scope.bus.isRecoveryHeld ? { state: "unavailable" } : scope.tasks.executionLineage(by, input) };
+    return { ok: true, lineage: excluded || scope.stopping || scope.recoveryActive() || scope.bus.isRecoveryHeld ? { state: "unavailable" } : scope.tasks.executionLineage(by, input, turns) };
   }
   function guidanceRead(by: PeerId, op: "list" | "show", input: unknown, piiTurn = false): Record<string, unknown> {
     const excluded = piiTurn || !!scope.turns.get(by)?.private || scope.contextPii(by) || scope.reviewObserverHeld(by) || scope.reviewObserverInput(by) || scope.bus.lastDeliveredTo(by).some(isReviewObserverExcluded);

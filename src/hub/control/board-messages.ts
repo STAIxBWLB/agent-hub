@@ -262,7 +262,8 @@ export function lineageMessage(scope: DaemonScope, m: ControlMessage): void {
     const op = msg.t === "lineage_show" ? "hub_lineage_show" : "hub_lineage_link";
     try { current(); } catch (error) { return void reply({ ok: false, error: (error as Error).message }); }
     // A pure read is checked and serialized in this stack, without a new policy-change await.
-    if (op === "hub_lineage_show") return void reply(lineageReply(scope.executionLineageRead(actor, input), lineageTurn === true));
+    // The page is budgeted on the legacy shape itself, so a small `--bytes` is not spent on a `turn` the reader never receives.
+    if (op === "hub_lineage_show") return void reply(lineageReply(scope.executionLineageRead(actor, input, false, lineageTurn === true), lineageTurn === true));
     void scope.childToolAuthority.run({ by: actor, current: () => { try { current(); return true; } catch { return false; } } }, () => scope.taskOp(actor, op, input)).then(
       text => { try { current(); reply(lineageReply(JSON.parse(text), lineageTurn === true)); } catch { reply({ ok: false, error: "execution lineage caller changed; reconnect and retry" }); } },
       error => reply({ ok: false, error: error instanceof Error ? error.message : "execution lineage unavailable; inspect the project task and retry" }));
