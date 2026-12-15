@@ -10,9 +10,17 @@ export interface ExecutionLinkInput {
 export interface ExecutionLinkRecord {
   id: string; projectKey: string; taskId: number; taskCreated: number;
   from: ExecutionReferenceV1; reference: ExecutionReferenceV1;
-  strength: "declared"; recordedBy: string; recordedAt: number;
+  /** `host-observed` only with `turn`: the link was recorded inside a hub-dispatched turn attributed to the link's task. Every other link stays declared. */
+  strength: "declared" | "host-observed"; turn?: string; recordedBy: string; recordedAt: number;
 }
-export interface ExecutionLinkFence { by: string; at: number }
+export interface ExecutionLinkFence { by: string; at: number; turn?: string }
+export type LineageLinkReceipt = Pick<ExecutionLinkRecord, "id" | "taskId" | "reference" | "strength" | "turn"> & { already: boolean };
+export const EXECUTION_LINK_TURN_BYTES = 128;
+/** The daemon's peer#run.sequence identifier, never supplied in the link input. */
+export function executionLinkTurn(value: unknown, actor?: string): value is string {
+  return executionText(value, EXECUTION_LINK_TURN_BYTES) && /^[a-z][a-z0-9-]*#[a-z0-9]+\.[1-9][0-9]*$/.test(value)
+    && (actor === undefined || value.startsWith(actor + "#"));
+}
 export class ExecutionLinkError extends Error {
   constructor(readonly code: "invalid" | "changed" | "limit" | "corrupt") {
     super({
@@ -72,14 +80,17 @@ export function executionLinkId(projectKey: string, value: ExecutionLinkInput): 
 /** Stored rows are authenticated by their owner read, not by this address/digest validation. */
 export function parseExecutionLinkRecord(value: unknown): ExecutionLinkRecord {
   try {
-    const row = object(value, ["id", "projectKey", "taskId", "taskCreated", "from", "reference", "strength", "recordedBy", "recordedAt"]);
+    const row = object(value, ["id", "projectKey", "taskId", "taskCreated", "from", "reference", "strength", "turn", "recordedBy", "recordedAt"]);
     if (typeof row.id !== "string" || !/^[a-f0-9]{64}$/.test(row.id) || !executionText(row.projectKey, EXECUTION_REFERENCE_LIMITS.projectKey)
-      || !executionLinkInteger(row.taskId, 1) || !executionLinkInteger(row.taskCreated) || row.strength !== "declared"
+      || !executionLinkInteger(row.taskId, 1) || !executionLinkInteger(row.taskCreated)
       || !executionLinkActor(row.recordedBy) || !executionLinkInteger(row.recordedAt)) throw new Error();
+    if (row.strength === "declared") {
+      if (Object.hasOwn(row, "turn")) throw new Error();
+    } else if (row.strength !== "host-observed" || !executionLinkTurn(row.turn, row.recordedBy)) throw new Error();
     const input = { taskId: row.taskId, taskCreated: row.taskCreated, flowRevision: 0, from: parseExecutionReference(row.from), reference: parseExecutionReference(row.reference) };
     const refs = executionLinkReferences(row.projectKey, input);
     if (executionLinkId(row.projectKey, input) !== row.id) throw new Error();
     return { id: row.id, projectKey: row.projectKey, taskId: row.taskId, taskCreated: row.taskCreated, ...refs,
-      strength: "declared", recordedBy: row.recordedBy, recordedAt: row.recordedAt };
+      strength: row.strength, ...(typeof row.turn === "string" ? { turn: row.turn } : {}), recordedBy: row.recordedBy, recordedAt: row.recordedAt };
   } catch { throw new ExecutionLinkError("corrupt"); }
 }

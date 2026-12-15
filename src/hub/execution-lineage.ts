@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { executionLinkTurn } from "./execution-links.ts";
 import { EXECUTION_REFERENCE_LIMITS, executionReferenceKey, executionText, parseExecutionReference, type ExecutionReferenceV1 } from "./execution-reference.ts";
 
 /** Snapshot admission is host-owned; never accept these authority flags from a caller or producer. */
@@ -6,7 +7,8 @@ export const LINEAGE_LIMITS = Object.freeze({ nodes: 100, edges: 200, bytes: 256
 type LineageStrength = "declared" | "host-observed" | "runner-attested" | "unknown";
 type LineageRelation = "dispatched" | "attempted" | "produced" | "reviewed" | "declared-external";
 export interface LineageNode { ref: ExecutionReferenceV1; state: string; strength: LineageStrength }
-export interface LineageEdge { from: ExecutionReferenceV1; to: ExecutionReferenceV1; relation: LineageRelation; strength: LineageStrength }
+/** A turn identifies when the host observed a declaration. Its target remains declared. */
+export interface LineageEdge { from: ExecutionReferenceV1; to: ExecutionReferenceV1; relation: LineageRelation; strength: LineageStrength; turn?: string }
 export interface ExecutionLineageSource {
   id: string; revision: string; projectKey: string; scope: string;
   /** Host-owned ephemeral signing key, never supplied by a query or persisted by this reader. */
@@ -25,6 +27,11 @@ export type LineageResult = { state: "unavailable"; reason?: "missing" | "corrup
   | { state: "available"; nodes: LineageNode[]; edges: LineageEdge[]; truncated: boolean; cursor?: string };
 const STRENGTHS: readonly string[] = ["declared", "host-observed", "runner-attested", "unknown"];
 const RELATIONS: readonly string[] = ["dispatched", "attempted", "produced", "reviewed", "declared-external"];
+function validEdge(edge: LineageEdge): boolean {
+  return RELATIONS.includes(edge.relation) && STRENGTHS.includes(edge.strength)
+    && (edge.relation !== "declared-external" || edge.strength === "declared")
+    && (!("turn" in edge) || Object.hasOwn(edge, "turn") && edge.relation === "declared-external" && executionLinkTurn(edge.turn));
+}
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
 const hash = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const limit = (value: number | undefined, cap: number, min = 1): number => {
@@ -81,9 +88,8 @@ export function readExecutionLineage(source: ExecutionLineageSource, query: Line
         if (!admittedKeys.has(toKey) || raw.relation !== "declared-external" || raw.strength !== "declared") return unavailable("corrupt");
         targetedExternal.add(toKey);
       }
-      if (!RELATIONS.includes(raw.relation) || !STRENGTHS.includes(raw.strength) ||
-          (raw.relation === "declared-external" && raw.strength !== "declared")) return unavailable("corrupt");
-      const edge = { from, to, relation: raw.relation, strength: raw.strength }, key = JSON.stringify(edge);
+      if (!validEdge(raw)) return unavailable("corrupt");
+      const edge = { from, to, relation: raw.relation, strength: raw.strength, ...(raw.turn !== undefined ? { turn: raw.turn } : {}) }, key = JSON.stringify(edge);
       if (edgeKeys.has(key)) continue;
       edgeKeys.add(key); edges.push(edge); size += bytes(edge);
       for (const [a, b] of [[fromKey, toKey], [toKey, fromKey]] as const) {
@@ -154,8 +160,8 @@ export function parseLineageResult(value: unknown): LineageResult {
       if (node.ref.tool !== "ahub" && node.strength !== "declared") return bad();
     }
     for (const edge of row.edges) {
-      if (!edge || typeof edge !== "object" || Array.isArray(edge) || !["from", "to", "relation", "strength"].every(key => Object.hasOwn(edge, key)) || Object.keys(edge).some(key => !["from", "to", "relation", "strength"].includes(key)) ||
-          !RELATIONS.includes(edge.relation) || !STRENGTHS.includes(edge.strength) || edge.relation === "declared-external" && edge.strength !== "declared") return bad();
+      if (!edge || typeof edge !== "object" || Array.isArray(edge) || !["from", "to", "relation", "strength"].every(key => Object.hasOwn(edge, key)) || Object.keys(edge).some(key => !["from", "to", "relation", "strength", "turn"].includes(key)) ||
+          !validEdge(edge)) return bad();
       parseExecutionReference(edge.from); parseExecutionReference(edge.to);
       if (edge.from.tool !== "ahub" || edge.to.tool !== "ahub" && (edge.relation !== "declared-external" || edge.strength !== "declared")) return bad();
     }

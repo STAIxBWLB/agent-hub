@@ -80,6 +80,11 @@ export async function recoveryOp(scope: DaemonScope, msg: any, checkCurrent: () 
       try { if (scope.board.hasExecutionReferences()) return "target lacks execution_lineage; retained declared references require a supporting daemon; choose a target advertising execution_lineage"; }
       catch { return "execution reference compatibility is unknown; inspect the retained store or choose a supporting target"; }
     }
+    // Older execution_lineage readers omit the turn from the integrity digest.
+    if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("execution_lineage_turn")) {
+      try { if (scope.board.hasExecutionReferenceTurns()) return "target lacks execution_lineage_turn. Retained execution links include observed turns. Choose a target advertising execution_lineage_turn."; }
+      catch { return "execution link turn compatibility is unknown. Inspect the retained store or choose a target advertising execution_lineage_turn."; }
+    }
     if ((!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("model_overrides")) && scope.modelOverrides.hasRecords()) return "target lacks model_overrides; retained runtime model choices require a supporting daemon; clear them with ahub model clear or choose a supporting target";
     if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("visuals")) {
       try {

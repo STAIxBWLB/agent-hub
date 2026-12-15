@@ -190,9 +190,21 @@ Reads expand the bounded admitted local neighborhoods to a fixed point before
 emitting declared edges. A protocol or runner-receipt origin remains visible
 regardless of declaration id order; expansion follows only those explicit links.
 
-The table stores only admitted source/target reference metadata and its local task
-binding. Its uniqueness key includes the canonical source and target, so repeated
-admission preserves the original actor and timestamp without rewriting it. There is no derived relationship table, migration backfill or implicit
+The table stores the admitted source and target, their local task binding and
+the recording context. A link records `strength: "host-observed"` and the
+daemon's `turn_start` id when the same peer's turn remains open through admission
+and its `delivery` or `launch_env` attribution names this task (#1732). A
+`single_open` inference, a different task or a missing or replaced turn leaves
+the record `declared` without a turn. Callers cannot supply either field.
+The host observes the act of linking. The `declared-external` edge carries the
+optional `turn` and keeps `strength: "declared"`.
+
+The nullable `turn` column stores the host identifier (up to 128 bytes). A null
+turn preserves the original record shape and recovery digest. A retained turn
+enters the digest and requires a target advertising `execution_lineage_turn`
+in addition to `execution_lineage`. The uniqueness key includes the canonical
+source and target, so repeated admission preserves the original actor, timestamp
+and turn. There is no derived relationship table, migration backfill or implicit
 reverse-discovery index. Task roots resolve forward from their own task row,
 current offer and recorded deliverables/reviews. Attempt roots resolve from their
 own attempt row and its explicit task id, protocol, events and receipts. Dispatch,
