@@ -383,6 +383,10 @@ agent-hub is developed with agent-hub. This page lists every feature, whether it
 
 ## Decisions
 
+- 2026-12-15 (#2216). Prepare a change from `advise` to `enforce` with automatic merge off. This is a draft. The existing session and the observations in the table above still reflect `advise`. The three protected checks and AREV gates passed on matching heads and bases in the sample (#2214, #2206, #2208). The sample cannot estimate false blocks.
+  - Activation remains on hold for the owner's assessment of false blockers and open tasks. Check missing spec acceptances, planner approvals, head-bound review and conditional routing-eval evidence before deciding. The configured risk tiers and evaluation check stay in force under the selected mode.
+  - Merge and a later Hub start are separate steps. Verify runtime mode and required checks after activation, then update the observations. Roll back by restoring `advise` through review and starting with that configuration.
+
 - 2026-10-22: SDLC mode `advise` (`.agenthub/sdlc.toml`, machine-local at the time; tracked since 2026-11-13, see below). Move to `enforce` after one week of advise data, when the person decides that the false-blocker rate is low. Record the decision here.
 - 2026-11-13: `.agenthub/sdlc.toml` is tracked like `.agenthub/config.json`, and `routing.toml` stays local. The daemon fixtures that start at this checkout root supply their own lifecycle config, so this repository's mode no longer changes their output (hub task 905, the #1411 follow-up).
 
