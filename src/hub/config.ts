@@ -329,6 +329,10 @@ const questionsConfig = (value: unknown): HubConfig["questions"] => {
 };
 export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routingRetired: readonly string[] = retiredRoutingSettings(cwd), externalDefinitions?: readonly import("../adapters/registry-types.ts").AdapterDefinition[], defaultRoles = DEFAULT_ROLES): HubConfig {
   const captured = layers ?? readInstanceConfigLayers(cwd);
+  const defaults = () => routingRetired.length ? { ...DEFAULT_CONFIG, retired: [...routingRetired] } : DEFAULT_CONFIG;
+  // Without layers the running adapter catalog cannot affect the result. Discovering it runs Git
+  // on every memory sync policy check (#1260). Explicit runtime definitions still need validation.
+  if (!captured.length && externalDefinitions === undefined) return defaults();
   const instanceConfig = externalDefinitions === undefined
     ? readStartupInstanceConfig(cwd, captured)
     : readInstanceConfig(cwd, captured, externalDefinitions);
@@ -413,7 +417,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     for (const [peer, mode] of Object.entries(permissionDefaults(file.permission_modes, instances, adapterCatalog))) appliedPermissionSources[peer] = { mode, source: `.agenthub/${name}` };
     return [file];
   });
-  if (!files.length) return routingRetired.length ? { ...DEFAULT_CONFIG, retired: [...routingRetired] } : DEFAULT_CONFIG;
+  if (!files.length) return defaults();
   const file = files.reduce((a, b) => ({ ...a, ...b, ...Object.fromEntries(CONFIG_BLOCKS.filter((k) => a[k] !== undefined && b[k] !== undefined).map((k) => [k, { ...a[k], ...b[k] }])) }));
   const pressureLayers = files.filter(layer => layer.tasks?.queue_backpressure !== undefined);
   if (pressureLayers.length) file.tasks = { ...file.tasks, queue_backpressure: pressureLayers.reduce((prior, layer) => ({ ...prior, ...layer.tasks.queue_backpressure }), {}) };
