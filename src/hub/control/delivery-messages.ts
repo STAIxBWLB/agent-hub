@@ -5,6 +5,7 @@ import { parseRemotePeerId } from "../../rooms/application.ts";
 import { ASK_NOTE_TITLE, ask, taskEvidencePrivacy } from "../ask.ts";
 import { isClosedTaskState } from "../board.ts";
 import { Bus, ReviewInputHandoffError } from "../bus.ts";
+import type { QueueMetadata } from "../queue-metadata.ts";
 import { publicDeliveryBodies, publicDeliveryReason } from "../delivery-public.ts";
 import { HUB, MAX_HOP, USER, newEnvelope, parseMarker, sanitize } from "../envelope.ts";
 import { InboxPolling } from "../inbox-polling.ts";
@@ -18,22 +19,22 @@ import type { Origin } from "../provenance.ts";
 import type { View as MemoryView } from "@staix/agent-mem";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
 
-function queueView(scope: DaemonScope, row: ReturnType<Bus["queueShow"]>, detail = false, publicOnly = false) {
+function queueView(scope: DaemonScope, row: ReturnType<Bus["queueShow"]> | QueueMetadata, detail = false, publicOnly = false) {
   if (!row) return undefined;
-  const originals = row.originals;
+  const full = "originals" in row ? row : undefined;
 
   return {
     id: row.id, peer: row.peer, state: row.state, revision: row.revision,
     ...(row.failureCause ? { failureCause: row.failureCause } : {}),
     // #1795: the stored reason of a failed or held delivery, through the same private and public rules as its bodies.
-    ...(detail && row.reason ? { reason: publicDeliveryReason(originals, row.reason, { publicOnly, taskPrivate: id => { const task = scope.board.get(Number(id)); return !task || scope.tasks.isPii(task); }, publicMetadataText: text => scope.tasks.publicMetadataText(text) }) } : {}),
+    ...(detail && full?.reason ? { reason: publicDeliveryReason(full.originals, full.reason, { publicOnly, taskPrivate: id => { const task = scope.board.get(Number(id)); return !task || scope.tasks.isPii(task); }, publicMetadataText: text => scope.tasks.publicMetadataText(text) }) } : {}),
     ...scope.roomChat.evidence(row.peer, row.id),
     ...(detail && scope.bus.deliveryResolution(row.id) ? { resolvedBy: scope.bus.deliveryResolution(row.id) } : {}),
     ...(!scope.membershipAllowed(row.peer) ? { rostered: false, holdReason: "off roster" } : {}),
     createdAt: row.createdAt, updatedAt: row.updatedAt,
-    envelopeIds: originals.map((env) => env.id),
-    important: originals.some((env) => env.priority === "important"),
-    ...(detail ? { messages: publicDeliveryBodies(originals, { publicOnly, taskPrivate: id => { const task = scope.board.get(Number(id)); return !task || scope.tasks.isPii(task); }, publicMetadataText: text => scope.tasks.publicMetadataText(text) }) } : {}),
+    envelopeIds: "envelopeIds" in row ? row.envelopeIds.slice() : row.originals.map(env => env.id),
+    important: "important" in row ? row.important : row.originals.some(env => env.priority === "important"),
+    ...(detail && full ? { messages: publicDeliveryBodies(full.originals, { publicOnly, taskPrivate: id => { const task = scope.board.get(Number(id)); return !task || scope.tasks.isPii(task); }, publicMetadataText: text => scope.tasks.publicMetadataText(text) }) } : {}),
   };
 }
 
@@ -106,7 +107,7 @@ export function queueMessage(scope: DaemonScope, m: ControlMessage): void {
     if (msg.peer !== undefined && (typeof msg.peer !== "string" || !scope.peerIdPattern.test(msg.peer) && !parseRemotePeerId(msg.peer))) return void reply({ ok: false, error: "invalid peer" });
     if (msg.all !== undefined && typeof msg.all !== "boolean") return void reply({ ok: false, error: "all is true or false" });
     // #1096: a row an operator action already settled (a retry parent left `failed` for good, a discarded or completed row) is history, not open work: hidden unless `all`.
-    const everything = scope.bus.queueList(msg.peer), settled = msg.all === true ? new Set<string>() : scope.bus.settledIds();
+    const everything = scope.bus.queueMetadata(msg.peer), settled = msg.all === true ? new Set<string>() : scope.bus.settledIds();
     const shown = everything.filter((row) => !settled.has(row.id));
     return void reply({ ok: true, deliveries: shown.map((row) => queueView(scope, row,false,c.role!=="console")), ...(shown.length < everything.length ? { hiddenSettled: everything.length - shown.length } : {}) });
   }

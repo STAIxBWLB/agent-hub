@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub queue list` reuses validated delivery metadata for repeated reads. Looking up a missing delivery ID no longer loads retained messages (Refs #2200).
+
 ## 0.64.0
 
 - Release N-1 for 0.64.x is published 0.63.0. Its `@staix/agent-mem` range starts at 0.50.0 and its fixture pins that version. The new minimum is 0.54.0. Control protocol 17, descriptor floor 16, `hub.db` schema, memory formats and MCP tool names stay compatible in both directions. The older CLI ignores the new action policy default and lacks the setup flag and expanded sync diagnostics. Strict JSONL readers must allow the optional route fields `adecId` and `adecApplied` (#2154).

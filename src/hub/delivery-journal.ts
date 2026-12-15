@@ -6,6 +6,7 @@ import type { Database } from "./db-schema.ts";
 import { openHubDatabase } from "./db-schema.ts";
 import type { BusSnapshot } from "./bus.ts";
 import type { QueuePressure } from "./queue-backpressure.ts";
+import { QueueMetadataIndex, type QueueMetadata } from "./queue-metadata.ts";
 import { HUB, KINDS, USER, isInvocationKind, type Envelope, type Kind } from "./envelope.ts";
 import { HELD_DELIVERY_PAGE, heldDeliveryHints } from "./delivery-hints.ts";
 import { isReviewObserverExcluded } from "./memory-policy.ts";
@@ -1556,6 +1557,15 @@ export class DeliveryJournal {
     const row = this.db.query("SELECT revision FROM delivery_meta WHERE project_id = ?").get(this.projectId) as { revision: unknown } | null;
     if (!row) throw new Error("delivery journal metadata missing");
     return integer(row.revision, "revision");
+  }
+  private readonly queueIndex = new QueueMetadataIndex();
+  listMetadata(peer?: string): QueueMetadata[] {
+    this.ensureOpen();
+    return this.queueIndex.list(this.db, this, peer);
+  }
+  /** The bus already validates the retained rows at startup. Keep just their list fields. */
+  initialDeliveries(): JournalDelivery[] {
+    return this.queueIndex.prime(this.db, this.projectId, () => this.list());
   }
   list(peer?: string): JournalDelivery[] {
     this.ensureOpen();
