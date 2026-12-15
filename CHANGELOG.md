@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- A late `hub_delivery_done` now points channel recipients to their own held rows in `hub_inbox` and explains when they can record a disposition (Refs #2201).
 - `ahub queue list` reuses validated delivery metadata for repeated reads. Looking up a missing delivery ID no longer loads retained messages (Refs #2200).
 
 ## 0.64.0

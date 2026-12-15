@@ -242,7 +242,14 @@ export function deliveryCompleteMessage(scope: DaemonScope, m: ControlMessage): 
   const { sock, c, msg, reply } = m;
   const peer = c.peer ? scope.bus.peers.get(c.peer) : undefined;
   if (c.role !== "peer" || !isWsPeer(peer) || typeof msg.deliveryId !== "string" || !peer.ownsDelivery(sock, msg.generation, msg.deliveryId)) return void reply({ ok: false, error: "delivery does not belong to this connection generation" });
-  return void reply(scope.bus.completeDelivery(peer.id, msg.deliveryId) ? { ok: true } : { ok: false, error: "delivery is not live and accepted; inspect ahub queue show before resolving" });
+  return void reply(scope.bus.completeDelivery(peer.id, msg.deliveryId) ? { ok: true } : {
+    ok: false,
+    error: "No live accepted delivery to confirm. If already settled, take no action. "
+      + "Check your held rows with hub_inbox. This can also read later queued work. "
+      + "If listed and permitted, check earlier effects before using hub_delivery_resolve with the shown delivery_id "
+      + "and revision, action completed or discard, and a public reason. Do not repeat the work. "
+      + "If unsure or restricted, ask the person or conductor. Only the person can settle an invocation.",
+  });
 }
 
 export function sendMessage(scope: DaemonScope, m: ControlMessage): void {

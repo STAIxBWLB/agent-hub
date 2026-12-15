@@ -7,6 +7,7 @@ import { startDaemon, DEFAULT_CONFIG } from "../src/hub/daemon.ts";
 import { ControlClient, DAEMON_FEATURES } from "../src/hub/control-client.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { ACCEPTED_SETTLE_TIMEOUT_REASON } from "../src/hub/delivery-journal.ts";
+import { hubToolCall, text, type McpToolCallState } from "../src/hub/mcp-tool-call.ts";
 import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
@@ -109,4 +110,84 @@ test("#1172 conductor.feed=off suppresses accepted-timeout conductor notices", a
   now = daemon.bus.queueShow(push.deliveryId)!.updatedAt + settleMs;
   await until(() => daemon.bus.queueShow(push.deliveryId)?.state === "needs_review");
   expect(daemon.bus.queueList("codex", true).some(row => row.originals.some(env => env.refs?.supervisionKey?.startsWith("accepted-timeout:")))).toBe(false);
+});
+
+for (const kind of ["review", "invocation"] as const) test(`#2201 late channel completion guides an ordinary recipient without replay (${kind})`, async () => {
+  const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-channel-late-")));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  let now = Date.now();
+  const config = {
+    ...DEFAULT_CONFIG, batch_ms: 0,
+    roles: { ...DEFAULT_CONFIG.roles, codex: ["conductor"], claude: ["implementer"] },
+    bus: { ...DEFAULT_CONFIG.bus, accepted_settle_ms: 1000 },
+    memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+    inference: { ...DEFAULT_CONFIG.inference, enabled: false },
+  };
+  const daemon = await startDaemon({ cwd: dir, stateDir: dir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    config, configWatch: false, agentDrift: false, invocationSweepMs: 10, acceptedSettlementNow: () => now });
+  cleanup.push(() => daemon.stop());
+  const peer = await ControlClient.connect(dir, { role: "peer", peer: "claude", channel: true });
+  cleanup.push(() => peer.close());
+  const session: McpToolCallState = {
+    hub: peer, peerId: "claude", channel: true, own: true, toolsMode: false, deliveryOnly: false, unidentified: false,
+    detached: undefined, offline: () => "offline", offlineToolResult: () => text("offline"), permissionTool: false,
+    sessionJoin: false, sessionSupported: () => true, invalidPermissionAttempts: 0, inbox: [], pendingQueued: undefined,
+    HELD: "held", NO_PROJECT: "no project", NO_SESSION_SUPPORT: "unsupported", UNIDENTIFIED: "unidentified",
+  };
+  const pushes: { deliveryId: string; generation: string }[] = [];
+  peer.onPush = message => { if (message.t === "deliver") pushes.push(message); };
+  const { bus } = daemon;
+  await until(() => bus.stateOf("claude") === "idle");
+  bus.publish(newEnvelope("hub", "held body canary", { to: ["claude"], kind, priority: "important" }));
+  await until(() => pushes.length === 1);
+  const { deliveryId, generation } = pushes[0]!;
+  expect((await peer.request({ t: "delivery_receipt", deliveryId, generation, state: "accepted" })).ok).toBe(true);
+  now = bus.queueShow(deliveryId)!.updatedAt + config.bus.accepted_settle_ms;
+  await until(() => bus.queueShow(deliveryId)?.state === "needs_review");
+  const held = bus.queueShow(deliveryId)!;
+  expect(held.reason).toBe(ACCEPTED_SETTLE_TIMEOUT_REASON);
+  expect(await peer.request({ t: "queue", op: "show", id: deliveryId })).toMatchObject({ ok: false, authorityRefused: true });
+  expect(await peer.request({ t: "delivery_complete", deliveryId, generation: "stale" }))
+    .toMatchObject({ ok: false, error: "delivery does not belong to this connection generation" });
+  const done = async () => (await hubToolCall(session, { params: { name: "hub_delivery_done",
+    arguments: { delivery_id: deliveryId, delivery_generation: generation } } })).content[0]!.text;
+  const guidance = await done();
+  expect(guidance).toStartWith("not completed:");
+  expect(bus.queueShow(deliveryId)).toEqual(held);
+
+  const later = newEnvelope("user", "later work", { to: ["claude"] });
+  bus.publish(later);
+  bus.pause("claude");
+  expect(bus.isPaused("claude")).toBe(true);
+  expect(await peer.request({ t: "inbox" })).toMatchObject({ ok: false, waiting: 1 });
+  bus.resume("claude");
+  bus.setRecoveryHold(true);
+  expect((await peer.request({ t: "inbox" })).ok).toBe(false);
+  bus.setRecoveryHold(false);
+  const read = await peer.request({ t: "inbox" });
+  expect(read).toMatchObject({ ok: true, held: { count: 1, rows: [{ id: deliveryId, revision: held.revision, state: "needs_review" }] } });
+  expect(read.envs.map((env: { id: string }) => env.id)).toEqual([later.id]);
+  expect(await peer.request({ t: "inbox" })).toMatchObject({ ok: true, envs: [] });
+  expect(bus.queueShow(deliveryId)).toEqual(held);
+  expect(pushes).toHaveLength(1);
+
+  const disposition = await peer.request({ t: "task", op: "hub_delivery_resolve", args: {
+    delivery_id: deliveryId, revision: read.held.rows[0].revision, action: "discard", reason: "checked earlier effects",
+  } });
+  if (kind === "invocation") {
+    expect(disposition.ok).toBe(false);
+    expect(disposition.error).toContain("only the person");
+    expect(bus.queueShow(deliveryId)).toEqual(held);
+  } else {
+    expect(disposition.ok).toBe(true);
+    const settled = bus.queueShow(deliveryId)!;
+    expect(settled.state).toBe("discarded");
+    expect(await done()).toBe(guidance);
+    expect(bus.queueShow(deliveryId)).toEqual(settled);
+  }
+  for (const part of ["hub_inbox", "already settled", "effects", "hub_delivery_resolve", "revision", "reason", "person", "conductor"]) {
+    expect(guidance).toContain(part);
+  }
+  expect(guidance).not.toContain("ahub queue show");
+  expect(guidance).not.toContain("held body canary");
 });
