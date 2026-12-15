@@ -309,7 +309,7 @@ export async function curatedReadRefusal(home: string): Promise<string | undefin
     const failure = error as { code?: unknown; floor?: { minReader?: unknown } } | undefined;
     if (failure?.code === "format_floor") {
       const version = failure.floor?.minReader;
-      const minimum = releaseLabel(typeof version === "string" ? version.split(/[-+]/, 1)[0] : undefined);
+      const minimum = releaseLabel(typeof version === "string" ? version.replace(/[-+].*$/s, "") : undefined);
       if (minimum === "unknown") return "The curated format floor exceeds this reader. Upgrade amem to the minimum version recorded in formats.json or later.";
       return `amem ${AGENT_MEM_VERSION} is below the curated format floor ${minimum}. Upgrade amem to ${minimum} or later.`;
     }
