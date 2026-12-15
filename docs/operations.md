@@ -1773,6 +1773,15 @@ their producer namespace. The equivalent agent tools are `hub_lineage_show` and
 `hub_lineage_link` on ordinary MCP sessions. Configured read-only MCP publication
 and isolated reviewers retain their existing fixed tool lists.
 
+When a peer records a link during a turn attributed to that task by delivery
+or a validated launch hint, `ahub lineage show` includes the turn ID on the
+declared edge (#1732). The stored link is `host-observed` because the hub saw
+the peer record it. The target stays `declared`. Repeating the link preserves
+the first recording. If recovery reports that the target lacks
+`execution_lineage_turn`, choose a daemon version that advertises that feature.
+Projects with only declared links can still recover to an `execution_lineage`
+target without the additional feature.
+
 Reads expose no titles, prompts, paths, session ids or review bodies. Unsupported,
 missing and denied reads have the same unavailable shape for ordinary callers;
 only an authorized diagnostic operator sees a reason. Pages are at most 100 nodes,

@@ -29,6 +29,6 @@ export function executionLineageLines(result: LineageResult): string[] {
     return [`Lineage unavailable (${result.reason}): ${REPAIR[result.reason]}.`];
   }
   return ["Execution lineage (metadata only)", ...result.nodes.map(node => `${executionLineageAddress(node.ref)}: ${node.state}, ${node.strength}`),
-    ...result.edges.map(edge => `${executionLineageAddress(edge.from)} -> ${executionLineageAddress(edge.to)}: ${edge.relation}, ${edge.strength}`),
+    ...result.edges.map(edge => `${executionLineageAddress(edge.from)} -> ${executionLineageAddress(edge.to)}: ${edge.relation}, ${edge.strength}${edge.turn === undefined ? "" : `, turn ${edge.turn}`}`),
     ...(result.truncated ? [`Page truncated; retry the same root and bounds with --cursor ${result.cursor}.`] : ["Page complete."])];
 }
