@@ -34,9 +34,9 @@ For each affected hub, the row explains the result. `--json` also reports it as 
 
 - `missing-handle` means the hub opened no handle and the project selection now verifies. The hub remains quiesced for the migration check.
 - `invalidated` means the current profile, generation and selector revision match the failed binding and verify again. The old handle remains unusable and blocks migration readiness.
-- `unopenable` means the current profile or shard still fails validation. Inspect the selection and shard before attempting recovery.
+- `unopenable` means the current profile or shard still fails validation. If the project is outside the active sync placement inventory, the row gives the admission preview command. Once the project verifies, the check stops repeating that startup refusal. For other failures, inspect the selection and shard before attempting recovery.
 - `selection-changed` means the old binding differs from the current selection. The row and its JSON `nextStep` field give the cutover procedure. Quiesce all consumers of this home and close their handles. Confirm the intended selection, reopen consumers through the session-preserving lifecycle, then run `ahub memory profile-check` again.
-- `unknown` means the check was inconclusive. Retry when the home is stable and the project is accessible.
+- `unknown` means the check was inconclusive. If the probe could not verify the project, check that its registered directory exists and you can enter it. Restore the directory or your access if needed. If the selection changed during the check, wait for the home to stabilize. Rerun `ahub memory profile-check`.
 
 For `missing-handle` or `invalidated`, preview a session-preserving restart in the affected project with `ahub restart --dry-run`. Review the plan before running `ahub restart --yes`, then check the binding again. The diagnosis leaves the migration readiness rules and exit code unchanged.
 

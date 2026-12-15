@@ -429,7 +429,13 @@ test("#2157: a damaged shard still refuses, and a verified selection never repai
       expect(formatMemoryProfileCheck(refused)).not.toContain("ahub restart");
       expect(readFileSync(seal, "utf8")).toBe("{}");
     }
+    const damaged = check({ ...missing, error: MEMORY_REALM_NOT_ADMITTED });
+    expect(damaged.daemons[0]?.diagnosis).toBe("unopenable");
+    expect(JSON.stringify(damaged)).not.toContain("--admit");
     writeFileSync(seal, bytes);
+    const recovered = check({ ...missing, error: MEMORY_SPLIT_INCOMPLETE });
+    expect(formatMemoryProfileCheck(recovered)).toStartWith("memory profile-check: ready (1 unbound)");
+    expect(JSON.stringify(recovered)).not.toContain("--resume");
     for (const [receipt, diagnosis] of [[missing, "missing-handle"], [invalidated, "invalidated"]] as const) {
       const report = check(receipt), row = report.daemons[0]!;
       expect(row.diagnosis).toBe(diagnosis);

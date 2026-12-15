@@ -5,7 +5,7 @@ import { ControlClient, readControl, type ControlDescriptor } from "./control-cl
 import { canonicalPath, hubHome, realPath } from "./project.ts";
 import { processLiveness, type Liveness } from "../pi/process-signature.ts";
 import type { Project } from "./registry.ts";
-import { inspectProjectSelection, MEMORY_SPLIT_INCOMPLETE, isMemoryCause, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
+import { inspectProjectSelection, MEMORY_REALM_NOT_ADMITTED, isMemoryCause, memoryCause, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
 import { isRecord as object } from "../primitives.ts";
 
 // used-by: test/memory-profile-check.test.ts
@@ -81,31 +81,45 @@ function matchesSelection(a: ExpectedMemoryProfile, b: ExpectedMemoryProfile): b
   return a.profile === b.profile && a.generation === b.generation && a.selectorRevision === b.selectorRevision;
 }
 
-/** Diagnose only authenticated, same-home failures. This evidence never grants migration readiness. */
-function diagnoseUnavailable(expected: ExpectedMemoryProfile, root: string, bound: ReportedMemoryProfile): keyof typeof diagnostics {
-  const fresh = inspectProjectSelection(expected.home, root);
-  if (typeof fresh === "string") return fresh;
-  if (fresh.home !== expected.home || !matchesSelection(fresh, expected)) return "unknown";
-  if (bound.profile === undefined) return "missing-handle";
-  return matchesSelection(bound, fresh) ? "invalidated" : "selection-changed";
-}
-
 const reopen = "In the affected project, preview a session-preserving restart with ahub restart --dry-run, then run ahub restart --yes after reviewing the plan.";
 const diagnostics = {
   "unopenable": "The current project selection cannot open. Inspect the selected profile and shard.",
   "missing-handle": `The project selection now verifies. ${reopen}`,
   "invalidated": `The selection still matches and verifies. The running binding remains invalidated. ${reopen}`,
   "selection-changed": "The running binding differs from the selected profile.",
-  "unknown": "Current project selection unknown. Retry the profile check when the home is stable.",
+  "unknown": "Current project selection unknown. Retry when the memory home is stable and the registered project directory is accessible.",
 };
 
 function setDiagnosis(row: CheckedMemoryDaemon, diagnosis: keyof typeof diagnostics): void {
   row.diagnosis = diagnosis;
   if (diagnosis === "selection-changed") {
     row.nextStep = "Quiesce all consumers of this memory home and close their handles. Confirm the intended selection, reopen consumers through the session-preserving lifecycle, then run ahub memory profile-check again.";
-  } else if (diagnosis === "unknown") {
-    row.nextStep = "Check that the registered project directory exists and you can enter it. Restore the directory or your access to it if needed, then rerun ahub memory profile-check.";
   }
+}
+
+/** Diagnose only authenticated, same-home failures. This evidence never grants migration readiness. */
+function diagnoseUnavailable(expected: ExpectedMemoryProfile, row: CheckedMemoryDaemon, bound: ReportedMemoryProfile): void {
+  const fresh = inspectProjectSelection(expected.home, row.projectRoot);
+  // The receipt is a screened copy. A startup remedy can go stale after admission or migration.
+  if (bound.profile === undefined && (typeof fresh !== "string" || bound.error === MEMORY_REALM_NOT_ADMITTED && fresh !== "not-admitted")) delete bound.error;
+  if (fresh === "not-admitted") {
+    row.diagnosis = "unopenable";
+    row.reason = MEMORY_REALM_NOT_ADMITTED;
+    return;
+  }
+  let diagnosis: keyof typeof diagnostics;
+  if (typeof fresh === "string") {
+    diagnosis = fresh;
+    if (fresh === "unknown") {
+      row.nextStep = "Check that the registered project directory exists and you can enter it. Restore the directory or your access to it if needed, then rerun ahub memory profile-check.";
+    }
+  } else if (fresh.home !== expected.home || !matchesSelection(fresh, expected)) {
+    // The project was accessible, but the selection changed during the check.
+    diagnosis = "unknown";
+  } else if (bound.profile === undefined) diagnosis = "missing-handle";
+  else diagnosis = matchesSelection(bound, fresh) ? "invalidated" : "selection-changed";
+  setDiagnosis(row, diagnosis);
+  row.reason += `. ${diagnostics[diagnosis]}`;
 }
 
 /** Only a daemon's authenticated receipt can establish its running version and handle state. */
@@ -133,17 +147,13 @@ export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evid
       if (bound.profile === undefined) {
         result.ready = true; result.quiesced = true; result.reason = `memory handle ${bound.state}; quiesced`;
       } else result.reason = "running memory binding is not ready";
-      if (bound.state !== "disabled") {
-        const diagnosis = diagnoseUnavailable(expected, project.root, bound);
-        setDiagnosis(result, diagnosis);
-        result.reason += `. ${diagnostics[diagnosis]}`;
-      }
+      if (bound.state !== "disabled") diagnoseUnavailable(expected, result, bound);
       daemons.push(result); continue;
     }
     // #536: on a split home each hub is bound to its own project's shard, so compare like with like.
     let want: ExpectedMemoryProfile = expected;
     try { want = shardProfileForProject(expected.home, project.root) ?? expected; }
-    catch (e) { reject((e as Error).message === MEMORY_SPLIT_INCOMPLETE ? MEMORY_SPLIT_INCOMPLETE : "running memory binding differs from the selected profile"); continue; }
+    catch (error) { reject(memoryCause(error) ?? "running memory binding differs from the selected profile"); continue; }
     if (!matchesSelection(bound, want)) { setDiagnosis(result, "selection-changed"); reject("running memory binding differs from the selected profile"); continue; }
     result.ready = true; daemons.push(result);
   }

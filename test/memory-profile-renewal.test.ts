@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MemoryStore, memoryProjectKey, migrateShards, readEffectiveSyncPlacementWriters, readShardedSelection, realPath, resolveShardProfile } from "@staix/agent-mem";
-import { AGENT_MEM_VERSION, MEMORY_PROFILE_UNAVAILABLE, openProfileMemory, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
+import { AGENT_MEM_VERSION, MEMORY_PROFILE_UNAVAILABLE, MEMORY_REALM_NOT_ADMITTED, openProfileMemory, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
 import { VERSION } from "../src/version.ts";
 import { evaluateMemoryProfileCheck } from "../src/hub/memory-profile-check.ts";
 
@@ -38,11 +38,19 @@ test("#2157: a same-epoch writer renewal can invalidate a live binding while the
       liveness: "live", canonicalHome: memoryDir, status: { ...identity, version: VERSION, memoryProfile },
     }]).daemons[0];
     const missing = { state: "unavailable", home: memoryDir, agentMemVersion: AGENT_MEM_VERSION };
-    expect(() => openProfileMemory(options)).toThrow();
+    const refused = { ...missing, error: MEMORY_REALM_NOT_ADMITTED };
+    expect(() => openProfileMemory(options)).toThrow(MEMORY_REALM_NOT_ADMITTED);
     const before = check(missing);
+    expect(before?.reason).toContain(MEMORY_REALM_NOT_ADMITTED);
+    expect(check(refused)?.reason).toContain(MEMORY_REALM_NOT_ADMITTED);
     // An admitted extension makes the shard's inventory check re-read writer history.
     await applyRealmAdmission(memoryDir, project, { mode: "apply" });
     const after = check(missing);
+    const resumed = check(refused);
+    expect(resumed).toMatchObject({ diagnosis: "missing-handle", quiesced: true });
+    expect(resumed?.reason).toContain("ahub restart --dry-run");
+    expect(JSON.stringify(resumed)).not.toContain("--admit");
+    expect(refused.error).toBe(MEMORY_REALM_NOT_ADMITTED);
     const { store, binding } = openProfileMemory(options);
     try {
       const writer = join(root, "writer");
