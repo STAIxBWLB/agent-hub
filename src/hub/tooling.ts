@@ -12,7 +12,7 @@ export { ADDONS, addonState, isAddon, type Addon, type AddonName };
  * Executables any peer with a shell can run, and how each is told apart from another program of the same name: the
  * first one on PATH is asked for its version (bounded, no stdin), so Graphviz's `dot` is never resource admission.
  */
-const BINARIES: Record<string, { name: AddonName; version?: RegExp }> = { ripwire: { name: "ripwire" }, dot: { name: "dot-admit", version: /^dot version (\S+)/ } };
+const BINARIES: Record<string, { name: AddonName; version?: RegExp }> = { ripwire: { name: "ripwire" }, dot: { name: "dot-admit", version: /^dot version (\S+)/ }, alean: { name: "lean", version: /^alean (\S+)/ } };
 /** By resolved path and modification time: one version call per binary per process. */
 const identities = new Map<string, Promise<string | null | false>>();
 const PROBE_MS = 2000, PROBE_BYTES = 4096;
