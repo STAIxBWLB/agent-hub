@@ -4150,8 +4150,8 @@ export async function startDaemon(opts: DaemonOptions) {
     get uiAction() { return uiAction; },
     get usageRollup() { return usageRollup; },
   };
-  async function taskOpBody(by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock): Promise<string> {
-    return runTaskOpBody(daemonScope, by, op, a, inProcess, piiTurn, toolSocket);
+  async function taskOpBody(by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock, lineageTurns?: boolean): Promise<string> {
+    return runTaskOpBody(daemonScope, by, op, a, inProcess, piiTurn, toolSocket, lineageTurns);
   }
   function recoveryTaskPreface(peer: PeerId): void {
     if (recoveryPhase !== "restored") return;

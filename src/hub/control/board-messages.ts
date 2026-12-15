@@ -369,7 +369,9 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
       if (c.closed || sock.readyState !== WebSocket.OPEN || c.invocationRequests.size >= 64) return void reply({ t: "task", ok: false, error: "invocation request connection unavailable" });
       invocation = new AbortController(); c.invocationRequests.set(msg.rid, invocation);
     }
-    const dispatch = () => ds.taskOp(c.peer ?? USER, String(msg.op), msg.args ?? {}, false, false, sock);
+    // A reader without `execution_lineage_turn` gets its page built and budgeted on the shape it receives, tool calls included.
+    const legacyLineage = msg.lineageTurn !== true && LINEAGE_TOOL_NAMES.has(String(msg.op));
+    const dispatch = () => ds.taskOp(c.peer ?? USER, String(msg.op), msg.args ?? {}, false, false, sock, legacyLineage ? false : undefined);
     const run = async () => c.externalOwner ? ds.childToolAuthority.run({ by: c.peer!, current: () => ds.currentExternalTools(c, true) }, dispatch) : c.toolsOwner ? ds.childToolAuthority.run({ by: c.peer!, current: ds.captureImplementerTools(c) }, dispatch) : dispatch();
     const execute = () => (invocation ? ds.invocationRequestSignal.run({ signal: invocation.signal, current: () => {
       const live = !c.closed && sock.readyState === WebSocket.OPEN && c.invocationRequests?.get(msg.rid) === invocation;
@@ -378,8 +380,6 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
     } }, run) : run());
     if (invocation) void execute().then(text => reply({ t: "task", ok: true, text }), (error: Error) => reply({ t: "task", ok: false, error: error.message }))
       .finally(() => { if (c.invocationRequests?.get(msg.rid) === invocation) c.invocationRequests.delete(msg.rid); });
-    else if (msg.lineageTurn !== true && LINEAGE_TOOL_NAMES.has(String(msg.op)))
-      runTaskRequest(async () => JSON.stringify(lineageReply(JSON.parse(await execute()), false)));
     else runTaskRequest(execute);
     return;
 }

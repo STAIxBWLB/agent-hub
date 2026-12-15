@@ -13,7 +13,7 @@ import type { DaemonScope } from "./scope.ts";
 import { briefField, reviewTurnCard, reviewerView, specRoutingOps, visualTool } from "./hub-tool-helpers.ts";
 import { taskOpPart1 } from "./task-ops.ts";
 
-export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock): Promise<string> {
+export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock, lineageTurns?: boolean): Promise<string> {
   if (scope.startupSpecPending() && specRoutingOps.has(op)) {
     await scope.firstSpecProbe;
     // refusal:by-design world-action: routing is held by the hub until it finishes stopping or recovering.
@@ -62,7 +62,7 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
   }
   if (LINEAGE_TOOL_NAMES.has(op)) {
     const excluded = piiTurn || !!scope.turns.get(by)?.private || scope.contextPii(by) || reviewTurn || scope.reviewObserverInput(by);
-    if (op === "hub_lineage_show") return JSON.stringify(scope.executionLineageRead(by, a, piiTurn));
+    if (op === "hub_lineage_show") return JSON.stringify(scope.executionLineageRead(by, a, piiTurn, lineageTurns));
     if (excluded) throw new PreEffectToolRefusal("execution reference linking is unavailable in a private or review-observer context; retry only in a public task context");
     if (scope.stopping || scope.recoveryActive() || scope.bus.isRecoveryHeld) throw new PreEffectToolRefusal("recovery or shutdown is holding execution reference links; wait for release and retry");
     // Screening may outlive this turn. Never borrow a replacement turn, even for the same task.

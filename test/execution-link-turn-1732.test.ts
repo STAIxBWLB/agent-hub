@@ -189,3 +189,22 @@ test("#1732 a legacy reader's page is budgeted on the shape it receives, not on 
   expect(withTurn.state).toBe("available");
   expect((withTurn as { edges: readonly unknown[] }).edges.length).toBeLessThan(stripped.edges.length);
 });
+
+test("#1732 a protocol 17 tool reader's page is budgeted on the shape it receives", async () => {
+  const { old, cli, input, ordinary } = await protocol17Turn();
+  // Enough long references that the page outgrows the reader's minimum byte budget, so a `bytes` limit cuts inside it.
+  for (let index = 0; index < 7; index++) {
+    const reference = { ...input.reference, id: `https://example.invalid/${index}/${"x".repeat(200)}` };
+    const linked = await ordinary.request({ t: "lineage_link", ...input, reference });
+    expect<boolean>(linked.ok, linked.error).toBe(true);
+  }
+  const query = { taskId: input.taskId };
+  const legacy = validateLineageReply((await old.request({ t: "lineage_show", ...query })).lineage);
+  if (legacy.state !== "available") throw new Error("missing legacy page");
+  const size = Buffer.byteLength(JSON.stringify(legacy), "utf8");
+  expect(size).toBeGreaterThan(4096);
+  const budget = { ...query, bytes: size };
+  expect(validateLineageReply((await old.request({ t: "lineage_show", ...budget })).lineage)).toEqual(legacy);
+  // The tool reader reaches the same projection; budgeted with `turn` still on the rows it used to come back short.
+  expect(validateLineageReply(JSON.parse((await old.request({ t: "task", op: "hub_lineage_show", args: budget })).text).lineage)).toEqual(legacy);
+}, 30_000);

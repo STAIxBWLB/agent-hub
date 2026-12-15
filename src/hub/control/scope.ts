@@ -262,7 +262,7 @@ export interface DaemonScope {
   readonly supervisionMode: () => "off" | "shadow" | "advisory";
   readonly supervisionProposals: SupervisionProposals;
   readonly taskMemoryResult: (task: import("../../memory/brief.ts").BriefTask, cacheOnly?: boolean) => Promise<{ head?: string | undefined; items: ({ id: string; line: string; kind: "decision" | "finding" | "contract" | "fail" | "preference"; about: string[]; } | NativeItem)[]; state: "unknown" | "known"; }>;
-  readonly taskOp: (by: PeerId, op: string, a: Record<string, any>, inProcess?: boolean, piiTurn?: boolean, toolSocket?: Sock) => Promise<string>;
+  readonly taskOp: (by: PeerId, op: string, a: Record<string, any>, inProcess?: boolean, piiTurn?: boolean, toolSocket?: Sock, lineageTurns?: boolean) => Promise<string>;
   taskOpsInFlight: number;
   readonly tasks: Tasks;
   readonly taskWriteId: (value: unknown) => number | undefined;
