@@ -380,6 +380,10 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
     } }, run) : run());
     if (invocation) void execute().then(text => reply({ t: "task", ok: true, text }), (error: Error) => reply({ t: "task", ok: false, error: error.message }))
       .finally(() => { if (c.invocationRequests?.get(msg.rid) === invocation) c.invocationRequests.delete(msg.rid); });
+    // The page is already built on the legacy shape, but a link receipt is produced from the stored link, so a reader without
+    // `execution_lineage_turn` must still be shown the declared receipt. Projecting twice is a no-op.
+    else if (msg.lineageTurn !== true && LINEAGE_TOOL_NAMES.has(String(msg.op)))
+      runTaskRequest(async () => JSON.stringify(lineageReply(JSON.parse(await execute()), false)));
     else runTaskRequest(execute);
     return;
 }
