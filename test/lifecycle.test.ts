@@ -154,6 +154,7 @@ test("incompatible manifest refuses the wrong kill and preserves project state",
     writeFileSync(state, JSON.stringify({ ...status, protocol: 6 }));
     const result = await cli(root, ["kill"]);
     expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("hub protocol 6");
     expect(existsSync(state)).toBe(true);
   } finally {
     if (pid) { try { process.kill(pid, "SIGCONT"); } catch {} }
