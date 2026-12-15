@@ -62,12 +62,12 @@ export const AGENT_MEM_REFUSAL: string | undefined = loadedAgentMem.valid ? unde
 export const MEMORY_PROFILE_UNAVAILABLE = "memory profile unavailable; inspect the selector and generation state, run ahub memory profile-check";
 const UNAVAILABLE = MEMORY_PROFILE_UNAVAILABLE;
 /** agent-mem#15 T2: a split marker that is not active (captured, malformed) is never read as an empty or legacy store. */
+// used-by: test/memory-profile-shards.test.ts
 export const MEMORY_SPLIT_INCOMPLETE = "memory home has a curated split that is not active; finish it with amem migrate --shards --resume, then restart the hub";
 /**
  * #2155: this project is outside the active sync placement inventory, so it has no curated shard and shared memory is off.
  * Admission is a person step in agent-mem; a restart alone can never help.
  */
-// used-by: test/memory-profile-shards.test.ts
 export const MEMORY_REALM_NOT_ADMITTED = "this project is not admitted to the active sync placement inventory, so shared memory is off; preview admission with amem migrate --sync-placement --admit . --dry-run in the project directory, apply it after review, then restart the hub";
 /** The closed, path-free memory causes a caller may print as-is; every other failure keeps the generic text (#2155). */
 const MEMORY_CAUSES: readonly string[] = [
