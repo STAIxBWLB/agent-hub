@@ -8,7 +8,7 @@ import { MemoryStore, appendAlias, appendLifecycle, memoryProjectKey, migrateSha
 import { realPath } from "../src/hub/project.ts";
 import { MEMORY_PROFILE_UNAVAILABLE, MEMORY_REALM_NOT_ADMITTED, MEMORY_SPLIT_INCOMPLETE, bindProfileMemory, memoryCause, memoryProjectFor, memoryProjectForStore, openProfileMemory, profileOpenCause, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
 import { hubMemoryRow } from "../src/cli/doctor-memory-profile.ts";
-import { evaluateMemoryProfileCheck, formatMemoryProfileCheck, type ProfileEvidence } from "../src/hub/memory-profile-check.ts";
+import { checkMemoryProfiles, evaluateMemoryProfileCheck, formatMemoryProfileCheck, type ProfileEvidence } from "../src/hub/memory-profile-check.ts";
 import { goalCommand, memoryCommand } from "../src/cli/memory.ts";
 
 const A = "github.com/example/hub-a", B = "github.com/example/hub-b", C = "github.com/example/hub-new";
@@ -349,15 +349,14 @@ test("#2157: a retained profile lock preserves only the base selector's fixed mi
     ["prune", "An interrupted or still-running public-prune view migration retains profile.lock; wait for it to finish or run amem migrate --public-prune-view --resume."],
     ["activation", "An interrupted or still-running sync-placement activation retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only while both markers retain their original v2 bytes."],
     ["renewal", "An interrupted or still-running writer-inventory renewal retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only before the first commit-log byte."],
-    ["staging", MEMORY_SPLIT_INCOMPLETE],
+    ["staging", "An interrupted or still-running writer-inventory renewal retains profile.lock and unpublished intent staging; run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply."],
     ["plain", unknown],
   ] as const;
   for (const [state, expected] of cases) {
     const { home, memory } = seeded();
     const write = (name: string, data: object) => writeFileSync(join(memory, name), JSON.stringify(data), { mode: 0o600 });
     write("profile.lock", owner);
-    // With shards.json the host maps a refused split read to MEMORY_SPLIT_INCOMPLETE, including a torn v3 pair.
-    // Without it, the public selector can emit a fixed intent diagnostic directly.
+    // A torn v3 pair can carry a more specific recovery instruction than the split fallback.
     switch (state) {
       case "captured": write("shards.json", { schema: "agent-mem.shards/v1", generation, phase: "captured", selectorRevision: "absent" }); break;
       case "prune": write("public-prune-view.intent.json", { schema: "agent-mem.public-prune-activation/v1", home: memory, generation }); break;
@@ -375,6 +374,10 @@ test("#2157: a retained profile lock preserves only the base selector's fixed mi
       case "plain": write("profile.json", {}); break;
     }
     expect(() => selectedMemoryProfile({ home })).toThrow(new Error(expected));
+    if (state === "staging") {
+      expect(() => agentMem.readShardedSelection(memory)).toThrow(new Error(expected));
+      expect(() => openProfileMemory({ home, project: A })).toThrow(new Error(expected));
+    }
     if (state === "captured") {
       expect(() => openProfileMemory({ home, project: A })).toThrow(MEMORY_SPLIT_INCOMPLETE);
       const selected = { home: memory, profile: "shared-v1", selectorRevision: "absent" } as const;
@@ -408,6 +411,46 @@ test("#2157: a malformed selector gives a safe next step and leaves the selector
   expect(readFileSync(selector, "utf8")).toBe("{private-selector-detail");
 });
 
+test("#2157: the package's curated read gate takes precedence over both restart diagnoses", async () => {
+  const { home, memory } = seeded();
+  const selected = selectedMemoryProfile({ home });
+  const missing = { home: memory, state: "unavailable", error: MEMORY_REALM_NOT_ADMITTED };
+  const check = (reported: object) => {
+    const item = hubEvidence(home, home, { ...reported });
+    return checkMemoryProfiles(selected, { registryHome: home, projects: [item.project], probe: async () => item });
+  };
+  const formats = join(memory, "formats.json");
+  const floor = (surface: string, minReader: string) => JSON.stringify([{ surface, minReader, since: "private-detail" }]);
+  for (const [contents, remedy] of [
+    [floor("curated", "999.0.0"), "Upgrade amem to 999.0.0 or later."],
+    [floor("home", "999.0.0"), "Upgrade amem to 999.0.0 or later."],
+    [floor("curated", "999.0.0-private-detail"), "Upgrade amem to 999.0.0 or later."],
+    ["{private-detail", "Fix or restore the file"],
+  ] as const) {
+    writeFileSync(formats, contents);
+    expect(() => openProfileMemory({ home })).toThrow();
+    const before = readdirSync(memory).sort();
+    for (const receipt of [missing, { ...selected, state: "unavailable" }]) {
+      const report = await check(receipt);
+      const row = report.daemons[0]!;
+      expect(row.diagnosis).toBe("unopenable");
+      expect(row.ready).toBe(receipt === missing);
+      expect(row.reason).toContain(remedy);
+      expect(row.reason).not.toContain(memory);
+      expect(formatMemoryProfileCheck(report)).toContain(row.reason!);
+      expect(JSON.stringify(report)).not.toMatch(/private-detail|ahub restart|--admit|deactivate|FormatFloorError/);
+    }
+    expect(readdirSync(memory).sort()).toEqual(before);
+    expect(readFileSync(formats, "utf8")).toBe(contents);
+  }
+  writeFileSync(formats, floor("capture", "999.0.0"));
+  expect((await check(missing)).daemons[0]?.diagnosis).toBe("missing-handle");
+  writeFileSync(join(memory, "purge-intent.json"), "{}");
+  const pending = await check(missing);
+  expect(pending.daemons[0]?.reason).toBe("A local purge is pending; keep the home closed and use amem doctor to check status.");
+  expect(formatMemoryProfileCheck(pending)).not.toContain("ahub restart");
+});
+
 test("#2157: a damaged shard still refuses, and a verified selection never repairs a failed handle", async () => {
   const { home, memory } = seeded();
   await split(memory);
@@ -426,6 +469,7 @@ test("#2157: a damaged shard still refuses, and a verified selection never repai
     for (const receipt of [missing, invalidated]) {
       const refused = check(receipt);
       expect(refused.daemons[0]?.diagnosis).toBe("unopenable");
+      expect(refused.daemons[0]?.reason).toBe(MEMORY_PROFILE_UNAVAILABLE);
       expect(formatMemoryProfileCheck(refused)).not.toContain("ahub restart");
       expect(readFileSync(seal, "utf8")).toBe("{}");
     }

@@ -19,7 +19,7 @@ export function memoryIndexExists(memoryDir: string): boolean {
 
 // Only host-authored compatibility refusals may reach the CLI. Package metadata can contain arbitrary text.
 class AgentMemCompatibilityError extends Error {}
-const releaseLabel = (value: unknown) => typeof value === "string" && /^\d+\.\d+\.\d+$/.test(value) ? value : "unknown";
+const releaseLabel = (value: unknown) => typeof value === "string" && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(value) ? value : "unknown";
 const apiLabel = (value: unknown) => Number.isSafeInteger(value) ? value : "unknown";
 
 /** Validate metadata located through the actual imported entry, never the declared range alone. */
@@ -68,6 +68,7 @@ export const MEMORY_SPLIT_INCOMPLETE = "memory home has a curated split that is 
  * #2155: this project is outside the active sync placement inventory, so it has no curated shard and shared memory is off.
  * Admission is a person step in agent-mem; a restart alone can never help.
  */
+// used-by: test/memory-profile-shards.test.ts
 export const MEMORY_REALM_NOT_ADMITTED = "this project is not admitted to the active sync placement inventory, so shared memory is off; preview admission with amem migrate --sync-placement --admit . --dry-run in the project directory, apply it after review, then restart the hub";
 /** The closed, path-free memory causes a caller may print as-is; every other failure keeps the generic text (#2155). */
 const MEMORY_CAUSES: readonly string[] = [
@@ -76,6 +77,9 @@ const MEMORY_CAUSES: readonly string[] = [
   "An interrupted or still-running public-prune view migration retains profile.lock; wait for it to finish or run amem migrate --public-prune-view --resume.",
   "An interrupted or still-running sync-placement activation retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only while both markers retain their original v2 bytes.",
   "An interrupted or still-running writer-inventory renewal retains profile.lock; run amem migrate --sync-placement --resume, or amem migrate --sync-placement --abandon only before the first commit-log byte.",
+  "An interrupted or still-running writer-inventory renewal retains profile.lock and unpublished intent staging; run amem migrate --sync-placement --abandon, then amem migrate --sync-placement --dry-run before another apply.",
+  "A local purge is pending; keep the home closed and use amem doctor to check status.",
+  "Memory read refused [cause: home-policy-unavailable]: the configured policy could not be loaded. Run amem doctor.",
 ];
 /** True only for one of the closed causes, so a receipt never carries package text or a path (#2155). */
 export function isMemoryCause(value: unknown): value is string {
@@ -129,7 +133,8 @@ function sameProfile(a: BoundProfile, b: BoundProfile): boolean {
 const splitMarked = (home: string) => lstatSync(join(home, "shards.json"), { throwIfNoEntry: false }) !== undefined;
 /** Refuse an inactive split before any shard read, so the remedy names resume rather than the generic profile check. */
 function assertActiveSplit(home: string): void {
-  try { readShardedSelection(home); } catch { throw new Error(MEMORY_SPLIT_INCOMPLETE); }
+  try { readShardedSelection(home); }
+  catch (error) { throw new Error(memoryCause(error) ?? MEMORY_SPLIT_INCOMPLETE); }
 }
 /**
  * #2155: the same state agent-mem refuses on (`openShardStore`: a v3 selector and no `generation.json` in this project's
@@ -294,9 +299,28 @@ export function shardProfileForProject(canonicalMemoryHome: string, projectRoot:
   return receipt(resolveShardProfile(canonicalMemoryHome, { project: resolveAlias(canonicalMemoryHome, memoryProjectKey(projectRoot)) }), "ready");
 }
 
+/** #2157: run the same curated floor and purge checks as the store. With no ids the public
+ * read stops before enumerating shards or opening an index. Only the numeric release in a
+ * format error is public. The path, date and any version suffix are local input. */
+export async function curatedReadRefusal(home: string): Promise<string | undefined> {
+  try {
+    await agentMemExports.readCuratedEntries(home, [], { policy: { screen: async () => false } });
+  } catch (error) {
+    const failure = error as { code?: unknown; floor?: { minReader?: unknown } } | undefined;
+    if (failure?.code === "format_floor") {
+      const version = failure.floor?.minReader;
+      const minimum = releaseLabel(typeof version === "string" ? version.split(/[-+]/, 1)[0] : undefined);
+      if (minimum === "unknown") return "The curated format floor exceeds this reader. Upgrade amem to the minimum version recorded in formats.json or later.";
+      return `amem ${AGENT_MEM_VERSION} is below the curated format floor ${minimum}. Upgrade amem to ${minimum} or later.`;
+    }
+    if (failure?.code === "format_floor_unreadable") return "formats.json is unreadable. Fix or restore the file (it is append-only and written by a person).";
+    return memoryCause(error) ?? UNAVAILABLE;
+  }
+}
+
 /** #2157: check a fresh binding without opening a store (which can create a shard, a lease or an index).
  * A concurrent writer, uncertain project identity or a failed second fence cannot prove a stable refusal. */
-export function inspectProjectSelection(home: string, projectRoot: string): MemoryProfileReceipt | "not-admitted" | "unopenable" | "unknown" {
+export function inspectProjectSelection(home: string, projectRoot: string): MemoryProfileReceipt | { refusal: string } | "unknown" {
   try {
     assertLoadedAgentMem();
     if (!profileLockAbsent(home) || !lstatSync(home).isDirectory()) return "unknown";
@@ -312,12 +336,12 @@ export function inspectProjectSelection(home: string, projectRoot: string): Memo
         // An implicit empty profile is not evidence of a previously initialized store.
         const machine = readProfileJSON(join(home, "machine.json")) as { id?: unknown } | undefined;
         if (!machine) return "unknown";
-        if (typeof machine.id !== "string" || !/^[a-f0-9]{16}$/.test(machine.id)) return "unopenable";
+        if (typeof machine.id !== "string" || !/^[a-f0-9]{16}$/.test(machine.id)) return { refusal: UNAVAILABLE };
       }
-    } catch {
-      // A startup refusal may predate admission. Check the current, alias-resolved shard (#2155).
-      const refusal = realmNotAdmitted(home, project) ? "not-admitted" : "unopenable";
-      return profileLockAbsent(home) ? refusal : "unknown";
+    } catch (error) {
+      if (!profileLockAbsent(home)) return "unknown";
+      // Use the same admission decision as a real open, on the current alias-resolved shard.
+      return { refusal: memoryCause(profileOpenCause(home, project, error)) ?? UNAVAILABLE };
     }
     binding.assertCurrent();
     return profileLockAbsent(home) ? receipt(binding.profile, "ready") : "unknown";
