@@ -14,7 +14,6 @@ import { CONDUCTOR_TASK_OPS } from "../operational-authority.ts";
 import { MEMORY_READ_TOOLS, memoryRead, sourceRead, validateMemoryRead, validateSourceRead } from "../read-tools.ts";
 import { sdlcGh } from "../sdlc.ts";
 import { fetchSpec, specRefs } from "../spec-read.ts";
-import { publicSpecReadRows } from "../specs-telemetry.ts";
 import { compactRow, pageTasks, parseListQuery } from "../task-list-page.ts";
 import { PostEffectFailure, PreEffectToolRefusal } from "../tool-refusal.ts";
 import { createHash } from "node:crypto";
@@ -24,6 +23,14 @@ import type { Sock } from "../daemon.ts";
 import type { DaemonScope } from "./scope.ts";
 import { briefField, planStructureNotice, checkpointRefusalMessage, reviewerView, reviewCount, reviewCountLine, reviewTurnCard, handoffListView, handoffOut } from "./hub-tool-helpers.ts";
 import { taskOpPart2 } from "./task-ops-more.ts";
+
+// Proposal and acceptance can suspend. Keep the originating privacy fence even if the turn ends.
+function specNoticeFor(scope: DaemonScope, by: PeerId, held: boolean): (task: Task) => string {
+  const origin = scope.turns.get(by);
+  const excluded = held || origin?.private || origin?.attribution.pii;
+  return task => scope.tasks.specNotice(task, by, scope.event,
+    !!excluded || origin !== scope.turns.get(by) || !!origin?.private || !!origin?.attribution.pii);
+}
 
 export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a: Record<string, any>, inProcess: boolean, piiTurn: boolean, toolSocket: Sock | undefined, reviewTurn: boolean): Promise<string> {
   // Lists expose PII rows only to the on-prem worker inside a PII turn and this process: over the control WS
@@ -214,15 +221,10 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
   switch (op) {
     case "hub_specs": {
       if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "action" && key !== "paths")) throw new PreEffectToolRefusal("hub_specs accepts only action and paths");
-      const result = scope.tasks.specsRead(by, a.action, a.paths), origin = scope.turns.get(by), taskId = origin?.attribution.task;
-      const read = publicSpecReadRows(result.specs);
-      if (origin && taskId && read.length && scope.turns.get(by) === origin) {
-        try {
-          const task = scope.board.get(taskId), privateRead = origin.attribution.pii || origin.private || !!(task && scope.tasks.isPii(task));
-          const covering = scope.board.specTelemetry(taskId).specsCoveringCount;
-          const telemetry = privateRead ? { specsCoveringCount: covering, specsCovering: [], specsReadCount: read.length, specsRead: [] } : scope.board.recordSpecsRead(taskId, origin.id, read);
-          scope.event({ type: "spec_read", peer: by, task: taskId, turn: origin.id, ...telemetry, pii: privateRead, ...(origin.private ? { private: true } : {}) });
-        } catch { /* telemetry never refuses the spec read */ }
+      const origin = scope.turns.get(by), taskId = origin?.attribution.task;
+      const result = scope.tasks.specsRead(by, a.action, a.paths);
+      if (!reviewTurn && origin && taskId && result.specs && scope.turns.get(by) === origin && origin.attribution.task === taskId) {
+        scope.tasks.observeSpecRead(by, taskId, origin.id, result.specs, piiTurn || origin.attribution.pii === true, origin.private === true, scope.event);
       }
       return JSON.stringify(result);
     }
@@ -376,10 +378,11 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       return JSON.stringify(await scope.tasks.studyClose(by, a));
 
     case "hub_task_propose": {
+      const notice = specNoticeFor(scope, by, reviewTurn || piiTurn);
       const t = await scope.tasks.propose(by, a);
       const repoHint = scope.tasks.refsRepoHint(t); // #723: advice only; never part of the write
       const submodules = scope.tasks.submoduleNotice(t); // #798 D1: advice only too
-      const specs = scope.tasks.specNotice(t, by);
+      const specs = notice(t);
       const structure = planStructureNotice(scope, t);
       if (t.state === "backlog") return [line(t), specs, structure, repoHint, submodules].filter(Boolean).join("\n");
       const overlap = scope.tasks.overlaps(t, t.owner === by);
@@ -387,9 +390,10 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       return [line(t), specs, structure, scope.tasks.namedOwnerNote(t, a.owner as PeerId | undefined, by), overlap, scope.tasks.claimRoleGuidance(t, by), t.owner === by ? scope.tasks.planGuardText(t) : "", repoHint, submodules].filter(Boolean).join("\n");
     }
     case "hub_task_accept": {
+      const notice = specNoticeFor(scope, by, reviewTurn || piiTurn);
       // S1 spec acceptance and S9 plan review are checked against one task snapshot before acceptance.
       const t = await scope.tasks.acceptReviewed(by, a.id, a.plan, a.refs);
-      const specs = scope.tasks.specNotice(t, by);
+      const specs = notice(t);
       const structure = planStructureNotice(scope, t);
       // A silent cohort (issue #107): the owners' plans come with every accept, as what the newcomer works from.
       const silent = scope.tasks.silentFor(t.id);

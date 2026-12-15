@@ -876,7 +876,9 @@ export class Tasks {
       get publicMetadataText() { return host.publicMetadataText; },
       readbackAdmit: (...args) => host.readbackAdmit(...args),
       readbackCreate: input => host.d.board.readbackCreate(input),
+      reviewObserverTurn: (by, task) => host.reviewObserverTurn(by, task),
       recordSpecsCovering: (task, ids) => host.d.board.recordSpecsCovering(task, ids),
+      recordSpecsRead: (task, turn, rows) => host.d.board.recordSpecsRead(task, turn, rows),
       readbackReport: (...args) => host.d.board.readbackReport(...args),
       readbackToolInput: input => host.readbackToolInput(input),
       get repositories() { return host.repositories; },
@@ -1660,7 +1662,9 @@ export class Tasks {
   specAck(by: PeerId, id: unknown, head: unknown, acks: unknown): Promise<Task> { return this.specs.specAck(by, id, head, acks); }
 
   /** Narrow public task-path notice used by the tool response after propose/accept. */
-  specNotice(task: Task, by?: PeerId): string { return this.specs.specNotice(task, by); }
+  specNotice(...args: Parameters<SpecDomain["specNotice"]>): string { return this.specs.specNotice(...args); }
+
+  observeSpecRead(...args: Parameters<SpecDomain["observeSpecRead"]>): void { this.specs.observeSpecRead(...args); }
 
   specsRead(by: PeerId, action: "check" | "covers", rawPaths: unknown = []): Record<string, unknown> { return this.specs.specsRead(by, action, rawPaths); }
 

@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import { readSync } from "node:fs";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
+import { isRecord, sha256Hex } from "../primitives.ts";
 
 export interface SpecReadRow { id: string; sha256: string }
 export interface SpecTelemetry {
@@ -11,23 +11,57 @@ export interface SpecTelemetry {
 }
 
 export const MAX_SPECS = 64;
-export const SPEC_ID_MAX = 160;
+const SPEC_ID_MAX = 160;
 const TURN = /^[A-Za-z0-9][A-Za-z0-9.#_:-]{0,127}$/;
+const ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const SHA256 = /^[a-f0-9]{64}$/;
 
-function identifiers(value: readonly string[]): string[] {
-  return [...new Set(value.filter(id => typeof id === "string" && id.trim() && id.length <= SPEC_ID_MAX))].slice(0, MAX_SPECS);
+// Markdown permits prose as an id. Never put it in the ledger or log, even when it passes the PII screen.
+function telemetryId(id: string): string {
+  return id.length <= SPEC_ID_MAX && ID.test(id) ? id : "sha256:" + sha256Hex(id);
 }
 
-function rows(value: unknown): SpecReadRow[] {
-  if (!Array.isArray(value)) throw new Error("spec read ledger is invalid");
-  const byId = new Map<string, SpecReadRow>();
-  for (const raw of value.slice(0, MAX_SPECS)) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("spec read ledger is invalid");
-    const row = raw as Record<string, unknown>;
-    if (typeof row.id !== "string" || !row.id.trim() || row.id.length > SPEC_ID_MAX || typeof row.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(row.sha256)) throw new Error("spec read ledger is invalid");
-    byId.set(row.id, { id: row.id, sha256: row.sha256 });
+function storedId(id: unknown): id is string {
+  return typeof id === "string" && id.length <= SPEC_ID_MAX && (ID.test(id) || /^sha256:[a-f0-9]{64}$/.test(id));
+}
+
+function snapshot(specsCovering: string[], specsRead: SpecReadRow[]): SpecTelemetry {
+  return { specsCoveringCount: specsCovering.length, specsCovering, specsReadCount: specsRead.length, specsRead };
+}
+
+// Database rows and public events must agree on both counts and distinct ids. Project only known fields.
+export function parseSpecTelemetry(value: unknown): SpecTelemetry | undefined {
+  if (!isRecord(value)) return;
+  const { specsCovering, specsRead } = value;
+  if (!Array.isArray(specsCovering) || specsCovering.length > MAX_SPECS || specsCovering.length !== value.specsCoveringCount
+    || !specsCovering.every(storedId) || new Set(specsCovering).size !== specsCovering.length
+    || !Array.isArray(specsRead) || specsRead.length > MAX_SPECS || specsRead.length !== value.specsReadCount) return;
+  const seen = new Set<string>(), rows: SpecReadRow[] = [];
+  for (const row of specsRead) {
+    if (!isRecord(row) || !storedId(row.id) || seen.has(row.id) || typeof row.sha256 !== "string" || !SHA256.test(row.sha256)) return;
+    seen.add(row.id);
+    rows.push({ id: row.id, sha256: row.sha256 });
   }
-  return [...byId.values()].slice(0, MAX_SPECS);
+  return snapshot(specsCovering, rows);
+}
+
+// Retain the latest digest and the most recent distinct ids, in observation order.
+export function mergeSpecReads(previous: readonly SpecReadRow[], incoming: readonly SpecReadRow[]): SpecReadRow[] {
+  const reads = new Map(previous.map(row => [row.id, row]));
+  for (const row of incoming) {
+    reads.delete(row.id);
+    reads.set(row.id, row);
+  }
+  return [...reads.values()].slice(-MAX_SPECS);
+}
+
+export function mergeSpecIds(previous: readonly string[], incoming: readonly string[]): string[] {
+  const ids = new Set(previous);
+  for (const id of incoming) {
+    ids.delete(id);
+    ids.add(id);
+  }
+  return [...ids].slice(-MAX_SPECS);
 }
 
 function taskId(value: number): number {
@@ -44,13 +78,21 @@ export function openSpecSha256(fd: number, size: number, maxBytes: number): stri
     if (!count) return undefined;
     offset += count;
   }
-  return createHash("sha256").update(bytes).digest("hex");
+  return sha256Hex(bytes);
 }
 
 export function publicSpecReadRows(value: unknown): SpecReadRow[] {
   if (!Array.isArray(value)) return [];
-  try { return rows(value.slice(0, MAX_SPECS)); } catch { return []; }
+  const rows: SpecReadRow[] = [];
+  for (const row of value) {
+    if (!isRecord(row) || typeof row.id !== "string" || !row.id.trim() || typeof row.sha256 !== "string" || !SHA256.test(row.sha256)) continue;
+    rows.push({ id: telemetryId(row.id), sha256: row.sha256 });
+  }
+  return mergeSpecReads([], rows);
 }
+
+// Neither key is a valid turn. A turn takes its own snapshot of the latest notice at its first read.
+const NOTICE = "", SUMMARY = "@";
 
 export class SpecTelemetryStore {
   constructor(private readonly db: Database) {
@@ -59,58 +101,58 @@ export class SpecTelemetryStore {
       covering_ids TEXT NOT NULL DEFAULT '[]', reads TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(task,turn))`);
   }
 
-  recordCovering(task: number, input: readonly string[]): void {
+  private load(task: number, key: string): SpecTelemetry | undefined {
+    const row = this.db.query("SELECT covering,covering_ids,reads FROM spec_read_ledger WHERE task=? AND turn=?").get(task, key) as
+      { covering: number; covering_ids: string; reads: string } | null;
+    if (!row) return;
+    const reads = JSON.parse(row.reads);
+    const parsed = parseSpecTelemetry({ specsCoveringCount: row.covering, specsCovering: JSON.parse(row.covering_ids), specsReadCount: reads?.length, specsRead: reads });
+    if (!parsed) throw new Error("spec read ledger is invalid");
+    return parsed;
+  }
+
+  private save(task: number, key: string, row: SpecTelemetry): void {
+    this.db.query(`INSERT INTO spec_read_ledger(task,turn,covering,covering_ids,reads) VALUES(?,?,?,?,?)
+      ON CONFLICT(task,turn) DO UPDATE SET covering=excluded.covering,covering_ids=excluded.covering_ids,reads=excluded.reads`)
+      .run(task, key, row.specsCoveringCount, JSON.stringify(row.specsCovering), JSON.stringify(row.specsRead));
+  }
+
+  private record(task: number, key: string, row: SpecTelemetry, batch: SpecReadRow[] = []): SpecTelemetry {
+    const prior = this.load(task, SUMMARY);
+    this.save(task, key, row);
+    // Interleaved turns may still carry an older digest for a spec read by another peer.
+    const covering = key === NOTICE ? mergeSpecIds(prior?.specsCovering ?? [], row.specsCovering) : prior?.specsCovering ?? row.specsCovering;
+    this.save(task, SUMMARY, snapshot(covering, mergeSpecReads(prior?.specsRead ?? [], batch)));
+    return row;
+  }
+
+  recordCovering(task: number, input: readonly string[]): SpecTelemetry {
     taskId(task);
-    const ids = identifiers(input);
-    this.db.query(`INSERT INTO spec_read_ledger(task,turn,covering,covering_ids,reads) VALUES(?,'',?,?,'[]')
-      ON CONFLICT(task,turn) DO UPDATE SET covering=excluded.covering,covering_ids=excluded.covering_ids`).run(task, ids.length, JSON.stringify(ids));
+    const ids = mergeSpecIds([], input.filter(id => id.trim()).map(telemetryId));
+    return this.db.transaction(() => this.record(task, NOTICE, snapshot(ids, [])))();
   }
 
   recordRead(task: number, turn: string, input: readonly SpecReadRow[]): SpecTelemetry {
     taskId(task);
     if (!TURN.test(turn)) throw new Error("spec read ledger turn is invalid");
-    const read = rows([...input]);
-    const write = this.db.transaction(() => {
-      const current = this.db.query("SELECT reads FROM spec_read_ledger WHERE task=? AND turn=?").get(task, turn) as { reads: string } | null;
-      const merged = current ? rows([...rows(JSON.parse(current.reads)), ...read].slice(-MAX_SPECS)) : read;
-      const covering = this.covering(task);
-      this.db.query(`INSERT INTO spec_read_ledger(task,turn,covering,covering_ids,reads) VALUES(?,?,?,?,?)
-        ON CONFLICT(task,turn) DO UPDATE SET covering=excluded.covering,covering_ids=excluded.covering_ids,reads=excluded.reads`)
-        .run(task, turn, covering.count, JSON.stringify(covering.ids), JSON.stringify(merged));
-    });
-    write();
-    return this.get(task, turn);
+    const read = parseSpecTelemetry(snapshot([], mergeSpecReads([], input)));
+    if (!read) throw new Error("spec read ledger is invalid");
+    return this.db.transaction(() => {
+      const prior = this.load(task, turn);
+      const ids = prior?.specsCovering ?? this.load(task, NOTICE)?.specsCovering ?? [];
+      return this.record(task, turn, snapshot(ids, mergeSpecReads(prior?.specsRead ?? [], read.specsRead)), read.specsRead);
+    })();
   }
 
-  private covering(task: number): { count: number; ids: string[] } {
-    const row = this.db.query("SELECT covering,covering_ids FROM spec_read_ledger WHERE task=? AND turn=''").get(task) as { covering: number; covering_ids: string } | null;
-    if (!row) return { count: 0, ids: [] };
-    const ids = identifiers(JSON.parse(row.covering_ids));
-    return { count: row.covering, ids };
-  }
-
-  private parse(row: { reads: string } | null, covering: { count: number; ids: string[] }): SpecTelemetry {
-    const read = row ? rows(JSON.parse(row.reads)) : [];
-    return { specsCoveringCount: covering.count, specsCovering: covering.ids, specsReadCount: read.length, specsRead: read };
+  coveringCount(task: number): number {
+    const row = this.db.query("SELECT covering FROM spec_read_ledger WHERE task=? AND turn=?").get(taskId(task), NOTICE) as { covering: number } | null;
+    if (!row) return 0;
+    if (!Number.isSafeInteger(row.covering) || row.covering < 0 || row.covering > MAX_SPECS) throw new Error("spec read ledger is invalid");
+    return row.covering;
   }
 
   get(task: number, turn?: string): SpecTelemetry {
-    taskId(task);
-    const covering = this.covering(task);
-    if (turn !== undefined) {
-      if (!TURN.test(turn)) throw new Error("spec read ledger turn is invalid");
-      return this.parse(this.db.query("SELECT covering,reads FROM spec_read_ledger WHERE task=? AND turn=?").get(task, turn) as { covering: number; reads: string } | null, covering);
-    }
-    const stored = this.db.query("SELECT reads FROM spec_read_ledger WHERE task=? AND turn<>'' ORDER BY turn").all(task) as { reads: string }[];
-    const byId = new Map<string, SpecReadRow>();
-    for (const row of stored) {
-      for (const read of rows(JSON.parse(row.reads))) {
-        byId.set(read.id, read);
-        if (byId.size === MAX_SPECS) break;
-      }
-      if (byId.size === MAX_SPECS) break;
-    }
-    const read = [...byId.values()];
-    return { specsCoveringCount: covering.count, specsCovering: covering.ids, specsReadCount: read.length, specsRead: read };
+    if (turn !== undefined && !TURN.test(turn)) throw new Error("spec read ledger turn is invalid");
+    return this.load(taskId(task), turn ?? SUMMARY) ?? snapshot([], []);
   }
 }

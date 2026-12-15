@@ -11,7 +11,8 @@ import { assign, isRemotePeerId, ownerRoleOfClass } from "./routing.ts";
 import { canonicalStage, carriedSpecAcceptance, localSupersedingTask, readSpecEdit, sdlcConfig, sdlcGh, sdlcReceipt, specState, SPEC_STATE_TEXT, stageDefinition, storedSpecAcceptance, type SdlcGh, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { missingReadbackRefs, type SpecReadbackReport } from "./spec-readback.ts";
 import { DEFAULT_SPECS_CONFIG } from "./specs-config.ts";
-import { MAX_SPECS } from "./specs-telemetry.ts";
+import { publicSpecReadRows } from "./specs-telemetry.ts";
+import type { HubEvent } from "./events.ts";
 import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import type { TaskRepositories } from "./task-repository.ts";
 import type { Tasks, TasksDeps } from "./tasks.ts";
@@ -36,7 +37,9 @@ interface SpecHost {
   readonly publicMetadataText: Tasks["publicMetadataText"];
   readbackAdmit: (by: PeerId, check: () => void) => void;
   readbackCreate: Board["readbackCreate"];
+  reviewObserverTurn(by: PeerId, task?: number): boolean;
   recordSpecsCovering: Board["recordSpecsCovering"];
+  recordSpecsRead: Board["recordSpecsRead"];
   readbackReport: Board["readbackReport"];
   readbackToolInput: (input: unknown) => SpecReadbackReport;
   readonly repositories: TaskRepositories;
@@ -298,7 +301,7 @@ export class SpecDomain {
   }
 
   /** Narrow public task-path notice used by the tool response after propose/accept. */
-  specNotice(task: Task, by?: PeerId): string {
+  specNotice(task: Task, by?: PeerId, emit?: (event: HubEvent) => void, held = false): string {
     const config = this.d.specsConfig?.() ?? DEFAULT_SPECS_CONFIG;
     if (!config.enabled || config.review === "off" || this.host.isPii(task) || by && this.d.privateTurn?.(by)) return "";
     let report: SpecsCoverReport | undefined;
@@ -308,14 +311,34 @@ export class SpecDomain {
       || current.history.length !== task.history.length || current.owner !== task.owner || current.refs.repo !== task.refs.repo
       || JSON.stringify(current.refs.paths ?? []) !== JSON.stringify(task.refs.paths ?? [])) return "";
     if (!report) return "";
-    const covering = report.specs.filter(spec => [spec.id, spec.path, spec.title].every(value => this.host.publicMetadataText(value))).slice(0, MAX_SPECS);
-    try { this.host.recordSpecsCovering(task.id, covering.map(spec => spec.id)); }
-    catch { /* telemetry never refuses the spec notice */ }
+    const covering = report.specs.filter(spec => [spec.id, spec.path, spec.title].every(value => this.host.publicMetadataText(value)));
     const refs = covering.slice(0, 20);
+    try {
+      if (by && refs.length && !held && !this.host.reviewObserverTurn(by, task.id)) {
+        const notice = this.host.recordSpecsCovering(task.id, refs.map(spec => sanitize(spec.id)));
+        emit?.({ type: "spec_read", task: task.id, peer: by, pii: false, ...notice });
+      }
+    } catch { /* telemetry never refuses the spec notice */ }
     const lines = refs.length ? [`Specs covering these paths: ${refs.map(spec => `${spec.id} (${spec.path})`).join(", ")}`] : [];
     if (report.errors) lines.push(`Spec coverage check reports ${report.errors} error${report.errors === 1 ? "" : "s"}; run ahub specs check.`);
     if (report.truncated || report.specs.length > 20 || refs.length < Math.min(report.specs.length, 20)) lines.push("Spec coverage list truncated; run ahub specs covers for the full list.");
     return sanitize(lines.join("\n"));
+  }
+
+  observeSpecRead(by: PeerId, task: number, turn: string, specs: unknown, pii: boolean, privateTurn: boolean, emit: (event: HubEvent) => void): void {
+    try {
+      if (this.host.reviewObserverTurn(by, task)) return;
+      const rows = publicSpecReadRows(specs);
+      if (!rows.length) return;
+      const current = this.d.board.get(task);
+      if (!current) return;
+      if (pii || privateTurn || this.d.privateTurn?.(by) || this.host.isPii(current)) {
+        emit({ type: "spec_read", task, peer: by, pii: true, ...(privateTurn ? { private: true } : {}),
+          specsCoveringCount: this.d.board.specCoveringCount(task), specsCovering: [], specsReadCount: rows.length, specsRead: [] });
+        return;
+      }
+      emit({ type: "spec_read", task, peer: by, turn, batchSize: rows.length, pii: false, ...this.host.recordSpecsRead(task, turn, rows) });
+    } catch { /* advisory only, preserve the tool reply */ }
   }
 
   specsRead(by: PeerId, action: "check" | "covers", rawPaths: unknown = []): Record<string, unknown> {

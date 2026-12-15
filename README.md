@@ -166,7 +166,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
 - **Design specs.** Markdown specs with `id` and `type` frontmatter name the paths
   they govern. `ahub specs check` validates their links and reports specs that are
   stale against their covered sources, the hub names the specs covering a task, and
-  agents read them with `hub_specs`. Only a person stamps a spec as reviewed
+  agents read them with `hub_specs`. The hub records the ids it announces and
+  the spec digests returned by attributed `covers` calls. The [research export](docs/research.md#covering-spec-reads)
+  distinguishes unread guidance from missing observations and withholds private ids.
+  Only a person stamps a spec as reviewed
   (`ahub specs stamp`). Fixture-tested only so far: this repository's own specs in
   `docs/design/` are unstamped drafts ([dogfood](docs/dogfood.md#operations)).
   The [guidance variant contract](docs/design/guidance-experiments.md) defines

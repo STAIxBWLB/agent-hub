@@ -608,7 +608,8 @@ export class Board {
     return (this.db.query("SELECT revision FROM board_status_revision WHERE id=1").get() as { revision: number }).revision;
   }
 
-  recordSpecsCovering(task: number, ids: readonly string[]): void { this.specLedger.recordCovering(task, ids); }
+  recordSpecsCovering(task: number, ids: readonly string[]): SpecTelemetry { return this.specLedger.recordCovering(task, ids); }
+  specCoveringCount(task: number): number { return this.specLedger.coveringCount(task); }
   recordSpecsRead(task: number, turn: string, rows: readonly SpecReadRow[]): SpecTelemetry { return this.specLedger.recordRead(task, turn, rows); }
   specTelemetry(task: number, turn?: string): SpecTelemetry { return this.specLedger.get(task, turn); }
 

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { createHash } from "node:crypto";
-import type { SpecReadRow } from "./specs-telemetry.ts";
+import { specFields } from "./events-export-row.ts";
+import { MAX_SPECS, mergeSpecIds, mergeSpecReads, type SpecReadRow, type SpecTelemetry } from "./specs-telemetry.ts";
 import type { TurnEdits } from "./events.ts";
 import { join } from "node:path";
 import type { MemoryFigures } from "./research-memory.ts";
@@ -306,25 +306,33 @@ export function mergeBlock(task: EvidenceTask | undefined, doneAt: number | null
     doneToApprovedMs: gap(doneAt, approvedAt), approvedToMergedMs: gap(approvedAt, merge?.mergedAt ?? null) };
 }
 
-export interface SpecReadTurn {
-  specsCoveringCount: number; specsCovering: string[]; specsReadCount: number; specsRead: SpecReadRow[];
+export interface SpecReadSummary {
+  covering: string[];
+  reads: SpecReadRow[];
+  privateCovering: number;
+  privateReads: number;
 }
 
-export function specReadFigures(turns: ReadonlyMap<string, SpecReadTurn>, pii: boolean): Partial<SpecsBlock> {
-  if (!turns.size) return {};
-  let covering = 0, readCount = 0;
-  const coveringIds = new Set<string>(), read = new Map<string, SpecReadRow>();
-  for (const turn of turns.values()) {
-    covering = Math.max(covering, turn.specsCoveringCount);
-    readCount += turn.specsReadCount;
-    for (const id of turn.specsCovering) coveringIds.add(id);
-    for (const row of turn.specsRead) read.set(row.id, row);
+/** Fold in log order. A later notice cannot erase reads, and a repeated turn snapshot cannot count the same id twice. */
+export function addSpecObservation(prior: SpecReadSummary | undefined, snapshot: SpecTelemetry, hidden: boolean, batchSize?: number): SpecReadSummary {
+  const summary: SpecReadSummary = prior ?? { covering: [], reads: [], privateCovering: 0, privateReads: 0 };
+  if (hidden) {
+    summary.privateCovering = Math.max(summary.privateCovering, snapshot.specsCoveringCount);
+    summary.privateReads = Math.min(MAX_SPECS, summary.privateReads + snapshot.specsReadCount);
+  } else {
+    // A turn snapshot includes older reads. Only its trailing batch is fresh for the task.
+    // A log starting mid-turn can still supply the first known coverage.
+    if (!batchSize || !summary.covering.length) summary.covering = mergeSpecIds(summary.covering, snapshot.specsCovering);
+    summary.reads = mergeSpecReads(summary.reads, batchSize ? snapshot.specsRead.slice(-batchSize) : snapshot.specsRead);
   }
-  if (pii) return { specsCoveringCount: covering, specsReadCount: readCount, specsReadRatio: null };
-  const rows = [...read.values()], readCovering = rows.filter(row => coveringIds.has(row.id)).length;
-  return { specsCoveringCount: covering, specsReadCount: rows.length,
-    specsReadRatio: covering ? readCovering / covering : null,
-    specsRead: rows.map(row => ({ id: createHash("sha256").update(row.id).digest("hex"), sha256: row.sha256 })) };
+  return summary;
+}
+
+export function specReadFigures(summary: SpecReadSummary | undefined, pii: boolean): Partial<SpecsBlock> {
+  if (!summary) return {};
+  const { covering, reads, privateCovering, privateReads } = summary;
+  if (pii) return { specsCoveringCount: Math.max(covering.length, privateCovering), specsReadCount: Math.min(MAX_SPECS, reads.length + privateReads), specsReadRatio: null };
+  return specFields({ specsCoveringCount: covering.length, specsCovering: covering, specsReadCount: reads.length, specsRead: reads }, false);
 }
 
 /** The specs block from the latest done's report; an incomplete report is unknown, never zero. */
