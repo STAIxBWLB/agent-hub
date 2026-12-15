@@ -13,7 +13,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - `ahub lineage show` displays the turn in which a peer recorded a link for its dispatched task. The link target remains declared. Recovery checks that the target daemon can preserve observed turns (Refs #1732).
 - `ahub memory sync` skips repeated Git lookups during policy checks in projects with no hub configuration files (Refs #1260).
 - Antigravity `agy` 1.5.30 is verified: all five account-free legs (CLI surface, plugin MCP and hooks, pre-tool gating, normal close and launcher nonce) pass on a scratch copy of the installed executable (Refs #843).
-- `ahub memory profile-check` now tells you when a project selection verifies despite a missing or invalidated handle. It shows how to reopen memory with a session-preserving restart and withholds that advice when the selection fails, changes or cannot be verified (#2157).
+- `ahub memory profile-check` now suggests a session-preserving restart when the project selection verifies despite a missing or invalidated handle. If the check is inconclusive, it explains how to check project access before retrying (#2157).
 
 ## 0.64.0
 

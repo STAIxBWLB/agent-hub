@@ -231,6 +231,12 @@ test("#2157: inconclusive checks cannot prescribe a restart or promote a failed 
   status.memoryProfile = reported;
   const report = evaluateMemoryProfileCheck(selected, [item]);
   expect(report.daemons[0]).toMatchObject({ diagnosis: "unknown", ready: false });
+  const step = JSON.parse(JSON.stringify(report)).daemons[0].nextStep;
+  expect(step).toMatch(/check.*registered project directory.*restore.*access.*ahub memory profile-check/i);
+  expect(step).not.toContain(missingRoot);
+  expect(step).not.toMatch(/restart|migrate|deactivat|quiesc|unbound/i);
+  expect(formatMemoryProfileCheck(report)).toContain(step);
+  expect(report.ready).toBe(false);
   expect(formatMemoryProfileCheck(report)).not.toContain("ahub restart");
   expect(JSON.stringify(report)).not.toContain(reported.error);
   expect(existsSync(missingRoot)).toBe(false);

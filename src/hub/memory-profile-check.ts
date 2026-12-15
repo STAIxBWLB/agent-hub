@@ -103,6 +103,8 @@ function setDiagnosis(row: CheckedMemoryDaemon, diagnosis: keyof typeof diagnost
   row.diagnosis = diagnosis;
   if (diagnosis === "selection-changed") {
     row.nextStep = "Quiesce all consumers of this memory home and close their handles. Confirm the intended selection, reopen consumers through the session-preserving lifecycle, then run ahub memory profile-check again.";
+  } else if (diagnosis === "unknown") {
+    row.nextStep = "Check that the registered project directory exists and you can enter it. Restore the directory or your access to it if needed, then rerun ahub memory profile-check.";
   }
 }
 
