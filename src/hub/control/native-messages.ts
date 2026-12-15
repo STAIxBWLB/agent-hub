@@ -21,8 +21,7 @@ import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-
 import { instructedRuntimeAllowed } from "../instructed-runtime.ts";
 import { MAX_PROMPT_BYTES } from "../instruction-receipt.ts";
 import { reviewCaptureExcluded } from "../memory-policy.ts";
-import { insideRoot, matchesPolicy, policyRealPath } from "../path-policy.ts";
-import { hardLinked, isAgentConfigPath, isHubWritePath, isInstructionPath } from "../permission-paths.ts";
+import { nativeProtectedWriteReason } from "../native-write-policy.ts";
 import { eventTurnId } from "../turn-attribution.ts";
 import { ClaudeTodoSource, readAiTitle } from "../peer-doing.ts";
 import { normalizeClaudeObservation } from "../progress.ts";
@@ -191,33 +190,6 @@ export function nativeHookLaunchMessage(scope: DaemonScope, m: ControlMessage): 
   if (owner && owner.state !== "offline") return void reply({ ok: false, error: "native peer is already attached; end it in its terminal first" });
   try { return void reply({ ok: true, launchId: scope.nativeHookLaunches.begin(msg.peer, sock, typeof msg.nativeHome === "string" ? msg.nativeHome : undefined).id, instanceId: scope.instanceId }); }
   catch (error) { return void reply({ ok: false, error: (error as Error).message }); }
-}
-
-function nativeProtectedWriteReason(tool: string, input: Record<string, unknown>, projectRoot: string, protectInstructions: boolean, readOnly: string[]): string | undefined {
-  if (tool !== "Write" && tool !== "Edit" && tool !== "MultiEdit") return undefined;
-  const filePath = input.file_path;
-  if (typeof filePath !== "string" || !filePath) return undefined;
-  try {
-    const root = realPath(projectRoot), requested = resolve(root, filePath), lexical = relative(root, requested);
-    const resolvedTarget = policyRealPath(requested), canonical = relative(root, resolvedTarget);
-    const inside = (rel: string) => rel !== "" && insideRoot(rel);
-    if (isHubWritePath(resolvedTarget) || (inside(lexical) && isHubWritePath(lexical)) || (inside(canonical) && isHubWritePath(canonical))) {
-      return "agent-hub policy: .git and .agenthub paths are protected";
-    }
-    const inProject = inside(lexical) || inside(canonical);
-    if (!inProject) return undefined;
-    if ((inside(lexical) && isAgentConfigPath(lexical)) || (inside(canonical) && isAgentConfigPath(canonical))) {
-      return "agent-hub policy: agent configuration paths are protected";
-    }
-    if (protectInstructions && ((inside(lexical) && isInstructionPath(lexical)) || (inside(canonical) && isInstructionPath(canonical)))) {
-      return "agent-hub policy: instruction files are protected";
-    }
-    if (hardLinked(resolvedTarget)) return "agent-hub policy: hard-linked file writes are blocked";
-    if (matchesPolicy(root, filePath, readOnly, true)) return "agent-hub policy: path is read-only";
-    return undefined;
-  } catch {
-    return "agent-hub policy: target path could not be verified";
-  }
 }
 
 function observeNativeDoing(scope: DaemonScope, peer: PeerId, native: NativeFactsInput): void {
@@ -390,9 +362,9 @@ export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void 
     let decision: NativeHookDecision | undefined;
     if (native.event === "PreToolUse" && port.preToolPolicy === true) {
       const writeRoot = scope.executionRoot(peer) ?? scope.opts.cwd;
-      const protectedReason = nativeProtectedWriteReason(native.tool, native.input, writeRoot, scope.config.protect_instruction_files, scope.config.data?.readonly ?? []);
-      if (protectedReason) {
-        decision = { decision: "deny", reason: protectedReason };
+      const protectedWrite = nativeProtectedWriteReason(native.tool, native.input, writeRoot, scope.config.protect_instruction_files, scope.config.data?.readonly ?? []);
+      if (protectedWrite) {
+        decision = protectedWrite;
       } else {
         try {
           const classes = claudeActionClasses(scope.actionBudgets, native.tool, native.input, writeRoot, scope.floorFacts(peer));

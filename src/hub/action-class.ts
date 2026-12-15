@@ -6,8 +6,8 @@ export type ActionClass = typeof ACTION_CLASSES[number];
 
 const SHELL_TOOLS = new Set(["bash", "shell", "shell_command", "exec_command", "run_shell_command"]);
 const LIMIT = 16_384;
-/** `nested`: the commands of each substitution in the segment (`$(...)`, a backtick). They run in a subshell, so their `cd` never moves the outer cwd. */
-type Command = { words: string[]; outputs: string[]; nested?: Command[][]; /** A redirect of any kind (`>`, `>>`, `<`, `>|`): its target is not recorded as a word, so a caller that needs to know whether the command writes anything must count it. */ redirected?: true };
+/** `nested`: the commands of each substitution in the segment (`$(...)`, a backtick). They run in a subshell, so their `cd` never moves the outer cwd. `writes`: every redirect target the command writes (`>`, `>|`, `>>`); `outputs` keeps the `>` and `>|` ones, which the destroy rule reads. */
+type Command = { words: string[]; outputs: string[]; writes?: string[]; nested?: Command[][]; /** A redirect of any kind (`>`, `>>`, `<`, `>|`): its target is not recorded as a word, so a caller that needs to know whether the command writes anything must count it. */ redirected?: true };
 
 /** Bound the whole input before accepting any prefix, including unsupported suffixes. */
 function segmentLimit(text: string): boolean {
@@ -105,16 +105,17 @@ function expansion(text: string, at: number, quoted: boolean, nest = 0): { end: 
 function commands(text: string, nest = 0): Command[] | undefined {
   if (text.length > LIMIT || text.includes("\0") || !segmentLimit(text)) return;
   const result: Command[] = [];
-  let words: string[] = [], outputs: string[] = [], word = "", active = false, quote = "";
-  let redirect: false | "overwrite" | "skip" = false, redirected = false;
+  let words: string[] = [], outputs: string[] = [], writes: string[] = [], word = "", active = false, quote = "";
+  let redirect: false | "overwrite" | "append" | "skip" = false, redirected = false;
   const flush = () => {
     if (!active) return;
+    if (redirect === "overwrite" || redirect === "append") writes.push(word);
     if (redirect === "overwrite") outputs.push(word);
     else if (!redirect) words.push(word);
     word = ""; active = false; redirect = false;
   };
   let nested: Command[][] = [];
-  const finish = () => { flush(); if (words.length || outputs.length || nested.length) result.push({ words, outputs, ...(nested.length ? { nested } : {}), ...(redirected ? { redirected: true as const } : {}) }); words = []; outputs = []; nested = []; redirected = false; };
+  const finish = () => { flush(); if (words.length || outputs.length || writes.length || nested.length) result.push({ words, outputs, ...(writes.length ? { writes } : {}), ...(nested.length ? { nested } : {}), ...(redirected ? { redirected: true as const } : {}) }); words = []; outputs = []; writes = []; nested = []; redirected = false; };
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (quote === "'") { if (c === "'") quote = ""; else word += c; continue; }
@@ -149,7 +150,7 @@ function commands(text: string, nest = 0): Command[] | undefined {
         if (!duplicate) return result;
         i += 1 + duplicate[0].length; continue;
       }
-      redirect = c === "<" || text[i + 1] === ">" ? "skip" : "overwrite";
+      redirect = c === "<" ? "skip" : text[i + 1] === ">" ? "append" : "overwrite";
       redirected = true;
       if (text[i + 1] === ">" || text[i + 1] === "|") i++;
       continue;
@@ -748,4 +749,23 @@ export function classifyAction(tool: string, args: unknown, executionRoot: strin
     }
   }
   return ACTION_CLASSES.filter(value => found.has(value));
+}
+
+/** The write targets a shell call's redirects name, and every other word it runs: undefined when the call is not a shell, is unreadable, or does not parse. */
+export function shellCommandTargets(tool: string, args: unknown): { writes: string[]; words: string[] } | undefined {
+  if (!SHELL_TOOLS.has(tool.toLowerCase())) return undefined;
+  const input = object(args), raw = input?.command ?? input?.cmd;
+  if (typeof raw !== "string") return undefined;
+  const parsed = commands(raw);
+  if (!parsed) return undefined;
+  const writes = new Set<string>(), words = new Set<string>();
+  const collect = (commands: Command[]) => {
+    for (const command of commands) {
+      for (const target of command.writes ?? []) writes.add(target);
+      for (const word of command.words) words.add(word);
+      for (const group of command.nested ?? []) collect(group);
+    }
+  };
+  collect(parsed);
+  return { writes: [...writes], words: [...words] };
 }

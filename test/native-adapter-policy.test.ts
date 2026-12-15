@@ -41,7 +41,7 @@ const expected: Record<string, string> = {
   "local": "faef3d4ef880b04cf025e9798b73a794ffe0c3dbaef85c1707fa6fef63c44a3b",
   "qwen": "c8b554298788efb4484c155710bca669e6bf7ad594709f12d69171bc2cba0918",
   "jcode": "fc33ca6b6e350af9acfc371f1b35c532330478caae6cf48ab0317d132c45bc3c",
-  "agy": "dae2d70517c52b799c04dc14a95901107845b644686966236ee3dd25694605d1",
+  "agy": "dbb0ab824c49d7ad0355f47bdcfb6ef49eff12822a49e5dee10c5ea7316a2ea9",
   "agy:reviewer": "3375f01465d1f0e67c827277ca9d187d3646d3bce5f22169d7c5009dd0548115"
 };
 

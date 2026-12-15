@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ACTION_CLASSES, classifyAction, type ActionClass } from "../src/hub/action-class.ts";
+import { ACTION_CLASSES, classifyAction, shellCommandTargets, type ActionClass } from "../src/hub/action-class.ts";
 
 const root = "/work/project";
 const cases: Array<[string, ActionClass[]]> = [
@@ -497,3 +497,20 @@ for (const [command, expected] of r3Cases) {
     expect(classifyAction("Bash", { command }, root)).toEqual(expected);
   });
 }
+
+test("#1280 shell redirect targets: writes records > and >> while outputs keeps the destroy rule's targets", () => {
+  const targets = (command: string) => shellCommandTargets("Bash", { command });
+  // `>` and `>|` are writes and stay outputs of the destroy rule; `>>` was never an output and is a write now.
+  expect(targets("printf x > a.txt")).toEqual({ writes: ["a.txt"], words: ["printf", "x"] });
+  expect(targets("printf x >| a.txt")).toEqual({ writes: ["a.txt"], words: ["printf", "x"] });
+  expect(targets("printf x >> a.txt")).toEqual({ writes: ["a.txt"], words: ["printf", "x"] });
+  // A read redirect names no write; a substitution's own writes count.
+  expect(targets("cat < a.txt")).toEqual({ writes: [], words: ["cat"] });
+  // A substitution's words are judged too, and the outer word that held it is opaque.
+  expect(targets("echo $(printf y > b.txt)")).toEqual({ writes: ["b.txt"], words: ["echo", "\0", "printf", "y"] });
+  // An expansion is opaque, not a path the policy may read.
+  expect(targets("printf x > \"$TARGET\"")?.writes).toEqual(["\0"]);
+  // Only a shell call has shell targets, and an unreadable command has none.
+  expect(shellCommandTargets("Write", { file_path: "a.txt" })).toBeUndefined();
+  expect(targets(`printf x > a.txt; ${"#".repeat(17_000)}`)).toBeUndefined();
+});

@@ -352,6 +352,7 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
   writeFileSync(join(root, "ro.txt"), "readonly\n");
   writeFileSync(join(root, "hard.txt"), "original\n");
   linkSync(join(root, "hard.txt"), join(root, "hard-alias.txt"));
+  linkSync(join(root, "hard.txt"), join(home, "outside-hard-alias.txt"));
   const config = {
     ...DEFAULT_CONFIG,
     roster: { agy: true },
@@ -398,27 +399,72 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
       note: expect.stringContaining("workspace hooks fail open and native prompt enforcement is unverified"),
     });
 
-    // Protected project paths return deny; outside brain artifacts and normal project files do not.
-    for (const target of [
-      join(root, ".git/config"),
-      join(root, ".agenthub/config.json"),
-      join(root, ".agents/plugins/agent-hub/hooks.json"),
-      join(root, "ro.txt"),
-      join(root, "hard-alias.txt"),
-    ]) {
+    // Protected project paths return deny with a next step; outside brain artifacts and normal project files do not.
+    for (const [target, next] of [
+      [join(root, ".git/config"), "choose an unprotected target"],
+      [join(root, ".agenthub/config.json"), "choose an unprotected target"],
+      [join(root, ".agents/plugins/agent-hub/hooks.json"), "choose an unprotected target"],
+      [join(root, "ro.txt"), "ask the person to change the read-only setting"],
+      [join(root, "hard-alias.txt"), "choose an unprotected target"],
+      [join(home, "outside-hard-alias.txt"), "choose an unprotected target"],
+    ] as const) {
       const deniedWrite = await runHook("PreToolUse", { stepIdx: 1, toolCall: { name: "write_file", args: { Path: target, Content: "x" } } });
       expect(deniedWrite?.decision, target).toBe("deny");
-      expect(typeof deniedWrite?.reason).toBe("string");
+      expect(deniedWrite?.reason, target).toContain(next);
+      expect(deniedWrite?.reason.length, target).toBeLessThan(512);
       const deniedMulti = await runHook("PreToolUse", { stepIdx: 2, toolCall: { name: "edit_file", args: { Path: target, Edits: [{ Target: "a", Replacement: "b" }] } } });
       expect(deniedMulti?.decision, `${target} multi`).toBe("deny");
     }
+    const unverifiable = await runHook("PreToolUse", { stepIdx: 2, toolCall: { name: "write_file", args: { Path: `${root}/bad\0path`, Content: "x" } } });
+    expect(unverifiable?.decision).toBe("deny");
+    expect(unverifiable?.reason).toContain("inspect the target before retrying");
+    expect(unverifiable?.reason.length).toBeLessThan(512);
     expect(await runHook("PreToolUse", { stepIdx: 3, toolCall: { name: "write_file", args: { Path: artifact, Content: "# plan\n" } } })).toBeUndefined();
     expect(await runHook("PreToolUse", { stepIdx: 4, toolCall: { name: "write_file", args: { Path: join(root, "normal.txt"), Content: "ok\n" } } })).toBeUndefined();
+
+    for (const [command, next] of [
+      ["printf x > .git/config", "choose an unprotected target"],
+      ["printf x >> .agenthub/config.json", "choose an unprotected target"],
+      ["printf x > .agents/plugins/agent-hub/hooks.json", "choose an unprotected target"],
+      ["printf x > ro.txt", "ask the person to change the read-only setting"],
+      ["printf x > hard-alias.txt", "choose an unprotected target"],
+      [`printf x > ${join(home, "outside-hard-alias.txt")}`, "choose an unprotected target"],
+      ["printf x > \"$TARGET\"", "inspect the target before retrying"],
+    ] as const) {
+      const deniedShell = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: command } } });
+      expect(deniedShell?.decision, command).toBe("deny");
+      expect(deniedShell?.reason, command).toContain(next);
+      expect(deniedShell?.reason.length, command).toBeLessThan(512);
+    }
+    // A command that only names a protected path asks instead of denying: the hub infers no write position, so a reader asks too.
+    for (const [command, next] of [
+      ["cp normal.txt .git/config", "choose an unprotected target"],
+      ["echo x | tee -a .agenthub/config.json", "choose an unprotected target"],
+      ["cp normal.txt .agents/plugins/agent-hub/hooks.json", "choose an unprotected target"],
+      ["cp normal.txt ro.txt", "ask the person to change the read-only setting"],
+    ] as const) {
+      const askedShell = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: command } } });
+      expect(askedShell?.decision, command).toBe("force_ask");
+      expect(askedShell?.reason, command).toContain(next);
+      expect(askedShell?.reason.length, command).toBeLessThan(512);
+    }
+    // A command whose write targets the hub cannot read at all (over the parser's 16 KiB bound) asks rather than denies.
+    const unreadableShell = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: `printf x > out.txt; ${"# ".repeat(9000)}` } } });
+    expect(unreadableShell?.decision).toBe("force_ask");
+    expect(unreadableShell?.reason).toContain("inspect the target before retrying");
+    expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "printf x > normal-shell.txt" } } })).toBeUndefined();
+    expect(await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "cp normal.txt normal-copy.txt" } } })).toBeUndefined();
 
     // Instruction files are allowed when protect_instruction_files is false and denied once scoped_grants.protect_instructions is enabled.
     expect(await runHook("PreToolUse", { stepIdx: 5, toolCall: { name: "edit_file", args: { Path: join(root, "GEMINI.md"), Target: "# rules", Replacement: "# updated" } } })).toBeUndefined();
     expect((await person.request({ t: "settings_set", key: "scoped_grants.protect_instructions", value: true })).ok).toBe(true);
-    expect((await runHook("PreToolUse", { stepIdx: 5, toolCall: { name: "write_file", args: { Path: join(root, "GEMINI.md"), Content: "# blocked\n" } } }))?.decision).toBe("deny");
+    const deniedInstruction = await runHook("PreToolUse", { stepIdx: 5, toolCall: { name: "write_file", args: { Path: join(root, "GEMINI.md"), Content: "# blocked\n" } } });
+    expect(deniedInstruction?.decision).toBe("deny");
+    expect(deniedInstruction?.reason).toContain("choose an unprotected target");
+    expect(deniedInstruction?.reason.length).toBeLessThan(512);
+    const deniedShellInstruction = await runHook("PreToolUse", { stepIdx: 5, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "printf x > GEMINI.md" } } });
+    expect(deniedShellInstruction?.decision).toBe("deny");
+    expect(deniedShellInstruction?.reason).toContain("choose an unprotected target");
 
     // Always-ask action classes return force_ask on PreToolUse; ordinary shell commands return nothing.
     const forcedGit = await runHook("PreToolUse", { stepIdx: 6, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "git push --force origin main" } } });
