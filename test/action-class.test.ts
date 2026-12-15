@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACTION_CLASSES, classifyAction, shellCommandTargets, type ActionClass } from "../src/hub/action-class.ts";
+import { ACTION_CLASSES, classifyAction, type ActionClass } from "../src/hub/action-class.ts";
+import { shellCommandTargets } from "../src/hub/shell-targets.ts";
 import { nativeProtectedWriteReason } from "../src/hub/native-write-policy.ts";
 
 const root = "/work/project";

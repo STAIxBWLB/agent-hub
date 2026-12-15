@@ -1,7 +1,7 @@
 // #1280: the write policy a managed native pre-tool hook (agy) applies before a call runs. The hub's own write rules
 // live here so the control handler keeps only the decision it sends back.
 import { isAbsolute, relative, resolve } from "node:path";
-import { shellCommandTargets } from "./action-class.ts";
+import { shellCommandTargets } from "./shell-targets.ts";
 import { insideRoot, matchesPolicy, policyRealPath } from "./path-policy.ts";
 import { hardLinked, isAgentConfigPath, isHubWritePath, isInstructionPath } from "./permission-paths.ts";
 import { realPath } from "./project.ts";

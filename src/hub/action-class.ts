@@ -4,10 +4,10 @@ import { basename, isAbsolute, relative, resolve } from "node:path";
 export const ACTION_CLASSES = ["publish", "external-write", "destroy", "install"] as const;
 export type ActionClass = typeof ACTION_CLASSES[number];
 
-const SHELL_TOOLS = new Set(["bash", "shell", "shell_command", "exec_command", "run_shell_command"]);
+export const SHELL_TOOLS = new Set(["bash", "shell", "shell_command", "exec_command", "run_shell_command"]);
 const LIMIT = 16_384;
 /** `nested`: the commands of each substitution in the segment (`$(...)`, a backtick). They run in a subshell, so their `cd` never moves the outer cwd. `writes`: every redirect target the command writes (`>`, `>|`, `>>`); `outputs` keeps the `>` and `>|` ones, which the destroy rule reads. */
-type Command = { words: string[]; outputs: string[]; writes?: string[]; nested?: Command[][]; /** A redirect of any kind (`>`, `>>`, `<`, `>|`): its target is not recorded as a word, so a caller that needs to know whether the command writes anything must count it. */ redirected?: true };
+export type Command = { words: string[]; outputs: string[]; writes?: string[]; nested?: Command[][]; /** A redirect of any kind (`>`, `>>`, `<`, `>|`): its target is not recorded as a word, so a caller that needs to know whether the command writes anything must count it. */ redirected?: true };
 
 /** Bound the whole input before accepting any prefix, including unsupported suffixes. */
 function segmentLimit(text: string): boolean {
@@ -34,7 +34,7 @@ function segmentLimit(text: string): boolean {
  * An expansion (`$VAR`, `${...}`, `$(...)`, a backtick) stands in a word as this one character. The input itself may not contain it
  * (`commands` refuses a NUL), so a word has it only where the hub put it: the word's value is unknown (#762).
  */
-const OPAQUE = "\0";
+export const OPAQUE = "\0";
 const opaque = (word: string | undefined): boolean => word !== undefined && word.includes(OPAQUE);
 
 /** The index after the bracket that closes `text[at]` (`(` or `{`), quotes and nested expansions respected, or -1 when it never closes. */
@@ -103,7 +103,7 @@ function expansion(text: string, at: number, quoted: boolean, nest = 0): { end: 
 
 /** Shell words, literal where they can be read. An expansion becomes an opaque word and the commands it runs are read too; unsupported syntax discards only its unfinished segment. */
 /** `complete: false` means the tokenizer met a form it cannot read past (a here-document, an unterminated quote, an unsupported redirect): `list` is then only the prefix it collected, never the whole line. */
-function parseCommands(text: string, nest = 0): { list: Command[]; complete: boolean } | undefined {
+export function parseCommands(text: string, nest = 0): { list: Command[]; complete: boolean } | undefined {
   if (text.length > LIMIT || text.includes("\0") || !segmentLimit(text)) return;
   const result: Command[] = [], partial = () => ({ list: result, complete: false });
   let nestedIncomplete = false;
@@ -260,7 +260,7 @@ function forcedClean(words: string[]): boolean {
 }
 
 /** Peel only known transparent argv wrappers; no aliases or executable discovery. */
-function unwrapped(input: string[]): string[] {
+export function unwrapped(input: string[]): string[] {
   const words = [...input];
   for (let step = 0; step < 32; step++) {
     while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? "")) words.shift();
@@ -757,50 +757,3 @@ export function classifyAction(tool: string, args: unknown, executionRoot: strin
   return ACTION_CLASSES.filter(value => found.has(value));
 }
 
-/**
- * The write targets a shell call's redirects name, and every other word it runs: undefined when the call is not a shell, is unreadable, or
- * did not fully parse (a here-document, an unterminated quote) — unverified, never "no target". A wrapper's own string (`sh -c '...'`)
- * is read as classifyAction reads one. ponytail: past depth 2 it asks; teaching the tokenizer the unread forms is the upgrade path.
- */
-export function shellCommandTargets(tool: string, args: unknown): { writes: string[]; words: string[] } | undefined {
-  if (!SHELL_TOOLS.has(tool.toLowerCase())) return undefined;
-  const input = object(args), raw = input?.command ?? input?.cmd;
-  if (typeof raw !== "string") return undefined;
-  const parsed = parseCommands(raw);
-  if (!parsed?.complete) return undefined;
-  const writes = new Set<string>(), words = new Set<string>();
-  let unverified = false;
-  const collect = (list: Command[], depth: number): void => {
-    for (const command of list) {
-      for (const target of command.writes ?? []) writes.add(target);
-      for (const word of command.words) words.add(word);
-      const shell = unwrapped(command.words), program = basename(shell.shift() ?? "");
-      if (["sh", "bash", "zsh"].includes(program)) {
-        const rest = [...shell];
-        while (["--noprofile", "--norc"].includes(rest[0] ?? "")) rest.shift();
-        // An option the shell takes no argument for (`-x`, `-e`, `-u`, `-i`, a cluster of them) is skipped and `-o name` takes one.
-        let mode: string | undefined, unread = false;
-        for (;;) {
-          const next = rest[0];
-          if (next === undefined) { unread = true; break; }
-          if (next === "-o") { rest.shift(); if (rest.shift() === undefined) unread = true; continue; }
-          if (!/^-[A-Za-z]+$/.test(next)) { unread = true; break; }   // `--posix`, a script file, an expansion
-          if (next.includes("c")) { mode = rest.shift(); break; }
-          rest.shift();
-        }
-        if (unread || mode === undefined) unverified = true;
-        else {
-          if (rest[0] === "--") rest.shift();
-          const script = rest[0];
-          // Past the depth the classifier reads, or with no string to read, the wrapper's targets are unknown rather than none.
-          const inner = depth >= 2 || script === undefined ? undefined : parseCommands(script.replaceAll(OPAQUE, "$_"));
-          if (!inner?.complete) unverified = true;
-          else collect(inner.list, depth + 1);
-        }
-      }
-      for (const group of command.nested ?? []) collect(group, depth);
-    }
-  };
-  collect(parsed.list, 0);
-  return unverified ? undefined : { writes: [...writes], words: [...words] };
-}
