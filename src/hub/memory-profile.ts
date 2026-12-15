@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node
 import { basename, dirname, join, resolve } from "node:path";
 import {
   CandidateStore, MemoryStore, aliasLogPath, realPath, memoryHome, memoryProjectKey, openShardStore, readShardedSelection, resolveAlias, resolveProfile,
-  resolveShardProfile, shardKeyHash,
+  resolveShardProfile, shardDir, shardKeyHash,
   type BoundProfile, type ProfileInput, type StoreOptions,
 } from "@staix/agent-mem";
 import * as agentMemExports from "@staix/agent-mem";
@@ -57,6 +57,22 @@ export const MEMORY_PROFILE_UNAVAILABLE = "memory profile unavailable; inspect t
 const UNAVAILABLE = MEMORY_PROFILE_UNAVAILABLE;
 /** agent-mem#15 T2: a split marker that is not active (captured, malformed) is never read as an empty or legacy store. */
 export const MEMORY_SPLIT_INCOMPLETE = "memory home has a curated split that is not active; finish it with amem migrate --shards --resume, then restart the hub";
+/**
+ * #2155: this project is outside the active sync placement inventory, so it has no curated shard and shared memory is off.
+ * Admission is a person step in agent-mem; a restart alone can never help.
+ */
+// used-by: test/memory-profile-shards.test.ts
+export const MEMORY_REALM_NOT_ADMITTED = "this project is not admitted to the active sync placement inventory, so shared memory is off; preview admission with amem migrate --sync-placement --admit . --dry-run in the project directory, apply it after review, then restart the hub";
+/** The closed, path-free memory causes a caller may print as-is; every other failure keeps the generic text (#2155). */
+const MEMORY_CAUSES: readonly string[] = [MEMORY_SPLIT_INCOMPLETE, MEMORY_REALM_NOT_ADMITTED];
+/** True only for one of the closed causes, so a receipt never carries package text or a path (#2155). */
+export function isMemoryCause(value: unknown): value is string {
+  return typeof value === "string" && MEMORY_CAUSES.includes(value);
+}
+export function memoryCause(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : undefined;
+  return isMemoryCause(message) ? message : undefined;
+}
 /** Hub memory options: the project key selects this project's shard once the home is split. */
 /**
  * Hub memory options. `project` is the bound (alias-resolved) key; `projectKey`, when given, is the raw key it came
@@ -102,6 +118,27 @@ const splitMarked = (home: string) => lstatSync(join(home, "shards.json"), { thr
 /** Refuse an inactive split before any shard read, so the remedy names resume rather than the generic profile check. */
 function assertActiveSplit(home: string): void {
   try { readShardedSelection(home); } catch { throw new Error(MEMORY_SPLIT_INCOMPLETE); }
+}
+/**
+ * #2155: the same state agent-mem refuses on (`openShardStore`: a v3 selector and no `generation.json` in this project's
+ * shard), read here without creating a lease, lock or shard. Anything unreadable answers false, so the generic text stays.
+ */
+function realmNotAdmitted(home: string, project: string | undefined): boolean {
+  if (project === undefined || !splitMarked(home)) return false;
+  try {
+    const selector: unknown = JSON.parse(readFileSync(join(home, "profile.json"), "utf8"));
+    if (!selector || typeof selector !== "object" || (selector as { schema?: unknown }).schema !== "agent-mem.profile/v3") return false;
+    return lstatSync(join(shardDir(home, project), "generation.json"), { throwIfNoEntry: false }) === undefined;
+  } catch { return false; }
+}
+/**
+ * #2155: the one place that turns a failed shard open into the admission cause, and only in that state. Pure, so the mapping
+ * is provable without a placement-active home; every other failure is returned unchanged. `home` is the canonical memory
+ * directory `homeFor` resolves (`<memory root>/memory`), not a caller's `opts.home`.
+ */
+// used-by: test/memory-profile-shards.test.ts
+export function profileOpenCause(home: string, project: string | undefined, error: unknown): unknown {
+  return realmNotAdmitted(home, project) ? new Error(MEMORY_REALM_NOT_ADMITTED) : error;
 }
 /**
  * The one profile a binding may hold: this project's shard on a split home, the selected profile otherwise.
@@ -364,7 +401,9 @@ export function openProfileMemory(opts: ProfileMemoryOptions = {}, onUnavailable
     if (!project) throw new Error(UNAVAILABLE);
     // The canonical memory directory the binding resolves: a lexical home (a symlinked AGENTHUB_HOME or memory dir)
     // would give the shard a different profile.home and dir than the binding compares against.
-    raw = openShardStore({ ...storeOptions, home: undefined, memoryDir: home, project });
+    try { raw = openShardStore({ ...storeOptions, home: undefined, memoryDir: home, project }); }
+    // #2155: name the admission step instead of generic restart advice; every other failure keeps its own error.
+    catch (error) { const cause = profileOpenCause(home, project, error); if (cause !== error) throw cause; throw error; }
     try { binding = new MemoryProfileBinding(opts, onUnavailable); }
     catch (error) { raw.close(); throw error; }
   } else {

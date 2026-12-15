@@ -36,6 +36,7 @@ import { type PeerRow } from "../status-lines.ts";
 import { memoryStaleAnchorsCommand } from "../memory.ts";
 import { formatMemoryStaleAnchors } from "../../hub/memory-stale-anchors.ts";
 import { AGENT_MEM_REFUSAL, AGENT_MEM_VERSION } from "../../hub/memory-profile.ts";
+import { hubMemoryRow } from "../doctor-memory-profile.ts";
 import { asciiMarkers } from "../console-state.ts";
 import { renderDoctor, renderOrphanCleanup, type DoctorCheck } from "../output.ts";
 import { readSdlcFile, sdlcDoctorRow } from "../sdlc-doctor.ts";
@@ -145,6 +146,9 @@ export async function run(context: CommandContext) {
           daemonVersion = status.version; // Authenticated reply, never the unauthenticated disk manifest.
           const pending = Object.values(status.peers as Record<string, PeerRow>).reduce((n, peer) => n + (peer.needsReview ?? 0), 0);
           row(!status.deliveryError && pending === 0, "delivery recovery", status.deliveryError ?? (pending ? `${pending} deliveries need review; run ahub queue list` : "journal healthy; no deliveries need review"));
+          // #2155 AC2: an unbound hub names its cause and next step here too, and keeps its designed fail-open state a warning.
+          const hubMemory = hubMemoryRow(status.memoryProfile);
+          if (hubMemory) row(hubMemory.ok, hubMemory.name, hubMemory.detail);
           // #285 AC10: where Kimi's number comes from, and whether the hub can trust it right now. An older hub answers without `kimiSource`: no row, not a failure.
           const quota = await hub.request({ t: "budget" });
           const kimiRow = quota.ok ? kimiSourceRow(quota.kimiSource) : undefined;

@@ -25,7 +25,7 @@ const AHUB_NAMES = { memory: "ahub memory", goal: "ahub goal" };
 import { mentionsPrivatePath, promotionScreen, withoutPii } from "../hub/memory-policy.ts";
 import { currentRouting, detectSignals } from "../hub/routing.ts";
 import { loadConfig } from "../hub/config.ts";
-import { bindProfileMemory, memoryProjectFor, memoryProjectForStore, openProfileMemory, MemoryProfileBinding, MEMORY_PROFILE_UNAVAILABLE, MEMORY_SPLIT_INCOMPLETE, type MemoryProfileReceipt, type ProfileMemoryOptions } from "../hub/memory-profile.ts";
+import { bindProfileMemory, memoryProjectFor, memoryProjectForStore, openProfileMemory, MemoryProfileBinding, MEMORY_PROFILE_UNAVAILABLE, memoryCause, type MemoryProfileReceipt, type ProfileMemoryOptions } from "../hub/memory-profile.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows, projectMemorySyncText } from "../hub/memory-sync-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, type WriterRefusal } from "../hub/memory-sync-attestation.ts";
 import { memorySyncNextStep, memorySyncProgress, memorySyncRealmMayHavePublished, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
@@ -147,7 +147,7 @@ function writerRefusalJson(text: string | undefined, refusal: WriterRefusal): st
 /** Bind each command at entry; the CLI closes default opens and injected stores remain caller-owned. */
 function commandStores(provided: MemoryStore | undefined, options: ProfileMemoryOptions, cwd: string) {
   try { return { ...(provided ? bindProfileMemory(provided, undefined, memoryProjectKey(cwd)) : openProfileMemory(options)), owned: !provided }; }
-  catch (error) { throw new Error(error instanceof Error && error.message === MEMORY_SPLIT_INCOMPLETE ? error.message : MEMORY_PROFILE_UNAVAILABLE); }
+  catch (error) { throw new Error(memoryCause(error) ?? MEMORY_PROFILE_UNAVAILABLE); }
 }
 /** What a JSON receipt may carry for an agent (#1522): the kind, state and generation prefix, never the home path, selector, version or skip totals the person sees. */
 const shownReceipt = (profile: MemoryProfileReceipt | undefined, person: boolean) =>

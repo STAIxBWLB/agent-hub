@@ -5,7 +5,7 @@ import { ControlClient, readControl, type ControlDescriptor } from "./control-cl
 import { canonicalPath, hubHome, realPath } from "./project.ts";
 import { processLiveness, type Liveness } from "../pi/process-signature.ts";
 import type { Project } from "./registry.ts";
-import { MEMORY_SPLIT_INCOMPLETE, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
+import { MEMORY_SPLIT_INCOMPLETE, isMemoryCause, shardProfileForProject, type UnboundMemoryProfileReceipt } from "./memory-profile.ts";
 import { isRecord as object } from "../primitives.ts";
 
 // used-by: test/memory-profile-check.test.ts
@@ -61,7 +61,9 @@ function receipt(value: unknown): ReportedMemoryProfile | undefined {
   if (!object(value) || typeof value.home !== "string" || !value.home || value.home.length > 4096 || typeof value.agentMemVersion !== "string") return undefined;
   if (!Object.hasOwn(value, "profile") && ["disabled", "unavailable"].includes(String(value.state))) {
     if (["generation", "selectorRevision", "skippedRows"].some(field => Object.hasOwn(value, field))) return undefined;
-    return { home: value.home, agentMemVersion: value.agentMemVersion, state: value.state as UnboundMemoryProfile["state"] };
+    // #2155: an unbound daemon may name the cause it recorded, but only a closed one; raw package text and paths never pass.
+    return { home: value.home, agentMemVersion: value.agentMemVersion, state: value.state as UnboundMemoryProfile["state"],
+      ...(isMemoryCause(value.error) ? { error: value.error } : {}) };
   }
   if (!["shared-v1", "generation"].includes(String(value.profile)) || !["ready", "stale", "unavailable"].includes(String(value.state)) || !revision(value.selectorRevision)
     || value.profile === "generation" && (typeof value.generation !== "string" || !/^[a-f0-9]{32}$/.test(value.generation))
@@ -94,7 +96,8 @@ export function evaluateMemoryProfileCheck(expected: ExpectedMemoryProfile, evid
     result.scope = "same-home";
     if (!result.hubVersion || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(result.hubVersion) || !generationCapable(bound.agentMemVersion)) { reject("running memory library does not confirm generation support"); continue; }
     if (bound.profile === undefined) {
-      result.ready = true; result.quiesced = true; result.reason = `memory handle ${bound.state}; quiesced`; daemons.push(result); continue;
+      // #2155: when the daemon recorded a closed cause, the row names it and its next step instead of a bare quiesce notice.
+      result.ready = true; result.quiesced = true; result.reason = bound.error ?? `memory handle ${bound.state}; quiesced`; daemons.push(result); continue;
     }
     if (bound.state !== "ready") { reject("running memory binding is not ready"); continue; }
     // #536: on a split home each hub is bound to its own project's shard, so compare like with like.
@@ -171,7 +174,10 @@ export async function checkMemoryProfiles(expected: ExpectedMemoryProfile, optio
 }
 
 export function formatMemoryProfileCheck(result: MemoryProfileCheck): string {
-  const lines = [`memory profile-check: ${result.ready ? "ready" : "not ready"}`, `home: ${result.expected.home}`, `selected: ${result.expected.profile}${result.expected.generation ? ` ${result.expected.generation}` : ""}`];
+  // #2155 AC5: `ready` means the checked hubs open a profile; unbound hubs are fail-open and counted so it is not read as
+  // "every hub has memory". The exit code stays 0 for them (docs/agent-notes/daemon.md records the decision).
+  const unbound = result.daemons.filter(row => row.quiesced).length;
+  const lines = [`memory profile-check: ${result.ready ? "ready" : "not ready"}${unbound ? ` (${unbound} unbound)` : ""}`, `home: ${result.expected.home}`, `selected: ${result.expected.profile}${result.expected.generation ? ` ${result.expected.generation}` : ""}`];
   if (result.registryHome) lines.push(`registry inventory: ${result.registryHome}`, "scope: this registry only; check other custom registries separately before migration");
   if (result.reason) lines.push(result.reason);
   for (const row of result.daemons) lines.push(`${row.projectId} pid:${row.pid ?? "unknown"} hub:${row.hubVersion ?? "unknown"} agent-mem:${row.agentMemVersion ?? "unknown"} ${row.quiesced ? "unbound" : row.memoryProfile?.profile ?? "unknown"}${row.memoryProfile?.generation ? ` ${row.memoryProfile.generation}` : ""}: ${row.quiesced ? row.reason : row.ready ? "ready" : row.reason ?? "not ready"}`);

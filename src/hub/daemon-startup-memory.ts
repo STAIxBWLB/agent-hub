@@ -4,7 +4,7 @@ import type { Board } from "./board.ts";
 import type { ControlWriteTelemetry } from "./control-write-trace.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { HubConfig } from "./config.ts";
-import { MEMORY_SPLIT_INCOMPLETE, memoryProjectFor, openProfileMemory, type MemoryProfileBinding } from "./memory-profile.ts";
+import { memoryCause, memoryProjectFor, openProfileMemory, type MemoryProfileBinding } from "./memory-profile.ts";
 import { promotionScreen, withoutPii } from "./memory-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";
 import { LOCAL_SYNC_FAILURE, classifyMemorySyncFailure, effectiveMemorySyncIntervalMin, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncFailureLine,
@@ -71,7 +71,7 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
       const m = /#(\d+)@(\d+)$/.exec(key), t = m ? scope.board.get(Number(m[1])) : undefined;
       return t && String(t.created) === m![2] ? [...(t.refs.paths ?? []), ...(t.plan?.paths ?? [])] : [];
     }, () => currentMemorySyncPolicy()) }, memoryUnavailable); memoryStore = opened.store; memoryBinding = opened.binding; startupCleanup.push(() => opened.store.close()); }
-    catch (error) { if (!scope.memoryProblem) memoryUnavailable(error instanceof Error && error.message === MEMORY_SPLIT_INCOMPLETE ? error.message : "memory profile unavailable; inspect the selector and generation, then restart the hub"); }
+    catch (error) { if (!scope.memoryProblem) memoryUnavailable(memoryCause(error) ?? "memory profile unavailable; inspect the selector and generation, then restart the hub"); }
   }
   // ponytail: operation-entry fencing is not atomic with an in-flight cross-process cutover.
   // Quiesce/close handles before migration; a public agent-mem pre-write hook is the upgrade path.

@@ -1,11 +1,12 @@
 // #237 (agent-mem#15 T2 host prerequisite): the hub opens a split memory home through openShardStore.
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MemoryStore, appendAlias, memoryProjectKey, migrateShards, openShardStore, type NoteInput } from "@staix/agent-mem";
+import { MemoryStore, appendAlias, memoryProjectKey, migrateShards, openShardStore, shardDir, shardKeyHash, type NoteInput } from "@staix/agent-mem";
 import { realPath } from "../src/hub/project.ts";
-import { MEMORY_PROFILE_UNAVAILABLE, MEMORY_SPLIT_INCOMPLETE, bindProfileMemory, memoryProjectFor, memoryProjectForStore, openProfileMemory, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
+import { MEMORY_PROFILE_UNAVAILABLE, MEMORY_REALM_NOT_ADMITTED, MEMORY_SPLIT_INCOMPLETE, bindProfileMemory, memoryCause, memoryProjectFor, memoryProjectForStore, openProfileMemory, profileOpenCause, selectedMemoryProfile } from "../src/hub/memory-profile.ts";
+import { hubMemoryRow } from "../src/cli/doctor-memory-profile.ts";
 import { evaluateMemoryProfileCheck, type ProfileEvidence } from "../src/hub/memory-profile-check.ts";
 import { goalCommand, memoryCommand } from "../src/cli/memory.ts";
 
@@ -268,4 +269,68 @@ test("#536: an inactive split reports the resume remedy instead of a profile", (
   const report = evaluateMemoryProfileCheck({ home: memory, profile: "shared-v1", selectorRevision: "absent" }, [hubEvidence(home, home, { profile: "shared-v1", state: "ready", selectorRevision: "absent", home: memory })]);
   expect(report.ready).toBe(false);
   expect(report.daemons[0]?.reason).toBe(MEMORY_SPLIT_INCOMPLETE);
+});
+
+
+// #2155: the admission state is a read-only predicate over the home, so the mapping is provable on any machine, with no
+// placement activation and no store: only a v3 selector plus a shard without `generation.json` reaches it.
+function placementHome(selector: unknown, migration: "none" | "absent" | "present") {
+  const home = realPath(mkdtempSync(join(tmpdir(), "hub-memory-admission-")));
+  homes.push(home);
+  const memory = join(home, "memory"), project = join(memory, "projects", shardKeyHash(A));
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, "project.json"), "{}");
+  writeFileSync(join(memory, "shards.json"), '{"schema":"agent-mem.shards/v3","phase":"active"}');
+  writeFileSync(join(memory, "profile.json"), typeof selector === "string" ? selector : JSON.stringify(selector));
+  if (migration === "present") writeFileSync(join(project, "generation.json"), "{}");
+  return { home, memory, project };
+}
+const failure = new Error("sync placement realm was not activated; review a complete realm inventory before opening a new curated shard");
+
+test("#2155 a v3 selector with no curated generation names the admission step", () => {
+  for (const migration of ["none", "absent"] as const) {
+    const { memory, project } = placementHome({ schema: "agent-mem.profile/v3" }, migration);
+    const before = readdirSync(project).sort();
+    const cause = profileOpenCause(memory, A, failure);
+    expect(cause).toBeInstanceOf(Error);
+    expect((cause as Error).message).toBe(MEMORY_REALM_NOT_ADMITTED);
+    expect((cause as Error).message).toContain("amem migrate --sync-placement --admit . --dry-run");
+    // Read-only: the check creates no shard, lease or lock.
+    expect(readdirSync(project).sort()).toEqual(before);
+  }
+});
+
+test("#2155 every other open failure keeps its own error", () => {
+  const cases = [
+    ["a curated generation is present", { schema: "agent-mem.profile/v3" }, "present"],
+    ["the selector is not v3", { schema: "agent-mem.profile/v2" }, "none"],
+    ["the selector is unreadable", "not json", "none"],
+  ] as const;
+  for (const [, selector, migration] of cases) {
+    const { memory } = placementHome(selector, migration);
+    expect(profileOpenCause(memory, A, failure)).toBe(failure);
+  }
+  // An unsplit home and an unknown project never claim the admission state.
+  const unsplit = realPath(mkdtempSync(join(tmpdir(), "hub-memory-admission-")));
+  homes.push(unsplit);
+  expect(profileOpenCause(unsplit, A, failure)).toBe(failure);
+  const { memory } = placementHome({ schema: "agent-mem.profile/v3" }, "none");
+  expect(profileOpenCause(memory, undefined, failure)).toBe(failure);
+  expect(memoryCause(failure)).toBeUndefined();
+});
+
+// AC2: the doctor row for an unbound hub carries the cause and next step, and never a raw error or a path.
+test("#2155 doctor names an unbound hub's cause without leaking a path", () => {
+  const unbound = { state: "unavailable", home: "/somewhere/private/memory", agentMemVersion: "0.55.0" };
+  const caused = hubMemoryRow({ ...unbound, error: MEMORY_REALM_NOT_ADMITTED });
+  expect(caused).toMatchObject({ ok: undefined, name: "hub memory" });
+  expect(caused?.detail).toContain("amem migrate --sync-placement --admit");
+  expect(caused?.detail).toContain("ahub memory profile-check");
+  const bare = hubMemoryRow(unbound);
+  expect(bare?.detail).toContain("memory handle unavailable; quiesced");
+  const raw = hubMemoryRow({ ...unbound, error: "open /somewhere/private/memory/projects/x failed" });
+  expect(raw?.detail).not.toContain("/somewhere");
+  expect(raw?.detail).toContain("memory handle unavailable");
+  expect(hubMemoryRow({ profile: "generation", state: "ready" })).toBeUndefined();
+  expect(hubMemoryRow(undefined)).toBeUndefined();
 });
