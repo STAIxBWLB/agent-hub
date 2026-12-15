@@ -1,6 +1,6 @@
 import { until8000MsAt20MsWithLabel as until } from "./helpers/until.ts";
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Board } from "../src/hub/board.ts";
@@ -225,10 +225,14 @@ test("AC5: an older target daemon is refused with the named upgrade error, and t
   const statusFile = join(b.stateDir, "status.json"), real = readFileSync(statusFile, "utf8");
   const older = JSON.parse(real); older.features = older.features.filter((feature: string) => feature !== "task_handoff");
   writeFileSync(statusFile, JSON.stringify(older));
-  const refused = await task(planner, "hub_task_handoff", { project: b.id, title: "Chore for B" });
-  expect(refused.ok).toBe(false); expect(String(refused.error)).toContain("too old to take a handoff"); expect(String(refused.error)).toContain("ahub upgrade");
-  const readB = boardOf(b), readA = boardOf(a);
-  try { expect(readB.board.list()).toEqual([]); expect(readA.board.handoffOutbound()).toEqual([]); } finally { readB.close(); readA.close(); }   // nothing was sent, nothing recorded
+  // writeStatus's temp+rename fails while read-only; root ignores mode bits, so the race can return on a root runner (GitHub CI is not root).
+  chmodSync(b.stateDir, 0o555);
+  try {
+    const refused = await task(planner, "hub_task_handoff", { project: b.id, title: "Chore for B" });
+    expect(refused.ok).toBe(false); expect(String(refused.error)).toContain("too old to take a handoff"); expect(String(refused.error)).toContain("ahub upgrade");
+    const readB = boardOf(b), readA = boardOf(a);
+    try { expect(readB.board.list()).toEqual([]); expect(readA.board.handoffOutbound()).toEqual([]); } finally { readB.close(); readA.close(); }   // nothing was sent, nothing recorded
+  } finally { chmodSync(b.stateDir, 0o755); }
   writeFileSync(statusFile, real);
   expect(body(await task(planner, "hub_task_handoff", { project: b.id, title: "Chore for B" })).task).toBe(1);                              // the real label is accepted
   // an unknown message type always gets a reply, so a newer CLI never hangs on an older hub: the new types answer from a connection that may not use them, and a made-up one is "unknown"
