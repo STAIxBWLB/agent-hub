@@ -1,12 +1,56 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { Board } from "../../src/hub/board.ts";
 import { DeliveryJournal } from "../../src/hub/delivery-journal.ts";
 import { parseFootprint, seedHeapFixture } from "../../scripts/benchmarks/daemon-heap-fixture.ts";
 import { realPath } from "../../src/hub/project.ts";
-import { heapMatrix } from "../../scripts/benchmarks/daemon-heap.ts";
+import { stopOwnedProcess } from "../../src/hub/child-process.ts";
+import { heapMatrix, measureRun } from "../../scripts/benchmarks/daemon-heap.ts";
+
+for (const blocked of [false, true]) test(`#2128 pre-ready child retains its fixture until exit (signal failure: ${blocked})`, async () => {
+  let child: ChildProcessWithoutNullStreams | undefined, root = "", presentAtExit = false;
+  let restore: (() => void) | undefined;
+  const launch = (cwd: string, env: NodeJS.ProcessEnv) => {
+    root = dirname(cwd);
+    // Reject the handshake only after the TERM handler is installed. Stay alive despite stdin EOF.
+    const proc = spawn(process.execPath, ["-e", `
+      process.on("SIGTERM", () => {});
+      console.log(JSON.stringify({ ready: 0 }));
+      setTimeout(() => process.exit(1), 30000);
+    `], { cwd, env });
+    child = proc;
+    proc.once("exit", () => { presentAtExit = existsSync(join(root, "state", "hub.db")); });
+    if (blocked) {
+      const kill = proc.kill;
+      restore = () => { proc.kill = kill; };
+      proc.kill = () => {
+        queueMicrotask(() => proc.emit("error", new Error("synthetic signal failure")));
+        return false;
+      };
+    }
+    return proc;
+  };
+  try {
+    const run = measureRun({ smoke: true, size: 0, smol: false, copy: false }, new AbortController().signal, launch);
+    await expect(run).rejects.toThrow(blocked ? "scratch retained" : "child readiness");
+    if (blocked) {
+      expect(child!.exitCode).toBeNull();
+      expect(child!.signalCode).toBeNull();
+      expect(existsSync(join(root, "state", "hub.db"))).toBe(true);
+    } else {
+      expect(child!.signalCode).toBe("SIGKILL");
+      expect(presentAtExit).toBe(true);
+      expect(existsSync(root)).toBe(false);
+    }
+  } finally {
+    restore?.();
+    if (child) await stopOwnedProcess(child, { termMs: 100 });
+    if (root) rmSync(root, { recursive: true, force: true });
+  }
+}, 20_000);
 
 test("the full matrix pairs every size with a floor and a large --smol control, without copy input", () => {
   const runs = heapMatrix(["--synthetic"]);

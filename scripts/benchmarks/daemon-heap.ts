@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
+import { stopOwnedProcess } from "../../src/hub/child-process.ts";
 import type { ControlClient } from "../../src/hub/control-client.ts";
 import type { Tasks } from "../../src/hub/tasks.ts";
 import type { Budget } from "../../src/hub/budget.ts";
@@ -207,7 +208,16 @@ async function vacuumCopy(destination: string): Promise<string> {
   return projectState;
 }
 
-async function measureRun(options: RunOptions, signal: AbortSignal) {
+function launchHeapChild(cwd: string, env: NodeJS.ProcessEnv, rules: string[], smol: boolean) {
+  return spawn("/usr/bin/sandbox-exec", ["-p", rules.join("\n"), process.execPath, ...(smol ? ["--smol"] : []), script, "--child"],
+    { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+}
+
+class HeapExitUnconfirmed extends Error {
+  constructor() { super("Benchmark child exit unconfirmed, scratch retained."); }
+}
+
+export async function measureRun(options: RunOptions, signal: AbortSignal, launch = launchHeapChild) {
   const { isolatedStartupEnvironment, databaseProfile } = await import("./startup-1232.ts");
   const { seedHeapFixture, parseFootprint } = await import("./daemon-heap-fixture.ts");
   const { realPath } = await import("../../src/hub/project.ts");
@@ -217,6 +227,7 @@ async function measureRun(options: RunOptions, signal: AbortSignal) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-heap-")));
   const cwd = join(root, project), stateDir = join(root, state), file = join(stateDir, "hub.db");
   const { size, copy, smol, smoke } = options;
+  let active: ReturnType<typeof launchHeapChild> | undefined;
   try {
     for (let d = root; d !== dirname(d); d = dirname(d)) check(!existsSync(join(d, ".git")), "scratch in repository");
     mkdirSync(cwd); mkdirSync(stateDir);
@@ -235,10 +246,13 @@ async function measureRun(options: RunOptions, signal: AbortSignal) {
     finally { db.close(); }
 
     const started = performance.now();
-    const child = spawn("/usr/bin/sandbox-exec", ["-p", rules.join("\n"), process.execPath, ...(smol ? ["--smol"] : []), script, "--child"],
-      { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = launch(cwd, env, rules, smol);
+    // Keep the direct child handle across sandbox-exec's exec. An error (e.g. a failed
+    // signal) can fail a command, but only exit releases the child's scratch directory.
+    active = child;
     const exited = new Promise<number | null>(done => {
-      child.once("exit", code => done(code)); child.once("error", () => done(null));
+      child.once("exit", code => { active = undefined; done(code); });
+      child.on("error", () => done(null));
     });
     child.stderr.resume();
     child.stdin.on("error", () => child.stdin.destroy());
@@ -252,12 +266,11 @@ async function measureRun(options: RunOptions, signal: AbortSignal) {
     };
     let client: ControlClient | undefined, inbox: ControlClient | undefined;
     const pid = child.pid!;
-    let signature: ReturnType<typeof processSignature>;
-    const owned = () => child.exitCode === null && child.signalCode === null && signature && processLiveness(pid, signature) === "live";
     try {
       check((await command()).ready === 1, "child readiness");
       // The launcher has now exec'd Bun under the same PID. Bind samples to the running image.
-      signature = processSignature(pid);
+      const signature = processSignature(pid);
+      const owned = () => child.exitCode === null && child.signalCode === null && signature && processLiveness(pid, signature) === "live";
       check(owned(), "child identity");
       const startupMs = performance.now() - started;
       const descriptor = readControl(stateDir);
@@ -304,15 +317,15 @@ async function measureRun(options: RunOptions, signal: AbortSignal) {
       return { ...options, profile, startupMs, start, idleMs, idle, steps, trace };
     } finally {
       client?.close(); inbox?.close();
-      if (!child.stdin.writableEnded) child.stdin.end();
-      try { await bounded(exited, 5000); }
-      catch {
-        if (owned()) child.kill("SIGTERM");
-        try { await bounded(exited, 5000); }
-        catch { if (owned()) child.kill("SIGKILL"); await bounded(exited, 5000); }
-      }
     }
   } finally {
+    const pending = active;
+    if (pending?.pid !== undefined) {
+      if (!pending.stdin.writableEnded) pending.stdin.end();
+      try { await stopOwnedProcess(pending); }
+      catch { throw new HeapExitUnconfirmed(); }
+      if (active) throw new HeapExitUnconfirmed();
+    }
     rmSync(root, { recursive: true, force: true });
     check(!existsSync(root), "scratch cleanup");
   }
@@ -356,7 +369,8 @@ if (import.meta.main) {
   const child = process.argv[2] === "--child";
   try { await (child ? runDaemon() : runMatrix()); }
   catch (error) {
-    if (process.argv[2] === "--smoke" || child && process.env.AHUB_HEAP_COPY !== "1") console.error(error);
+    if (error instanceof HeapExitUnconfirmed) console.error(error.message);
+    else if (process.argv[2] === "--smoke" || child && process.env.AHUB_HEAP_COPY !== "1") console.error(error);
     else console.error("Measurement stopped. Check the isolated home, child and footprint permissions.");
     process.exitCode = 1;
   } finally { if (child) process.stdin.destroy(); }
