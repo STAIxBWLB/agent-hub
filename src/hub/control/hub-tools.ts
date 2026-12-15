@@ -70,7 +70,7 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
     const observed = (taskId: number) => {
       if (!origin || scope.turns.get(by) !== origin) return;
       const seen = origin.attribution;
-      if (seen.task === taskId && ["delivery", "launch_env"].includes(seen.attribution)) return origin.id;
+      if (seen.task === taskId && (seen.attribution === "delivery" || seen.attribution === "launch_env")) return origin.id;
     };
     return JSON.stringify({ ok: true, link: await scope.tasks.linkExecutionReference(by, a, observed) });
   }

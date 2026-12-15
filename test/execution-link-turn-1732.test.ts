@@ -13,12 +13,13 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const reference = { v: 1, tool: "ares", projectKey: "foreign-project", kind: "attempt", id: "attempt-1" } as const;
 class TurnPeer extends BasePeer {
+  hint?: number;
   async start() { this.setState("idle"); }
   async stop() { this.setState("offline"); }
-  async deliver() { this.setState("busy"); }
+  async deliver() { this.setState("busy", { task: this.hint }); }
 }
 
-test("#1732 a dispatched peer records its own turn while the CLI still shows a declared edge", async () => {
+test.each(["delivery", "launch_env"])("#1732 a %s turn is stored on the link while the CLI shows a declared edge", async basis => {
   const f = await roadmapDaemonRig(cleanup)({ prefix: "ahub-link-turn-", projectId: "link-turn", opTimeoutMs: 3000, columns: "120", cliTimeoutMs: 8000 });
   const peer = new TurnPeer("codex");
   f.daemon.bus.add(peer);
@@ -33,7 +34,10 @@ test("#1732 a dispatched peer records its own turn while the CLI still shows a d
   };
   const before = { ...input, reference: { ...reference, id: "before" } };
   expect(await link(before)).toMatchObject({ strength: "declared", already: false });
-  f.daemon.bus.publish(newEnvelope("user", "synthetic dispatch", { to: [peer.id], refs: { task: String(task.id) } }));
+  // Exercise the host boundary with a synthetic peer. Only a task-free delivery may use the adapter hint.
+  if (basis === "launch_env") peer.hint = task.id;
+  const refs = basis === "delivery" ? { task: String(task.id) } : undefined;
+  f.daemon.bus.publish(newEnvelope("user", "synthetic dispatch", { to: [peer.id], refs }));
   await until(() => peer.state === "busy");
   const start = readEvents(join(f.stateDir, "events.jsonl")).findLast(e => e.type === "turn_start" && e.peer === peer.id);
   if (start?.type !== "turn_start") throw new Error("missing synthetic turn");
@@ -48,6 +52,8 @@ test("#1732 a dispatched peer records its own turn while the CLI still shows a d
   expect(f.board.executionReferences(edge.from.projectKey, task.id, task.created).find(r => r.id === saved.id))
     .toMatchObject({ strength: "host-observed", turn, recordedBy: peer.id });
   await peer.start();
+  const end = readEvents(join(f.stateDir, "events.jsonl")).find(e => e.type === "turn_end" && e.turn === turn);
+  expect(end).toMatchObject({ attribution: basis, task: task.id });
   expect(await link(input)).toEqual({ ...saved, already: true });
   const cli = await f.cli(["lineage", "show", "--task", String(task.id)]);
   expect(cli.code, cli.err).toBe(0);
