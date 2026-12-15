@@ -121,6 +121,55 @@ The full console list and queue list left only 0.08 and 0.38 MiB of additional J
 
 The `--smol` queue step ranged from 5.27 to 19.39 MiB and the full console step from 59.63 to 117.05 MiB. Median child startup took 606 ms with the flag and 625 ms without. The sum of timed operations in a trial was 3,721 ms with the flag (3,719-3,788 ms) and 3,778 ms without (3,726-3,792 ms). The ten post-batch collections cost 33.39 and 34.57 ms respectively, excluding deliberate waits. The final median physical saving was only 1.8 MiB. With overlapping times and near-identical final heap sizes, these runs offer little evidence for a default flag change.
 
+## After #2200
+
+**The queue burst fell on every nonempty fixture.** At 2,048 rows the median physical increase over 20 queue reads fell from 34.58 to 1.66 MiB by default and from 5.50 to 1.52 MiB with `--smol`. In both modes every new trial was below every earlier trial. **The post-GC floor and the empty-queue control are inconclusive.**
+
+The same synthetic matrix ran once at `ddff329e91f7c802dd2b56113a3f74b227af1ba8`, the main commit at launch. It includes the queue metadata change at `a46eb47d4`. The comparison uses the original three trials at `613a3b1c5` and three new trials per cell on the same macOS and Bun versions. All 15 new children completed and cleaned up. Idle intervals ranged from 599.996 to 600.003 seconds. This run used no project copy.
+
+### Queue allocation
+
+Each trial's step is physical footprint after the batch minus that trial's baseline, before the forced collection. Changes are new minus original medians. Spread is maximum minus minimum across three trials. All differences use unrounded measurements in MiB.
+
+| Queue step | Empty | 128 | 768 | 2048 | 2048 `--smol` |
+|---|---:|---:|---:|---:|---:|
+| Original median | 0.39 | 23.88 | 61.28 | 34.58 | 5.50 |
+| New median | 0.59 | 3.17 | 3.52 | 1.66 | 1.52 |
+| Change | +0.20 | -20.70 | -57.77 | -32.92 | -3.98 |
+| New spread | 0.97 | 3.11 | 0.84 | 0.55 | 0.89 |
+| Original range | 0.31-0.50 | 19.92-25.28 | 39.27-63.55 | 34.13-61.36 | 5.27-19.39 |
+| New range | 0.50-1.47 | 0.72-3.83 | 3.52-4.36 | 1.41-1.95 | 1.30-2.19 |
+
+The empty queue's +0.20 MiB change is smaller than its 0.97 MiB spread. At 2,048 rows, the median JSC size increase during the batch fell from 34.39 to 0.96 MiB by default and from 34.34 to 0.96 MiB with `--smol`. After collection, the median increase over baseline was 0.32 MiB in both modes, compared with 0.38 and 0.33 MiB originally.
+
+The 2,048-row queue rows below show medians at baseline / after 20 reads / after collection. Round trip is the median of the per-trial median latencies. Drop is the median within-trial decrease in physical footprint across collection.
+
+| Mode | Queue | Physical | RSS | JSC size | Capacity | Round trip ms | GC ms | Drop |
+|---|---|---|---|---|---|---:|---:|---:|
+| default | Original | 93.6 / 128.2 / 97.2 | 430.4 / 473.1 / 473.1 | 15.3 / 49.7 / 15.7 | 19.5 / 69.0 / 19.9 | 30.64 | 5.39 | 30.98 |
+| default | New | 95.2 / 96.8 / 96.2 | 431.1 / 432.6 / 432.6 | 16.1 / 17.1 / 16.4 | 20.6 / 45.2 / 20.9 | 1.31 | 2.49 | 0.84 |
+| `--smol` | Original | 91.5 / 98.3 / 95.2 | 450.8 / 456.2 / 456.2 | 15.3 / 49.6 / 15.6 | 19.6 / 68.7 / 19.9 | 30.24 | 5.84 | 1.80 |
+| `--smol` | New | 94.2 / 95.8 / 95.3 | 432.5 / 433.9 / 433.9 | 16.0 / 17.0 / 16.4 | 20.5 / 45.2 / 20.8 | 1.38 | 2.74 | 0.42 |
+
+### Startup and idle at 2,048 rows
+
+Each pair is the median before / after forced collection. The last two columns compare the change in median post-GC physical footprint with the new post-GC spread at that checkpoint, both in MiB.
+
+| Mode | Checkpoint | Physical | RSS | JSC size | JSC capacity | GC ms | Change | Spread |
+|---|---|---|---|---|---|---:|---:|---:|
+| default | Original start | 267.8 / 86.4 | 356.7 / 356.8 | 14.1 / 13.9 | 26.3 / 17.5 | 5.10 | | |
+| default | New start | 287.8 / 88.0 | 376.5 / 376.7 | 84.3 / 14.7 | 96.6 / 18.5 | 6.38 | +1.56 | 1.03 |
+| default | Original idle | 84.8 / 84.8 | 429.8 / 429.8 | 155.2 / 12.1 | 159.1 / 16.5 | 4.81 | | |
+| default | New idle | 87.1 / 85.9 | 429.9 / 429.9 | 189.1 / 12.9 | 193.0 / 17.5 | 5.82 | +1.14 | 6.28 |
+| `--smol` | Original start | 242.3 / 85.9 | 341.5 / 341.6 | 55.0 / 13.9 | 66.5 / 17.5 | 4.89 | | |
+| `--smol` | New start | 253.7 / 87.3 | 346.2 / 346.3 | 33.4 / 14.7 | 41.5 / 18.5 | 5.03 | +1.44 | 1.09 |
+| `--smol` | Original idle | 83.2 / 82.8 | 450.0 / 450.0 | 155.2 / 12.1 | 159.1 / 16.5 | 4.42 | | |
+| `--smol` | New idle | 87.3 / 84.6 | 430.8 / 430.8 | 189.1 / 12.8 | 192.9 / 17.4 | 5.39 | +1.80 | 4.25 |
+
+The startup medians rose by more than the new startup spreads. At idle, the default increase of 1.14 MiB was smaller than the 6.28 MiB spread. With `--smol`, the 4.25 MiB idle spread exceeded both the 1.80 MiB increase and the 3.98 MiB queue saving. **These results neither confirm nor rule out a rise in the retained floor.** One matrix per revision cannot separate retained metadata from other changes between commits, collection timing or run-to-run variation. Endpoint samples can miss peaks, and the synthetic results do not establish savings on a live board.
+
+The local copy and candidate estimates below describe the original measurements at `613a3b1c5`.
+
 ## Local copy and limits (AC7)
 
 One additional default-mode run used `--project-copy` through the same admission tool. The only input was a read-only SQLite `VACUUM INTO` from this project's own database. The runner checked the project binding on the copy, changed the copy's root for the scratch project, and denied the child access to the original state directory. No live daemon was inspected or contacted. No native agent, external service, account or memory sync was used. The copy had no peer or inbox simulation. Its idle interval was 600.001 s.
