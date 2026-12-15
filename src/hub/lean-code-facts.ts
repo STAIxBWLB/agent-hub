@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { realPath } from "./project.ts";
-import { asRecord as object } from "../primitives.ts";
+import { asRecord as object, sha256Hex } from "../primitives.ts";
 import type { CodeSymbol } from "./code-facts.ts";
 
 const SHA = /^[a-f0-9]{40}$/;
@@ -59,7 +58,7 @@ export function prepareLeanPrContext(repo: string, root: string, base: string, h
   const paths = [...new Set(reviewable)].sort();
   const stamp = executableStamp(canonicalRoot, bin, target);
   // The two caches keep a fixed-size key even for packets with hundreds of long paths.
-  const identity = createHash("sha256").update(JSON.stringify(["alean 0.5.0", "pr-context", "changed-lines", canonicalRoot, base, head, paths, stamp])).digest("hex");
+  const identity = sha256Hex(JSON.stringify(["alean 0.5.0", "pr-context", "changed-lines", canonicalRoot, base, head, paths, stamp]));
   return { root: canonicalRoot, bin, target, args: ["facts", "pr-context", base, "--rev", head, "--root", canonicalRoot, "--changed-lines"], identity, reviewable: new Set(paths), stamp };
 }
 

@@ -1,16 +1,7 @@
-import { createHash } from "node:crypto";
 import type { Task } from "./board.ts";
 import type { CodeFacts, CodeFactResult, CodeSymbol } from "./code-facts.ts";
 import type { ReviewBrief } from "./review-brief.ts";
-import { isRecord } from "../primitives.ts";
-
-export function leanConfig(value: unknown): { mode: "off" | "advise" } {
-  if (!isRecord(value)) throw new Error("sdlc.lean: expected a table");
-  for (const key of Object.keys(value)) if (key !== "mode") throw new Error("sdlc.lean." + key + ": unknown field");
-  const mode = value.mode === undefined ? "off" : value.mode;
-  if (mode !== "off" && mode !== "advise") throw new Error("sdlc.lean.mode: expected off or advise");
-  return { mode };
-}
+import { sha256Hex } from "../primitives.ts";
 
 type Observation = CodeFactResult<CodeSymbol[]>;
 interface Host {
@@ -37,8 +28,8 @@ export class LeanReview {
     if (!paths.length || !paths.every(this.host.allowed)) return;
     const provider = this.host.facts.leanIdentity(root, brief.mergeBase, brief.head, paths);
     const acceptance = stored.history.findLastIndex(entry => entry.event === "accepted");
-    const key = createHash("sha256").update(JSON.stringify([provider, this.host.policy(), task.id, task.created, task.owner, acceptance,
-      task.refs.repo, task.sdlc?.repo, task.sdlc?.pr, root, brief.head, brief.mergeBase, paths])).digest("hex");
+    const key = sha256Hex(JSON.stringify([provider, this.host.policy(), task.id, task.created, task.owner, acceptance,
+      task.refs.repo, task.sdlc?.repo, task.sdlc?.pr, root, brief.head, brief.mergeBase, paths]));
     return { key, paths, stored, provider };
   }
 
