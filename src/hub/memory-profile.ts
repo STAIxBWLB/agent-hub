@@ -132,6 +132,15 @@ function realmNotAdmitted(home: string, project: string | undefined): boolean {
   } catch { return false; }
 }
 /**
+ * #2155: the one place that turns a failed shard open into the admission cause, and only in that state. Pure, so the mapping
+ * is provable without a placement-active home; every other failure is returned unchanged. `home` is the canonical memory
+ * directory `homeFor` resolves (`<memory root>/memory`), not a caller's `opts.home`.
+ */
+// used-by: test/memory-profile-shards.test.ts
+export function profileOpenCause(home: string, project: string | undefined, error: unknown): unknown {
+  return realmNotAdmitted(home, project) ? new Error(MEMORY_REALM_NOT_ADMITTED) : error;
+}
+/**
  * The one profile a binding may hold: this project's shard on a split home, the selected profile otherwise.
  * ponytail: the entry fence re-checks the project shard only; the user overlay shares its selection and selector
  * revision, so its own seal or machine drift goes unchecked. Add resolveShardProfile(home, { user: true }) if needed.
@@ -394,7 +403,7 @@ export function openProfileMemory(opts: ProfileMemoryOptions = {}, onUnavailable
     // would give the shard a different profile.home and dir than the binding compares against.
     try { raw = openShardStore({ ...storeOptions, home: undefined, memoryDir: home, project }); }
     // #2155: name the admission step instead of generic restart advice; every other failure keeps its own error.
-    catch (error) { if (realmNotAdmitted(home, project)) throw new Error(MEMORY_REALM_NOT_ADMITTED); throw error; }
+    catch (error) { const cause = profileOpenCause(home, project, error); if (cause !== error) throw cause; throw error; }
     try { binding = new MemoryProfileBinding(opts, onUnavailable); }
     catch (error) { raw.close(); throw error; }
   } else {
