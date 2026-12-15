@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ACTION_CLASSES, classifyAction, shellCommandTargets, type ActionClass } from "../src/hub/action-class.ts";
+import { nativeProtectedWriteReason } from "../src/hub/native-write-policy.ts";
 
 const root = "/work/project";
 const cases: Array<[string, ActionClass[]]> = [
@@ -527,4 +531,37 @@ test("#1280 shell targets: an unreadable form and a nested shell wrapper are bot
   // Two wrappers are read too; deeper than the classifier reads is unverified rather than assumed clean.
   expect(targets(`sh -c "sh -c 'printf x > .git/config'"`)?.writes).toEqual([".git/config"]);
   expect(targets(`sh -c "sh -c 'sh -c \\"printf x > .git/config\\"'"`)).toBeUndefined();
+});
+
+test("#1280 shell targets: a wrapper option or script it cannot read past is unverified", () => {
+  const targets = (command: string) => shellCommandTargets("Bash", { command });
+  // A no-argument option before -c is skipped, so the script is still read.
+  expect(targets("sh -x -c 'printf x > .git/config'")?.writes).toEqual([".git/config"]);
+  expect(targets("bash -e -o pipefail -c 'printf x > .git/config'")?.writes).toEqual([".git/config"]);
+  expect(targets("sh -x -c 'cat normal.txt'")).toEqual({ writes: [], words: ["sh", "-x", "-c", "cat normal.txt", "cat", "normal.txt"] });
+  // An unknown long option, a script run from a file, and a wrapper with no script are unread: unverified, never "no target".
+  expect(targets("bash --posix -c 'printf x > .git/config'")).toBeUndefined();
+  expect(targets("sh build.sh")).toBeUndefined();
+  expect(targets("sh -c")).toBeUndefined();
+});
+
+test("#1280 shell targets: a substitution past the nesting cutoff is unverified", () => {
+  const targets = (command: string) => shellCommandTargets("Bash", { command });
+  expect(targets("echo $(printf x > .git/config)")?.writes).toEqual([".git/config"]);
+  expect(targets("echo $(echo $(echo $(echo $(printf x > .git/config))))")?.writes).toEqual([".git/config"]);
+  expect(targets("echo $(echo $(echo $(echo $(echo $(printf x > .git/config)))))")).toBeUndefined();
+});
+
+test("#1280 a command word the policy cannot resolve asks instead of passing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-word-policy-"));
+  try {
+    mkdirSync(join(dir, ".git"));
+    symlinkSync(join(dir, ".git", "new-config"), join(dir, "dangling"));
+    // A dangling alias of a protected path is a resolution error in word mode: it asks rather than passing unread.
+    expect(nativeProtectedWriteReason("Bash", { command: "cp normal.txt dangling" }, dir, false, [])?.decision).toBe("force_ask");
+    // Ordinary words — flags, plain names, a name that does not exist yet — still resolve, so they pass as before.
+    for (const command of ["cp normal.txt normal-copy.txt", "printf x > new-file.txt", "git status", "ls -la", "echo x", "cat missing.txt"]) {
+      expect(nativeProtectedWriteReason("Bash", { command }, dir, false, []), command).toBeUndefined();
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

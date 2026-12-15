@@ -132,6 +132,7 @@ function parseCommands(text: string, nest = 0): { list: Command[]; complete: boo
       const found = expansion(text, i, quote === '"');
       if (!found) { word += c; active = true; continue; }         // a lone `$` is a literal dollar
       if (nest < 4) for (const text of found.inners) { const inner = parseCommands(text, nest + 1); if (inner && !inner.complete) nestedIncomplete = true; if (inner?.list.length) nested.push(inner.list); }
+      else if (found.inners.length) nestedIncomplete = true;
       if (!found.drop) { word += OPAQUE; active = true; }
       i = found.end - 1; continue;
     }
@@ -777,8 +778,18 @@ export function shellCommandTargets(tool: string, args: unknown): { writes: stri
       if (["sh", "bash", "zsh"].includes(program)) {
         const rest = [...shell];
         while (["--noprofile", "--norc"].includes(rest[0] ?? "")) rest.shift();
-        const mode = rest.shift();
-        if (mode && /^-[A-Za-z]*c[A-Za-z]*$/.test(mode)) {
+        // An option the shell takes no argument for (`-x`, `-e`, `-u`, `-i`, a cluster of them) is skipped and `-o name` takes one.
+        let mode: string | undefined, unread = false;
+        for (;;) {
+          const next = rest[0];
+          if (next === undefined) { unread = true; break; }
+          if (next === "-o") { rest.shift(); if (rest.shift() === undefined) unread = true; continue; }
+          if (!/^-[A-Za-z]+$/.test(next)) { unread = true; break; }   // `--posix`, a script file, an expansion
+          if (next.includes("c")) { mode = rest.shift(); break; }
+          rest.shift();
+        }
+        if (unread || mode === undefined) unverified = true;
+        else {
           if (rest[0] === "--") rest.shift();
           const script = rest[0];
           // Past the depth the classifier reads, or with no string to read, the wrapper's targets are unknown rather than none.

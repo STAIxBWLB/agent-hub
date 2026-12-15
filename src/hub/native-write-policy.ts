@@ -34,7 +34,8 @@ function nativeTargetReason(path: string, projectRoot: string, base: string, pro
     if (matchesPolicy(root, requested, readOnly, true)) return { decision, reason: POLICY_READ_ONLY };
     return undefined;
   } catch {
-    return mode === "write" ? { decision: "deny", reason: POLICY_UNVERIFIED } : undefined;
+    // A path the hub cannot resolve is unread in either mode: a write is denied, a command word asks (#1280 AREV round 3).
+    return { decision: mode === "write" ? "deny" : "force_ask", reason: POLICY_UNVERIFIED };
   }
 }
 

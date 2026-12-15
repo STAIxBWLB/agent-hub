@@ -2,7 +2,7 @@ import { until3000MsAt10Ms as until } from "./helpers/until.ts";
 import { FakeMemoryClient } from "./fakes/mem-worker.ts";
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ADAPTERS, definitionOf, isSupportedPeer } from "../src/adapters/registry.ts";
@@ -353,6 +353,7 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
   writeFileSync(join(root, "hard.txt"), "original\n");
   linkSync(join(root, "hard.txt"), join(root, "hard-alias.txt"));
   linkSync(join(root, "hard.txt"), join(home, "outside-hard-alias.txt"));
+  symlinkSync(join(root, ".git", "new-config"), join(root, "dangling"));   // a dangling alias of a protected path (#1280 AREV round 3)
   const config = {
     ...DEFAULT_CONFIG,
     roster: { agy: true },
@@ -430,6 +431,8 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
       ["printf x > hard-alias.txt", "choose an unprotected target"],
       [`printf x > ${join(home, "outside-hard-alias.txt")}`, "choose an unprotected target"],
       ["printf x > \"$TARGET\"", "inspect the target before retrying"],
+      ["sh -x -c 'printf x > .git/config'", "choose an unprotected target"],
+      ["bash -e -o pipefail -c 'printf x > .git/config'", "choose an unprotected target"],
     ] as const) {
       const deniedShell = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: command } } });
       expect(deniedShell?.decision, command).toBe("deny");
@@ -442,6 +445,8 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
       ["echo x | tee -a .agenthub/config.json", "choose an unprotected target"],
       ["cp normal.txt .agents/plugins/agent-hub/hooks.json", "choose an unprotected target"],
       ["cp normal.txt ro.txt", "ask the person to change the read-only setting"],
+      ["cp normal.txt dangling", "inspect the target before retrying"],
+      ["sh build.sh", "inspect the target before retrying"],
     ] as const) {
       const askedShell = await runHook("PreToolUse", { stepIdx: 4, cwd: root, toolCall: { name: "run_command", args: { CommandLine: command } } });
       expect(askedShell?.decision, command).toBe("force_ask");
