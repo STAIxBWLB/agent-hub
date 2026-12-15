@@ -1,5 +1,5 @@
 import { readSync } from "node:fs";
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { isRecord, sha256Hex } from "../primitives.ts";
 
 export interface SpecReadRow { id: string; sha256: string }
