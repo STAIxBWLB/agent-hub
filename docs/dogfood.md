@@ -388,7 +388,7 @@ agent-hub is developed with agent-hub. This page lists every feature, whether it
   - Merge and a later Hub start are separate steps. Verify runtime mode and required checks after activation, then update the observations. Roll back by restoring `advise` through review and starting with that configuration.
 
 - 2026-10-22: SDLC mode `advise` (`.agenthub/sdlc.toml`, machine-local at the time; tracked since 2026-11-13, see below). Move to `enforce` after one week of advise data, when the person decides that the false-blocker rate is low. Record the decision here.
-- 2026-11-13: `.agenthub/sdlc.toml` is tracked like `.agenthub/config.json`, and `routing.toml` stays local. The daemon fixtures that start at this checkout root supply their own lifecycle config, so this repository's mode no longer changes their output (hub task 905, the #1411 follow-up).
+- 2026-11-13: `.agenthub/sdlc.toml` is tracked like `.agenthub/config.json`, and `routing.toml` stays local. The daemon fixtures that start at this checkout root (test/restart, bench, crash and proxy) pass their own advise config through the `sdlc` seam since #2216, so this repository's mode no longer changes their output; before that they read the tracked file (hub task 905 did not cover them).
 
 ## Weekly scorecard
 

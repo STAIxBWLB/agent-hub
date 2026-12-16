@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { crashPlan, lossNotice, readSessions, removeSessions, writeSessions } from "../src/hub/crash.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 
 // issue #37: what comes back after a crash, and what each peer is told it lost.
@@ -55,7 +56,7 @@ test("the session record is removed only by the run that wrote it", () => {
 test("a hub that finds a crashed run's record reports Codex's thread and Claude's reconnect in ahub status", async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "agenthub-crash-report-"));
   writeSessions(stateDir, { instanceId: "crashed", at: Date.now(), peers: [{ peer: "codex", meta: { threadId: "th-42" } }, { peer: "claude", meta: {} }] });
-  const daemon = await startDaemon({ cwd: process.cwd(), projectId: "crash-report", instanceId: "after-crash", stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false } } });
+  const daemon = await startDaemon({ cwd: process.cwd(), sdlc: sdlcConfig({ mode: "advise" }), projectId: "crash-report", instanceId: "after-crash", stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false } } });
   const console_ = await ControlClient.connect(stateDir, { role: "console" });
   let crash: string[] = [];
   for (let i = 0; i < 100 && crash.length < 3; i++) { crash = (await console_.request({ t: "status" })).status.crash ?? []; await Bun.sleep(10); }

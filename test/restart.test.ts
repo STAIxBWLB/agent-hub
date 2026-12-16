@@ -7,6 +7,7 @@ import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { ControlClient, DAEMON_FEATURES } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { newEnvelope, type Envelope, type PeerState } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
@@ -204,7 +205,7 @@ test("a recovery commit waits for a completion check, whose result would land af
   cleanup.push(() => writeFileSync(gate, "")); // a failing run must not leave the check looping
   // Bounded too (30 s, under timeout_s), in case the runner itself dies before cleanup.
   const config = { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, checks: { timeout_s: 60, review: `i=0; while [ ! -f '${gate}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done` } };
-  const hub = await startDaemon({ cwd: process.cwd(), projectId: "project-1", instanceId: "instance-1", stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config });
+  const hub = await startDaemon({ cwd: process.cwd(), sdlc: sdlcConfig({ mode: "advise" }), projectId: "project-1", instanceId: "instance-1", stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config });
   const console_ = await ControlClient.connect(stateDir, { role: "console" });
   await console_.request({ t: "task", op: "hub_task_propose", args: { title: "x", class: "review" } });
   expect((await console_.request({ t: "task", op: "hub_task_done", args: { id: 1, summary: "s" } })).text).toContain("its check is queued or running");
@@ -223,7 +224,7 @@ test("a recovery commit waits for a completion check, whose result would land af
 test("a present corrupt restart snapshot blocks daemon startup", async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "agenthub-recovery-corrupt-"));
   writeFileSync(join(stateDir, "restart.json"), "not-json", { mode: 0o600 });
-  await expect(startDaemon({ cwd: process.cwd(), projectId: "project-1", instanceId: "instance-1", stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false } } })).rejects.toThrow(/restart state/);
+  await expect(startDaemon({ cwd: process.cwd(), sdlc: sdlcConfig({ mode: "advise" }), projectId: "project-1", instanceId: "instance-1", stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false } } })).rejects.toThrow(/restart state/);
 });
 
 test("restart validation rejects invalid queued hops while retaining seen dropped envelopes", () => {
