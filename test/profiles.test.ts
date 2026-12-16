@@ -35,9 +35,8 @@ async function rig(profile?: ProfileName, check?: { resolve: boolean }, profileD
   return { tasks, board, bus, dir, notices, registerSource };
 }
 function expectCheckLifecycle(text: string) {
-  expect(text).toContain("Keep your turn open until every check you started for the task has exited");
+  expect(text).toContain("Keep your turn open until every check you started, pre-push included, has exited");
   expect(text).toContain("acted on its result (push and `hub_task_done`, or fix/report failure)");
-  expect(text).toContain("while your own pre-push checks are running");
   expect(text).toContain("After pushing a PR, call `hub_task_done`");
   expect(text).toContain("Do not wait for or poll CI");
 }
@@ -155,7 +154,7 @@ test("#1144 plan source schemas direct every profile to registered ids and the s
 test("#607 every profile's AGENTS block carries the agy first-turn guidance", () => {
   for (const name of ["general", "research", "writing"]) {
     const profile = JSON.parse(readFileSync(join(import.meta.dir, `../templates/profiles/${name}.json`), "utf8"));
-    expect(`${readFileSync(join(import.meta.dir, "../templates/AGENTS.block.md"), "utf8").trim()}\n\n${profile.agents}`).toContain("never report the hub as unavailable from the first turn alone"); // #1399: a profile holds only its addition; init appends it to the template
+    expect(`${readFileSync(join(import.meta.dir, "../templates/AGENTS.block.md"), "utf8").trim()}\n\n${profile.agents}`).toContain("never calling the hub unavailable from the first turn alone"); // #1399: a profile holds only its addition; init appends it to the template
   }
 });
 

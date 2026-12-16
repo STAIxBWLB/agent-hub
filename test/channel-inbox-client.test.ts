@@ -261,14 +261,14 @@ test("#493 actionable notices are not FYI in both session instruction modes, sen
     } finally { await f.close(); }
   }
   const template = readFileSync(new URL("../templates/AGENTS.block.md", import.meta.url), "utf8");
-  expect(template).toContain("Do not use `[FYI]`"); expect(template).toContain("no duplicate");
-  expect(template).toContain("If a message needs no answer, do no work and do not acknowledge it.");
-  expect(template).toContain("A peer whose final answer is shared (see Receiving) ends such a turn with exactly `[FYI]`, which sends nothing.");
+  expect(template).toContain("is never [FYI]"); expect(template).toContain("no duplicate");
+  expect(template).toContain("If a message needs no answer, do no work or acknowledgment.");
+  expect(template).toContain("A peer whose final answer is shared ends such a turn with exactly `[FYI]` (sends nothing).");
   // #572 AC2: an implementer ends its turn after pushing; the reviewer, not the implementer, watches CI.
   expect(template).toContain("After pushing a PR, call `hub_task_done` stating the PR, its head commit and the CI state, then end your turn");
   expect(template).toContain("Do not wait for or poll CI");
   // #607: the agy TUI lists the hub tools only from its second turn; the first turn must not report the hub unavailable.
-  expect(template).toContain("never report the hub as unavailable from the first turn alone");
+  expect(template).toContain("never calling the hub unavailable from the first turn alone");
   expect(TASK_TOOLS.find(tool => tool.name === "hub_task_done")?.description).toContain("no duplicate");
   expect(TASK_TOOLS.find(tool => tool.name === "hub_review")?.description).toContain("no duplicate");
 });
