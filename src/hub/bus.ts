@@ -35,6 +35,9 @@ export class Bus implements BusHost {
   private readonly modDelivery = new BusDelivery(this.state, this);
   private readonly modDrain = new BusDrain(this.state, this);
 
+  // The four maps that moved into `BusState` stay readable as instance properties, the shape they had before the
+  // split; tests reach some of them through a cast, which the compiler cannot check for us.
+  get queues(): BusState["queues"] { return this.state.queues; }
   get prefaces(): BusState["prefaces"] { return this.state.prefaces; }
   get activeDeliveries(): BusState["activeDeliveries"] { return this.state.activeDeliveries; }
   get pendingOutcomes(): BusState["pendingOutcomes"] { return this.state.pendingOutcomes; }
