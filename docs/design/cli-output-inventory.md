@@ -364,6 +364,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/hub/hub-check.ts:renderHubCheck | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/hub-check.ts:renderHubCheckUnavailable | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/invocations.ts:renderInvocationResult | Hub | - | Inline / indirect | 109 |
+| src/hub/lean-quality-delta.ts:renderLeanDelta | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/memory-profile-check.ts:formatMemoryProfileCheck | Hub | - | Inline / indirect | 27 |
 | src/hub/memory-stale-anchors.ts:formatMemoryStaleAnchors | Hub | - | Inline / indirect | 59 |
 | src/hub/report.ts:formatUsage | Hub | - | Inline / indirect | Internal report section, no separate view |
