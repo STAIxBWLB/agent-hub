@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Set `[lean] mode = "advise"` to show changed-line definitions from alean 0.5.0 in public review briefs. This optional evidence defaults to off and leaves review coverage, approvals and memory lookups unchanged (Refs #2190).
 - A hub whose project is not admitted to the active sync placement inventory now says so and names the admission step instead of a generic memory-profile failure; `ahub status`, `ahub doctor` and `ahub memory profile-check` show the same cause, and the profile-check headline counts unbound hubs while its exit code stays 0 for that fail-open state (Refs #2155).
 - Covering-spec reads now persist per-turn and per-task content-hash telemetry in `hub.db` and `events.jsonl`, with hashed ids and covering read ratios in research and events exports and counts-only PII projections (Refs #1732).
 - Turn events now report `launch_env` when only the host's launch hint identifies the task. Claude transcript usage from before an open turn counts toward peer totals without charging that turn. With no open turn, the channel still credits its sole in-progress task (Refs #1732).

@@ -7,10 +7,16 @@ import { hubGitEnv, hubGitSync } from "./git.ts";
 import { foldSegment } from "./permission-mode.ts";
 import { realPath } from "./project.ts";
 import { releaseTrackedClean } from "./release-worktree.ts";
+import { decodeLeanPrContext, leanPrContextCurrent, prepareLeanPrContext, screenLeanSymbols, type LeanPrContextInvocation, type LeanPrContextValue } from "./lean-code-facts.ts";
 
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
-export type CodeFactResult<T> = { state: "known"; value: T } | { state: "unknown" };
+export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean } | { state: "unknown"; provider?: "alean" };
 interface CodeLocation { repo: string; head: string; private?: boolean; priority?: "optional" }
+interface LeanOptions extends Omit<CodeLocation, "repo" | "head"> {
+  current?: () => boolean;
+  allowed?: (text: string) => boolean;
+  binding?: string;
+}
 // used-by: test/code-facts-priority-684.test.ts
 export const OPTIONAL_CODE_UNKNOWN_TTL_MS = 5000;
 const unknown = (): {state:"unknown"} => ({state:"unknown"});
@@ -30,6 +36,7 @@ const MAX_OUTPUT = 256 * 1024, MAX_SYMBOLS = 256, MAX_FILES = 4096, MAX_TREE_BYT
 const within = (root:string,file:string) => {const r=relative(root,file);return r !== ".." && !r.startsWith("../") && !isAbsolute(r);};
 const text = (value:unknown,cap=512): value is string => typeof value === "string" && !!value && Buffer.byteLength(value)<=cap && !/[\p{Cc}\p{Cf}]/u.test(value);
 const pathName = (value:unknown): value is string => text(value,2048) && !isAbsolute(value) && !value.includes("\\") && !value.split("/").some(p=>!p || [".","..",".git"].includes(foldSegment(p)));
+const leanLimits = { maxOutput: MAX_OUTPUT, maxSymbols: MAX_SYMBOLS, text, pathName };
 const integer = (value:unknown) => typeof value === "string" && /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
 interface Xml { tag:string; attrs:Record<string,string>; children:Xml[] }
 /** Small bounded XML data reader: no DTD, entities, processing instructions or external resources. */
@@ -88,11 +95,11 @@ export class CodeFacts {
   private pending?:Promise<CodeFactResult<unknown>>;
   private cancelActive?:()=>void;
   private failedChild?:ReturnType<typeof spawn>;
-  private retained?:{tree:{cwd:string;close:()=>void};child:ReturnType<typeof spawn>};
+  private retained?:{tree?:{cwd:string;close:()=>void};child:ReturnType<typeof spawn>};
   async close():Promise<void> {
     this.closing=true;this.cancelActive?.();await (this.active?.done ?? this.pending);
     if(this.retained){
-      try{await stopOwnedProcess(this.retained.child,{group:true,termMs:50,killMs:500});this.retained.tree.close();this.retained=undefined;}
+      try{await stopOwnedProcess(this.retained.child,{group:true,termMs:50,killMs:500});this.retained.tree?.close();this.retained=undefined;}
       catch{throw Error("code facts cleanup unconfirmed");}
     }
   }
@@ -117,7 +124,7 @@ export class CodeFacts {
     config.forEach((item,index)=>{const at=item.indexOf("=");env[`GIT_CONFIG_KEY_${index}`]=item.slice(0,at);env[`GIT_CONFIG_VALUE_${index}`]=item.slice(at+1);});
     return env;
   }
-  private async run(bin:string,args:string[],cwd:string):Promise<{code:number;out:string}> {
+  private async run(bin:string,args:string[],cwd:string,label="ripwire"):Promise<{code:number;out:string}> {
     if(this.closing || this.active?.cancelled)return {code:1,out:""};
     return new Promise(resolve=>{
       let child:ReturnType<typeof spawn>;const trace=this.options.trace,t0=trace?performance.now():0;
@@ -130,7 +137,7 @@ export class CodeFacts {
         if(!ended)code=null;
         try{await stopOwnedProcess(child,{group:true,termMs:50,killMs:500});}catch{this.failedChild=child;code=null;}
         if(this.cancelActive===cancel)this.cancelActive=undefined;
-        trace?.(`ripwire ${args.find(a=>a.startsWith("--"))?.split("=")[0]??"launch"}`,performance.now()-t0,failed?"failed, capped or cancelled":`code ${code}`);
+        trace?.(`${label} ${args.find(a=>a.startsWith("--"))?.split("=")[0]??"launch"}`,performance.now()-t0,failed?"failed, capped or cancelled":`code ${code}`);
         resolve({code:failed?1:code??1,out:!failed && code!==null?Buffer.concat(parts).toString("utf8"):""});
       };
       const cancel=()=>{void finish(null);};this.cancelActive=cancel;
@@ -178,7 +185,7 @@ export class CodeFacts {
       return{cwd,close};
     }catch{close();throw Error();}
   }
-  private async query<T>(at:CodeLocation,key:string,read:(cwd:string,bin:string)=>Promise<T>):Promise<CodeFactResult<T>> {
+  private async query<T>(at:CodeLocation,key:string,read:(cwd:string,bin:string)=>Promise<T>,workspace?:LeanPrContextInvocation):Promise<CodeFactResult<T>> {
     if(this.closing || this.retained || at.private || !SHA.test(at.head))return unknown();
     const optional=at.priority==="optional";
     // A read-time graph poll must never take the next slot from review/completion work.
@@ -191,7 +198,7 @@ export class CodeFacts {
       this.priorityWaiting++;
       interrupted.cancelled=true;this.cache.delete(interrupted.id);this.cancelActive?.();
       try{await interrupted.done;}finally{this.priorityWaiting--;}
-      return this.query(at,key,read);
+      return this.query(at,key,read,workspace);
     }
     if(optional) {
       const now=(this.options.now ?? performance.now.bind(performance))(),until=this.optionalUnknown.get(id);
@@ -205,15 +212,24 @@ export class CodeFacts {
     const job=(async()=>{
       let tree:ReturnType<CodeFacts["tree"]>|undefined;let answer:CodeFactResult<T>=unknown();
       try{
-        const found=Bun.which("ripwire",{PATH:(this.options.env??process.env).PATH});if(!found)throw Error();const bin=realPath(found);if(within(repo,bin))throw Error();
-        tree=this.tree(repo,at.head);
-        const version=await this.run(bin,["--version"],tree.cwd);if(active.cancelled || version.code!==0 || !/^ripwire 0\.6\.7(?:\s|$)/.test(version.out))throw Error();
-        const value=await read(tree.cwd,bin);
-        if(active.cancelled || this.value(tree.cwd,["rev-parse","HEAD"])!==at.head || !releaseTrackedClean(tree.cwd,args=>{const r=this.git(tree!.cwd,args);return{code:r.status??1,stdout:r.stdout};}))throw Error();
-        answer={state:"known",value};
+        if(workspace) {
+          if(!leanPrContextCurrent(workspace))throw Error();
+          const version=await this.run(workspace.bin,["--version"],workspace.root,"alean");
+          if(active.cancelled || version.code!==0 || !/^alean 0\.5\.0(?:\s|$)/.test(version.out) || !leanPrContextCurrent(workspace))throw Error();
+          const value=await read(workspace.root,workspace.bin);
+          if(active.cancelled || !leanPrContextCurrent(workspace))throw Error();
+          answer={state:"known",value};
+        } else {
+          const found=Bun.which("ripwire",{PATH:(this.options.env??process.env).PATH});if(!found)throw Error();const bin=realPath(found);if(within(repo,bin))throw Error();
+          tree=this.tree(repo,at.head);
+          const version=await this.run(bin,["--version"],tree.cwd);if(active.cancelled || version.code!==0 || !/^ripwire 0\.6\.7(?:\s|$)/.test(version.out))throw Error();
+          const value=await read(tree.cwd,bin);
+          if(active.cancelled || this.value(tree.cwd,["rev-parse","HEAD"])!==at.head || !releaseTrackedClean(tree.cwd,args=>{const r=this.git(tree!.cwd,args);return{code:r.status??1,stdout:r.stdout};}))throw Error();
+          answer={state:"known",value};
+        }
       }catch{/* Optional derived evidence is unknown, never a review refusal. */}
       finally{
-        if(tree && this.failedChild){this.retained={tree,child:this.failedChild};answer=unknown();}else try{tree?.close();}catch{answer=unknown();}
+        if(this.failedChild){this.retained={...(tree?{tree}:{}),child:this.failedChild};answer=unknown();}else try{tree?.close();}catch{answer=unknown();}
         this.busy=false;if(this.active===active)this.active=undefined;finished();
       }
       return answer;
@@ -234,6 +250,29 @@ export class CodeFacts {
   changedSymbols(repo:string,base:string,head:string,options:Omit<CodeLocation,"repo"|"head">={}):Promise<CodeFactResult<CodeSymbol[]>> {
     if(!SHA.test(base))return Promise.resolve(unknown());
     return this.query({...options,repo,head},`changed:${base}`,async(cwd,bin)=>{const r=await this.run(bin,[cwd,`--pr-context=${base}`,"--no-cache"],cwd);if(r.code!==0)throw Error();return changed(r.out,head,base,cwd);});
+  }
+  private leanInput(repo: string, root: string, base: string, head: string, paths: readonly string[]) {
+    return prepareLeanPrContext(repo, root, base, head, paths, this.options.env ?? process.env, leanLimits);
+  }
+  leanIdentity(root: string, base: string, head: string, paths: readonly string[]): string | undefined {
+    try { return this.leanInput(root, root, base, head, paths).identity; } catch { return; }
+  }
+  async changedSymbolsLean(repo: string, root: string, base: string, head: string, reviewable: readonly string[], options: LeanOptions = {}): Promise<CodeFactResult<CodeSymbol[]>> {
+    const unavailable = { state: "unknown", provider: "alean" } as const;
+    try {
+      if (options.private || options.current && !options.current()) return unavailable;
+      const prepared = this.leanInput(repo, root, base, head, reviewable);
+      prepared.current = options.current;
+      const key = JSON.stringify(["alean", prepared.identity, options.binding]);
+      const result = await this.query<LeanPrContextValue>({ ...options, repo, head }, key, async (cwd, bin) => {
+        const r = await this.run(bin, prepared.args, cwd, "alean");
+        if (r.code !== 0 || !leanPrContextCurrent(prepared)) throw Error();
+        return screenLeanSymbols(decodeLeanPrContext(r.out, prepared, base, head, leanLimits), options.allowed);
+      }, prepared);
+      if (result.state !== "known" || !leanPrContextCurrent(prepared)) return unavailable;
+      const screened = screenLeanSymbols(result.value, options.allowed);
+      return { state: "known", value: screened.items, complete: screened.complete, provider: "alean" };
+    } catch { return unavailable; }
   }
   enclosing(repo:string,head:string,file:string,line:number,options:Omit<CodeLocation,"repo"|"head">={}):Promise<CodeFactResult<CodeSymbol[]>> {
     if(!pathName(file)||!Number.isSafeInteger(line)||line<1)return Promise.resolve(unknown());

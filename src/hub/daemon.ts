@@ -98,6 +98,7 @@ import { listenWithoutPortCollision } from "./listen.ts";
 import { overviewModel } from "../ui/overview-model.ts";
 import { matchesPolicy, policyPaths } from "./path-policy.ts";
 import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
+import { LeanReview } from "./lean-review.ts";
 import { buildReviewBrief, recordHubReviewFromBrief, withCodeSymbols } from "./review-brief.ts";
 import { undescribedFindings } from "./review-ledger.ts";
 import { ArevReviewer } from "./arev-review.ts";
@@ -2043,21 +2044,30 @@ export async function startDaemon(opts: DaemonOptions) {
     prepareReviewBrief: async task => {
       if (tasks.isPii(task) || !task.refs.commit) return;
       const root = executionRoot(task.owner ?? "");
-      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });
+      const policy = briefPolicy(root);
+      const brief = buildReviewBrief(root, task.refs.commit, policy, { private: tasks.isPii(task), pr: task.sdlc?.pr });
       if ("unavailable" in brief) return;
-      const key = JSON.stringify([root, brief.head, brief.mergeBase]);
-      // prepareOnly and completion share one exact-tree pass, including an unknown result.
-      if (memoryStore && memorySymbols.has(key)) return;
-      const observed = await codeFacts.changedSymbols(root, brief.mergeBase, brief.head);
-      reviewSymbols.set(key, observed);
-      const candidates = tasks.memorySymbolCandidates(task);
-      if (memoryStore && candidates && !tasks.isPii(board.get(task.id) ?? task)) {
-        const nodes = await resolveMemorySymbolNodes(candidates,
-          { cwd: root, project: memoryProject, repo: memoryRepo, deny: config.local.deny, allowed: tasks.publicMetadataText },
-          name => { const current = board.get(task.id); return !current || current.owner !== task.owner || tasks.isPii(current) ? Promise.resolve({ state: "unknown" }) : codeFacts.exists(root, brief.head, name); });
-        memorySymbols.set(key, nodes);
+      // Keep optional review evidence independent of the legacy memory lookup and its cache.
+      const current = policy.lean && await policy.lean.prepare(task, root, brief);
+      try {
+        if (current && (!current() || !memoryStore)) return;
+        const key = JSON.stringify([root, brief.head, brief.mergeBase]);
+        // prepareOnly and completion share one exact-tree pass, including an unknown result.
+        if (memoryStore && memorySymbols.has(key)) return;
+        const observed = await codeFacts.changedSymbols(root, brief.mergeBase, brief.head);
+        if (current && !current()) return;
+        reviewSymbols.set(key, observed);
+        const candidates = tasks.memorySymbolCandidates(task);
+        if (memoryStore && candidates && !tasks.isPii(board.get(task.id) ?? task)) {
+          const nodes = await resolveMemorySymbolNodes(candidates,
+            { cwd: root, project: memoryProject, repo: memoryRepo, deny: config.local.deny, allowed: tasks.publicMetadataText },
+            name => { const row = board.get(task.id); return current && !current() || !row || row.owner !== task.owner || tasks.isPii(row) ? Promise.resolve({ state: "unknown" }) : codeFacts.exists(root, brief.head, name); });
+          if (current && !current()) { reviewSymbols.delete(key); return; }
+          memorySymbols.set(key, nodes);
+        }
+      } finally {
+        while (reviewSymbols.size > 64) { const oldest = reviewSymbols.keys().next().value!; reviewSymbols.delete(oldest); memorySymbols.delete(oldest); }
       }
-      if (reviewSymbols.size > 64) { const oldest = reviewSymbols.keys().next().value!; reviewSymbols.delete(oldest); memorySymbols.delete(oldest); }
     },
     memorySymbolNodes: task => {
       if (tasks.isPii(task) || !task.codeSymbols || task.codeSymbols.head !== task.refs.commit) return undefined;
@@ -2073,7 +2083,10 @@ export async function startDaemon(opts: DaemonOptions) {
     reviewBrief: task => {
       const root = executionRoot(task.owner ?? "");
       const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });
-      return "unavailable" in brief ? brief : withCodeSymbols(brief, reviewSymbols.get(JSON.stringify([root, brief.head, brief.mergeBase])) ?? { state: "unknown" }, task.plan?.symbols, tasks.publicMetadataText);
+      if ("unavailable" in brief) return brief;
+      const observed = reviewSymbols.get(JSON.stringify([root, brief.head, brief.mergeBase])) ?? { state: "unknown" } as const;
+      const result = withCodeSymbols(brief, observed, task.plan?.symbols, tasks.publicMetadataText);
+      return leanReview ? withCodeSymbols(result, leanReview.lookup(task, root, brief), task.plan?.symbols, tasks.publicMetadataText) : result;
     },
     specsConfig: () => config.specs,
     specNotice: task => {
@@ -2309,7 +2322,15 @@ export async function startDaemon(opts: DaemonOptions) {
     get turnFree() { return turnFree; },
     get turns() { return turns; },
   });
-  const { progress, executionRoot, briefPolicy, projections, factsRepo, capable, facts, factsOn, factsFor, acked, worktreeFacts, repoFor, worktreeProjections, projectionsFor, checkCapability, editObservationOn, factSession, loseCapability, offerFor, editFactTask, editGuardFor } = factsRuntime;
+  const { progress, executionRoot, briefPolicy: packetPolicy, projections, factsRepo, capable, facts, factsOn, factsFor, acked, worktreeFacts, repoFor, worktreeProjections, projectionsFor, checkCapability, editObservationOn, factSession, loseCapability, offerFor, editFactTask, editGuardFor } = factsRuntime;
+  const leanReview = lifecycleConfig.lean?.mode === "advise" ? new LeanReview({
+    facts: codeFacts, observations: reviewSymbols, get: id => board.get(id), allowed: tasks.publicMetadataText,
+    policy: () => configRevision,
+    eligible: (task, root) => !stopping && !!task.owner && tasks.memoryCodeEligible(task) && !contextPii(task.owner)
+      && !turns.get(task.owner)?.attribution.pii && !reviewObserverHeld(task.owner)
+      && !bus.lastDeliveredTo(task.owner).some(isReviewObserverExcluded) && executionRoot(task.owner) === root,
+  }) : undefined;
+  const briefPolicy = (root: string) => ({ ...packetPolicy(root), lean: leanReview });
   const observeProgress = (peer: PeerId, observation: ToolObservation | undefined, taskId?: string): void => {
     if (!observation) return;
     if (reviewObserverHeld(peer) || bus.lastDeliveredTo(peer).some(isReviewObserverExcluded)) { progress.clearPeer(peer); return; }

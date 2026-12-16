@@ -38,6 +38,9 @@ paths:
   - src/hub/hub-tools.ts
   - src/hub/tool-refusal.ts
   - src/hub/review-brief.ts
+  - src/hub/code-facts.ts
+  - src/hub/lean-code-facts.ts
+  - src/hub/lean-review.ts
   - src/hub/review-scope.ts
   - src/hub/reviewer-pool.ts
   - src/hub/reviewer-pool-config.ts
@@ -182,6 +185,12 @@ A task may carry one `reason` for why a planner split or handed it off, from the
 Completion binds the submitted full head and any verified deliverable records. It may run a configured check before sending the task to AREV. A review records a verdict against that evidence; it does not itself merge a PR. An approval records what the review checkout held for the files in its brief, as that checkout's head plus the reviewed paths that differ from the reviewed commit or are untracked, with which checkout it was: the review checkout when the hub knows it, and otherwise the project checkout, said as such. A known checkout that cannot be read records no evidence rather than a clean one, so the stored verdict never claims a checkout nobody read, and a later count can tell when a review used other bytes from the project checkout ([#1646](https://github.com/STAIxBWLB/agent-hub/issues/1646)). An unmerged approved task can receive a new owner submission, superseding the earlier review binding rather than treating old approval as authority for changed code ([#1047](https://github.com/STAIxBWLB/agent-hub/issues/1047)). A re-file cannot silently inherit an old head after the linked PR moves, and an approval with no supplied head refuses known-stale evidence. Refusals name the recorded and supplied or read heads and direct the owner to re-file `hub_task_done` with the new full SHA in `refs.commit`; summary text is not head evidence. This prevents stale approval from being presented as review of changed code ([#1121](https://github.com/STAIxBWLB/agent-hub/issues/1121)).
 
 The review brief takes its file list, exclusions (AREV's reason names: generated, binary, too large; denied is withheld) and per-file rule groups from the AREV packet of the same head and merge base (`@staix/agent-review/core`, #1874), and `coverageGap` is the core's. The hub keeps what only it knows: the spec report, plan conformance, code symbols, the checklist, the hub-verified CI line, the old name of a moved file, and the hub privacy policy, which withholds a path before it is named. A private or `[pii]` task builds no packet: it keeps the hub-local classification (and its own "lockfile" and "generated (linguist-generated)" labels) and writes nothing under the review home.
+
+With `[lean] mode = "advise"` (#2190), the hub asks an external alean 0.5.0 for definitions overlapping changed lines in an eligible public review. It runs `alean facts pr-context BASE --rev HEAD --root ROOT --changed-lines` in the AREV packet root without copying the tree. The hub checks the launcher and target, caps each process at 5 seconds and accepts at most 256 symbols in 256 KiB. It verifies the root, full merge base and head, query, scope, engine, lower-bound marker, spans and types. Only reviewable files and public metadata can enter the brief.
+
+The hub checks the submitted head separately from the previous board head while a submission is in flight. It rechecks the task, owner, privacy policy and provider after asynchronous reads and requires the stored head to match before showing evidence. The cache separates providers, scopes, roots, revision pairs, tasks and reviewable file sets. A failed or cancelled query gives an unavailable result. The hub discards raw output and stderr. Skipped or hidden input cannot establish absence. Advice leaves the AREV file list, coverage and approval rules unchanged.
+
+An absent section or `mode = "off"` keeps the existing ripwire behavior. Memory uses its own legacy observations, including `exists` and `neighbours`. A memory cache hit never suppresses a new review query.
 
 With the lifecycle enabled, a reviewer may reopen a finding last marked
 `false_positive` or person-`accepted` with a screened `reopen_reason` in the
