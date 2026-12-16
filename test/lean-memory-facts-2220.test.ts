@@ -13,7 +13,7 @@ import { resolveMemorySymbolNodes } from "../src/hub/memory-symbols.ts";
 const head = "a".repeat(40), cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-function fixture(version = "0.5.0", engine = version) {
+function fixture(version = "0.5.0", engine = version, leanMemory = false) {
   const root = mkdtempSync(join(tmpdir(), "ahub-memory-facts-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const repo = join(root, "repo"), log = join(root, "calls"), bin = join(root, "bin");
@@ -43,7 +43,7 @@ function fixture(version = "0.5.0", engine = version) {
     "console.log(JSON.stringify({...answer,status:'known',floor:true,defs:definitions.length,definitions,symbols}));",
   ];
   writeFileSync(join(bin, "alean"), script.join("\n"), { mode: 0o755 });
-  const facts = new CodeFacts({ env: { ...process.env, PATH: bin + ":" + process.env.PATH } });
+  const facts = new CodeFacts({ leanMemory, env: { ...process.env, PATH: bin + ":" + process.env.PATH } });
   cleanup.push(() => facts.close());
   const calls = (): string[][] => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
   return { root, repo, facts, calls };
@@ -69,11 +69,11 @@ test("doctor opts in to file evidence, preserves incomplete misses and never dis
 });
 
 test("file-scoped callers and callees keep the qualified selector, direction and lower bound", async () => {
-  const { repo, facts, calls } = fixture("0.6.1");
+  const { repo, facts, calls } = fixture("0.6.1", "0.6.1", true);
   const result = await deriveMemoryCodeOverlay(["symbol:Box::run@a.ts"], {
-    lean: true, valid: () => true, head: () => head, publicMetadataText: () => true,
+    lean: facts.leanMemory, valid: () => true, head: () => head, publicMetadataText: () => true,
     context: () => ({ cwd: repo, project: "fixture", repo: "example/repo" }),
-    neighbours: (root, at, selector, depth, current) => facts.neighbours(root, at, selector, depth, { lean: true, current }),
+    neighbours: (root, at, selector, depth, current) => facts.neighbours(root, at, selector, depth, { current }),
   });
   expect(result).toMatchObject({ queried: 1, unknown: 1, countsFloor: true });
   expect(result.edges).toMatchObject([

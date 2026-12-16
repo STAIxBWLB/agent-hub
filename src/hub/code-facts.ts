@@ -112,8 +112,9 @@ export class CodeFacts {
     }
     if (stopped.some(result => result.status === "rejected")) throw Error("code facts cleanup unconfirmed");
   }
+  get leanMemory(): boolean { return this.options.leanMemory === true; }
   /** #1261: `trace` is a read-only timing tap for tests (the step's name, its wall time in ms and its outcome). Absent in production, where it costs one undefined check per step; it never changes an answer, a bound or a cap. */
-  constructor(private readonly options:{env?:NodeJS.ProcessEnv;timeoutMs?:number;now?:()=>number;trace?:(step:string,ms:number,outcome:string)=>void}={}) {}
+  constructor(private readonly options:{leanMemory?:boolean;env?:NodeJS.ProcessEnv;timeoutMs?:number;now?:()=>number;trace?:(step:string,ms:number,outcome:string)=>void}={}) {}
   private git(repo:string,args:string[]) {
     const trace=this.options.trace,t0=trace?performance.now():0;
     const r=hubGitSync(["-C",repo,...args],{encoding:"utf8",env:hubGitEnv(childEnv(),{repositoryIsolation:true}),timeout:5000,maxBuffer:1024*1024});
@@ -348,7 +349,7 @@ export class CodeFacts {
 
   exists(repo:string,head:string,symbol:string,options:MemoryOptions={}):Promise<CodeFactResult<{exists:boolean;ambiguous:boolean;matchesPath?:boolean}>> {
     if(!text(symbol))return Promise.resolve(unknown());
-    if (options.lean) return this.memoryLookup(repo, head, symbol, options, false, async get => {
+    if (options.lean ?? this.leanMemory) return this.memoryLookup(repo, head, symbol, options, false, async get => {
       const answer = await get("callers");
       if (!answer) return { exists: false, ambiguous: false };
       const matching = answer.definitions.filter(row => row.path === options.file);
@@ -364,7 +365,7 @@ export class CodeFacts {
   }
   neighbours(repo:string,head:string,symbol:string,depth=1,options:MemoryOptions={}):Promise<CodeFactResult<{callers:CodeSymbol[];callees:CodeSymbol[];hiddenAmbiguous:number;countsFloor:boolean}>> {
     if(depth!==1 || !text(symbol))return Promise.resolve(unknown());
-    if (options.lean) {
+    if (options.lean ?? this.leanMemory) {
       const split = symbol.indexOf(":");
       if (split < 1) return Promise.resolve(unknown());
       return this.memoryLookup(repo, head, symbol.slice(split + 1), { ...options, file: symbol.slice(0, split) }, true, async get => {

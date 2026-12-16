@@ -19,6 +19,7 @@ import type { InstanceConfig } from "./instances.ts";
 import type { ConductorHolds } from "./conductor.ts";
 
 interface DaemonTaskStateScope {
+  readonly leanMemory: boolean;
   readonly board: Board;
   readonly budgetFeedSeen: Map<string, string>;
   readonly bus: Bus;
@@ -40,7 +41,7 @@ export function createDaemonTaskState(scope: DaemonTaskStateScope) {
   scope.startupCleanup.push(() => scope.invocations.close());
   scope.bus.canRetryInvocation = id => scope.invocations.get(id)?.class === "read" && !scope.invocations.relay(id);
   scope.bus.onInvocationUncertain = id => { const row = scope.invocations.get(id); if (row && (row.class !== "read" || scope.invocations.relay(id))) scope.finishInvocation(row, "needs_review", { reason: "delivery outcome is uncertain; check it by hand" }); };
-  const codeFacts = new CodeFacts();
+  const codeFacts = new CodeFacts({ leanMemory: scope.leanMemory });
   const reviewSymbols = new Map<string, CodeFactResult<CodeSymbol[]>>();
   const memorySymbols = new Map<string, MemorySymbolNodes>();
   scope.startupCleanup.push(() => scope.board.close());
