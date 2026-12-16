@@ -35,6 +35,8 @@ test("the new commands refuse unknown, duplicate, misplaced and malformed input 
     ["accept"], ["accept", "0"], ["accept", "01"], ["accept", "x"], ["accept", "1", "2"], ["accept", "1", "--json"], ["accept", "--repo", "o/r"],
     ["reject"], ["reject", "-1"], ["reject", "1", "--list"],
     ["import-github", "--list"], ["import-github", "--apply", "--apply"], ["import-github", "2"], ["import-github", "--unknown"],
+    // #2245: `--publish` belongs to decompose, so the import's preview form never grows it as a flag an agent may pass.
+    ["import-github", "--publish"], ["--json", "import-github", "--publish"],
   ];
   for (const argv of invalid) expect(() => parseRoadmapArgs(argv), argv.join(" ")).toThrow("roadmap");
 });
@@ -43,7 +45,7 @@ test("import-github's dry run is any agent's and its apply is the person's alone
   // #2245: the dry run reads GitHub and the board and prints the plan, so an agent shell runs it; the applying form keeps its class.
   expect(classifyPeerCommand("roadmap", ["import-github"])).toBe("allowed");
   expect(liveTestRefusal("roadmap", ["import-github"])).toBe(true);
-  for (const argv of [["import-github", "--apply"], ["--json", "import-github"]]) {
+  for (const argv of [["import-github", "--apply"], ["--json", "import-github"], ["import-github", "--publish"]]) {
     expect(classifyPeerCommand("roadmap", argv)).toBe("console");
     expect(liveTestRefusal("roadmap", argv)).toBe(true);
   }
