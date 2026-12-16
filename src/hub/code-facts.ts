@@ -8,6 +8,7 @@ import { foldSegment } from "./permission-mode.ts";
 import { realPath } from "./project.ts";
 import { releaseTrackedClean } from "./release-worktree.ts";
 import { decodeLeanPrContext, leanPrContextCurrent, prepareLeanPrContext, screenLeanSymbols, type LeanPrContextInvocation, type LeanPrContextValue } from "./lean-code-facts.ts";
+import { decodeLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
 export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean } | { state: "unknown"; provider?: "alean" };
@@ -95,13 +96,16 @@ export class CodeFacts {
   private pending?:Promise<CodeFactResult<unknown>>;
   private cancelActive?:()=>void;
   private failedChild?:ReturnType<typeof spawn>;
+  private qualityWorker?: CodeFacts;
   private retained?:{tree?:{cwd:string;close:()=>void};child:ReturnType<typeof spawn>};
   async close():Promise<void> {
-    this.closing=true;this.cancelActive?.();await (this.active?.done ?? this.pending);
+    this.closing=true;this.cancelActive?.();
+    const stopped = await Promise.allSettled([this.active?.done ?? this.pending, this.qualityWorker?.close()]);
     if(this.retained){
       try{await stopOwnedProcess(this.retained.child,{group:true,termMs:50,killMs:500});this.retained.tree?.close();this.retained=undefined;}
       catch{throw Error("code facts cleanup unconfirmed");}
     }
+    if (stopped.some(result => result.status === "rejected")) throw Error("code facts cleanup unconfirmed");
   }
   /** #1261: `trace` is a read-only timing tap for tests (the step's name, its wall time in ms and its outcome). Absent in production, where it costs one undefined check per step; it never changes an answer, a bound or a cap. */
   constructor(private readonly options:{env?:NodeJS.ProcessEnv;timeoutMs?:number;now?:()=>number;trace?:(step:string,ms:number,outcome:string)=>void}={}) {}
@@ -185,7 +189,7 @@ export class CodeFacts {
       return{cwd,close};
     }catch{close();throw Error();}
   }
-  private async query<T>(at:CodeLocation,key:string,read:(cwd:string,bin:string)=>Promise<T>,workspace?:LeanPrContextInvocation):Promise<CodeFactResult<T>> {
+  private async query<T>(at:CodeLocation,key:string,read:(cwd:string,bin:string)=>Promise<T>,workspace?:LeanPrContextInvocation,retain=true):Promise<CodeFactResult<T>> {
     if(this.closing || this.retained || at.private || !SHA.test(at.head))return unknown();
     const optional=at.priority==="optional";
     // A read-time graph poll must never take the next slot from review/completion work.
@@ -198,7 +202,7 @@ export class CodeFacts {
       this.priorityWaiting++;
       interrupted.cancelled=true;this.cache.delete(interrupted.id);this.cancelActive?.();
       try{await interrupted.done;}finally{this.priorityWaiting--;}
-      return this.query(at,key,read,workspace);
+      return this.query(at,key,read,workspace,retain);
     }
     if(optional) {
       const now=(this.options.now ?? performance.now.bind(performance))(),until=this.optionalUnknown.get(id);
@@ -234,7 +238,7 @@ export class CodeFacts {
       }
       return answer;
     })();
-    this.pending=job;this.cache.set(id,job);
+    this.pending=job;if(retain)this.cache.set(id,job);
     if(this.cache.size>128)this.cache.delete(this.cache.keys().next().value!);
     void job.then(answer=>{
       if(answer.state==="unknown") {
@@ -256,6 +260,33 @@ export class CodeFacts {
   }
   leanIdentity(root: string, base: string, head: string, paths: readonly string[]): string | undefined {
     try { return this.leanInput(root, root, base, head, paths).identity; } catch { return; }
+  }
+  /** One background worker shares the bounded launcher and shutdown, leaving the facts slot available to review and memory. */
+  async qualityDelta(root: string, base: string, head: string, paths: readonly string[], options: LeanOptions): Promise<LeanDelta | undefined> {
+    if (this.closing || options.private) return;
+    try {
+      const prepared = this.leanInput(root, root, base, head, paths);
+      prepared.current = options.current;
+      const worker = this.qualityWorker ??= new CodeFacts(this.options);
+      const result = await worker.query({ repo: root, head }, prepared.identity, async (cwd, bin) => {
+        const args = ["delta", `${base}..${head}`, "--json"];
+        const invoke = async (compute: boolean) => {
+          const reply = await worker.run(bin, compute ? [...args, "--quality"] : args, cwd, "alean");
+          if (!leanPrContextCurrent(prepared)) throw Error();
+          return decodeLeanDelta(reply.out, reply.code, compute, cwd, base, head, leanLimits, options.allowed ?? (() => true));
+        };
+        const computed = await invoke(true);
+        if (computed.quality.state === "unknown") return computed;
+        // Read the producer's cache off the synchronous path. A missing report never triggers another computation.
+        if (!leanPrContextCurrent(prepared)) throw Error();
+        const cached = await invoke(false);
+        if (cached.files !== computed.files || cached.added !== computed.added || cached.removed !== computed.removed || cached.unread !== computed.unread) throw Error();
+        if (cached.quality.state === "known" && (cached.quality.engine !== computed.quality.engine || cached.quality.regressions !== computed.quality.regressions
+          || cached.quality.minor !== computed.quality.minor || cached.quality.gating !== computed.quality.gating)) throw Error();
+        return cached;
+      }, prepared, false);
+      if (!this.closing && result.state === "known" && leanPrContextCurrent(prepared)) return result.value;
+    } catch { /* Optional evidence, never a refusal or raw producer diagnostic. */ }
   }
   async changedSymbolsLean(repo: string, root: string, base: string, head: string, reviewable: readonly string[], options: LeanOptions = {}): Promise<CodeFactResult<CodeSymbol[]>> {
     const unavailable = { state: "unknown", provider: "alean" } as const;

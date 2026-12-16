@@ -7,7 +7,7 @@ import type { CodeSymbol } from "./code-facts.ts";
 const SHA = /^[a-f0-9]{40}$/;
 const SKIPPED = ["unsupported_language", "unsupported_kind", "size", "encoding", "python_indentation"] as const;
 
-interface LeanPrimitives {
+export interface LeanPrimitives {
   maxOutput: number;
   maxSymbols: number;
   text: (value: unknown, cap?: number) => value is string;

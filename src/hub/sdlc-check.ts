@@ -1,5 +1,6 @@
 // #1856 T2: `ahub sdlc check`, a read-only audit of the lifecycle's moving parts. Pure over injected reads: it never writes, every GitHub read shares one deadline, a private task is only counted.
 import { requiredCheckNames, type SdlcConfig, type SdlcGh, type SdlcMode } from "./sdlc.ts";
+import { renderLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 
 type CheckState = "ok" | "warn" | "fail" | "unknown";
 type CheckSection = "config" | "repository" | "bindings" | "roadmap";
@@ -27,6 +28,8 @@ interface SdlcCheckInput {
   securityScan: () => { configured: boolean; counts?: Record<string, number | null> };
   /** Unsettled tasks only; the caller lists proposed, in_progress, in_review and changes_requested. */
   tasks: readonly SdlcCheckTask[];
+  /** Cache-only advice for a submitted review. A null result withdraws a no-longer-public review. */
+  leanQuality?: (id: number) => LeanDelta | undefined | null;
   /** Present only when milestones or a tracked docs/roadmap.json exist. */
   roadmap?: {
     drift: () => Promise<{ findings: RoadmapFinding[]; unknown: number[]; truncated?: true }>;
@@ -197,6 +200,15 @@ export async function runSdlcCheck(input: SdlcCheckInput): Promise<SdlcCheckRepo
     }
   }
 
+  // Consult the live policy and binding after the last asynchronous check.
+  if (input.leanQuality) for (const task of visible.filter(task => task.state === "in_review").slice(0, SHOWN)) {
+    let delta: LeanDelta | undefined | null;
+    try { delta = input.leanQuality(task.id); } catch { continue; }
+    if (delta === null) continue;
+    const id = `quality #${task.id}`, detail = renderLeanDelta(delta);
+    if (delta?.quality.state === "known") add("bindings", id, "ok", detail);
+    else add("bindings", id, "unknown", detail, "No verified quality report is cached for this review.", "ahub sdlc check");
+  }
   const counts: Record<CheckState, number> = { ok: 0, warn: 0, fail: 0, unknown: 0 };
   for (const row of rows) counts[row.state]++;
   return { passed: counts.fail === 0, offline: input.offline, deadlineMs, rows, counts, withheld };

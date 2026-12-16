@@ -2086,7 +2086,9 @@ export async function startDaemon(opts: DaemonOptions) {
       if ("unavailable" in brief) return brief;
       const observed = reviewSymbols.get(JSON.stringify([root, brief.head, brief.mergeBase])) ?? { state: "unknown" } as const;
       const result = withCodeSymbols(brief, observed, task.plan?.symbols, tasks.publicMetadataText);
-      return leanReview ? withCodeSymbols(result, leanReview.lookup(task, root, brief), task.plan?.symbols, tasks.publicMetadataText) : result;
+      if (!leanReview) return result;
+      return { ...withCodeSymbols(result, leanReview.lookup(task, root, brief), task.plan?.symbols, tasks.publicMetadataText),
+        leanQuality: leanReview.quality(task, root, brief) };
     },
     specsConfig: () => config.specs,
     specNotice: task => {
@@ -3883,6 +3885,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get instanceId() { return instanceId; },
     get invocationRequestSignal() { return invocationRequestSignal; },
     get invokeCapability() { return invokeCapability; },
+    get leanReview() { return leanReview; },
     get lifecycleConfig() { return lifecycleConfig; },
     get limiter() { return limiter; },
     get log() { return log; },

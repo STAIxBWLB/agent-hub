@@ -6,6 +6,7 @@ import type { ContextWindows } from "../context-window.ts";
 import type { InboxPolling } from "../inbox-polling.ts";
 import type { Inference } from "../inference.ts";
 import type { KimiUsage } from "../kimi-usage.ts";
+import type { LeanReview } from "../lean-review.ts";
 import type { View as MemoryView } from "@staix/agent-mem";
 import type { Origin } from "../provenance.ts";
 import type { OwnedInputContext } from "../../adapters/claude-print-child.ts";
@@ -178,6 +179,7 @@ export interface DaemonScope {
   readonly instanceId: string;
   readonly invocationRequestSignal: AsyncLocalStorage<{ signal: AbortSignal; current: () => boolean; }>;
   readonly invokeCapability: (by: PeerId, a: Record<string, any>, piiTurn: boolean, requireInvoke: () => void, room?: RoomInvocationIngress & { request: RoomReadInvocationRequest; }) => Promise<string>;
+  readonly leanReview?: Pick<LeanReview, "quality">;
   readonly lifecycleConfig: SdlcConfig;
   readonly limiter: Limiter;
   readonly log: (line: string) => void;
