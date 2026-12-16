@@ -61,3 +61,17 @@ table = [{tier="efficient",activity="review",alias="fast"}]
   expect(() => reload(toml.replace("review", "unknown"))).toThrow("invalid effective routing");
   expect(() => reload(toml.replace("targets =", "typo ="))).toThrow("invalid effective routing");
 });
+
+test("profile errors name the key or value and the fix", () => {
+  const bad = (profile: unknown) => { try { parseHubRoutes({ "hub/test": { ...route, profile } }); } catch (e) { return String((e as Error).message); } return ""; };
+  expect(bad({ ...route.profile, targets: [route.profile.targets[0], route.profile.targets[0]] })).toContain("is listed twice");
+  expect(bad({ ...route.profile, output_tokens: 0 })).toContain("from 1 to 200000");
+  expect(bad({ ...route.profile, table: [{ tier: "efficient", activity: "diagnose", alias: "coding" }] })).toContain("map efficient:diagnose to a target of that tier");
+});
+
+test("an empty eligible set says why and what to change", async () => {
+  const { planProfile } = await import("../src/models/route/activity-profile.ts");
+  const profile = parseHubRoutes({ "hub/test": route })["hub/test"]!.profile!;
+  const run = () => planProfile({} as never, profile, { turn: "user" } as never, { source: "default", tier: "efficient" } as never, [], 10_000_000, undefined);
+  expect(run).toThrow(/no eligible profile target: none is available with a context window of at least .*raise a target's context_tokens/);
+});

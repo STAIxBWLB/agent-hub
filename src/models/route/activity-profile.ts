@@ -49,7 +49,7 @@ export function planProfile(config: HubRoute, profile: RouteProfile, evidence: S
     : ambiguousStage(fallback, { confidenceThreshold: config.confidence_threshold }) ? "ambiguous" : "normal";
   const fits = profile.targets.filter(t => t.available !== false && t.context_tokens >= inputTokens + profile.output_tokens
     && (!recovery || t.tier === "capable"));
-  if (!fits.length) throw new Error("no eligible profile target");
+  if (!fits.length) throw new Error(`no eligible profile target: none is available with a context window of at least ${inputTokens + profile.output_tokens} tokens (input ${inputTokens} plus output ${profile.output_tokens})${recovery ? " and tier capable" : ""}; raise a target's context_tokens, mark it available, or lower output_tokens in the route profile`);
   const prior = fits.find(t => t.alias === pin);
   const staged = planStageSwitch(stay, prior?.tier, fallback, evidence.turn, {
     inputTokens, fits: tier => fits.some(t => t.tier === tier),
