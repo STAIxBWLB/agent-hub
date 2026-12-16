@@ -134,7 +134,7 @@ attempts left while one runs) and, per suite with two or more arms, a bar per ar
 ## Add-on arms (#248)
 
 `--addon <name>=on|off` (repeatable; names: `claude-mem`, `ponytail`, `ripwire`, `open-code-review`, `codex-plugin`,
-`dot-admit`) declares an arm's add-on state. Before anything is recorded or reset, the runner reads each attached peer's
+`dot-admit`, `lean`) declares an arm's add-on state. Before anything is recorded or reset, the runner reads each attached peer's
 add-ons: an add-on declared `on` must be with at least one of them and one declared `off` with none; otherwise the run is
 refused and names the add-on. The header keeps the declaration as
 `condition.addons`, and every attempt names its arm. The study for one add-on is its arms with every add-on on, that one
