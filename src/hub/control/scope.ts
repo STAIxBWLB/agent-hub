@@ -1,5 +1,6 @@
 // #1830 S2a: the startDaemon-scope names the control handlers read. Every field is a getter over the daemon's own binding (see `daemonScope` in daemon.ts); nothing is copied.
 // Fields are read-only unless a moved handler assigns to the binding. Add a setter in daemon.ts and drop `readonly` only for a name a handler must write.
+import type { PiToolReceipts } from "../../pi/tool-receipts.ts";
 import type { ActivityRing } from "../activity.ts";
 import type { BudgetPeerNote } from "../budget-notes.ts";
 import type { ContextWindows } from "../context-window.ts";
@@ -432,6 +433,7 @@ export interface DaemonScope {
   readonly orphanChecks: string[] | undefined;
   readonly ownedObserverInputs: Map<string, { owner: PeerAdapter; context: OwnedInputContext; sessionHash: string; inputHash: string; deliveryKey: string; reviewScoped: boolean; heldSameTurnAtAdmission: boolean; reviewerEphemeral?: true; closed?: boolean; supersededByReviewInput?: boolean; released: boolean; }>;
   readonly peerAccountLabel: (peer: string) => string | undefined;
+  readonly piReceiptLedgers: ReadonlyMap<string, Pick<PiToolReceipts, "unsettled" | "inFlight" | "previewAbandonment" | "abandon">>;
   readonly piReplacementAuthority: symbol;
   readonly projectSpecs: SpecTaskInspector;
   readonly publicCorpus: (query: string, allowed: () => boolean) => import("../corpus-evidence.ts").CorpusEvidence[];

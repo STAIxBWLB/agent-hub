@@ -1,11 +1,48 @@
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
 import { printLaunchCheck } from "../../cli/launch-check.ts";
-import { parsePiFlags } from "./native-cli-pi.ts";
+import { Report } from "../../cli/report-layout.ts";
+import { asciiMarkers } from "../../cli/output-standard.ts";
+import type { PiReceiptPreview } from "../../pi/receipt-abandonment.ts";
+import { parsePiFlags, parsePiReceiptAction } from "./native-cli-pi.ts";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
+
+type ReceiptReply = { ok: false; error: string } | (PiReceiptPreview & { ok: true; abandoned: boolean });
+
+async function runPiReceiptAction(ctx: NativeCliEntryContext, action: { confirm?: string }): Promise<void> {
+  if (ctx.instance) return ctx.fail("Pi receipt abandonment does not accept --as");
+  if (!ctx.person) return ctx.fail("Only a person can inspect or abandon Pi receipts");
+  const hub = await ctx.connect();
+  const reply: ReceiptReply = await hub.request({ t: "pi_receipts", peer: "pi", ...action }).finally(() => hub.close());
+  if (reply.ok !== true) return ctx.fail(reply.error);
+  const { sessions, count, fingerprint, abandoned } = reply;
+  // Never print a confirmation command for a partial or malformed preview.
+  if (abandoned !== !!action.confirm || !Array.isArray(sessions)
+    || sessions.some(row => typeof row?.session !== "string" || !Number.isSafeInteger(row.count) || row.count < 1
+      || !Array.isArray(row.tools) || row.tools.some(tool => typeof tool !== "string" || /[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]/u.test(tool)))
+    || count !== sessions.reduce((sum, row) => sum + row.count, 0)
+    || (!abandoned && count && (typeof fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(fingerprint)))) {
+    return ctx.fail("Could not verify the Pi receipt summary. Inspect the current selection with ahub pi --abandon-receipts");
+  }
+  const report = new Report(process.stdout.columns || undefined, asciiMarkers(process.env));
+  if (!count) report.note("No pending Pi receipts.");
+  else {
+    report.note(abandoned ? `Abandoned ${count} Pi receipts. Pi remains offline.` : `${count} pending Pi receipts.`, "value");
+    for (const row of sessions) {
+      const session = JSON.stringify(row.session).replace(/[\p{Zl}\p{Zp}\p{Cf}]/gu, " ");
+      report.note(`Session ${session}  ${row.count}  ${row.tools.join(", ")}`, "value");
+    }
+    report.note("These calls may already have taken effect. Abandonment permanently blocks replay and cannot undo effects.", "warning");
+    if (!abandoned) report.next(`ahub pi --abandon-receipts --confirm ${fingerprint}`);
+  }
+  console.log(report.render(false).join("\n"));
+}
 
 export async function runPiEntry(ctx: NativeCliEntryContext): Promise<void> {
   const peer = ctx.instance ?? "pi";
   const { args, cwd, stateDir, unattendedEnv, projectConfig, connect, fail, execWithEnv } = ctx;
+  const receipts = parsePiReceiptAction(args);
+  if (receipts) return runPiReceiptAction(ctx, receipts);
+  if (args.includes("--replace-session") && !ctx.person) return fail("Only a person can replace a Pi session");
   const { launcherPreview, startModeOf, readControl, prepareTerminalLaunch, registerTerminalLaunch } = ctx.helpers;
   // --headless is --mode headless everywhere this command goes: the preview, the hub and the conductor path.
   if (args.includes("--headless") && !args.includes("--mode")) args.splice(args.indexOf("--headless"), 1, "--mode", "headless");

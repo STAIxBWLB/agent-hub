@@ -9,14 +9,17 @@ import { drainCliAudits } from "../src/cli/identity-audit.ts";
 import { classifyPeerCommand, liveTestRefusal } from "../src/cli/identity.ts";
 import { startFakeModelServer } from "./fakes/model-server.ts";
 import { readEvents } from "../src/hub/events.ts";
+import { runPiEntry } from "../src/adapters/definitions/native-cli-entry-pi.ts";
+import type { NativeCliEntryContext } from "../src/adapters/definitions/native-cli-entry-types.ts";
 
 const CLI = join(import.meta.dir, "../src/cli/main.ts");
 const MARKERS = ["AGENTHUB_PEER_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_UNATTENDED", "AGENTHUB_RECOVERY_OPERATION"];
-async function cli(root: string, args: string[], markers: Record<string, string> = {}) {
+async function cli(root: string, args: string[], markers: Record<string, string> = {}, columns?: number) {
   // Bind fixture markers in the wrapper, independently of the test runner's scrubbed child environment.
   const wrapper = join(root, `cli-${crypto.randomUUID()}.ts`);
   writeFileSync(wrapper, `for (const name of ${JSON.stringify(MARKERS)}) delete process.env[name];
-Object.assign(process.env, ${JSON.stringify(markers)}, { COLUMNS: "120", AGENTHUB_HOME: ${JSON.stringify(join(root, "home"))} });
+Object.assign(process.env, ${JSON.stringify(markers)}, { COLUMNS: "${columns ?? 120}", AGENTHUB_HOME: ${JSON.stringify(join(root, "home"))} });
+${columns ? `Object.defineProperty(process.stdout, "columns", { value: ${columns} });` : ""}
 process.argv = [process.execPath, ${JSON.stringify(CLI)}, ...${JSON.stringify(args)}];
 await import(${JSON.stringify(CLI)});
 `);
@@ -68,6 +71,88 @@ test("exact recovery and restart conductor forms reach only the fixed pre-effect
     expect(JSON.stringify(requests)).not.toContain("123");
   } finally { server.stop(true); rmSync(root, { recursive: true, force: true }); }
 }, 20_000);
+
+test("#2247 Pi receipt commands list, confirm or refuse without launching a session", async () => {
+  const root = project(), stateDir = join(root, ".agenthub/state"), requests: Record<string, unknown>[] = [];
+  const fingerprint = "af12".repeat(16), form = ["pi", "--abandon-receipts"];
+  const sessions = [{ session: "first", count: 2, tools: ["write", "unknown"] }, { session: "second\nspoof", count: 1, tools: ["read"] }];
+  let empty = false;
+  mkdirSync(stateDir);
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    fetch(req, server) { if (server.upgrade(req)) return; return new Response("unexpected"); },
+    websocket: { message(ws, raw) {
+      const { rid, ...msg } = JSON.parse(String(raw));
+      if (msg.t === "hello") {
+        ws.send(JSON.stringify({ t: "welcome", rid, ok: msg.role === "console", cwd: root, protocol: PROTOCOL }));
+        return;
+      }
+      requests.push(msg);
+      const reply = msg.t !== "pi_receipts" ? { ok: false, error: "unexpected launcher request" }
+        : msg.confirm && msg.confirm !== fingerprint ? { ok: false, error: "pending selection changed" }
+        : empty ? { ok: true, count: 0, sessions: [], abandoned: false }
+        : { ok: true, count: 3, sessions, abandoned: !!msg.confirm, fingerprint, result: "PRIVATE_RESULT" };
+      ws.send(JSON.stringify({ t: "reply", rid, ...reply }));
+    } } });
+  writeFileSync(join(stateDir, "status.json"), JSON.stringify({ cwd: root, controlPort: server.port, protocol: PROTOCOL }));
+  writeFileSync(join(stateDir, "control-token"), "fixture-token");
+  try {
+    // A narrow display wraps the explanation but must leave the full confirmation command copyable.
+    const preview = await cli(root, form, {}, 48);
+    expect(preview.code, preview.stderr).toBe(0);
+    expect(preview.stdout).toMatch(/first.*2.*write.*unknown/);
+    expect(preview.stdout).toMatch(/second.*1.*read/);
+    expect(preview.stdout).not.toContain("\nspoof");
+    expect(preview.stdout).toContain(`ahub pi --abandon-receipts --confirm ${fingerprint}`);
+    expect(preview.stdout).toMatch(/uncertain|may already/i);
+    expect(preview.stdout).not.toContain("PRIVATE_RESULT");
+    const stale = await cli(root, [...form, "--confirm", "b".repeat(64)]);
+    expect(stale.code).toBe(1); expect(stale.stderr).toContain("pending selection changed");
+    const applied = await cli(root, [...form, "--confirm", fingerprint]);
+    expect(applied.code, applied.stderr).toBe(0);
+    expect(applied.stdout).toMatch(/abandoned.*3/i);
+    expect(applied.stdout).not.toContain("--confirm");
+    expect(applied.stdout).not.toContain("PRIVATE_RESULT");
+    empty = true;
+    const none = await cli(root, form);
+    expect(none.code, none.stderr).toBe(0);
+    expect(none.stdout).toMatch(/no pending/i);
+    expect(none.stdout).not.toContain("--confirm");
+    const list = { t: "pi_receipts", peer: "pi" };
+    expect(requests).toEqual([list, { ...list, confirm: "b".repeat(64) }, { ...list, confirm: fingerprint }, list]);
+  } finally { server.stop(true); rmSync(root, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2247 Pi receipt and replacement actions refuse even a live-test agent shell before dispatch", async () => {
+  const root = project(), actor = { AGENTHUB_PEER_ID: "codex" };
+  try {
+    for (const args of [["--abandon-receipts"], ["--abandon-receipts", "--confirm", "a".repeat(64)],
+      ["--replace-session", "--session-file", "private-file.jsonl"]]) {
+      const ordinary = await cli(root, ["pi", ...args], actor);
+      expect(ordinary.code).toBe(1); expect(ordinary.stderr).toContain("cannot run ahub pi");
+      const delegated = await cli(root, ["--live-test", "pi", ...args], actor);
+      expect(delegated.code).toBe(1); expect(delegated.stderr).toContain("live-test cannot write person-attributed content");
+    }
+    const rows = drainCliAudits(join(root, ".agenthub/state"));
+    expect(rows).toHaveLength(6);
+    expect(rows.every(row => row.peer === "codex" && row.outcome === "refused")).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain("private-file");
+    expect(JSON.stringify(rows)).not.toContain("a".repeat(64));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2247 Pi rejects mixed, malformed and instance receipt actions before any preview or control request", async () => {
+  const flag = "--abandon-receipts", confirm = "--confirm", digest = "a".repeat(64);
+  const run = (args: string[], instance?: string) => runPiEntry({
+    args, instance, person: true, helpers: {}, fail(message: string): never { throw new Error(message); },
+  } as unknown as NativeCliEntryContext);
+  for (const args of [[flag, flag], [confirm, digest], [confirm, digest, flag], [flag, confirm], [flag, confirm, digest, confirm, digest],
+    [flag, confirm, "A".repeat(64)], [flag, confirm, digest.slice(1)], [flag, confirm, digest + "a"], [flag, confirm, "z".repeat(64)],
+    [flag, "--headless"], [flag, "--session-id", "one"], [flag, "--replace-session", "--session-file", "one"],
+    ["--dry-run", flag], [flag, "--print-command"], [flag, "--yes"], [flag, "extra"]]) {
+    await expect(run(args)).rejects.toThrow("ahub pi --abandon-receipts");
+  }
+  await expect(run([flag], "pi-worker")).rejects.toThrow("--as");
+});
 
 test("#410 delegated operational audit negotiation preserves off-roster caller authority", async () => {
   const root = project(), stateDir = join(root, ".agenthub/state");

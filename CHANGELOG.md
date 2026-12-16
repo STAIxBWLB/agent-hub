@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- When pending tool calls block offline Pi replacement, a person can review them across all sessions with `ahub pi --abandon-receipts` and confirm the exact list. The hub records the decision and prevents replay. Replacement remains a separate step (hub task 1601, Refs #2247).
 - The shipped AGENTS block states again that a hub task, review or budget event is checked against board, role and user scope before acting, that `[FYI]` is never used for a message asking for action, and that the hub reports completion to owners of overlapping tasks, within the 4,096 B default (hub task 1600, Refs #2211).
 
 ## 0.65.0

@@ -30,6 +30,7 @@ const isBudgetRenewal = (command: string, args: readonly string[]): boolean =>
 const hasActionPolicyDefaultFlag = (args: readonly string[]): boolean => args.some(arg => arg === "--action-policy-enabled" || arg.startsWith("--action-policy-enabled="));
 
 export function liveTestRefusal(command: string, args: readonly string[], context: { repairedFresh?: boolean } = {}): boolean {
+  if (builtinCliPolicy(command)?.cli.personOnlyFlags?.some(flag => args.includes(flag))) return true;
   if (command === "setup" && hasActionPolicyDefaultFlag(args)) return true;
   if (command === "roadmap" && ![undefined, "list", "show", "--json"].includes(args[0])) return true;
   if (command === "roadmap" && args[0] === "--json" && ![undefined, "list", "show"].includes(args[1])) return true;

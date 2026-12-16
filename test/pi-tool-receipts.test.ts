@@ -120,3 +120,68 @@ test("a refused Pi call whose settlement write fails stays pending and cannot re
     expect(calls).toBe(1);
   } finally { await ledger.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("#2247 migrated pending calls require exact confirmation, atomic audit and never replay", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-abandon-")), file = join(dir, "hub.db");
+  const db = new Database(file), lines: string[] = [];
+  db.run("CREATE TABLE pi_tool_receipts(session TEXT NOT NULL,call_id TEXT NOT NULL,fingerprint TEXT NOT NULL,state TEXT NOT NULL,result TEXT,PRIMARY KEY(session,call_id))");
+  db.run("INSERT INTO pi_tool_receipts VALUES ('old','secret-call','legacy','pending',NULL),('old','done','fp','done','secret-result')");
+  const open = () => new PiToolReceipts(file, { warn: line => lines.push(line) });
+  let ledger = open(), calls = 0;
+  try {
+    ledger.setRegistered(name => name === "hub_task_done");
+    const run = async () => { calls++; throw new Error("secret-failure"); };
+    await ledger.execute("current", "c1", "hub_task_done", { task: "secret-argument" }, run);
+    await ledger.execute("current", "c2", "secret-unregistered", {}, run);
+    await ledger.close(); ledger = open();
+    expect(ledger.unsettledCount).toBe(3);
+    const list = ledger.previewAbandonment();
+    expect(list.sessions).toEqual([{ session: "current", count: 2, tools: ["hub_task_done", "unknown"] }, { session: "old", count: 1, tools: ["unknown"] }]);
+    expect(list.count).toBe(3);
+    expect(list.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(ledger.previewAbandonment()).toEqual(list);
+    db.run("UPDATE pi_tool_receipts SET call_id='changed' WHERE call_id='secret-call'");
+    expect(() => ledger.abandon(list.fingerprint!, "user", 101)).toThrow();
+    const confirm = ledger.previewAbandonment().fingerprint!;
+    expect(confirm).not.toBe(list.fingerprint);
+    db.run("CREATE TRIGGER fail_audit BEFORE INSERT ON pi_receipt_abandonments WHEN NEW.session='old' BEGIN SELECT RAISE(ABORT,'failed'); END");
+    expect(() => ledger.abandon(confirm, "user", 102)).toThrow();
+    expect(ledger.unsettledCount).toBe(3);
+    expect(db.query("SELECT * FROM pi_receipt_abandonments").all()).toEqual([]);
+    expect(lines.join(" ")).not.toContain("abandoned");
+    db.run("DROP TRIGGER fail_audit");
+    expect(ledger.abandon(confirm, "user", 103)).toEqual(list.sessions);
+    expect(ledger.unsettled).toBe(false);
+    expect(ledger.previewAbandonment()).toEqual({ count: 0, sessions: [] });
+    expect(() => ledger.abandon(confirm, "user", 104)).toThrow();
+    const audit = db.query("SELECT * FROM pi_receipt_abandonments ORDER BY session").all();
+    expect(audit).toEqual([{ actor: "user", at: 103, session: "current", count: 2 }, { actor: "user", at: 103, session: "old", count: 1 }]);
+    expect(JSON.stringify([list, audit, lines])).not.toContain("secret-");
+    expect(lines.filter(line => line.includes("abandoned"))).toHaveLength(2);
+    expect(db.query("SELECT state, result FROM pi_tool_receipts WHERE call_id='done'").get()).toEqual({ state: "done", result: "secret-result" });
+    await ledger.close(); ledger = open();
+    expect(ledger.unsettled).toBe(false);
+    for (const task of ["secret-argument", "different"]) {
+      expect(await ledger.execute("current", "c1", "hub_task_done", { task }, run)).toBe("error: Pi tool call abandoned by the person");
+    }
+    expect(calls).toBe(2);
+  } finally { await ledger.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2247 in-flight tools and unfamiliar receipt states prevent abandonment", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-abandon-busy-")), file = join(dir, "hub.db");
+  const ledger = new PiToolReceipts(file), db = new Database(file);
+  const barrier = Promise.withResolvers<string>();
+  try {
+    await ledger.execute("s", "older", "write", {}, async () => { throw new Error(); });
+    const confirm = ledger.previewAbandonment().fingerprint!;
+    const work = ledger.execute("s", "busy", "write", {}, () => barrier.promise);
+    expect(() => ledger.previewAbandonment()).toThrow();
+    expect(() => ledger.abandon(confirm, "user", 1)).toThrow();
+    barrier.resolve("settled"); await work;
+    db.run("UPDATE pi_tool_receipts SET state='unknown' WHERE call_id='older'");
+    expect(ledger.unsettled).toBe(true);
+    expect(() => ledger.previewAbandonment()).toThrow();
+    expect(() => ledger.abandon(confirm, "user", 2)).toThrow();
+  } finally { barrier.resolve("settled"); await ledger.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
+});

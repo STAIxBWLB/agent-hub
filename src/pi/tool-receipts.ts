@@ -1,7 +1,8 @@
 import { chmodSync } from "node:fs";
 import type { Database } from "../hub/db-schema.ts";
 import { openHubDatabase } from "../hub/db-schema.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { abandonPiReceipts, pendingPiReceipts, preparePiReceipts, type PiReceiptPreview, type PiReceiptSummary } from "./receipt-abandonment.ts";
 import { POST_EFFECT_CAUSE_TEXT, PostEffectFailure, PreEffectToolRefusal, type PostEffectCause } from "../hub/tool-refusal.ts";
 
 /** #2002 S1a: prefix for an unsettled Pi receipt. A managed completion refusal appends its bounded hub explanation for the caller. */
@@ -54,6 +55,8 @@ export function packPiShellResult(text: string, exitCode: number | null): string
 /** Private, session-scoped dedupe. An interrupted effect is never automatically repeated. */
 export class PiToolReceipts {
   private readonly db: Database;
+  // Each daemon keeps one ledger per project and peer. A different ledger requires a new preview.
+  private readonly ledgerId = randomUUID();
   private closing = false;
   private closed = false;
   private readonly pending = new Map<string, Promise<string>>();
@@ -62,9 +65,8 @@ export class PiToolReceipts {
   constructor(file: string, private readonly log: PiReceiptLog = { warn: () => {} }) {
     this.db = openHubDatabase(file, { create: true });
     chmodSync(file, 0o600);
-    this.db.run(`CREATE TABLE IF NOT EXISTS pi_tool_receipts (
-      session TEXT NOT NULL, call_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
-      state TEXT NOT NULL, result TEXT, PRIMARY KEY(session, call_id))`);
+    try { preparePiReceipts(this.db); }
+    catch (error) { this.db.close(); throw error; }
   }
 
   /**
@@ -81,16 +83,18 @@ export class PiToolReceipts {
     const key = JSON.stringify([session, callId]);
     const row = this.db.query("SELECT fingerprint,state,result FROM pi_tool_receipts WHERE session=? AND call_id=?").get(session, callId) as { fingerprint: string; state: string; result: string | null } | null;
     if (row) {
+      if (row.state === "abandoned") return "error: Pi tool call abandoned by the person";
       if (row.fingerprint !== fingerprint) return "error: Pi tool call ID was reused with different arguments";
       if (row.state === "done") return row.result ?? "";
       const active = this.pending.get(key);
       return active ?? PI_UNSETTLED.replace("tool outcome", "previous tool outcome");
     }
-    const claim = this.db.query("INSERT OR IGNORE INTO pi_tool_receipts(session,call_id,fingerprint,state) VALUES(?,?,?,'pending')").run(session, callId, fingerprint);
+    const label = this.registered(name) ? name : null;
+    const claim = this.db.query("INSERT OR IGNORE INTO pi_tool_receipts(session,call_id,fingerprint,state,tool_name) VALUES(?,?,?,'pending',?)").run(session, callId, fingerprint, label);
     if (!claim.changes) return this.execute(session, callId, name, args, run);
     const settle = (result: string): string => {
       const text = result.slice(0, PI_TOOL_RESULT_CAP);
-      this.db.query("UPDATE pi_tool_receipts SET state='done',result=? WHERE session=? AND call_id=?").run(text, session, callId);
+      this.db.query("UPDATE pi_tool_receipts SET state='done',result=? WHERE session=? AND call_id=? AND state='pending'").run(text, session, callId);
       return text;
     };
     // Legacy pending rows have no refusal proof: neither the current board nor an error's text can settle them.
@@ -122,7 +126,31 @@ export class PiToolReceipts {
     } catch { /* retention only: a failed pass leaves every receipt as it was */ }
   }
 
-  get unsettled(): boolean { return this.pending.size > 0 || !!this.db.query("SELECT 1 FROM pi_tool_receipts WHERE state != 'done' LIMIT 1").get(); }
+  get unsettledCount(): number {
+    const row = this.db.query("SELECT count(*) AS count FROM pi_tool_receipts WHERE state NOT IN ('done','abandoned')").get() as { count: number };
+    return row.count;
+  }
+  get unsettled(): boolean { return this.inFlight > 0 || this.unsettledCount !== 0; }
+
+  private requireQuiescent(): void {
+    if (this.closing || this.inFlight) throw new Error("Pi tool ledger is busy or shutting down");
+  }
+
+  previewAbandonment(): PiReceiptPreview {
+    this.requireQuiescent();
+    return pendingPiReceipts(this.db, this.ledgerId);
+  }
+
+  abandon(fingerprint: string, actor: "user", now: number): PiReceiptSummary[] {
+    this.requireQuiescent();
+    const sessions = abandonPiReceipts(this.db, this.ledgerId, fingerprint, actor, now);
+    for (const { session, count } of sessions) {
+      try { this.log.warn(`Pi tool receipts abandoned ${JSON.stringify({ actor, at: now, session, count })}`); }
+      catch { /* the audit and the abandonment are already durable */ }
+    }
+    return sessions;
+  }
+
   get inFlight(): number { return this.pending.size; }
   async drain(): Promise<void> { await Promise.allSettled(this.pending.values()); }
 

@@ -164,6 +164,7 @@ import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
 import { isQwenDualPeer, qwenDualVersionAsync, type QwenDualPeer } from "../adapters/qwen-dual.ts";
 import { startModelRelay } from "../models/relay.ts";
 import { ensureMlx } from "../models/mlx.ts";
+import { checkPiReplacement, piReceiptRefusal, settlePiTerminal } from "./control/pi-receipts.ts";
 import { PiToolReceipts, packPiShellResult } from "../pi/tool-receipts.ts";
 import { preparePiDependencies } from "../pi/task-dependencies.ts";
 import { publishPiDependencies } from "../pi/dependency-publish.ts";
@@ -4158,6 +4159,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get orphanChecks() { return boundedChecksRuntime.orphanChecks; },
     get ownedObserverInputs() { return ownedObserverInputs; },
     get peerAccountLabel() { return peerAccountLabel; },
+    get piReceiptLedgers() { return piReceiptLedgers; },
     get piReplacementAuthority() { return piReplacementAuthority; },
     get projectSpecs() { return projectSpecs; },
     get publicCorpus() { return publicCorpus; },
@@ -5512,7 +5514,6 @@ export async function startDaemon(opts: DaemonOptions) {
   const piRestartLedger = new PiRestartLedger(); // #1967 T1
   const replacingPi = new Set<PiPeer>();
   const piReplacementAuthority = Symbol("console Pi replacement");
-  const piEffectsPending = (peer: string) => piReceiptLedgers.get(peer)?.unsettled || [...permissions.values()].some(p => p.peer === peer);
   /** pi.auto_start at hub start (#269): in Pi's start mode, and said out loud when it could not be done. */
   const autoStartPi = () => void hubStart(autoStartAdapter!.kind, "pi.auto_start").then(
     (result) => { if (result.ok !== true) notify(`pi.auto_start did not start Pi: ${String(result.error)}`); },
@@ -5647,7 +5648,7 @@ export async function startDaemon(opts: DaemonOptions) {
       return openWatchPane(peer, await startPeer(peer, definitionOf(peer)?.start.explicitHeadlessMode ? { mode: "headless", ...(resume ?? {}) } : {}));
     }
     // #2108: refuse before reserving or opening a terminal whose ordinary launch cannot resume the owner.
-    const refusal = pi?.terminalStartRefusal;
+    const refusal = piReceiptRefusal(daemonScope, peer, pi);
     if (refusal) return { ok: false, error: refusal };
     // #559 N1: only the console's own start reopens a frontend on an attached owned-ACP peer. The conductor and the
     // dashboard answer `already`, so a repeated call never adds another TUI writer to the live session.
@@ -5702,12 +5703,8 @@ export async function startDaemon(opts: DaemonOptions) {
     if (starting.has(peer) || requestedPeerStops.has(peer) || permissionChanges.has(peer)) return { ok: false, error: "peer lifecycle or permission change is in progress; wait for ahub status before retrying" };
     if (owner.form === "tui") {
       if (isPiPeer(owner)) {
-        owner.refreshTerminalOwner();
-        if (owner.state === "offline") {
-          if (piEffectsPending(peer)) return { ok: false, error: "Pi has unsettled receipts or approvals; inspect prior work and settle pending effects before retrying" };
-          if (!owner.settleExitedTerminal()) return { ok: false, error: "Pi TUI terminal exit or tool settlement is unverified; inspect the terminal and ahub status before retrying" };
-          return { ok: true, state: "offline" };
-        }
+        const settled = settlePiTerminal(daemonScope, peer, owner);
+        if (settled) return settled;
       }
       return { ok: false, error: `${definitionOf(peer)?.displayName ?? peer} belongs to a native TUI terminal; end it in its terminal` };
     }
@@ -5822,20 +5819,20 @@ export async function startDaemon(opts: DaemonOptions) {
       if (args.mode === "tui" && !isQwenDualPeer(existing) && existing.state !== "offline") return { ok: false, error: "Qwen is running headless; run ahub stop qwen before starting its TUI" };
     }
     if (args.replaceSession) {
-      if (recoveryActive()) return { ok: false, error: "recovery is holding session replacement" };
-      if (!args.sessionFile || args.sessionId || args.fresh) return { ok: false, error: "Pi replacement requires --replace-session --session-file <managed-file>, without --session-id or fresh" };
-      if (!isPiPeer(existing) || !existing.replacementReady || piEffectsPending(peer)) return { ok: false, error: "Pi replacement requires an existing offline, settled owner with no live/unknown process, tools, receipts or approvals" };
-      const selected = validatePiSession(nativeStateDir(peer), executionCwd, args.sessionFile);
-      const previous = existing.recoveryMetadata();
-      recordPiReplacement(nativeStateDir(peer), instanceId, previous, selected);
+      const check = checkPiReplacement(daemonScope, peer, isPiPeer(existing) ? existing : undefined, args);
+      if (!check.ok) return check;
+      const selected = validatePiSession(nativeStateDir(peer), executionCwd, check.sessionFile);
+      recordPiReplacement(nativeStateDir(peer), instanceId, check.owner.recoveryMetadata(), selected);
       args = { ...args, ...selected };
-      mute(existing);
-      await stopPiForReplacement(existing); startCurrent?.();
+      mute(check.owner);
+      await stopPiForReplacement(check.owner); startCurrent?.();
     }
     if (isPiPeer(existing) && !args.replaceSession) {
       let saved = existing.recoveryMetadata();
       const launch = saved.launch as Record<string, unknown>;
       if ((args.sessionId && saved.sessionId && args.sessionId !== saved.sessionId) || (args.sessionFile && saved.sessionFile && args.sessionFile !== saved.sessionFile)) return { ok: false, error: "Pi already owns a different session; refusing to replace its identity" };
+      const refusal = existing.mode === "tui" && piReceiptRefusal(daemonScope, peer, existing);
+      if (refusal) return { ok: false, error: refusal };
       const mode = args.mode ?? "headless";
       const changesOwner = launch.mode !== mode || (args.backend !== undefined && args.backend !== launch.backend) || (args.model !== undefined && args.model !== launch.model) || (args.backend !== undefined && args.model === undefined && launch.model !== undefined);
       const unclaimed = existing.state === "offline" && !saved.sessionId && !saved.sessionFile;

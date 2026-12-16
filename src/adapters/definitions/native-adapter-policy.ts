@@ -201,7 +201,7 @@ export const NATIVE_ADAPTER_POLICY = {
       usage: NATIVE_CLI_HELP.pi.cli.usage,
       launchConfigKeys: ["pi.cmd", "pi.backend", "pi.dgx_coding", "pi.dgx_fast", "pi.max_steps", "routing.pi", "peers.pi.start_mode"],
       previewArgs: ["--mode", "tui"],
-      personOnlyFlags: ["--replace-session"],
+      personOnlyFlags: ["--replace-session", "--abandon-receipts"],
       startWords: form => ["pi", "--mode", form],
     },
   },

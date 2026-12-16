@@ -6,6 +6,7 @@ import { roomMessage, budgetRenewMessage, budgetMessage, usageMessage, permitMes
 import { nativeHookLaunchMessage, nativeFactsMessage, instructionExecuteMessage, instructionHookMessage, factsMessage } from "./native-messages.ts";
 import { requestCancelMessage, permissionFailureProbeMessage, permissionRequestMessage, permissionDefaultMessage, permissionMessage, executionBudgetMessage, recoveryRestoreMessage, recoveryAuthorityMessage, recoveryMessage } from "./recovery-messages.ts";
 import { boardRevision, conductorOperational, goalLink, guidanceMessage, guidanceProbeMessage, lineageMessage, reviewBlob, reviewCommentWrite, reviewCommentsRead, taskCatalogRole, taskHandoff, taskHandoffByKey, taskHandoffEvent, taskHandoffStates, taskMessage } from "./board-messages.ts";
+import { piReceiptsMessage } from "./pi-receipts.ts";
 import { sdlcMessage } from "./sdlc-messages.ts";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
 
@@ -76,6 +77,7 @@ const handlers = Object.freeze({
   peer_start: peerStartMessage,
   peer_stop: peerStopMessage,
   start: startMessage,
+  pi_receipts: piReceiptsMessage,
   task: taskMessage,
   pause: resumeMessage,
   resume: resumeMessage,
@@ -107,6 +109,9 @@ const handlers = Object.freeze({
 export function dispatchControlMessage(scope: DaemonScope, message: ControlMessage): void {
   const { msg, reply } = message;
   const type = msg.t;
+  if (type === "start" && message.c.instructed && msg.args?.replaceSession !== undefined) {
+    return reply({ t: "started", ok: false, error: "Pi session replacement requires explicit person authorization" });
+  }
   const handle = typeof type === "string" && Object.hasOwn(handlers, type) ? handlers[type as keyof typeof handlers] : undefined;
   if (handle) return handle(scope, message);
   // A newer CLI talking to an older hub must get an answer, not wait forever.

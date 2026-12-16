@@ -6407,6 +6407,35 @@ record storage leaves the old owner intact. All session files, queued work and
 journal records remain. Uncertain effects are never retried by this selection;
 inspect and reconcile them before continuing.
 
+#### When pending tool receipts block replacement
+
+If the hub reports unsettled Pi tool calls, use a person terminal in this project.
+First inspect the list without changing any receipt.
+
+```sh
+ahub pi --abandon-receipts
+```
+
+The list covers **all sessions** for this project's built-in Pi. It shows each
+session ID, pending count and tool names. Older receipts and unregistered tools
+show `unknown`. Inspect the affected work before deciding. A call may have
+succeeded even if its reply was lost. Abandonment cannot undo that work and
+permanently prevents replay of the listed calls.
+
+To abandon the entire selection, run the exact `ahub pi --abandon-receipts --confirm`
+command printed with the fingerprint. If the selection changes or the daemon
+restarts, list it again and review the new selection. The hub records the actor,
+time, session ID and count per session in `pi_receipt_abandonments` in `hub.db`
+and in `hub.log`. It keeps tool arguments and results out of both records.
+Pi stays offline. Select a preserved file separately with the replacement
+command above.
+
+Both listing and confirmation require a verified terminal exit and no active
+tools, approvals or lifecycle changes. If the owner PID is missing or the
+process state is uncertain, inspect the original terminal and preserved
+history. The hub cannot verify exit from the session file alone. Agent shells,
+including `--live-test`, cannot abandon receipts or replace a session.
+
 ### Pi/local unanswered approvals
 
 An expired Pi/local request says "approval expired: no person answered". The

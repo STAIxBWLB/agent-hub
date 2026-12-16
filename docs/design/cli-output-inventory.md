@@ -60,7 +60,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | permission | commands/permission.ts | 75 | Messages and approvals / inspect or set a peer's permission mode (39) | Yes | --yes | Repeated forms |
 | permit | commands/permit.ts | 60 | Messages and approvals / answer a permission request (27) | Yes | - | Repeated forms |
 | pet | commands/pet.ts | 78 | Daemon and runtime / read attention without connecting (33) | Yes | --short --window --close --palette | Repeated forms |
-| pi | adapter | 80 | Agents / start Pi in a terminal, or headless (35) | Yes | --print-command --mode --headless --backend --model --session-id --session-file --replace-session --as | Repeated forms |
+| pi | adapter | 80 | Agents / start Pi in a terminal, or headless (35) | Yes | --print-command --mode --headless --backend --model --session-id --session-file --replace-session --abandon-receipts --confirm --as | Repeated forms |
 | projects | commands/projects.ts | 74 | Projects / list registered projects and live status (40) | Yes | --json --full --color --state --confirm | Repeated forms |
 | queue | commands/queue.ts | 80 | Messages and approvals / inspect and resolve durable deliveries (38) | Yes | --peer --all --json --full --color --action --reason --revision --state --yes | Repeated forms |
 | qwen | adapter | 80 | Agents / start optional Qwen Code, headless or in its TUI (48) | Yes | --mode --model --session-id --print-command --as | Repeated forms |

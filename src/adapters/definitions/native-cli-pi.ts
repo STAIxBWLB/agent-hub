@@ -1,3 +1,16 @@
+import { PI_RECEIPT_USAGE } from "./native-help.ts";
+
+/** Parse separately so a preview, launch option or malformed confirmation cannot trigger a receipt operation. */
+export function parsePiReceiptAction(args: readonly string[]): { confirm?: string } | undefined {
+  if (!args.some(arg => /^--(?:abandon-receipts|confirm)(?:=|$)/.test(arg))) return;
+  if (args[0] === "--abandon-receipts") {
+    if (args.length === 1) return {};
+    const confirm = args[2];
+    if (args.length === 3 && args[1] === "--confirm" && confirm && /^[0-9a-f]{64}$/.test(confirm)) return { confirm };
+  }
+  throw new Error(`usage: ${PI_RECEIPT_USAGE}`);
+}
+
 export function parsePiFlags(args: string[], fail: (message: string) => never): { mode?: "headless" | "tui"; backend?: "auto" | "dgx" | "mlx"; model?: string; sessionId?: string; sessionFile?: string; replaceSession?: boolean } {
   const usage = "usage: ahub pi [--mode headless|tui | --headless] [--backend auto|dgx|mlx] [--model <alias>] [--session-id <id> | --session-file <path>] [--replace-session --session-file <path>]";
   if (args.includes("--headless")) {
