@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The shipped AGENTS block states again that a hub task, review or budget event is checked against board, role and user scope before acting, that `[FYI]` is never used for a message asking for action, and that the hub reports completion to owners of overlapping tasks, within the 4,096 B default (hub task 1600, Refs #2211).
+
 ## 0.65.0
 
 - Release N-1 for 0.65.x is published 0.64.0. Both declare `@staix/agent-mem` `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Control protocol 17, descriptor floor 16, memory formats and MCP tool names stay compatible in both directions. The daemon's new `execution_lineage_turn` feature is opt-in on the wire, and the additive `hub.db` spec read ledger and lineage turn column are ignored by 0.64.0. Without any opt-in, `ahub export --format jsonl --read-only` gains `skill_read` and `spec_read` rows; Agent Server 0.7.0's collector rejects them and a 0.64.0 export CLI skips them, so check collectors first. Before rolling back, remove the whole `[lean]` table from `.agenthub/sdlc.toml` (0.64.0 does not start with it, and its `ahub bench` refuses `--addon lean=...`), replace profiled routes with reviewed routes without a profile, and expect recovery to a 0.64.0 daemon to be refused once a lineage link carries an observed turn. See the [upgrade notes](docs/quickstart.md#upgrading-to-0650) (#1164).
