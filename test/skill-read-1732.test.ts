@@ -139,6 +139,11 @@ test("the sandboxed read tool reports delivered bytes without an edit guard and 
   expect(await read(f.other)).toMatch(/error/);
   expect(await read(f.path, 9)).toBe("");
   expect(f.events).toHaveLength(1);
+  writeFileSync(f.path, "");
+  expect(await read(f.path)).toBe("1\t");
+  expect(f.events).toHaveLength(1);
+  expect(f.board.skillTelemetry(f.task)?.skillsReadCount).toBe(0);
+  writeFileSync(f.path, body);
   expect(await read(f.path)).toContain(body);
   expect(f.board.skillTelemetry(f.task)?.skillsReadCount).toBe(1);
 });
