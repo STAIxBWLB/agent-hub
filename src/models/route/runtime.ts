@@ -223,8 +223,19 @@ export class HubRouteRuntime {
       if (estimateStageInputTokens(messages, tools) !== plan.inputTokens) throw new DecisionPolicyChangedError();
     };
     guard();
-    const result = await this.host.execute(model, messages, false, signal, config.profile!.output_tokens,
-      picked.apply ? { effort: picked.apply.effort, assertCurrent: guard } : undefined, { tools: tools ?? [], assertCurrent: guard });
+    let result: ChatResult;
+    try {
+      result = await this.host.execute(model, messages, false, signal, config.profile!.output_tokens,
+        picked.apply ? { effort: picked.apply.effort, assertCurrent: guard } : undefined, { tools: tools ?? [], assertCurrent: guard });
+    } catch (error) {
+      // An ordinary executor failure on a still-current turn gets a decision, so the turn's route_outcome settles it as failed.
+      // A cancelled, stale or policy-changed attempt publishes nothing, and never an applied pair.
+      if (!(error instanceof DecisionPolicyChangedError) && current()) {
+        this.emitRoute({ route, tier: model, source: fallback.source, score: fallback.score, ms: selectionMs, ...plan.switchTrace, profile: { ...trace } },
+          turn, dimensions, false, messages);
+      }
+      throw error;
+    }
     assertCurrent();
     state.profilePin = model;
     if (result.servedModelExact && result.servedModel && safeModelLabel(result.servedModel) === result.servedModel) {
