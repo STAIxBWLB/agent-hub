@@ -4,9 +4,11 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.65.0
+
+- Release N-1 for 0.65.x is published 0.64.0. Both declare `@staix/agent-mem` `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Control protocol 17, descriptor floor 16, memory formats and MCP tool names stay compatible in both directions. The daemon's new `execution_lineage_turn` feature is opt-in on the wire, and the additive `hub.db` spec read ledger and lineage turn column are ignored by 0.64.0. Without any opt-in, `ahub export --format jsonl --read-only` gains `skill_read` and `spec_read` rows; Agent Server 0.7.0's collector rejects them and a 0.64.0 export CLI skips them, so check collectors first. Before rolling back, remove the whole `[lean]` table from `.agenthub/sdlc.toml` (0.64.0 does not start with it, and its `ahub bench` refuses `--addon lean=...`), replace profiled routes with reviewed routes without a profile, and expect recovery to a 0.64.0 daemon to be refused once a lineage link carries an observed turn. See the [upgrade notes](docs/quickstart.md#upgrading-to-0650) (#1164).
 - Local decision routes can map activity and tier to a model, compare adec proposals in Shadow without delaying dispatch, and opt into eligible model and effort choices with Auto (Refs #2196).
 - `ahub doctor` now lists all rostered planners selected by project settings, including local overrides and eligible instances, and reports the automatic choice when no planner is designated (Refs #2233).
-
 - In `[lean]` advise mode, public review briefs and `ahub sdlc check` show cached quality counts without waiting for alean. When the engine is missing, available file and line counts still appear (Refs #2219).
 - Set `[lean] mode = "advise"` to show changed-line definitions from alean 0.5.0 in public review briefs. This optional evidence defaults to off and leaves review coverage and approvals unchanged (Refs #2190).
 - In `[lean]` advise mode, memory checks symbol files and call neighbours with alean 0.5.0 or later. `ahub doctor --stale-anchors` confirms qualified names in their file and keeps misses unknown when a scan skipped files (Refs #2220).

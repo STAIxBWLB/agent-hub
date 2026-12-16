@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.64.0
+bun add -g github:STAIxBWLB/agent-hub#v0.65.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -107,6 +107,22 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.65.0
+
+Decision profiles and the `[lean]` evidence are opt-in and stay off by default. `hub.db` gains an additive spec read ledger and a lineage turn column, which 0.64.0 ignores after a rollback.
+
+Without any opt-in, `ahub export --format jsonl --read-only` gains `skill_read` rows from ordinary task turns and `spec_read` rows from covering-spec notices, both under `agent-hub.events-export/v1` (see [the export](events.md#read-only-event-export)). A collector that refuses unknown kinds or fields stops at them: Agent Server 0.7.0's `asrv push --ahub` refuses the whole page while parsing it locally, before anything reaches its server. A 0.64.0 export CLI skips them as unparsed and moves its cursor past them, so they are lost to it. Before upgrading, pause such a collector or check that both the collector and its server accept the new kinds.
+
+Before rolling back to 0.64.0:
+
+- Remove the whole `[lean]` table from `.agenthub/sdlc.toml`. 0.64.0 refuses `sdlc.lean` as an unknown field and its daemon does not start, even with `mode = "off"`. Its `ahub bench` also refuses `--addon lean=on` and `lean=off`.
+- Replace a route that has a `profile` with a reviewed route without one, and check its candidates and tier defaults. 0.64.0 ignores `profile.targets` and its `available = false` marks, so it can select a model you held out.
+- Recovery to a 0.64.0 daemon is refused once a peer recorded an observed turn on a lineage link, whether or not the client asked for turn fields, because 0.64.0 does not advertise `execution_lineage_turn`. Projects with only declared links can still be recovered.
+
+To shorten an existing project's managed instructions, preview with `ahub init --dry-run` and apply with `ahub init --yes`, as described under [Refresh project instructions](#refresh-project-instructions).
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.65.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.64.0
 

@@ -190,11 +190,13 @@ test("a successful busy skip keeps exit status zero in JSON and text", async () 
   }
 });
 
-test.skipIf(!existsSync(N1_HUB_MAIN) || !existsSync(N1_AMEM))("the published N-1 CLI still reports its pre-fix placement refusal", async () => {
+test.skipIf(!existsSync(N1_HUB_MAIN) || !existsSync(N1_AMEM))("the published N-1 CLI, which carries the #2179 fix since 0.64.0, completes the active placement sync", async () => {
   const f = fixture();
   seed(f, [note("N-1 synthetic project fact"), note("N-1 synthetic shared fact", "shared")]);
   await activePlacement(f, N1_AMEM, N1_AGENT_MEM_ROOT);
-  const n1 = await run(N1_HUB_MAIN, ["memory", "sync", "--remote", f.remote, "--json"], f.project, f.env, 8000);
+  // The published CLI runs the whole publication without the source's later lookup savings, so it gets a longer deadline.
+  // Worst case: three 7 s amem setup children plus the 20 s sync child stay inside the 60 s test timeout, so cleanup never races a live child.
+  const n1 = await run(N1_HUB_MAIN, ["memory", "sync", "--remote", f.remote, "--json"], f.project, f.env, 20000);
   expect(n1.code, n1.stderr).toBe(0);
-  expect(JSON.parse(n1.stdout)).toMatchObject({ ok: false, failure: { cause: "refusal" } });
-});
+  expect(JSON.parse(n1.stdout)).toMatchObject({ ok: true, pushed: true });
+}, 60000);
