@@ -391,7 +391,7 @@ export class ExperimentDomain {
       receipts: id => this.d.board.runnerReceipts(id), attemptStatus: id => this.d.board.experimentAttemptStatus(id) };
   }
   /** Read one explicit owner neighborhood; unauthorized, private and missing roots are indistinguishable. */
-  executionLineage(by: PeerId, input: unknown): LineageResult {
+  executionLineage(by: PeerId, input: unknown, turns = true): LineageResult {
     if (!executionLinkActor(by) || by === HUB || by === "admin") return { state: "unavailable" };
     try {
       const check = this.host.requestCheck(by);
@@ -408,7 +408,7 @@ export class ExperimentDomain {
         const current = this.d.board.get(snapshot.task.id);
         if (!current || current.created !== snapshot.task.created || current.history.length !== snapshot.task.history.length || !this.lineageVisible(by, current)) return { state: "unavailable" };
       }
-      return readExecutionLineage(snapshot.source, snapshot.query);
+      return readExecutionLineage(snapshot.source, snapshot.query, turns);
     } catch { return { state: "unavailable" }; }
   }
   /** A declaration carries no resolver, runner attestation, review approval or model-execution authority. */

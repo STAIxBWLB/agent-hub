@@ -8,6 +8,8 @@ import { readEvents } from "../src/hub/events.ts";
 import { parseExecutionLinkInput } from "../src/hub/execution-links.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { roadmapDaemonRig } from "./helpers/roadmap-daemon-rig.ts";
+import { LINEAGE_LIMITS, readExecutionLineage, type ExecutionLineageSource, type LineageEdge, type LineageNode } from "../src/hub/execution-lineage.ts";
+import { type ExecutionReferenceV1 } from "../src/hub/execution-reference.ts";
 import { untilExpectDeadline3000Sleep5P1 as until } from "./helpers/until.ts";
 
 const cleanup: (() => unknown)[] = [];
@@ -164,3 +166,45 @@ test("#1732 protocol 17 CLI, console and tool readers keep their closed edge sha
   const replay = await ordinary.request({ t: "lineage_link", ...input });
   expect(cli.validateLineageLink(replay.link, input)).toMatchObject({ strength: "declared", already: true });
 }, 20_000);
+
+test("#1732 a legacy reader's page is budgeted on the shape it receives, not on one that still carries turn", () => {
+  // Ids long enough that a full page exceeds the reader's minimum byte budget, so the cut falls inside it.
+  const ref = (kind: string): ExecutionReferenceV1 => ({ v: 1, tool: "ahub", projectKey: "project-a", kind, id: `${kind}-${"x".repeat(200)}` });
+  const chain = ["task", "dispatch", "attempt", "output", "review", "merge", "release", "maintain"];
+  const relations: LineageEdge["relation"][] = ["dispatched", "declared-external", "produced", "reviewed", "dispatched", "produced", "reviewed"];
+  const nodes: LineageNode[] = chain.map((kind, index) => ({ ref: ref(kind), state: index === 0 ? "approved" : "recorded", strength: "host-observed" }));
+  const edges: LineageEdge[] = chain.slice(1).map((kind, index) => ({ from: ref(chain[index]!), to: ref(kind), relation: relations[index]!,
+    strength: relations[index] === "declared-external" ? "declared" : "host-observed", ...(relations[index] === "declared-external" ? { turn: "worker#turn1.1" } : {}) }));
+  const source: ExecutionLineageSource = { id: "fixture", revision: "1", scope: "public-reader", projectKey: "project-a", cursorKey: "fixture-only-not-a-credential-0001",
+    authorized: true, diagnostics: false, health: "ready", nodes, edges };
+  const root = ref("task");
+  const stripped = readExecutionLineage(source, { root }, false);
+  if (stripped.state !== "available") throw new Error("fixture unavailable");
+  expect(stripped.truncated).toBe(false);
+  const limit = Math.max(LINEAGE_LIMITS.minimumBytes, Buffer.byteLength(JSON.stringify(stripped), "utf8"));
+  // The legacy page fits the budget it was measured at; the same budget cuts the page that still carries `turn`, which is the advisory:
+  // a protocol-17 reader must not lose rows to a field it never receives.
+  expect(readExecutionLineage(source, { root, bytes: limit }, false)).toEqual(stripped);
+  const withTurn = readExecutionLineage(source, { root, bytes: limit }, true);
+  expect(withTurn.state).toBe("available");
+  expect((withTurn as { edges: readonly unknown[] }).edges.length).toBeLessThan(stripped.edges.length);
+});
+
+test("#1732 a protocol 17 tool reader's page is budgeted on the shape it receives", async () => {
+  const { old, cli, input, ordinary } = await protocol17Turn();
+  // Enough long references that the page outgrows the reader's minimum byte budget, so a `bytes` limit cuts inside it.
+  for (let index = 0; index < 7; index++) {
+    const reference = { ...input.reference, id: `https://example.invalid/${index}/${"x".repeat(200)}` };
+    const linked = await ordinary.request({ t: "lineage_link", ...input, reference });
+    expect<boolean>(linked.ok, linked.error).toBe(true);
+  }
+  const query = { taskId: input.taskId };
+  const legacy = validateLineageReply((await old.request({ t: "lineage_show", ...query })).lineage);
+  if (legacy.state !== "available") throw new Error("missing legacy page");
+  const size = Buffer.byteLength(JSON.stringify(legacy), "utf8");
+  expect(size).toBeGreaterThan(4096);
+  const budget = { ...query, bytes: size };
+  expect(validateLineageReply((await old.request({ t: "lineage_show", ...budget })).lineage)).toEqual(legacy);
+  // The tool reader reaches the same projection; budgeted with `turn` still on the rows it used to come back short.
+  expect(validateLineageReply(JSON.parse((await old.request({ t: "task", op: "hub_lineage_show", args: budget })).text).lineage)).toEqual(legacy);
+}, 30_000);

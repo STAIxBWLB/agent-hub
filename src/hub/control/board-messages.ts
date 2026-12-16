@@ -262,7 +262,8 @@ export function lineageMessage(scope: DaemonScope, m: ControlMessage): void {
     const op = msg.t === "lineage_show" ? "hub_lineage_show" : "hub_lineage_link";
     try { current(); } catch (error) { return void reply({ ok: false, error: (error as Error).message }); }
     // A pure read is checked and serialized in this stack, without a new policy-change await.
-    if (op === "hub_lineage_show") return void reply(lineageReply(scope.executionLineageRead(actor, input), lineageTurn === true));
+    // The page is budgeted on the legacy shape itself, so a small `--bytes` is not spent on a `turn` the reader never receives.
+    if (op === "hub_lineage_show") return void reply(lineageReply(scope.executionLineageRead(actor, input, false, lineageTurn === true), lineageTurn === true));
     void scope.childToolAuthority.run({ by: actor, current: () => { try { current(); return true; } catch { return false; } } }, () => scope.taskOp(actor, op, input)).then(
       text => { try { current(); reply(lineageReply(JSON.parse(text), lineageTurn === true)); } catch { reply({ ok: false, error: "execution lineage caller changed; reconnect and retry" }); } },
       error => reply({ ok: false, error: error instanceof Error ? error.message : "execution lineage unavailable; inspect the project task and retry" }));
@@ -368,7 +369,9 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
       if (c.closed || sock.readyState !== WebSocket.OPEN || c.invocationRequests.size >= 64) return void reply({ t: "task", ok: false, error: "invocation request connection unavailable" });
       invocation = new AbortController(); c.invocationRequests.set(msg.rid, invocation);
     }
-    const dispatch = () => ds.taskOp(c.peer ?? USER, String(msg.op), msg.args ?? {}, false, false, sock);
+    // A reader without `execution_lineage_turn` gets its page built and budgeted on the shape it receives, tool calls included.
+    const legacyLineage = msg.lineageTurn !== true && LINEAGE_TOOL_NAMES.has(String(msg.op));
+    const dispatch = () => ds.taskOp(c.peer ?? USER, String(msg.op), msg.args ?? {}, false, false, sock, legacyLineage ? false : undefined);
     const run = async () => c.externalOwner ? ds.childToolAuthority.run({ by: c.peer!, current: () => ds.currentExternalTools(c, true) }, dispatch) : c.toolsOwner ? ds.childToolAuthority.run({ by: c.peer!, current: ds.captureImplementerTools(c) }, dispatch) : dispatch();
     const execute = () => (invocation ? ds.invocationRequestSignal.run({ signal: invocation.signal, current: () => {
       const live = !c.closed && sock.readyState === WebSocket.OPEN && c.invocationRequests?.get(msg.rid) === invocation;
@@ -377,6 +380,8 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
     } }, run) : run());
     if (invocation) void execute().then(text => reply({ t: "task", ok: true, text }), (error: Error) => reply({ t: "task", ok: false, error: error.message }))
       .finally(() => { if (c.invocationRequests?.get(msg.rid) === invocation) c.invocationRequests.delete(msg.rid); });
+    // The page is already built on the legacy shape, but a link receipt is produced from the stored link, so a reader without
+    // `execution_lineage_turn` must still be shown the declared receipt. Projecting twice is a no-op.
     else if (msg.lineageTurn !== true && LINEAGE_TOOL_NAMES.has(String(msg.op)))
       runTaskRequest(async () => JSON.stringify(lineageReply(JSON.parse(await execute()), false)));
     else runTaskRequest(execute);

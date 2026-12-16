@@ -160,7 +160,7 @@ export interface DaemonScope {
   readonly deliveryRetryAllowed: (owner: PeerAdapter | undefined) => boolean;
   readonly ensureSpec: (refresh?: boolean) => Promise<void>;
   readonly event: (e: HubEvent) => boolean;
-  readonly executionLineageRead: (by: PeerId, input: unknown, piiTurn?: boolean) => Record<string, unknown>;
+  readonly executionLineageRead: (by: PeerId, input: unknown, piiTurn?: boolean, turns?: boolean) => Record<string, unknown>;
   readonly executionOwners: Map<string, { owner: PeerAdapter; cwd: string; socket?: Sock; launchId?: string; generation?: string | number; }>;
   readonly executionRoot: (peer: string) => string;
   readonly factsFor: (peer: string) => Facts;
@@ -264,7 +264,7 @@ export interface DaemonScope {
   readonly supervisionMode: () => "off" | "shadow" | "advisory";
   readonly supervisionProposals: SupervisionProposals;
   readonly taskMemoryResult: (task: import("../../memory/brief.ts").BriefTask, cacheOnly?: boolean) => Promise<{ head?: string | undefined; items: ({ id: string; line: string; kind: "decision" | "finding" | "contract" | "fail" | "preference"; about: string[]; } | NativeItem)[]; state: "unknown" | "known"; }>;
-  readonly taskOp: (by: PeerId, op: string, a: Record<string, any>, inProcess?: boolean, piiTurn?: boolean, toolSocket?: Sock) => Promise<string>;
+  readonly taskOp: (by: PeerId, op: string, a: Record<string, any>, inProcess?: boolean, piiTurn?: boolean, toolSocket?: Sock, lineageTurns?: boolean) => Promise<string>;
   taskOpsInFlight: number;
   readonly tasks: Tasks;
   readonly taskWriteId: (value: unknown) => number | undefined;

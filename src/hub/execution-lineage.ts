@@ -40,8 +40,12 @@ const limit = (value: number | undefined, cap: number, min = 1): number => {
   return value;
 };
 
-/** Pure bounded projection. No IO, clocks, probes, model calls, persistence or inference. */
-export function readExecutionLineage(source: ExecutionLineageSource, query: LineageQuery): LineageResult {
+/**
+ * Pure bounded projection. No IO, clocks, probes, model calls, persistence or inference.
+ * `turns` is the shape the caller will receive: a protocol-17 reader without `execution_lineage_turn` gets edges built without `turn`,
+ * so the byte budget measures what it is sent rather than a larger page it would then have cut again.
+ */
+export function readExecutionLineage(source: ExecutionLineageSource, query: LineageQuery, turns = true): LineageResult {
   const unavailable = (reason: NonNullable<Extract<LineageResult, { state: "unavailable" }>["reason"]>): LineageResult =>
     ({ state: "unavailable", ...(source.authorized && source.diagnostics ? { reason } : {}) });
   // Authority precedes even a source-health or root read: absent and denied are indistinguishable.
@@ -89,7 +93,7 @@ export function readExecutionLineage(source: ExecutionLineageSource, query: Line
         targetedExternal.add(toKey);
       }
       if (!validEdge(raw)) return unavailable("corrupt");
-      const edge = { from, to, relation: raw.relation, strength: raw.strength, ...(raw.turn !== undefined ? { turn: raw.turn } : {}) }, key = JSON.stringify(edge);
+      const edge = { from, to, relation: raw.relation, strength: raw.strength, ...(turns && raw.turn !== undefined ? { turn: raw.turn } : {}) }, key = JSON.stringify(edge);
       if (edgeKeys.has(key)) continue;
       edgeKeys.add(key); edges.push(edge); size += bytes(edge);
       for (const [a, b] of [[fromKey, toKey], [toKey, fromKey]] as const) {
