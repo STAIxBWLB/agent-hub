@@ -17,6 +17,11 @@ paths:
   - src/hub/envelope.ts
   - src/hub/limits.ts
   - src/hub/delivery-journal.ts
+  - src/hub/delivery-journal-types.ts
+  - src/hub/delivery-journal-validation.ts
+  - src/hub/delivery-journal-storage.ts
+  - src/hub/delivery-journal-review.ts
+  - src/hub/delivery-journal-queue.ts
   - src/hub/delivery-public.ts
   - src/hub/memory-policy.ts
   - src/hub/delivery-superseded.ts

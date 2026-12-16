@@ -3787,7 +3787,7 @@
     },
     {
       "id": "queue-pressure-revision-provenance",
-      "file": "src/hub/delivery-journal.ts",
+      "file": "src/hub/delivery-journal-queue.ts",
       "search": "if (!row || !Number.isSafeInteger(row.revision) || row.revision < 0 || row.metadata_revision !== row.revision) return undefined;",
       "replacement": "if (!row || !Number.isSafeInteger(row.revision) || row.revision < 0) return undefined;",
       "testFile": "test/queue-pressure-metadata.test.ts",
