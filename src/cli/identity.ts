@@ -1,4 +1,4 @@
-import { conductorOperation, OPERATIONAL_PERSON_GUIDANCE } from "../hub/operational-authority.ts";
+import { conductorOperation, operationalRosterSettingKey, operationalSettingKey, OPERATIONAL_PERSON_GUIDANCE } from "../hub/operational-authority.ts";
 import { nativeCliMarkerPeer } from "../adapters/definitions/native-identity-defaults.ts";
 import { recoveryPresentationFlag } from "./recovery-presentation-options.ts";
 import { parseSettingsEditArgs } from "./settings-edit.ts";
@@ -165,6 +165,14 @@ interface PeerPreviewForm extends PeerReadForm {
   /** A form whose words interleave (`set <path> <json>`) is read by its own parser instead of the read-form's flat flag shape. */
   accept?: (args: readonly string[]) => boolean;
 }
+/**
+ * #2245: `settings set` previews only a key the daemon would also let a peer apply — an operational key or a roster
+ * participation leaf. A person-only key (`routing.claude`, `instructed.mode`) keeps both forms the person's, and the hub's
+ * public settings read withholds what its preview would print, so that refusal names no preview.
+ */
+const settingsSetPreview = (args: readonly string[]): boolean =>
+  readFormArgs(args, { positional: 2, minimum: 2, displayFlags: ["--preview"] })
+  && (operationalSettingKey(args[0]) || operationalRosterSettingKey(args[0]));
 const peerPreviewForms: Readonly<Record<string, Readonly<Record<string, PeerPreviewForm>>>> = {
   // init.ts: `--dry-run` never prompts and plans a new or an existing project; the setting flags are the usage's own list.
   init: { "": { valueFlags: ["--profile", "--agents", "--sdlc", "--required-checks", "--coordination", "--spec-review", "--conductor", "--planner", "--reviewer", "--autonomy"],
@@ -173,7 +181,7 @@ const peerPreviewForms: Readonly<Record<string, Readonly<Record<string, PeerPrev
   // settings.ts sends only settings_preview; the daemon checks the key's class and previews the same lines a set would print.
   // `--json` is not in that subcommand's own flags (settings.ts allowed.set), so it is not accepted here either.
   settings: {
-    set: { positional: 2, minimum: 2, displayFlags: ["--preview"], required: ["--preview"] },
+    set: { required: ["--preview"], accept: settingsSetPreview },
     // settings-edit.ts requests config_edit_get and config_edit_preview, prints the diff and returns before the typed confirmation;
     // its words interleave, so its own parser decides. Without --preview (or with --yes) it is the applying form and stays console.
     edit: { required: ["--preview"], accept: (args) => typeof parseSettingsEditArgs(args) !== "string" },

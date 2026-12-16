@@ -308,7 +308,10 @@ test("AC4 and AC8: an agent shell cannot open a settings session or write a sett
   expect(await tools.request({ t: "ui", settings: true })).toMatchObject({ ok: false, error: "ui is a console command" });
   expect(await tools.request({ t: "settings_get" })).toMatchObject({ ok: true, public: true });
   expect((await tools.request({ t: "settings_undo", key: "research.enabled", value: true })).error).toContain("run ahub settings in a terminal");
-  for (const t of ["settings_set", "settings_preview"]) {const reply=await tools.request({t,key:"research.enabled",value:true});expect(reply.ok).toBe(false);expect(reply.error).toContain("the person runs it in ahub console or a terminal");expect(reply.error).toContain("conductor");}
+  const set=await tools.request({t:"settings_set",key:"research.enabled",value:true});expect(set.ok).toBe(false);expect(set.error).toContain("the person runs it in ahub console or a terminal");expect(set.error).toContain("conductor");
+  // #2245: the preview of that same set is a public tools read that prints the lines a set would and writes nothing, while a key the person alone sets keeps its refusal.
+  expect((await tools.request({t:"settings_preview",key:"research.enabled",value:true})).ok).toBe(true);
+  const reserved=await tools.request({t:"settings_preview",key:"instructed.mode",value:"intent"});expect(reserved.ok).toBe(false);expect(reserved.error).toContain("reserved for the person");
   expect(text(rig.file("config.local.json"))).toBeNull();
   for (const args of [["--settings"], ["--settings", "--no-open"], []]) expect(classifyPeerCommand("ui", args)).toBe("console");
   for (const args of [[], ["list"], ["get", "research.enabled"]]) expect(classifyPeerCommand("settings", args)).toBe("allowed");

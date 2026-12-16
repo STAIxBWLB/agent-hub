@@ -163,7 +163,8 @@ test("#2245: every inventoried preview form is allowed, its apply twin keeps its
   // The preview the apply form's refusal prints is built from the caller's own words, so following it never lands on a second refusal.
   for (const [command, args, preview] of [
     ["init", ["--yes", "--profile", "dev"], "ahub init --profile dev --dry-run"],
-    ["settings", ["set", "routing.claude", "implement", "--now"], "ahub settings set routing.claude implement --preview"],
+    ["settings", ["set", "research.enabled", "true", "--now"], "ahub settings set research.enabled true --preview"],
+    ["settings", ["set", "roster.kimi", "false", "--now"], "ahub settings set roster.kimi false --preview"],
     ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--yes"], "ahub settings edit sdlc.toml set mode \"off\" --preview"],
     ["sdlc", ["merge", "1", "--yes"], "ahub sdlc merge 1 --dry-run"],
     ["releases", ["prune", "--apply"], "ahub releases prune"],
@@ -178,6 +179,9 @@ test("#2245: every inventoried preview form is allowed, its apply twin keeps its
   for (const [command, args] of [
     ["upgrade", ["--yes"]], ["restart", ["--yes"]], ["task", ["unassign", "1"]], ["queue", ["show", "d1"]], ["settings", ["reload"]],
     ["init", ["--yes", "--verbose"]], ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--yes", "--json"]],
+    // A person-only setting has no preview an agent shell may run: the hub previews only a key a peer could also set, so its
+    // refusal names nothing rather than a line the daemon answers with the same reservation.
+    ["settings", ["set", "routing.claude", "implement", "--now"]], ["settings", ["set", "instructed.mode", "intent", "--now"]],
     ["sdlc", ["merge", "1", "--yes", "--verbose"]], ["roadmap", ["import-github", "--apply", "--json", "--verbose"]],
   ] as [string, string[]][]) expect(peerPreviewAlternative(command, args)).toBeUndefined();
   // AC5: a preview flag next to an apply flag, an unknown argument, or a preview flag used as a value is refused as before, and the apply forms
@@ -248,7 +252,11 @@ const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = 
   ["settings", ["get", "routing.claude"], "allowed"],
   ["settings", ["get", "routing.claude", "--json"], "allowed"],
   ["settings", ["set", "routing.claude", "implement"], "console"],
-  ["settings", ["set", "routing.claude", "implement", "--preview"], "allowed"], // #2245
+  // #2245: the hub previews only a key a peer may also set; a person-only key keeps both forms the person's.
+  ["settings", ["set", "routing.claude", "implement", "--preview"], "console"],
+  ["settings", ["set", "instructed.mode", "intent", "--preview"], "console"],
+  ["settings", ["set", "research.enabled", "true", "--preview"], "allowed"],
+  ["settings", ["set", "roster.kimi", "false", "--preview"], "allowed"],
   ["settings", ["undo"], "console"],
   ["settings", ["reload"], "console"],
   ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--yes"], "console"],

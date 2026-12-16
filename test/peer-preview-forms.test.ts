@@ -87,6 +87,8 @@ const cases: { kase: PreviewCase; cwd: "project" | "fresh"; server: boolean }[] 
   { cwd: "project", server: false, kase: { label: "init --dry-run in an existing project", args: ["init", "--dry-run"], requests: [] } },
   { cwd: "project", server: true, kase: { label: "settings set --preview", args: ["settings", "set", "research.enabled", "true", "--preview"],
     replies: { settings_preview: { ok: true, lines: ["research.enabled: false -> true"] } }, requests: [{ t: "settings_preview" }] } },
+  { cwd: "project", server: true, kase: { label: "settings set --preview of a roster leaf", args: ["settings", "set", "roster.kimi", "false", "--preview"],
+    replies: { settings_preview: { ok: true, lines: ["roster.kimi: true -> false"] } }, requests: [{ t: "settings_preview" }] } },
   { cwd: "project", server: true, kase: { label: "settings edit --preview", args: ["settings", "edit", "config.local.json", "set", "memory.enabled", "false", "--preview"],
     replies: { config_edit_get: { ok: true, revisions: { "config.local.json": "a".repeat(64), "sdlc.toml": "b".repeat(64) } },
       config_edit_preview: { ok: true, lines: ["memory.enabled: true -> false"] } },

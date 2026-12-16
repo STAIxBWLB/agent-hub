@@ -127,8 +127,10 @@ async function runOperationalCli(root:string,args:string[],peer="codex") {
 test("operational daemon RPC keeps tools actor, rejects non-conductors and person controls, and retains CLI audit",async()=>{
   const f=await operationalFixture();try {
     const lead=await f.connect("codex"),other=await f.connect("claude");
-    const requests=[{t:"conductor_operational",op:"authorize",command:"roster add"},{t:"conductor_operational",op:"logs"},{t:"conductor_operational",op:"export"},{t:"conductor_operational",op:"orphans"},{t:"peer_stop",peer:"kimi"},{t:"queue",op:"show",id:"missing"},{t:"settings_preview",key:"snapshots.enabled",value:true},{t:"settings_set",key:"snapshots.enabled",value:false}];
+    const requests=[{t:"conductor_operational",op:"authorize",command:"roster add"},{t:"conductor_operational",op:"logs"},{t:"conductor_operational",op:"export"},{t:"conductor_operational",op:"orphans"},{t:"peer_stop",peer:"kimi"},{t:"queue",op:"show",id:"missing"},{t:"settings_set",key:"snapshots.enabled",value:false}];
     for(const request of requests) {const denied=await other.request(request);expect(denied.ok).toBe(false);expect(String(denied.error)).toMatch(/conductor|operational/);}
+    // #2245: the preview of that same set is a public tools read and answers with the lines a set would print; it writes nothing.
+    const preview=await other.request({t:"settings_preview",key:"snapshots.enabled",value:true});expect(preview.ok).toBe(true);
     for(const request of requests.filter(r=>r.t!=="queue" && r.t!=="peer_stop"))expect((await lead.request(request)).ok).toBe(true);
     for(const request of [{t:"settings_set",key:"permission_modes.codex",value:"never-ask"},{t:"settings_reload"},{t:"settings_undo"},{t:"kill"},{t:"recovery",op:"abort"},{t:"permission",peer:"codex",mode:"never-ask"}])expect((await lead.request(request)).ok).toBe(false);
     const audits=readEvents(join(f.stateDir,"events.jsonl")).filter(e=>e.type==="agent_cli" && e.peer==="codex" && !e.refused);
