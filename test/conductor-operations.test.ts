@@ -148,6 +148,9 @@ test("operational CLI roster settings queue logs export and doctor work as condu
       const result=await runOperationalCli(f.root,args);expect(result.code,result.stderr).toBe(0);expect(result.stdout).not.toMatch(/PRIVATE_TITLE_CANARY|PRIVATE_BODY_CANARY/);
       const refused=await runOperationalCli(f.root,args,"claude");expect(refused.code).toBe(1);expect(refused.stderr).toMatch(/conductor/);expect(refused.stderr).toContain("console");
     }
+    // #2245: a conductor-class refusal names the preview the same caller may run, built from its own words; the negative keeps `--kill` off the line.
+    const settingRefused=await runOperationalCli(f.root,["settings","set","task_sweep.enabled","false"],"claude");expect(settingRefused.code).toBe(1);expect(settingRefused.stderr).toContain("ahub settings set task_sweep.enabled false --preview");
+    const orphanRefused=await runOperationalCli(f.root,["doctor","--orphans","--kill"],"claude");expect(orphanRefused.code).toBe(1);expect(orphanRefused.stderr).toMatch(/ahub doctor --orphans(?! --kill)/);
     const recipient=new class extends BasePeer {async start(){} async stop(){} async deliver(){throw new Error("offline fixture must never deliver");}}("codex");
     f.daemon.bus.add(recipient);
     const env=newEnvelope("user","PRIVATE_BODY_CANARY",{to:["codex"],private:true});f.daemon.bus.publish(env);
