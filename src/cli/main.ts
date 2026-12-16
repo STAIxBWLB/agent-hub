@@ -46,7 +46,7 @@ import { parseSince } from "../hub/events.ts";
 import { MEMORY_MODES } from "../hub/bench.ts";
 import { ADDONS, isAddon, type AddonName } from "../hub/addons.ts";
 import { Turns } from "../hub/snapshots.ts";
-import { agentShellCause, classifyPeerCommand, cliCommandLabel, detectCliIdentity, LIVE_TEST_PERSON_REFUSAL, liveTestRefusal, peerCommandRefusal } from "./identity.ts";
+import { agentShellCause, classifyPeerCommand, cliCommandLabel, detectCliIdentity, LIVE_TEST_PERSON_REFUSAL, liveTestRefusal, peerCommandRefusal, peerPreviewAlternative } from "./identity.ts";
 import type { SdlcReceiptOutput } from "./command-context.ts";
 import { publicSourceView } from "../hub/sources.ts";
 import { commandLoader, selectCommand } from "./command-table.ts";
@@ -252,7 +252,7 @@ function audit(outcome: "run" | "refused" | "invalid"): void {
 if (identity.role === "invalid") { audit("invalid"); fail(`${identity.reason}; use ahub console or a terminal with no agent markers`); }
 if (delegationRefused && cmd === "answer" && args.includes("--instructed")) { audit("refused"); fail(`${LIVE_TEST_PERSON_REFUSAL}; the person can answer with ahub console`); }
 if (delegationRefused) { audit("refused"); fail(LIVE_TEST_PERSON_REFUSAL); }
-if (identity.role === "tools" && commandAccess === "console") { audit("refused"); fail(peerCommandRefusal(identity.peer, commandLabel)); }
+if (identity.role === "tools" && commandAccess === "console") { audit("refused"); fail(peerCommandRefusal(identity.peer, commandLabel, process.env, peerPreviewAlternative(cmd, args))); }
 // Recovery keeps its authoritative delegation audit in the operation receipt, independent of an old source drain.
 // With no daemon manifest, local bootstrap commands have no consumer to negotiate with; use the compatible outcome.
 const recoveryAudit = ["upgrade", "restart", "recovery", "recovery-run"].includes(cmd);

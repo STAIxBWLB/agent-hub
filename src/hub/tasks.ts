@@ -5217,7 +5217,9 @@ export class Tasks {
    * and post-run host observations, claiming eligible post-MERGED remote cleanup and owner notices durably.
    */
   async guardedMerge(by: PeerId, id: unknown, opts: { dryRun?: boolean; trigger?: "review" | "command" } = {}): Promise<{ task: number } & MergeView> {
-    if (!this.mergeAuthority(by)) throw new Error("only the console user or the configured conductor may merge");
+    // #2245: a dry run re-reads every gate and writes nothing, so it needs no merge authority; its own caller fence is the daemon's public read.
+    const preview = opts.dryRun === true;
+    if (!preview && !this.mergeAuthority(by)) throw new Error("only the console user or the configured conductor may merge");
     const task = this.need(id), label = `#${task.id}`;   // the number only: a notice about a merge never carries a title (a PII task has none to show)
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     const mode = opts.dryRun ? "dry-run" as const : mergeModeFor(config, task.sdlc?.repo);
@@ -5241,7 +5243,7 @@ export class Tasks {
       const outcome = await guardedMerge({ mode, subject, state: task.state, taskState: n => this.d.board.get(n)?.state, config, tasks: links, run: this.d.sdlc?.gh ?? sdlcGh, readableMetadata: this.publicMetadataText, firstSubmittedHead: task.history.find(entry => entry.event === "done")?.requestHead,
         recordMerge: record=>this.recordMergeResult(task.id,by,record,artifactCurrent),
         beforeMerge: queue => {
-          if (!this.mergeAuthority(by)) return "merge authority changed during the merge check: nothing was run";
+          if (!preview && !this.mergeAuthority(by)) return "merge authority changed during the merge check: nothing was run";
           // Only the links this queue read count: a change to one of those (a dependency artifact, an ordering edge, a relink, a new holder of an open PR) invalidates
           // that remote evidence, and any other task's change does not. Both sides are projected through the same queue, so a new holder of an open PR shows.
           const currentConfig = this.d.sdlc?.config() ?? sdlcConfig(undefined);
@@ -5254,7 +5256,7 @@ export class Tasks {
         fresh: () => {
           const now = this.d.board.get(task.id), cfg = this.d.sdlc?.config() ?? sdlcConfig(undefined);
           const current = now && this.deliveryLinks(cfg).find(link => link.id === now.id);
-          return now && current ? { subject: current, state: now.state, config: cfg, mode: opts.dryRun ? "dry-run" : mergeModeFor(cfg, now.sdlc?.repo), allowed: this.mergeAuthority(by) && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError } : undefined;
+          return now && current ? { subject: current, state: now.state, config: cfg, mode: opts.dryRun ? "dry-run" : mergeModeFor(cfg, now.sdlc?.repo), allowed: (preview || this.mergeAuthority(by)) && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError } : undefined;
         } });
       if(mode==="on" && !outcome.ran && "refused" in outcome.decision)this.recordMergeRefusal(task.id,by,outcome.decision.refused);
       if(outcome.result?.state==="merged") {

@@ -156,11 +156,14 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       return;
     }
     if (msg.op === "merge") {
-      // #786 T1: the person or the one configured conductor asks for a guarded merge. Every request gets a reply, a refusal included.
-      const asker = c.role === "console" ? USER : c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
-      if (!asker) return void reply({ ok: false, error: "only the console user or the configured conductor may merge" });
+      // #786 T1: the person or the one configured conductor applies a guarded merge. Every request gets a reply, a refusal included.
+      const conductor = c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
+      // #2245: `--dry-run` re-reads every gate and writes nothing, so any tools peer may ask for it under the same public read a lifecycle read uses; the applying merge keeps the conductor gate.
+      const asker = c.role === "console" ? USER : conductor ?? (msg.dryRun === true && c.role === "tools" && c.peer ? c.peer : undefined);
+      if (!asker) return void reply({ ok: false, error: `only the console user or the configured conductor may merge; ahub sdlc merge ${Number.isSafeInteger(msg.id) && (msg.id as number) > 0 ? msg.id : "<task>"} --dry-run prints the gates and applies nothing` });
       if (scope.recoveryActive()) return void reply({ ok: false, error: "recovery is holding mutations" });
       if (!Number.isSafeInteger(msg.id) || msg.id <= 0 || (msg.dryRun !== undefined && typeof msg.dryRun !== "boolean")) return void reply({ ok: false, error: "usage: ahub sdlc merge <task> [--dry-run]" });
+      if (asker !== USER && asker !== conductor) { try { scope.publicReadCurrent(sock)(); } catch { return void reply({ ok: false, error: "merge preview unavailable for this caller" }); } }
       scope.tasks.guardedMerge(asker, msg.id, { dryRun: msg.dryRun === true, trigger: "command" }).then(
         result => reply({ ok: true, ...result }),
         (error: Error) => reply({ ok: false, error: sanitize(error.message).slice(0, 200) }),

@@ -183,7 +183,8 @@ export function settingsReloadMessage(scope: DaemonScope, m: ControlMessage): vo
 
 export function settingsPreviewMessage(scope: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
-  if(c.role!=="console")try {const def=scope.settingDef(msg.key);if(msg.undo===true || typeof def==="string" || !(operationalSetting(def)||operationalRosterSetting(def)))throw new OperationalAuthorityError(`this setting is reserved for the person; ${OPERATIONAL_PERSON_GUIDANCE}`,"person");scope.operationalCurrent(sock)();}catch(error){return void reply(scope.operationalFailure(error));}
+  // #2245: a preview computes the lines a set would print and writes nothing, so a public tools read is enough; the apply request still admits one.
+  if(c.role!=="console")try {const def=scope.settingDef(msg.key);if(msg.undo===true || typeof def==="string" || !(operationalSetting(def)||operationalRosterSetting(def)))throw new OperationalAuthorityError(`this setting is reserved for the person; ${OPERATIONAL_PERSON_GUIDANCE}`,"person");scope.publicReadCurrent(sock)();}catch(error){return void reply(scope.operationalFailure(error));}
   return void reply(msg.undo === true ? scope.settingsUndoPreview() : scope.settingsPreview(msg.key, msg.value));
 }
 
@@ -202,14 +203,22 @@ export function settingsUndoMessage(scope: DaemonScope, m: ControlMessage): void
 }
 
 export function configEditGetMessage(scope: DaemonScope, m: ControlMessage): void {
-  const { c, reply } = m;
-  if (c.role !== "console") return void reply({ ok: false, error: "config edits are a person's: run ahub settings edit in a terminal" });
+  const { c, sock, reply } = m;
+  // #2245: a preview needs the file's current revision and nothing else, so a peer reads exactly that under the public read fence;
+  // the person's console keeps the whole view, and the applying operation below stays theirs.
+  if (c.role !== "console") {
+    try { scope.publicReadCurrent(sock)(); } catch { return void reply({ ok: false, error: "config edit preview unavailable for this caller" }); }
+    return void reply({ ok: true, revisions: scope.configEditor!.view().revisions });
+  }
   return void reply({ ok: true, ...scope.configEditor!.view() });
 }
 
 export function configEditPreviewMessage(scope: DaemonScope, m: ControlMessage): void {
-  const { c, msg, reply } = m;
-  if (c.role !== "console") return void reply({ ok: false, error: "config edits are a person's: run ahub settings edit in a terminal" });
+  const { c, sock, msg, reply } = m;
+  // #2245: `ahub settings edit ... --preview` reads the plan and prints the diff; it never writes and never asks for the confirmation.
+  if (c.role !== "console") {
+    try { scope.publicReadCurrent(sock)(); } catch { return void reply({ ok: false, error: "config edit preview unavailable for this caller" }); }
+  }
   return void reply(scope.configEditor!.preview(msg.edit, "terminal"));
 }
 
