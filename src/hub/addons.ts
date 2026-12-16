@@ -7,7 +7,7 @@
  * ponytail: the inventory is the machine's, not the session's: a session started with its own `--settings` or plugin
  * flags can differ. Reading the launch record of each `ahub claude` / `ahub codex` would make it exact.
  */
-export const ADDONS = ["claude-mem", "ponytail", "ripwire", "open-code-review", "codex-plugin", "dot-admit"] as const;
+export const ADDONS = ["claude-mem", "ponytail", "ripwire", "open-code-review", "codex-plugin", "dot-admit", "lean"] as const;
 export type AddonName = (typeof ADDONS)[number];
 export interface Addon { name: AddonName; version: string | null }
 

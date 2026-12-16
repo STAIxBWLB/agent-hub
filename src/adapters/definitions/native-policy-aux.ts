@@ -55,7 +55,7 @@ export function localCrashPlan(meta: Record<string, unknown>): NativeCrashPlan {
 // Maps, not objects: a plugin named `constructor` or `toString` must find nothing, not an inherited property.
 const PLUGINS = new Map<string, AddonName>([["claude-mem", "claude-mem"], ["ponytail", "ponytail"], ["open-code-review", "open-code-review"]]);
 /** Claude Code only: the Codex plugin is a Claude plugin named `codex` from the `openai-codex` marketplace. */
-const CLAUDE_ONLY = new Map<string, AddonName>([["codex@openai-codex", "codex-plugin"]]);
+const CLAUDE_ONLY = new Map<string, AddonName>([["codex@openai-codex", "codex-plugin"], ["alean@agent-lean", "lean"]]);
 /** A regular file of at most 1 MiB, opened without blocking: a FIFO or device under a project's `.claude/` reads as absent. */
 const text = (file: string): string | undefined => {
   let fd: number | undefined;
