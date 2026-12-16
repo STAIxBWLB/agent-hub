@@ -6820,7 +6820,7 @@ the person's alone, a dry run included" (#1481) — to the applying forms only.
   (`peerPreviewAlternative`, `peerCommandRefusal`). A refusal never sends an
   agent to a second refusal.
 - A preview is Allowed only because it writes nothing.
-  `test/preview-forms.test.ts` runs each inventoried form in an isolated project
+  `test/peer-preview-forms.test.ts` runs each inventoried form in an isolated project
   and home (`AGENTHUB_HOME` unset), answers its daemon requests from a fixture
   and compares the whole tree before and after: no file changed, no mutating
   request, no prompt.
