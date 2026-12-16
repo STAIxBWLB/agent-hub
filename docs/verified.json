@@ -18,7 +18,7 @@
       ]
     },
     "docs/operations.md": {
-      "verifiedAgainst": "53d3a88533cc80a1f8a00a727a7e736c1c8a866f",
+      "verifiedAgainst": "69e6a52b64ed5f35768740332ab08b000732125b",
       "paths": [
         "package.json",
         "src/",
@@ -35,7 +35,7 @@
       ]
     },
     "docs/quickstart.md": {
-      "verifiedAgainst": "53d3a88533cc80a1f8a00a727a7e736c1c8a866f",
+      "verifiedAgainst": "69e6a52b64ed5f35768740332ab08b000732125b",
       "paths": [
         "package.json",
         "src/",
@@ -585,7 +585,7 @@
       ]
     },
     "docs/agent-notes/tests.md": {
-      "verifiedAgainst": "53d3a88533cc80a1f8a00a727a7e736c1c8a866f",
+      "verifiedAgainst": "69e6a52b64ed5f35768740332ab08b000732125b",
       "paths": [
         "test/",
         "scripts/check.sh",
@@ -673,7 +673,7 @@
       ]
     },
     "docs/agent-notes/paths.md": {
-      "verifiedAgainst": "53d3a88533cc80a1f8a00a727a7e736c1c8a866f",
+      "verifiedAgainst": "69e6a52b64ed5f35768740332ab08b000732125b",
       "paths": [
         "AGENTS.md",
         "docs/agent-notes/",
