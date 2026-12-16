@@ -6783,8 +6783,10 @@ history by its identifiers.
 may run the dry-run or preview form of every command that has one; the form that
 applies a change keeps its current authority. This narrows the earlier sentences
 that kept a dry run with the applying form — "existing public read forms and
-dry-run previews are unchanged" (#900) and R3's "importing GitHub milestones is
-the person's alone, a dry run included" (#1481) — to the applying forms only.
+dry-run previews are unchanged" (#900) and the milestone import's "is the
+person's alone (console op `roadmap_import_github`, not in
+`CONDUCTOR_TASK_OPS`; refused for agent shells and live-test)" (#1481, recorded
+in `docs/design/roadmap.md`) — to the applying forms only.
 
 - One explicit table, never a blanket `--dry-run` rule. `peerPreviewForms`
   (`src/cli/identity.ts`) holds a row per preview form: the command, its
@@ -6797,7 +6799,11 @@ the person's alone, a dry run included" (#1481) — to the applying forms only.
   <key> <value> --preview`, `settings edit <file> (set|remove) … --preview`,
   `sdlc merge <n> --dry-run`, `roadmap import-github` without `--apply`, `doctor
   --orphans` without `--kill` and `releases prune` without `--apply` move from
-  Console or Conductor to Allowed. `upgrade --dry-run`, `restart --dry-run`,
+  Console or Conductor to Allowed. `settings set` previews a key only where the
+  same set also admits an agent — an operational key or a `roster.<peer>` leaf —
+  since the hub's public settings read withholds what a person-only key's preview
+  would print; every other key keeps both forms the person's.
+  `upgrade --dry-run`, `restart --dry-run`,
   `roadmap sync|export` without `--apply`, `worktrees tidy` without `--confirm`
   and the read forms were already Allowed and stay so. `<native kind> --dry-run`
   and `--print-command` stay Conductor: they start a native session rather than

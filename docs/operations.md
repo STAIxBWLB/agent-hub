@@ -704,7 +704,9 @@ form that computes what it would do and applies nothing: `init --dry-run`,
 --dry-run`, `roadmap import-github` without `--apply`, `doctor --orphans`, and
 `releases prune` without `--apply`. Each one's applying form keeps the class its
 own rule gives it, and its refusal names the preview built from the caller's own
-arguments (#2245). The table is exact and lives in `src/cli/identity.ts`
+arguments (#2245). `settings set` is the one form narrowed by key: it previews an
+operational key or a `roster.<peer>` participation leaf, a key the hub would also
+let an agent write, and every other key keeps both forms the person's. The table is exact and lives in `src/cli/identity.ts`
 (`peerPreviewForms`): there is no blanket `--dry-run` rule, and a form carrying
 `--yes`, `--apply`, `--confirm`, `--kill` or `--now` is never the preview.
 
@@ -720,7 +722,7 @@ arguments (#2245). The table is exact and lives in `src/cli/identity.ts`
 | `ahub roster [list] [--json] [--color=...]` | Allowed | public roster status; add/remove retain conductor admission |
 | `ahub roles [--json] [--color=...]` | Allowed | each rostered peer's flow roles as the running hub settled them (#1411 T2); no operand |
 | `ahub settings [list] [--json]`, `ahub settings get <key> [--json]` | Allowed | public registry values; secret-locating values, paths, undo records and config-editor details are withheld |
-| `ahub settings set <key> <value> --preview` | Allowed | asks the daemon for the same lines a set would print and writes nothing (#2245); the applying set stays Console, and `instructed.mode` still fails inside the preview because only the person changes it |
+| `ahub settings set <key> <value> --preview` (operational or `roster.<peer>` key) | Allowed | asks the daemon for the same lines a set would print and writes nothing (#2245); the applying set keeps its own class (Conductor for an operational key, Console otherwise); a person-only key such as `routing.claude` or `instructed.mode` keeps both forms the person's |
 | `ahub settings edit <file> set\|remove <path> [<json>] --preview` | Allowed | reads `config_edit_get` and `config_edit_preview` under the public read fence, prints the diff and returns before the confirmation; tier 3 values stay masked as `(set)` (#2245). The applying form stays Console, and recovery or shutdown holds every edit |
 | `ahub sdlc status\|explain [<task>] [--json] [--color=...]` | Allowed | public lifecycle status; private tasks stay stubs, without private evidence or receipts |
 | `ahub sdlc queue <owner/repo> [--json] [--color=...]`, `ahub sdlc release <owner/repo> [live-issue...] [--json] [--color=...]` | Allowed | public delivery/release readback for the checkout's GitHub origin, explicit SDLC config repos or person-imported public external records; no release authorization or mutation |
