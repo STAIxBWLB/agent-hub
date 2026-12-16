@@ -40,6 +40,7 @@ paths:
   - src/hub/review-brief.ts
   - src/hub/code-facts.ts
   - src/hub/lean-code-facts.ts
+  - src/hub/lean-quality-delta.ts
   - src/hub/lean-review.ts
   - src/hub/review-scope.ts
   - src/hub/reviewer-pool.ts
@@ -189,6 +190,10 @@ The review brief takes its file list, exclusions (AREV's reason names: generated
 With `[lean] mode = "advise"` (#2190), the hub asks an external alean 0.5.0 for definitions overlapping changed lines in an eligible public review. It runs `alean facts pr-context BASE --rev HEAD --root ROOT --changed-lines` in the AREV packet root without copying the tree. The hub checks the launcher and target, caps each process at 5 seconds and accepts at most 256 symbols in 256 KiB. It verifies the root, full merge base and head, query, scope, engine, lower-bound marker, spans and types. Only reviewable files and public metadata can enter the brief.
 
 The hub checks the submitted head separately from the previous board head while a submission is in flight. It rechecks the task, owner, privacy policy and provider after asynchronous reads and requires the stored head to match before showing evidence. The cache separates providers, scopes, roots, revision pairs, tasks and reviewable file sets. A failed or cancelled query gives an unavailable result. The hub discards raw output and stderr. Skipped or hidden input cannot establish absence. Advice leaves the AREV file list, coverage and approval rules unchanged.
+
+In advise mode the hub schedules one background `alean delta BASE..HEAD --json --quality` per eligible submitted range (#2219). It skips the direct ripwire quality invocation. After a successful computation the worker reads the producer cache with `alean delta BASE..HEAD --json`. A known Git delta with exit 3 still supplies file and line counts, with quality unknown. The worker checks the full revision pair, root, schema, counts and engine hash. It caps each list at 256 entries and each response at 256 KiB.
+
+The brief and `ahub sdlc check` read only cached counts. The check shows up to eight public tasks in review. Pending, missing and invalid evidence appears as unknown. The daemon keeps up to 64 ranges, keyed by provider version and identity, engine hash, policy and the state of `.ripwire_quality_acks`. It discards raw producer text. These counts cannot block review or change the check's exit code.
 
 An absent section or `mode = "off"` keeps the existing ripwire behavior. Memory uses its own legacy observations, including `exists` and `neighbours`. A memory cache hit never suppresses a new review query.
 

@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import { checkStructureBudget, updateStructureBaseline, type StructureRules } from "./structure-budget.ts";
 import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.ts";
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
+import { renderLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
+import type { LeanReview } from "./lean-review.ts";
 import { CORE_CONTRACT, buildPacket, coverageGap as coreCoverageGap } from "@staix/agent-review/core";
 import { assertArevContract } from "./arev-range.ts";
 import { packetHasPrivatePath, recordHubReview, type HubReviewRecord, type LedgerOutcome } from "./review-ledger.ts";
@@ -36,6 +38,7 @@ interface BriefExcluded { path: string; status: string; oldPath?: string; reason
 export interface ReviewBrief {
   /** Rendered guidance only. Stored task symbols and memory anchors use the legacy observation. */
   leanSymbols?: ReviewBrief["symbols"];
+  leanQuality?: LeanDelta;
   symbols?: { state: "known" | "unknown"; provider?: "alean"; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
   head: string;
   /** The default branch the head is compared with: origin/HEAD, origin/main or origin/master. */
@@ -75,7 +78,7 @@ export function renderSpecTaskReport(report: SpecTaskReport): string {
   if (report.complete && report.errors === 0 && report.unchanged.length === 0 && report.changed.length === 0) lines.push("No covering specs were found for the changed files.");
   return sanitize(lines.join("\n"));
 }
-interface BriefPolicy { privatePath(path: string): boolean; nameable(text: string): boolean; structureRules?(config: unknown): StructureRules | undefined }
+interface BriefPolicy { privatePath(path: string): boolean; nameable(text: string): boolean; structureRules?(config: unknown): StructureRules | undefined; lean?: LeanReview }
 
 const MAX_FILES = 500, RULE_BYTES = 32_000, MAX_RULE_FILES = 8, CAUSE_CHARS = 200;
 const LOCKFILES = new Set(["bun.lock", "bun.lockb", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "go.sum", "composer.lock", "Gemfile.lock"]);
@@ -279,7 +282,7 @@ function reviewStructure(cwd: string, base: string, head: string, policy: BriefP
     }).map(finding => `- ${finding.path}: ${finding.detail}. ${finding.next}`)
       .filter(line => policy.nameable(line));
     if (!rows.length) return;
-    const ripwire = Bun.which("ripwire");
+    const ripwire = policy.lean ? undefined : Bun.which("ripwire");
     if (ripwire) {
       const range = `--quality-delta=${base}..${head}`;
       const advisory = spawnSync(ripwire, [".", range], { cwd, env: childEnv(process.env), encoding: "utf8", timeout: 5_000, maxBuffer: 16 * 1024 });
@@ -365,6 +368,7 @@ export function renderReviewBrief(brief: ReviewBrief): string {
     ...(brief.reviewable.length ? ["Reviewable:", ...brief.reviewable.map(file)] : ["Reviewable: none (record why in the note)."]),
     ...(brief.excluded.length ? ["Excluded (still read their diff when it matters):", ...brief.excluded.map(e => `- ${e.oldPath ? `${e.oldPath} -> ` : ""}${e.path} (${e.status}): ${e.reason}`)] : []),
     ...renderCodeSymbols(brief),
+    ...(brief.leanSymbols ? [renderLeanDelta(brief.leanQuality)] : []),
     ...(brief.unlisted.length ? ["Not in the brief's list, read directly:", ...brief.unlisted.map(path => `- ${path}`)] : []),
     ...brief.ruleGroups.filter(g => g.sources.length).map(g => `Rules ${g.sources.join(" + ")} apply to: ${brief.ruleGroups.length === 1 ? "every reviewable file" : g.paths.join(", ")}`),
     ...(brief.rulesMissing.length ? ["Configured rules not loaded (read them in the repository):", ...brief.rulesMissing.map(m => `- ${m.source}: ${m.reason}`)] : []),

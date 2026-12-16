@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- In `[lean]` advise mode, public review briefs and `ahub sdlc check` show cached quality counts without waiting for alean. When the engine is missing, available file and line counts still appear (Refs #2219).
 - Set `[lean] mode = "advise"` to show changed-line definitions from alean 0.5.0 in public review briefs. This optional evidence defaults to off and leaves review coverage, approvals and memory lookups unchanged (Refs #2190).
 - A hub whose project is not admitted to the active sync placement inventory now says so and names the admission step instead of a generic memory-profile failure; `ahub status`, `ahub doctor` and `ahub memory profile-check` show the same cause, and the profile-check headline counts unbound hubs while its exit code stays 0 for that fail-open state (Refs #2155).
 - Covering-spec reads now persist per-turn and per-task content-hash telemetry in `hub.db` and `events.jsonl`, with hashed ids and covering read ratios in research and events exports and counts-only PII projections (Refs #1732).

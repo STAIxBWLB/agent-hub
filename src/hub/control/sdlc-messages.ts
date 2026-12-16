@@ -339,6 +339,12 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       const tracked = hubGitSync(["ls-files", "--error-unmatch", "docs/roadmap.json"], { cwd: scope.opts.cwd, encoding: "utf8", timeout: 5000 }).status === 0;
       void runSdlcCheck({
         offline, repository, gh: checkGh,
+        leanQuality: scope.leanReview ? id => {
+          const task = unsettled.find(row => row.id === id);
+          const current = scope.board.get(id);
+          if (!task || !current || current.state !== "in_review" || scope.tasks.isPii(current)) return null;
+          return scope.leanReview?.quality(task, scope.executionRoot(task.owner ?? ""));
+        } : undefined,
         running: { mode: scope.lifecycleConfig.mode, requiredChecks: scope.lifecycleConfig.requiredChecks, effectiveChecks: requiredChecksFor(scope.lifecycleConfig, repository) },
         file: () => { const exists = existsSync(join(scope.opts.cwd, ".agenthub", "sdlc.toml")); return { present: exists, config: loadSdlc(scope.opts.cwd, VERSION) }; },
         holders: { planner: roleHolders("planner"), reviewer: roleHolders("reviewer"), conductor: roleHolders("conductor") },
