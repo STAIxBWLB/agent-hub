@@ -165,7 +165,11 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       if (!Number.isSafeInteger(msg.id) || msg.id <= 0 || (msg.dryRun !== undefined && typeof msg.dryRun !== "boolean")) return void reply({ ok: false, error: "usage: ahub sdlc merge <task> [--dry-run]" });
       if (asker !== USER && asker !== conductor) { try { scope.publicReadCurrent(sock)(); } catch { return void reply({ ok: false, error: "merge preview unavailable for this caller" }); } }
       scope.tasks.guardedMerge(asker, msg.id, { dryRun: msg.dryRun === true, trigger: "command" }).then(
-        result => reply({ ok: true, ...result }),
+        result => {
+          // #2245: the dry run returns before guardedMerge's own fresh fence, so the asker's public read is proved again after the await, at the same gate the apply form reaches.
+          if (asker !== USER && asker !== conductor) { try { scope.publicReadCurrent(sock)(); } catch { return reply({ ok: false, error: "merge preview unavailable for this caller" }); } }
+          return reply({ ok: true, ...result });
+        },
         (error: Error) => reply({ ok: false, error: sanitize(error.message).slice(0, 200) }),
       );
       return;
