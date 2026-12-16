@@ -149,6 +149,8 @@ test("the worker rechecks privacy after computation and verifies the cache engin
   expect(f.calls().filter(call => call.startsWith("delta"))).toHaveLength(1);
   f.replies(known, { ...known, engine: "d".repeat(64) });
   expect(await run(() => true)).toBeUndefined();
+  f.replies(known, { ...known, regressions: 0, minor: 0, rows: [] });
+  expect(await run(() => true)).toBeUndefined();
   f.replies(known, { status: "unknown", reason: "not-computed" });
   expect((await run(() => true))?.quality.state).toBe("unknown");
 }, 20_000);
