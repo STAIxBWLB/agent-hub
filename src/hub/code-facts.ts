@@ -7,12 +7,18 @@ import { hubGitEnv, hubGitSync } from "./git.ts";
 import { foldSegment } from "./permission-mode.ts";
 import { realPath } from "./project.ts";
 import { releaseTrackedClean } from "./release-worktree.ts";
-import { decodeLeanPrContext, leanPrContextCurrent, prepareLeanPrContext, screenLeanSymbols, type LeanPrContextInvocation, type LeanPrContextValue } from "./lean-code-facts.ts";
+import { decodeLeanPrContext, leanPrContextCurrent, prepareLeanPrContext, screenLeanSymbols, prepareLeanLauncher, type LeanLauncher, type LeanPrContextValue } from "./lean-code-facts.ts";
+import { decodeLeanLookup, leanLookup, leanMemoryVersion } from "./lean-memory-facts.ts";
 import { decodeLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
 export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean } | { state: "unknown"; provider?: "alean" };
 interface CodeLocation { repo: string; head: string; private?: boolean; priority?: "optional" }
+interface MemoryOptions extends Omit<CodeLocation, "repo" | "head"> {
+  lean?: boolean;
+  file?: string;
+  current?: () => boolean;
+}
 interface LeanOptions extends Omit<CodeLocation, "repo" | "head"> {
   current?: () => boolean;
   allowed?: (text: string) => boolean;
@@ -22,8 +28,7 @@ interface LeanOptions extends Omit<CodeLocation, "repo" | "head"> {
 export const OPTIONAL_CODE_UNKNOWN_TTL_MS = 5000;
 const unknown = (): {state:"unknown"} => ({state:"unknown"});
 const SHA = /^[a-f0-9]{40}$/;
-/** These host anchor spellings have no indexed-name lookup attestation in ripwire 0.6.7. */
-export const unindexedSymbolSyntax = (name: string): boolean => /#|:|->/.test(name);
+export const unindexedSymbolSyntax = (name: string, lean = false): boolean => name.includes("->") || !lean && /#|:/.test(name);
 // Keep the owned group leader alive after the CLI exits, until the host has stopped every group member.
 const LAUNCHER = String.raw`
 const {writeSync,closeSync}=require("node:fs");
@@ -107,8 +112,9 @@ export class CodeFacts {
     }
     if (stopped.some(result => result.status === "rejected")) throw Error("code facts cleanup unconfirmed");
   }
+  get leanMemory(): boolean { return this.options.leanMemory === true; }
   /** #1261: `trace` is a read-only timing tap for tests (the step's name, its wall time in ms and its outcome). Absent in production, where it costs one undefined check per step; it never changes an answer, a bound or a cap. */
-  constructor(private readonly options:{env?:NodeJS.ProcessEnv;timeoutMs?:number;now?:()=>number;trace?:(step:string,ms:number,outcome:string)=>void}={}) {}
+  constructor(private readonly options:{leanMemory?:boolean;env?:NodeJS.ProcessEnv;timeoutMs?:number;now?:()=>number;trace?:(step:string,ms:number,outcome:string)=>void}={}) {}
   private git(repo:string,args:string[]) {
     const trace=this.options.trace,t0=trace?performance.now():0;
     const r=hubGitSync(["-C",repo,...args],{encoding:"utf8",env:hubGitEnv(childEnv(),{repositoryIsolation:true}),timeout:5000,maxBuffer:1024*1024});
@@ -189,7 +195,7 @@ export class CodeFacts {
       return{cwd,close};
     }catch{close();throw Error();}
   }
-  private async query<T>(at:CodeLocation,key:string,read:(cwd:string,bin:string)=>Promise<T>,workspace?:LeanPrContextInvocation,retain=true):Promise<CodeFactResult<T>> {
+  private async query<T>(at:CodeLocation,key:string,read:(cwd:string,bin:string,version?:string)=>Promise<T>,workspace?:LeanLauncher & { memory?: boolean },retain=true):Promise<CodeFactResult<T>> {
     if(this.closing || this.retained || at.private || !SHA.test(at.head))return unknown();
     const optional=at.priority==="optional";
     // A read-time graph poll must never take the next slot from review/completion work.
@@ -219,8 +225,9 @@ export class CodeFacts {
         if(workspace) {
           if(!leanPrContextCurrent(workspace))throw Error();
           const version=await this.run(workspace.bin,["--version"],workspace.root,"alean");
-          if(active.cancelled || version.code!==0 || !/^alean 0\.5\.0(?:\s|$)/.test(version.out) || !leanPrContextCurrent(workspace))throw Error();
-          const value=await read(workspace.root,workspace.bin);
+          if(active.cancelled || version.code!==0 || !leanPrContextCurrent(workspace))throw Error();
+          if(!workspace.memory && !/^alean 0\.5\.0(?:\s|$)/.test(version.out))throw Error();
+          const value=await read(workspace.root,workspace.bin,workspace.memory ? leanMemoryVersion(version.out) : undefined);
           if(active.cancelled || !leanPrContextCurrent(workspace))throw Error();
           answer={state:"known",value};
         } else {
@@ -321,8 +328,33 @@ export class CodeFacts {
     if(v.defs!==1 || v.via!==undefined && v.via!=="resolved")throw Error(); // A name-only or multiply-defined seed is unknown, never a known empty neighbourhood.
     return {defs:v.defs,countsFloor:!!v.counts_floor,items:v[kind].map((s:Record<string,unknown>)=>({...cleanSymbol(s.n,s.t,s.p,s.via),ambiguous:s.via==="name" || v.defs>1 || v.graph_ambiguous>0}))};
   }
-  exists(repo:string,head:string,symbol:string,options:Omit<CodeLocation,"repo"|"head">={}):Promise<CodeFactResult<{exists:boolean;ambiguous:boolean}>> {
+  private async memoryLookup<T>(repo: string, head: string, name: string, options: MemoryOptions, edges: boolean,
+    read: (get: (verb: "callers" | "callees") => Promise<ReturnType<typeof decodeLeanLookup>>) => Promise<T>): Promise<CodeFactResult<T>> {
+    try {
+      if (options.private || !SHA.test(head)) return unknown();
+      const lookup = leanLookup(name, options.file, edges, leanLimits);
+      const launcher = prepareLeanLauncher(realPath(repo), this.options.env ?? process.env);
+      const workspace = { ...launcher, current: options.current, memory: true };
+      const key = JSON.stringify(["alean", "memory", launcher.stamp, edges, name, options.file]);
+      const result = await this.query({ ...options, repo, head }, key, (cwd, bin, version) => read(async verb => {
+        if (!version || !leanPrContextCurrent(workspace)) throw Error();
+        const args = ["facts", verb, ...(lookup.scope ? ["--in", lookup.scope] : []), name, "--rev", head, "--root", cwd];
+        const answer = await this.run(bin, args, cwd, "alean");
+        if (!leanPrContextCurrent(workspace)) throw Error();
+        return decodeLeanLookup(answer, lookup, verb, cwd, head, version, leanLimits);
+      }), workspace);
+      return leanPrContextCurrent(workspace) ? result : unknown();
+    } catch { return unknown(); }
+  }
+
+  exists(repo:string,head:string,symbol:string,options:MemoryOptions={}):Promise<CodeFactResult<{exists:boolean;ambiguous:boolean;matchesPath?:boolean}>> {
     if(!text(symbol))return Promise.resolve(unknown());
+    if (options.lean ?? this.leanMemory) return this.memoryLookup(repo, head, symbol, options, false, async get => {
+      const answer = await get("callers");
+      if (!answer) return { exists: false, ambiguous: false };
+      const matching = answer.definitions.filter(row => row.path === options.file);
+      return { exists: true, ambiguous: (matching.length || answer.definitions.length) > 1, matchesPath: matching.length > 0 };
+    });
     return this.query({...options,repo,head},`exists:${symbol}`,async(cwd,bin)=>{const r=await this.run(bin,[cwd,`--callers=${symbol}`,"--no-cache"],cwd);
       if(r.code!==0){const n=xml(r.out);if(n.tag==="callers" && n.attrs.schema==="ripwire.callers/v1" && n.attrs.of===symbol && n.attrs.found==="0") {
         // ponytail: ripwire 0.6.7 can miss a qualified name whose bare method exists. Require a CLI/schema qualified-lookup attestation before trusting its absence.
@@ -331,8 +363,21 @@ export class CodeFacts {
       }throw Error();}
       const n=xml(r.out);if(n.tag!=="callers" || n.attrs.schema!=="ripwire.callers/v1" || n.attrs.of!==symbol || !integer(n.attrs.defs)||Number(n.attrs.defs)<1)throw Error();return{exists:true,ambiguous:n.attrs.via==="name" || Number(n.attrs.defs)>1};});
   }
-  neighbours(repo:string,head:string,symbol:string,depth=1,options:Omit<CodeLocation,"repo"|"head">={}):Promise<CodeFactResult<{callers:CodeSymbol[];callees:CodeSymbol[];hiddenAmbiguous:number;countsFloor:boolean}>> {
+  neighbours(repo:string,head:string,symbol:string,depth=1,options:MemoryOptions={}):Promise<CodeFactResult<{callers:CodeSymbol[];callees:CodeSymbol[];hiddenAmbiguous:number;countsFloor:boolean}>> {
     if(depth!==1 || !text(symbol))return Promise.resolve(unknown());
+    if (options.lean ?? this.leanMemory) {
+      const split = symbol.indexOf(":");
+      if (split < 1) return Promise.resolve(unknown());
+      return this.memoryLookup(repo, head, symbol.slice(split + 1), { ...options, file: symbol.slice(0, split) }, true, async get => {
+        const incoming = await get("callers");
+        if (incoming?.definitions.length !== 1) throw Error();
+        const outgoing = await get("callees");
+        if (!outgoing || JSON.stringify(outgoing.definitions) !== JSON.stringify(incoming.definitions)) throw Error();
+        const hiddenAmbiguous = incoming.hidden + outgoing.hidden;
+        if (!Number.isSafeInteger(hiddenAmbiguous)) throw Error();
+        return { callers: incoming.items, callees: outgoing.items, hiddenAmbiguous, countsFloor: true };
+      });
+    }
     return this.query({...options,repo,head},`neighbours:${symbol}:1`,async(cwd,bin)=>{
       const incoming=await this.relations(cwd,bin,symbol,"callers"),outgoing=await this.relations(cwd,bin,symbol,"callees"),callers=incoming.items,callees=outgoing.items;
       return {countsFloor:incoming.countsFloor || outgoing.countsFloor,callers:callers.filter(s=>!s.ambiguous),callees:callees.filter(s=>!s.ambiguous),hiddenAmbiguous:[...callers,...callees].filter(s=>s.ambiguous).length};

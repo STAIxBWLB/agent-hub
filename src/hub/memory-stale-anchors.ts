@@ -8,8 +8,8 @@ export const MEMORY_STALE_SCAN_LIMIT = 256;
 const PAGE = 64, NODE_SCAN_LIMIT = 256;
 const SHA = /^[a-f0-9]{40}$/, ID = /^[a-f0-9]{32}$/;
 export type MemoryTaskPrivacy = "public" | "private" | "unknown";
-type MemoryStaleReason = "absent" | "withheld" | "provenance" | "task-private" | "task-privacy-unknown" | "unavailable" | "ambiguous" | "present-path-unverified" | "budget" | "head-changed";
-interface MemoryStaleAnchorRow { id?: string; anchor?: string; state: "stale" | "unknown"; reason: MemoryStaleReason; label?: "absent from indexed definitions" }
+type MemoryStaleReason = "defined-in-file" | "absent" | "withheld" | "provenance" | "task-private" | "task-privacy-unknown" | "unavailable" | "ambiguous" | "present-path-unverified" | "budget" | "head-changed";
+interface MemoryStaleAnchorRow { id?: string; anchor?: string; state: "stale" | "present" | "unknown"; reason: MemoryStaleReason; label?: "absent from indexed definitions" }
 export interface MemoryStaleAnchorReport {
   state: "known" | "unknown";
   head?: string;
@@ -33,7 +33,8 @@ export interface MemoryStaleAnchorOptions {
   head(): string | undefined;
   assertCurrent?(): void;
   taskPrivacy?(key: string): MemoryTaskPrivacy;
-  exists(repo: string, head: string, name: string): Promise<CodeFactResult<{ exists: boolean; ambiguous: boolean }>>;
+  lean?: boolean;
+  exists(repo: string, head: string, name: string, file?: string, current?: () => boolean): Promise<CodeFactResult<{ exists: boolean; ambiguous: boolean; matchesPath?: boolean }>>;
   now?: () => number;
   /** Owned query teardown finishes before the final policy/HEAD projection. */
   finishQueries?(): Promise<void>;
@@ -118,13 +119,17 @@ export async function memoryStaleAnchors(options: MemoryStaleAnchorOptions): Pro
       const row: MemoryStaleAnchorRow = { id: candidate.note.id, anchor, state: "unknown", reason: "unavailable" };
       report.rows.push(row); identities.set(row, context.repo);
       const name = anchor.slice(7, anchor.lastIndexOf("@"));
-      if (unindexedSymbolSyntax(name)) continue;
+      if (unindexedSymbolSyntax(name, options.lean)) continue;
       if (!report.head) continue;
       if (now() >= deadline) { row.reason = "budget"; report.truncated = true; continue; }
       if (options.head() !== report.head) { row.reason = "head-changed"; continue; }
       try {
         options.assertCurrent?.(); report.queried++;
-        const answer = await options.exists(options.cwd, report.head, name);
+        const at = report.head;
+        const answer = options.lean
+          ? await options.exists(options.cwd, at, name, anchor.slice(anchor.lastIndexOf("@") + 1),
+            () => !privacy(candidate.note, options) && options.head() === at && canonicalMemorySymbolNode(candidate.raw, options.context()) === anchor)
+          : await options.exists(options.cwd, at, name);
         const withheld = privacy(candidate.note, options);
         const current = options.context();
         if (withheld || current.project !== options.project || current.cwd !== options.cwd || current.repo !== context.repo || canonicalMemorySymbolNode(candidate.raw, current) !== anchor) { delete row.id; delete row.anchor; row.reason = withheld ?? "withheld"; continue; }
@@ -132,7 +137,10 @@ export async function memoryStaleAnchors(options: MemoryStaleAnchorOptions): Pro
         if (answer.state !== "known") continue;
         if (answer.value.ambiguous === true) row.reason = "ambiguous";
         else if (answer.value.exists === false && answer.value.ambiguous === false) { row.state = "stale"; row.reason = "absent"; }
-        else if (answer.value.exists === true && answer.value.ambiguous === false) row.reason = "present-path-unverified"; // exists() does not attest the defining file, so this anchor is not proven present.
+        else if (answer.value.exists === true && answer.value.ambiguous === false) {
+          if (options.lean && answer.value.matchesPath === true) { row.state = "present"; row.reason = "defined-in-file"; }
+          else row.reason = "present-path-unverified";
+        }
       } catch { row.reason = "unavailable"; }
     }
     await options.finishQueries?.();
@@ -147,7 +155,7 @@ export async function memoryStaleAnchors(options: MemoryStaleAnchorOptions): Pro
     }
     for (const row of report.rows) if (row.state === "stale" && row.reason === "absent") row.label = "absent from indexed definitions";
     report.stale = report.rows.filter(row => row.state === "stale").length;
-    report.unknown = report.rows.length - report.stale;
+    report.unknown = report.rows.filter(row => row.state === "unknown").length;
     report.state = report.unknown || report.truncated || !report.head ? "unknown" : "known";
     return report;
   } catch { return { ...unavailableMemoryStaleAnchors(), scanned: report.scanned, queried: report.queried, truncated: report.truncated }; }

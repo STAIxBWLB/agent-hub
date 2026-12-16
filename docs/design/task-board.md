@@ -210,7 +210,7 @@ In advise mode the hub schedules one background `alean delta BASE..HEAD --json -
 
 The brief and `ahub sdlc check` read only cached counts. The check shows up to eight public tasks in review. Pending, missing and invalid evidence appears as unknown. The daemon keeps up to 64 ranges, keyed by provider version and identity, engine hash, policy and the state of `.ripwire_quality_acks`. It discards raw producer text. These counts cannot block review or change the check's exit code.
 
-An absent section or `mode = "off"` keeps the existing ripwire behavior. Memory uses its own legacy observations, including `exists` and `neighbours`. A memory cache hit never suppresses a new review query.
+An absent section or `mode = "off"` keeps the existing ripwire behavior. In advise mode memory still collects changed symbols separately. It uses alean 0.5.0 or later to verify their defining files and derive one hop of call edges (#2220). A memory cache hit never suppresses a new review query.
 
 With the lifecycle enabled, a reviewer may reopen a finding last marked
 `false_positive` or person-`accepted` with a screened `reopen_reason` in the

@@ -22,13 +22,14 @@ export interface MemoryCodeOverlay {
 export interface CodeNeighbourhood { callers: CodeSymbol[]; callees: CodeSymbol[]; hiddenAmbiguous: number; countsFloor: boolean }
 // used-by: test/memory-code-overlay-684.test.ts
 export interface MemoryCodeOverlayOptions {
+  lean?: boolean;
   context(): Omit<MemorySymbolContext, "allowed">;
   head(): string | undefined;
   /** Current binding, invocation, repository and task provenance, checked across every await. */
   valid(): boolean;
   private?(): boolean;
   publicMetadataText(text: string): boolean;
-  neighbours(repo: string, head: string, selector: string, depth: 1): Promise<CodeFactResult<CodeNeighbourhood>>;
+  neighbours(repo: string, head: string, selector: string, depth: 1, current?: () => boolean): Promise<CodeFactResult<CodeNeighbourhood>>;
   /** Fully screened current notes only; no authoritative memory/candidate writes. */
   related?(nodes: readonly string[], limit: number): readonly NativeItem[];
   now?: () => number;
@@ -59,13 +60,16 @@ export async function deriveMemoryCodeOverlay(starts: readonly string[], options
       if (!seed) { out.unknown++; continue; }
       const at = seed.lastIndexOf("@"), name = seed.slice(7, at), path = seed.slice(at + 1);
       // The CLI's file:name selector cannot certify a colon-bearing file or unsupported host name syntax.
-      if (path.includes(":") || unindexedSymbolSyntax(name)) { out.unknown++; continue; }
+      if (path.includes(":") || unindexedSymbolSyntax(name, options.lean)) { out.unknown++; continue; }
       if (seen.has(seed)) continue;
       seen.add(seed);
       if (now() >= deadline) { out.unknown++; out.truncated = true; continue; }
       try {
         out.queried++;
-        const answer = await options.neighbours(initial.cwd, head, `${path}:${name}`, 1);
+        const selector = `${path}:${name}`;
+        const answer = options.lean
+          ? await options.neighbours(initial.cwd, head, selector, 1, () => valid() && canonical(raw) === seed)
+          : await options.neighbours(initial.cwd, head, selector, 1);
         if (!valid()) return { ...unavailableMemoryCodeOverlay(), queried: out.queried, truncated: out.truncated };
         if (canonical(raw) !== seed) { out.unknown++; continue; }
         if (answer.state !== "known") { out.unknown++; continue; }
