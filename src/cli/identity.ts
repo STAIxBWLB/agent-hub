@@ -5,7 +5,7 @@ import { shellQuote } from "./shell-quote.ts";
 import { parseSettingsEditArgs } from "./settings-edit.ts";
 import { declaredKind } from "../adapters/declaration-resolution.ts";
 import { NATIVE_ADAPTER_POLICY } from "../adapters/definitions/native-adapter-policy.ts";
-import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
+import { isBuiltinAdapterKind, NATIVE_CLI_HELP } from "../adapters/definitions/native-help.ts";
 import type { AdapterDefinition, KindMap, ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 
 const builtinKinds = { has: isBuiltinAdapterKind };
@@ -157,12 +157,14 @@ const hasPeerApplyFlag = (arg: string): boolean => peerApplyFlags.some((flag) =>
 
 /**
  * #2245: a native launcher carries its own preview arm, so it is not in the table below. `--print-command` or `--dry-run` prints the argv it
- * would use and starts nothing (`src/cli/native-cli-entry-*.ts`, `src/adapters/agy/entry.ts`). `local` has no such arm and keeps its class; a
- * catalog kind outside the builtin set prints through `configured-pull-entry.ts` / `configured-acp-entry.ts`, both of which return before the
- * version probe and before `connect()`.
+ * would use and starts nothing (`src/cli/native-cli-entry-*.ts`, `src/adapters/agy/entry.ts`). The builtin set is read from each launcher's own
+ * usage, the same fact `ahub help` takes its example from, so `local` (which advertises neither flag) keeps its class; a catalog kind outside
+ * the builtin set prints through `configured-pull-entry.ts` / `configured-acp-entry.ts`, both of which return before the version probe and
+ * before `connect()`.
  */
-const nativePreviewKinds = new Set(["claude", "codex", "kimi", "pi", "qwen", "jcode", "agy"]);
-const hasNativePreviewForm = (kind: string): boolean => nativePreviewKinds.has(kind) || !isBuiltinAdapterKind(kind);
+const advertisesPreviewFlag = (kind: keyof typeof NATIVE_CLI_HELP): boolean =>
+  NATIVE_CLI_HELP[kind].cli.usage.some(([usage]) => usage.includes("--print-command") || usage.includes("--dry-run"));
+const hasNativePreviewForm = (kind: string): boolean => !isBuiltinAdapterKind(kind) || advertisesPreviewFlag(kind);
 
 /**
  * #2245: the preview form of a command that has one — the same command computing what it would do and applying nothing.
