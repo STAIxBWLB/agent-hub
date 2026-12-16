@@ -585,7 +585,7 @@
       ]
     },
     "docs/agent-notes/tests.md": {
-      "verifiedAgainst": "e8b5c970c9178c2e36a2743a559c78b341e9512f",
+      "verifiedAgainst": "6d0137e1f6ab16a8df01f2aed0012670bea3839a",
       "paths": [
         "test/",
         "scripts/check.sh",
@@ -673,7 +673,7 @@
       ]
     },
     "docs/agent-notes/paths.md": {
-      "verifiedAgainst": "e8b5c970c9178c2e36a2743a559c78b341e9512f",
+      "verifiedAgainst": "6d0137e1f6ab16a8df01f2aed0012670bea3839a",
       "paths": [
         "AGENTS.md",
         "docs/agent-notes/",
