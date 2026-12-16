@@ -32,6 +32,18 @@ paths:
   - src/hub/build-entry.ts
   - src/hub/sdlc-metrics.ts
   - src/hub/board.ts
+  - src/hub/board-types.ts
+  - src/hub/board-schema.ts
+  - src/hub/board-audit.ts
+  - src/hub/board-experiments.ts
+  - src/hub/board-guidance.ts
+  - src/hub/board-handoff.ts
+  - src/hub/board-research.ts
+  - src/hub/board-review.ts
+  - src/hub/board-roadmap.ts
+  - src/hub/board-status.ts
+  - src/hub/board-survey.ts
+  - src/hub/board-task-update.ts
   - src/hub/routing.ts
   - src/hub/task-sweep.ts
   - src/hub/settled-roles.ts

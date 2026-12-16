@@ -96,10 +96,6 @@
       "lines": 1235,
       "bytes": 89284
     },
-    "src/hub/board.ts": {
-      "lines": 3505,
-      "bytes": 316176
-    },
     "src/hub/bus.ts": {
       "lines": 2279,
       "bytes": 143735
