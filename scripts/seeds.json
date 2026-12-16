@@ -1499,7 +1499,7 @@
     },
     {
       "id": "backlog-owner-floor",
-      "file": "src/hub/board.ts",
+      "file": "src/hub/board-task-update.ts",
       "search": "if (patch.state === \"backlog\" && task.owner) throw new Error(`task #${id}: owned work cannot return to backlog`);",
       "replacement": "if (false) throw new Error(`task #${id}: owned work cannot return to backlog`);",
       "testFile": "test/backlog.test.ts",
@@ -1515,7 +1515,7 @@
     },
     {
       "id": "backlog-started-history-floor",
-      "file": "src/hub/board.ts",
+      "file": "src/hub/board-types.ts",
       "search": "return task.history.some(entry => [\"accepted\", \"done\", \"done (checking)\", \"check passed\", \"check failed\", \"changes_requested\", \"approved\", \"reopened\", \"integration requested\", \"integrated\"].includes(entry.event));",
       "replacement": "return false;",
       "testFile": "test/backlog.test.ts",
@@ -1987,7 +1987,7 @@
     },
     {
       "id": "planner-readiness-preserves-undo",
-      "file": "src/hub/board.ts",
+      "file": "src/hub/board-types.ts",
       "search": "return task.history.findLast(item => item.event !== \"memory reference started\" && (item.by !== HUB || item.event !== \"ready\"));",
       "replacement": "return task.history.at(-1);",
       "testFile": "test/planner-pull.test.ts",
@@ -2355,7 +2355,7 @@
     },
     {
       "id": "attention-board-structural-query",
-      "file": "src/hub/board.ts",
+      "file": "src/hub/board-status.ts",
       "search": "SELECT id, state, owner, reviewer FROM tasks WHERE state NOT IN ('approved','cancelled') ORDER BY id",
       "replacement": "SELECT * FROM tasks WHERE state NOT IN ('approved','cancelled') ORDER BY id",
       "testFile": "test/attention-followup.test.ts",
@@ -2843,7 +2843,7 @@
     },
     {
       "id": "split-parent-memory-undo",
-      "file": "src/hub/board.ts",
+      "file": "src/hub/board-types.ts",
       "search": "item.event !== \"memory reference started\" && (item.by !== HUB || item.event !== \"ready\")",
       "replacement": "(item.by !== HUB || item.event !== \"ready\")",
       "testFile": "test/planner-split.test.ts",
