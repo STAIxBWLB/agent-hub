@@ -1221,6 +1221,7 @@
   "src/hub/bench.ts:row:inline:String(m.attempts).padStart=8#0": "operational",
   "src/hub/bench.ts:row:inline:num(m.tokensMedian).padStart=10#0": "operational",
   "src/hub/board-audit.ts:audits:inline:limit=32#0": "safety floor",
+  "src/hub/board-experiments.ts:<anonymous>:inline:this.host.runnerReceipts(attempt.attemptId).length >= 64=64#0": "safety floor",
   "src/hub/board-experiments.ts:experimentAttempts:inline:limit=50#0": "operational",
   "src/hub/board-experiments.ts:experimentComparisonPlans:inline:limit=50#0": "operational",
   "src/hub/board-experiments.ts:experimentEvents:inline:limit=50#0": "operational",

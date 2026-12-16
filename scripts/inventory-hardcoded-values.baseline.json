@@ -210,7 +210,6 @@
   "src/hub/autonomy.ts:nextForm:inline:[...facts.forms, ...facts.extraForms].includes=0#0",
   "src/hub/autonomy.ts:validateAutonomyPreset:inline:value.floorClasses.length > 32=32#0",
   "src/hub/board-experiments.ts:<anonymous>:inline:bodyHash.slice=61#0",
-  "src/hub/board-experiments.ts:<anonymous>:inline:this.runnerReceipts(attempt.attemptId).length >= 64=64#0",
   "src/hub/board-experiments.ts:<anonymous>:inline:this.store.db.query(INSERT INTO research_attempt_events(attempt_id,project,seq,idempotency_key,kind,body,body_sha256,by_peer,at,private) VALUES(?,?,?,?,?,?,?,?,?,?)) .run=0#0",
   "src/hub/board-experiments.ts:<anonymous>:inline:this.store.db.query(INSERT INTO research_attempt_events(attempt_id,project,seq,idempotency_key,kind,body,body_sha256,by_peer,at,private) VALUES(?,?,?,?,?,?,?,?,?,?)) .run=0#1",
   "src/hub/board-experiments.ts:<anonymous>:inline:this.store.db.query(INSERT INTO research_attempt_events(attempt_id,project,seq,idempotency_key,kind,body,body_sha256,by_peer,at,private) VALUES(?,?,?,?,?,?,?,?,?,?)) .run=1#0",
