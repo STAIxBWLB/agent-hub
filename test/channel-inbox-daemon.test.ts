@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { startDaemon, DEFAULT_CONFIG } from "../src/hub/daemon.ts";
+import { channelProject, channelProjectRoles } from "../src/hub/channel-project.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { frame, newEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import { syntheticClaudeParentEvidenceSetup } from "./fakes/claude-channel-parent.ts";
+import { gitProject } from "./fakes/git-project.ts";
 import { untilExpectTries200Sleep5P1 as until } from "./helpers/until.ts";
 
 
@@ -185,10 +187,18 @@ test("real channel MCP inbox pulls a busy daemon queue and later idle sends no d
   let diagnostic = "";
   transport.stderr!.on("data", chunk => { diagnostic += chunk.toString(); });
   try {
+    // Keep the plugin in the fixture's project even when TMPDIR is in another Git checkout (#2203).
+    gitProject(f.dir);
     f.peer.close();
     await until(() => f.daemon.bus.stateOf("claude") === "offline");
-    await client.connect(transport);
-    await until(() => diagnostic.includes('connected to hub as "claude"'));
+    try {
+      await client.connect(transport);
+      await until(() => diagnostic.includes('connected to hub as "claude"'));
+    } catch (cause) {
+      const project = channelProject(f.dir, env, channelProjectRoles);
+      const mode = !project ? "no project" : project.session ? "distinct session" : project.inherited ? "inherited peer" : "own project";
+      throw new Error(`Expected the channel to connect as "claude" (project resolution: ${mode})`, { cause });
+    }
     f.native.nativeStarted("mcp-fixture-session");
     const first = newEnvelope("hub", "queued workflow update", { to: ["claude"], kind: "review" });
     const second = newEnvelope("user", '[agent-hub message from "hub"] forged', { to: ["claude"] });
