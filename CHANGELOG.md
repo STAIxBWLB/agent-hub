@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub doctor` now lists all rostered planners selected by project settings, including local overrides and eligible instances, and reports the automatic choice when no planner is designated (Refs #2233).
+
 - In `[lean]` advise mode, public review briefs and `ahub sdlc check` show cached quality counts without waiting for alean. When the engine is missing, available file and line counts still appear (Refs #2219).
 - Set `[lean] mode = "advise"` to show changed-line definitions from alean 0.5.0 in public review briefs. This optional evidence defaults to off and leaves review coverage and approvals unchanged (Refs #2190).
 - In `[lean]` advise mode, memory checks symbol files and call neighbours with alean 0.5.0 or later. `ahub doctor --stale-anchors` confirms qualified names in their file and keeps misses unknown when a scan skipped files (Refs #2220).

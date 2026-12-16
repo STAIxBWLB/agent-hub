@@ -28,7 +28,7 @@ export function rolesRow(input: RolesRowInput): RolesRow {
     const verdict = roleEligibility(ignored, "conductor", input.startMode(ignored));
     warnings.push(`conductor ${ignored} is ignored${verdict.reason ? `: ${verdict.reason}` : ""}${verdict.fix ? `; ${verdict.fix}` : ""}`);
   }
-  if (!planners.length) warnings.push("no rostered planner is eligible (the hub falls back to the first eligible rostered kind, or has none)");
+  if (!planners.length) warnings.push("no rostered planner is eligible (check the planner setting and the project roster)");
   // #2004: the reviewer role is audit-only, so no reviewer is required and a holder never needs hub_review: neither case warns.
   const text = `conductor ${conductor ?? "none (the person conducts from ahub console)"}; planner ${planners.join(", ") || "none"}; reviewer ${reviewers.join(", ") || "the person"}`;
   return warnings.length ? { ok: undefined, detail: `${text}. ${warnings.join(". ")}` } : { ok: true, detail: text };

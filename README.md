@@ -138,7 +138,9 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   with `ahub task handoff` (agents: `hub_task_handoff`), and its state changes come
   back as task messages.
   Who conducts and plans, and which peers hold the audit-only reviewer role, is chosen at
-  `ahub init` (`--conductor`, `--planner`, `--reviewer`) and printed by `ahub roles`.
+  `ahub init` (`--conductor`, `--planner`, `--reviewer`). Use `ahub roles` for the
+  running hub and `ahub doctor` to check the roles from project files, including
+  a local list of planners, even when the hub is stopped.
   AREV reviews submitted tasks. The person may record an override directly with
   `hub_review`. A configured conductor first assigns a reviewer with
   `hub_task_assign` (`role: reviewer`); that task's current reviewer then records
