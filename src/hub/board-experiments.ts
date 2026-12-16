@@ -14,7 +14,8 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardExperimentsHost = Pick<Board, "get" | "researchCampaign" | "researchCampaignBindings" | "researchDispatchBinding">;
+type BoardExperimentsHost = Pick<Board, "get" | "researchCampaign" | "researchCampaignBindings" | "researchDispatchBinding"
+  | "experimentAttempt" | "experimentAttemptStatus" | "experimentComparisonPlan" | "experimentLastSeq" | "experimentProtocol" | "experimentProtocolApproval" | "experimentProtocolContext" | "runnerReceipt" | "runnerReceipts">;
 
 export class BoardExperiments {
   constructor(private readonly store: BoardStore, private readonly host: BoardExperimentsHost) {}
@@ -50,19 +51,19 @@ export class BoardExperiments {
       const { task, campaign } = this.experimentFence(fence);
       if (protocol.campaignId !== campaign.id || protocol.campaignRevision !== campaign.revision || protocol.inputs.some(input => !campaign.contract.sourceIds.includes(input.sourceId))) throw experimentFailure();
       if (protocol.variantOf !== undefined) {
-        const baseline = this.experimentProtocol(protocol.variantOf);
+        const baseline = this.host.experimentProtocol(protocol.variantOf);
         if (!baseline || baseline.project !== record.project || baseline.protocol.campaignId !== campaign.id || baseline.protocol.campaignRevision !== campaign.revision || baseline.protocol.role !== "baseline") throw experimentFailure();
       }
       if (protocol.supersedes !== undefined) {
-        const previous = this.experimentProtocol(protocol.supersedes);
+        const previous = this.host.experimentProtocol(protocol.supersedes);
         if (!previous || previous.project !== record.project || previous.protocol.campaignId !== campaign.id || previous.protocol.lineage !== protocol.lineage) throw experimentFailure();
       }
       const priv = record.private || campaign.private || task.signals.some(signal => signal === "pii" || signal === "pii_path");
-      const previous = this.experimentProtocol(hash);
+      const previous = this.host.experimentProtocol(hash);
       if (previous) {
         if (previous.project !== record.project || previous.recordedForTaskId !== record.recordedForTaskId || canonicalJson(previous.protocol) !== canonicalJson(protocol)) throw experimentFailure();
         if (priv) this.store.taskWrite(() => this.store.db.query("UPDATE research_protocols SET private=1 WHERE hash=? AND private=0").run(hash));
-        return this.experimentProtocol(hash)!;
+        return this.host.experimentProtocol(hash)!;
       }
       // Capture recording order in this transaction, never from caller or wall-clock timestamps. Legacy rows are not backfilled.
       const priorFinal = this.experimentPriorFinal(record.project, campaign.id, protocol.lineage);
@@ -70,7 +71,7 @@ export class BoardExperiments {
         .run(hash, record.project, campaign.id, campaign.revision, task.id, canonicalJson(protocol), record.by, record.at, priv ? 1 : 0));
       this.store.taskWrite(() => this.store.db.query("INSERT INTO research_protocol_context(protocol_hash,prior_attempt_id,prior_end_seq,context_sha256) VALUES(?,?,?,?)")
         .run(hash, priorFinal?.attemptId ?? null, priorFinal?.endSeq ?? null, experimentHash({ protocolHash: hash, priorFinal: priorFinal ?? null })));
-      return this.experimentProtocol(hash)!;
+      return this.host.experimentProtocol(hash)!;
     });
   }
 
@@ -97,15 +98,15 @@ export class BoardExperiments {
     return this.store.atomic(() => {
       const { task, campaign } = this.experimentFence(fence);
       if (plan.campaignId !== campaign.id || plan.fixed.inputs.some(input => !campaign.contract.sourceIds.includes(input.sourceId))) throw experimentFailure();
-      const priv = record.private || campaign.private || task.signals.some(signal => signal === "pii" || signal === "pii_path"), previous = this.experimentComparisonPlan(hash);
+      const priv = record.private || campaign.private || task.signals.some(signal => signal === "pii" || signal === "pii_path"), previous = this.host.experimentComparisonPlan(hash);
       if (previous) {
         if (previous.project !== record.project || previous.recordedForTaskId !== record.recordedForTaskId || canonicalJson(previous.plan) !== canonicalJson(plan)) throw experimentFailure();
         if (priv) this.store.taskWrite(() => this.store.db.query("UPDATE research_plans SET private=1 WHERE hash=? AND private=0").run(hash));
-        return this.experimentComparisonPlan(hash)!;
+        return this.host.experimentComparisonPlan(hash)!;
       }
       this.store.taskWrite(() => this.store.db.query("INSERT INTO research_plans(hash,project,campaign_id,campaign_revision,task_id,body,by_peer,at,private) VALUES(?,?,?,?,?,?,?,?,?)")
         .run(hash, record.project, campaign.id, campaign.revision, task.id, canonicalJson(plan), record.by, record.at, priv ? 1 : 0));
-      return this.experimentComparisonPlan(hash)!;
+      return this.host.experimentComparisonPlan(hash)!;
     });
   }
 
@@ -117,7 +118,7 @@ export class BoardExperiments {
   }
 
   experimentProtocolApproval(hash: string): ExperimentProtocolApproval | undefined {
-    const protocol = this.experimentProtocol(hash); if (!protocol) throw experimentFailure();
+    const protocol = this.host.experimentProtocol(hash); if (!protocol) throw experimentFailure();
     const row = this.store.db.query("SELECT protocol_hash,evaluator_hash,approved_by,at FROM research_protocol_approvals WHERE protocol_hash=?").get(hash) as ExperimentProtocolApprovalRow | null;
     if (!row) return undefined;
     if (row.protocol_hash !== hash || row.evaluator_hash !== evaluatorIdentityHash(protocol.protocol) || row.approved_by !== USER || !researchInteger(row.at, 0)) throw experimentFailure();
@@ -128,11 +129,11 @@ export class BoardExperiments {
   approveExperimentProtocol(project: string, hash: string, evaluatorHash: string, by: PeerId, at: number): ExperimentProtocolApproval {
     if (by !== USER || !researchText(project) || !experimentHashValid(hash) || !experimentHashValid(evaluatorHash) || !researchInteger(at, 0)) throw experimentFailure();
     return this.store.atomic(() => {
-      const protocol = this.experimentProtocol(hash);
+      const protocol = this.host.experimentProtocol(hash);
       if (!protocol || protocol.project !== project || evaluatorIdentityHash(protocol.protocol) !== evaluatorHash) throw experimentFailure();
-      const previous = this.experimentProtocolApproval(hash); if (previous) return previous;
+      const previous = this.host.experimentProtocolApproval(hash); if (previous) return previous;
       this.store.taskWrite(() => this.store.db.query("INSERT INTO research_protocol_approvals(protocol_hash,evaluator_hash,approved_by,at) VALUES(?,?,?,?)").run(hash, evaluatorHash, by, at));
-      return this.experimentProtocolApproval(hash)!;
+      return this.host.experimentProtocolApproval(hash)!;
     });
   }
 
@@ -140,7 +141,7 @@ export class BoardExperiments {
   private experimentPriorFinal(project: string, campaignId: string, lineage: string): { attemptId: string; endSeq: number } | undefined {
     const ends = this.store.db.query("SELECT e.attempt_id,e.seq FROM research_attempt_events AS e JOIN research_attempts AS a ON a.attempt_id=e.attempt_id WHERE a.project=? AND a.campaign_id=? AND e.kind='end' ORDER BY e.rowid DESC").iterate(project, campaignId) as Iterable<{ attempt_id: string; seq: number }>;
     for (const end of ends) {
-      const attempt = this.experimentAttempt(end.attempt_id), protocol = attempt && this.experimentProtocol(attempt.attempt.protocolHash);
+      const attempt = this.host.experimentAttempt(end.attempt_id), protocol = attempt && this.host.experimentProtocol(attempt.attempt.protocolHash);
       if (!attempt || !protocol || attempt.project !== project || protocol.protocol.campaignId !== campaignId) throw experimentFailure();
       const event = this.store.db.query(`${EXPERIMENT_EVENT_SELECT} WHERE attempt_id=? AND seq=?`).get(end.attempt_id, end.seq) as ExperimentEventRow | null;
       if (!event || this.experimentEventFromRow(event).event.kind !== "end") throw experimentFailure();
@@ -150,7 +151,7 @@ export class BoardExperiments {
   }
 
   experimentProtocolContext(hash: string): ExperimentProtocolContext {
-    const protocol = this.experimentProtocol(hash); if (!protocol) throw experimentFailure();
+    const protocol = this.host.experimentProtocol(hash); if (!protocol) throw experimentFailure();
     const row = this.store.db.query("SELECT protocol_hash,prior_attempt_id,prior_end_seq,context_sha256 FROM research_protocol_context WHERE protocol_hash=?").get(hash) as ExperimentProtocolContextRow | null;
     if (!row) return { state: "unknown" };
     if (row.protocol_hash !== hash || (row.prior_attempt_id === null) !== (row.prior_end_seq === null)) throw experimentFailure();
@@ -159,7 +160,7 @@ export class BoardExperiments {
       return { state: "predeclared" };
     }
     if (!experimentIdValid(row.prior_attempt_id) || !researchInteger(row.prior_end_seq)) throw experimentFailure();
-    const attempt = this.experimentAttempt(row.prior_attempt_id), previous = attempt && this.experimentProtocol(attempt.attempt.protocolHash);
+    const attempt = this.host.experimentAttempt(row.prior_attempt_id), previous = attempt && this.host.experimentProtocol(attempt.attempt.protocolHash);
     const event = this.store.db.query(`${EXPERIMENT_EVENT_SELECT} WHERE attempt_id=? AND seq=?`).get(row.prior_attempt_id, row.prior_end_seq) as ExperimentEventRow | null;
     const priorFinal = { attemptId: row.prior_attempt_id, endSeq: row.prior_end_seq };
     if (!attempt || !previous || !event || attempt.project !== protocol.project || attempt.attempt.phase !== "final" || previous.protocol.campaignId !== protocol.protocol.campaignId ||
@@ -179,10 +180,10 @@ export class BoardExperiments {
         digest.update(canonicalJson({ record: this.experimentComparisonPlanFromRow(row), campaignRevision: row.campaign_revision })).update("\n"); plans++;
       }
       for (const row of this.store.db.query("SELECT protocol_hash,evaluator_hash,approved_by,at FROM research_protocol_approvals ORDER BY protocol_hash").iterate() as Iterable<ExperimentProtocolApprovalRow>) {
-        digest.update(canonicalJson(this.experimentProtocolApproval(row.protocol_hash))).update("\n"); approvals++;
+        digest.update(canonicalJson(this.host.experimentProtocolApproval(row.protocol_hash))).update("\n"); approvals++;
       }
       for (const row of this.store.db.query("SELECT protocol_hash FROM research_protocol_context ORDER BY protocol_hash").iterate() as Iterable<{ protocol_hash: string }>) {
-        digest.update(canonicalJson({ protocolHash: row.protocol_hash, context: this.experimentProtocolContext(row.protocol_hash) })).update("\n"); contexts++;
+        digest.update(canonicalJson({ protocolHash: row.protocol_hash, context: this.host.experimentProtocolContext(row.protocol_hash) })).update("\n"); contexts++;
       }
       return { plans, approvals, contexts, digest: digest.digest("hex") };
     })();
@@ -197,7 +198,7 @@ export class BoardExperiments {
   private experimentAttemptFromRow(row: ExperimentAttemptRow): ExperimentAttemptRecord {
     try {
       if (!experimentIdValid(row.attempt_id) || typeof row.body !== "string" || !researchText(row.project) || !researchText(row.by_peer) || !researchInteger(row.at, 0) || ![0, 1].includes(row.private)) throw experimentFailure();
-      const attempt = parseExperimentAttempt(JSON.parse(row.body)), protocol = this.experimentProtocol(row.protocol_hash);
+      const attempt = parseExperimentAttempt(JSON.parse(row.body)), protocol = this.host.experimentProtocol(row.protocol_hash);
       if (experimentHash(attempt) !== row.body_sha256 || attempt.protocolHash !== row.protocol_hash || attempt.taskId !== row.task_id || attempt.idempotencyKey !== row.idempotency_key ||
         !protocol || protocol.project !== row.project || protocol.protocol.campaignId !== row.campaign_id || protocol.protocol.campaignRevision !== row.campaign_revision ||
         !this.host.researchCampaignBindings(row.campaign_id, row.campaign_revision).some(binding => binding.taskId === attempt.taskId)) throw experimentFailure();
@@ -210,7 +211,7 @@ export class BoardExperiments {
     const attempt = parseExperimentAttempt(record.attempt), bodyHash = experimentHash(attempt);
     if (!experimentIdValid(record.attemptId) || record.bodyHash !== bodyHash || record.project !== fence.project || attempt.taskId !== fence.taskId || record.by !== fence.owner || !researchInteger(record.at, 0) || typeof record.private !== "boolean") throw experimentFailure();
     return this.store.atomic(() => {
-      const { campaign } = this.experimentFence(fence), protocol = this.experimentProtocol(attempt.protocolHash);
+      const { campaign } = this.experimentFence(fence), protocol = this.host.experimentProtocol(attempt.protocolHash);
       const origin = protocol && this.host.researchDispatchBinding(protocol.recordedForTaskId);
       if (!protocol || protocol.project !== record.project || protocol.protocol.campaignId !== campaign.id || protocol.protocol.campaignRevision !== campaign.revision ||
         !origin?.binding || origin.campaign.id !== campaign.id || origin.campaign.revision !== campaign.revision || origin.campaign.status !== "approved") throw experimentFailure();
@@ -219,25 +220,25 @@ export class BoardExperiments {
         const stored = this.experimentAttemptFromRow(previous);
         if (stored.bodyHash !== bodyHash || canonicalJson(stored.attempt) !== canonicalJson(attempt)) throw new Error("attempt idempotency key already records different data");
         if (record.private || protocol.private) this.store.taskWrite(() => this.store.db.query("UPDATE research_attempts SET private=1 WHERE attempt_id=? AND private=0").run(stored.attemptId));
-        return this.experimentAttempt(stored.attemptId)!;
+        return this.host.experimentAttempt(stored.attemptId)!;
       }
       for (const linked of [attempt.retryOf, attempt.reproducesAttemptId]) if (linked !== undefined) {
-        const prior = this.experimentAttempt(linked), priorProtocol = prior && this.experimentProtocol(prior.attempt.protocolHash);
+        const prior = this.host.experimentAttempt(linked), priorProtocol = prior && this.host.experimentProtocol(prior.attempt.protocolHash);
         if (!prior || !priorProtocol || prior.project !== record.project || priorProtocol.protocol.campaignId !== campaign.id) throw experimentFailure();
       }
       this.store.taskWrite(() => this.store.db.query("INSERT INTO research_attempts(attempt_id,project,campaign_id,campaign_revision,protocol_hash,task_id,idempotency_key,body,body_sha256,by_peer,at,private) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
         .run(record.attemptId, record.project, campaign.id, campaign.revision, attempt.protocolHash, attempt.taskId, attempt.idempotencyKey, canonicalJson(attempt), bodyHash, record.by, record.at, record.private || protocol.private ? 1 : 0));
-      return this.experimentAttempt(record.attemptId)!;
+      return this.host.experimentAttempt(record.attemptId)!;
     });
   }
 
   private experimentEventFromRow(row: ExperimentEventRow): ExperimentEventRecord {
     try {
       if (typeof row.body !== "string" || !researchInteger(row.seq) || !researchInteger(row.at, 0) || !researchText(row.by_peer) || ![0, 1].includes(row.private) || !researchText(row.idempotency_key, 64)) throw experimentFailure();
-      const attempt = this.experimentAttempt(row.attempt_id), protocol = attempt && this.experimentProtocol(attempt.attempt.protocolHash);
+      const attempt = this.host.experimentAttempt(row.attempt_id), protocol = attempt && this.host.experimentProtocol(attempt.attempt.protocolHash);
       if (!attempt || !protocol || row.project !== attempt.project) throw experimentFailure();
       if (row.kind === "attestation") {
-        const raw = JSON.parse(row.body), body = raw?.body, receipt = typeof body?.receiptId === "string" && this.runnerReceipt(body.receiptId);
+        const raw = JSON.parse(row.body), body = raw?.body, receipt = typeof body?.receiptId === "string" && this.host.runnerReceipt(body.receiptId);
         if (!receipt || raw.kind !== "attestation" || Object.keys(raw).length !== 2 || Object.keys(body).length !== 1 || receipt.receipt.attemptId !== row.attempt_id || receipt.seq !== row.seq || receipt.at !== row.at
           || receipt.by !== row.by_peer || row.body_sha256 !== experimentHash({ kind: "attestation", body }) || row.idempotency_key !== `rr-${receipt.bodyHash.slice(0, 61)}`
           || this.store.db.query("SELECT 1 FROM research_attempt_observations WHERE attempt_id=? AND event_seq=?").get(row.attempt_id, row.seq)) throw experimentFailure();
@@ -262,7 +263,7 @@ export class BoardExperiments {
   appendExperimentEvent(attemptId: string, key: string, input: DeclaredExperimentEventInput, hostEvidence: readonly ExperimentHostEvidence[], by: PeerId, at: number, priv: boolean, expectedLastSeq: number, fence: ExperimentWriteFence): ExperimentEventRecord {
     if (!experimentIdValid(attemptId) || !researchText(key, 64) || by !== fence.owner || !researchInteger(at, 0) || typeof priv !== "boolean" || !researchInteger(expectedLastSeq, 0) || !Array.isArray(hostEvidence) || hostEvidence.length > 1) throw experimentFailure();
     return this.store.atomic(() => {
-      const { campaign } = this.experimentFence(fence), attempt = this.experimentAttempt(attemptId), protocol = attempt && this.experimentProtocol(attempt.attempt.protocolHash);
+      const { campaign } = this.experimentFence(fence), attempt = this.host.experimentAttempt(attemptId), protocol = attempt && this.host.experimentProtocol(attempt.attempt.protocolHash);
       if (!attempt || !protocol || attempt.project !== fence.project || attempt.attempt.taskId !== fence.taskId || protocol.protocol.campaignId !== campaign.id || protocol.protocol.campaignRevision !== campaign.revision) throw experimentFailure();
       const value = parseExperimentEvent(input, protocol.protocol), bodyHash = experimentHash(value);
       const previous = this.store.db.query(`${EXPERIMENT_EVENT_SELECT} WHERE project=? AND idempotency_key=?`).get(fence.project, key) as ExperimentEventRow | null;
@@ -275,7 +276,7 @@ export class BoardExperiments {
         }
         return this.experimentEventFromRow(this.store.db.query(`${EXPERIMENT_EVENT_SELECT} WHERE attempt_id=? AND seq=?`).get(attemptId, stored.event.seq) as ExperimentEventRow);
       }
-      if (this.experimentLastSeq(attemptId) !== expectedLastSeq || !researchInteger(expectedLastSeq + 1)) throw new Error("experiment event sequence changed");
+      if (this.host.experimentLastSeq(attemptId) !== expectedLastSeq || !researchInteger(expectedLastSeq + 1)) throw new Error("experiment event sequence changed");
       if (value.kind === "end" && this.store.db.query("SELECT 1 FROM research_attempt_events WHERE attempt_id=? AND kind='end'").get(attemptId)) throw new Error("an experiment attempt has at most one end event");
       const seq = expectedLastSeq + 1, observations = hostEvidence.map(observation => ({ eventSeq: seq, observation: parseExperimentHostEvidence(observation) }));
       projectExperimentWithObservations(protocol.protocol, [{ ...value, seq, at, provenance: "declared" }], observations);
@@ -298,7 +299,7 @@ export class BoardExperiments {
       if (typeof raw.signature !== "string" || raw.signature.length !== 88 || Buffer.from(raw.signature, "base64").length !== 64
         || Buffer.from(raw.signature, "base64").toString("base64") !== raw.signature) throw experimentFailure();
       const body = { receipt, signature: raw.signature as string, publicKey: runner.publicKey };
-      const attempt = this.experimentAttempt(receipt.attemptId), protocol = attempt && this.experimentProtocol(attempt.attempt.protocolHash);
+      const attempt = this.host.experimentAttempt(receipt.attemptId), protocol = attempt && this.host.experimentProtocol(attempt.attempt.protocolHash);
       if (!attempt || !protocol || row.receipt_id !== receipt.receiptId || row.attempt_id !== receipt.attemptId || row.project !== receipt.projectId || row.project !== attempt.project
         || receipt.protocolHash !== attempt.attempt.protocolHash || experimentHash(body) !== row.body_sha256
         || receipt.codeCommit !== undefined && "commit" in protocol.protocol.code && receipt.codeCommit !== protocol.protocol.code.commit) throw experimentFailure();
@@ -319,7 +320,7 @@ export class BoardExperiments {
   }
 
   runnerReceipts(attemptId: string): RunnerReceiptRecord[] {
-    if (!this.experimentAttempt(attemptId)) throw experimentFailure();
+    if (!this.host.experimentAttempt(attemptId)) throw experimentFailure();
     // ponytail: at most 64 signed receipts per attempt; paginate only with a reviewed evidence-page contract.
     const rows = this.store.db.query(`${RUNNER_RECEIPT_SELECT} WHERE attempt_id=? ORDER BY event_seq LIMIT 65`).all(attemptId) as RunnerReceiptRow[];
     if (rows.length > 64) throw experimentFailure();
@@ -327,21 +328,21 @@ export class BoardExperiments {
   }
 
   appendRunnerReceipt(record: Pick<RunnerReceiptRecord, "receipt" | "signature" | "publicKey" | "by" | "at" | "private">, expectedLastSeq: number, fence: ExperimentWriteFence): RunnerReceiptRecord {
-    const receipt = parseAttemptReceipt(record.receipt), attempt = this.experimentAttempt(receipt.attemptId), protocol = attempt && this.experimentProtocol(attempt.attempt.protocolHash);
+    const receipt = parseAttemptReceipt(record.receipt), attempt = this.host.experimentAttempt(receipt.attemptId), protocol = attempt && this.host.experimentProtocol(attempt.attempt.protocolHash);
     if (!attempt || !protocol || record.by !== fence.owner && record.by !== USER || !researchInteger(record.at, 0) || typeof record.private !== "boolean" || !researchInteger(expectedLastSeq, 0)) throw experimentFailure();
     const body = { receipt, signature: record.signature, publicKey: record.publicKey }, bodyHash = experimentHash(body);
     return this.store.atomic(() => {
       const { campaign } = this.experimentFence(fence);
       if (attempt.project !== fence.project || attempt.attempt.taskId !== fence.taskId || protocol.protocol.campaignId !== campaign.id || protocol.protocol.campaignRevision !== campaign.revision) throw experimentFailure();
-      const prior = this.runnerReceipt(receipt.receiptId);
+      const prior = this.host.runnerReceipt(receipt.receiptId);
       if (prior) {
         if (prior.bodyHash !== bodyHash || canonicalJson({ receipt: prior.receipt, signature: prior.signature, publicKey: prior.publicKey }) !== canonicalJson(body)) throw new Error("receiptId already records different signed bytes");
         return prior;
       }
       verifyAttemptReceipt(receipt, record.signature, { runners: { [receipt.runner]: { publicKey: record.publicKey, projects: [fence.project], revoked: false } }, projectId: fence.project,
         attempt: { id: attempt.attemptId, projectId: attempt.project, protocolHash: attempt.attempt.protocolHash, ...("commit" in protocol.protocol.code ? { codeCommit: protocol.protocol.code.commit } : {}) } });
-      if (this.runnerReceipts(attempt.attemptId).length >= 64) throw new Error("an attempt supports at most 64 runner receipts");
-      if (this.experimentLastSeq(attempt.attemptId) !== expectedLastSeq || !researchInteger(expectedLastSeq + 1)) throw new Error("experiment event sequence changed");
+      if (this.host.runnerReceipts(attempt.attemptId).length >= 64) throw new Error("an attempt supports at most 64 runner receipts");
+      if (this.host.experimentLastSeq(attempt.attemptId) !== expectedLastSeq || !researchInteger(expectedLastSeq + 1)) throw new Error("experiment event sequence changed");
       const seq = expectedLastSeq + 1, event = { kind: "attestation", body: { receiptId: receipt.receiptId } };
       // The first attestation is incompatible with older event readers, so both writes and the format floor commit together.
       advanceHubDbSchema(this.store.db, 2, "0.26.0");
@@ -350,7 +351,7 @@ export class BoardExperiments {
       this.store.taskWrite(() => this.store.db.query("INSERT INTO research_runner_receipts(receipt_id,project,attempt_id,event_seq,body,body_sha256,by_peer,at,private) VALUES(?,?,?,?,?,?,?,?,?)")
         .run(receipt.receiptId, fence.project, attempt.attemptId, seq, canonicalJson(body), bodyHash, record.by, record.at, record.private || attempt.private ? 1 : 0));
       if (record.private || attempt.private) this.store.taskWrite(() => this.store.db.query("UPDATE research_attempts SET private=1 WHERE attempt_id=? AND private=0").run(attempt.attemptId));
-      return this.runnerReceipt(receipt.receiptId)!;
+      return this.host.runnerReceipt(receipt.receiptId)!;
     });
   }
 
@@ -370,7 +371,7 @@ export class BoardExperiments {
   }
 
   experimentLastSeq(attemptId: string): number {
-    if (!this.experimentAttempt(attemptId)) throw experimentFailure();
+    if (!this.host.experimentAttempt(attemptId)) throw experimentFailure();
     const last = this.store.db.query("SELECT MAX(seq) AS seq,COUNT(*) AS count FROM research_attempt_events WHERE attempt_id=?").get(attemptId) as { seq: number | null; count: number };
     const seq = last.seq ?? 0;
     if (!researchInteger(seq, 0) || last.count !== seq) throw experimentFailure();
@@ -378,7 +379,7 @@ export class BoardExperiments {
   }
 
   experimentEvents(attemptId: string, afterSeq = 0, limit = 50): { rows: ExperimentEventRecord[]; afterSeq: number; done: boolean } {
-    if (!this.experimentAttempt(attemptId)) throw experimentFailure(); experimentPage(afterSeq, limit);
+    if (!this.host.experimentAttempt(attemptId)) throw experimentFailure(); experimentPage(afterSeq, limit);
     const page = this.store.db.query(`${EXPERIMENT_EVENT_SELECT} WHERE attempt_id=? AND seq>? ORDER BY seq LIMIT ?`).all(attemptId, afterSeq, limit + 1) as ExperimentEventRow[];
     const rows = page.slice(0, limit).map(row => this.experimentEventFromRow(row));
     return { rows, afterSeq: rows.at(-1)?.event.seq ?? afterSeq, done: page.length <= limit };
@@ -393,7 +394,7 @@ export class BoardExperiments {
   }
 
   experimentAttemptStatus(attemptId: string): ExperimentStatus {
-    const attempt = this.experimentAttempt(attemptId);
+    const attempt = this.host.experimentAttempt(attemptId);
     if (!attempt) throw experimentFailure();
     const endRows = this.store.db.query(`${EXPERIMENT_EVENT_SELECT} WHERE attempt_id=? AND kind='end' ORDER BY seq LIMIT 2`).all(attemptId) as ExperimentEventRow[];
     if (endRows.length > 1) throw experimentFailure();
@@ -410,7 +411,7 @@ export class BoardExperiments {
     for (const row of this.store.db.query(`${EXPERIMENT_ATTEMPT_SELECT} WHERE project=? AND campaign_id=? ORDER BY rowid`).iterate(project, campaignId) as Iterable<ExperimentAttemptRow>) {
       const attempt = this.experimentAttemptFromRow(row);
       // Status needs only the unique terminal event or presence of a start, not an unbounded event read.
-      statuses[this.experimentAttemptStatus(attempt.attemptId)]++; total++;
+      statuses[this.host.experimentAttemptStatus(attempt.attemptId)]++; total++;
     }
     return { total, statuses };
   }
@@ -424,7 +425,7 @@ export class BoardExperiments {
       const digest = createHash("sha256").update("agent-hub.research-experiments-integrity/v1\n");
       let protocols = 0, attempts = 0, events = 0, observations = 0;
       for (const row of this.store.db.query(`${EXPERIMENT_PROTOCOL_SELECT} ORDER BY hash`).iterate() as Iterable<ExperimentProtocolRow>) {
-        digest.update(canonicalJson(this.experimentProtocol(row.hash))).update("\n"); protocols++;
+        digest.update(canonicalJson(this.host.experimentProtocol(row.hash))).update("\n"); protocols++;
       }
       for (const row of this.store.db.query(`${EXPERIMENT_ATTEMPT_SELECT} ORDER BY attempt_id`).iterate() as Iterable<ExperimentAttemptRow>) {
         digest.update(canonicalJson(this.experimentAttemptFromRow(row))).update("\n"); attempts++;

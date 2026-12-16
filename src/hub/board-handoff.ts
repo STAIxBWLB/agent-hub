@@ -9,7 +9,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardHandoffHost = Pick<Board, "get" | "propose">;
+type BoardHandoffHost = Pick<Board, "get" | "propose" | "handoffOriginByKey">;
 
 export class BoardHandoff {
   constructor(private readonly store: BoardStore, private readonly host: BoardHandoffHost) {}
@@ -46,7 +46,7 @@ export class BoardHandoff {
   proposeHandoff(by: PeerId, t: Parameters<Board["propose"]>[1], origin: { projectId: string; peer: string; originTask?: number; key?: string; digest?: string }): { task: Task; replayed: boolean } {
     return this.store.atomic(() => {
       if (origin.key !== undefined) {
-        const existing = this.handoffOriginByKey(origin.projectId, origin.key);
+        const existing = this.host.handoffOriginByKey(origin.projectId, origin.key);
         if (existing) { const task = this.host.get(existing.taskId); if (task) return { task, replayed: true }; }
       }
       const task = this.host.propose(by, t);

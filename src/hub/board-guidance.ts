@@ -12,7 +12,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardGuidanceHost = Pick<Board, "get">;
+type BoardGuidanceHost = Pick<Board, "get" | "guidanceExperiment" | "guidanceVariants">;
 
 export class BoardGuidance {
   constructor(private readonly store: BoardStore, private readonly host: BoardGuidanceHost) {}
@@ -30,7 +30,7 @@ export class BoardGuidance {
   }
 
   guidanceVariants(projectKey: string, taskId: number, taskCreated: number, experimentId: string): GuidanceStoredRecord[] {
-    const experiment = this.guidanceExperiment(projectKey, taskId, taskCreated, experimentId);
+    const experiment = this.host.guidanceExperiment(projectKey, taskId, taskCreated, experimentId);
     const rows = this.store.db.query(`${GUIDANCE_VARIANT_SELECT} FROM guidance_variants
       WHERE project_id=? AND task_id=? AND task_created=? AND experiment_id=? ORDER BY guidance_variants.id LIMIT ?`)
       .all(GUIDANCE_VARIANT_LIMITS.recordBytes, projectKey, taskId, taskCreated, experimentId, GUIDANCE_VARIANT_LIMITS.variants + 1) as Record<string, unknown>[];
@@ -70,7 +70,7 @@ export class BoardGuidance {
       if (typeof row.experiment_id !== "string") throw new Error("guidance experiment scope is invalid");
       let experiment = experiments.get(row.experiment_id);
       if (!experiment) {
-        experiment = this.guidanceExperiment(projectKey, taskId, taskCreated, row.experiment_id);
+        experiment = this.host.guidanceExperiment(projectKey, taskId, taskCreated, row.experiment_id);
         if (!experiment) throw new Error("guidance experiment is unavailable");
         experiments.set(row.experiment_id, experiment);
       }
@@ -94,8 +94,8 @@ export class BoardGuidance {
       this.guidanceWriteTask(fence);
       if (variant.author !== fence.by || variant.taskId !== fence.taskId || variant.taskCreated !== fence.taskCreated
         || variant.flowRevision !== fence.flowRevision || variant.baseline.roleId !== fence.roleId) throw new Error("guidance task binding changed");
-      const original = this.guidanceExperiment(variant.projectKey, variant.taskId, variant.taskCreated, variant.experimentId);
-      const records = this.guidanceVariants(variant.projectKey, variant.taskId, variant.taskCreated, variant.experimentId);
+      const original = this.host.guidanceExperiment(variant.projectKey, variant.taskId, variant.taskCreated, variant.experimentId);
+      const records = this.host.guidanceVariants(variant.projectKey, variant.taskId, variant.taskCreated, variant.experimentId);
       validateGuidanceVariantV1(variant, { projectKey: variant.projectKey, taskId: variant.taskId, taskCreated: variant.taskCreated,
         experimentId: variant.experimentId, flowRevision: fence.flowRevision, actor: fence.by, baseline: original?.baseline ?? variant.baseline,
         currentBaseline: { id: variant.baseline.roleId, layer: variant.baseline.layer, hash: variant.baseline.sha256 }, variantIds: records.map(item => item.variant.id) });
@@ -116,7 +116,7 @@ export class BoardGuidance {
   withdrawGuidanceVariant(projectKey: string, experimentId: string, id: string, fence: GuidanceWriteFence): { record: GuidanceStoredRecord; already: boolean } {
     return this.store.atomic(() => {
       this.guidanceWriteTask(fence);
-      const record = this.guidanceVariants(projectKey, fence.taskId, fence.taskCreated, experimentId).find(item => item.variant.id === id);
+      const record = this.host.guidanceVariants(projectKey, fence.taskId, fence.taskCreated, experimentId).find(item => item.variant.id === id);
       if (!record) throw new Error("guidance variant is unavailable");
       if (record.withdrawn) return { record, already: true };
       const next = parseGuidanceStoredRecord({ ...record, withdrawn: { by: fence.by, at: fence.at } });
@@ -143,8 +143,8 @@ export class BoardGuidance {
       try {
         for (const row of statement.iterate() as Iterable<{ project_id: string; task_id: number; task_created: number; experiment_id: string }>) {
           if (typeof row.project_id !== "string" || typeof row.experiment_id !== "string" || !executionLinkInteger(row.task_id, 1) || !executionLinkInteger(row.task_created)) throw new Error("guidance experiment scope is invalid");
-          const experiment = this.guidanceExperiment(row.project_id, row.task_id, row.task_created, row.experiment_id)!;
-          const records = this.guidanceVariants(row.project_id, row.task_id, row.task_created, row.experiment_id);
+          const experiment = this.host.guidanceExperiment(row.project_id, row.task_id, row.task_created, row.experiment_id)!;
+          const records = this.host.guidanceVariants(row.project_id, row.task_id, row.task_created, row.experiment_id);
           if (!records.length) throw new Error("guidance experiment is empty");
           digest.update(JSON.stringify(experiment)).update("\n"); experiments++;
           for (const record of records) { digest.update(JSON.stringify(record)).update("\n"); variants++; }

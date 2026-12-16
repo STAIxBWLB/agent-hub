@@ -13,7 +13,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardRoadmapHost = Pick<Board, "list">;
+type BoardRoadmapHost = Pick<Board, "list" | "milestone" | "milestones" | "milestoneLinks" | "suggestion" | "decomposition" | "decompositionAccept" | "decompositionPublish" | "mirrorMilestone" | "importedMilestone" | "newMilestone" | "release" | "updateRelease">;
 
 export class BoardRoadmap {
   constructor(private readonly store: BoardStore, private readonly host: BoardRoadmapHost) {}
@@ -26,7 +26,7 @@ export class BoardRoadmap {
       const history = milestoneHistory([{ at, by: actor, event: "created" }]);
       const inserted = this.store.db.query("INSERT INTO milestones(title,outcome,state,horizon,milestone_order,target,parent,history,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)")
         .run(value.title, value.outcome, value.state, value.horizon, value.order, value.target, value.parent, JSON.stringify(history), at, at);
-      return this.milestone(Number(inserted.lastInsertRowid))!;
+      return this.host.milestone(Number(inserted.lastInsertRowid))!;
     })();
   }
 
@@ -62,7 +62,7 @@ export class BoardRoadmap {
 
   roadmapIntegrity(): { milestones: number; links: number; digest: string } {
     return this.store.db.transaction(() => {
-      const milestones = this.milestones().sort((a, b) => a.id - b.id), links = this.milestoneLinks();
+      const milestones = this.host.milestones().sort((a, b) => a.id - b.id), links = this.host.milestoneLinks();
       return { milestones: milestones.length, links: links.length, digest: createHash("sha256").update(JSON.stringify({ milestones, links })).digest("hex") };
     })();
   }
@@ -104,7 +104,7 @@ export class BoardRoadmap {
         .run(row.kind, row.ref, row.milestone, row.proposal ? JSON.stringify(row.proposal) : null, row.citeMilestone, row.citeItem, actor, at);
       // Settled rows are history, not storage: keep the newest 500.
       this.store.db.query("DELETE FROM milestone_suggestions WHERE state<>'pending' AND id NOT IN (SELECT id FROM milestone_suggestions WHERE state<>'pending' ORDER BY id DESC LIMIT 500)").run();
-      return this.suggestion(Number(inserted.lastInsertRowid))!;
+      return this.host.suggestion(Number(inserted.lastInsertRowid))!;
     })();
   }
 
@@ -137,7 +137,7 @@ export class BoardRoadmap {
       const inserted = this.store.db.query("INSERT INTO milestone_decompositions(milestone,parts,state,by,created) VALUES(?,?,'pending',?,?)").run(milestone, JSON.stringify(row.parts), actor, at);
       // Settled rows are history, not storage: keep the newest 200.
       this.store.db.query("DELETE FROM milestone_decompositions WHERE state<>'pending' AND id NOT IN (SELECT id FROM milestone_decompositions WHERE state<>'pending' ORDER BY id DESC LIMIT 200)").run();
-      return this.decomposition(Number(inserted.lastInsertRowid))!;
+      return this.host.decomposition(Number(inserted.lastInsertRowid))!;
     })();
   }
 
@@ -173,7 +173,7 @@ export class BoardRoadmap {
     const actor = milestoneActor(by), at = milestoneId(now);
     this.store.db.query("INSERT OR IGNORE INTO milestone_decomposition_accepts(decomposition,milestone,part,task,intake,by,at) VALUES(?,?,?,?,?,?,?)")
       .run(milestoneId(row.decomposition), milestoneId(row.milestone), milestoneId(row.part), milestoneId(row.task), row.intake, actor, at);
-    return this.decompositionAccept(row.decomposition, row.part)!;
+    return this.host.decompositionAccept(row.decomposition, row.part)!;
   }
 
   /** R2 part 3: every part held for one milestone, oldest answer and lowest position first, whatever answer it came from. */
@@ -193,7 +193,7 @@ export class BoardRoadmap {
     const actor = milestoneActor(by), at = milestoneId(now);
     this.store.db.query("INSERT OR IGNORE INTO milestone_decomposition_publishes(decomposition,milestone,part,issue,by,at) VALUES(?,?,?,?,?,?)")
       .run(milestoneId(row.decomposition), milestoneId(row.milestone), milestoneId(row.part), milestoneId(row.issue), actor, at);
-    return this.decompositionPublish(row.decomposition, row.part)!;
+    return this.host.decompositionPublish(row.decomposition, row.part)!;
   }
 
   /** Compare-and-set from pending: a second settle of the same suggestion changes nothing. */
@@ -201,7 +201,7 @@ export class BoardRoadmap {
     const actor = milestoneActor(by), at = milestoneId(now);
     return this.store.db.transaction(() => {
       const result = this.store.db.query("UPDATE milestone_suggestions SET state=?,settled=?,settled_by=? WHERE id=? AND state='pending'").run(state, at, actor, milestoneId(id));
-      const row = this.suggestion(id);
+      const row = this.host.suggestion(id);
       if (!row) throw new PreEffectToolRefusal("roadmap suggestion does not exist; use ahub roadmap triage");
       if (result.changes !== 1 && row.state !== state) throw new PreEffectToolRefusal(`roadmap suggestion was already ${row.state}; run ahub roadmap triage for current suggestions`);
       return row;
@@ -223,8 +223,8 @@ export class BoardRoadmap {
   bindMirrorMilestone(repo: string, id: number, number: number, now = Date.now()): void {
     const key = githubRepo(repo), local = milestoneId(id), remote = milestoneId(number), at = milestoneId(now);
     this.store.db.transaction(() => {
-      if (!this.milestone(local)) throw new PreEffectToolRefusal("roadmap milestone no longer exists; inspect ahub roadmap list");
-      const prior = this.mirrorMilestone(key, local), owner = this.importedMilestone(key, remote);
+      if (!this.host.milestone(local)) throw new PreEffectToolRefusal("roadmap milestone no longer exists; inspect ahub roadmap list");
+      const prior = this.host.mirrorMilestone(key, local), owner = this.host.importedMilestone(key, remote);
       if (prior !== undefined && prior !== remote || owner !== undefined && owner !== local) throw new PreEffectToolRefusal("roadmap GitHub binding conflicts with an existing milestone; inspect imports before syncing");
       if (prior === remote && owner === local) return;
       this.store.db.query("INSERT INTO milestone_imports(repo,number,milestone,at) VALUES(?,?,?,?)").run(key, remote, local, at);
@@ -235,10 +235,10 @@ export class BoardRoadmap {
   importMilestone(repo: string, number: number, input: MilestoneInput, by: string, now = Date.now()): { milestone: Milestone; created: boolean } {
     const key = repo.toLowerCase();
     return this.store.db.transaction(() => {
-      const prior = this.importedMilestone(key, number);
-      const existing = prior === undefined ? undefined : this.milestone(prior);
+      const prior = this.host.importedMilestone(key, number);
+      const existing = prior === undefined ? undefined : this.host.milestone(prior);
       if (existing) return { milestone: existing, created: false };
-      const milestone = this.newMilestone(input, by, now);
+      const milestone = this.host.newMilestone(input, by, now);
       this.store.db.query("INSERT OR REPLACE INTO milestone_imports(repo,number,milestone,at) VALUES(?,?,?,?)").run(key, milestoneId(number), milestone.id, milestoneId(now));
       return { milestone, created: true };
     })();
@@ -246,7 +246,7 @@ export class BoardRoadmap {
 
   private currentMilestone(id: number, revision: number): Milestone {
     milestoneRevision(revision);
-    const row = this.milestone(id);
+    const row = this.host.milestone(id);
     if (!row || row.revision !== revision) throw new PreEffectToolRefusal("roadmap revision changed; reload ahub roadmap show before retrying");
     return row;
   }
@@ -254,7 +254,7 @@ export class BoardRoadmap {
   private milestoneParent(id: number | undefined, parent: number | null): void {
     if (parent === null) return;
     if (parent === id) throw new PreEffectToolRefusal("roadmap milestone cannot parent itself; choose another parent with ahub roadmap edit");
-    const ancestor = this.milestone(parent);
+    const ancestor = this.host.milestone(parent);
     if (!ancestor || ancestor.parent !== null) throw new PreEffectToolRefusal("roadmap parent must exist at the top level; inspect ahub roadmap list");
     if (id !== undefined && this.store.db.query("SELECT 1 FROM milestones WHERE parent=? LIMIT 1").get(id)) throw new PreEffectToolRefusal("roadmap nesting is limited to one level; move child milestones first");
   }
@@ -270,13 +270,13 @@ export class BoardRoadmap {
     const result = this.store.db.query("UPDATE milestones SET title=?,outcome=?,state=?,horizon=?,milestone_order=?,target=?,parent=?,history=?,updated=?,revision=revision+1 WHERE id=? AND revision=?")
       .run(next.title, next.outcome, next.state, next.horizon, next.order, next.target, next.parent, JSON.stringify(history), event.at, id, revision);
     if (result.changes !== 1) throw new PreEffectToolRefusal("roadmap revision changed; reload ahub roadmap show before retrying");
-    return this.milestone(id)!;
+    return this.host.milestone(id)!;
   }
 
   newRelease(name: string, goal: string, order: number, planner?: PeerId | null): Release {
     const now = Date.now(), selected = plannerValue(planner);
     const result = this.store.db.query("INSERT INTO releases(name,goal,release_order,created,updated,planner) VALUES(?,?,?,?,?,?)").run(name, goal, order, now, now, selected);
-    return this.release(Number(result.lastInsertRowid))!;
+    return this.host.release(Number(result.lastInsertRowid))!;
   }
 
   release(id: number): Release | undefined {
@@ -289,7 +289,7 @@ export class BoardRoadmap {
   }
 
   updateRelease(id: number, patch: Partial<Pick<Release, "state" | "planner" | "plannedStart" | "cut" | "ship" | "train">>, revision: number): Release {
-    const release = this.release(id);
+    const release = this.host.release(id);
     if (!release || release.revision !== revision) throw new Error("release revision changed");
     const next = { ...release, ...patch, planner: Object.hasOwn(patch, "planner") ? plannerValue(patch.planner) : release.planner ?? null }, now = Date.now();
     const moves: Record<ReleaseState, ReleaseState[]> = { planning: ["active", "dropped"], active: ["frozen", "dropped"], frozen: ["shipped", "dropped"], shipped: [], dropped: [] };
@@ -303,15 +303,15 @@ export class BoardRoadmap {
     const result = this.store.db.query("UPDATE releases SET state=?,planned_start=?,cut=?,ship=?,activated_at=?,frozen_at=?,shipped_at=?,updated=?,train=?,planner=?,revision=revision+1 WHERE id=? AND revision=?")
       .run(next.state, next.plannedStart, next.cut, next.ship, release.activatedAt ?? (next.state === "active" ? now : null), release.frozenAt ?? (next.state === "frozen" ? now : null), release.shippedAt ?? (next.state === "shipped" ? now : null), now, next.train === undefined ? null : JSON.stringify(next.train), next.planner, id, revision);
     if (result.changes !== 1) throw new Error("release revision changed");
-    return this.release(id)!;
+    return this.host.release(id)!;
   }
 
   /** Cross-connection scope changes cannot race the final freeze write. */
   freezeRelease(id: number, revision: number, scope: Task[], train: NonNullable<Release["train"]>): Release {
     return this.store.db.transaction(() => {
-      const release = this.release(id);
+      const release = this.host.release(id);
       if (!release || release.revision !== revision || release.state !== "active" || this.releases().some(row => row.id !== id && ["active", "frozen"].includes(row.state)) || JSON.stringify(this.host.list().filter(task => task.release === id)) !== JSON.stringify(scope)) throw new Error("release scope changed before freeze");
-      return this.updateRelease(id, { state: "frozen", train }, revision);
+      return this.host.updateRelease(id, { state: "frozen", train }, revision);
     })();
   }
 

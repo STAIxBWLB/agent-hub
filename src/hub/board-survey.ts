@@ -12,7 +12,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardSurveyHost = Pick<Board, "get" | "propose">;
+type BoardSurveyHost = Pick<Board, "get" | "propose" | "survey" | "surveyOfTask" | "surveyFindings" | "surveyCardHistory" | "readback" | "readbackOfTask" | "rejectedFindings" | "rejectedFindingsFor">;
 
 export class BoardSurvey {
   constructor(private readonly store: BoardStore, private readonly host: BoardSurveyHost) {}
@@ -23,7 +23,7 @@ export class BoardSurvey {
     const write = () => {
       const task = this.host.get(row.task);
       if (!task || task.created !== row.taskCreated || task.class !== "plan" || task.signals.includes("pii") || task.signals.includes("pii_path")) return surveyInputFailure();
-      const known = this.surveyOfTask(row.task, row.taskCreated);
+      const known = this.host.surveyOfTask(row.task, row.taskCreated);
       if (known) {
         const { id: _id, withheld: _private, ...prior } = known, { withheld: _nextPrivate, ...next } = row;
         if (JSON.stringify(prior) !== JSON.stringify(next)) return surveyInputFailure();
@@ -42,14 +42,14 @@ export class BoardSurvey {
   surveyOfTask(taskId: number, created: number): StoredSurvey | undefined {
     surveyInteger(taskId); surveyInteger(created, 0);
     const row = this.store.db.query("SELECT id FROM advisor_surveys WHERE task_id=? AND task_created=?").get(taskId, created) as { id: number } | null;
-    return row ? this.survey(row.id) : undefined;
+    return row ? this.host.survey(row.id) : undefined;
   }
 
   surveyOpen(repo: string): { id: number; task: number; taskCreated: number } | undefined {
     surveyText(repo, 1024);
     const rows = this.store.db.query("SELECT s.id FROM advisor_surveys s JOIN tasks t ON t.id=s.task_id AND t.created=s.task_created WHERE t.state NOT IN ('approved','cancelled') ORDER BY s.id DESC LIMIT 1001").all() as { id: number }[];
     if (rows.length > SURVEY_STORE_LIMIT) throw new Error("open survey inventory unavailable; reduce open surveys and retry");
-    const found = rows.map(row => this.survey(row.id)!).filter(row => row.repo === repo);
+    const found = rows.map(row => this.host.survey(row.id)!).filter(row => row.repo === repo);
     if (found.length > 1) throw new Error("multiple surveys are open; finish or cancel them before starting another");
     const row = found[0]; return row ? { id: row.id, task: row.task, taskCreated: row.taskCreated } : undefined;
   }
@@ -86,7 +86,7 @@ export class BoardSurvey {
     const write = () => {
       const task = this.host.get(row.task);
       if (!task || task.created !== row.taskCreated || task.signals.includes("pii") || task.signals.includes("pii_path")) return surveyInputFailure();
-      const known = this.readbackOfTask(row.task, row.taskCreated, row.issue, row.lastEditedAt);
+      const known = this.host.readbackOfTask(row.task, row.taskCreated, row.issue, row.lastEditedAt);
       if (known) {
         const identity = (value: Omit<StoredReadback, "id">) => JSON.stringify([value.task, value.taskCreated, value.repo, value.issue, value.lastEditedAt, value.updatedAt, value.reader, value.by]);
         // A start that raced another start, or an issue comment that moved `updatedAt` under the same `lastEditedAt`, finds
@@ -106,14 +106,14 @@ export class BoardSurvey {
     surveyInteger(taskId); surveyInteger(created, 0); surveyInteger(issue);
     if (edit !== null && (typeof edit !== "string" || edit.length > 40)) return surveyInputFailure();
     const row = this.store.db.query("SELECT id FROM spec_readbacks WHERE task_id=? AND task_created=? AND issue=? AND edit=?").get(taskId, created, issue, edit ?? "") as { id: number } | null;
-    return row ? this.readback(row.id) : undefined;
+    return row ? this.host.readback(row.id) : undefined;
   }
 
   /** The newest request for this task incarnation: the one `status` and `show` report on. */
   readbackLatest(taskId: number, created: number): StoredReadback | undefined {
     surveyInteger(taskId); surveyInteger(created, 0);
     const row = this.store.db.query("SELECT id FROM spec_readbacks WHERE task_id=? AND task_created=? ORDER BY id DESC LIMIT 1").get(taskId, created) as { id: number } | null;
-    return row ? this.readback(row.id) : undefined;
+    return row ? this.host.readback(row.id) : undefined;
   }
 
   readback(id: number): StoredReadback | undefined {
@@ -136,7 +136,7 @@ export class BoardSurvey {
     const parsed = parseSpecReadbackReport(report), refs = surveyArray(missingRefs, 64).map(surveyPath);
     if (new Set(refs).size !== refs.length) return surveyInputFailure();
     return this.store.atomic(() => {
-      const current = this.readback(id) ?? surveyInputFailure();
+      const current = this.host.readback(id) ?? surveyInputFailure();
       if (parsed.task !== current.task) return surveyInputFailure();
       if (current.report) {
         if (JSON.stringify(current.report) !== JSON.stringify(parsed) || JSON.stringify(current.missingRefs) !== JSON.stringify(refs)) return surveyInputFailure();
@@ -187,7 +187,7 @@ export class BoardSurvey {
   }
 
   rejectedFindingsFor(repo: string, pass: string, id: string, limit = 100): { rows: StoredRejectedFinding[]; complete: boolean } {
-    return this.rejectedFindings(repo, limit, { pass: surveyPass(pass), id: surveyFindingId(id) });
+    return this.host.rejectedFindings(repo, limit, { pass: surveyPass(pass), id: surveyFindingId(id) });
   }
 
   rejectedFindings(repo: string, limit = 100, selector?: { pass: string; id: string }): { rows: StoredRejectedFinding[]; complete: boolean } {
@@ -237,11 +237,11 @@ export class BoardSurvey {
     const fence = surveyObject(fenceInput, ["boardRevision", "taskCreated", "taskFlowRevision", "owner"]);
     surveyInteger(fence.boardRevision, 0); surveyInteger(fence.taskCreated, 0); surveyInteger(fence.taskFlowRevision, 0); surveyText(fence.owner, 128);
     return this.store.atomic(() => {
-      const revision = this.store.statusRevision(), survey = this.survey(id), task = survey && this.host.get(survey.task);
+      const revision = this.store.statusRevision(), survey = this.host.survey(id), task = survey && this.host.get(survey.task);
       if (!survey || !task || revision !== fence.boardRevision || task.created !== survey.taskCreated || task.created !== fence.taskCreated
         || task.history.length !== fence.taskFlowRevision || task.class !== "plan" || task.state !== "in_progress" || task.owner !== fence.owner
         || by !== task.owner && by !== USER || task.signals.includes("pii") || task.signals.includes("pii_path")) return surveyInputFailure();
-      const existing = this.surveyFindings(id), merged = new Map(existing.map(row => [row.finding.id, { ...row }]));
+      const existing = this.host.surveyFindings(id), merged = new Map(existing.map(row => [row.finding.id, { ...row }]));
       for (const finding of findings) {
         const prior = merged.get(finding.id);
         if (prior && JSON.stringify(prior.finding) !== JSON.stringify(finding)) return surveyInputFailure();
@@ -271,7 +271,7 @@ export class BoardSurvey {
       for (const entry of reconsiderations) if (!decisions.some(row => row.id === entry.id && row.verdict === "vetted" && row.reason === entry.reason)) return surveyInputFailure();
       for (const entry of rejections) this.consideredWrite(entry, "rejected");
       for (const entry of reconsiderations) {
-        const ledger = this.rejectedFindingsFor(survey.repo, entry.pass, entry.id, SURVEY_STORE_LIMIT); if (!ledger.complete) return surveyInputFailure();
+        const ledger = this.host.rejectedFindingsFor(survey.repo, entry.pass, entry.id, SURVEY_STORE_LIMIT); if (!ledger.complete) return surveyInputFailure();
         const prior = ledger.rows.filter(row => row.entry.id === entry.id && row.entry.pass === entry.pass).map(row => row.id);
         this.consideredWrite(entry, "reconsidered", prior);
       }
@@ -280,7 +280,7 @@ export class BoardSurvey {
         const row = merged.get(card.id);
         if (!row || row.decision?.verdict !== "vetted" || card.class !== (row.finding.confidence === "low" ? "triage" : "plan")) return surveyInputFailure();
         if (row.finding.pass === "security" && card.refs && Object.keys(card.refs).length) return surveyInputFailure();
-        const history = this.surveyCardHistory(card.key);
+        const history = this.host.surveyCardHistory(card.key);
         if (history.active) dedupedIDs.push(history.active);
         else {
           if (history.closed !== card.reopens || card.reopens !== undefined && !card.detail.includes(`Reopened from hub task ${card.reopens}: ${card.reopenReason}`)) return surveyInputFailure();
@@ -310,7 +310,7 @@ export class BoardSurvey {
     try { return this.store.db.transaction(() => {
       const digest = createHash("sha256"); let readbacks = 0;
       for (const key of this.store.db.query("SELECT id FROM spec_readbacks ORDER BY id").iterate() as Iterable<{ id: number }>) {
-        const row = this.readback(key.id); if (!row) return readbackStorageFailure();
+        const row = this.host.readback(key.id); if (!row) return readbackStorageFailure();
         digest.update(JSON.stringify({ readback: row })); readbacks++;
       }
       const count = this.store.db.query("SELECT COUNT(*) AS count FROM spec_readbacks").get() as { count: number };
@@ -324,10 +324,10 @@ export class BoardSurvey {
     try { return this.store.db.transaction(() => {
       const digest = createHash("sha256"); let surveys = 0, findings = 0, considered = 0;
       for (const key of this.store.db.query("SELECT id FROM advisor_surveys ORDER BY id").iterate() as Iterable<{ id: number }>) {
-        const row = this.survey(key.id); if (!row) return surveyStorageFailure();
+        const row = this.host.survey(key.id); if (!row) return surveyStorageFailure();
         const task = this.host.get(row.task); if (!task || task.created !== row.taskCreated) return surveyStorageFailure();
         digest.update(JSON.stringify({ survey: row })); surveys++;
-        const candidates = this.surveyFindings(row.id);
+        const candidates = this.host.surveyFindings(row.id);
         parseSurveyFindings(candidates.map(candidate => candidate.finding));
         parseSurveyVetDecisions(candidates.flatMap(candidate => candidate.decision ? [candidate.decision] : []));
         for (const candidate of candidates) { digest.update(JSON.stringify({ survey: row.id, candidate })); findings++; }

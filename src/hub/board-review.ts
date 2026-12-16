@@ -9,7 +9,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardReviewHost = Pick<Board, "get" | "update">;
+type BoardReviewHost = Pick<Board, "get" | "update" | "reviewComments" | "reviewCommentPackage" | "hasOpenReviewCommentsFor">;
 
 export class BoardReview {
   constructor(private readonly store: BoardStore, private readonly host: BoardReviewHost) {}
@@ -51,18 +51,18 @@ export class BoardReview {
     return this.store.atomic(() => {
       this.reviewCommentFence(fence);
       if (record.task !== fence.task || record.taskCreated !== fence.taskCreated || record.lifecycle !== "draft") throw new Error("review comment binding changed; refresh the draft before retrying");
-      const comments = this.reviewComments(record.task, record.taskCreated), previous = comments.find(row => row.thread.id === record.thread.id);
+      const comments = this.host.reviewComments(record.task, record.taskCreated), previous = comments.find(row => row.thread.id === record.thread.id);
       if (previous ? previous.lifecycle !== "draft" || previous.revision !== expected || record.revision !== previous.revision + 1 : expected !== undefined || record.revision !== 1 || comments.length >= REVIEW_COMMENT_LIMIT) throw new Error("review draft changed or the comment limit is full; refresh the draft list before retrying");
       this.store.taskWrite(() => this.store.db.query("INSERT INTO review_comments(task_id,task_created,id,body,lifecycle,revision) VALUES(?,?,?,?,?,?) ON CONFLICT(task_id,task_created,id) DO UPDATE SET body=excluded.body,lifecycle=excluded.lifecycle,revision=excluded.revision")
         .run(record.task, record.taskCreated, record.thread.id, JSON.stringify(record), record.lifecycle, record.revision));
-      return this.reviewComments(record.task, record.taskCreated).find(row => row.thread.id === record.thread.id)!;
+      return this.host.reviewComments(record.task, record.taskCreated).find(row => row.thread.id === record.thread.id)!;
     });
   }
 
   deleteReviewComment(id: string, revision: number, fence: ReviewCommentFence): { deleted: boolean; record: ReviewCommentRecord } {
     return this.store.atomic(() => {
       this.reviewCommentFence(fence);
-      const record = this.reviewComments(fence.task, fence.taskCreated).find(row => row.thread.id === id);
+      const record = this.host.reviewComments(fence.task, fence.taskCreated).find(row => row.thread.id === id);
       if (!record) throw new Error("review comment is unavailable; refresh the draft list before retrying");
       if (record.lifecycle === "dismissed") return { deleted: false, record };
       if (record.revision !== revision) throw new Error("review comment revision changed; refresh the list before retrying");
@@ -78,7 +78,7 @@ export class BoardReview {
 
   sendReviewComments(selected: readonly ReviewCommentRecord[], packet: ReviewCommentPackage, fence: ReviewCommentFence): Task {
     return this.store.atomic(() => {
-      const task = this.reviewCommentFence(fence), rows = this.reviewComments(task.id, task.created);
+      const task = this.reviewCommentFence(fence), rows = this.host.reviewComments(task.id, task.created);
       if (!selected.length || selected.length > REVIEW_COMMENT_LIMIT || new Set(selected.map(row => row.thread.id)).size !== selected.length || selected.length !== packet.ids.length
         || task.id !== packet.task || task.created !== packet.taskCreated || task.owner !== packet.owner || selected.some(row => !packet.ids.includes(row.thread.id))) throw new Error("review package binding changed; refresh the selected drafts before sending");
       const encodedPacket = JSON.stringify(packet);
@@ -133,7 +133,7 @@ export class BoardReview {
 
   markReviewCommentPackageQueued(id: string): void {
     this.store.taskWrite(() => {
-      const packet = this.reviewCommentPackage(id);
+      const packet = this.host.reviewCommentPackage(id);
       if (!packet || !packet.body || !packet.envelopeId || !packet.trace || packet.ts === undefined) throw new Error("review comment package is unavailable for retry; inspect the task review before sending a new comment");
       return this.store.db.query("UPDATE review_comment_packages SET body=? WHERE id=?").run(JSON.stringify({ ...packet, delivery: "queued" }), id);
     });
@@ -178,7 +178,7 @@ export class BoardReview {
           SUM(CASE WHEN json_valid(history)<>1 THEN 1 ELSE 0 END) AS invalid FROM candidate`).get(...params) as { tasks: number; bytes: number; invalid: number };
       let scoped = counts.tasks > 500 || counts.bytes > 16 * 1024 * 1024 || counts.invalid > 0;
       if (!scoped) {
-        const comments = this.hasOpenReviewCommentsFor(peer, taskId);
+        const comments = this.host.hasOpenReviewCommentsFor(peer, taskId);
         const reviewerCommentScope = this.store.db.query(`WITH candidate AS (
             SELECT id,created FROM tasks WHERE state='in_review' AND reviewer=?${scope} LIMIT 501
           ) SELECT EXISTS(SELECT 1 FROM candidate JOIN review_comments AS comment ON comment.task_id=candidate.id AND comment.task_created=candidate.created
@@ -199,7 +199,7 @@ export class BoardReview {
   }
 
   reviewCommentResolution(task: Task, ids: readonly string[]): string[] {
-    const parsed = reviewCommentIds(ids), records = this.reviewComments(task.id, task.created);
+    const parsed = reviewCommentIds(ids), records = this.host.reviewComments(task.id, task.created);
     return parsed.flatMap(id => {
       const record = records.find(row => row.thread.id === id);
       if (!record || record.lifecycle === "draft") throw new Error("only sent comments can be resolved; refresh the task review and use sent comment ids");
@@ -216,7 +216,7 @@ export class BoardReview {
   reviewCommentsIntegrity(): { comments: number; packages: number; digest: string } {
     return this.store.db.transaction(() => {
       const digest = createHash("sha256").update("agent-hub.review-comments/v1\n"); let comments = 0, packages = 0;
-      for (const row of this.store.db.query("SELECT DISTINCT task_id,task_created FROM review_comments ORDER BY task_id,task_created").iterate() as Iterable<{ task_id: number; task_created: number }>) for (const record of this.reviewComments(row.task_id, row.task_created)) { digest.update(JSON.stringify(record)).update("\n"); comments++; }
+      for (const row of this.store.db.query("SELECT DISTINCT task_id,task_created FROM review_comments ORDER BY task_id,task_created").iterate() as Iterable<{ task_id: number; task_created: number }>) for (const record of this.host.reviewComments(row.task_id, row.task_created)) { digest.update(JSON.stringify(record)).update("\n"); comments++; }
       for (const row of this.store.db.query("SELECT id,task_id,task_created,body FROM review_comment_packages ORDER BY id").iterate()) { digest.update(JSON.stringify(row)).update("\n"); packages++; }
       return { comments, packages, digest: digest.digest("hex") };
     })();

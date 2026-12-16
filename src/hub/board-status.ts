@@ -8,7 +8,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardStatusHost = Pick<Board, "get">;
+type BoardStatusHost = Pick<Board, "get" | "worktreeOverrides" | "clearWorktreeOverride" | "stalls">;
 
 export class BoardStatus {
   constructor(private readonly store: BoardStore, private readonly host: BoardStatusHost) {}
@@ -169,12 +169,12 @@ export class BoardStatus {
   /** The lazy removal D2 names: an override whose worktree has newer activity is inert, so a write deletes it. `active` maps path to its lastActiveAt. */
   pruneInertWorktreeOverrides(activity: ReadonlyMap<string, number>): number {
     let removed = 0;
-    for (const row of this.worktreeOverrides()) { const last = activity.get(row.path); if (last !== undefined && last > row.at) removed += this.clearWorktreeOverride(row.path) ? 1 : 0; }
+    for (const row of this.host.worktreeOverrides()) { const last = activity.get(row.path); if (last !== undefined && last > row.at) removed += this.host.clearWorktreeOverride(row.path) ? 1 : 0; }
     return removed;
   }
 
   recordStall(stall: TaskStall): boolean {
-    const old = this.stalls().find(row => row.task === stall.task);
+    const old = this.host.stalls().find(row => row.task === stall.task);
     if (old?.signature === stall.signature && old.replanRevision === stall.replanRevision) return false;
     this.store.taskWrite(() => this.store.db.query("INSERT INTO task_stalls(task,payload) VALUES(?,?) ON CONFLICT(task) DO UPDATE SET payload=excluded.payload").run(stall.task, JSON.stringify(stall)));
     return true;

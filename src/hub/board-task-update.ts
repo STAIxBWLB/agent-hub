@@ -18,7 +18,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardTaskUpdateHost = Pick<Board, "get" | "reviewCommentResolution" | "reviewComments" | "trackPlanRevisions">;
+type BoardTaskUpdateHost = Pick<Board, "get" | "update" | "reviewCommentResolution" | "reviewComments" | "trackPlanRevisions">;
 
 export class BoardTaskUpdate {
   constructor(private readonly store: BoardStore, private readonly host: BoardTaskUpdateHost) {}
@@ -85,9 +85,9 @@ export class BoardTaskUpdate {
         || !Number.isSafeInteger(carry.cancellationRevision) || carry.cancellationRevision <= 0
         || !receipt || receipt.repo !== acceptance.repo || receipt.issue !== acceptance.issue
         || task.sdlc?.repo !== acceptance.repo || task.sdlc.issue !== acceptance.issue) throw new Error("spec carry identity changed before publication; inspect the current task and held deliveries before repeating this action");
-      const carried = this.update(id, HUB, "spec acceptance carried", { sdlc: { ...task.sdlc, acceptance } },
+      const carried = this.host.update(id, HUB, "spec acceptance carried", { sdlc: { ...task.sdlc, acceptance } },
         `from task #${carry.source}; original person acceptance at ${acceptance.acceptedAt}; cancellation revision ${carry.cancellationRevision}`, {}, revision);
-      return this.update(id, by, event, { ...patch, sdlc: { ...receipt, acceptance } }, note, extra, carried.history.length, codeSymbolsAuthority, adoptionAuthority);
+      return this.host.update(id, by, event, { ...patch, sdlc: { ...receipt, acceptance } }, note, extra, carried.history.length, codeSymbolsAuthority, adoptionAuthority);
     });
   }
 
@@ -96,7 +96,7 @@ export class BoardTaskUpdate {
   update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: Pick<HistoryEntry, "invocation" | "plannerReason" | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "reviewContext" | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria" | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture" | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass" | keyof ReviewerHistory> = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION): Task {
     const instruction = instructedExecution.getStore();
     if (instruction?.active && instruction.taskId === id) instruction.current();
-    if (extra.resolvedReviewComments?.length && !this.store.db.inTransaction) return this.store.atomic(() => this.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority));
+    if (extra.resolvedReviewComments?.length && !this.store.db.inTransaction) return this.store.atomic(() => this.host.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority));
     const task = this.host.get(id);
     if (!task) throw new Error(`no task #${id}`);
     if (expectedFlowRevision !== undefined && (!Number.isSafeInteger(expectedFlowRevision) || expectedFlowRevision < 0 || task.history.length !== expectedFlowRevision)) throw new Error("task flow revision changed");

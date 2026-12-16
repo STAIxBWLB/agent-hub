@@ -12,7 +12,8 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardResearchHost = Pick<Board, "get" | "propose" | "update">;
+type BoardResearchHost = Pick<Board, "get" | "propose" | "update"
+  | "evidenceLink" | "researchCampaign" | "researchDispatchBinding" | "researchLatestUnitBinding">;
 
 export class BoardResearch {
   constructor(private readonly store: BoardStore, private readonly host: BoardResearchHost) {}
@@ -72,7 +73,7 @@ export class BoardResearch {
   }
 
   researchCampaignBindings(id: string, revision: number): ResearchUnitBinding[] {
-    const campaign = this.researchCampaign(id, revision);
+    const campaign = this.host.researchCampaign(id, revision);
     return campaign ? this.researchBindings(campaign) : [];
   }
 
@@ -82,7 +83,7 @@ export class BoardResearch {
     const row = this.store.db.query("SELECT revision FROM research_units WHERE campaign_id=? AND unit_id=? ORDER BY revision DESC LIMIT 1")
       .get(campaignId, unitId) as { revision: number } | null;
     if (!row) return undefined;
-    const campaign = this.researchCampaign(campaignId, row.revision);
+    const campaign = this.host.researchCampaign(campaignId, row.revision);
     if (!campaign) throw researchFailure();
     const binding = this.researchBindings(campaign).find(unit => unit.unitId === unitId);
     if (!binding) throw researchFailure();
@@ -94,7 +95,7 @@ export class BoardResearch {
     if (!researchInteger(taskId)) throw researchFailure();
     const row = this.store.db.query("SELECT campaign_id,revision FROM research_units WHERE task_id=? ORDER BY campaign_id,revision,unit_id LIMIT 1").get(taskId) as { campaign_id: string; revision: number } | null;
     if (!row) return undefined;
-    const campaign = this.researchCampaign(row.campaign_id, row.revision);
+    const campaign = this.host.researchCampaign(row.campaign_id, row.revision);
     if (!campaign) throw researchFailure();
     const binding = this.researchBindings(campaign).find(unit => unit.taskId === taskId);
     if (!binding) throw researchFailure();
@@ -107,7 +108,7 @@ export class BoardResearch {
     const rows = this.store.db.query("SELECT DISTINCT campaign_id FROM research_units WHERE task_id=? ORDER BY campaign_id LIMIT 2").all(taskId) as { campaign_id: string }[];
     if (!rows.length) return undefined;
     if (rows.length !== 1) throw researchFailure();
-    const campaign = this.researchCampaign(rows[0]!.campaign_id);
+    const campaign = this.host.researchCampaign(rows[0]!.campaign_id);
     if (!campaign) throw researchFailure();
     const binding = this.researchBindings(campaign).find(unit => unit.taskId === taskId);
     return { campaign, ...(binding ? { binding } : {}) };
@@ -116,7 +117,7 @@ export class BoardResearch {
   private researchHandoffFromRow(row: ResearchHandoffRow): ResearchHandoffRecord {
     try {
       if (typeof row.body !== "string" || Buffer.byteLength(row.body, "utf8") > 65536 || !researchInteger(row.seq) || !researchInteger(row.at, 0) || !researchText(row.by_peer) || ![0, 1].includes(row.private)) throw researchFailure();
-      const handoff = parseResearchHandoff(JSON.parse(row.body)), campaign = this.researchCampaign(row.campaign_id, row.revision);
+      const handoff = parseResearchHandoff(JSON.parse(row.body)), campaign = this.host.researchCampaign(row.campaign_id, row.revision);
       const unit = campaign?.contract.units.find(value => value.id === row.unit_id);
       const binding = campaign && this.researchBindings(campaign).find(value => value.unitId === row.unit_id);
       if (!campaign || !unit || !binding || handoff.campaignId !== row.campaign_id || handoff.revision !== row.revision || handoff.unitId !== row.unit_id || handoff.taskId !== row.task_id || binding.taskId !== row.task_id ||
@@ -127,7 +128,7 @@ export class BoardResearch {
 
   /** At most one latest handoff per unit; history remains append-only and older stable-unit evidence survives a revision. */
   researchHandoffs(campaignId: string, revision?: number): ResearchHandoffRecord[] {
-    const campaign = this.researchCampaign(campaignId, revision);
+    const campaign = this.host.researchCampaign(campaignId, revision);
     if (!campaign) return [];
     const rows = this.store.db.query(`SELECT campaign_id,unit_id,seq,revision,task_id,
       CASE WHEN length(CAST(body AS BLOB))<=65536 THEN body END AS body,by_peer,at,private
@@ -142,7 +143,7 @@ export class BoardResearch {
     const handoff = parseResearchHandoff(input);
     if (!researchText(project) || !researchText(by) || !researchInteger(at, 0) || !researchInteger(expectedTaskFlow, 0)) throw researchFailure();
     return this.store.atomic(() => {
-      const current = this.researchDispatchBinding(handoff.taskId), campaign = current?.campaign, binding = current?.binding;
+      const current = this.host.researchDispatchBinding(handoff.taskId), campaign = current?.campaign, binding = current?.binding;
       const task = this.host.get(handoff.taskId), unit = campaign?.contract.units.find(value => value.id === handoff.unitId);
       if (!campaign || campaign.id !== handoff.campaignId || campaign.revision !== handoff.revision || campaign.status !== "approved" || campaign.project !== project || !binding || binding.unitId !== handoff.unitId || !unit ||
         !task || task.owner !== by || task.state !== "in_progress" || task.history.length !== expectedTaskFlow ||
@@ -172,7 +173,7 @@ export class BoardResearch {
       const digest = createHash("sha256").update("agent-hub.research-dispatch-integrity/v1\n");
       let activations = 0, handoffs = 0;
       for (const row of this.store.db.query("SELECT campaign_id,revision,version,eligible_owners FROM research_dispatch ORDER BY campaign_id,revision").iterate() as Iterable<{ campaign_id: string; revision: number; version: number; eligible_owners: string | null }>) {
-        const campaign = this.researchCampaign(row.campaign_id, row.revision);
+        const campaign = this.host.researchCampaign(row.campaign_id, row.revision);
         if (!campaign || campaign.dispatchVersion !== 1) throw researchFailure();
         digest.update(JSON.stringify(row)).update("\n"); activations++;
       }
@@ -218,14 +219,14 @@ export class BoardResearch {
     if (checked.status !== "draft" || checked.approvedBy !== undefined || checked.closedBy !== undefined ||
       expectedLatest !== undefined && !researchInteger(expectedLatest) || checked.revision !== (expectedLatest ?? 0) + 1 || !researchInteger(expectedParentFlow, 0)) throw researchFailure();
     return this.store.atomic(() => {
-      const parent = this.host.get(checked.parentTaskId), latest = this.researchCampaign(checked.id);
+      const parent = this.host.get(checked.parentTaskId), latest = this.host.researchCampaign(checked.id);
       if (!parent || parent.history.length !== expectedParentFlow || latest?.revision !== expectedLatest || latest &&
         (latest.project !== checked.project || latest.parentTaskId !== checked.parentTaskId || latest.status === "closed")) throw researchFailure();
       const stored = { ...checked, private: checked.private || latest?.private === true };
       this.store.taskWrite(() => this.store.db.query("INSERT INTO research_campaigns(id,project,parent_task_id,revision,status,body,body_sha256,private,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
         .run(stored.id, stored.project, stored.parentTaskId, stored.revision, "draft", JSON.stringify(stored.contract), stored.hash, stored.private ? 1 : 0, stored.createdBy, stored.createdAt));
       this.host.update(parent.id, stored.createdBy, latest ? "study revised" : "study drafted", {}, `${stored.id} revision ${stored.revision}`, {}, expectedParentFlow);
-      return this.researchCampaign(stored.id, stored.revision)!;
+      return this.host.researchCampaign(stored.id, stored.revision)!;
     });
   }
 
@@ -233,19 +234,19 @@ export class BoardResearch {
   activateCampaign(id: string, revision: number, project: string, by: PeerId, at: number, prepared: readonly PreparedResearchUnit[], expectedParentFlow: number, privateRecord = false, dispatch?: { eligibleOwners?: readonly string[] }): { campaign: ResearchCampaignRecord; bindings: ResearchUnitBinding[]; children: Task[] } {
     if (!researchText(project) || !researchText(by) || !researchInteger(at, 0) || typeof privateRecord !== "boolean") throw researchFailure();
     return this.store.atomic(() => {
-      const campaign = this.researchCampaign(id, revision);
+      const campaign = this.host.researchCampaign(id, revision);
       if (!campaign || campaign.project !== project) throw researchFailure();
       if (campaign.status === "approved") {
         const bindings = this.researchBindings(campaign);
         if (privateRecord && !campaign.private) this.store.taskWrite(() => this.store.db.query("UPDATE research_campaigns SET private=1 WHERE id=? AND revision=? AND private=0").run(id, revision));
-        return { campaign: this.researchCampaign(id, revision)!, bindings, children: [] };
+        return { campaign: this.host.researchCampaign(id, revision)!, bindings, children: [] };
       }
       const owners = dispatch?.eligibleOwners === undefined ? undefined : [...dispatch.eligibleOwners];
       if (owners && (owners.length < 1 || owners.length > 256 || owners.some(owner => !researchText(owner, 64) || !/^[a-z][a-z0-9_-]{0,63}$/.test(owner)) || new Set(owners).size !== owners.length) ||
         dispatch !== undefined && !!campaign.contract.budget?.hardCap.length !== !!owners?.length) throw researchFailure();
-      const parent = this.host.get(campaign.parentTaskId), latest = this.researchCampaign(id);
+      const parent = this.host.get(campaign.parentTaskId), latest = this.host.researchCampaign(id);
       const activeRow = this.store.db.query("SELECT revision FROM research_campaigns WHERE id=? AND status='approved' LIMIT 1").get(id) as { revision: number } | null;
-      const active = activeRow ? this.researchCampaign(id, activeRow.revision) : undefined;
+      const active = activeRow ? this.host.researchCampaign(id, activeRow.revision) : undefined;
       if (campaign.status !== "draft" || latest?.revision !== revision || !researchInteger(expectedParentFlow, 0) || !parent || parent.history.length !== expectedParentFlow) throw researchFailure();
       if (this.store.db.query("SELECT 1 FROM research_campaigns WHERE project=? AND parent_task_id=? AND status='approved' AND id<>? LIMIT 1").get(project, campaign.parentTaskId, id)) throw new Error("another research campaign is active for this parent");
       if (this.researchBindings(campaign).length || prepared.length !== campaign.contract.units.length) throw researchFailure();
@@ -256,9 +257,9 @@ export class BoardResearch {
         const unit = units.get(entry.unitId);
         if (!unit || inputs.has(entry.unitId) || [entry.create, entry.adopt, entry.reuse].filter(value => value !== undefined).length !== 1) throw researchFailure();
         inputs.set(entry.unitId, entry);
-        const prior = this.researchLatestUnitBinding(id, unit.id);
+        const prior = this.host.researchLatestUnitBinding(id, unit.id);
         if (prior) {
-          const previous = this.researchCampaign(id, prior.revision), previousUnit = previous?.contract.units.find(value => value.id === unit.id);
+          const previous = this.host.researchCampaign(id, prior.revision), previousUnit = previous?.contract.units.find(value => value.id === unit.id);
           if (!entry.reuse || entry.reuse.taskId !== prior.taskId || !researchInteger(entry.reuse.flowRevision, 0) || prior.revision >= revision ||
             !previous || previous.project !== project || previous.parentTaskId !== campaign.parentTaskId || JSON.stringify(previousUnit) !== JSON.stringify(unit))
             throw new Error("a bound research unit must retain its task and definition; changed work requires a fresh unit id");
@@ -307,7 +308,7 @@ export class BoardResearch {
       const omittedUnits = active?.contract.units.filter(unit => !nextUnits.has(unit.id)).length ?? 0;
       const omittedEdges = active?.contract.units.flatMap(unit => unit.dependsOn.map(dependency => `${unit.id}:${dependency}`)).filter(edge => !nextEdges.has(edge)).length ?? 0;
       this.host.update(parent.id, by, "study approved", {}, `${id} revision ${revision}; omitted units ${omittedUnits}, dependencies ${omittedEdges}`, {}, expectedParentFlow);
-      const approved = this.researchCampaign(id, revision)!;
+      const approved = this.host.researchCampaign(id, revision)!;
       return { campaign: approved, bindings: this.researchBindings(approved), children };
     });
   }
@@ -315,18 +316,18 @@ export class BoardResearch {
   closeCampaign(id: string, revision: number, project: string, by: PeerId, at: number, reason: string, expectedParentFlow: number, privateRecord = false): ResearchCampaignRecord {
     if (!researchText(project) || !researchText(by) || !researchInteger(at, 0) || !researchText(reason, 4096) || typeof privateRecord !== "boolean") throw researchFailure();
     return this.store.atomic(() => {
-      const campaign = this.researchCampaign(id, revision), latest = this.researchCampaign(id);
+      const campaign = this.host.researchCampaign(id, revision), latest = this.host.researchCampaign(id);
       if (!campaign || campaign.project !== project || latest?.revision !== revision) throw researchFailure();
       if (campaign.status === "closed") {
         if (privateRecord && !campaign.private) this.store.taskWrite(() => this.store.db.query("UPDATE research_campaigns SET private=1 WHERE id=? AND revision=? AND private=0").run(id, revision));
-        return this.researchCampaign(id, revision)!;
+        return this.host.researchCampaign(id, revision)!;
       }
       const parent = this.host.get(campaign.parentTaskId);
       if (!researchInteger(expectedParentFlow, 0) || !parent || parent.history.length !== expectedParentFlow) throw researchFailure();
       this.store.taskWrite(() => this.store.db.query("UPDATE research_campaigns SET status='closed',closed_by=?,closed_at=?,closed_reason=?,private=MAX(private,?) WHERE id=? AND project=? AND (revision=? OR status='approved')")
         .run(by, at, reason, campaign.private || privateRecord ? 1 : 0, id, project, revision));
       this.host.update(parent.id, by, "study closed", {}, `${id} revision ${revision}`, {}, expectedParentFlow);
-      return this.researchCampaign(id, revision)!;
+      return this.host.researchCampaign(id, revision)!;
     });
   }
 
@@ -352,7 +353,7 @@ export class BoardResearch {
     const rows = this.store.db.query("SELECT id,MAX(revision) AS revision FROM research_evidence_links WHERE project=? AND task_id=? GROUP BY id ORDER BY id LIMIT ?")
       .all(project, taskId, limit + 1) as { id: string; revision: number }[];
     const links = rows.slice(0, limit).flatMap(row => {
-      const link = this.evidenceLink(project, row.id, row.revision);
+      const link = this.host.evidenceLink(project, row.id, row.revision);
       if (!link || link.taskId !== taskId) throw new Error("evidence inventory changed; refresh the task review before retrying");
       return link.claimId === claimId && link.claimRevision === claimRevision ? [link] : [];
     });
@@ -370,7 +371,7 @@ export class BoardResearch {
       .all(project, taskId, 129) as { id: string; revision: number }[];
     if (taskRows.length > 128) return unknown;
     const latest = taskRows.map(row => {
-      const link = this.evidenceLink(project, row.id, row.revision);
+      const link = this.host.evidenceLink(project, row.id, row.revision);
       if (!link || link.taskId !== taskId) throw new Error("evidence inventory changed; refresh its history");
       return link;
     }).filter(link => link.claimId === claimId);
@@ -384,7 +385,7 @@ export class BoardResearch {
     if (rows.length > EVIDENCE_HISTORY_WINDOW) return unknown;
     const seen = new Map<string, number>(), contradicted = new Set<string>(), sources = new Set<string>(), canonical: string[] = [];
     for (const row of rows) {
-      const last = latest.find(link => link.id === row.id), prior = this.evidenceLink(project, row.id, row.revision);
+      const last = latest.find(link => link.id === row.id), prior = this.host.evidenceLink(project, row.id, row.revision);
       if (!last || !prior || prior.taskId !== taskId || prior.claimId !== claimId || row.revision !== (seen.get(row.id) ?? 0) + 1 || row.revision > last.revision)
         throw new Error("evidence history is incomplete or changed; restore trusted evidence storage and retry");
       seen.set(row.id, row.revision); sources.add(prior.sourceId); canonical.push(evidenceLinkCanonical(prior));
@@ -406,9 +407,9 @@ export class BoardResearch {
         || task.signals.includes("pii") || task.signals.includes("pii_path")) throw new Error("evidence task authority changed; refresh ahub task show before retrying");
       const identity = taskClaimIdentity(task, Number(link.claimId.split(":").at(-1)));
       if (identity.claimId !== link.claimId || identity.claimRevision !== link.claimRevision) throw new Error("evidence claim revision changed; refresh the claim binding before retrying");
-      const latest = this.evidenceLink(project, link.id), next = (latest?.revision ?? 0) + 1;
+      const latest = this.host.evidenceLink(project, link.id), next = (latest?.revision ?? 0) + 1;
       if (latest && (latest.taskId !== link.taskId || latest.claimId !== link.claimId)) throw new Error("evidence id belongs to another claim; use a new evidence id");
-      const known = this.evidenceLink(project, link.id, link.revision);
+      const known = this.host.evidenceLink(project, link.id, link.revision);
       if (known) {
         if (evidenceLinkCanonical(known) !== canonical) throw new Error(`evidence revision already records different content; use next revision ${next} or a new evidence id`);
         return known;
@@ -416,7 +417,7 @@ export class BoardResearch {
       if (link.revision !== next) throw new Error(`evidence revision is out of sequence; expected next revision ${next}; use that revision or replay an unchanged recorded revision`);
       this.store.taskWrite(() => this.store.db.query("INSERT INTO research_evidence_links(project,id,revision,task_id,body,body_sha256) VALUES(?,?,?,?,?,?)")
         .run(project, link.id, link.revision, link.taskId, canonical, createHash("sha256").update(canonical).digest("hex")));
-      return this.evidenceLink(project, link.id, link.revision)!;
+      return this.host.evidenceLink(project, link.id, link.revision)!;
     });
   }
 
@@ -446,7 +447,7 @@ export class BoardResearch {
       let links = 0, revisions = 0, previous: string | undefined, previousRevision = 0;
       let claim: string | undefined, task: number | undefined;
       for (const row of this.store.db.query("SELECT project,id,revision FROM research_evidence_links ORDER BY project,id,revision").iterate() as Iterable<{ project: string; id: string; revision: number }>) {
-        const link = this.evidenceLink(row.project, row.id, row.revision);
+        const link = this.host.evidenceLink(row.project, row.id, row.revision);
         if (!link) throw new Error("evidence storage changed during integrity read; retry recovery inspection");
         const key = JSON.stringify([row.project, row.id]);
         if (key !== previous) { links++; previous = key; previousRevision = 0; claim = link.claimId; task = link.taskId; }

@@ -17,7 +17,7 @@ const EXEMPT_PREFIX = ["src/adapters/conformance/"];
 export const NOT_A_CLI_VERSION: Readonly<Record<string, string>> = {
   "src/rooms/crypto.ts:ROOM_MIN_BUN_VERSION:1.4.2": "the Bun runtime floor for room crypto, not an agent CLI",
   "src/hub/sdlc.ts:RETIRED_WORKFLOW_FROM:0.13.0": "an agent-hub release number that retires a workflow",
-  "src/hub/board.ts:Board.appendRunnerReceipt:0.26.0": "the agent-hub release recorded with a database schema step",
+  "src/hub/board-experiments.ts:BoardExperiments.appendRunnerReceipt:0.26.0": "the agent-hub release recorded with a database schema step",
   "src/cli/kimi-plugin.ts:manifest.version:1.0.0": "the version of the plugin manifest the hub writes, not the Kimi CLI",
   "src/cli/launch-line-plan.ts:LAUNCH_LINE_MIN_DAEMON:0.53.0": "the oldest agent-hub daemon a launch line may rest on (companion CLI contract v2), not an agent CLI",
   "src/adapters/definitions/native-cli-jcode-mcp.ts:targetEntry:0.62.0": "the agent-hub daemon release that switched the Jcode MCP entry to the relay launcher (#2137)",
