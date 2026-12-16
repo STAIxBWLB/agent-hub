@@ -345,6 +345,8 @@ export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void 
     const offered = offeredFacts || inboxHint ? { ...(offeredFacts ?? {}), text: [offeredFacts?.text, inboxHint].filter(Boolean).join("\n") } : undefined;
     // The decoded native read (agy view_file or read_file, as `Read`) is a peer fact: its target is observed before it runs and the
     // view moves after it. Nothing is offered here: agy's hook encodes an offer only on SessionStart/PreInvocation.
+    if (launch.active && current() && (native.event === "PreToolUse" || native.event === "PostToolUse"))
+      scope.tasks.skillReads?.hook(scope.turns.get(peer), native.phase, native.toolUseId, native.tool, native.input);
     if (scope.factsOn() && native.event === "PreToolUse") scope.factsFor(peer).preTool(peer, native.toolUseId, native.tool, native.input);
     if (scope.factsOn() && native.event === "PostToolUse") scope.factsFor(peer).postTool(peer, native.toolUseId, native.tool, native.input);
     return void reply({ ok: true, ...(offered ? { text: offered.text } : {}) });
@@ -634,6 +636,8 @@ export function factsMessage(scope: DaemonScope, m: ControlMessage): void {
       if (phase === "pre") scope.activeAt.set(peer, Date.now());
       queueMicrotask(() => tally(peer)); // after this call's own work below
     }
+    if (nativeClaude && nativePeer && nativePeer.sessionGeneration === scope.nativeTurnStart.get(peer)?.generation)
+      scope.tasks.skillReads?.hook(scope.turns.get(peer), phase, msg.toolUseId, tool, input);
     if (!scope.factsOn()) {
       if (nativeClaude && scope.editObservationOn(peer) && !reviewCaptureExcluded(tool, JSON.stringify(input ?? {}))) {
         scope.factSession(peer, sessionId);

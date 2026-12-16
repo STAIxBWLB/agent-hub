@@ -11,6 +11,8 @@
  * The hub's own local worker is absent too, because it receives the hub tools directly.
  */
 import { join } from "node:path";
+import { PLUGIN } from "./native-cli-claude-setup.ts";
+import { enabledUserPlugin } from "./native-policy-aux.ts";
 
 export const SKILL_HOSTS = ["codex", "kimi", "qwen", "jcode", "pi", "agy"] as const;
 export type SkillHost = (typeof SKILL_HOSTS)[number];
@@ -25,5 +27,21 @@ export function hostSkillDir(host: SkillHost, home: string, env: NodeJS.ProcessE
     case "jcode": return skills(env.JCODE_HOME?.trim() || join(base, ".jcode"));
     case "pi": return skills(env.PI_CODING_AGENT_DIR?.trim() || join(base, ".pi", "agent"));
     case "agy": return skills(base, ".gemini", "config");
+  }
+}
+
+// Only roots with an observable read channel. The managed Pi worker launches with --no-skills.
+export function peerSkillDirectory(kind: string, cwd: string, env: NodeJS.ProcessEnv, hooks: boolean): string | undefined {
+  const home = env.HOME;
+  if (!home) return;
+  if (kind === "codex" || kind === "agy" && hooks) return hostSkillDir(kind, home, env);
+  if (kind === "claude" && hooks) {
+    const plugin = enabledUserPlugin(env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude"), cwd, PLUGIN);
+    if (plugin) return join(plugin, "skills");
+  }
+  // The worker has no global user skills. The setup source is accessible only in a workspace containing it.
+  if (kind === "local") {
+    const root = join(import.meta.dir, "..", "..", "..", "plugins", "agent-hub", "skills");
+    if (root.startsWith(cwd + "/")) return root;
   }
 }

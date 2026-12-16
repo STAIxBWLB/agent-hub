@@ -1,3 +1,4 @@
+import { peerSkillDirectory } from "../adapters/definitions/native-cli-skills.ts";
 import { createDaemonStatus } from "./daemon-status.ts";
 import { createDaemonCodexAppserver, createDaemonLocalWorker } from "./daemon-peer-start.ts";
 import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
@@ -5287,6 +5288,14 @@ export async function startDaemon(opts: DaemonOptions) {
         }
         activateStagedSessionlessOrdinaryInput(e.peer, id);
         event({ type: "turn_start", peer: e.peer, turn: id });
+        tasks.skillReads.start(e.peer, turns.get(e.peer)!, () => {
+          const adapter = definitionOf(e.peer), cwd = executionRoot(e.peer);
+          if (!adapter || !isFixedBuiltinDefinition(adapter)) return { cwd };
+          const purpose = adapter.transport === "claude-channel" ? claudeLaunchProof.permissionLaunch(e.peer)?.hookPurpose : undefined;
+          const hooks = purpose === "facts" || purpose === "idle" || purpose === "facts-and-idle" || !!nativeHookLaunches.current(e.peer)?.active;
+          const env = { ...process.env, ...ctx.env, ...instanceAccountEnv(e.peer) };
+          return { cwd, directory: peerSkillDirectory(adapter.kind, cwd, env, hooks) };
+        }, event);
         // #1054: the turn that consumes a person's message starts a run; any later turn of an open run is a continuation. Never throws into the state tap.
         try {
           deliveredAwaitingTurn.delete(e.peer);
@@ -6555,6 +6564,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get writeStatus() { return writeStatus; },
   });
   const codexAppserverStart = createDaemonCodexAppserver({
+    get tasks() { return tasks; },
     get permissionMode() { return permissionMode; },
     get actionBudgets() { return actionBudgets; },
     get opts() { return opts; },
