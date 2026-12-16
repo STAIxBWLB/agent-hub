@@ -144,6 +144,17 @@ export function piCommand(explicit?: readonly string[]): string[] {
   return pin ? [pin.command] : ["pi"];
 }
 type CommandConfig = { codex_bin: string; jcode_cmd: string[]; qwen_cmd: string[]; pi?: { cmd?: string[] } };
+/** Config keys that select a gated CLI executable (`COMPAT[id].config`). */
+export const COMPAT_COMMAND_KEYS: readonly string[] = Object.freeze(
+  [...new Set((Object.values(COMPAT) as readonly CompatPolicy[]).map(policy => policy.config).filter((key): key is NonNullable<CompatPolicy["config"]> => key !== undefined))],
+);
+/**
+ * True when `id` currently resolves to a verified hub-owned install rather than an explicit project command or PATH
+ * executable. Checked synchronously on read (no subprocess), matching `readTrust()` (#2141).
+ */
+export function hubPinnedVerified(id: CompatId, config?: Pick<CommandConfig, "pi">, home?: string): boolean {
+  return id === "pi" && !config?.pi?.cmd?.length && !!readPiPin(COMPAT.pi.verified, home);
+}
 /** The configured executables the native gates use; the rest probe their PATH default. */
 export function configuredCommands(config: CommandConfig): Partial<Record<CompatId, readonly string[]>> {
   const out: Partial<Record<CompatId, readonly string[]>> = {};

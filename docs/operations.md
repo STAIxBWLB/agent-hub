@@ -870,10 +870,16 @@ install or pin update. It records an existing matching version without
 reinstalling it. Each version stays under `<hub home>/agents/pi/<version>/`, so
 an already running Pi keeps its executable.
 
-When `pi.cmd` is omitted, the hub starts the selected install. An explicit
-`pi.cmd` takes precedence. The command writes no project configuration. The
-doctor and CLI watch report the Pi version on PATH, the hub pin and the newest
-verified version. `ahub agents --json` reports the executable the hub selects.
+When `pi.cmd` is omitted, the hub starts the selected install on the next Pi
+start (`ahub pi`, or `ahub stop pi` then `ahub pi`) without restarting the hub,
+and live `agentDrift` status clears the resolved Pi drift without waiting for
+the next sweep. An explicit `pi.cmd` takes precedence; if a project sets one,
+removing it with `ahub settings edit config.local.json remove pi.cmd` (or
+editing the file and running `ahub settings reload`) switches to the hub pin on
+the next Pi start without restarting the hub and re-sweeps CLI drift.
+`ahub agents install pi` writes no project configuration. The doctor and CLI
+watch report the Pi version on PATH, the hub pin and the newest verified
+version. `ahub agents --json` reports the executable the hub selects.
 
 Before Pi is offered work as an owner, the hub checks that the selected model
 route answered within the last four minutes (#1973). In 0.61.0 the selection

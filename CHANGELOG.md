@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - The shipped AGENTS block states again that a hub task, review or budget event is checked against board, role and user scope before acting, that `[FYI]` is never used for a message asking for action, and that the hub reports completion to owners of overlapping tasks, within the 4,096 B default (hub task 1600, Refs #2211).
+- Installing a hub-pinned Pi release (`ahub agents install pi <version>`) now clears live `agentDrift` in a running hub without a restart, live-reloading CLI command settings (such as removing `pi.cmd`) re-sweeps drift, and the install receipt reports no-restart adoption and any overriding `pi.cmd` (Refs #843).
 
 ## 0.65.0
 

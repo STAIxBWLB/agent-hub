@@ -641,7 +641,7 @@ function describe(id) {
   const p = COMPAT[id];
   return `${p.referenceOnly ? `reference ${p.verified.join(", ")} (not verified)` : `verified ${p.verified.join(", ")}`}${p.line ? `; compatible: ${lineText(p.line)}` : ""}`;
 }
-var plain = (text) => text.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(text) ? text : undefined, COMPAT, referenceOnlyBad, INSTRUCTION_PROBED_VERSIONS, parts = (v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number), MAX_BYTES;
+var plain = (text) => text.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(text) ? text : undefined, COMPAT, referenceOnlyBad, INSTRUCTION_PROBED_VERSIONS, COMPAT_COMMAND_KEYS, parts = (v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number), MAX_BYTES;
 var init_compat = __esm(() => {
   init_project();
   init_pin();
@@ -813,6 +813,7 @@ var init_compat = __esm(() => {
   if (referenceOnlyBad.length)
     throw new Error(`COMPAT referenceOnly needs gate observe: ${referenceOnlyBad.join(", ")}`);
   INSTRUCTION_PROBED_VERSIONS = Object.freeze(["2.1.328", "2.1.329"]);
+  COMPAT_COMMAND_KEYS = Object.freeze([...new Set(Object.values(COMPAT).map((policy) => policy.config).filter((key) => key !== undefined))]);
   MAX_BYTES = 64 * 1024;
 });
 

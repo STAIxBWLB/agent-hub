@@ -47,6 +47,15 @@ export function piInstallReport(probePath = true): { detail: string; command?: s
     ...(pinned !== latest ? { command: `ahub agents install pi ${latest}` } : {}) };
 }
 
+export function piInstallReceiptLines(pinned: { version: string; command: string }, hasExplicitPiCmd: boolean): string[] {
+  return [
+    `Pi ${pinned.version} pinned at ${pinned.command}`,
+    hasExplicitPiCmd
+      ? "This project sets pi.cmd, which overrides the hub pin. To use the hub pin without restarting the hub, run: ahub settings edit config.local.json remove pi.cmd"
+      : "No hub restart is needed; the next Pi start (ahub pi) uses this pin.",
+  ];
+}
+
 const PROBE_OUTPUT_CAP = 64 * 1024;
 /** After the probe process ends, how long a descendant that kept the pipe open may still be read before the reader is cancelled. */
 const PROBE_EXIT_GRACE_MS = 250;

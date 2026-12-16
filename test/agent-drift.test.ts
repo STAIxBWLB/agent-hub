@@ -1,16 +1,21 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentVersions, agentVersionsAsync, type AgentVersionRow } from "../src/cli/agents.ts";
 import { paint } from "../src/cli/console-state.ts";
 import { renderStatus, statusAttention } from "../src/cli/output.ts";
-import { COMPAT, assessVersion, trustFile, writeTrust, type CompatId } from "../src/adapters/compat.ts";
+import { COMPAT, assessVersion, hubPinnedVerified, trustFile, writeTrust, type CompatId } from "../src/adapters/compat.ts";
 import { driftedAgents, noticeDrift, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { realPath } from "../src/hub/project.ts";
 import { writeRestartSnapshot } from "../src/hub/restart.ts";
+import { installPinnedPi } from "../src/pi/install.ts";
+import { PI_PACKAGE } from "../src/pi/pin.ts";
+import { gitProject } from "./fakes/git-project.ts";
 import { untilExpectTries600Sleep10P1 as until } from "./helpers/until.ts";
 
 
@@ -355,4 +360,114 @@ test("a daemon that starts inside a controlled recovery owes the first probe and
     expect(probes).toBe(1); // owed once, not every tick
     expect(JSON.parse(readFileSync(join(stateDir, "status.json"), "utf8")).agentDrift).toHaveLength(1);
   } finally { console_.close(); await daemon.stop(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+async function pinVerifiedPiFixture(home: string, version: string) {
+  const manifest = JSON.stringify({ name: PI_PACKAGE, version, bin: { pi: "cli.js" } });
+  const cli = `#!${process.execPath}\nconsole.log(${JSON.stringify(version)});\n`;
+  const data = Buffer.from(await new Bun.Archive({ "package/package.json": manifest, "package/cli.js": cli }, { compress: "gzip" }).bytes());
+  const integrity = "sha512-" + createHash("sha512").update(data).digest("base64");
+  const tarball = "https://registry.npmjs.org/pi-drift-fixture.tgz";
+  return installPinnedPi(version, {
+    home,
+    fetch: (async (url: string | URL | Request) =>
+      String(url) === tarball
+        ? new Response(new Uint8Array(data))
+        : Response.json({ name: PI_PACKAGE, version, dist: { tarball, integrity } })) as typeof fetch,
+    install: async (prefix: string) => {
+      const pkg = join(prefix, "node_modules", PI_PACKAGE);
+      mkdirSync(pkg, { recursive: true });
+      mkdirSync(join(prefix, "node_modules", ".bin"));
+      writeFileSync(join(pkg, "package.json"), manifest);
+      writeFileSync(join(pkg, "cli.js"), cli, { mode: 0o755 });
+      symlinkSync(join("..", PI_PACKAGE, "cli.js"), join(prefix, "node_modules", ".bin", "pi"));
+    },
+  });
+}
+
+test("hubPinnedVerified clears stale Pi drift without extra probes, and removing pi.cmd live re-sweeps drift", async () => {
+  const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-drift-pi-pin-"))), home = join(dir, "hub-home");
+  const prevHome = process.env.AGENTHUB_HOME;
+  process.env.AGENTHUB_HOME = home;
+  const drift = driftedAgents([row("pi", "refused", "9.9.9"), row("jcode", "in-line", "9.9.9")]);
+  expect(withCurrentTrust(drift, [], id => id === "pi").map(d => d.id)).toEqual(["jcode"]);
+  expect(hubPinnedVerified("pi", { pi: {} }, home)).toBe(false);
+  expect(hubPinnedVerified("qwen", { pi: {} }, home)).toBe(false);
+
+  const projectNoCmd = join(dir, "no-cmd"), stateNoCmd = join(projectNoCmd, ".agenthub/state");
+  mkdirSync(stateNoCmd, { recursive: true });
+  const clients: ControlClient[] = [];
+  const delivered: string[] = [];
+  let probes = 0;
+  let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  try {
+    daemon = await startDaemon({
+      cwd: projectNoCmd, stateDir: stateNoCmd, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
+      config: { ...DEFAULT_CONFIG, roles: { claude: ["planner"] }, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false } },
+      agentDrift: async () => { probes++; return [row("pi", "refused", "9.9.9")]; }, agentDriftEveryMs: 86_400_000,
+    });
+    const console_ = await ControlClient.connect(stateNoCmd, { role: "console" }); clients.push(console_);
+    await until(() => probes === 1, "initial drift probe");
+    const beforePin = (await console_.request({ t: "status" })).status as Parameters<typeof renderStatus>[0];
+    expect(beforePin.agentDrift).toEqual([{ id: "pi", version: "9.9.9", state: "refused", receipt: COMPAT.pi.receipt }]);
+
+    await pinVerifiedPiFixture(home, COMPAT.pi.verified.at(-1)!);
+    expect(hubPinnedVerified("pi", { pi: {} }, home)).toBe(true);
+    expect(hubPinnedVerified("pi", { pi: { cmd: ["pi"] } }, home)).toBe(false);
+
+    const afterPin = (await console_.request({ t: "status" })).status as Parameters<typeof renderStatus>[0];
+    expect(afterPin.agentDrift).toBeUndefined();
+    expect(statusAttention(afterPin).filter(item => item.text.startsWith("agent CLI"))).toEqual([]);
+    expect(probes).toBe(1);
+
+    const planner = await ControlClient.connect(stateNoCmd, { role: "peer", peer: "claude" }); clients.push(planner);
+    planner.onPush = message => {
+      if (message.t !== "deliver") return;
+      for (const env of message.envs as { body: string }[]) if (env.body.startsWith("Agent CLI drift:")) delivered.push(env.body);
+      void (async () => {
+        await planner.request({ t: "delivery_receipt", deliveryId: message.deliveryId, generation: message.generation, state: "accepted" });
+        await planner.request({ t: "delivery_complete", deliveryId: message.deliveryId, generation: message.generation });
+      })();
+    };
+    await Bun.sleep(1300);
+    expect(delivered).toEqual([]);
+    for (const client of clients.splice(0)) client.close();
+    await daemon.stop();
+    daemon = undefined;
+
+    const projectWithCmd = join(dir, "with-cmd"), stateWithCmd = join(projectWithCmd, ".agenthub/state");
+    mkdirSync(stateWithCmd, { recursive: true });
+    gitProject(projectWithCmd);
+    writeFileSync(join(projectWithCmd, ".agenthub/config.local.json"), JSON.stringify({
+      roles: { claude: ["planner"] },
+      memory: { enabled: false },
+      pi: { cmd: [join(dir, "unverified-pi")] },
+    }, null, 2));
+    probes = 0;
+    daemon = await startDaemon({
+      cwd: projectWithCmd, stateDir: stateWithCmd, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
+      agentDrift: async () => { probes++; return [row("pi", "refused", "9.9.9")]; }, agentDriftEveryMs: 86_400_000,
+    });
+    const editorClient = await ControlClient.connect(stateWithCmd, { role: "console" }); clients.push(editorClient);
+    await until(() => probes === 1, "explicit pi.cmd initial drift probe");
+    // Explicit pi.cmd overrides the hub pin, so Pi drift remains active until pi.cmd is removed.
+    const whileExplicit = (await editorClient.request({ t: "status" })).status as Parameters<typeof renderStatus>[0];
+    expect(whileExplicit.agentDrift).toHaveLength(1);
+
+    const editView = await editorClient.request({ t: "config_edit_get" });
+    const removed = await editorClient.request({
+      t: "config_edit_apply",
+      edit: { file: "config.local.json", revision: editView.revisions["config.local.json"], set: [{ path: ["pi", "cmd"], value: null }] },
+      confirm: "pi.cmd",
+    });
+    expect(removed.ok).toBe(true);
+    await until(() => probes === 2, "removing pi.cmd triggers a live drift resweep");
+    const afterRemove = (await editorClient.request({ t: "status" })).status as Parameters<typeof renderStatus>[0];
+    expect(afterRemove.agentDrift).toBeUndefined();
+  } finally {
+    for (const client of clients) client.close();
+    await daemon?.stop();
+    if (prevHome === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = prevHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

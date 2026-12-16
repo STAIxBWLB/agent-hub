@@ -1,5 +1,5 @@
 import { MERGE_READBACK_INTERVAL_MS } from "./sdlc-merge.ts";
-import { configuredCommands } from "../adapters/compat.ts";
+import { configuredCommands, hubPinnedVerified } from "../adapters/compat.ts";
 import { agentVersionsAsync } from "../cli/agents.ts";
 import { driftedAgents, noticeDrift, withCurrentTrust, type DriftedAgent } from "./agent-drift.ts";
 import { type Board } from "./board.ts";
@@ -36,8 +36,9 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
   let agentDriftRunning = false;
   // The first probe is owed until one has run: a daemon that starts in recovery skips it, and the tick runs it once the hold releases.
   let agentDriftOwed = true;
+  const currentAgentDrift = () => withCurrentTrust(agentDrift, undefined, id => hubPinnedVerified(id, scope.config));
   // A planner that is not attached yet gets it from the tick as soon as it is; a recorded marker is never sent twice.
-  const offerAgentDrift = () => noticeDrift(withCurrentTrust(agentDrift), {
+  const offerAgentDrift = () => noticeDrift(currentAgentDrift(), {
     record: marker => scope.board.recordAgentDriftNotice(marker), forget: marker => scope.board.forgetAgentDriftNotice(marker),
     planners: scope.plannerPeers, isRostered: peer => scope.bus.isRostered(peer), publish: env => scope.bus.publish(env),
   });
@@ -53,6 +54,10 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
       offerAgentDrift();
       scope.writeStatus();
     } catch { scope.log("agent CLI drift sweep failed; run ahub agents"); } finally { agentDriftRunning = false; }
+  };
+  const resweepAgentDrift = () => {
+    agentDriftOwed = true;
+    void sweepAgentDrift();
   };
   const sweepAcceptedChannelDeliveries = () => {
     if (!scope.ready || scope.stopping || scope.recoveryActive()) return;
@@ -110,12 +115,13 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
     paneTick,
     sweepAcceptedChannelDeliveries,
     sweepAgentDrift,
+    resweepAgentDrift,
     get agentDriftOwed() { return agentDriftOwed; },
     set agentDriftOwed(value: typeof agentDriftOwed) { agentDriftOwed = value; },
     get agentDrift() { return agentDrift; },
     set agentDrift(value: typeof agentDrift) { agentDrift = value; },
     offerAgentDrift,
-    currentAgentDrift: () => withCurrentTrust(agentDrift),
+    currentAgentDrift,
     get mergeReadbackPass() { return mergeReadbackPass; },
     set mergeReadbackPass(value: typeof mergeReadbackPass) { mergeReadbackPass = value; },
     paneWatch,

@@ -1,3 +1,4 @@
+import { COMPAT_COMMAND_KEYS } from "../adapters/compat.ts";
 import type { ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 import type { LimitsConfig } from "./limits.ts";
 import type { ConfigLayer } from "./config.ts";
@@ -69,6 +70,7 @@ interface DaemonConfigurationScope {
   readonly rescheduleSchedules: () => void;
   readonly rescheduleSweep: () => void;
   readonly resolvedProfile: ProjectProfile;
+  readonly resweepAgentDrift?: () => void;
   retainedConfig: { key: string; reason: string; }[];
   readonly retainedConfigAfterReload: (sources: ConfigSources, fileConfig: HubConfig, rejected: readonly { key: string; reason: string; }[], scope?: string) => { key: string; reason: string; }[];
   readonly rosterChanging: string | undefined;
@@ -350,6 +352,7 @@ export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
       const failure = refusal ? `${fingerprint}:${refusal}` : undefined;
       if (failure && ports.lastReloadFailure !== failure) { try { ports.notify(`config retained: ${ports.retainedConfig.map(item => item.key).join(", ")}; run ahub settings reload`); } catch { ports.log("configuration retained notice unavailable"); } }
       ports.lastReloadFailure = failure;
+      if (changes.some(change => change.applies !== "restart" && COMPAT_COMMAND_KEYS.includes(change.key))) ports.resweepAgentDrift?.();
       ports.writeStatus();
       const applied = [...changes.filter(change => change.applies !== "restart").map(change => change.key), ...routingChanges.filter(key => configApply(key).applies !== "restart")];
       return { ok: true, applied, pendingRestart: ports.pendingRestart, rejected: prepared.rejected,

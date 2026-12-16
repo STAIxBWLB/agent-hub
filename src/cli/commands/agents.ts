@@ -1,4 +1,4 @@
-import { runAgents } from "../agents.ts";
+import { piInstallReceiptLines, runAgents } from "../agents.ts";
 import { renderLifecycleReceipt } from "../reset-output.ts";
 import { runAgentsLatest } from "../agents-latest.ts";
 import { runAgentsAdd, runAgentsPresets } from "../agents-presets.ts";
@@ -19,7 +19,7 @@ export function run(context: CommandContext) {
   return runAgents(args, commands, fail);
 }
 
-async function installPi(args: string[], { fail, printOutput }: CommandContext): Promise<void> {
+async function installPi(args: string[], { cwd, fail, printOutput }: CommandContext): Promise<void> {
   const [kind, requested, ...rest] = args;
   const version = requested ?? newestVerifiedPiVersion();
   if (kind !== COMPAT.pi.probe[0] || rest.length || !(COMPAT.pi.verified as readonly string[]).includes(version)) {
@@ -28,7 +28,9 @@ async function installPi(args: string[], { fail, printOutput }: CommandContext):
   try {
     const { installPinnedPi } = await import("../../pi/install.ts");
     const pinned = await installPinnedPi(version);
-    printOutput(renderLifecycleReceipt({ title: "Pi install", lines: [`Pi ${pinned.version} pinned at ${pinned.command}`] }), false);
+    let hasExplicitPiCmd = false;
+    try { hasExplicitPiCmd = !!loadConfig(cwd).pi.cmd?.length; } catch { /* outside a project or unreadable config never blocks install */ }
+    printOutput(renderLifecycleReceipt({ title: "Pi install", lines: piInstallReceiptLines(pinned, hasExplicitPiCmd) }), false);
   } catch {
     fail(`Pi ${version} install could not be verified. Check the registry and matching install files, then retry with ahub agents install pi ${version}.`);
   }

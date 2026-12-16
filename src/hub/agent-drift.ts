@@ -29,13 +29,20 @@ export function driftedAgents(rows: readonly AgentVersionRow[]): DriftedAgent[] 
  * #2141: the probed versions with this machine's trust record as it is now. The record changes between sweeps
  * (`ahub agents trust`), so a kept row is judged again when it and the record disagree. Reads the record once per call.
  */
-export function withCurrentTrust(drift: readonly DriftedAgent[], trusted: readonly TrustEntry[] = readTrust()): DriftedAgent[] {
-  return drift.map(agent => {
+export function withCurrentTrust(
+  drift: readonly DriftedAgent[],
+  trusted: readonly TrustEntry[] = readTrust(),
+  pinned: (id: CompatId) => boolean = () => false,
+): DriftedAgent[] {
+  const out: DriftedAgent[] = [];
+  for (const agent of drift) {
+    if (pinned(agent.id)) continue;
     const isTrusted = trusted.some(entry => entry.id === agent.id && entry.version === agent.version);
-    if (isTrusted === (agent.state === "trusted")) return agent;
+    if (isTrusted === (agent.state === "trusted")) { out.push(agent); continue; }
     const { state } = assessVersion(agent.id, agent.version, trusted);
-    return state === "trusted" || state === "in-line" || state === "refused" ? { ...agent, state } : agent;
-  });
+    out.push(state === "trusted" || state === "in-line" || state === "refused" ? { ...agent, state } : agent);
+  }
+  return out;
 }
 
 /** Durable key of one notice: the (id, version) and the planner it was queued for. */
