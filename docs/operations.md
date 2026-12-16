@@ -4623,7 +4623,7 @@ evidence and covering-spec read telemetry. Its daemon refuses an
 Recovery to it is refused once a lineage link carries an observed turn, which
 any attributed task turn can record whatever the client requested; projects
 with only declared links stay eligible. The new `skill_read` and `spec_read`
-export rows appear without opt-in, and Agent Server 0.7.0 rejects them. See the
+export rows (`ahub export --format jsonl --read-only`) appear without opt-in, and Agent Server 0.7.0's collector rejects them. See the
 [upgrade notes](quickstart.md#upgrading-to-0650) before upgrading or rolling back.
 
 For 0.64.x, N-1 is 0.63.0,

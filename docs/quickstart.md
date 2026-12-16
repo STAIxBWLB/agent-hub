@@ -112,7 +112,7 @@ Check that only the intended managed ranges changed. Text you keep inside the ma
 
 Decision profiles and the `[lean]` evidence are opt-in and stay off by default. `hub.db` gains an additive spec read ledger and a lineage turn column, which 0.64.0 ignores after a rollback.
 
-Without any opt-in, `ahub events export` gains `skill_read` rows from ordinary task turns and `spec_read` rows from covering-spec notices, both under `agent-hub.events-export/v1` (see [the export](events.md#read-only-event-export)). A collector that refuses unknown kinds or fields stops at them: Agent Server 0.7.0 rejects the whole page that `asrv push --ahub` sends. A 0.64.0 export CLI skips them as unparsed and moves its cursor past them, so they are lost to it. Before upgrading, pause such a collector or check that both the collector and its server accept the new kinds.
+Without any opt-in, `ahub export --format jsonl --read-only` gains `skill_read` rows from ordinary task turns and `spec_read` rows from covering-spec notices, both under `agent-hub.events-export/v1` (see [the export](events.md#read-only-event-export)). A collector that refuses unknown kinds or fields stops at them: Agent Server 0.7.0's `asrv push --ahub` refuses the whole page while parsing it locally, before anything reaches its server. A 0.64.0 export CLI skips them as unparsed and moves its cursor past them, so they are lost to it. Before upgrading, pause such a collector or check that both the collector and its server accept the new kinds.
 
 Before rolling back to 0.64.0:
 
