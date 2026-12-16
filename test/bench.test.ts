@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { appendBench, armRuns, measures, BENCH_SCHEMA, benchCompare, benchCsv, benchReport, CSV_COLUMNS, MIN_ATTEMPTS, parseSuite, readRuns, runFile, runSummary, sameSuite, type Attempt, type Outcome } from "../src/hub/bench.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 import { benchPreflight, defaultIo, metricsOf, reset, runBench, type BenchIo } from "../src/cli/bench.ts";
@@ -416,7 +417,7 @@ test("a run whose runner died without an end record reads interrupted; the dashb
   const stateDir = join(temp("ui"), "state");
   mkdirSync(stateDir);
   try {
-    const daemon = await startDaemon({ cwd: process.cwd(), stateDir, projectId: "p-ui", instanceId: "i-ui", controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false } } });
+    const daemon = await startDaemon({ cwd: process.cwd(), sdlc: sdlcConfig({ mode: "advise" }), stateDir, projectId: "p-ui", instanceId: "i-ui", controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false } } });
     cleanup.push(() => daemon.stop());
     const console_ = await ControlClient.connect(stateDir, { role: "console" });
     cleanup.push(() => console_.close());

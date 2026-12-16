@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { allowed, isInternal, startEgressProxy, type EgressProxy } from "../src/local/proxy.ts";
 
 // issue #65: the local worker's commands reach the network only through this allowlisting CONNECT proxy.
@@ -75,7 +76,7 @@ test("the proxy tunnels to an allowed target and refuses the rest, logging each 
 test("the hub runs the proxy only with bash_network true, and closes it when it stops", async () => {
   const start = async (bash_network: boolean | "direct") => {
     const stateDir = mkdtempSync(join(tmpdir(), "agenthub-egress-hub-"));
-    const daemon = await startDaemon({ cwd: process.cwd(), projectId: "egress", instanceId: `egress-${Math.random()}`, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, local: { ...DEFAULT_CONFIG.local, bash_network, network_allow: ["x.example"] } } });
+    const daemon = await startDaemon({ cwd: process.cwd(), sdlc: sdlcConfig({ mode: "advise" }), projectId: "egress", instanceId: `egress-${Math.random()}`, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, local: { ...DEFAULT_CONFIG.local, bash_network, network_allow: ["x.example"] } } });
     return { daemon, log: () => readFileSync(join(stateDir, "hub.log"), "utf8") };
   };
   const on = await start(true);
