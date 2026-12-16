@@ -17,8 +17,8 @@
       "bytes": 73838
     },
     "scripts/benchmarks/routing-corpus.json": {
-      "lines": 1112,
-      "bytes": 25031
+      "lines": 1104,
+      "bytes": 24844
     },
     "scripts/benchmarks/study_audit.py": {
       "lines": 828,
@@ -29,8 +29,8 @@
       "bytes": 93492
     },
     "scripts/inventory-hardcoded-values.baseline.json": {
-      "lines": 960,
-      "bytes": 79263
+      "lines": 922,
+      "bytes": 76112
     },
     "scripts/inventory-hardcoded-values.classifications.json": {
       "lines": 3415,
@@ -121,8 +121,8 @@
       "bytes": 89368
     },
     "src/hub/routing.ts": {
-      "lines": 870,
-      "bytes": 64538
+      "lines": 859,
+      "bytes": 63249
     },
     "src/hub/sdlc.ts": {
       "lines": 891,
@@ -142,7 +142,7 @@
     },
     "src/pet/characters.ts": {
       "lines": 1438,
-      "bytes": 35039
+      "bytes": 35032
     },
     "src/rooms/link.ts": {
       "lines": 1110,
@@ -150,11 +150,7 @@
     },
     "src/rooms/service.ts": {
       "lines": 919,
-      "bytes": 63939
-    },
-    "src/rooms/store.ts": {
-      "lines": 1611,
-      "bytes": 150179
+      "bytes": 63925
     },
     "src/ui/index.html": {
       "lines": 3356,
