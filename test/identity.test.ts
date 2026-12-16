@@ -160,12 +160,16 @@ test("release authorization admits only the conductor class while live-test stil
 });
 
 test("#2245: every inventoried preview form is allowed, its apply twin keeps its class, and the refusal names the preview it will accept", () => {
+  // The printed line is shell text: shellArgument quotes only what a shell would split or expand, so the words are read the way a POSIX shell passes them (single quotes stripped, none of these values carry one).
+  const shellWords = (line: string): string[] => (line.match(/'[^']*'|[^ ]+/g) ?? []).map(word => word.startsWith("'") ? word.slice(1, -1) : word);
   // The preview the apply form's refusal prints is built from the caller's own words, so following it never lands on a second refusal.
   for (const [command, args, preview] of [
     ["init", ["--yes", "--profile", "dev"], "ahub init --profile dev --dry-run"],
     ["settings", ["set", "research.enabled", "true", "--now"], "ahub settings set research.enabled true --preview"],
     ["settings", ["set", "roster.kimi", "false", "--now"], "ahub settings set roster.kimi false --preview"],
-    ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--yes"], "ahub settings edit sdlc.toml set mode \"off\" --preview"],
+    ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--yes"], "ahub settings edit sdlc.toml set mode '\"off\"' --preview"],
+    // A two-word reason stays one operand on the printed line, or following it would add operands the form refuses.
+    ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--reason", "mode reset by review", "--yes"], "ahub settings edit sdlc.toml set mode '\"off\"' --reason 'mode reset by review' --preview"],
     ["sdlc", ["merge", "1", "--yes"], "ahub sdlc merge 1 --dry-run"],
     ["releases", ["prune", "--apply"], "ahub releases prune"],
     ["doctor", ["--orphans", "--kill", "--json"], "ahub doctor --orphans --json"],
@@ -173,7 +177,7 @@ test("#2245: every inventoried preview form is allowed, its apply twin keeps its
   ] as [string, string[], string][]) {
     expect(peerPreviewAlternative(command, args)).toBe(preview);
     expect(classifyPeerCommand(command, args)).not.toBe("allowed"); // the applying form keeps the class its own branch gives it
-    expect(classifyPeerCommand(command, preview.split(" ").slice(2))).toBe("allowed"); // the printed line runs as itself
+    expect(classifyPeerCommand(command, shellWords(preview).slice(2))).toBe("allowed"); // the printed line runs as itself
   }
   // No preview form, or a built form that would still be refused: the refusal names nothing rather than a second refusal.
   for (const [command, args] of [
@@ -197,6 +201,19 @@ test("#2245: every inventoried preview form is allowed, its apply twin keeps its
 
 // #812 Allowed (round 2): only the forms the daemon admits for a tools connection; every demoted row sits in its command's block as a console expectation.
 
+test("#2245: a native launcher's own preview arm is allowed, and its start keeps the class beside an apply flag or for local", () => {
+  // Each builtin entry but `local` prints the launch it would use on --print-command/--dry-run and starts nothing; a configured kind prints through its own entry.
+  for (const kind of ["claude", "codex", "kimi", "pi", "qwen", "jcode", "agy"]) {
+    for (const flag of ["--print-command", "--dry-run"]) expect(classifyPeerCommand(kind, [flag])).toBe("allowed");
+    expect(classifyPeerCommand(kind, [])).toBe("conductor");
+    expect(classifyPeerCommand(kind, ["--dry-run", "--yes"])).toBe("conductor"); // a preview beside an apply flag is not the preview form
+  }
+  expect(classifyPeerCommand("local", ["--dry-run"])).toBe("conductor"); // local carries no preview arm, so neither flag demotes it
+  expect(classifyPeerCommand("local", ["--print-command"])).toBe("conductor");
+  expect(classifyPeerCommand("pause", ["kimi"])).toBe("conductor");
+  expect(classifyPeerCommand("resume", ["kimi"])).toBe("conductor");
+});
+
 // queue list, bare roster (+ display flags), settings/list/get, sdlc status|explain|queue|release|costs|metrics, release show, backlog list and release list need a daemon check (#812 follow-up).
 const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = [
   ["doctor", [], "allowed"],
@@ -205,7 +222,7 @@ const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = 
   ["doctor", ["--color=always"], "allowed"],
   ["doctor", ["--stale-anchors"], "allowed"],
   ["doctor", ["--stale-anchors", "--json"], "allowed"],
-  ["doctor", ["--orphans"], "allowed"], // #2245: the orphan report without --kill reads the process table and kills nothing
+  ["doctor", ["--orphans"], "allowed"], // #2245: the orphan report without --kill lists the registrations and reads no process table
   ["doctor", ["--orphans", "--json"], "allowed"],
   ["doctor", ["--orphans", "--kill", "--json"], "conductor"], // #818 routes doctor orphans kill to the conductor
   ["queue", ["list"], "allowed"],

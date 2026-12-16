@@ -1,6 +1,7 @@
 import { conductorOperation, operationalRosterSettingKey, operationalSettingKey, OPERATIONAL_PERSON_GUIDANCE } from "../hub/operational-authority.ts";
 import { nativeCliMarkerPeer } from "../adapters/definitions/native-identity-defaults.ts";
 import { recoveryPresentationFlag } from "./recovery-presentation-options.ts";
+import { shellQuote } from "./shell-quote.ts";
 import { parseSettingsEditArgs } from "./settings-edit.ts";
 import { declaredKind } from "../adapters/declaration-resolution.ts";
 import { NATIVE_ADAPTER_POLICY } from "../adapters/definitions/native-adapter-policy.ts";
@@ -153,6 +154,15 @@ const peerReadForms: Readonly<Record<string, Readonly<Record<string, PeerReadFor
  */
 const peerApplyFlags = ["--yes", "--apply", "--confirm", "--kill", "--now"] as const;
 const hasPeerApplyFlag = (arg: string): boolean => peerApplyFlags.some((flag) => arg === flag || arg.startsWith(`${flag}=`));
+
+/**
+ * #2245: a native launcher carries its own preview arm, so it is not in the table below. `--print-command` or `--dry-run` prints the argv it
+ * would use and starts nothing (`src/cli/native-cli-entry-*.ts`, `src/adapters/agy/entry.ts`). `local` has no such arm and keeps its class; a
+ * catalog kind outside the builtin set prints through `configured-pull-entry.ts` / `configured-acp-entry.ts`, both of which return before the
+ * version probe and before `connect()`.
+ */
+const nativePreviewKinds = new Set(["claude", "codex", "kimi", "pi", "qwen", "jcode", "agy"]);
+const hasNativePreviewForm = (kind: string): boolean => nativePreviewKinds.has(kind) || !isBuiltinAdapterKind(kind);
 
 /**
  * #2245: the preview form of a command that has one — the same command computing what it would do and applying nothing.
@@ -315,15 +325,23 @@ export function classifyPeerCommand(command: string, args: readonly string[], ca
   if ((command === "upgrade" || command === "restart") && !args.includes("--yes") && args.includes("--dry-run")
     && readFormArgs(args.filter((arg) => arg !== "--dry-run"), { valueFlags: ["--to"] })) return "allowed"; // a preview that applies nothing; --yes stays console
   if (isPeerReadForm(command, args)) return "allowed"; // exact read forms; every mutating neighbour remains below its existing authority gate
+  // #2245: the native launchers' own preview arms are pure too, so an agent shell reaches them. Without the preview flag, or with an apply
+  // flag beside it, the launcher keeps the class its branch gives it.
+  if (native && hasNativePreviewForm(command) && !args.some(hasPeerApplyFlag)
+    && (args.includes("--print-command") || args.includes("--dry-run"))) return "allowed";
   if (native || ["pause", "resume"].includes(command)) return "conductor";
   if (command === "board" && args[0] === "import") return "console";
   if (["help", "version", "--version", "completion", "say", "status", "pet", "board", "report", "usage", "turns", "review", "remember", "facts", "check-path"].includes(command)) return "allowed";
   return "console";
 }
 
+/** A bare word stays as typed; anything a shell would split or expand is quoted, so the printed line is the argument the form validated. */
+const shellArgument = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : shellQuote(value);
+
 /**
  * #2245: the preview argv an apply-form refusal names, built from the caller's own arguments: the apply flags are dropped and the form's preview
- * flag is added, so the line is copy-pasteable and complete. `undefined` when the command has no preview form, or when the built form would still be
+ * flag is added, so the line is copy-pasteable and complete. An argument that needs quoting keeps its own words (a two-word `--reason`, a JSON
+ * value) instead of splitting into extra operands. `undefined` when the command has no preview form, or when the built form would still be
  * refused (an unknown flag, a value torn from its flag), so a refusal never sends an agent to a second refusal.
  */
 export function peerPreviewAlternative(command: string, args: readonly string[]): string | undefined {
@@ -333,7 +351,7 @@ export function peerPreviewAlternative(command: string, args: readonly string[])
   const form = subs[first === undefined || first.startsWith("--") ? "" : first];
   if (form === undefined) return undefined;
   const preview = [...args.filter((arg) => !hasPeerApplyFlag(arg)), ...(form.required ?? []).filter((flag) => !args.includes(flag))];
-  return isPeerPreviewForm(command, preview) ? `ahub ${[command, ...preview].join(" ")}` : undefined;
+  return isPeerPreviewForm(command, preview) ? `ahub ${[command, ...preview].map(shellArgument).join(" ")}` : undefined;
 }
 
 /** No argument text is included: notices and refusal logs must not copy task text or credentials. */
