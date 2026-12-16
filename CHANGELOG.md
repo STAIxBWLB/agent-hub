@@ -5,7 +5,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - In `[lean]` advise mode, public review briefs and `ahub sdlc check` show cached quality counts without waiting for alean. When the engine is missing, available file and line counts still appear (Refs #2219).
-- Set `[lean] mode = "advise"` to show changed-line definitions from alean 0.5.0 in public review briefs. This optional evidence defaults to off and leaves review coverage, approvals and memory lookups unchanged (Refs #2190).
+- Set `[lean] mode = "advise"` to show changed-line definitions from alean 0.5.0 in public review briefs. This optional evidence defaults to off and leaves review coverage and approvals unchanged (Refs #2190).
+- In `[lean]` advise mode, memory checks symbol files and call neighbours with alean 0.5.0 or later. `ahub doctor --stale-anchors` confirms qualified names in their file and keeps misses unknown when a scan skipped files (Refs #2220).
 - A hub whose project is not admitted to the active sync placement inventory now says so and names the admission step instead of a generic memory-profile failure; `ahub status`, `ahub doctor` and `ahub memory profile-check` show the same cause, and the profile-check headline counts unbound hubs while its exit code stays 0 for that fail-open state (Refs #2155).
 - New projects get shorter Hub and design-spec instructions within a combined 4,096-byte default. Existing projects can preview the refresh with `ahub init --dry-run` and apply it with `ahub init --yes` (Refs #2211).
 - Research and events exports now show which available skills peers read, using hashed ids and read ratios. Peers without a usable read signal report `unobserved`. Private observations keep counts only (Refs #1732).

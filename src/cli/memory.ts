@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { CodeFacts } from "../hub/code-facts.ts";
+import { loadSdlc } from "../hub/sdlc.ts";
 import { HUB_DB_BUSY_TIMEOUT_MS } from "../hub/db-timeout.ts";
 import { hubGitEnv, hubGitSync } from "../hub/git.ts";
 import { stateDirFor, ControlClient } from "../hub/control-client.ts";
@@ -433,10 +434,11 @@ export async function memoryStaleAnchorsCommand(cwd: string, opts: StaleAnchorCo
     });
     const facts = opts.facts ?? (ownedFacts = opts.createFacts?.() ?? new CodeFacts({ timeoutMs: MEMORY_SYMBOL_START_BUDGET_MS }));
     const binding = context.binding;
-    return await memoryStaleAnchors({ cwd, project, store: context.store, head, now: opts.now, taskPrivacy, publicMetadataText,
+    const lean = loadSdlc(cwd).lean?.mode === "advise";
+    return await memoryStaleAnchors({ cwd, project, lean, store: context.store, head, now: opts.now, taskPrivacy, publicMetadataText,
       assertCurrent: () => binding.assertCurrent(),
       context: () => ({ cwd, project, repo: project, deny: config().local.deny, allowed: publicMetadataText }),
-      exists: (repo, at, name) => facts.exists(repo, at, name),
+      exists: (repo, at, name, file, current) => lean ? facts.exists(repo, at, name, { lean, file, current }) : facts.exists(repo, at, name),
       finishQueries: async () => { if (ownedFacts) { await ownedFacts.close(); ownedFacts = undefined; } } });
   } catch { return unavailableMemoryStaleAnchors(); }
   finally {

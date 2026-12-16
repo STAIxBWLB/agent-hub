@@ -14,15 +14,18 @@ export interface LeanPrimitives {
   pathName: (value: unknown) => value is string;
 }
 
-export interface LeanPrContextInvocation {
+export interface LeanLauncher {
   root: string;
   bin: string;
   target: string;
+  stamp: string;
+  current?: () => boolean;
+}
+
+interface LeanPrContextInvocation extends LeanLauncher {
   args: string[];
   identity: string;
   reviewable: Set<string>;
-  stamp: string;
-  current?: () => boolean;
 }
 
 export interface LeanPrContextValue {
@@ -52,17 +55,21 @@ export function prepareLeanPrContext(repo: string, root: string, base: string, h
   if (!SHA.test(base) || !SHA.test(head) || !reviewable.length || reviewable.some(path => !primitives.pathName(path))) throw Error();
   const canonicalRepo = realPath(repo), canonicalRoot = realPath(root);
   if (canonicalRepo !== canonicalRoot) throw Error();
-  const bin = Bun.which("alean", { PATH: env.PATH });
-  if (!bin || !isAbsolute(bin)) throw Error();
-  const target = realPath(bin);
+  const { bin, target, stamp } = prepareLeanLauncher(canonicalRoot, env);
   const paths = [...new Set(reviewable)].sort();
-  const stamp = executableStamp(canonicalRoot, bin, target);
   // The two caches keep a fixed-size key even for packets with hundreds of long paths.
   const identity = sha256Hex(JSON.stringify(["alean 0.5.0", "pr-context", "changed-lines", canonicalRoot, base, head, paths, stamp]));
   return { root: canonicalRoot, bin, target, args: ["facts", "pr-context", base, "--rev", head, "--root", canonicalRoot, "--changed-lines"], identity, reviewable: new Set(paths), stamp };
 }
 
-export function leanPrContextCurrent(input: LeanPrContextInvocation): boolean {
+export function prepareLeanLauncher(root: string, env: NodeJS.ProcessEnv): LeanLauncher {
+  const bin = Bun.which("alean", { PATH: env.PATH });
+  if (!bin || !isAbsolute(bin)) throw Error();
+  const target = realPath(bin);
+  return { root, bin, target, stamp: executableStamp(root, bin, target) };
+}
+
+export function leanPrContextCurrent(input: LeanLauncher): boolean {
   try {
     return (!input.current || input.current()) && realPath(input.root) === input.root && realPath(input.bin) === input.target
       && executableStamp(input.root, input.bin, input.target) === input.stamp;
@@ -75,6 +82,12 @@ export function screenLeanSymbols(value: LeanPrContextValue, allowed?: (text: st
   return { items, complete: value.complete && items.length === value.items.length };
 }
 
+export function leanSkipped(value: unknown): boolean {
+  const skipped = object(value);
+  if (!skipped || Object.keys(skipped).length !== SKIPPED.length || SKIPPED.some(key => !count(skipped[key]))) throw Error();
+  return SKIPPED.some(key => skipped[key] !== 0);
+}
+
 export function decodeLeanPrContext(raw: string, input: LeanPrContextInvocation, base: string, head: string, primitives: LeanPrimitives): LeanPrContextValue {
   if (Buffer.byteLength(raw) > primitives.maxOutput) throw Error();
   const value = object(JSON.parse(raw)), query = object(value?.query), skipped = object(value?.skipped);
@@ -82,8 +95,7 @@ export function decodeLeanPrContext(raw: string, input: LeanPrContextInvocation,
     || Object.keys(value).some(key => !["v", "kind", "query", "status", "root", "head", "engine", "symbols", "floor", "base", "skipped"].includes(key))
     || Object.keys(query).length !== 3 || query.verb !== "pr-context" || query.arg !== base || query.scope !== "changed-lines"
     || value.root !== input.root || realPath(value.root) !== input.root || value.head !== head || value.base !== base || value.engine !== "native 0.5.0" || value.floor !== true
-    || !Array.isArray(value.symbols) || value.symbols.length > primitives.maxSymbols
-    || Object.keys(skipped).length !== SKIPPED.length || SKIPPED.some(key => !count(skipped[key]))) throw Error();
+    || !Array.isArray(value.symbols) || value.symbols.length > primitives.maxSymbols) throw Error();
   const items = value.symbols.map(rawSymbol => {
     const symbol = object(rawSymbol);
     if (!symbol || Object.keys(symbol).some(key => !["name", "kind", "path", "line", "end_line", "ambiguous"].includes(key))
@@ -91,5 +103,5 @@ export function decodeLeanPrContext(raw: string, input: LeanPrContextInvocation,
       || !count(symbol.line) || symbol.line < 1 || !count(symbol.end_line) || symbol.end_line < symbol.line || typeof symbol.ambiguous !== "boolean") throw Error();
     return { name: symbol.name, kind: symbol.kind, path: symbol.path, line: symbol.line, endLine: symbol.end_line, ambiguous: symbol.ambiguous, change: "unknown" as const };
   });
-  return { items, complete: SKIPPED.every(key => (skipped[key] ?? 0) === 0) };
+  return { items, complete: !leanSkipped(skipped) };
 }

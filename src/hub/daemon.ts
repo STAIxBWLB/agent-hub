@@ -1287,6 +1287,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const taskNodes = (t: { id?: number; created?: number; title?: string; refs: { paths?: string[] }; plan?: { paths?: string[]; symbols?: string[] } }) =>
     taskMemoryQueryNodes({ ...t, title: t.title ?? "" }, { cwd: opts.cwd, project: memoryProject, repo: memoryRepo, deny: config.local.deny });
 
+  const leanMemory = lifecycleConfig.lean?.mode === "advise";
   const memoryCodeCache = new Map<string, { code: import("./memory-code-overlay.ts").MemoryCodeOverlay; proof: MemoryCodeHead; expires: number }>();
   const memoryCodeProofs = new Map<string, MemoryCodeHead>();
   const memoryCodeSeeds = new WeakMap<object, Set<string>>();
@@ -1305,7 +1306,9 @@ export async function startDaemon(opts: DaemonOptions) {
       head: () => head,
       valid: () => { checkMemory(); return !stopping && valid() && proof.current() === head; },
       publicMetadataText: text => tasks.publicMetadataText(text) && boundedSafe(text),
-      neighbours: (root, head, selector, depth) => codeFacts.neighbours(root, head, selector, depth, { priority: "optional" }),
+      lean: leanMemory,
+      neighbours: (root, head, selector, depth, current) => codeFacts.neighbours(root, head, selector, depth,
+        { priority: "optional", ...(leanMemory && { lean: true, current }) }),
       related: (nodes, limit) => screenMemory(memoryStore!.related(memoryProject, [...nodes], limit)).map(v => ({ id: `mem:${v.id}`, line: memoryLine(v), kind: v.kind, about: v.about })),
     });
     memoryCodeSeeds.set(code, new Set(starts.map(raw => canonicalMemorySymbolNode(raw, { cwd: opts.cwd, project: memoryProject, repo: memoryRepo, deny: config.local.deny, allowed: tasks.publicMetadataText })).filter((id): id is string => !!id)));
@@ -2062,7 +2065,11 @@ export async function startDaemon(opts: DaemonOptions) {
         if (memoryStore && candidates && !tasks.isPii(board.get(task.id) ?? task)) {
           const nodes = await resolveMemorySymbolNodes(candidates,
             { cwd: root, project: memoryProject, repo: memoryRepo, deny: config.local.deny, allowed: tasks.publicMetadataText },
-            name => { const row = board.get(task.id); return current && !current() || !row || row.owner !== task.owner || tasks.isPii(row) ? Promise.resolve({ state: "unknown" }) : codeFacts.exists(root, brief.head, name); });
+            (name, file) => {
+              const row = board.get(task.id);
+              if (current && !current() || !row || row.owner !== task.owner || tasks.isPii(row)) return Promise.resolve({ state: "unknown" });
+              return leanMemory ? codeFacts.exists(root, brief.head, name, { lean: true, file, current }) : codeFacts.exists(root, brief.head, name);
+            }, undefined, leanMemory);
           if (current && !current()) { reviewSymbols.delete(key); return; }
           memorySymbols.set(key, nodes);
         }

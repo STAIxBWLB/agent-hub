@@ -45,12 +45,13 @@ export function canonicalMemorySymbolNode(node: string, context: MemorySymbolCon
 /** A bounded optional check of host-observed identities, never plan guesses or source structure. */
 export async function resolveMemorySymbolNodes(
   candidates: readonly string[], context: MemorySymbolContext,
-  exists: (name: string) => Promise<CodeFactResult<{ exists: boolean; ambiguous: boolean }>>,
+  exists: (name: string, file: string) => Promise<CodeFactResult<{ exists: boolean; ambiguous: boolean; matchesPath?: boolean }>>,
   now: () => number = performance.now.bind(performance),
+  lean = false,
 ): Promise<MemorySymbolNodes> {
   const result: MemorySymbolNodes = { state: "known", nodes: [], unknown: 0, truncated: candidates.length > MEMORY_SYMBOL_LIMIT };
   const deadline = now() + MEMORY_SYMBOL_START_BUDGET_MS, seen = new Set<string>();
-  const lookups = new Map<string, Promise<CodeFactResult<{ exists: boolean; ambiguous: boolean }>>>();
+  const lookups = new Map<string, ReturnType<typeof exists>>();
   for (const candidate of candidates.slice(0, MEMORY_SYMBOL_LIMIT)) {
     const node = canonicalMemorySymbolNode(candidate, context);
     if (!node) { result.unknown++; continue; }
@@ -59,13 +60,14 @@ export async function resolveMemorySymbolNodes(
     if (now() >= deadline) { result.unknown++; result.truncated = true; continue; }
     try {
       const name = node.slice(7, node.lastIndexOf("@"));
-      let lookup = lookups.get(name);
+      const key = lean ? node : name;
+      let lookup = lookups.get(key);
       if (!lookup) {
-        lookup = Promise.resolve().then(() => exists(name)).catch(() => ({ state: "unknown" } as const));
-        lookups.set(name, lookup);
+        lookup = Promise.resolve().then(() => exists(name, node.slice(node.lastIndexOf("@") + 1))).catch(() => ({ state: "unknown" } as const));
+        lookups.set(key, lookup);
       }
       const fact = await lookup;
-      if (fact.state === "known" && fact.value.exists === true && fact.value.ambiguous === false) result.nodes.push(node);
+      if (fact.state === "known" && fact.value.exists === true && fact.value.ambiguous === false && (!lean || fact.value.matchesPath === true)) result.nodes.push(node);
       else result.unknown++;
     } catch { result.unknown++; }
   }

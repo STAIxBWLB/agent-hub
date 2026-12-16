@@ -294,7 +294,9 @@ Earlier notes stay immutable. The completion note and earlier notes share the ta
 
 ponytail: the symbol -> task bridge expires with the existing short-term completion finding; afterward a long-term note is found by symbol only through its own `about`. The upgrade path is phase 4 (#367), deriving edges from recorded changed symbols at read time without storing them.
 
-Qualified-name misses from the current ripwire CLI remain unknown: version 0.6.7 can report `Parser.run` absent while observing `run` in `Parser`. Plain-name negative evidence retains its existing meaning. The shared code-facts boundary can lift this ceiling once a CLI/schema attests qualified lookup.
+By default, ripwire 0.6.7 supplies memory lookups and a qualified-name miss stays unknown. With `[lean] mode = "advise"` (#2220), the hub uses the external alean 0.5.0 or later for anchor and neighbour lookups. It checks the engine version, root, exact commit and query before using any evidence. An unavailable provider returns unknown.
+
+The doctor checks Owner.name, Owner::name and Owner#name across the commit. A unique match in the anchor's file gives `present`. A match only elsewhere stays `present-path-unverified` and reveals no other path. Bare names are scoped to the anchor file. Only a `symbol-not-found` answer with all five skipped-file counts present and zero can mark a lookup stale. Both incoming and outgoing calls must identify the same single definition in the seed file. Edges remain lower bounds.
 
 `ahub doctor --stale-anchors [--json]` is an optional read-only inspection of symbol anchors against the current head. It reports bounded coverage and unknown evidence explicitly. A positive absence establishes stale status; unavailable, private or ambiguous evidence does not. It never deletes, edits, promotes or repairs a note. The default doctor checks are unchanged.
 
@@ -302,11 +304,11 @@ Inspection considers at most 256 exact-project notes and starts at most 16 code-
 
 ## Symbol preparation and historical query compatibility (#684 follow-ups)
 
-A filled symbol-preparation key (execution root, head and merge base) is reused between the prepare-only and completion passes. Within one pass, identical name lookups share known or unknown results even when several candidate file paths use that name. Completion still rechecks current privacy, repository and head provenance; cached advice never grants authority.
+A filled symbol-preparation key (execution root, head and merge base) is reused between the prepare-only and completion passes. Within one pass, ripwire shares results by name. The alean check also keys on the candidate file and requires a matching path before storing an anchor. Completion still rechecks current privacy, repository and head provenance; cached advice never grants authority.
 
 Plan-guard and related-memory queries include both an explicit raw symbol input and its normalized form, so an older `symbol:foo(a: string)@x.ts` association remains reachable alongside `symbol:foo@x.ts`. This is query compatibility only; existing notes and their IDs are never rewritten.
 
-The stale report leaves unsupported `#`, `->` and `:` lookup spellings unknown. A plain name not found by the index is labelled "absent from indexed definitions", not proof that an imported package API or type was removed. The JSON state/reason fields retain their existing meaning, with an additive label only on final validated absence rows.
+The default stale report leaves unsupported `#`, `->` and `:` lookup spellings unknown. A plain name not found by the index is labelled "absent from indexed definitions", not proof that an imported package API or type was removed. The JSON state/reason fields retain their existing meaning, with an additive label only on final validated absence rows.
 
 Code-facts queries can register transient detached Git worktrees. Interrupted cleanup, including Ctrl-C, can leave a prunable registration. Inspection does not auto-prune: inspect `git worktree list --porcelain` and clean only a confirmed abandoned entry. A repeated owned cleanup failure returns neutral unknown coverage; borrowed handles remain caller-owned. Note and candidate bytes are unchanged by inspection.
 
