@@ -93,6 +93,7 @@ delivery is created no later than it is updated), and treats the journal as unkn
 | `review` | `rounds` (verdicts that are not evidence-only), `firstPass`, `findings` by pass (`bugs`, `security`, `compliance`) each with `important`, `nit`, `open`, `fixed`, `falsePositive`, `accepted` (distinct findings at their last disposition; null when no verdict carried a structured report or the task is `[pii]`), `reviewerFamily`, `ownerFamily`, `scope` (`code`, `full`, `delta`, `none`, `unknown`), `evidenceOnly`, `context` (`fresh`, `continuing`, `unknown`), `staleHeadReReviews` |
 | `delivery` | `count` (envelopes that named the task), `firstDeliveryMs` (`p50`, `p95` of the journal's completed deliveries), `needsReview`, `failed`, `discarded` (journal states), `dropped` (`fyi`, `hop`) |
 | `merge` | `ciRuns`, `ciReruns`, `githubReviews` and `approvedToMergedMs` from the receipt the guarded merge wrote, `doneToApprovedMs` from the events' own times |
+| `skills` | Available and read skills from `skill_read` events. Absent for tasks with no recorded skill observations. |
 | `specs` | The latest spec report at done supplies `covering`, `unchanged`, `acked` and `errors` when complete. An incomplete report is unknown. The optional read figures below come from `spec_read` events. |
 | `memory` | `briefs`, `briefNotes`, `fails` from `memory_brief` events (a known 0 when briefs were being reported in the log and the task got none, null when the log shows none at all); `rendered`, `delivered`, `cited`, `failsExposed`, `failsCited`, `failRetrySignal` (#1279) are counts of distinct entries from agent-mem's own machine-local counters for the task, never an id: `rendered` entries put into a delivery attributed to the task, `delivered` of those whose delivery the journal acknowledged, `cited` of those that a hub-screened done summary, review note, `spec_ack` reason, message or `hub_remember` text named by `mem:<id>` (exact match, no judgment), `failsExposed` and `failsCited` the same over fail notes, `failRetrySignal` the exposed fail notes the plan's paths or symbols touch that were not cited by approval: a signal for a reviewer to read, never an outcome, since it does not say the approach was retried. All six are null with no counter row for the task (sidecar off, a private task, rows aged out of the sidecar's 90 days), `delivered` is null while no delivery is known to have completed, and the fail figures are null when a rendered entry can no longer be read |
 | `person` | #1278: what the person was asked and did for the task, from the four events above. `permissions` (`asked`, `allowed`, `denied`, `expired`), `questions` (`asked`, `answered`, `expired`), `completions`, `cliRefusals`, `latencyMs` (`sum`, `n`, `unknown`) and `consoleConfirmations`. An interaction counts for a task only when its event names one; `unattributed` is counted apart (in `ahub report --by task`) and never folded into a task. `latencyMs.sum` adds only recorded latencies of PERSON-answered permissions and questions (an answer with a `surface`); a person answer without a latency reading raises `n` and `unknown` and adds nothing to `sum`, and an automatic answer, an expiry and a cancellation are not the person's minutes. Every part is null for a task that began before the first `hub_start` with `personAttribution` (the log cannot say), and a known 0 after it when no interaction happened, in the record and in `ahub report --by task` alike (one function decides, `src/hub/person-figures.ts`). `consoleConfirmations` stays null: the hub records no event for a console confirmation, whose approval arrives as the permission's `answered`. Not observed: an interaction inside a vendor TUI the hub cannot see |
@@ -123,6 +124,22 @@ For a PII task or a task with a private observation, the record omits
 deduplicate. Their read counts add to the public distinct count up to 64,
 and the covering count is the larger of the public set size and the largest
 private covering count.
+
+### Skill reads
+
+The optional `skills` block combines task-bound turn snapshots. Public
+`skillsAvailable` and `skillsRead` use hashed ids. Distinct ids count once
+across turns, with the latest observed SHA-256 for each read. For a nonempty
+inventory, `skillsReadRatio` is `skillsReadCount / skillsAvailableCount`.
+A read signal can cover part of a file and says nothing about whether the
+peer followed the guidance.
+
+If any turn reports `unobserved` or the task union exceeds 128 ids, both
+counts are `unobserved`. Consult the per-turn events for partial coverage.
+For private observations the counts are lower bounds, taking the larger
+count when overlap cannot be established. Any private task or turn
+withholds the arrays and digests. Empty, unobserved and private inventories
+have a null ratio.
 
 ### Edit-governance factorial analysis
 

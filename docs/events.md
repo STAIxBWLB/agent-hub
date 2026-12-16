@@ -74,6 +74,17 @@ for an empty set. Duplicate ids, inconsistent counts or invalid hashes make
 a public row unparsed. A PII or private row carries only the counts and a null
 ratio, with no spec ids, content hashes or `turnId`.
 
+The optional `skill_read` kind (#1732 T2b) also keeps the export at v1.
+A task-bound turn starts with a snapshot, followed by cumulative updates
+when a new skill or a changed digest is observed. A public export hashes each
+`skillsAvailable` id and each `skillsRead` id with SHA-256. The read row's
+`sha256` covers the manifest bytes. `skillsReadRatio` is the distinct read count
+divided by the available count. An observable empty inventory has two zero
+counts and a null ratio. An unavailable inventory or a peer without a usable
+read channel has `"unobserved"` for both counts and a null ratio. PII and
+private rows omit both arrays, content hashes and `turnId` and keep the ratio
+null. No paths, commands or bodies appear in this event.
+
 The one final row has `type: "trailer"`, `schema`, `exported`, `nextCursor`
 and `complete`. Incomplete pages include `reason` and may include `gap` or
 `unparsed`. The offsets in each range refer to one epoch and `to` is exclusive.
@@ -140,6 +151,7 @@ marked `private: true`, and PII tasks `pii: true`.
 | `tokens` | `peer`, `n` (tokens added since the previous report), optional `source: kimi_wire` and opaque `id` (the native row, used to keep a partial-write retry exactly once), optional numeric `task`, `attribution` (`delivery`, `launch_env`, `single_open`, `unattributed`), `pii: true` for an attributed PII task or a withheld `unattributed` Claude measurement collected in a PII context. Optional `turn` (#1732): the `turn_start` id, present only on an event emitted during a hub-dispatched turn, never guessed. |
 | `usage` | `peer`, `source` (`omniroute`, `claude_transcript`, `claude_result`, `codex_appserver`, `kimi_wire`, `jcode_acp`, `agy_transcript`), opaque `id`, optional `measuredAt` (provider/source time), the `requestedModel`, `servedModel` and `provider` labels, and any provider-reported counters (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `totalTokens`); optional numeric `task`, `attribution` (`delivery`, `launch_env`, `single_open`, `unattributed`), `pii: true` for an attributed PII task or a withheld `unattributed` Claude measurement collected in a PII context. Missing counters stay unknown. Optional `turn` (#1732): the `turn_start` id, present only on an event emitted during a hub-dispatched turn, never guessed. |
 | `task` | `id`, `event` (the board history event, e.g. `proposed`, `assigned`, `done`, `check failed`, `blocked`, `ready`), `by`, `state`, `owner`, `reviewer`, `class`, `pii`, and `reason` when the board recorded a move reason (`manual`, `budget`, `offline`, `idle`, `rejections`, `declined`, `inference_failed`, `delivery_failed`, `step_limit`). The research record (docs/research.md, #1277) reads these for every terminal task, approved or cancelled; no new event type was added |
+| `skill_read` | `peer`, `task`, `skillsAvailableCount`, `skillsReadCount`, `pii` and optional `turn`, `private`, `skillsAvailable` and `skillsRead` (pairs of `id` and `sha256`). Use the latest snapshot for a turn. |
 | `spec_read` | `peer`, `task`, `specsCoveringCount`, `specsCovering`, `specsReadCount`, `specsRead` (`{id, sha256}`), `pii` and optional `turn` and `private` (#1732 T2a). A public notice names up to 20 covering ids. A public read includes its turn and keeps up to 64 distinct ids per set. The last `batchSize` entries in `specsRead` came from this call, so interleaved turns update only those ids in task totals. Private and PII rows omit the turn and leave both arrays empty. |
 | `overlap` | `task`, `owner`, `others` (`task`, `owner`, `paths`, and `symbols` when plans name the same symbol; a name that matches a PII pattern is left out, so either list can be empty), the structured twin of the console notice |
 | `permission_mode` | `peer`, `from`, `to` (`ask`, `ask-when-needed`, `never-ask`): a person set a peer's permission mode (`from` equals `to` when it was already in force) or confirmed a never-ask default (issue #242) |

@@ -3,6 +3,7 @@ import { safeModelLabel } from "../omniroute/usage.ts";
 import type { TaskState } from "./board.ts";
 import { EVENTS_SCHEMA, type HubEvent } from "./events.ts";
 import { CLASSES, type TaskClass } from "./task-classes.ts";
+import { parseSkills, skillFields } from "./skills-telemetry.ts";
 import { MAX_SPECS, parseSpecTelemetry, type SpecTelemetry } from "./specs-telemetry.ts";
 
 /** Required event fields are checked for presence. Only the export fields below can leave the log. */
@@ -56,6 +57,7 @@ const REQUIRED_FIELDS = {
   usage: ["peer", "source", "id"],
   planning: ["by", "fields", "revision"],
   task: ["id", "event", "by", "state", "owner", "reviewer", "class", "pii"],
+  skill_read: ["peer", "task", "skillsAvailableCount", "skillsReadCount", "pii"],
   spec_read: ["peer", "task", "specsCoveringCount", "specsCovering", "specsReadCount", "specsRead", "pii"],
   overlap: ["task", "owner", "others"],
   pii_screen: ["item", "label", "source"],
@@ -95,6 +97,11 @@ export interface EventExportFields {
   servedModel?: string;
   adecId?: string;
   adecApplied?: boolean;
+  skillsAvailableCount?: number | "unobserved";
+  skillsReadCount?: number | "unobserved";
+  skillsReadRatio?: number | null;
+  skillsAvailable?: string[];
+  skillsRead?: { id: string; sha256: string }[];
   specsCoveringCount?: number;
   specsReadCount?: number;
   specsReadRatio?: number | null;
@@ -136,6 +143,15 @@ function adecRouteFields(
 
 const validTurn = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9.#_:-]{0,127}$/.test(value);
 
+export function parseSkillEvent(raw: Record<string, unknown>) {
+  if (raw.v !== EVENTS_SCHEMA || typeof raw.at !== "string" || !Number.isFinite(Date.parse(raw.at))
+    || !nonnegative(raw.task) || !raw.task || typeof raw.peer !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(raw.peer)
+    || typeof raw.pii !== "boolean" || raw.private !== undefined && typeof raw.private !== "boolean") return;
+  const hidden = raw.pii || raw.private === true;
+  if (!hidden && !validTurn(raw.turn)) return;
+  return parseSkills(raw, hidden);
+}
+
 /** Both exporters validate the same log rows. A public read needs a turn, while an unread notice has none. */
 export function parseSpecEvent(raw: Record<string, unknown>): SpecTelemetry | undefined {
   if (raw.v !== EVENTS_SCHEMA || typeof raw.at !== "string" || !Number.isFinite(Date.parse(raw.at))
@@ -173,6 +189,8 @@ export function projectEventRow(line: string): EventExportFields | undefined {
   if (!Number.isFinite(at)) return undefined;
   const kind = raw.type as HubEvent["type"];
   if (REQUIRED_FIELDS[kind].some(field => !Object.hasOwn(raw, field))) return undefined;
+  const skills = kind === "skill_read" ? parseSkillEvent(raw) : undefined;
+  if (kind === "skill_read" && !skills) return undefined;
   const specs = kind === "spec_read" ? parseSpecEvent(raw) : undefined;
   if (kind === "spec_read" && !specs) return undefined;
   if (kind === "release_authorization" && raw.docs !== "none"
@@ -181,7 +199,7 @@ export function projectEventRow(line: string): EventExportFields | undefined {
   const task = kind === "task" ? raw.id : (kind === "envelope" || kind === "stale") && typeof raw.task === "string" && /^[1-9][0-9]*$/.test(raw.task) ? Number(raw.task) : raw.task;
   if (kind === "task" && (!nonnegative(task) || task === 0)) return undefined;
   const pii = raw.pii === true || kind === "pii_screen" && raw.label === "pii";
-  const attributed = kind === "spec_read" || kind === "permission" || kind === "question" || kind === "agent_cli" || kind === "tokens" || kind === "usage";
+  const attributed = kind === "skill_read" || kind === "spec_read" || kind === "permission" || kind === "question" || kind === "agent_cli" || kind === "tokens" || kind === "usage";
   const turn = attributed || kind === "turn_start" || kind === "turn_end" || kind === "supervision_turn" || kind === "route" ? raw.turn : kind === "route_outcome" ? raw.turnId : undefined;
   if (turn !== undefined && !validTurn(turn)) return undefined;
   // #1732: the kinds that gained turnId there leave it off a PII or private row, which keeps taskId and usage counts.
@@ -204,6 +222,7 @@ export function projectEventRow(line: string): EventExportFields | undefined {
     ...(typeof turnId === "string" ? { turnId } : {}),
     ...(Object.keys(usage).length ? { usage } : {}),
     ...(pii ? {} : { ...labels(kind, raw), ...adecRouteFields(kind, raw) }),
+    ...(skills ? skillFields(skills, pii || raw.private === true) : {}),
     ...(specs ? specFields(specs, pii || raw.private === true) : {}),
     pii,
     private: raw.private === true,

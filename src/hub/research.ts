@@ -9,7 +9,8 @@ import { ADDONS, addonState, type Addon, type AddonName } from "./addons.ts";
 import { MIN_ATTEMPTS, mulberry32 } from "./bench.ts";
 import { UNKNOWN_MEMORY_FIGURES } from "./research-memory.ts";
 import { addPersonEvent, emptyPersonCounts, isPersonEvent, personCoverage, personFigures, personTask, startsAttribution, type PersonCounts } from "./person-figures.ts";
-import { parseSpecEvent } from "./events-export-row.ts";
+import { mergeSkills, skillFields, type SkillObservation } from "./skills-telemetry.ts";
+import { parseSkillEvent, parseSpecEvent } from "./events-export-row.ts";
 import { closedId, journalFigures, mergeBlock, NO_EVIDENCE, reviewBlock, specsBlock, addSpecObservation, specReadFigures, type SpecReadSummary, type CancelCause, type CohortKind, type DeliveryBlock, type EditGovernanceBlock, editGovernanceBlock, type HandoffsBlock, type MemoryBlock, type MergeBlock, type PersonBlock, type ResearchEvidence, type ReviewBlock, type SpecsBlock, cancelCauseOf } from "./research-record.ts";
 export type { CancelCause, CohortKind, DeliveryBlock, EditGovernanceBlock, HandoffsBlock, MemoryBlock, MergeBlock, PersonBlock, ResearchEvidence, ReviewBlock, SpecsBlock } from "./research-record.ts";
 
@@ -86,6 +87,7 @@ export interface TaskRecord {
   cancelCause?: CancelCause;
   /** Intermediate declines and escalations (history events, not terminal), counted on every record next to `reassignments`. */
   declines?: number; escalations?: number;
+  skills?: ReturnType<typeof skillFields>;
   review?: ReviewBlock; delivery?: DeliveryBlock; merge?: MergeBlock; specs?: SpecsBlock; memory?: MemoryBlock; person?: PersonBlock;
   /** Persisted idle-ladder entries on the task's board history (the stall table itself is cleared when a task closes); null without the board. */
   stalls?: number | null;
@@ -134,6 +136,7 @@ type Acc = Omit<TaskRecord, "schema" | "kind" | "project" | "approvedAt" | "wall
   briefNotes: number; briefFails: number; cohort: "silent" | "advisory" | null;
   /** #1556 T2: each attributed, non-private turn's validated `edits`, in log order. */
   editTurns: TurnEdits[];
+  skillReads?: SkillObservation;
   specReads?: SpecReadSummary;
 };
 /** Keyed by peer ids, model names and reasons, any of which may be `constructor` or `__proto__`: no prototype to inherit from. */
@@ -233,6 +236,14 @@ export function taskRecords(events: StampedEvent[], projectId: string, writer: T
       involve(a, e.by); involve(a, e.owner, false); involve(a, e.reviewer, false);
       continue;
     }
+    if (e.type === "skill_read") {
+      if (!Number.isSafeInteger(e.task) || e.task < 1) continue;
+      const a = acc(e.task);
+      if (e.pii !== false || e.private !== undefined && e.private !== false) a.pii = true;
+      const snapshot = parseSkillEvent(e);
+      if (snapshot) a.skillReads = mergeSkills(a.skillReads, snapshot);
+      continue;
+    }
     if (e.type === "spec_read") {
       if (!Number.isSafeInteger(e.task) || e.task < 1) continue;
       const a = acc(e.task);
@@ -287,7 +298,7 @@ export function taskRecords(events: StampedEvent[], projectId: string, writer: T
     // Approved wins over a later reopening (the record the live writer stored at the approval); otherwise the task must end cancelled.
     const outcome: "approved" | "cancelled" | undefined = a.approvedAt ? "approved" : a.lastState === "cancelled" && a.cancelledAt ? "cancelled" : undefined;
     if (!outcome) continue;
-    const { person, approvedAt, lastState: _state, models, observed, tooling: fingerprints, peers, briefs, cancelledAt, declines, escalations, lastDoneMs, envelopes, dropped, briefNotes, briefFails, cohort, editTurns, specReads, ...rest } = a;
+    const { person, approvedAt, lastState: _state, models, observed, tooling: fingerprints, peers, briefs, cancelledAt, declines, escalations, lastDoneMs, envelopes, dropped, briefNotes, briefFails, cohort, editTurns, specReads, skillReads, ...rest } = a;
     const closedAt = (outcome === "approved" ? approvedAt : cancelledAt)!;
     const start = a.startedAt ? Date.parse(a.startedAt) : NaN, end = Date.parse(closedAt);
     const task = evidence.tasks.get(a.task), board = evidence.board;
@@ -307,6 +318,7 @@ export function taskRecords(events: StampedEvent[], projectId: string, writer: T
       declines, escalations, review,
       delivery: { count: envelopes, ...journal, dropped: { fyi: dropped.fyi, hop: dropped.hop } },
       merge: mergeBlock(task, lastDoneMs, approvedMs),
+      ...(skillReads ? { skills: skillFields(skillReads, a.pii) } : {}),
       specs: { ...specsBlock(task, a.pii), ...specReadFigures(specReads, a.pii) },
       // A task with no brief is a known 0 only when the log shows briefs were being reported at all (memory on); otherwise nothing says whether one was built.
       memory: { briefs: briefs.delivered || (carry.briefReporting ? 0 : null), briefNotes: briefs.delivered ? briefNotes : carry.briefReporting ? 0 : null, fails: briefs.delivered ? briefFails : carry.briefReporting ? 0 : null, ...(evidence.memory?.(a.task) ?? UNKNOWN_MEMORY_FIGURES) },

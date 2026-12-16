@@ -20,6 +20,9 @@ paths:
   - src/hub/tasks-specs.ts
   - src/hub/specs.ts
   - src/hub/specs-telemetry.ts
+  - src/hub/skill-observer.ts
+  - src/hub/skill-roots.ts
+  - src/hub/skills-telemetry.ts
   - src/hub/spec-report-history.ts
   - src/hub/spec-ack-tool.ts
   - src/hub/tasks-study.ts
@@ -214,6 +217,10 @@ Task text and private-turn words can reach owners, reviewers, overlap notices an
 Spec-read telemetry (#1732 T2a) is advisory. Each public proposal or acceptance notice records the ids it names (up to 20) with zero reads. The first attributed `hub_specs covers` read in a turn snapshots the latest notice. Later reads in that turn keep that coverage. Each returned spec with an available SHA-256 contributes its id and the digest of the bytes that supplied it. A missing digest affects only that entry. A `check` diagnostic alone contributes no read.
 
 SQLite and `events.jsonl` keep simple ids of at most 160 characters (ASCII letters, digits, underscores and hyphens, starting with a letter or digit). Other ids become opaque SHA-256 tokens. For each task the ledger and research fold retain the most recent 64 distinct ids in each set. The [research and events exports](../events.md) hash read ids and compute the fraction of covering ids read. A PII task or private turn exposes counts only, with no id, content hash or turn attribution. A review observer hold suppresses both writes while leaving the tool response intact.
+
+Skill telemetry (#1732 T2b) shares the SQLite ledger. At the start of an attributed turn the hub snapshots up to 128 direct skill directories under a known root. A scan visits at most 256 entries. Linked directories and linked manifests are excluded. An id outside the simple ASCII identifier grammar makes the inventory unobserved. A missing root, an over-limit inventory or a peer with no usable signal produces `unobserved`. A verified empty root gives a known zero. A review observer hold suppresses recording.
+
+The read signals are completed Codex commands with a typed read action, paired Claude and agy tool hooks, and successful local reads where the bundled skill source is in the worker's project. Only an exact `<root>/<id>/SKILL.md` from the snapshot qualifies. The hub hashes at most 4 MiB per manifest. It checks that the digest agrees across hook phases or with the bytes read locally. Command text and agent prose supply no evidence. Private observations store counts only. [Events](../events.md) and [research](../research.md) explain the public projections.
 
 ## Startup memory settlement (#1445)
 

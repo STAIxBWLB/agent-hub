@@ -3,6 +3,7 @@ export { ALL_PLAN_KEYS, CLASSES, PLAN_KEYS, type TaskClass } from "./task-classe
 import { pageTasks } from "./task-list-page.ts";
 import type { RiskCard } from "./risk-tier.ts";
 import { specReportHistory } from "./spec-report-history.ts";
+import type { SkillObservation } from "./skills-telemetry.ts";
 import { SpecTelemetryStore, type SpecReadRow, type SpecTelemetry } from "./specs-telemetry.ts";
 import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
@@ -611,6 +612,8 @@ export class Board {
   recordSpecsCovering(task: number, ids: readonly string[]): SpecTelemetry { return this.specLedger.recordCovering(task, ids); }
   specCoveringCount(task: number): number { return this.specLedger.coveringCount(task); }
   recordSpecsRead(task: number, turn: string, rows: readonly SpecReadRow[]): SpecTelemetry { return this.specLedger.recordRead(task, turn, rows); }
+  recordSkills(task: number, turn: string, row: SkillObservation): void { this.specLedger.recordSkills(task, turn, row); }
+  skillTelemetry(task: number, turn?: string): SkillObservation | undefined { return this.specLedger.skills(task, turn); }
   specTelemetry(task: number, turn?: string): SpecTelemetry { return this.specLedger.get(task, turn); }
 
   constructor(path: string) {

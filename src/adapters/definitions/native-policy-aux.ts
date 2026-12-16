@@ -71,13 +71,27 @@ const json = (file: string): Record<string, unknown> | undefined => {
 };
 const version = (v: unknown): string | null => typeof v === "string" && /^[0-9A-Za-z.+_-]{1,40}$/.test(v) ? v : null;
 
-function claudePlugins(root: string, cwd: string | undefined): Addon[] {
+function claudeInventory(root: string, cwd: string | undefined) {
   const enabled = new Map<string, boolean>();
   for (const file of [join(root, "settings.json"), ...(cwd ? [join(cwd, ".claude", "settings.json"), join(cwd, ".claude", "settings.local.json")] : [])]) {
     const map = json(file)?.enabledPlugins;
     if (map && typeof map === "object") for (const [key, on] of Object.entries(map)) enabled.set(key, on === true);
   }
-  const installed = (json(join(root, "plugins", "installed_plugins.json"))?.plugins ?? {}) as Record<string, { scope?: string; projectPath?: string; version?: unknown }[]>;
+  const installed = (json(join(root, "plugins", "installed_plugins.json"))?.plugins ?? {}) as Record<string, { scope?: string; projectPath?: string; version?: unknown; installPath?: unknown }[]>;
+  return { enabled, installed };
+}
+
+export function enabledUserPlugin(root: string, cwd: string, key: string): string | undefined {
+  const { enabled, installed } = claudeInventory(root, cwd);
+  const entries = installed[key];
+  if (!enabled.get(key) || !Array.isArray(entries)) return;
+  const installs = entries.filter(entry => entry?.scope === "user");
+  const path = installs.length === 1 ? installs[0]?.installPath : undefined;
+  if (typeof path === "string" && path.startsWith(join(root, "plugins", "cache") + "/") && normalize(path) === path) return path;
+}
+
+function claudePlugins(root: string, cwd: string | undefined): Addon[] {
+  const { enabled, installed } = claudeInventory(root, cwd);
   const out: Addon[] = [];
   for (const [key, on] of enabled) {
     if (!on) continue;

@@ -100,6 +100,8 @@ export interface ToolContext {
   permit: (title: string, tool?: string, signal?: AbortSignal, canonicalTarget?: string, observe?: ApprovalObserver, originalPath?: string, input?: unknown, policy?: ShellPermitPolicy) => Promise<ToolApproval>;
   /** Host-only synchronous recheck, immediately before a shell process can be spawned. */
   shellExecutionCheck?: (input: unknown) => ShellExecutionCheck;
+  /** Successful native manifest reads, independent of edit policy. */
+  skillRead?: (file: string, bytes: Buffer) => void;
   /** Host-owned guard: absent unless an admitted edit policy is active. */
   editGuard?: { read(file: string, bytes: Buffer, full: boolean): void; write(file: string): boolean | undefined; written(file: string, unverified: boolean | undefined): void; shell(command: string): (() => void) | undefined };
   /** #515: present only when the project opted in (`local.doc_read`), so `doc_read` exists for this worker and nothing else gets it. `pii`: this turn is a PII task turn. */
@@ -285,6 +287,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
         const from = Math.max(1, Number(a.offset) || 1);
         const out = lines.slice(from - 1, from - 1 + (Number(a.limit) || 2000)).map((l, i) => `${from + i}\t${l}`).join("\n");
         ctx.editGuard?.read(file, bytes, a.offset === undefined && a.limit === undefined && out.split("\n").length === lines.length && out.length <= OUTPUT_CAP);
+        if (file.endsWith("/SKILL.md") && out) try { ctx.skillRead?.(file, bytes); } catch { /* advisory only */ }
         return out.length > OUTPUT_CAP ? `${out.slice(0, OUTPUT_CAP)}\n(truncated: read again with offset/limit)` : out;
       }
       case "write": {

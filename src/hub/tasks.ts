@@ -121,6 +121,7 @@ import { ADAPTERS, definitionOf, familyOf, type ProjectAdapterCatalog } from "..
 import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord, type OfflineEpisode } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
+import { SkillObserver } from "./skill-observer.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 import { StudyDomain, type StudyHost } from "./tasks-study.ts";
 import { RoadmapDomain, type RoadmapHost } from "./tasks-roadmap.ts";
@@ -368,6 +369,17 @@ export class Tasks {
     } catch { guard(); } // Optional placement failure is unavailable, never invented coordinates.
     return placements;
   }
+  readonly skillReads = new SkillObserver({
+    privacy: (peer, task) => {
+      if (this.reviewObserverTurn(peer, task)) return "held";
+      const row = this.d.board.get(task);
+      if (!row) return "held";
+      return this.reviewTaskPrivate(row) || this.d.privateTurn?.(peer) ? "private" : "public";
+    },
+    permitted: (id, file) => this.publicMetadataText(id) && !this.reviewPathPrivate(file),
+    save: (task, turn, row) => this.d.board.recordSkills(task, turn, row),
+  });
+
   private reviewObserverTurn(by: PeerId, task?: number): boolean {
     try {
       if (this.d.reviewObserverInput?.(by) === true || this.d.bus.lastDeliveredTo(by).some(isReviewObserverExcluded)) return true;

@@ -259,6 +259,7 @@ export function createDaemonPeerStart(scope: DaemonPeerStartScope) {
 }
 
 interface CodexAppserverScope {
+  readonly tasks: Tasks;
   readonly permissionMode: (peer: string) => PermissionMode;
   readonly actionBudgets: ActionBudgets;
   readonly opts: DaemonOptions;
@@ -352,6 +353,7 @@ export function createDaemonCodexAppserver(scope: CodexAppserverScope) {
       // Turn-free facts (issue #108): its items are the boundaries; a fact goes into the running turn by steer, and
       // the steered input coming back as a user message item is its readback.
       onItem: (item, nativeTurn) => {
+        if (nativeTurn && !scope.stopping && scope.bus.peers.get(peer) === codex) scope.tasks.skillReads.command(scope.turns.get(peer), item);
         const observation = normalizeCodexObservation(item);
         if (nativeTurn && observation) scope.observeProgress(peer, { ...observation, turn: nativeTurn });
         if (!scope.factsOn()) {
@@ -544,6 +546,9 @@ export function createDaemonLocalWorker(scope: LocalWorkerScope) {
       onTool: (observation, task) => scope.observeProgress(peer, observation, task),
       fixedModel: args.model ?? routing.local.fixed_model,
       tools: { deny: scope.config.local.deny, bashNetwork: scope.sandboxNetwork, readAllow: scope.config.local.read_allow, readOnly: scope.config.data?.readonly, permit, shellExecutionCheck: input => shellProofs.check(input),
+        skillRead: (file, bytes) => {
+          if (!scope.stopping && scope.bus.peers.get(peer) === local) scope.tasks.skillReads.local(scope.turns.get(peer), file, bytes);
+        },
         editGuard: (task, current) => scope.editGuardFor(peer, task, () => current() && scope.bus.peers.get(peer) === local),
         // #515: `doc_read` exists only when the project opted in. The projections are this worker's execution root's (the hub's own facts and review use the same ones).
         // #515b: `web_fetch` exists only when the project listed a host. A PII turn is refused inside the tool, so the port carries no PII logic of its own.

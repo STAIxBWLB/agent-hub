@@ -1,3 +1,4 @@
+import { mergeSkills, parseSkills, type SkillObservation } from "./skills-telemetry.ts";
 import { readSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { isRecord, sha256Hex } from "../primitives.ts";
@@ -98,7 +99,34 @@ export class SpecTelemetryStore {
   constructor(private readonly db: Database) {
     this.db.run(`CREATE TABLE IF NOT EXISTS spec_read_ledger (
       task INTEGER NOT NULL, turn TEXT NOT NULL, covering INTEGER NOT NULL DEFAULT 0,
-      covering_ids TEXT NOT NULL DEFAULT '[]', reads TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(task,turn))`);
+      covering_ids TEXT NOT NULL DEFAULT '[]', reads TEXT NOT NULL DEFAULT '[]', skills TEXT, PRIMARY KEY(task,turn))`);
+    const hasSkills = () => !!this.db.query("SELECT 1 FROM pragma_table_info('spec_read_ledger') WHERE name='skills'").get();
+    if (!hasSkills()) this.db.transaction(() => {
+      if (!hasSkills()) this.db.run("ALTER TABLE spec_read_ledger ADD COLUMN skills TEXT");
+    }).immediate();
+  }
+
+  skills(task: number, turn?: string): SkillObservation | undefined {
+    if (turn !== undefined && !TURN.test(turn)) throw new Error("invalid skill turn");
+    const row = this.db.query("SELECT skills FROM spec_read_ledger WHERE task=? AND turn=?").get(taskId(task), turn ?? SUMMARY) as { skills: string | null } | null;
+    if (row?.skills == null) return;
+    const value = JSON.parse(row.skills);
+    const parsed = parseSkills(value, value?.skillsAvailable === undefined);
+    if (!parsed) throw new Error("invalid skill observation");
+    return parsed;
+  }
+
+  recordSkills(task: number, turn: string, input: SkillObservation): void {
+    if (!TURN.test(turn)) throw new Error("invalid skill turn");
+    const row = parseSkills(input, input.skillsAvailable === undefined);
+    if (!row) throw new Error("invalid skill observation");
+    this.db.transaction(() => {
+      const summary = mergeSkills(this.skills(task), row);
+      const save = this.db.query(`INSERT INTO spec_read_ledger(task,turn,skills) VALUES(?,?,?)
+        ON CONFLICT(task,turn) DO UPDATE SET skills=excluded.skills`);
+      save.run(task, turn, JSON.stringify(row));
+      save.run(task, SUMMARY, JSON.stringify(summary));
+    })();
   }
 
   private load(task: number, key: string): SpecTelemetry | undefined {
@@ -139,7 +167,8 @@ export class SpecTelemetryStore {
     if (!read) throw new Error("spec read ledger is invalid");
     return this.db.transaction(() => {
       const prior = this.load(task, turn);
-      const ids = prior?.specsCovering ?? this.load(task, NOTICE)?.specsCovering ?? [];
+      // Skill exposure may have created this row before the first hub_specs call.
+      const ids = prior?.specsRead.length ? prior.specsCovering : this.load(task, NOTICE)?.specsCovering ?? [];
       return this.record(task, turn, snapshot(ids, mergeSpecReads(prior?.specsRead ?? [], read.specsRead)), read.specsRead);
     })();
   }
