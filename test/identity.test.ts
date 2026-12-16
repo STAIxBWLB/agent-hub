@@ -186,6 +186,8 @@ test("#2245: every inventoried preview form is allowed, its apply twin keeps its
     ["init", ["--dry-run", "--yes"]], ["doctor", ["--orphans", "--kill"]], ["releases", ["prune", "--apply", "--json"]],
     ["init", ["--dry-run", "--verbose"]], ["doctor", ["--orphans", "--loud"]], ["settings", ["set", "routing.claude", "implement", "--preview", "--json"]],
     ["releases", ["prune", "--kind"]], ["settings", ["edit", "sdlc.toml", "set", "mode"]],
+    // The preview flag in a value slot: `--preview` where `--kind`'s value or the setting's value belongs is not the preview form.
+    ["releases", ["prune", "--kind", "--preview"]], ["settings", ["set", "routing.claude", "--preview"]],
   ] as [string, string[]][]) expect(classifyPeerCommand(command, args)).not.toBe("allowed");
 });
 
