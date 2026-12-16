@@ -4616,8 +4616,15 @@ one wire extension is backward compatible: the 0.65.0 daemon advertises
 only to a daemon that advertises it. `hub.db` gains the additive
 `spec_read_ledger` table and the `execution_reference_links.turn` column, which
 a 0.64.0 hub ignores. A 0.64.0 CLI lacks decision profiles, the `[lean]`
-evidence and covering-spec read telemetry. See the
-[upgrade notes](quickstart.md#upgrading-to-0650) before rolling back.
+evidence and covering-spec read telemetry. Its daemon refuses an
+`.agenthub/sdlc.toml` with a `[lean]` table, even with `mode = "off"`, and its
+`ahub bench` refuses `--addon lean=...`. It ignores a route's `profile`, including
+`available = false` marks, so restore a reviewed route without a profile first.
+Recovery to it is refused once a lineage link carries an observed turn, which
+any attributed task turn can record whatever the client requested; projects
+with only declared links stay eligible. The new `skill_read` and `spec_read`
+export rows appear without opt-in, and Agent Server 0.7.0 rejects them. See the
+[upgrade notes](quickstart.md#upgrading-to-0650) before upgrading or rolling back.
 
 For 0.64.x, N-1 is 0.63.0,
 the latest published patch of 0.63.x. Its `@staix/agent-mem` range is

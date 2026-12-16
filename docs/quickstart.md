@@ -110,7 +110,17 @@ Check that only the intended managed ranges changed. Text you keep inside the ma
 
 ## Upgrading to 0.65.0
 
-Nothing changes until you use something new. Decision profiles and the `[lean]` evidence are opt-in and stay off by default. `hub.db` gains an additive spec read ledger and a lineage turn column, which 0.64.0 ignores after a rollback. To shorten an existing project's managed instructions, preview with `ahub init --dry-run` and apply with `ahub init --yes`, as described under [Refresh project instructions](#refresh-project-instructions).
+Decision profiles and the `[lean]` evidence are opt-in and stay off by default. `hub.db` gains an additive spec read ledger and a lineage turn column, which 0.64.0 ignores after a rollback.
+
+Without any opt-in, `ahub events export` gains `skill_read` rows from ordinary task turns and `spec_read` rows from covering-spec notices, both under `agent-hub.events-export/v1` (see [the export](events.md#read-only-event-export)). A collector that refuses unknown kinds or fields stops at them: Agent Server 0.7.0 rejects the whole page that `asrv push --ahub` sends. A 0.64.0 export CLI skips them as unparsed and moves its cursor past them, so they are lost to it. Before upgrading, pause such a collector or check that both the collector and its server accept the new kinds.
+
+Before rolling back to 0.64.0:
+
+- Remove the whole `[lean]` table from `.agenthub/sdlc.toml`. 0.64.0 refuses `sdlc.lean` as an unknown field and its daemon does not start, even with `mode = "off"`. Its `ahub bench` also refuses `--addon lean=on` and `lean=off`.
+- Replace a route that has a `profile` with a reviewed route without one, and check its candidates and tier defaults. 0.64.0 ignores `profile.targets` and its `available = false` marks, so it can select a model you held out.
+- Recovery to a 0.64.0 daemon is refused once a peer recorded an observed turn on a lineage link, whether or not the client asked for turn fields, because 0.64.0 does not advertise `execution_lineage_turn`. Projects with only declared links can still be recovered.
+
+To shorten an existing project's managed instructions, preview with `ahub init --dry-run` and apply with `ahub init --yes`, as described under [Refresh project instructions](#refresh-project-instructions).
 
 `ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.65.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
