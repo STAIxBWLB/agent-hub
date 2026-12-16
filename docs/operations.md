@@ -701,10 +701,13 @@ and so is every help entry the gate has no class for yet;
 A command that has a **preview form** may be run from any agent shell in the
 form that computes what it would do and applies nothing: `init --dry-run`,
 `settings set … --preview` and `settings edit … --preview`, `sdlc merge …
---dry-run`, `roadmap import-github` without `--apply`, `doctor --orphans`, and
-`releases prune` without `--apply`. Each one's applying form keeps the class its
+--dry-run`, `roadmap import-github` without `--apply`, `doctor --orphans`,
+`releases prune` without `--apply`, and `<native kind> --print-command` or
+`--dry-run`. Each one's applying form keeps the class its
 own rule gives it, and its refusal names the preview built from the caller's own
-arguments (#2245). `settings set` is the one form narrowed by key: it previews an
+arguments (#2245). A preview starts nothing: the two forms that would read the
+process table (`doctor --orphans`, `releases prune`) skip it and say so instead
+of claiming no live process. `settings set` is the one form narrowed by key: it previews an
 operational key or a `roster.<peer>` participation leaf, a key the hub would also
 let an agent write, and every other key keeps both forms the person's. The table is exact and lives in `src/cli/identity.ts`
 (`peerPreviewForms`): there is no blanket `--dry-run` rule, and a form carrying
@@ -716,7 +719,7 @@ let an agent write, and every other key keeps both forms the person's. The table
 | --- | --- | --- |
 | `ahub doctor [--json] [--full] [--color=...]` | Allowed | a read-only check of tools, daemon, plugin, gateway, models and memory; the `memory capture: codex` and `memory capture: kimi` rows come from agent-mem's setup state (`amem setup <tool> --json` on PATH, a preview that writes nothing), as set up, setup pending, client missing, or unknown when the preview is unavailable (#1008). For agent-suite, the row passes when capture hooks are current and otherwise points to `amem doctor`. A legacy replacement preview also triggers a bounded read of the selected host MCP file to detect the suite shim before suggesting `amem setup <tool> --apply` (#1996) |
 | `ahub doctor --stale-anchors [--json]` | Allowed | a bounded read-only report of memory symbol anchors at current HEAD |
-| `ahub doctor --orphans [--json] [--full] [--verbose] [--color=...]` | Allowed | lists the orphaned hub registrations whose project root is gone, with their live pids and the next step, and stops nothing; `--kill` stays the conductor's operation (#2245) |
+| `ahub doctor --orphans [--json] [--full] [--verbose] [--color=...]` | Allowed | lists the orphaned hub registrations whose project root is gone and the next step, and stops nothing; an agent shell's preview reads no process table, so its rows name no pid (`pids: null, pidsRead: false`) and say so rather than report no live process; `--kill` stays the conductor's operation and still probes (#2245) |
 | `ahub init --dry-run [settings flags] [--json]` | Allowed | plans a new or an existing project and writes nothing, prompting for nothing; the applying `ahub init` stays Console (#2245) |
 | `ahub queue list [--peer <id>] [--json] [--full] [--color=...]` | Allowed | public queue metadata only; inspect your own public held bodies through `hub_inbox`; `ahub queue show` and operator resolution remain person/conductor operations |
 | `ahub roster [list] [--json] [--color=...]` | Allowed | public roster status; add/remove retain conductor admission |
@@ -729,7 +732,8 @@ let an agent write, and every other key keeps both forms the person's. The table
 | `ahub sdlc merge <task> --dry-run [--json] [--color=...]` | Allowed | the daemon re-reads every merge gate in dry-run mode and applies nothing (#2245); the applying `sdlc merge` stays Conductor, and recovery or a shutdown hold refuses even the dry run |
 | `ahub roadmap import-github [--repo <owner/repo>] [--json]` | Allowed | reads GitHub milestones and issues and reports what an import would add, under the roadmap read fence and writing nothing (#2245); `--apply` stays Console |
 | `ahub release show <name>` | Allowed | public release metadata; private scope and internal history remain withheld |
-| `ahub releases prune [--kind <kind>] [--older-than <age>] [--json]` | Allowed | lists the release entries it would remove and says nothing was changed (#2245); `releases prune --apply` stays Console |
+| `ahub releases prune [--kind <kind>] [--older-than <age>] [--json]` | Allowed | lists the release entries it would remove and says nothing was changed (#2245); an agent shell's preview reads no process table, so an entry a running process holds may be listed as removable and the report says the pids were not read (`processTableSkipped`); `releases prune --apply` stays Console and always probes |
+| `ahub <native kind> --print-command`, `ahub <native kind> --dry-run` | Allowed | prints the argv the launcher would use (values redacted) and starts nothing: no version probe, no hub connect, no spawn, and a hub-started Claude, Codex or reviewer variant prints its hub-start note instead (#2245). The launcher without a preview flag stays Conductor; `local` has no such arm |
 | `ahub projects [--json] [--color=...]` | Allowed | lists registered projects; `projects remove` stays Console |
 | `ahub models status [--json] [--color=...]` | Allowed | reads local model state; `setup\|start\|stop` stay Console |
 | `ahub recovery status [<op-id>] [--json]` | Allowed | reads a preflight operation; the bare interactive screen and `reattach` stay Console |

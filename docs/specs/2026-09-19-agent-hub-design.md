@@ -6805,9 +6805,15 @@ in `docs/design/roadmap.md`) — to the applying forms only.
   would print; every other key keeps both forms the person's.
   `upgrade --dry-run`, `restart --dry-run`,
   `roadmap sync|export` without `--apply`, `worktrees tidy` without `--confirm`
-  and the read forms were already Allowed and stay so. `<native kind> --dry-run`
-  and `--print-command` stay Conductor: they start a native session rather than
-  printing a plan.
+  and the read forms were already Allowed and stay so. `<native kind>
+  --print-command` and `<native kind> --dry-run` also move to Allowed: each
+  builtin entry prints `launcherPreview` and returns before the version probe,
+  before any hub connect and before any spawn (a hub-started Claude, Codex or
+  reviewer variant prints its hub-start note instead of launching), and a
+  declared catalog or print kind returns from `configured-acp-entry` /
+  `configured-pull-entry` at the same point. `local` has no such arm and keeps
+  its class, and an apply flag beside the preview flag sends the launcher back
+  to the class its own branch gives it.
 - Every apply twin keeps its class: the same command without the preview flag,
   or with any apply flag, is classified exactly as before. `settings set
   instructed.mode` and the person's routing keys still fail inside the command
@@ -6819,16 +6825,33 @@ in `docs/design/roadmap.md`) — to the applying forms only.
   preview bypass) and `roadmap_import_github` without `apply: true`. The peer's
   turn stays fenced: a private turn, a review-observer turn, recovery holds and a
   PII context refuse as before, and the matching apply request from the same peer
-  keeps its existing refusal.
+  keeps its existing refusal. `roadmap_import_github` joins
+  `READ_ONLY_HUB_TOOLS` (`src/hub/daemon.ts`): without `apply: true` the request
+  reads GitHub and the board and writes nothing, so a read-only instance is no
+  longer refused as if it were mutating, and a request carrying `apply: true` is
+  refused for it exactly as before.
 - An apply refusal names the preview it would have accepted, rebuilt from the
   caller's own words by dropping the apply flags and adding the form's own
   preview flag, and only when the rebuilt form classifies as a preview
-  (`peerPreviewAlternative`, `peerCommandRefusal`). A refusal never sends an
+  (`peerPreviewAlternative`, `peerCommandRefusal`). Every refusing path names
+  it: the Console-class refusal in `main.ts`, and the Conductor-class one for
+  `doctor --orphans --kill` and an operational `settings set`, whose authority
+  answer passes it to `fail` as the refusal's next step. Each argument is
+  quoted when a shell would split or expand it, so a multi-word `--reason` or a
+  JSON value stays the one argv the form validated. A refusal never sends an
   agent to a second refusal.
-- A preview is Allowed only because it writes nothing.
-  `test/peer-preview-forms.test.ts` runs each inventoried form in an isolated project
-  and home (`AGENTHUB_HOME` unset), answers its daemon requests from a fixture
-  and compares the whole tree before and after: no file changed, no mutating
-  request, no prompt.
+- A preview is Allowed only because it writes nothing and starts nothing. A
+  preview of `doctor --orphans` and of `releases prune` reads no process table:
+  the row says the pids were not read (`pids: null, pidsRead: false`, and
+  `processTableSkipped` in the release inventory) instead of claiming "no live
+  process", and the applying form still probes. `test/peer-preview-forms.test.ts`
+  runs each inventoried form as a tools identity in an isolated project and home
+  (`AGENTHUB_HOME` unset), answers its daemon requests from a fixture, shadows
+  `ps` on `PATH` so any invocation leaves a marker, and compares the whole tree
+  before and after: no file rewritten, no mutating request, no prompt, no
+  process started. The one addition a case may make is the admission row every
+  agent command writes before it runs, refusals included
+  (`<project>/.agenthub/state/cli-audit/<uuid>.json`); a second row, or any other
+  path, fails the case.
 - Out of scope: adding previews a command does not have, changing who may apply
   a change, and console UI.
