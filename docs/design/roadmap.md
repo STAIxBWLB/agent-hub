@@ -276,12 +276,14 @@ something linked, every task approved or cancelled, every issue closed, every re
 task, and every child `done` or `dropped`; spec freshness is not a condition. It is advice for the person: `done` and `dropped`
 stay person-only and nothing sets a state from it.
 
-**GitHub milestone import.** `ahub roadmap import-github [--repo] [--apply] [--json]` is the person's alone (console op
+**GitHub milestone import.** `ahub roadmap import-github [--repo] [--apply] [--json]`. Applying is the person's alone (console op
 `roadmap_import_github`, not in `CONDUCTOR_TASK_OPS`; refused for agent shells and live-test). Without `--apply` it lists what it
 would create and link. With it, each open GitHub milestone becomes one `proposed` milestone (outcome is its description, target its
 due day) in one transaction with its `milestone_imports` mark, and its open issues are linked; a repeat finds the mark and each
 link and changes nothing, a milestone that has since settled is not relinked, and text that fails the public screen is counted
-in `withheld`. Nothing is written to GitHub.
+in `withheld`. Nothing is written to GitHub. Since #2245 the listing form is a preview any agent session may run: it needs the
+roadmap read fence (`roadmapReadAuthority`) and writes nothing, while `--apply` keeps the person-only refusal above. The CLI's
+refusal names that preview.
 
 `milestone_suggestions` and `milestone_imports` are additive tables outside the roadmap integrity digest: a lost suggestion is
 triaged again and an import mark only prevents a duplicate, so neither changes the recovery format.

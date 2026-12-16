@@ -6309,7 +6309,7 @@ Ceiling: a scan lists the board once per status revision (at most one per flush)
 - Recovery does not adopt unpublished protected config or routing changes. Candidate policy must match the source's accepted running policy. The replacement validates the exact captured startup inputs against the private grant before adapter imports and uses those same inputs for config and routing publication; a later file edit cannot replace the verified snapshot. Changed or unknown policy requires the person.
 - The proof is a same-host integrity mechanism, not an OS boundary: a process able to replace both the host key and its private record can replace the seal. Native and real-account receipts are not implied by fixture tests.
 - `task unassign` is also a conductor operation, executed and recorded as the actual conductor. It does not route a replacement or stop native work. An owner unassign keeps automatic offers suppressed until a later authorized explicit assignment or reservation clears that suppression; other task eligibility and planner rules are unchanged. Open tasks with host-marked conductor assignment history require a `conductor_recovery` target even for person-run recovery, so a downgrade cannot erase manual intent.
-- Ordinary peer classifications do not expand: `backlog list`, `release list` and `sdlc costs|metrics` remain Console for agents; existing public read forms and dry-run previews are unchanged.
+- Ordinary peer classifications do not expand: `backlog list`, `release list` and `sdlc costs|metrics` remain Console for agents; existing public read forms and dry-run previews are unchanged by this amendment (the preview forms themselves were later opened to every agent session in the [#2245 amendment](#amendment-every-agent-session-runs-the-preview-forms-2245), which leaves the applying forms here as they stand).
 
 ## Accepted contract: external module-kind instances (#754)
 
@@ -6776,3 +6776,53 @@ This operation supports replies only. Resolution, editing, deletion and review
 submission have no entry point. The GitHub credential stays on the host. PII
 tasks and private turns are refused. Each posted reply is recorded in the task
 history by its identifiers.
+
+## Amendment: every agent session runs the preview forms (#2245)
+
+**Status: accepted on 2026-12-16.** The person's instruction: every agent session
+may run the dry-run or preview form of every command that has one; the form that
+applies a change keeps its current authority. This narrows the earlier sentences
+that kept a dry run with the applying form — "existing public read forms and
+dry-run previews are unchanged" (#900) and R3's "importing GitHub milestones is
+the person's alone, a dry run included" (#1481) — to the applying forms only.
+
+- One explicit table, never a blanket `--dry-run` rule. `peerPreviewForms`
+  (`src/cli/identity.ts`) holds a row per preview form: the command, its
+  subcommand, the flag the form requires and, where the form's words interleave,
+  its own parser (`settings edit` uses `parseSettingsEditArgs`). A form carrying
+  `--yes`, `--apply`, `--confirm`, `--kill` or `--now` is never a preview,
+  whatever else it carries (`peerApplyFlags`, `hasPeerApplyFlag`, bare or
+  `=value`).
+- Inventoried forms, class before and after: `init --dry-run`, `settings set
+  <key> <value> --preview`, `settings edit <file> (set|remove) … --preview`,
+  `sdlc merge <n> --dry-run`, `roadmap import-github` without `--apply`, `doctor
+  --orphans` without `--kill` and `releases prune` without `--apply` move from
+  Console or Conductor to Allowed. `upgrade --dry-run`, `restart --dry-run`,
+  `roadmap sync|export` without `--apply`, `worktrees tidy` without `--confirm`
+  and the read forms were already Allowed and stay so. `<native kind> --dry-run`
+  and `--print-command` stay Conductor: they start a native session rather than
+  printing a plan.
+- Every apply twin keeps its class: the same command without the preview flag,
+  or with any apply flag, is classified exactly as before. `settings set
+  instructed.mode` and the person's routing keys still fail inside the command
+  that owns them; classification alone does not widen them.
+- The CLI table and the daemon check change together. A preview a peer reaches
+  through the daemon is admitted there by the same rule: `settings_preview` for
+  an operational or roster setting, `config_edit_get` and `config_edit_preview`,
+  `sdlc merge` with `dryRun: true` (which reaches `guardedMerge` with the
+  preview bypass) and `roadmap_import_github` without `apply: true`. The peer's
+  turn stays fenced: a private turn, a review-observer turn, recovery holds and a
+  PII context refuse as before, and the matching apply request from the same peer
+  keeps its existing refusal.
+- An apply refusal names the preview it would have accepted, rebuilt from the
+  caller's own words by dropping the apply flags and adding the form's own
+  preview flag, and only when the rebuilt form classifies as a preview
+  (`peerPreviewAlternative`, `peerCommandRefusal`). A refusal never sends an
+  agent to a second refusal.
+- A preview is Allowed only because it writes nothing.
+  `test/preview-forms.test.ts` runs each inventoried form in an isolated project
+  and home (`AGENTHUB_HOME` unset), answers its daemon requests from a fixture
+  and compares the whole tree before and after: no file changed, no mutating
+  request, no prompt.
+- Out of scope: adding previews a command does not have, changing who may apply
+  a change, and console UI.
