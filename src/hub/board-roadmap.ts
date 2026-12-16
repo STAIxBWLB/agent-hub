@@ -13,7 +13,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-type BoardRoadmapHost = Pick<Board, "list" | "milestone" | "milestones" | "milestoneLinks" | "suggestion" | "decomposition" | "decompositionAccept" | "decompositionPublish" | "mirrorMilestone" | "importedMilestone" | "newMilestone" | "release" | "updateRelease">;
+type BoardRoadmapHost = Pick<Board, "list" | "milestone" | "milestones" | "milestoneLinks" | "suggestion" | "decomposition" | "decompositionAccept" | "decompositionPublish" | "mirrorMilestone" | "importedMilestone" | "newMilestone" | "release" | "releases" | "updateRelease">;
 
 export class BoardRoadmap {
   constructor(private readonly store: BoardStore, private readonly host: BoardRoadmapHost) {}
@@ -310,7 +310,7 @@ export class BoardRoadmap {
   freezeRelease(id: number, revision: number, scope: Task[], train: NonNullable<Release["train"]>): Release {
     return this.store.db.transaction(() => {
       const release = this.host.release(id);
-      if (!release || release.revision !== revision || release.state !== "active" || this.releases().some(row => row.id !== id && ["active", "frozen"].includes(row.state)) || JSON.stringify(this.host.list().filter(task => task.release === id)) !== JSON.stringify(scope)) throw new Error("release scope changed before freeze");
+      if (!release || release.revision !== revision || release.state !== "active" || this.host.releases().some(row => row.id !== id && ["active", "frozen"].includes(row.state)) || JSON.stringify(this.host.list().filter(task => task.release === id)) !== JSON.stringify(scope)) throw new Error("release scope changed before freeze");
       return this.host.updateRelease(id, { state: "frozen", train }, revision);
     })();
   }
