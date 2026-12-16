@@ -1,6 +1,6 @@
 // #1280: the shell write-target reader, kept out of action-class.ts for its 800-line structure budget. It reads the tokenizer's full
 // parse (`parseCommands`) and the classifier's own cwd step (`stepCwd`), so every target is judged under the directory its line reached.
-import { basename } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { asRecord as object } from "../primitives.ts";
 import { OPAQUE, SHELL_TOOLS, parseCommands, stepCwd, unwrapped, type Command } from "./action-class.ts";
 
@@ -14,13 +14,25 @@ const ATTACHED_DIRECTORY_SWITCH = /^-[A-Za-z]*C.+/;
 /** Glob and expansion syntax: the shell expands it before the program runs, so the word the checker sees is not the path that is written. */
 const UNSAFE_WORD = /[*?[\]{}~$`]/;
 /**
- * Programs that run another command line the checker does not read, and `find` actions that do the same.
- * ponytail: this list is closed on purpose — the allowlist judges a line only when it recognises every part, so a runner that is not
- * named here is not unsafe, it is unknown, and `UNSAFE_WORD`/the redirect rules leave most of them unverified already. Upgrade path:
- * recurse into the runners whose argument shape is known (`xargs`, `find -exec` with one command) instead of asking.
+ * ponytail: recurse only into sh, bash and zsh. Ask for the listed runners and find actions, deno eval, and
+ * -c/-e/-E/-p or --command/--eval/--print even on unfamiliar programs. This can ask for unrelated flags.
+ * Script filenames get path checks, contents and other interpreter syntax remain opaque. Add tested command
+ * shapes here to distinguish more literal options from inline programs.
  */
 const RUNNERS = new Set(["eval", "exec", "source", ".", "xargs"]);
 const FIND_RUNNERS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+const SHELLS = new Set(["sh", "bash", "zsh"]);
+// These programs take literal options such as mkdir -p, wc -c or grep -e. Their words still get path checks.
+const LITERAL_OPTION_PROGRAMS = new Set(["cat", "cp", "echo", "grep", "head", "ls", "mkdir", "mv", "printf", "tail", "tee", "wc"]);
+
+function unreadRunner(program: string, args: string[]): boolean {
+  if (RUNNERS.has(program)) return true;
+  if (program === "find") return args.some(word => FIND_RUNNERS.has(word));
+  if (SHELLS.has(program) || LITERAL_OPTION_PROGRAMS.has(program)) return false;
+  if (program === "deno" && args.includes("eval")) return true;
+  // Match the switch even for an unfamiliar interpreter. Short options may be clustered or attached to the source.
+  return args.some(word => /^-(?:[a-zA-Z]*[ceEp]|-(?:command|eval|print)(?:=|$))/.test(word));
+}
 
 /**
  * The write targets a shell call's redirects name, and every other word it runs, each with the cwds it runs under: undefined when the
@@ -34,6 +46,9 @@ export function shellCommandTargets(tool: string, args: unknown, startCwd: strin
   if (!SHELL_TOOLS.has(tool.toLowerCase())) return undefined;
   const input = object(args), raw = input?.command ?? input?.cmd;
   if (typeof raw !== "string") return undefined;
+  // A supplied native cwd can be rejected upstream. Never judge a relative write from a fallback directory.
+  const location = input?.cwd ?? input?.workdir;
+  if (location !== undefined && (typeof location !== "string" || !isAbsolute(location) || !startCwd.includes(resolve(location)))) return undefined;
   // A read-write redirect (`<>`) and a process substitution (`>(`, `<(`): the tokenizer reads the first as an input redirect whose
   // target it drops, so the operator itself has to be refused here rather than read as "no write".
   if (/<>|[<>]\(/.test(raw)) return undefined;
@@ -54,10 +69,16 @@ export function shellCommandTargets(tool: string, args: unknown, startCwd: strin
       const cwds = [...cwd];
       for (const target of command.writes ?? []) add(writes, writeKeys, target, cwds);
       for (const word of command.words) add(words, wordKeys, word, cwds);
-      const shell = unwrapped(command.words), program = basename(shell.shift() ?? "");
+      const shell = unwrapped(command.words);
+      // An unreadable wrapper or an opaque runner stripped by unwrapped (exec, xargs) also needs confirmation.
+      if (shell.length !== command.words.length) {
+        const prefix = command.words.slice(0, command.words.length - shell.length);
+        if (!shell.length || prefix.some(word => RUNNERS.has(basename(word)))) unverified = true;
+      }
+      const program = basename(shell.shift() ?? "");
       // A runner, an unread word, or an unread redirect form: the line holds a part the checker does not understand.
-      if (command.words.some(unread) || (command.writes ?? []).some(unread) || RUNNERS.has(program) || (program === "find" && shell.some(word => FIND_RUNNERS.has(word)))) unverified = true;
-      if (["sh", "bash", "zsh"].includes(program)) {
+      if (command.words.some(unread) || (command.writes ?? []).some(unread) || unreadRunner(program, shell)) unverified = true;
+      if (SHELLS.has(program)) {
         const rest = [...shell];
         while (["--noprofile", "--norc"].includes(rest[0] ?? "")) rest.shift();
         // An option the shell takes no argument for (`-x`, `-e`, `-u`, `-i`, a cluster of them) is skipped and `-o name` takes one.

@@ -584,6 +584,52 @@ test("#1280 shell targets: each command is judged under the cwd its line reached
   expect(shellCommandTargets("Bash", { command: "git -C .. config user.name x" }, [root])).toBeUndefined();
 });
 
+test("#1280 native shell policy asks for inline programs, including wrapped interpreters", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-inline-"));
+  try {
+    mkdirSync(join(dir, ".git"));
+    // These are policy inputs only. No command or interpreter runs.
+    const policy = (command: string) => nativeProtectedWriteReason("run_shell_command", { command, cwd: dir }, dir, false, []);
+    for (const command of [
+      `bun -e "require('fs').writeFileSync('.git/config','x')"`,
+      `python3 -c "open('.git/config','w').write('x')"`,
+      "python -c pass", "env X=1 /usr/bin/python3 -Ic pass", "sudo -u user node --eval=1",
+      "exec bun -p 1", "node -e1", "node --print 1", "deno eval 1", "deno --eval 1", "perl -e 1", "ruby -e 1",
+      "custom-runner --eval=1", "env /opt/bin/custom-runner -c pass", "sudo --unknown python3 -c pass",
+      "dash -c 'printf x > .git/config'", "sh -c 'python3 -c pass'", "echo x | xargs python3 -c pass",
+      "exec echo hello", "env X=1 xargs echo",
+    ]) {
+      expect(policy(command)?.decision, command).toBe("force_ask");
+    }
+    expect(policy("python3 tool.py")).toBeUndefined();
+    expect(policy("env X=1 python3 tool.py")).toBeUndefined();
+    expect(policy("mkdir -p sub && grep -e needle input.txt | wc -c")).toBeUndefined();
+    expect(policy("python3 .git/config")?.decision).toBe("force_ask");
+    expect(policy("printf x 1<> .git/config")?.decision).toBe("force_ask");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 native shell policy never checks a supplied cwd against a different directory", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-shell-base-"));
+  try {
+    const root = join(dir, "project");
+    mkdirSync(root);
+    const policy = (cwd: string, command: string) => nativeProtectedWriteReason("run_shell_command", { command, cwd }, root, true, ["ro.txt"])?.decision;
+    const sub = join(root, "sub");
+    mkdirSync(sub);
+    expect(policy(sub, "cd -P .. && printf x > ro.txt")).toBe("force_ask");
+    expect(policy(sub, "printf x > ../GEMINI.md")).toBe("deny");
+    expect(policy(sub, "printf x > ../ro.txt")).toBe("deny");
+    expect(policy(sub, "printf x > ../ordinary.txt")).toBeUndefined();
+    for (const name of ["sub$x", "sub`x"]) {
+      const cwd = join(root, name);
+      mkdirSync(cwd);
+      expect(policy(cwd, "printf x > ../GEMINI.md"), name).toBe("force_ask");
+      expect(policy(cwd, "printf x > ../ro.txt"), name).toBe("force_ask");
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("#1280 shell cwd: a literal cd past the candidate cap asks instead of dropping the new directory", () => {
   const dir = mkdtempSync(join(tmpdir(), "agy-cwd-cap-"));
   try {
