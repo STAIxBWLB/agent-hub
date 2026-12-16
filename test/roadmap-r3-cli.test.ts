@@ -39,8 +39,11 @@ test("the new commands refuse unknown, duplicate, misplaced and malformed input 
   for (const argv of invalid) expect(() => parseRoadmapArgs(argv), argv.join(" ")).toThrow("roadmap");
 });
 
-test("import-github is the person's alone, and the delegated forms are refused (AC4 authority)", () => {
-  for (const argv of [["import-github"], ["import-github", "--apply"], ["--json", "import-github"]]) {
+test("import-github's dry run is any agent's and its apply is the person's alone, and live-test delegates neither (AC4 authority)", () => {
+  // #2245: the dry run reads GitHub and the board and prints the plan, so an agent shell runs it; the applying form keeps its class.
+  expect(classifyPeerCommand("roadmap", ["import-github"])).toBe("allowed");
+  expect(liveTestRefusal("roadmap", ["import-github"])).toBe(true);
+  for (const argv of [["import-github", "--apply"], ["--json", "import-github"]]) {
     expect(classifyPeerCommand("roadmap", argv)).toBe("console");
     expect(liveTestRefusal("roadmap", argv)).toBe(true);
   }

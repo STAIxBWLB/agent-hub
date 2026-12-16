@@ -173,17 +173,24 @@ test("#689 a file that changed on disk since it was read is refused with a reloa
   expect(f.events()).toEqual([]);
 }, 20_000);
 
-test("#689 refusals: an agent's tools connection can call none of it, and the console is the only role that can", async () => {
+test("#689 refusals: an agent's tools connection reads and previews a structural edit but never applies one, and the console is the role that writes", async () => {
   const f = await fixture({ local: {}, roster: { codex: true } });
   const body = await f.edit([{ path: ["approvals", "timeout_s"], value: 90 }]);
   const before = f.read("config.local.json");
   const agent = await f.agent("codex");
-  for (const message of [{ t: "config_edit_get" }, { t: "config_edit_preview", edit: body }, { t: "config_edit_apply", edit: body, reason: "x" }]) {
-    const reply = await agent.request(message);
-    expect(reply.ok, message.t).toBe(false);
-    expect(String(reply.error), message.t).toContain("a person's");
-  }
+  // #2245: a preview writes nothing, so a tools connection reads the same revision and plan the console would.
+  const got = await agent.request({ t: "config_edit_get" });
+  expect(got.ok).toBe(true);
+  expect(Object.keys(got.revisions as Record<string, string>)).toContain("config.local.json");
+  expect(await agent.request({ t: "config_edit_preview", edit: body })).toMatchObject({ ok: true, tier: 2 });
   expect(f.read("config.local.json")).toBe(before);
+  expect(f.events()).toEqual([]);
+  // The applying operation keeps the person's authority, and the refusal is the role, not the request.
+  const refused = await agent.request({ t: "config_edit_apply", edit: body, reason: "x" });
+  expect(refused.ok).toBe(false);
+  expect(String(refused.error)).toContain("a person's");
+  expect(f.read("config.local.json")).toBe(before);
+  expect(existsSync(join(f.state, "config-backups"))).toBe(false);
   expect(f.events()).toEqual([]);
   // The same request from the console role goes through: the refusal above is the role, not the request.
   expect((await f.client.request({ t: "config_edit_apply", edit: body, reason: "from the console" })).ok).toBe(true);
