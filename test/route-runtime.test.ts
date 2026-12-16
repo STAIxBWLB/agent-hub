@@ -43,3 +43,13 @@ test("profileApplies is false for a sensitive or observer-excluded turn, so the 
   expect(make({ private: false, excluded: true }).profileApplies(profiled, false)).toBe(false);
   expect(make({ private: false, excluded: false }).profileApplies(plain, false)).toBe(false);
 });
+
+test("an unsizable profiled request says why and what to change", async () => {
+  const { HubRouteRuntime } = await import("../src/models/route/runtime.ts");
+  const config = { type: "decision", decision_backend: "adec", policy_id: "p", decision_mode: "enforce", adec_endpoint: "http://127.0.0.1:1/v1/route", efficient: "fast", capable: "coding",
+    candidates: [{ alias: "fast", efforts: ["low"] }, { alias: "coding", efforts: ["high"] }],
+    profile: { output_tokens: 8, table: [], targets: [{ alias: "fast", tier: "efficient", context_tokens: 1000 }, { alias: "coding", tier: "capable", context_tokens: 1000 }] } } as never;
+  const runtime = new HubRouteRuntime({ onCampus: async () => true, execute: async () => ({ message: { role: "assistant", content: "x" } }) } as never, 15);
+  const run = runtime.call("hub/t", config, [{ role: "user", content: "hi" }] as never, "s", false, new AbortController().signal, "not-an-array" as never);
+  await expect(run).rejects.toThrow(/profile input size unavailable: .*remove \[route\.profile\]/);
+});

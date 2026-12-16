@@ -111,7 +111,7 @@ export class HubRouteRuntime {
       if (config.type === "decision" && config.profile) {
         const stay = this.host.staySwitch?.();
         const inputTokens = estimateStageInputTokens(messages, tools);
-        if (inputTokens === undefined) throw new Error("profile input size unavailable");
+        if (inputTokens === undefined) throw new Error("profile input size unavailable: the request is too large or too deeply nested to size, or holds a value that cannot be sized; shorten the conversation or tool schemas, or remove [route.profile] from this route so it uses the ordinary baseline");
         const plan = planProfile(config, config.profile, evidence, decision, messages, inputTokens, stay, state.profilePin);
         return this.callProfile(route, config, scope, state, plan, messages, tools, signal, decision, dimensions, started);
       }
