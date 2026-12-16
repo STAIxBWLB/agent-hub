@@ -104,6 +104,9 @@ test("configured read-only instances acknowledge their native mode and refuse ta
     // #445 C2: and never invoke: hub_invoke is not a read-only tool, so the generic gate refuses it before any capability code runs
     const invoked = await tools.request({ t: "task", op: "hub_invoke", args: { peer: "fixture", capability: "command:skill:review" } });
     expect(invoked.ok).toBe(false); expect(invoked.error).toContain("read-only instance cannot mutate hub state");
+    // #2245: the roadmap import's dry run is a read-only tool, so the read-only gate no longer answers ahead of its own repo fence.
+    const imported = await tools.request({ t: "task", op: "roadmap_import_github", args: {} });
+    expect(imported.ok).toBe(false); expect(String(imported.error ?? imported.text)).not.toContain("read-only instance cannot mutate hub state");
     const after = await f.client.request({ t: "task", op: "hub_task_list", args: {} });
     expect(JSON.parse(after.text)).toEqual(JSON.parse(before.text));
     expect((await f.client.request({ t: "permission", peer: "fixture-check", mode: "never-ask", confirmed: true })).ok).toBe(false);
