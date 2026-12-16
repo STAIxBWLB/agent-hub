@@ -97,3 +97,52 @@ candidates = [{ alias = "shadow-only", efforts = ["low"] }]
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+test("#2233 doctor resolves planner overrides without changing conductor or reviewer", async () => {
+  try {
+    const fixture = project({ claude: true, codex: true });
+    // The loader only accepts instance declarations from a verified untracked local file.
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd: fixture.dir }).exitCode).toBe(0);
+    const shared = join(fixture.dir, ".agenthub", "config.json"), local = join(fixture.dir, ".agenthub", "config.local.json");
+    const config = { roles: { claude: ["conductor", "planner", "reviewer"], codex: ["implementer"] }, planner: "codex" };
+    writeFileSync(shared, JSON.stringify(config));
+    const row = async () => (await doctorRows(fixture)).find(item => item.name === "roles")!;
+    const expected = (names: string) => ({ level: "ok", detail: `conductor claude; planner ${names}; reviewer claude` });
+
+    writeFileSync(local, JSON.stringify({ planner: ["codex", "claude"] }));
+    expect(await row()).toMatchObject(expected("claude, codex"));
+    writeFileSync(local, "{}");
+    expect(await row()).toMatchObject(expected("codex"));
+    writeFileSync(local, JSON.stringify({
+      instances: { "codex-plan": { kind: "codex", roles: ["planner"], start_mode: "headless" } },
+      planner: ["codex-plan", "claude"],
+    }));
+    expect(await row()).toMatchObject(expected("claude, codex-plan"));
+    writeFileSync(local, JSON.stringify({ roster: { codex: false } }));
+    const unavailable = await row();
+    expect(unavailable.level).toBe("unknown");
+    expect(unavailable.detail).toContain("planner none; reviewer claude");
+    expect(unavailable.detail).toContain("no rostered planner is eligible");
+    expect(unavailable.detail).not.toContain("falls back");
+    expect(readFileSync(shared, "utf8")).toBe(JSON.stringify(config));
+  } finally { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); }
+}, 60_000);
+
+test("#2233 doctor uses the roster fallback only when no planner is designated", async () => {
+  try {
+    const fixture = project({ claude: true, codex: true });
+    const local = join(fixture.dir, ".agenthub", "config.local.json");
+    const row = async () => (await doctorRows(fixture)).find(item => item.name === "roles")!;
+    writeFileSync(local, JSON.stringify({
+      roles: { claude: ["reviewer"], codex: ["planner", "conductor", "implementer"] },
+      peers: { codex: { start_mode: "headless" } },
+    }));
+    const designated = await row();
+    expect(designated.detail).toContain("planner codex; reviewer claude");
+    expect(designated.detail).toContain("conductor codex is ignored");
+    writeFileSync(local, JSON.stringify({ roster: { codex: false } }));
+    const fallback = await row();
+    expect(fallback.level).toBe("ok");
+    expect(fallback.detail).toContain("planner claude;");
+  } finally { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); }
+}, 20_000);
