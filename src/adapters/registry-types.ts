@@ -144,6 +144,8 @@ export interface NativeFactsInput {
   workspacePaths: string[];
   tool: string;
   input: Record<string, unknown>;
+  /** A native command supplied a working directory the codec could not safely retain. */
+  unverifiedCwd?: true;
   toolUseId?: string;
   invocation?: number;
   fullyIdle?: boolean;

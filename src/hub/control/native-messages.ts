@@ -362,7 +362,9 @@ export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void 
     let decision: NativeHookDecision | undefined;
     if (native.event === "PreToolUse" && port.preToolPolicy === true) {
       const writeRoot = scope.executionRoot(peer) ?? scope.opts.cwd;
-      const protectedWrite = nativeProtectedWriteReason(native.tool, native.input, writeRoot, scope.config.protect_instruction_files, scope.config.data?.readonly ?? []);
+      const protectedWrite: NativeHookDecision | undefined = native.unverifiedCwd
+        ? { decision: "force_ask", reason: "agent-hub policy: working directory could not be verified. Check the absolute directory and retry." }
+        : nativeProtectedWriteReason(native.tool, native.input, writeRoot, scope.config.protect_instruction_files, scope.config.data?.readonly ?? []);
       if (protectedWrite) {
         decision = protectedWrite;
       } else {

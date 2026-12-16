@@ -630,6 +630,55 @@ test("#1280 native shell policy never checks a supplied cwd against a different 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("#1280 agy asks about attached operands even when a wrapper consumes the option", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-operands-"));
+  try {
+    // Policy inputs only. The programs never run.
+    for (const command of [
+      "dd if=ordinary of=.git/config", "dd of=ro.txt", "git config --file=.git/config user.name x",
+      "env X=1 git config --file=GEMINI.md user.name x", "time --output=.git/config echo ok",
+      "time -o.git/config echo ok", "sh -c 'dd of=.git/config'",
+    ]) {
+      expect(nativeProtectedWriteReason("Bash", { command }, dir, true, ["ro.txt"])?.decision, command).toBe("force_ask");
+    }
+    expect(nativeProtectedWriteReason("Bash", { command: "env X=1 python3 tool.py" }, dir, true, [])).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 agy cannot assume a literal cd when CDPATH can redirect it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-cdpath-"));
+  const original = process.env.CDPATH;
+  try {
+    delete process.env.CDPATH;
+    mkdirSync(join(dir, ".agents/plugins"), { recursive: true });
+    for (const command of [
+      "CDPATH=.agents cd plugins && printf x > agent-hub/hooks.json",
+      "export CDPATH=.agents; cd plugins && printf x > agent-hub/hooks.json",
+      "env CDPATH=.agents sh -c 'cd plugins && printf x > agent-hub/hooks.json'",
+    ]) {
+      expect(nativeProtectedWriteReason("Bash", { command }, dir, false, [])?.decision, command).toBe("force_ask");
+    }
+    process.env.CDPATH = ".agents";
+    expect(nativeProtectedWriteReason("Bash", { command: "cd plugins && printf x > agent-hub/hooks.json" }, dir, false, [])?.decision).toBe("force_ask");
+    expect(nativeProtectedWriteReason("Bash", { command: "cd ./plugins && printf x > ordinary" }, dir, false, [])).toBeUndefined();
+  } finally {
+    if (original === undefined) delete process.env.CDPATH; else process.env.CDPATH = original;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#1280 agy checks input redirects like other named paths and still denies protected output", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-input-"));
+  try {
+    const policy = (command: string) => nativeProtectedWriteReason("Bash", { command }, dir, true, ["ro.txt"]);
+    expect(policy("cat < .git/config")).toEqual(policy("cat .git/config"));
+    expect(policy("cd sub && cat 0< ../ro.txt")?.decision).toBe("force_ask");
+    expect(policy("sh -c 'cat < GEMINI.md'")?.decision).toBe("force_ask");
+    expect(policy("cat < .git/config > GEMINI.md")?.decision).toBe("deny");
+    expect(policy("cat < ordinary")).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("#1280 shell cwd: a literal cd past the candidate cap asks instead of dropping the new directory", () => {
   const dir = mkdtempSync(join(tmpdir(), "agy-cwd-cap-"));
   try {

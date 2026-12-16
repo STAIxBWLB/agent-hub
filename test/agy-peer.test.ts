@@ -501,6 +501,20 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
     expect(deniedShellInstruction?.decision).toBe("deny");
     expect(deniedShellInstruction?.reason).toContain("choose an unprotected target");
 
+    // A rejected cwd must survive normalization as uncertainty, without echoing the rejected value.
+    const fromSub = { stepIdx: 5, toolCall: { name: "run_command", args: { CommandLine: "printf x > ../GEMINI.md" } } };
+    // Append has no independent destroy classification to mask a dropped cwd.
+    const append = await runHook("PreToolUse", { stepIdx: 5, cwd: "sub", toolCall: { name: "run_command", args: { CommandLine: "printf x >> ../GEMINI.md" } } });
+    expect(append?.decision).toBe("force_ask");
+    for (const cwd of ["sub", "", null, 42, "/" + "a".repeat(4096)]) {
+      const asked = await runHook("PreToolUse", { ...fromSub, cwd });
+      expect(asked?.decision).toBe("force_ask");
+      expect(asked?.reason).toContain("working directory");
+      expect(asked?.reason).not.toContain("sub");
+    }
+    expect((await runHook("PreToolUse", { ...fromSub, cwd: join(root, "sub") }))?.decision).toBe("deny");
+    expect(await runHook("PreToolUse", { stepIdx: 5, toolCall: { name: "run_command", args: { CommandLine: "git status" } } })).toBeUndefined();
+
     // Always-ask action classes return force_ask on PreToolUse; ordinary shell commands return nothing.
     const forcedGit = await runHook("PreToolUse", { stepIdx: 6, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "git push --force origin main" } } });
     expect(forcedGit).toEqual({ decision: "force_ask", reason: "agent-hub always-ask: publish; approve it, or revise the command" });

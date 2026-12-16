@@ -1463,7 +1463,7 @@ function decodeAgyHook(event, value) {
   const observedMultiEdit = observedEdit && rawEdits !== undefined;
   const observedRun = call?.name === "run_command" && typeof native?.CommandLine === "string";
   const tool = observedRead ? "Read" : observedWrite ? "Write" : observedMultiEdit ? "MultiEdit" : observedEdit ? "Edit" : observedRun ? "Bash" : typeof call?.name === "string" ? call.name : "";
-  const input = observedRead ? { file_path: readPath, ...range } : observedWrite ? { file_path: writePath, ...typeof writeContent === "string" && native?.Append !== true ? { content: writeContent } : {} } : observedMultiEdit ? { file_path: editPath, ...mappedEdits ? { edits: mappedEdits } : {} } : observedEdit ? { file_path: editPath, ...typeof oldStr === "string" && typeof newStr === "string" ? { old_string: oldStr, new_string: newStr, replace_all: native?.AllowMultiple === true } : {} } : observedRun ? { command: native.CommandLine, ...typeof value.cwd === "string" && isAbsolute(value.cwd) && value.cwd.length <= 4096 ? { cwd: value.cwd } : {} } : native ?? {};
+  const input = observedRead ? { file_path: readPath, ...range } : observedWrite ? { file_path: writePath, ...typeof writeContent === "string" && native?.Append !== true ? { content: writeContent } : {} } : observedMultiEdit ? { file_path: editPath, ...mappedEdits ? { edits: mappedEdits } : {} } : observedEdit ? { file_path: editPath, ...typeof oldStr === "string" && typeof newStr === "string" ? { old_string: oldStr, new_string: newStr, replace_all: native?.AllowMultiple === true } : {} } : observedRun ? { command: native.CommandLine, ...typeof value.cwd === "string" && isAbsolute(value.cwd) && value.cwd.length <= 4096 && !value.cwd.includes("\x00") ? { cwd: value.cwd } : {} } : native ?? {};
   const phase = { SessionStart: "session", PreInvocation: "start", PostInvocation: "post", PreToolUse: "pre", PostToolUse: "post", Stop: "stop" }[event];
   return {
     event,
@@ -1473,6 +1473,7 @@ function decodeAgyHook(event, value) {
     workspacePaths: value.workspacePaths,
     tool,
     input,
+    ...observedRun && Object.hasOwn(value, "cwd") && !Object.hasOwn(input, "cwd") ? { unverifiedCwd: true } : {},
     ...Number.isSafeInteger(value.stepIdx) && value.stepIdx >= 0 ? { toolUseId: `${value.conversationId}:${value.stepIdx}` } : {},
     ...Number.isSafeInteger(value.invocationNum) && value.invocationNum >= 0 ? { invocation: value.invocationNum } : {},
     ...agyModel(value.modelName) ? { model: agyModel(value.modelName) } : {},

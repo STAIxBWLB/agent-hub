@@ -64,11 +64,12 @@ export function decodeAgyHook(event: string, value: unknown): NativeFactsInput |
         : observedEdit
           ? { file_path: editPath, ...(typeof oldStr === "string" && typeof newStr === "string" ? { old_string: oldStr, new_string: newStr, replace_all: native?.AllowMultiple === true } : {}) }
           : observedRun
-            ? { command: native!.CommandLine as string, ...(typeof value.cwd === "string" && isAbsolute(value.cwd) && value.cwd.length <= 4096 ? { cwd: value.cwd } : {}) }
+            ? { command: native!.CommandLine as string, ...(typeof value.cwd === "string" && isAbsolute(value.cwd) && value.cwd.length <= 4096 && !value.cwd.includes("\0") ? { cwd: value.cwd } : {}) }
             : native ?? {};
   const phase = ({ SessionStart: "session", PreInvocation: "start", PostInvocation: "post", PreToolUse: "pre", PostToolUse: "post", Stop: "stop" } as const)[event as typeof EVENTS[number]];
   return { event: event as NativeFactsInput["event"], phase, sessionId: value.conversationId, transcriptPath: value.transcriptPath,
     workspacePaths: value.workspacePaths as string[], tool, input,
+    ...(observedRun && Object.hasOwn(value, "cwd") && !Object.hasOwn(input, "cwd") ? { unverifiedCwd: true } : {}),
     ...(Number.isSafeInteger(value.stepIdx) && (value.stepIdx as number) >= 0 ? { toolUseId: `${value.conversationId}:${value.stepIdx}` } : {}),
     ...(Number.isSafeInteger(value.invocationNum) && (value.invocationNum as number) >= 0 ? { invocation: value.invocationNum as number } : {}),
     ...(agyModel(value.modelName) ? { model: agyModel(value.modelName)! } : {}),

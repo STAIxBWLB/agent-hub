@@ -34,6 +34,21 @@ function unreadRunner(program: string, args: string[]): boolean {
   return args.some(word => /^-(?:[a-zA-Z]*[ceEp]|-(?:command|eval|print)(?:=|$))/.test(word));
 }
 
+// The policy checks whole words as paths. A utility can instead open just the value of an operand
+// (of=path, --file=path, -opath). Ask for ambiguous short clusters too, including on peeled wrappers.
+function unreadOperand(word: string, program: string): boolean {
+  if (word.includes("=")) return true;
+  if (!/^-[^-].+/.test(word)) return false;
+  if (program === "ls" && /^-[al]+$/.test(word)) return false;
+  return !(SHELLS.has(program) && /^-[A-Za-z]+$/.test(word));
+}
+
+function searchesCdPath(program: string, args: string[]): boolean {
+  if (program !== "cd" || !process.env.CDPATH) return false;
+  const target = args[0] === "--" ? args[1] : args[0];
+  return !!target && !isAbsolute(target) && !/^\.\.?(?:\/|$)/.test(target);
+}
+
 /**
  * The write targets a shell call's redirects name, and every other word it runs, each with the cwds it runs under: undefined when the
  * call is not a shell, is unreadable, or holds one form the checker does not fully understand — unverified, never "no target". A
@@ -42,18 +57,18 @@ function unreadRunner(program: string, args: string[]): boolean {
  * ponytail: a wrapper past depth 2, a substitution past the tokenizer's fourth level, a here-document and a program-level directory
  * switch all come back undefined, which the policy turns into one force_ask; learning each form's operand is the upgrade path.
  */
-export function shellCommandTargets(tool: string, args: unknown, startCwd: string[] = [""]): { writes: ShellTarget[]; words: ShellTarget[] } | undefined {
+export function shellCommandTargets(tool: string, args: unknown, startCwd: string[] = [""]): { writes: ShellTarget[]; words: ShellTarget[]; inputs: ShellTarget[] } | undefined {
   if (!SHELL_TOOLS.has(tool.toLowerCase())) return undefined;
   const input = object(args), raw = input?.command ?? input?.cmd;
   if (typeof raw !== "string") return undefined;
   // A supplied native cwd can be rejected upstream. Never judge a relative write from a fallback directory.
   const location = input?.cwd ?? input?.workdir;
   if (location !== undefined && (typeof location !== "string" || !isAbsolute(location) || !startCwd.includes(resolve(location)))) return undefined;
-  // A read-write redirect (`<>`) and a process substitution (`>(`, `<(`): the tokenizer reads the first as an input redirect whose
-  // target it drops, so the operator itself has to be refused here rather than read as "no write".
+  // The tokenizer cannot distinguish a read-write redirect (`<>`) from an input redirect or model process substitution.
   if (/<>|[<>]\(/.test(raw)) return undefined;
-  const parsed = parseCommands(raw);
+  const parsed = parseCommands(raw, 0, true);
   if (!parsed?.complete) return undefined;
+  const inputs: ShellTarget[] = [];
   const writes: ShellTarget[] = [], words: ShellTarget[] = [], writeKeys = new Set<string>(), wordKeys = new Set<string>();
   let unverified = false;
   const add = (into: ShellTarget[], keys: Set<string>, target: string, cwds: string[]) => {
@@ -68,14 +83,21 @@ export function shellCommandTargets(tool: string, args: unknown, startCwd: strin
     for (const command of list) {
       const cwds = [...cwd];
       for (const target of command.writes ?? []) add(writes, writeKeys, target, cwds);
+      for (const target of command.inputs ?? []) {
+        if (unread(target)) unverified = true;
+        inputs.push({ target, cwds });
+      }
       for (const word of command.words) add(words, wordKeys, word, cwds);
+      // stepCwd models a literal cd. A search path changes its destination even when the operand is literal.
+      if (command.words.some(word => /^CDPATH\+?=/.test(word))) unverified = true;
       const shell = unwrapped(command.words);
       // An unreadable wrapper or an opaque runner stripped by unwrapped (exec, xargs) also needs confirmation.
       if (shell.length !== command.words.length) {
         const prefix = command.words.slice(0, command.words.length - shell.length);
-        if (!shell.length || prefix.some(word => RUNNERS.has(basename(word)))) unverified = true;
+        if (!shell.length || prefix.some(word => RUNNERS.has(basename(word)) || (word.startsWith("-") && unreadOperand(word, "")))) unverified = true;
       }
       const program = basename(shell.shift() ?? "");
+      if (searchesCdPath(program, shell) || shell.some(word => unreadOperand(word, program))) unverified = true;
       // A runner, an unread word, or an unread redirect form: the line holds a part the checker does not understand.
       if (command.words.some(unread) || (command.writes ?? []).some(unread) || unreadRunner(program, shell)) unverified = true;
       if (SHELLS.has(program)) {
@@ -95,7 +117,7 @@ export function shellCommandTargets(tool: string, args: unknown, startCwd: strin
         else {
           if (rest[0] === "--") rest.shift();
           const script = rest[0];
-          const inner = depth >= 2 || script === undefined ? undefined : parseCommands(script.replaceAll(OPAQUE, "$_"));
+          const inner = depth >= 2 || script === undefined ? undefined : parseCommands(script.replaceAll(OPAQUE, "$_"), 0, true);
           if (!inner?.complete) unverified = true;
           else collect(inner.list, depth + 1, cwds);
         }
@@ -105,5 +127,5 @@ export function shellCommandTargets(tool: string, args: unknown, startCwd: strin
     }
   };
   collect(parsed.list, 0, startCwd);
-  return unverified ? undefined : { writes, words };
+  return unverified ? undefined : { writes, words, inputs };
 }

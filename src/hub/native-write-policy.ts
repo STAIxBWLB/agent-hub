@@ -68,6 +68,7 @@ function nativeShellWriteReason(input: Record<string, unknown>, projectRoot: str
     return undefined;
   };
   for (const item of targets.writes) { const reason = judge(item, "write"); if (reason) return reason; }
+  for (const item of targets.inputs) { const reason = judge(item, "word"); if (reason) return reason; }
   for (const item of targets.words) { const reason = judge(item, "word"); if (reason) return reason; }
   return undefined;
 }

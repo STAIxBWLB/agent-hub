@@ -7,7 +7,7 @@ export type ActionClass = typeof ACTION_CLASSES[number];
 export const SHELL_TOOLS = new Set(["bash", "shell", "shell_command", "exec_command", "run_shell_command"]);
 const LIMIT = 16_384;
 /** `nested`: the commands of each substitution in the segment (`$(...)`, a backtick). They run in a subshell, so their `cd` never moves the outer cwd. `writes`: every redirect target the command writes (`>`, `>|`, `>>`); `outputs` keeps the `>` and `>|` ones, which the destroy rule reads. */
-export type Command = { words: string[]; outputs: string[]; writes?: string[]; nested?: Command[][]; /** A redirect of any kind (`>`, `>>`, `<`, `>|`): its target is not recorded as a word, so a caller that needs to know whether the command writes anything must count it. */ redirected?: true };
+export type Command = { words: string[]; outputs: string[]; writes?: string[]; inputs?: string[]; nested?: Command[][]; /** A redirect of any kind (`>`, `>>`, `<`, `>|`): its target is not recorded as a word, so a caller that needs to know whether the command writes anything must count it. */ redirected?: true };
 
 /** Bound the whole input before accepting any prefix, including unsupported suffixes. */
 function segmentLimit(text: string): boolean {
@@ -103,21 +103,31 @@ function expansion(text: string, at: number, quoted: boolean, nest = 0): { end: 
 
 /** Shell words, literal where they can be read. An expansion becomes an opaque word and the commands it runs are read too; unsupported syntax discards only its unfinished segment. */
 /** `complete: false` means the tokenizer met a form it cannot read past (a here-document, an unterminated quote, an unsupported redirect): `list` is then only the prefix it collected, never the whole line. */
-export function parseCommands(text: string, nest = 0): { list: Command[]; complete: boolean } | undefined {
+export function parseCommands(text: string, nest = 0, keepInputs = false): { list: Command[]; complete: boolean } | undefined {
   if (text.length > LIMIT || text.includes("\0") || !segmentLimit(text)) return;
   const result: Command[] = [], partial = () => ({ list: result, complete: false });
   let nestedIncomplete = false;
   let words: string[] = [], outputs: string[] = [], writes: string[] = [], word = "", active = false, quote = "";
-  let redirect: false | "overwrite" | "append" | "skip" = false, redirected = false;
+  // Only the native path check needs input paths. Keep them separate from argv and from the destroy rule.
+  let inputs: string[] = [];
+  let redirect: false | "overwrite" | "append" | "input" = false, redirected = false;
   const flush = () => {
     if (!active) return;
     if (redirect === "overwrite" || redirect === "append") writes.push(word);
+    if (redirect === "input" && keepInputs) inputs.push(word);
     if (redirect === "overwrite") outputs.push(word);
     else if (!redirect) words.push(word);
     word = ""; active = false; redirect = false;
   };
   let nested: Command[][] = [];
-  const finish = () => { flush(); if (words.length || outputs.length || writes.length || nested.length) result.push({ words, outputs, ...(writes.length ? { writes } : {}), ...(nested.length ? { nested } : {}), ...(redirected ? { redirected: true as const } : {}) }); words = []; outputs = []; writes = []; nested = []; redirected = false; };
+  const finish = () => {
+    flush();
+    if (words.length || outputs.length || writes.length || inputs.length || nested.length) result.push({
+      words, outputs, ...(writes.length ? { writes } : {}), ...(inputs.length ? { inputs } : {}),
+      ...(nested.length ? { nested } : {}), ...(redirected ? { redirected: true as const } : {}),
+    });
+    words = []; outputs = []; writes = []; inputs = []; nested = []; redirected = false;
+  };
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (quote === "'") { if (c === "'") quote = ""; else word += c; continue; }
@@ -131,7 +141,7 @@ export function parseCommands(text: string, nest = 0): { list: Command[]; comple
     if (c === "$" || c === "`") {
       const found = expansion(text, i, quote === '"');
       if (!found) { word += c; active = true; continue; }         // a lone `$` is a literal dollar
-      if (nest < 4) for (const text of found.inners) { const inner = parseCommands(text, nest + 1); if (inner && !inner.complete) nestedIncomplete = true; if (inner?.list.length) nested.push(inner.list); }
+      if (nest < 4) for (const text of found.inners) { const inner = parseCommands(text, nest + 1, keepInputs); if (inner && !inner.complete) nestedIncomplete = true; if (inner?.list.length) nested.push(inner.list); }
       else if (found.inners.length) nestedIncomplete = true;
       if (!found.drop) { word += OPAQUE; active = true; }
       i = found.end - 1; continue;
@@ -153,7 +163,7 @@ export function parseCommands(text: string, nest = 0): { list: Command[]; comple
         if (!duplicate) return partial();
         i += 1 + duplicate[0].length; continue;
       }
-      redirect = c === "<" ? "skip" : text[i + 1] === ">" ? "append" : "overwrite";
+      redirect = c === "<" ? "input" : text[i + 1] === ">" ? "append" : "overwrite";
       redirected = true;
       if (text[i + 1] === ">" || text[i + 1] === "|") i++;
       continue;
