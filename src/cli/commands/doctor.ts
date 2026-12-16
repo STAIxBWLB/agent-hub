@@ -14,6 +14,7 @@ import { verifiedJcodeCommand } from "../../adapters/jcode.ts";
 import { jcodeExtraMcpServers, splitJcodeMcpServers } from "../jcode-mcp.ts";
 import { rolesRow, reviewerRoleRow } from "../role-doctor.ts";
 import { isSuiteMemoryMcp } from "../doctor-memory-mcp.ts";
+import { peerPreviewAlternative } from "../identity.ts";
 import { classListRow, loadRouting } from "../../hub/routing.ts";
 import { spawnSync } from "node:child_process";
 import { orcaDoctorRow, orcaProbeRunner, readOrcaProbe } from "../orca-probe.ts";
@@ -66,16 +67,18 @@ export async function run(context: CommandContext) {
     if (args.includes("--orphans")) {
       if(identity.role==="tools" && args.includes("--kill")) {
         // #812: the conductor's shell asks the hub to stop its own orphan; #899: the answer prints for a person unless --json.
+        // #2245: the refusal names the preview this caller may run (`--kill` is the apply flag, so the line drops it).
         const hub=await connect();
         try {
           const result=await hub.request({t:"conductor_operational",op:"orphans"},10_000);
-          if(result.ok!==true)fail(String(result.error??"orphan inspection unavailable"),result.refusalAudited===true,result.authorityRefused);
+          if(result.ok!==true)fail(String(result.error??"orphan inspection unavailable"),result.refusalAudited===true,result.authorityRefused,peerPreviewAlternative("doctor",args));
           if (options.json) console.log(JSON.stringify(result,null,2));
           else printOutput(renderOrphanCleanup(result, options.columns), options.color);
         } finally{hub.close();}
         return;
       }
-      return orphanDoctor(args.includes("--kill"), options);
+      // #2245: a preview starts no process, so an agent shell lists the registrations without probing their pids; a person's shell still reads them.
+      return orphanDoctor(args.includes("--kill"), options, identity.role !== "tools");
     }
     const version = (bin: string) => {
       const res = spawnSync(bin, ["--version"], { encoding: "utf8" });

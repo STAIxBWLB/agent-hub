@@ -516,15 +516,18 @@ async function killOrphan(pid: number, root: string, diagnostic: (text: string) 
   return true;
 }
 
-async function orphanDoctor(kill: boolean, options: ReturnType<typeof outputOptions>): Promise<void> {
-  const orphans = registeredProjects().filter(project => !existsSync(project.root)).map(project => ({ project, pids: orphanPids(project) }));
-  if (options.json) console.log(JSON.stringify(orphans, null, 2));
+async function orphanDoctor(kill: boolean, options: ReturnType<typeof outputOptions>, readProcesses = true): Promise<void> {
+  // #2245: reading the pids runs `ps`, and a preview starts no process, so an agent shell's `--orphans` lists the registrations and discloses
+  // that it did not probe them rather than claiming no live process. `--kill` is the conductor's and always probes.
+  const orphans = registeredProjects().filter(project => !existsSync(project.root))
+    .map(project => readProcesses ? { project, pids: orphanPids(project) } : { project, pids: undefined });
+  if (options.json) console.log(JSON.stringify(orphans.map(({ project, pids }) => pids === undefined ? { project, pids: null, pidsRead: false } : { project, pids }), null, 2));
   else printOutput(renderOrphans(orphans, options.columns, Date.now(), kill), options.color);
   let failed = 0;
   const diagnostic = (text: string) => options.json
     ? warn(text)
     : printOutput(wrap(text, options.columns ?? Infinity).map(text => [{ text }]), options.color);
-  if (kill) for (const { project, pids } of orphans) for (const pid of pids) if (!(await killOrphan(pid, project.root, diagnostic))) failed++;
+  if (kill) for (const { project, pids } of orphans) for (const pid of pids ?? []) if (!(await killOrphan(pid, project.root, diagnostic))) failed++;
   if (failed) fail(`${failed} orphaned hub process(es) could not be stopped`);
 }
 
@@ -1160,20 +1163,22 @@ async function runConductorCommand(): Promise<void> {
   const operation=conductorOperation(cmd,args);
   if(operation) {
     const unavailable=`conductor authorization unavailable; nothing was executed; ${OPERATIONAL_PERSON_GUIDANCE}`;
+    // #2245: when the apply form has a preview the same caller may run, the refusal names it, so the agent is not left to guess.
+    const preview=peerPreviewAlternative(cmd,args);
     const descriptor=readControl(stateDir);
     // Offline resume proves the source-issued local continuation inside the command; no console connection is borrowed.
     if (conductorPeer && cmd === "recovery" && (!descriptor?.pid || !descriptor.pidSignature || processLiveness(descriptor.pid, descriptor.pidSignature) !== "live")) return dispatchCommand("recovery");
-    if(!descriptor?.instanceId || !descriptor.projectId || !descriptor.pid || !descriptor.pidSignature || processLiveness(descriptor.pid,descriptor.pidSignature)!=="live")fail(unavailable);
+    if(!descriptor?.instanceId || !descriptor.projectId || !descriptor.pid || !descriptor.pidSignature || processLiveness(descriptor.pid,descriptor.pidSignature)!=="live")fail(unavailable,false,undefined,preview);
     let hub:ControlClient;
-    try {hub=await connect(3000);} catch {fail(unavailable);}
+    try {hub=await connect(3000);} catch {fail(unavailable,false,undefined,preview);}
     let release:(()=>void)|undefined;
     try {
       let result:any;
       // #933: a form that runs in this process is admitted and audited once here (`admit`), after its arguments pass; any other form's own request admits it.
       if(conductorLocalOperation(operation))LOCAL_OPERATION_ARGS[operation]?.();
-      try {result=await hub.request({t:"conductor_operational",op:conductorLocalOperation(operation)?"admit":"authorize",command:operation},3000);} catch {fail(unavailable);}
-      if(result.ok!==true)fail(result.authorityRefused===true || result.authorityRefused===false?String(result.error??unavailable):unavailable,result.refusalAudited===true,result.authorityRefused);
-      if(!hub.instanceId)fail(unavailable);
+      try {result=await hub.request({t:"conductor_operational",op:conductorLocalOperation(operation)?"admit":"authorize",command:operation},3000);} catch {fail(unavailable,false,undefined,preview);}
+      if(result.ok!==true)fail(result.authorityRefused===true || result.authorityRefused===false?String(result.error??unavailable):unavailable,result.refusalAudited===true,result.authorityRefused,preview);
+      if(!hub.instanceId)fail(unavailable,false,undefined,preview);
       // Recovery replaces its source instance. Its own per-project proofs fence every later connection.
       if (!conductorPeer || !["restart", "upgrade", "recovery"].includes(cmd)) release=ControlClient.pinInstance(stateDir,hub.instanceId);
       await dispatchCommand(cmd);

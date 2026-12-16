@@ -40,6 +40,8 @@ const view = (entry: ReleaseEntry) => ({ name: entry.name, path: entry.path, kin
 function renderInventory(inventory: ReleaseInventory, report: Report, title: string): Report {
   report.titled("ahub", title, `${inventory.entries.length} entries, ${total(inventory.entries)}`);
   if (!inventory.complete) report.section("Attention").bullet("warn", `${terminalText(inventory.cause ?? "references could not be read")}; every entry is kept`).next(inventory.next ?? "ahub doctor");
+  // #2245: a preview reads no process table, so a path a running process holds can look removable here; say so rather than let it read as settled.
+  if (inventory.processTableSkipped) report.note("the process table was not read, so an entry a running process holds may be listed as removable; ahub console reads it");
   for (const kind of [...RELEASE_KINDS, "unknown"] as const) {
     const rows = inventory.entries.filter(entry => entry.kind === kind);
     if (!rows.length) continue;
@@ -58,14 +60,14 @@ export async function runReleasesCommand(args: readonly string[], home: string, 
   const report = () => new Report(undefined, asciiMarkers(env, parsed.ascii));
   if (parsed.op === "list") {
     const inventory = listReleases(home, deps);
-    if (parsed.json) out(JSON.stringify({ home: inventory.home, complete: inventory.complete, ...(inventory.cause ? { cause: inventory.cause, next: inventory.next } : {}), entries: inventory.entries.map(view) }, null, 2));
+    if (parsed.json) out(JSON.stringify({ home: inventory.home, complete: inventory.complete, ...(inventory.processTableSkipped ? { processTableSkipped: true } : {}), ...(inventory.cause ? { cause: inventory.cause, next: inventory.next } : {}), entries: inventory.entries.map(view) }, null, 2));
     else out(renderInventory(inventory, report(), "Releases").render(color === true).join("\n"));
     return { code: 0 };
   }
   const result: PruneResult = pruneReleases(home, { apply: parsed.apply, ...(parsed.kind ? { kinds: [parsed.kind] } : {}), ...(parsed.olderThanDays !== undefined ? { olderThanDays: parsed.olderThanDays } : {}) }, deps);
   const failed = !result.complete || result.skipped.length > 0;
   if (parsed.json) {
-    out(JSON.stringify({ home: result.home, applied: result.applied, complete: result.complete, ...(result.cause ? { cause: result.cause, next: result.next } : {}),
+    out(JSON.stringify({ home: result.home, applied: result.applied, complete: result.complete, ...(result.processTableSkipped ? { processTableSkipped: true } : {}), ...(result.cause ? { cause: result.cause, next: result.next } : {}),
       candidates: result.candidates, removed: result.removed, quarantined: result.quarantined, skipped: result.skipped, kept: result.entries.filter(entry => entry.kept).map(view) }, null, 2));
   } else {
     const r = renderInventory({ ...result, entries: result.entries.filter(entry => entry.kept) }, report(), "Releases prune");
@@ -84,8 +86,9 @@ export async function runReleasesCommand(args: readonly string[], home: string, 
 }
 
 
-export async function run({ args, fail }: CommandContext): Promise<void> {
-  const outcome = await runReleasesCommand(args, hubHome());
+export async function run({ args, fail, identity }: CommandContext): Promise<void> {
+  // #2245: an agent shell may run the preview, and a preview starts no process, so its listing reads no process table. Applying is Console class and never carries this.
+  const outcome = await runReleasesCommand(args, hubHome(), process.env, identity.role === "tools" ? { skipProcessTable: true } : {});
   if (outcome.error) fail("usage: ahub releases list [--json] | ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]");
   if (outcome.code) process.exit(outcome.code);
 }
