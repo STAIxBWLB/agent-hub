@@ -103,6 +103,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   effort. A person can enable enforce to apply a validated model and effort.
   Stage routes use bounded numeric evidence and a deterministic fallback;
   whole-wire sizing conservatively counts UTF-8 JSON bytes, including Unicode.
+  A local decision route can also carry an activity and tier profile: a Table
+  maps both to a model, Shadow compares an adec proposal without blocking the
+  turn, and Auto lets adec choose among the eligible targets. See the
+  [operator section](docs/operations.md#optional-activity-profile-2196).
   See the [stage contract](docs/design/model-routes.md) and
   [configuration and privacy limits](docs/operations.md#optional-adec-decision-route-554).
 - **Live model selection.** A person can set a supported peer's next-turn model

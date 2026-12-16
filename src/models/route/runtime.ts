@@ -232,9 +232,13 @@ export class HubRouteRuntime {
     } catch (error) {
       // An ordinary executor failure on a still-current turn gets a decision, so the turn's route_outcome settles it as failed.
       // A cancelled attempt that was dispatched settles the same way. A policy-changed or stale turn publishes nothing, and never an applied pair.
-      if (!(error instanceof DecisionPolicyChangedError) && fresh()) {
-        this.emitRoute({ route, tier: model, source: fallback.source, score: fallback.score, ms: selectionMs, ...plan.switchTrace, profile: { ...trace } },
+      // The turn may have become private or PII while the call ran: recheck right before publishing, as at entry.
+      let allowed = false;
+      try { allowed = this.decisions.profileAllowed(false); } catch { /* inconsistent privacy: publish nothing */ }
+      if (!(error instanceof DecisionPolicyChangedError) && allowed && fresh()) {
+        const decisionId = this.emitRoute({ route, tier: model, source: fallback.source, score: fallback.score, ms: selectionMs, ...plan.switchTrace, profile: { ...trace } },
           turn, dimensions, false, messages);
+        if (decisionId) this.labels.attachProfile(decisionId, trace);
       }
       throw error;
     }

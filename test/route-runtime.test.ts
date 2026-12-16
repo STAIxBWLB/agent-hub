@@ -69,6 +69,7 @@ test("a failed profile executor attempt publishes a route and settles as a faile
   expect(routes[0].tier).toBe("fast");
   expect(routes[0].source).not.toBe("decision");
   expect(outcomes.map(o => [o.turnId, o.turn])).toEqual([["t1", "failed"]]);
+  expect(outcomes[0].profile).toBeDefined();
 });
 
 test("an aborted profile attempt settles once, and a refusal before dispatch publishes no route", async () => {
@@ -94,4 +95,20 @@ test("an aborted profile attempt settles once, and a refusal before dispatch pub
   big.endTurn("t3", "failed");
   expect(routes).toHaveLength(1);
   expect(outcomes).toHaveLength(1);
+});
+
+test("a privacy change during a failing profile executor call publishes no profile route", async () => {
+  const { HubRouteRuntime } = await import("../src/models/route/runtime.ts");
+  const config = { type: "decision", decision_backend: "adec", policy_id: "p", decision_mode: "off", adec_endpoint: "http://127.0.0.1:1/v1/route", efficient: "fast", capable: "coding",
+    candidates: [{ alias: "fast", efforts: ["low"] }, { alias: "coding", efforts: ["high"] }],
+    profile: { output_tokens: 8, table: [], targets: [{ alias: "fast", tier: "efficient", context_tokens: 100000 }, { alias: "coding", tier: "capable", context_tokens: 100000 }] } } as never;
+  let priv = false; const routes: any[] = [], outcomes: any[] = [];
+  const runtime = new HubRouteRuntime({ onCampus: async () => true, decisionContext: () => ({ private: priv, excluded: false }),
+    execute: async () => { priv = true; throw new Error("gateway down"); },
+    onRoute: (e: any) => routes.push(e), onRouteOutcome: (e: any) => outcomes.push(e) } as never, 15);
+  runtime.beginTurn({ turn: "t4", pii: false });
+  await expect(runtime.call("hub/t", config, [{ role: "user", content: "hi" }] as never, "s", false, new AbortController().signal)).rejects.toThrow("gateway down");
+  runtime.endTurn("t4", "failed");
+  expect(routes).toHaveLength(0);
+  for (const o of outcomes) expect(o.profile).toBeUndefined();
 });
