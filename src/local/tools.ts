@@ -287,7 +287,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
         const from = Math.max(1, Number(a.offset) || 1);
         const out = lines.slice(from - 1, from - 1 + (Number(a.limit) || 2000)).map((l, i) => `${from + i}\t${l}`).join("\n");
         ctx.editGuard?.read(file, bytes, a.offset === undefined && a.limit === undefined && out.split("\n").length === lines.length && out.length <= OUTPUT_CAP);
-        if (file.endsWith("/SKILL.md") && out) try { ctx.skillRead?.(file, bytes); } catch { /* advisory only */ }
+        if (file.endsWith("/SKILL.md") && bytes.length > 0 && out) try { ctx.skillRead?.(file, bytes); } catch { /* advisory only */ }
         return out.length > OUTPUT_CAP ? `${out.slice(0, OUTPUT_CAP)}\n(truncated: read again with offset/limit)` : out;
       }
       case "write": {
