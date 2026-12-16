@@ -3,7 +3,7 @@ import type { CommandContext } from "../command-context.ts";
 import { Report, asciiMarkers, resolveColor, streamEnv, terminalText } from "../console-state.ts";
 import { listReleases, pruneReleases, RELEASE_KINDS, type PruneResult, type ReleaseEntry, type ReleaseInventory, type ReleaseKind } from "../../hub/releases-inventory.ts";
 
-/** #1781: `ahub releases list` and `ahub releases prune`. Console authority only: classifyPeerCommand has no entry, so an agent shell is refused before this runs. */
+/** #1781: `ahub releases list` and `ahub releases prune`. Applying is Console authority: classifyPeerCommand has no entry, so an agent shell is refused before this runs, except the preview form `ahub releases prune` without --apply (#2245). */
 export const RELEASES_USAGE = "usage: ahub releases list [--json] | ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]";
 export interface ReleasesOutcome { code: number; error?: string; next?: string }
 interface Parsed { op: "list" | "prune"; json: boolean; apply: boolean; kind?: ReleaseKind; olderThanDays?: number; color?: string; ascii: boolean }
