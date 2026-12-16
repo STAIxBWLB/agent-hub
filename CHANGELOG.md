@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - A hub whose project is not admitted to the active sync placement inventory now says so and names the admission step instead of a generic memory-profile failure; `ahub status`, `ahub doctor` and `ahub memory profile-check` show the same cause, and the profile-check headline counts unbound hubs while its exit code stays 0 for that fail-open state (Refs #2155).
+- Covering-spec reads now persist per-turn and per-task content-hash telemetry in `hub.db` and `events.jsonl`, with hashed ids and covering read ratios in research and events exports and counts-only PII projections (Refs #1732).
 - Turn events now report `launch_env` when only the host's launch hint identifies the task. Claude transcript usage from before an open turn counts toward peer totals without charging that turn. With no open turn, the channel still credits its sole in-progress task (Refs #1732).
 - A late `hub_delivery_done` now points channel recipients to their own held rows in `hub_inbox` and explains when they can record a disposition (Refs #2201).
 - Earlier CLI commands no longer inherit a newer delivery. Claude channel responses between delivery and the first tool hook can keep sole-task credit. A local worker that cannot check its task policy reports a safe failure before accepting input (Refs #1732).

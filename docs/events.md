@@ -60,6 +60,20 @@ row with `pii: true` carries none of the optional task, usage or ADEc fields
 above. These are additive, so the schema id stays `v1`; a collector that rejects
 unknown fields must accept them before it reads a release that has them.
 
+Before ingesting a release with spec telemetry, a strict collector must accept
+the `spec_read` kind and the optional fields `specsCoveringCount`, `specsReadCount`,
+`specsReadRatio` and `specsRead` under `agent-hub.events-export/v1`.
+
+A public proposal or acceptance notice records the covering specs it names
+with zero reads and no `turnId`. A public `hub_specs covers` result includes
+`turnId` and the cumulative reads for that turn. Each `specsRead` entry has
+an `id` (the SHA-256 of the recorded identifier) and a `sha256` (the digest
+of the spec bytes). The ratio divides the number of distinct read ids in the
+covering set by the size of that set. It is zero for unread coverage and null
+for an empty set. Duplicate ids, inconsistent counts or invalid hashes make
+a public row unparsed. A PII or private row carries only the counts and a null
+ratio, with no spec ids, content hashes or `turnId`.
+
 The one final row has `type: "trailer"`, `schema`, `exported`, `nextCursor`
 and `complete`. Incomplete pages include `reason` and may include `gap` or
 `unparsed`. The offsets in each range refer to one epoch and `to` is exclusive.
@@ -126,6 +140,7 @@ marked `private: true`, and PII tasks `pii: true`.
 | `tokens` | `peer`, `n` (tokens added since the previous report), optional `source: kimi_wire` and opaque `id` (the native row, used to keep a partial-write retry exactly once), optional numeric `task`, `attribution` (`delivery`, `launch_env`, `single_open`, `unattributed`), `pii: true` for an attributed PII task or a withheld `unattributed` Claude measurement collected in a PII context. Optional `turn` (#1732): the `turn_start` id, present only on an event emitted during a hub-dispatched turn, never guessed. |
 | `usage` | `peer`, `source` (`omniroute`, `claude_transcript`, `claude_result`, `codex_appserver`, `kimi_wire`, `jcode_acp`, `agy_transcript`), opaque `id`, optional `measuredAt` (provider/source time), the `requestedModel`, `servedModel` and `provider` labels, and any provider-reported counters (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `totalTokens`); optional numeric `task`, `attribution` (`delivery`, `launch_env`, `single_open`, `unattributed`), `pii: true` for an attributed PII task or a withheld `unattributed` Claude measurement collected in a PII context. Missing counters stay unknown. Optional `turn` (#1732): the `turn_start` id, present only on an event emitted during a hub-dispatched turn, never guessed. |
 | `task` | `id`, `event` (the board history event, e.g. `proposed`, `assigned`, `done`, `check failed`, `blocked`, `ready`), `by`, `state`, `owner`, `reviewer`, `class`, `pii`, and `reason` when the board recorded a move reason (`manual`, `budget`, `offline`, `idle`, `rejections`, `declined`, `inference_failed`, `delivery_failed`, `step_limit`). The research record (docs/research.md, #1277) reads these for every terminal task, approved or cancelled; no new event type was added |
+| `spec_read` | `peer`, `task`, `specsCoveringCount`, `specsCovering`, `specsReadCount`, `specsRead` (`{id, sha256}`), `pii` and optional `turn` and `private` (#1732 T2a). A public notice names up to 20 covering ids. A public read includes its turn and keeps up to 64 distinct ids per set. The last `batchSize` entries in `specsRead` came from this call, so interleaved turns update only those ids in task totals. Private and PII rows omit the turn and leave both arrays empty. |
 | `overlap` | `task`, `owner`, `others` (`task`, `owner`, `paths`, and `symbols` when plans name the same symbol; a name that matches a PII pattern is left out, so either list can be empty), the structured twin of the console notice |
 | `permission_mode` | `peer`, `from`, `to` (`ask`, `ask-when-needed`, `never-ask`): a person set a peer's permission mode (`from` equals `to` when it was already in force) or confirmed a never-ask default (issue #242) |
 | `settings` | `key` (a registry key such as `permission.kimi` or `routing.classes.implement.peers`), `from`, `to` (the value before and after: the one in force for a setting that applies at once, the stored one for a setting read at a start; a closed word, a boolean, a number, a list of peer ids, a route id, or null for none), `source` (`dashboard`, `terminal`, `conductor`), optional `peer` and `reason`, and `undo: true` for an undo: a person changed a setting from the dashboard or `ahub settings` (issue #269). A mode change also writes its `permission_mode` event |

@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { specFields } from "./events-export-row.ts";
+import { MAX_SPECS, mergeSpecIds, mergeSpecReads, type SpecReadRow, type SpecTelemetry } from "./specs-telemetry.ts";
 import type { TurnEdits } from "./events.ts";
 import { join } from "node:path";
 import type { MemoryFigures } from "./research-memory.ts";
@@ -48,7 +50,11 @@ export interface DeliveryBlock {
   dropped: { fyi: number | null; hop: number | null };
 }
 export interface MergeBlock { ciRuns: number | null; ciReruns: number | null; githubReviews: number | null; doneToApprovedMs: number | null; approvedToMergedMs: number | null }
-export interface SpecsBlock { covering: number | null; unchanged: number | null; acked: number | null; errors: number | null }
+export interface SpecsBlock {
+  covering: number | null; unchanged: number | null; acked: number | null; errors: number | null;
+  specsCoveringCount?: number | null; specsReadCount?: number | null; specsReadRatio?: number | null;
+  specsRead?: { id: string; sha256: string }[];
+}
 /** `rendered`, `delivered` and `cited` stay null until #1279 reports them. */
 export interface MemoryBlock {
   briefs: number | null; briefNotes: number | null; fails: number | null; rendered: number | null; delivered: number | null; cited: number | null;
@@ -298,6 +304,35 @@ export function mergeBlock(task: EvidenceTask | undefined, doneAt: number | null
   const gap = (from: number | null, to: number | null) => from !== null && to !== null && to >= from ? to - from : null;
   return { ciRuns: merge?.ciRuns ?? null, ciReruns: merge?.ciReruns ?? null, githubReviews: merge?.reviews ?? null,
     doneToApprovedMs: gap(doneAt, approvedAt), approvedToMergedMs: gap(approvedAt, merge?.mergedAt ?? null) };
+}
+
+export interface SpecReadSummary {
+  covering: string[];
+  reads: SpecReadRow[];
+  privateCovering: number;
+  privateReads: number;
+}
+
+/** Fold in log order. A later notice cannot erase reads, and a repeated turn snapshot cannot count the same id twice. */
+export function addSpecObservation(prior: SpecReadSummary | undefined, snapshot: SpecTelemetry, hidden: boolean, batchSize?: number): SpecReadSummary {
+  const summary: SpecReadSummary = prior ?? { covering: [], reads: [], privateCovering: 0, privateReads: 0 };
+  if (hidden) {
+    summary.privateCovering = Math.max(summary.privateCovering, snapshot.specsCoveringCount);
+    summary.privateReads = Math.min(MAX_SPECS, summary.privateReads + snapshot.specsReadCount);
+  } else {
+    // A turn snapshot includes older reads. Only its trailing batch is fresh for the task.
+    // A log starting mid-turn can still supply the first known coverage.
+    if (!batchSize || !summary.covering.length) summary.covering = mergeSpecIds(summary.covering, snapshot.specsCovering);
+    summary.reads = mergeSpecReads(summary.reads, batchSize ? snapshot.specsRead.slice(-batchSize) : snapshot.specsRead);
+  }
+  return summary;
+}
+
+export function specReadFigures(summary: SpecReadSummary | undefined, pii: boolean): Partial<SpecsBlock> {
+  if (!summary) return {};
+  const { covering, reads, privateCovering, privateReads } = summary;
+  if (pii) return { specsCoveringCount: Math.max(covering.length, privateCovering), specsReadCount: Math.min(MAX_SPECS, reads.length + privateReads), specsReadRatio: null };
+  return specFields({ specsCoveringCount: covering.length, specsCovering: covering, specsReadCount: reads.length, specsRead: reads }, false);
 }
 
 /** The specs block from the latest done's report; an incomplete report is unknown, never zero. */

@@ -24,6 +24,14 @@ import type { DaemonScope } from "./scope.ts";
 import { briefField, planStructureNotice, checkpointRefusalMessage, reviewerView, reviewCount, reviewCountLine, reviewTurnCard, handoffListView, handoffOut } from "./hub-tool-helpers.ts";
 import { taskOpPart2 } from "./task-ops-more.ts";
 
+// Proposal and acceptance can suspend. Keep the originating privacy fence even if the turn ends.
+function specNoticeFor(scope: DaemonScope, by: PeerId, held: boolean): (task: Task) => string {
+  const origin = scope.turns.get(by);
+  const excluded = held || origin?.private || origin?.attribution.pii;
+  return task => scope.tasks.specNotice(task, by, scope.event,
+    !!excluded || origin !== scope.turns.get(by) || !!origin?.private || !!origin?.attribution.pii);
+}
+
 export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a: Record<string, any>, inProcess: boolean, piiTurn: boolean, toolSocket: Sock | undefined, reviewTurn: boolean): Promise<string> {
   // Lists expose PII rows only to the on-prem worker inside a PII turn and this process: over the control WS
   // anyone holding the token can claim to be "local". A board on a shared screen is a leak too, so the
@@ -211,9 +219,15 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     return JSON.stringify(scope.publicCheck(receipt));
   }
   switch (op) {
-    case "hub_specs":
+    case "hub_specs": {
       if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "action" && key !== "paths")) throw new PreEffectToolRefusal("hub_specs accepts only action and paths");
-      return JSON.stringify(scope.tasks.specsRead(by, a.action, a.paths));
+      const origin = scope.turns.get(by), taskId = origin?.attribution.task;
+      const result = scope.tasks.specsRead(by, a.action, a.paths);
+      if (!reviewTurn && origin && taskId && result.specs && scope.turns.get(by) === origin && origin.attribution.task === taskId) {
+        scope.tasks.observeSpecRead(by, taskId, origin.id, result.specs, piiTurn || origin.attribution.pii === true, origin.private === true, scope.event);
+      }
+      return JSON.stringify(result);
+    }
     case "hub_delivery_retry": {
       if (by === USER || by === HUB || !a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => key !== "delivery_id") || typeof a.delivery_id !== "string" || a.delivery_id.length < 1 || a.delivery_id.length > 256) throw new PreEffectToolRefusal("hub_delivery_retry accepts only your delivery_id; completed and discard require the person");
       if (!scope.deliveryRetryAllowed(scope.bus.peers.get(by))) throw new PreEffectToolRefusal("delivery-only peers require the person to resolve held deliveries");
@@ -364,10 +378,11 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       return JSON.stringify(await scope.tasks.studyClose(by, a));
 
     case "hub_task_propose": {
+      const notice = specNoticeFor(scope, by, reviewTurn || piiTurn);
       const t = await scope.tasks.propose(by, a);
       const repoHint = scope.tasks.refsRepoHint(t); // #723: advice only; never part of the write
       const submodules = scope.tasks.submoduleNotice(t); // #798 D1: advice only too
-      const specs = scope.tasks.specNotice(t, by);
+      const specs = notice(t);
       const structure = planStructureNotice(scope, t);
       if (t.state === "backlog") return [line(t), specs, structure, repoHint, submodules].filter(Boolean).join("\n");
       const overlap = scope.tasks.overlaps(t, t.owner === by);
@@ -375,9 +390,10 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       return [line(t), specs, structure, scope.tasks.namedOwnerNote(t, a.owner as PeerId | undefined, by), overlap, scope.tasks.claimRoleGuidance(t, by), t.owner === by ? scope.tasks.planGuardText(t) : "", repoHint, submodules].filter(Boolean).join("\n");
     }
     case "hub_task_accept": {
+      const notice = specNoticeFor(scope, by, reviewTurn || piiTurn);
       // S1 spec acceptance and S9 plan review are checked against one task snapshot before acceptance.
       const t = await scope.tasks.acceptReviewed(by, a.id, a.plan, a.refs);
-      const specs = scope.tasks.specNotice(t, by);
+      const specs = notice(t);
       const structure = planStructureNotice(scope, t);
       // A silent cohort (issue #107): the owners' plans come with every accept, as what the newcomer works from.
       const silent = scope.tasks.silentFor(t.id);

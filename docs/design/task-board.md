@@ -18,6 +18,8 @@ paths:
   - src/hub/tasks-handoff.ts
   - src/hub/tasks-release.ts
   - src/hub/tasks-specs.ts
+  - src/hub/specs.ts
+  - src/hub/specs-telemetry.ts
   - src/hub/spec-report-history.ts
   - src/hub/spec-ack-tool.ts
   - src/hub/tasks-study.ts
@@ -194,6 +196,10 @@ A verdict also enforces the review minimum the change's risk tier owes, beside t
 Review independence and declared scope are different controls. Selection excludes conflicts using current implementation history; a `code` reviewer supplies code findings, while full test/CI proof belongs to the merger's gate. Evidence-only inability to run tests is not a code defect. This keeps valuable sandboxed review without inventing CI evidence or accepting self-review ([#744](https://github.com/STAIxBWLB/agent-hub/issues/744), [#852](https://github.com/STAIxBWLB/agent-hub/issues/852)).
 
 Task text and private-turn words can reach owners, reviewers, overlap notices and memory. Public views use the host's current privacy projection; PII tasks remain stubs for unauthorized observers, and private turns cannot write ordinary shared task text. The projection belongs at the shared boundary because filtering individual callers would leave another observer exposed ([#198](https://github.com/STAIxBWLB/agent-hub/issues/198), [#230](https://github.com/STAIxBWLB/agent-hub/issues/230)).
+
+Spec-read telemetry (#1732 T2a) is advisory. Each public proposal or acceptance notice records the ids it names (up to 20) with zero reads. The first attributed `hub_specs covers` read in a turn snapshots the latest notice. Later reads in that turn keep that coverage. Each returned spec with an available SHA-256 contributes its id and the digest of the bytes that supplied it. A missing digest affects only that entry. A `check` diagnostic alone contributes no read.
+
+SQLite and `events.jsonl` keep simple ids of at most 160 characters (ASCII letters, digits, underscores and hyphens, starting with a letter or digit). Other ids become opaque SHA-256 tokens. For each task the ledger and research fold retain the most recent 64 distinct ids in each set. The [research and events exports](../events.md) hash read ids and compute the fraction of covering ids read. A PII task or private turn exposes counts only, with no id, content hash or turn attribution. A review observer hold suppresses both writes while leaving the tool response intact.
 
 ## Startup memory settlement (#1445)
 
