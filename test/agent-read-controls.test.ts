@@ -136,11 +136,31 @@ test("ordinary public read access never grants adjacent mutations or planner-onl
   const before = (await r.person.request({ t: "task", op: "hub_task_list", args: {} })).text;
   for (const request of [
     { t: "queue", op: "show", id: "missing" }, { t: "queue", op: "resolve", id: "missing", revision: 0, action: "discard", reason: "fixture" }, { t: "queue", op: "discard", peer: "codex", confirmed: true, reason: "fixture" },
-    { t: "settings_set", key: "research.enabled", value: true }, { t: "settings_preview", key: "research.enabled", value: true }, { t: "settings_undo" }, { t: "settings_reload" }, { t: "config_edit_get" }, { t: "ui", settings: true },
+    { t: "settings_set", key: "research.enabled", value: true }, { t: "settings_undo" }, { t: "settings_reload" }, { t: "config_edit_apply", edit: { set: { "memory.enabled": false } } }, { t: "ui", settings: true },
     { t: "sdlc", op: "accept", id: r.pub.id, issue: 1 }, { t: "sdlc", op: "authorize-release", version: "1.0.0", commit: PUBLIC_HEAD }, { t: "sdlc", op: "accept-departure", id: r.pub.id, head: PUBLIC_HEAD, reason: "fixture" }, { t: "sdlc", op: "merge", id: r.pub.id }, { t: "sdlc", op: "export", id: r.pub.id },
     { t: "task", op: "release_new", args: { name: "bad", goal: "bad", order: 2 } }, { t: "task", op: "release_change", args: { id: r.release.id, revision: 0, fields: { state: "active" } } },
     { t: "task", op: "hub_release_list", args: {} }, { t: "task", op: "hub_backlog_list", args: {} }, { t: "task", op: "hub_sdlc_costs", args: {} }, { t: "task", op: "hub_sdlc_metrics", args: {} },
   ]) expect((await agent.request(request)).ok, JSON.stringify(request)).toBe(false);
+  expect((await r.person.request({ t: "task", op: "hub_task_list", args: {} })).text).toBe(before);
+});
+
+test("#2245 daemon-routed previews are admitted for a tools peer and the matching apply request keeps its refusal", async () => {
+  const r = await rig(), agent = await r.agent();
+  const before = (await r.person.request({ t: "task", op: "hub_task_list", args: {} })).text;
+  // settings: the preview renders the row it would change; the write stays the person's.
+  const preview = await agent.request({ t: "settings_preview", key: "research.enabled", value: true });
+  expect(preview.ok, JSON.stringify(preview)).toBe(true); expect(Array.isArray(preview.lines)).toBe(true);
+  const set = await agent.request({ t: "settings_set", key: "research.enabled", value: true });
+  expect(set.ok).toBe(false); expect(String(set.error)).toContain("console");
+  // sdlc merge: the dry run reports the gates and runs nothing; the merge itself is still refused.
+  const dry = await agent.request({ t: "sdlc", op: "merge", id: r.pub.id, dryRun: true });
+  expect(dry.ok, JSON.stringify(dry)).toBe(true); expect(dry.mode).toBe("dry-run"); expect(dry.ran).toBe(false);
+  expect((await agent.request({ t: "sdlc", op: "merge", id: r.pub.id })).ok).toBe(false);
+  // roadmap import: the preview reads GitHub under the project's own repository fence; applying is the person's alone.
+  const read = await agent.request({ t: "task", op: "roadmap_import_github", args: { repo: "owner/repo" } });
+  expect(String(read.error ?? read.text)).toContain("invalid GitHub roadmap page");
+  const apply = await agent.request({ t: "task", op: "roadmap_import_github", args: { repo: "owner/repo", apply: true } });
+  expect(apply.ok).toBe(false); expect(String(apply.error)).toContain("console command");
   expect((await r.person.request({ t: "task", op: "hub_task_list", args: {} })).text).toBe(before);
 });
 
