@@ -111,7 +111,7 @@ export class HubRouteRuntime {
       if (config.type === "decision" && config.profile) {
         const stay = this.host.staySwitch?.();
         const inputTokens = estimateStageInputTokens(messages, tools);
-        if (inputTokens === undefined) throw new Error("profile input size unavailable: the request is too large or too deeply nested to size, or holds a value that cannot be sized; shorten the conversation or tool schemas, or remove [route.profile] from this route so it uses the ordinary baseline");
+        if (inputTokens === undefined) throw new Error("profile input size unavailable: model input size is unavailable; provide bounded JSON messages and tool schemas. Reduce the delivered input, or remove or adjust [route.profile] on this route so it uses the ordinary baseline");
         const plan = planProfile(config, config.profile, evidence, decision, messages, inputTokens, stay, state.profilePin);
         return this.callProfile(route, config, scope, state, plan, messages, tools, signal, decision, dimensions, started);
       }
@@ -179,12 +179,14 @@ export class HubRouteRuntime {
     messages: ChatMessage[], tools: unknown[] | undefined, signal: AbortSignal, fallback: ReturnType<typeof selectFallbackStage>,
     dimensions: CodingAgentDimensions, started: number): Promise<ChatResult> {
     const turn = this.labels.captureTurn(), trace = plan.trace;
-    const current = () => {
-      if (signal.aborted || turn?.closed || this.labels.captureTurn() !== turn) return false;
+    // `fresh` is `current` without the signal: a cancelled attempt that was dispatched still settles, a stale one does not.
+    const fresh = () => {
+      if (turn?.closed || this.labels.captureTurn() !== turn) return false;
       const stay = this.host.staySwitch?.();
       return stay?.stay_switch === plan.stayMode && stay?.max_switch_prefill_tokens === plan.prefillLimit
         && state.fingerprint === JSON.stringify(config) && (this.host.profileCurrent?.(route, state.fingerprint) ?? true);
     };
+    const current = () => !signal.aborted && fresh();
     if (!this.decisions.profileAllowed(false)) throw new DecisionPolicyChangedError();
     const assertCurrent = this.decisions.captureGuard(false, current);
     assertCurrent();
@@ -229,8 +231,8 @@ export class HubRouteRuntime {
         picked.apply ? { effort: picked.apply.effort, assertCurrent: guard } : undefined, { tools: tools ?? [], assertCurrent: guard });
     } catch (error) {
       // An ordinary executor failure on a still-current turn gets a decision, so the turn's route_outcome settles it as failed.
-      // A cancelled, stale or policy-changed attempt publishes nothing, and never an applied pair.
-      if (!(error instanceof DecisionPolicyChangedError) && current()) {
+      // A cancelled attempt that was dispatched settles the same way. A policy-changed or stale turn publishes nothing, and never an applied pair.
+      if (!(error instanceof DecisionPolicyChangedError) && fresh()) {
         this.emitRoute({ route, tier: model, source: fallback.source, score: fallback.score, ms: selectionMs, ...plan.switchTrace, profile: { ...trace } },
           turn, dimensions, false, messages);
       }
