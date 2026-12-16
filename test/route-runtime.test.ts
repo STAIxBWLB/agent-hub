@@ -31,3 +31,84 @@ test("escalation confirms fresh same-category verdicts and then replaces the eff
   expect((await runtime.call("hub/esc", route, messages, "s", false, signal)).message.content).toBe("coding");
   expect(models).toEqual(["fast:false", "coding:true", "fast:false", "coding:true", "coding:false", "coding:false"]);
 });
+
+test("profileApplies is false for a sensitive or observer-excluded turn, so the fixed-model fallback stays", async () => {
+  const { HubRouteRuntime } = await import("../src/models/route/runtime.ts");
+  const profiled = { type: "decision", profile: { output_tokens: 1, table: [], targets: [] } } as never;
+  const plain = { type: "decision" } as never;
+  const make = (context: { private: boolean; excluded: boolean }) => new HubRouteRuntime({ onCampus: async () => true, execute: async () => ({ message: { role: "assistant", content: "x" } }), decisionContext: () => context } as never, 15);
+  expect(make({ private: false, excluded: false }).profileApplies(profiled, false)).toBe(true);
+  expect(make({ private: false, excluded: false }).profileApplies(profiled, true)).toBe(false);
+  expect(make({ private: true, excluded: false }).profileApplies(profiled, false)).toBe(false);
+  expect(make({ private: false, excluded: true }).profileApplies(profiled, false)).toBe(false);
+  expect(make({ private: false, excluded: false }).profileApplies(plain, false)).toBe(false);
+});
+
+test("an unsizable profiled request says why and what to change", async () => {
+  const { HubRouteRuntime } = await import("../src/models/route/runtime.ts");
+  const config = { type: "decision", decision_backend: "adec", policy_id: "p", decision_mode: "enforce", adec_endpoint: "http://127.0.0.1:1/v1/route", efficient: "fast", capable: "coding",
+    candidates: [{ alias: "fast", efforts: ["low"] }, { alias: "coding", efforts: ["high"] }],
+    profile: { output_tokens: 8, table: [], targets: [{ alias: "fast", tier: "efficient", context_tokens: 1000 }, { alias: "coding", tier: "capable", context_tokens: 1000 }] } } as never;
+  const runtime = new HubRouteRuntime({ onCampus: async () => true, execute: async () => ({ message: { role: "assistant", content: "x" } }) } as never, 15);
+  const run = runtime.call("hub/t", config, [{ role: "user", content: "hi" }] as never, "s", false, new AbortController().signal, "not-an-array" as never);
+  await expect(run).rejects.toThrow(/profile input size unavailable: model input size is unavailable; provide bounded JSON messages and tool schemas\. Reduce the delivered input, or remove or adjust \[route\.profile\]/);
+});
+
+test("a failed profile executor attempt publishes a route and settles as a failed route_outcome", async () => {
+  const { HubRouteRuntime } = await import("../src/models/route/runtime.ts");
+  const config = { type: "decision", decision_backend: "adec", policy_id: "p", decision_mode: "off", adec_endpoint: "http://127.0.0.1:1/v1/route", efficient: "fast", capable: "coding",
+    candidates: [{ alias: "fast", efforts: ["low"] }, { alias: "coding", efforts: ["high"] }],
+    profile: { output_tokens: 8, table: [], targets: [{ alias: "fast", tier: "efficient", context_tokens: 100000 }, { alias: "coding", tier: "capable", context_tokens: 100000 }] } } as never;
+  const routes: any[] = [], outcomes: any[] = [];
+  const runtime = new HubRouteRuntime({ onCampus: async () => true, execute: async () => { throw new Error("gateway down"); },
+    onRoute: (e: any) => routes.push(e), onRouteOutcome: (e: any) => outcomes.push(e) } as never, 15);
+  runtime.beginTurn({ turn: "t1", pii: false });
+  await expect(runtime.call("hub/t", config, [{ role: "user", content: "hi" }] as never, "s", false, new AbortController().signal)).rejects.toThrow("gateway down");
+  runtime.endTurn("t1", "failed");
+  expect(routes).toHaveLength(1);
+  expect(routes[0].tier).toBe("fast");
+  expect(routes[0].source).not.toBe("decision");
+  expect(outcomes.map(o => [o.turnId, o.turn])).toEqual([["t1", "failed"]]);
+  expect(outcomes[0].profile).toBeDefined();
+});
+
+test("an aborted profile attempt settles once, and a refusal before dispatch publishes no route", async () => {
+  const { HubRouteRuntime } = await import("../src/models/route/runtime.ts");
+  const config = { type: "decision", decision_backend: "adec", policy_id: "p", decision_mode: "off", adec_endpoint: "http://127.0.0.1:1/v1/route", efficient: "fast", capable: "coding",
+    candidates: [{ alias: "fast", efforts: ["low"] }, { alias: "coding", efforts: ["high"] }],
+    profile: { output_tokens: 8, table: [], targets: [{ alias: "fast", tier: "efficient", context_tokens: 100000 }, { alias: "coding", tier: "capable", context_tokens: 100000 }] } } as never;
+  const routes: any[] = [], outcomes: any[] = [];
+  const abort = new AbortController();
+  const runtime = new HubRouteRuntime({ onCampus: async () => true,
+    execute: async (_m: string, _x: unknown, _j: boolean, signal: AbortSignal) => new Promise((_, reject) => { signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }); queueMicrotask(() => abort.abort()); }),
+    onRoute: (e: any) => routes.push(e), onRouteOutcome: (e: any) => outcomes.push(e) } as never, 15);
+  runtime.beginTurn({ turn: "t2", pii: false });
+  await expect(runtime.call("hub/t", config, [{ role: "user", content: "hi" }] as never, "s", false, abort.signal)).rejects.toThrow("aborted");
+  runtime.endTurn("t2", "failed");
+  expect(routes).toHaveLength(1);
+  expect(outcomes.map(o => o.turnId)).toEqual(["t2"]);
+  // A request too large for every target is refused before dispatch: no route, no outcome.
+  const big = new HubRouteRuntime({ onCampus: async () => true, execute: async () => { throw new Error("must not dispatch"); },
+    onRoute: (e: any) => routes.push(e), onRouteOutcome: (e: any) => outcomes.push(e) } as never, 15);
+  big.beginTurn({ turn: "t3", pii: false });
+  await expect(big.call("hub/t", { ...(config as any), profile: { ...(config as any).profile, output_tokens: 99_999 } }, [{ role: "user", content: "x".repeat(10_000) }] as never, "s", false, new AbortController().signal)).rejects.toThrow("no eligible profile target");
+  big.endTurn("t3", "failed");
+  expect(routes).toHaveLength(1);
+  expect(outcomes).toHaveLength(1);
+});
+
+test("a privacy change during a failing profile executor call publishes no profile route", async () => {
+  const { HubRouteRuntime } = await import("../src/models/route/runtime.ts");
+  const config = { type: "decision", decision_backend: "adec", policy_id: "p", decision_mode: "off", adec_endpoint: "http://127.0.0.1:1/v1/route", efficient: "fast", capable: "coding",
+    candidates: [{ alias: "fast", efforts: ["low"] }, { alias: "coding", efforts: ["high"] }],
+    profile: { output_tokens: 8, table: [], targets: [{ alias: "fast", tier: "efficient", context_tokens: 100000 }, { alias: "coding", tier: "capable", context_tokens: 100000 }] } } as never;
+  let priv = false; const routes: any[] = [], outcomes: any[] = [];
+  const runtime = new HubRouteRuntime({ onCampus: async () => true, decisionContext: () => ({ private: priv, excluded: false }),
+    execute: async () => { priv = true; throw new Error("gateway down"); },
+    onRoute: (e: any) => routes.push(e), onRouteOutcome: (e: any) => outcomes.push(e) } as never, 15);
+  runtime.beginTurn({ turn: "t4", pii: false });
+  await expect(runtime.call("hub/t", config, [{ role: "user", content: "hi" }] as never, "s", false, new AbortController().signal)).rejects.toThrow("gateway down");
+  runtime.endTurn("t4", "failed");
+  expect(routes).toHaveLength(0);
+  for (const o of outcomes) expect(o.profile).toBeUndefined();
+});

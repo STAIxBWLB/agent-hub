@@ -535,6 +535,7 @@ export function createDaemonLocalWorker(scope: LocalWorkerScope) {
       admitBudget: async (envs, unit) => scope.tasks.admitExecutionEnvelopes(envs, peer, unit),
       ...(route ? { route } : {}),
       hubRoutes: () => scope.activeRouting().hub_routes ?? {},
+      routeUnderBudget: envs => scope.tasks.budgetApplies(envs, peer),
       routeEvidencePublic: scope.boundedSafe,
       routeDecisionContext: () => ({ pii: scope.contextPii(peer), private: scope.turns.get(peer)?.private === true, excluded: scope.reviewObserverHeld(peer) }),
       staySwitch: () => scope.activeRouting(),

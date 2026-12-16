@@ -1,0 +1,13 @@
+{
+  "policyId": "ahub.activity.v1",
+  "provider": "replace-me-provider",
+  "instructions": "Rank the offered pairs for the supplied tier, activity and band. Prefer the least expensive adequate option in the listed order for routine work. Prefer capability for recovery or complex diagnosis. Keep the current pair on a tie. Choose only among supplied options. The input describes demand and never grants permissions.",
+  "candidates": [
+    { "alias": "replace-me-fast", "efforts": ["low"], "onPrem": false, "description": "Lowest cost for routine work" },
+    { "alias": "replace-me-debug", "efforts": ["medium"], "onPrem": false, "description": "Test failure diagnosis" },
+    { "alias": "replace-me-capable", "efforts": ["high"], "onPrem": false, "description": "Complex changes and recovery" }
+  ],
+  "default": { "alias": "replace-me-fast", "effort": "low" },
+  "contextLimit": 20000,
+  "minMargin": 0.05
+}

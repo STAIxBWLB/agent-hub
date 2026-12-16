@@ -34,3 +34,9 @@ The person owns local ADEc policy placement and service configuration.
 No provider, alias, effort, latency gain, live model behavior, or production
 readiness is established by these examples. The manual model-routing receipt
 and live benchmark remain unrun.
+
+For the optional [local activity profile](../../docs/operations.md#optional-activity-profile-2196),
+`ahub.activity.v1.json` illustrates an objective in candidate cost order.
+Replace all aliases, capabilities and the provider before use. The profiled
+route keeps its Table request without an explicit effort on abstention.
+Use a new policy ID for a changed objective and review Shadow evidence again.

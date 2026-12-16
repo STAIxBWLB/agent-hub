@@ -108,6 +108,37 @@ path, classifier option, gateway effort application, service launch or credentia
 reader. #554 S2 adds the opt-in stage classifier option and its ambiguity band
 below. R2 supplies the separate optional judge and plan/execute choice requests.
 
+## Activity-aware local decision routes (#2196)
+
+A validated optional `profile` reuses the single `decision_mode` switch and
+the [operator settings](../operations.md#optional-activity-profile-2196).
+Only the local worker participates. No change to Pi, native session placement,
+task assignment, privacy decisions, judge or phase authority.
+
+- The bounded activity classifier checks tool evidence, then up to 2048 code
+  units of the latest user text in the last 64 messages. Conflicting cues
+  yield `other`. The existing fallback sets the tier. Recovery overrides and
+  holds precede the ambiguity band. Only closed categories, the baseline pair
+  and existing route constraints reach the service. Generic evidence v1 stays
+  unchanged. Sensitive and observer-excluded deliveries bypass the profile.
+- Filter declared availability and full input plus output fit first. Recovery
+  admits only capable targets. Enforced tool-loop pins constrain the alias
+  while it fits. The prefill limit prevents a downgrade. Select the matching
+  eligible mapping, tier default, then a remaining eligible target. Refuse
+  unknown size, empty sets and stale authority without a fixed-model retry.
+- Table sends no effort. The first configured effort for its alias only
+  defines the comparison pair. adec owns the ranking objective via the
+  versioned policy ID. The host narrows aliases, validates returned efforts
+  and rechecks the turn, policy and fit through gateway discovery.
+- Shadow has one nonblocking allowance per turn, a bounded timeout and a
+  separate opaque pin key derived from configuration, route, session and turn.
+  Settlement cancels outstanding observations. Auto alone applies a valid
+  proposal. Executor admission remains with the host.
+- The local `profile` trace separates the Table result, gate, attempted pair
+  and exact served identity when known. `route_outcome` carries the comparison
+  available at settlement. The local UUID links these records. Never count a
+  proposal as an executed result or expose the local trace in the export.
+
 ## Route contracts and compatibility
 
 The slice references below record the R1/R2 ownership split. R2 now supplies
