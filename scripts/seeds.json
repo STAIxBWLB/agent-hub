@@ -3731,7 +3731,7 @@
     },
     {
       "id": "room-pending-owner-pin",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-lifecycle.ts",
       "search": "if (invite.room !== roster.room || invite.owner !== roster.owner || invite.broker !== broker) fail(\"untrusted\");",
       "replacement": "if (false) fail(\"untrusted\");",
       "testFile": "test/rooms-store.test.ts",
@@ -3747,7 +3747,7 @@
     },
     {
       "id": "room-durable-counter-restore",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-open.ts",
       "search": "try { await store.validateRows(); }",
       "replacement": "try { await Promise.resolve(); }",
       "testFile": "test/rooms-store.test.ts",
@@ -3971,7 +3971,7 @@
     },
     {
       "id": "room-x4-durable-handoff-ack-deadline",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-outbox.ts",
       "search": "        .run(frame.room, frame.digest, application.deliveryId, application.application, application.remotePeer, application.recipient, application.peer, now, expires, application.ackTimeoutMs, deadline);",
       "replacement": "        .run(frame.room, frame.digest, application.deliveryId, application.application, application.remotePeer, application.recipient, application.peer, now, expires, application.ackTimeoutMs, null);",
       "testFile": "test/rooms-application-store.test.ts",
@@ -3979,7 +3979,7 @@
     },
     {
       "id": "room-x4-retained-matched-identity",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-application.ts",
       "search": "this.applicationCapacity(state.current.room, now, !saved, saved ?? undefined);",
       "replacement": "this.applicationCapacity(state.current.room, now, !saved, undefined);",
       "testFile": "test/rooms-application-store.test.ts",
@@ -3987,15 +3987,15 @@
     },
     {
       "id": "room-x4-settled-inbox-pruning",
-      "file": "src/rooms/store.ts",
-      "search": "    this.db.query(\"DELETE FROM inbox WHERE room=? AND plaintext IS NULL AND rowid NOT IN (SELECT rowid FROM inbox WHERE room=? ORDER BY rowid DESC LIMIT ?)\")",
-      "replacement": "    this.db.query(\"DELETE FROM inbox WHERE room=? AND plaintext IS NULL AND 0 AND rowid NOT IN (SELECT rowid FROM inbox WHERE room=? ORDER BY rowid DESC LIMIT ?)\")",
+      "file": "src/rooms/store-inbox.ts",
+      "search": "    this.state.db.query(\"DELETE FROM inbox WHERE room=? AND plaintext IS NULL AND rowid NOT IN (SELECT rowid FROM inbox WHERE room=? ORDER BY rowid DESC LIMIT ?)\")",
+      "replacement": "    this.state.db.query(\"DELETE FROM inbox WHERE room=? AND plaintext IS NULL AND 0 AND rowid NOT IN (SELECT rowid FROM inbox WHERE room=? ORDER BY rowid DESC LIMIT ?)\")",
       "testFile": "test/rooms-application-store.test.ts",
       "testName": "settled chat prunes null inbox receipts without presence traffic and retained aliases still prove exact duplicates after reopen"
     },
     {
       "id": "room-x4-receipt-reserve-matched-only",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-lifecycle.ts",
       "search": "if (!matched) throw new RoomUnmatchedReceiptError();",
       "replacement": "if (false) throw new RoomUnmatchedReceiptError();",
       "testFile": "test/rooms-application-store.test.ts",
@@ -4003,7 +4003,7 @@
     },
     {
       "id": "room-x4-receipt-reserve-eight-slot-bound",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-lifecycle.ts",
       "search": "        if (pending >= ROOM_STORE_LIMITS.receiptReservePerRoom || bytes + input.plaintext.length > ROOM_STORE_LIMITS.rooms * ROOM_STORE_LIMITS.receiptReservePerRoom * ROOM_STORE_LIMITS.receiptReserveBytes) fail(\"limit\");",
       "replacement": "        if (false || bytes + input.plaintext.length > ROOM_STORE_LIMITS.rooms * ROOM_STORE_LIMITS.receiptReservePerRoom * ROOM_STORE_LIMITS.receiptReserveBytes) fail(\"limit\");",
       "testFile": "test/rooms-application-store.test.ts",
@@ -4179,7 +4179,7 @@
     },
     {
       "id": "room-person-inbox-metadata",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-inbox.ts",
       "search": "    return { id: row.id, name: state.name, room: row.room, sender: row.sender, from: row.from_peer,",
       "replacement": "    return { ...row, id: row.id, name: state.name, room: row.room, sender: row.sender, from: row.from_peer,",
       "testFile": "test/rooms-person-inbox-store.test.ts",
@@ -4187,7 +4187,7 @@
     },
     {
       "id": "room-person-inbox-cap",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-inbox.ts",
       "search": "        if (unread >= ROOM_PERSON_INBOX_LIMITS.unreadPerRoom || retained + entry.plaintext.byteLength > ROOM_PERSON_INBOX_LIMITS.globalBytes) reason = \"inbox_full\";",
       "replacement": "        if (false) reason = \"inbox_full\";",
       "testFile": "test/rooms-person-inbox-store.test.ts",
@@ -4195,7 +4195,7 @@
     },
     {
       "id": "room-person-inbox-ttl",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-inbox.ts",
       "search": "      else if (received + ROOM_PERSON_INBOX_LIMITS.ttlMs <= now) reason = \"inbox_expired\";",
       "replacement": "      else if (false) reason = \"inbox_expired\";",
       "testFile": "test/rooms-person-inbox-store.test.ts",
@@ -4203,17 +4203,17 @@
     },
     {
       "id": "room-person-inbox-purge",
-      "file": "src/rooms/store.ts",
-      "search": "      this.db.query(\"UPDATE person_inbox SET body=NULL,state=?,settled_at=? WHERE id=?\").run(next, now, id);",
-      "replacement": "      this.db.query(\"UPDATE person_inbox SET body=body,state=?,settled_at=? WHERE id=?\").run(next, now, id);",
+      "file": "src/rooms/store-inbox.ts",
+      "search": "      this.state.db.query(\"UPDATE person_inbox SET body=NULL,state=?,settled_at=? WHERE id=?\").run(next, now, id);",
+      "replacement": "      this.state.db.query(\"UPDATE person_inbox SET body=body,state=?,settled_at=? WHERE id=?\").run(next, now, id);",
       "testFile": "test/rooms-person-inbox-store.test.ts",
       "testName": "same-content aliases dedupe across inbox disposition without admitting a second body"
     },
     {
       "id": "room-person-inbox-expiry-receipt",
-      "file": "src/rooms/store.ts",
-      "search": "    const expired = this.db.query(\"UPDATE person_inbox SET body=NULL,state='expired',settled_at=expires_at WHERE state='unread' AND expires_at<=?\").run(now).changes;",
-      "replacement": "    const expired = this.db.query(\"UPDATE person_inbox SET body=NULL,state='expired',settled_at=expires_at WHERE state='unread' AND expires_at<=?\").run(now).changes;\n    this.db.query(\"UPDATE applications SET state='failed_safe',reason='inbox_expired' WHERE reason='inbox_admitted' AND EXISTS (SELECT 1 FROM person_inbox p WHERE p.room=applications.room AND p.sender=applications.sender AND p.application=applications.application AND p.state='expired')\").run();",
+      "file": "src/rooms/store-inbox.ts",
+      "search": "    const expired = this.state.db.query(\"UPDATE person_inbox SET body=NULL,state='expired',settled_at=expires_at WHERE state='unread' AND expires_at<=?\").run(now).changes;",
+      "replacement": "    const expired = this.state.db.query(\"UPDATE person_inbox SET body=NULL,state='expired',settled_at=expires_at WHERE state='unread' AND expires_at<=?\").run(now).changes;\n    this.state.db.query(\"UPDATE applications SET state='failed_safe',reason='inbox_expired' WHERE reason='inbox_admitted' AND EXISTS (SELECT 1 FROM person_inbox p WHERE p.room=applications.room AND p.sender=applications.sender AND p.application=applications.application AND p.state='expired')\").run();",
       "testFile": "test/rooms-person-inbox-store.test.ts",
       "testName": "post-admission expiry purges locally, retains an ids-only stub and never changes the signed outcome"
     },
@@ -4235,23 +4235,23 @@
     },
     {
       "id": "room-person-inbox-indirect-purge-wake",
-      "file": "src/rooms/store.ts",
-      "search": "    if (expired > 0 || removed > 0) this.pendingPersonPurge = true;",
-      "replacement": "    if (false) this.pendingPersonPurge = true;",
+      "file": "src/rooms/store-inbox.ts",
+      "search": "    if (expired > 0 || removed > 0) this.state.pendingPersonPurge = true;",
+      "replacement": "    if (false) this.state.pendingPersonPurge = true;",
       "testFile": "test/rooms-person-inbox-store.test.ts",
       "testName": "a show-induced TTL purge leaves one pending host wake without another write"
     },
     {
       "id": "room-person-inbox-stored-history-cap",
-      "file": "src/rooms/store.ts",
-      "search": "        const retained = this.db.query<{ n: number }, []>(\"SELECT COALESCE(SUM(length(body)),0) AS n FROM person_inbox WHERE body IS NOT NULL\").get()?.n ?? 0;",
-      "replacement": "        const retained = this.db.query<{ n: number }, []>(\"SELECT COALESCE(SUM(bytes),0) AS n FROM person_inbox WHERE body IS NOT NULL\").get()?.n ?? 0;",
+      "file": "src/rooms/store-inbox.ts",
+      "search": "        const retained = this.state.db.query<{ n: number }, []>(\"SELECT COALESCE(SUM(length(body)),0) AS n FROM person_inbox WHERE body IS NOT NULL\").get()?.n ?? 0;",
+      "replacement": "        const retained = this.state.db.query<{ n: number }, []>(\"SELECT COALESCE(SUM(bytes),0) AS n FROM person_inbox WHERE body IS NOT NULL\").get()?.n ?? 0;",
       "testFile": "test/rooms-person-inbox-store.test.ts",
       "testName": "the 4MiB person cap counts stored canonical bytes globally before decoded body or room limits"
     },
     {
       "id": "room-person-inbox-stored-new-cap",
-      "file": "src/rooms/store.ts",
+      "file": "src/rooms/store-inbox.ts",
       "search": "        if (unread >= ROOM_PERSON_INBOX_LIMITS.unreadPerRoom || retained + entry.plaintext.byteLength > ROOM_PERSON_INBOX_LIMITS.globalBytes) reason = \"inbox_full\";",
       "replacement": "        if (unread >= ROOM_PERSON_INBOX_LIMITS.unreadPerRoom || retained + bytes > ROOM_PERSON_INBOX_LIMITS.globalBytes) reason = \"inbox_full\";",
       "testFile": "test/rooms-person-inbox-store.test.ts",
@@ -4259,9 +4259,9 @@
     },
     {
       "id": "room-person-inbox-stored-restore-cap",
-      "file": "src/rooms/store.ts",
-      "search": "    const bytes = this.db.query<{ n: number }, []>(\"SELECT COALESCE(SUM(length(body)),0) AS n FROM person_inbox WHERE body IS NOT NULL\").get()?.n ?? 0;",
-      "replacement": "    const bytes = this.db.query<{ n: number }, []>(\"SELECT COALESCE(SUM(bytes),0) AS n FROM person_inbox WHERE body IS NOT NULL\").get()?.n ?? 0;",
+      "file": "src/rooms/store-validate.ts",
+      "search": "    const bytes = this.state.db.query<{ n: number }, []>(\"SELECT COALESCE(SUM(length(body)),0) AS n FROM person_inbox WHERE body IS NOT NULL\").get()?.n ?? 0;",
+      "replacement": "    const bytes = this.state.db.query<{ n: number }, []>(\"SELECT COALESCE(SUM(bytes),0) AS n FROM person_inbox WHERE body IS NOT NULL\").get()?.n ?? 0;",
       "testFile": "test/rooms-person-inbox-store.test.ts",
       "testName": "restore rejects stored canonical inbox bytes above4MiB even when decoded body bytes stay below it"
     },
