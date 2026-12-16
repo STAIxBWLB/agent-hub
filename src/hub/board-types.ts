@@ -70,7 +70,7 @@ export function surveyCreateInput(input: unknown): Omit<StoredSurvey, "id"> {
   return { task: surveyInteger(row.task), taskCreated: surveyInteger(row.taskCreated, 0), repo: surveyText(row.repo, 1024), ref: row.ref,
     ...(row.focus === undefined ? {} : { focus: (typeof row.focus === "string" && (SURVEY_FOCUS as readonly string[]).includes(row.focus) ? row.focus as SurveyFocus : surveyInputFailure()) }), by: surveyText(row.by, 128), at: surveyInteger(row.at, 0), ...(row.withheld === true ? { withheld: true } : {}) };
 }
-export const readbackStamp = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 40 && !Number.isNaN(Date.parse(value));
+const readbackStamp = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 40 && !Number.isNaN(Date.parse(value));
 /** #1658: a read-back row is the request plus, once sent, the reader's bounded report, inside the bound the parser accepts; never a verdict or a score. */
 export function readbackInput(input: unknown): Omit<StoredReadback, "id"> {
   const row = surveyObject(input, ["task", "taskCreated", "repo", "issue", "lastEditedAt", "updatedAt", "reader", "by", "at", "report", "missingRefs"]);
@@ -545,7 +545,7 @@ export const MOVES: Record<TaskState, TaskState[]> = {
   cancelled: [],
 };
 
-export const JSON_COLS = ["refs", "plan", "deps", "signals", "history", "sdlc"] as const;
+const JSON_COLS = ["refs", "plan", "deps", "signals", "history", "sdlc"] as const;
 // Separate storage keeps older SELECT * readers from exporting unscreened derived metadata.
 export const TASK_SELECT = "SELECT tasks.*, (SELECT CASE WHEN length(CAST(payload AS BLOB)) <= 65536 THEN payload END FROM task_code_symbols WHERE task=tasks.id) AS code_symbols FROM tasks";
 

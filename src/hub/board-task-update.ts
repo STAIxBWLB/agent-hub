@@ -18,7 +18,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-export type BoardTaskUpdateHost = Pick<Board, "get" | "reviewCommentResolution" | "reviewComments" | "trackPlanRevisions">;
+type BoardTaskUpdateHost = Pick<Board, "get" | "reviewCommentResolution" | "reviewComments" | "trackPlanRevisions">;
 
 export class BoardTaskUpdate {
   constructor(private readonly store: BoardStore, private readonly host: BoardTaskUpdateHost) {}

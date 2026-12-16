@@ -13,7 +13,7 @@ import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
 /** What the moved methods call back into `Board` for: each member is the `Board` member of that name, unchanged. */
-export type BoardRoadmapHost = Pick<Board, "list">;
+type BoardRoadmapHost = Pick<Board, "list">;
 
 export class BoardRoadmap {
   constructor(private readonly store: BoardStore, private readonly host: BoardRoadmapHost) {}
