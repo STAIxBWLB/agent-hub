@@ -43,7 +43,7 @@
     },
     {
       "id": "uncertain-receipt",
-      "file": "src/hub/bus.ts",
+      "file": "src/hub/bus-receipts.ts",
       "search": "const state: JournalDeliveryState = receipt.state === \"accepted\" ? \"accepted\" : receipt.state === \"completed\" ? \"completed\" : receipt.state === \"failed_safe\" ? \"failed\" : \"needs_review\";",
       "replacement": "const state: JournalDeliveryState = receipt.state === \"accepted\" ? \"accepted\" : receipt.state === \"completed\" ? \"completed\" : receipt.state === \"failed_safe\" ? \"failed\" : \"completed\";",
       "testFile": "test/durable-invariants.test.ts",
@@ -299,9 +299,9 @@
     },
     {
       "id": "roster-retained-explicit",
-      "file": "src/hub/bus.ts",
-      "search": "(env.to !== undefined || this.isRostered(id))",
-      "replacement": "this.isRostered(id)",
+      "file": "src/hub/bus-publish.ts",
+      "search": "(env.to !== undefined || this.host.isRostered(id))",
+      "replacement": "this.host.isRostered(id)",
       "testFile": "test/roster.test.ts",
       "testName": "mixed console and dashboard audiences retain removed recipients with one public notice and a visible sender result (#315)"
     },
@@ -2443,8 +2443,8 @@
     },
     {
       "id": "planner-notice-unsettled-coalescing",
-      "file": "src/hub/bus.ts",
-      "search": "...(this.journal?.unresolved(id).filter(row => row.state !== \"queued\").flatMap(row => row.originals) ?? [])",
+      "file": "src/hub/bus-receipts.ts",
+      "search": "...(this.host.journal?.unresolved(id).filter(row => row.state !== \"queued\").flatMap(row => row.originals) ?? [])",
       "replacement": "...[]",
       "testFile": "test/planning-notices.test.ts",
       "testName": "planner recovery coalesces unsettled journal originals without a queued copy"
@@ -2635,7 +2635,7 @@
     },
     {
       "id": "planner-notice-evicted-queued-row",
-      "file": "src/hub/bus.ts",
+      "file": "src/hub/bus-receipts.ts",
       "search": ".filter(row => row.state !== \"queued\")",
       "replacement": ".filter(() => true)",
       "testFile": "test/planning-notices.test.ts",
@@ -3851,9 +3851,9 @@
     },
     {
       "id": "room-x4-no-implicit-broadcast",
-      "file": "src/hub/bus.ts",
-      "search": "    return (env.to ?? [...this.peers.keys()]).filter((id) => id !== env.from && (known.has(id) || !this.isRostered(id)) && (env.to !== undefined || this.isRostered(id)) && (env.to !== undefined || !remoteId(id)));",
-      "replacement": "    return (env.to ?? [...this.peers.keys()]).filter((id) => id !== env.from && (known.has(id) || !this.isRostered(id)) && (env.to !== undefined || this.isRostered(id)));",
+      "file": "src/hub/bus-publish.ts",
+      "search": "    return (env.to ?? [...this.host.peers.keys()]).filter((id) => id !== env.from && (known.has(id) || !this.host.isRostered(id)) && (env.to !== undefined || this.host.isRostered(id)) && (env.to !== undefined || !remoteId(id)));",
+      "replacement": "    return (env.to ?? [...this.host.peers.keys()]).filter((id) => id !== env.from && (known.has(id) || !this.host.isRostered(id)) && (env.to !== undefined || this.host.isRostered(id)));",
       "testFile": "test/rooms-bus.test.ts",
       "testName": "room peers never join a broadcast and malformed or unknown explicit remote targets refuse before effects"
     },
@@ -3891,15 +3891,15 @@
     },
     {
       "id": "room-x4-uncertain-recipient-binding",
-      "file": "src/hub/bus.ts",
+      "file": "src/hub/bus-remote.ts",
       "search": "return Object.fromEntries([...values].filter(([peer]) => this.hasRemoteWork(peer, pending)));",
-      "replacement": "return Object.fromEntries([...values].filter(([peer]) => (this.queues.get(peer)?.length ?? 0) > 0));",
+      "replacement": "return Object.fromEntries([...values].filter(([peer]) => (this.state.queues.get(peer)?.length ?? 0) > 0));",
       "testFile": "test/rooms-bus.test.ts",
       "testName": "remote identity survives dispatch restart and refuses foreign re-enrollment, a new send and person retry"
     },
     {
       "id": "room-x4-one-remote-pre-effect",
-      "file": "src/hub/bus.ts",
+      "file": "src/hub/bus-remote.ts",
       "search": "    if (targets.length > 1) throw new PreEffectToolRefusal(`remote targets ${targets.slice(0, 64).join(\", \")}${targets.length > 64 ? ` and ${targets.length - 64} more` : \"\"}: send to each remote peer separately`);",
       "replacement": "    if (false) throw new PreEffectToolRefusal(`remote targets ${targets.slice(0, 64).join(\", \")}${targets.length > 64 ? ` and ${targets.length - 64} more` : \"\"}: send to each remote peer separately`);",
       "testFile": "test/rooms-bus.test.ts",
@@ -3915,9 +3915,9 @@
     },
     {
       "id": "room-x4-late-proof-evidence-only",
-      "file": "src/hub/bus.ts",
-      "search": "if (row.reason !== reason) this.journal.transition(row.id, \"needs_review\", reason, row.revision);",
-      "replacement": "if (row.reason !== reason) this.journal.transition(row.id, \"completed\", reason, row.revision);",
+      "file": "src/hub/bus-remote.ts",
+      "search": "if (row.reason !== reason) this.host.journal.transition(row.id, \"needs_review\", reason, row.revision);",
+      "replacement": "if (row.reason !== reason) this.host.journal.transition(row.id, \"completed\", reason, row.revision);",
       "testFile": "test/rooms-bus.test.ts",
       "testName": "late signed evidence for a known recipient never auto-completes needs_review"
     },
@@ -4027,7 +4027,7 @@
     },
     {
       "id": "room-x4-retry-deadline-proof",
-      "file": "src/hub/bus.ts",
+      "file": "src/hub/bus-queue.ts",
       "search": "if (!Number.isSafeInteger(deadline) || deadline! <= Date.now()) throw new PreEffectToolRefusal(\"remote original deadline unavailable or expired; discard it or send a new message explicitly\");",
       "replacement": "if (false) throw new PreEffectToolRefusal(\"remote original deadline unavailable or expired; discard it or send a new message explicitly\");",
       "testFile": "test/rooms-bus.test.ts",
@@ -4035,8 +4035,8 @@
     },
     {
       "id": "room-x4-unresolved-deadline-checkpoint",
-      "file": "src/hub/bus.ts",
-      "search": "for (const row of this.journal?.unresolved(peer) ?? []) for (const env of row.originals) pending.add(env.id);",
+      "file": "src/hub/bus-remote.ts",
+      "search": "for (const row of this.host.journal?.unresolved(peer) ?? []) for (const env of row.originals) pending.add(env.id);",
       "replacement": "// Omit unresolved originals from deadline retention.",
       "testFile": "test/rooms-bus.test.ts",
       "testName": "a remote uncertain retry validates its valid enqueue deadline before recording disposition"

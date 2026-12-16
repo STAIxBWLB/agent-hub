@@ -6,6 +6,14 @@ status: draft
 parent: agent-hub-architecture
 paths:
   - src/hub/bus.ts
+  - src/hub/bus-types.ts
+  - src/hub/bus-delivery.ts
+  - src/hub/bus-drain.ts
+  - src/hub/bus-publish.ts
+  - src/hub/bus-queue.ts
+  - src/hub/bus-receipts.ts
+  - src/hub/bus-recovery.ts
+  - src/hub/bus-remote.ts
   - src/hub/envelope.ts
   - src/hub/limits.ts
   - src/hub/delivery-journal.ts
