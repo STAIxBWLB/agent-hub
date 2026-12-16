@@ -41,7 +41,7 @@ function runAgyTui(argv: string[], cwd: string, env: NodeJS.ProcessEnv): Promise
 // used-by: test/agy-launch.test.ts
 export const AGY_LAUNCH_NOTICE = "Antigravity: pull-only TUI; native permissions unmanaged, no hub sandbox; hub tools appear from the second turn (send any first prompt, then ask for hub work)";
 
-/** agy auto-updates, so the 1.4.x line launches; only 1.4.2 and 1.4.7 have a T0 receipt and other patches warn (#589). */
+/** #589/#691: verified versions and compatible line live in `COMPAT.agy` (`src/adapters/compat.ts`); unverified patches warn. */
 // used-by: test/agy-launch.test.ts
 export function agyVersionGate(stdout: string): { ok: true; message?: string } | { ok: false; message: string } {
   // #691: the verified versions, the compatible line and the person's trust live in compat.ts.

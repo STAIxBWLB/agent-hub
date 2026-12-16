@@ -36,11 +36,32 @@ test("agy hook codec requires a known explicit event and pinned native envelope"
   expect(decodeAgyHook("PreToolUse", { ...payload, stepIdx: 7, toolCall: { name: "edit_file", args: { Path: "/tmp/work/file.ts", Target: "old", Replacement: "new" } } })).toMatchObject({ tool: "Edit", input: { file_path: "/tmp/work/file.ts", old_string: "old", new_string: "new", replace_all: false } });
   expect(decodeAgyHook("PreToolUse", { ...payload, stepIdx: 7, toolCall: { name: "replace_file_content", args: { TargetFile: "/tmp/work/file.ts", TargetContent: "old", ReplacementContent: "new", AllowMultiple: true } } })).toMatchObject({ tool: "Edit", input: { replace_all: true } });
   expect(decodeAgyHook("PreToolUse", { ...payload, stepIdx: 7, toolCall: { name: "replace_file_content", args: { TargetFile: "/tmp/work/file.ts", TargetContent: "old", ReplacementContent: "new", AllowMultiple: false } } })).toMatchObject({ tool: "Edit", input: { file_path: "/tmp/work/file.ts", old_string: "old", new_string: "new", replace_all: false } });
+  // agy MultiEdit (edit_file with Edits[]) and Bash (run_command) normalization (#1280).
+  expect(decodeAgyHook("PreToolUse", { ...payload, stepIdx: 8, toolCall: { name: "edit_file", args: { Path: "/tmp/work/file.ts", Edits: [{ Target: "a", Replacement: "b" }, { Target: "c", Replacement: "d" }] } } })).toMatchObject({
+    tool: "MultiEdit",
+    input: { file_path: "/tmp/work/file.ts", edits: [{ old_string: "a", new_string: "b", replace_all: false }, { old_string: "c", new_string: "d", replace_all: false }] },
+  });
+  expect(decodeAgyHook("PreToolUse", { ...payload, stepIdx: 8, toolCall: { name: "edit_file", args: { Path: "/tmp/work/file.ts", Edits: [{ Target: "a" }] } } })).toEqual(expect.objectContaining({
+    tool: "MultiEdit",
+    input: { file_path: "/tmp/work/file.ts" },
+  }));
+  expect(decodeAgyHook("PreToolUse", { ...payload, stepIdx: 9, cwd: "/tmp/work", toolCall: { name: "run_command", args: { CommandLine: "git status" } } })).toMatchObject({
+    tool: "Bash",
+    input: { command: "git status", cwd: "/tmp/work" },
+  });
+  expect(decodeAgyHook("PreToolUse", { ...payload, stepIdx: 9, cwd: "relative", toolCall: { name: "run_command", args: { CommandLine: "ls" } } })).toEqual(expect.objectContaining({
+    tool: "Bash",
+    input: { command: "ls" },
+  }));
 });
 
-test("agy facts inject only at observed model boundaries and never set native permissions", () => {
-  expect(encodeAgyHook("PreInvocation", "fact")).toEqual({ injectSteps: [{ ephemeralMessage: "fact" }] });
+test("agy facts emit nested systemMessage at model boundaries and PreToolUse deny/force_ask only", () => {
+  expect(encodeAgyHook("SessionStart", "welcome")).toEqual({ injectSteps: [{ systemMessage: { systemMessage: "welcome" } }] });
+  expect(encodeAgyHook("PreInvocation", "fact")).toEqual({ injectSteps: [{ systemMessage: { systemMessage: "fact" } }] });
+  expect(encodeAgyHook("PreToolUse", undefined, { decision: "deny", reason: "protected" })).toEqual({ decision: "deny", reason: "protected" });
+  expect(encodeAgyHook("PreToolUse", undefined, { decision: "force_ask", reason: "always-ask" })).toEqual({ decision: "force_ask", reason: "always-ask" });
   for (const phase of ["PreToolUse", "PostToolUse", "PostInvocation", "Stop"]) expect(encodeAgyHook(phase, "fact")).toBeUndefined();
+  expect(encodeAgyHook("PostToolUse", undefined, { decision: "deny", reason: "ignored" })).toBeUndefined();
 });
 
 test("agy readback requires session-bound native rows and rejects links and arbitrary paths", () => {

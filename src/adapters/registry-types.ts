@@ -144,6 +144,8 @@ export interface NativeFactsInput {
   workspacePaths: string[];
   tool: string;
   input: Record<string, unknown>;
+  /** A native command supplied a working directory the codec could not safely retain. */
+  unverifiedCwd?: true;
   toolUseId?: string;
   invocation?: number;
   fullyIdle?: boolean;
@@ -176,11 +178,17 @@ export interface NativeFactsTranscript {
   scannedFrom?: number;
   unchanged?: boolean;
 }
+export interface NativeHookDecision {
+  decision: "deny" | "force_ask";
+  reason: string;
+}
 /** Fixed native codec and bounded readback, never supplied by project configuration. */
 export interface NativeFactsPort {
   decode(event: string, input: unknown): NativeFactsInput | undefined;
-  encode(event: string, text?: string): Record<string, unknown> | undefined;
+  encode(event: string, text?: string, decision?: NativeHookDecision): Record<string, unknown> | undefined;
   read(session: string, transcript: string, options?: NativeFactsReadOptions): NativeFactsTranscript;
+  /** True when this adapter's PreToolUse hook can emit hub deny/force_ask decisions. */
+  preToolPolicy?: boolean;
 }
 
 /** Only the frozen native seams are extensible; a definition cannot add an arbitrary daemon callback. */
