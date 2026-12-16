@@ -86,6 +86,9 @@ export class HubRouteRuntime {
     this.states.set(key, value); return value;
   }
 
+  /** Whether `call` would run the profile for this pii value: a sensitive or observer-excluded turn bypasses it. */
+  profileApplies(config: HubRoute, pii: boolean): boolean { return !!config.profile && this.decisions.profileAllowed(pii); }
+
   /** Executor failures retry the fixed model only in the caller; no tool has run yet. */
   async call(route: string, config: HubRoute, messages: ChatMessage[], scope: string, pii: boolean, signal: AbortSignal, tools?: unknown[]): Promise<ChatResult> {
     const labelTurn = this.labels.captureTurn();

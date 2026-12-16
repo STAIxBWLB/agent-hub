@@ -787,10 +787,11 @@ export class LocalPeer extends BasePeer {
   private async hubCall(route: string | undefined, messages: ChatMessage[], policy: { pii?: boolean } | undefined, signal: AbortSignal, tools: unknown[]): Promise<ChatResult | undefined> {
     const config = this.hubConfig(route);
     if (!route || !config) return undefined;
+    const profiled = this.routes.profileApplies(config, !!policy?.pii);
     try { return await this.routes.call(route, config, messages, this.routeScope(!!policy?.pii), !!policy?.pii, signal, tools); }
     catch (error) {
-      // A fixed-model retry would bypass the profile's eligibility and single-dispatch guarantees.
-      if (config.profile || signal.aborted || error instanceof ExecutionBudgetStop || error instanceof DecisionPolicyChangedError) throw error;
+      // A fixed-model retry would bypass the profile's eligibility and single-dispatch guarantees. A turn that bypassed the profile keeps the fallback.
+      if (profiled || signal.aborted || error instanceof ExecutionBudgetStop || error instanceof DecisionPolicyChangedError) throw error;
       this.opts.log?.(`hub route ${route} unavailable; using fixed model`);
       return undefined;
     }

@@ -31,3 +31,15 @@ test("escalation confirms fresh same-category verdicts and then replaces the eff
   expect((await runtime.call("hub/esc", route, messages, "s", false, signal)).message.content).toBe("coding");
   expect(models).toEqual(["fast:false", "coding:true", "fast:false", "coding:true", "coding:false", "coding:false"]);
 });
+
+test("profileApplies is false for a sensitive or observer-excluded turn, so the fixed-model fallback stays", async () => {
+  const { HubRouteRuntime } = await import("../src/models/route/runtime.ts");
+  const profiled = { type: "decision", profile: { output_tokens: 1, table: [], targets: [] } } as never;
+  const plain = { type: "decision" } as never;
+  const make = (context: { private: boolean; excluded: boolean }) => new HubRouteRuntime({ onCampus: async () => true, execute: async () => ({ message: { role: "assistant", content: "x" } }), decisionContext: () => context } as never, 15);
+  expect(make({ private: false, excluded: false }).profileApplies(profiled, false)).toBe(true);
+  expect(make({ private: false, excluded: false }).profileApplies(profiled, true)).toBe(false);
+  expect(make({ private: true, excluded: false }).profileApplies(profiled, false)).toBe(false);
+  expect(make({ private: false, excluded: true }).profileApplies(profiled, false)).toBe(false);
+  expect(make({ private: false, excluded: false }).profileApplies(plain, false)).toBe(false);
+});
