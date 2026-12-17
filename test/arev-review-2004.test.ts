@@ -8,7 +8,7 @@ import { HUB } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { ArevReviewer, acquireHeavySlot, arevSupervisionFields, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { ArevReviewer, acquireHeavySlot, armArevSupervision, arevSupervisionFields, disarmArevSupervision, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import { SupervisionFeed } from "../src/hub/supervision.ts";
 import { readLedger } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
@@ -191,10 +191,10 @@ test("AC2 a record with an open blocking finding returns the task naming the fin
 
 test("#2262 a passing gate does not approve a record whose verdict is changes_requested: the note names the recorded verdict and the open important id", async () => {
   process.env.FAKE_AREV_PREEXISTING = "1";
-  const { board, reviewer, settle, notices } = await rig({});
+  const { board, reviewer, settle, notices, tasks } = await rig({});
   const emitted: string[] = [];
   const feed = new SupervisionFeed({ conductor: () => "claude", scope: () => "all", tasks: () => [board.get(1)!], task: id => board.get(id), isPrivate: () => false, publicTitle: task => `#${task.id}`, emit: notice => { emitted.push(notice.body); return true; } });
-  board.onChange = (task, entry) => feed.taskChanged(task, entry, arevSupervisionFields(task.id));
+  board.onChange = (task, entry) => feed.taskChanged(task, entry, arevSupervisionFields(tasks, task.id));
   reviewer.request(board.get(1)!);
   await settle();
   const task = board.get(1)!;
@@ -215,6 +215,17 @@ test("#2262 a passing gate does not approve a record whose verdict is changes_re
   expect(review[0]).toContain("bugs:source-bound-file-remedy-suppressed");
   expect(emitted.join("\n")).not.toMatch(/verdict approved|; approved/);
   expect(emitted.join("\n")).not.toContain("SECRET FINDING TEXT");
+});
+
+test("#2262 supervision metadata is bound to its host board, keeps every cleared id and drops withheld ones", async () => {
+  const verdict = (ids: string[]) => ({ task: 1, head: "a".repeat(40), verdict: "changes_requested" as const, blockingIds: ids, coverage: { reviewed: [], skipped: [] }, host: "kimi", model: "m", record: "r".repeat(8), recordedVerdict: "changes_requested" as const, openImportant: ids });
+  const hostA = {}, hostB = {};
+  const nine = Array.from({ length: 9 }, (_, i) => `bugs:finding-${i + 1}`);
+  await armArevSupervision(hostA, verdict([...nine, "bugs:Jane-Doe-ssn"]), id => id.includes("Jane"));
+  expect(arevSupervisionFields(hostA, 1)).toEqual({ recorded: "changes_requested", findings: nine });   // the last id arrives, the withheld one never does
+  expect(arevSupervisionFields(hostB, 1)).toEqual({});   // another hosted project's task #1 sees nothing of it
+  disarmArevSupervision(hostA, 1);
+  expect(arevSupervisionFields(hostA, 1)).toEqual({});
 });
 
 for (const outcome of ["nonzero exit", "zero exit without record", "ledger refusal"] as const) {

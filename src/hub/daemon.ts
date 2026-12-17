@@ -2431,7 +2431,7 @@ export async function startDaemon(opts: DaemonOptions) {
         try { turnLog.rememberTaskStart(t.id, created, tree); } catch { log(`task #${t.id} projection baseline unavailable`); }
       }
     }
-    supervision.taskChanged(t, h, arevSupervisionFields(t.id));
+    supervision.taskChanged(t, h, arevSupervisionFields(tasks, t.id));
     const previousRoadmapState = roadmapStates.get(t.id); roadmapStates.set(t.id, t.state);
     if (previousRoadmapState !== t.state || ["merge result", "merge observed", "merged outside the hub"].includes(h.event)) queueRoadmapNotices(t.id);
     // #1221 T2: the rules read only after the board has the record; a mode that is off costs one string comparison.
