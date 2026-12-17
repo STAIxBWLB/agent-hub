@@ -120,7 +120,7 @@ test("setup clears doctor exit behavior before dispatch creates the doctor conte
 });
 
 const expectedContext = {
-  sdlc: "SDLC_READ, connect, cwd, outputArguments, outputOptions, printOutput, sdlcOperands, showToolText, splitPresentation, takeFlags, taskOp",
+  sdlc: "SDLC_READ, connect, cwd, outputArguments, outputOptions, printOutput, sdlcOperands, showToolText, splitPresentation, takeFlags",
   task: "args, connect, contract, identity, missingTaskText, outputOptions, projectConfig, researchProject, showToolText, splitPresentation, stateDir, takeFlags, taskOp, warn",
   up: "args, caller, connect, consoleInstalled, continuationId, continuationPeer, cwd, identity, liveTest, recoveryLauncherCurrent, registeredProject, stateDir, unattendedEnv, upHubCheck, upJsonDocument, warn",
   doctor: "args, cliDir, connect, cwd, doctorSetsExit, healthy, identity, inspectDoctorRouting, orphanDoctor, outputOptions, printOutput, readMemorySetup, stateDir",
