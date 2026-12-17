@@ -578,7 +578,7 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
   const hub = connection ?? await connect();
   try {
     if (cmd === "sdlc" && SDLC_STEP_TOOLS.has(op)) {
-      const reply = await hub.request({ t: "sdlc", op: "step", tool: op, args: a }, timeoutMs ?? 30_000);
+      const reply = await hub.request({ t: "sdlc", op: "step", tool: op, args: a }, timeoutMs);
       if (!reply.ok) { if (throwOnError) throw new Error(reply.error); fail(`${reply.error}; run ahub sdlc status <task> to see where it stands`); }
       return String(reply.text);
     }
