@@ -200,9 +200,12 @@ test("agent-shell CLI exercises every promoted read form without console identit
     if (args[0] === "settings") expect(result.stdout).toContain("research.enabled");
     if (args.includes("--json")) expect(() => JSON.parse(result.stdout)).not.toThrow();
   }
-  for (const args of [["settings", "set", "research.enabled", "true"], ["roster", "remove", "codex", "--yes"], ["settings", "undo"], ["sdlc", "accept", String(r.pub.id), "--issue", "1"]]) {
+  for (const args of [["settings", "set", "research.enabled", "true"], ["roster", "remove", "codex", "--yes"], ["settings", "undo"]]) {
     const result = await cli(args); expect(result.code).toBe(1); expect(result.stderr).toContain("the person runs it in ahub console or a terminal");
   }
+  // #2248: spec acceptance is the conductor's class now, so a non-conductor peer reaches the daemon and is refused there, with no write.
+  const accept = await cli(["sdlc", "accept", String(r.pub.id), "--issue", "1"]);
+  expect(accept.code).toBe(1); expect(accept.stderr).toContain("only the console user or the configured conductor may run this SDLC step");
   expect((await r.person.request({ t: "task", op: "hub_task_list", args: {} })).text).toBe(before);
 }, 20_000);
 
