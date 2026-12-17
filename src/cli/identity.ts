@@ -42,6 +42,8 @@ export function liveTestRefusal(command: string, args: readonly string[], contex
   // #1781: removing shared release entries across every project is the person's act; an agent shell must not reach `releases prune --apply` through `--live-test`. Preview and `releases list` stay delegable.
   if (command === "releases" && args[0] === "prune" && args.includes("--apply")) return true;
   if (command === "lineage" && args[0] === "link") return true;
+  // #2252: the handoff forms are the conductor's now, so a delegated `--live-test` run must not carry them out as the person. The list is a read.
+  if (command === "task" && args[0] === "handoff" && (args.includes("--sync") || args.includes("--project"))) return true;
   if (command === "guidance" && ["create", "withdraw"].includes(args[0] ?? "")) return true;
   if (command === "sdlc" && args[0] === "survey" && args[1] !== "show") return true;
   // #1403 A4: starting a security audit files a task; only `show` stays a live-test read.

@@ -77,7 +77,7 @@ test("operational request audit labels are closed and never include operands", (
   }
   expect(operationalRequestLabel({ t: "task", op: "task_unassign", args: { id: "PRIVATE_ID_CANARY", role: "owner" } })).toBe("task unassign");
   // #2252: the handoff labels are fixed and carry no project path, title or detail.
-  for (const [op, label] of [["task_handoff", "task handoff"], ["task_handoffs", "task handoffs"], ["task_handoff_sync", "task handoff sync"]] as const)
+  for (const [op, label] of [["hub_task_handoff", "task handoff"], ["hub_task_handoffs", "task handoffs"], ["hub_task_handoff_sync", "task handoff sync"]] as const)
     expect(operationalRequestLabel({ t: "task", op, args: { project: "/tmp/PRIVATE_PATH_CANARY", title: "PRIVATE_TITLE_CANARY" } })).toBe(label);
   expect(operationalRequestLabel({ t: "conductor_operational", op: "authorize", command: "recovery-run", id: "PRIVATE_ID_CANARY" })).toBe("unknown");
   expect(operationalRequestLabel({ t: "task", op: "task_cancel", args: { id: "PRIVATE_ID_CANARY" } })).toBeUndefined();
