@@ -16,6 +16,6 @@ export function specsStampMessage(scope: DaemonScope, m: ControlMessage): void {
   try { conductor = conductorPeer(scope.config.roles); } catch { conductor = undefined; }   // two conductors in the roles is no conductor
   if (!conductor || grant.peer !== conductor) return refuse("only the unique configured conductor may stamp on the person's instruction");
   if (scope.turns.get(grant.peer)?.private || scope.contextPii(grant.peer)) return refuse("stamping is unavailable in a private turn");
-  scope.log(`specs stamp authorized: peer=${grant.peer} receipt=${grant.receipt} head=${msg.head} documents=${msg.documents} digest=${msg.digest.slice(0, 12)}`);
+  if (msg.recheck !== true) scope.log(`specs stamp authorized: peer=${grant.peer} receipt=${grant.receipt} head=${msg.head} documents=${msg.documents} digest=${msg.digest.slice(0, 12)}`);
   reply({ ok: true, peer: grant.peer, receipt: grant.receipt });
 }

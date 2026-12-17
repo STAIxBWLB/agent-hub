@@ -78,10 +78,10 @@ function prepareStamps(root: string, rows: readonly SpecsStampRow[]): PreparedSt
 }
 
 /** #2253: one digest over everything a stamp review covers: the full HEAD, every named document's row, and the exact bytes each changing file holds now. Any difference makes it another digest. */
-function stampPlanDigest(head: string, rows: readonly SpecsStampRow[], files: readonly { path: string; original: Buffer }[]): string {
-  const hash = createHash("sha256");
-  hash.update(JSON.stringify({ head, rows: rows.map(row => [row.path, row.document ?? null, row.from, row.to]), files: files.map(file => [file.path, createHash("sha256").update(file.original).digest("hex")]) }));
-  return hash.digest("hex");
+function stampPlanDigest(root: string, head: string, rows: readonly SpecsStampRow[]): string {
+  // The checkout root binds the review to one worktree, and every named document's bytes, an already-stamped one included, are hashed as they are now.
+  const bytes = (path: string): string => { try { return createHash("sha256").update(readFileSync(resolve(root, path))).digest("hex"); } catch { return "unreadable"; } };
+  return createHash("sha256").update(JSON.stringify({ root, head, rows: rows.map(row => [row.path, row.document ?? null, row.from, row.to, bytes(row.path)]) })).digest("hex");
 }
 
 const STAMP_PLAN_USAGE = "usage: ahub specs stamp-plan <id-or-document>...";
@@ -102,7 +102,7 @@ export function runSpecsStampPlan(args: readonly string[], root: string, config:
     if (!changing.length) { io.out("specs: every named document already holds this stamp; nothing to apply"); return 0; }
     const prepared = prepareStamps(engine.rootPath, changing);
     if (typeof prepared === "string") { io.error(terminalText(`ahub: specs: ${prepared}; nothing can be applied`)); return 1; }
-    io.out(`plan digest: ${stampPlanDigest(plan.head, plan.rows, prepared)}`);
+    io.out(`plan digest: ${stampPlanDigest(engine.rootPath, plan.head, plan.rows)}`);
     io.out("specs: nothing was written. Only the person's own review, confirmed to the conductor in its own session, applies this plan.");
     return 0;
   } catch (error) {
@@ -116,7 +116,7 @@ export function runSpecsStampPlan(args: readonly string[], root: string, config:
 export interface SpecsStampTerminal {
   isTTY: boolean; ask(question: string): Promise<boolean>;
   /** #2253: the instructed run's route to the hub. Only an instruction the person gave the configured conductor yields `ok`; a terminal, `--yes` or a TTY never does. */
-  authorize?(grant: { digest: string; head: string; documents: number }): Promise<{ ok: true; peer: string; receipt: string } | { ok: false; error: string }>;
+  authorize?(grant: { digest: string; head: string; documents: number; recheck?: true }): Promise<{ ok: true; peer: string; receipt: string } | { ok: false; error: string }>;
 }
 
 const STAMP_USAGE = "usage: ahub specs stamp <id-or-document>... [--yes] | stamp --apply <plan-digest> <id-or-document>...";
@@ -176,7 +176,7 @@ export async function runSpecsStamp(args: readonly string[], root: string, confi
     let authorized: { peer: string; receipt: string } | undefined;
     if (digest !== undefined) {
       // #2253: the digest names the exact review the person confirmed. A new HEAD, another target list, a changed document or a covered path that became dirty makes it another digest.
-      if (stampPlanDigest(plan.head, plan.rows, prepared) !== digest) {
+      if (stampPlanDigest(engine.rootPath, plan.head, plan.rows) !== digest) {
         io.error("ahub: specs: the plan changed since it was reviewed (HEAD, the named documents, their covered paths or their bytes); nothing was written; run ahub specs stamp-plan again and have the person review the new plan");
         return 1;
       }
@@ -199,6 +199,11 @@ export async function runSpecsStamp(args: readonly string[], root: string, confi
       return 1;
     }
     // ponytail: a change in the instant between this recheck and the renames below is not seen; each rename is atomic and the diff is the person's to review before committing, so there is no lock. A lock file if two people stamp one checkout.
+    // The hub's grant is read again right before the first rename, so an instruction withdrawn or a conductor changed while the plan was rechecked writes nothing.
+    if (digest !== undefined) {
+      const still = await terminal.authorize!({ digest, head: plan.head, documents: changing.length, recheck: true });
+      if (!still.ok || still.peer !== authorized?.peer || still.receipt !== authorized.receipt) { io.error(terminalText(`ahub: specs: ${still.ok ? "the instruction changed" : still.error}; nothing was written`)); return 1; }
+    }
     for (const file of prepared) writeAtomic(file.absolute, file.next, file.mode);
     io.out(`specs: stamped ${changing.length} document${changing.length === 1 ? "" : "s"} at ${plan.head.slice(0, 12)}${authorized ? `, run by ${terminalText(authorized.peer)} on the person's instruction (receipt ${terminalText(authorized.receipt)})` : ""}; review the diff and commit it`);
     return 0;

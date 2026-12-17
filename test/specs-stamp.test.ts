@@ -296,12 +296,12 @@ test("#2253 AC1: the preview writes nothing, and the confirmed digest lets the c
   const { term, grants } = grantingTerminal();
   const applied = await stamp(root, ["--apply", plan.digest!, "core"], parseSpecsConfig(undefined), { term, asked: [] });
   expect(applied.code, applied.err.join("\n")).toBe(0);
-  expect(grants).toEqual([{ digest: plan.digest, head, documents: 1 }]);
+  expect(grants).toEqual([{ digest: plan.digest, head, documents: 1 }, { digest: plan.digest, head, documents: 1, recheck: true }]);   // the grant is read again right before the first write
   expect(readFileSync(join(root, "docs/core.md"), "utf8")).toBe(before.replace(`verified-against: ${old}`, `verified-against: ${head}`));
   expect(applied.out.join("\n")).toContain("run by claude on the person's instruction (receipt rcpt-1)");   // AC3: the real actor and the exact revision
   // reapplying the same review is a no-op that asks nothing
   const again = await stamp(root, ["--apply", plan.digest!, "core"], parseSpecsConfig(undefined), { term, asked: [] });
-  expect(again.code).toBe(0); expect(again.out.join("\n")).toContain("already holds this stamp"); expect(grants).toHaveLength(1);
+  expect(again.code).toBe(0); expect(again.out.join("\n")).toContain("already holds this stamp"); expect(grants).toHaveLength(2);
 });
 
 test("#2253 AC2: no hub grant, --yes, a terminal or a bad digest never applies, and a refusal writes nothing", async () => {
@@ -343,4 +343,28 @@ test("#2253 the person's own terminal stamp is unchanged, and the preview is an 
   expect(classifyPeerCommand("specs", ["stamp", "--apply", "a".repeat(64), "core"])).toBe("console");
   expect(liveTestRefusal("specs", ["stamp", "--apply", "a".repeat(64), "core"])).toBe(true);
   expect(cliCommandLabel("specs", ["stamp-plan", "core"])).toBe("specs stamp-plan");
+});
+
+test("#2253 an instruction withdrawn between the plan check and the write writes nothing", async () => {
+  const { root } = await staleSpec(), before = readFileSync(join(root, "docs/core.md")), digest = planOf(root, ["core"]).digest!;
+  let calls = 0;
+  const term = { isTTY: false, ask: async () => false, authorize: async () => ++calls === 1 ? { ok: true as const, peer: "claude", receipt: "rcpt-1" } : { ok: false as const, error: "the person's instruction is no longer current" } } satisfies SpecsStampTerminal;
+  const result = await stamp(root, ["--apply", digest, "core"], parseSpecsConfig(undefined), { term, asked: [] });
+  expect(result.code).toBe(1); expect(result.err.join("\n")).toContain("no longer current"); expect(calls).toBe(2);
+  expect(readFileSync(join(root, "docs/core.md"))).toEqual(before);
+});
+
+test("#2253 the digest covers a named document that already holds the stamp, and the checkout it was made in", async () => {
+  const { root, git } = await staleSpec(), head = git("rev-parse", "HEAD");
+  writeFileSync(join(root, "docs/extra.md"), specText(head).replace("id: core", "id: extra").replace("src/core.ts", "src/other.ts")); git("add", "."); git("commit", "-qm", "already stamped");
+  const digest = planOf(root, ["core", "extra"]).digest!;
+  expect(planOf(root, ["core", "extra"]).digest).toBe(digest);
+  writeFileSync(join(root, "docs/extra.md"), readFileSync(join(root, "docs/extra.md"), "utf8").replace("Body line one.", "Body line TWO."));
+  const before = readFileSync(join(root, "docs/core.md")), { term, grants } = grantingTerminal();
+  const result = await stamp(root, ["--apply", digest, "core", "extra"], parseSpecsConfig(undefined), { term, asked: [] });
+  expect(result.code).toBe(1); expect(result.err.join("\n")).toContain("the plan changed since it was reviewed"); expect(grants).toEqual([]);
+  expect(readFileSync(join(root, "docs/core.md"))).toEqual(before);
+  // another checkout of the same history is another digest
+  const other = await staleSpec();
+  expect(planOf(other.root, ["core"]).digest).not.toBe(planOf(root, ["core"]).digest);
 });
