@@ -294,7 +294,15 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       })().catch((error: Error) => reply({ ok: false, error: sanitize(error.message) })).finally(() => { scope.taskOpsInFlight--; });
       return;
     }
-    if (c.role !== "console") return void reply({ ok: false, error: "SDLC readback is console only; task owners record ids through hub_sdlc_record" });
+    // #2248: spec and plan-departure acceptance are the person's steps, also run by the one configured conductor on the person's instruction.
+    const personStep = msg.op === "accept" || msg.op === "accept-departure";
+    const stepAsker = c.role === "console" ? USER : personStep && c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
+    const stepCurrent = () => {
+      if (stepAsker === USER) { if (sock.data !== c || sock.readyState !== WebSocket.OPEN || c.role !== "console") throw new Error("person session changed"); return; }
+      if (!stepAsker || c.peer !== stepAsker || conductorPeer(scope.config.roles) !== stepAsker) throw new Error("conductor session changed");
+      scope.operationalCurrent(sock)();
+    };
+    if (!stepAsker) return void reply({ ok: false, error: personStep ? "only the console user or the configured conductor may run this SDLC step; ask the person to run it in a terminal" : "SDLC readback is console only; task owners record ids through hub_sdlc_record" });
     if (msg.op === "queue" || msg.op === "release") {
       if (typeof msg.repo !== "string" || !Array.isArray(msg.liveIssues ?? []) || (msg.liveIssues ?? []).length > 32) return void reply({ ok: false, error: "invalid delivery readback arguments" });
       const read = msg.op === "queue" ? scope.tasks.deliveryQueue(msg.repo) : scope.tasks.releaseReadiness(msg.repo, msg.liveIssues ?? []);
@@ -305,7 +313,8 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       try { return void reply({ ok: true, export: scope.tasks.workflowExport(msg.id) }); } catch { return void reply({ ok: false, error: "workflow export unavailable" }); }
     }
     if (msg.op === "accept-departure") {
-      void scope.tasks.acceptPlanDeparture(USER, msg.id, msg.head, msg.reason).then(
+      try { stepCurrent(); } catch { return void reply({ ok: false, error: "plan departure not accepted: the conductor session changed" }); }
+      void scope.tasks.acceptPlanDeparture(stepAsker, msg.id, msg.head, msg.reason).then(
         () => reply({ ok: true }),
         () => reply({ ok: false, error: "plan departure not accepted: task changed, current complete file evidence unavailable, or arguments invalid" }),
       );
@@ -331,7 +340,8 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
           let readback: string | undefined;
           try { readback = readbackAcceptField(scope.tasks.readbackView({ ...accepted, sdlc: { ...(accepted.sdlc ?? { stage: "spec" as const }), repo, issue: msg.issue } }, edit), msg.id).readback; }
           catch { readback = "spec read-back: storage unreadable (the acceptance is recorded and no state is known; restore a trusted hub.db backup to read it)"; }
-          const next = scope.tasks.acceptSpec(USER, msg.id, { repo, issue: msg.issue, edit });
+          stepCurrent();
+          const next = scope.tasks.acceptSpec(stepAsker, msg.id, { repo, issue: msg.issue, edit });
           reply({ ok: true, acceptance: next.sdlc?.acceptance, ...(readback ? { readback } : {}) });
         } catch (error) { reply({ ok: false, error: (error as Error).message }); }
       }, () => reply({ ok: false, error: "issue edit time unavailable; nothing was recorded" }));

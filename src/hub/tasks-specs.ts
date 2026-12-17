@@ -17,6 +17,7 @@ import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import type { TaskRepositories } from "./task-repository.ts";
 import type { Tasks, TasksDeps } from "./tasks.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
+import { CONDUCTOR_RUN } from "./sdlc-person-step.ts";
 
 export interface SpecGateRead { task: Task; edit?: SpecEdit; carry?: object; }
 interface SpecCarryProof { by: PeerId; task: number; scope: string; commit: SpecAcceptanceCommit; current: () => boolean; }
@@ -517,15 +518,15 @@ export class SpecDomain {
   }
 
   /** The person's acceptance of the task's spec issue at its current body (#481 S1); identity and edit times only. */
-  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }): Task {
-    if (by !== USER) throw new PreEffectToolRefusal("spec acceptance is the person's: run ahub sdlc accept in a terminal");
+  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }, actor: "person" | "conductor" = "person"): Task {
+    if (by !== USER && actor !== "conductor") throw new PreEffectToolRefusal("spec acceptance is the person's or the configured conductor's: run ahub sdlc accept in a terminal");
     const task = this.host.need(id, false, true, true), config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     const repo = spec.repo ?? task.sdlc?.repo;
     if (task.sdlc?.issue !== undefined && task.sdlc.issue !== spec.issue) throw new PreEffectToolRefusal(`task #${task.id} links issue #${task.sdlc.issue}; relink it with hub_sdlc_record before accepting another`);
     const next = sdlcReceipt({ repo, issue: spec.issue }, task.sdlc, config);
     if (!next.repo || !next.issue) throw new PreEffectToolRefusal("spec acceptance needs the repository (owner/repository) and the issue number");
     next.acceptance = { repo: next.repo, issue: next.issue, lastEditedAt: spec.edit.lastEditedAt, updatedAt: spec.edit.updatedAt, acceptedAt: Date.now() };
-    return this.host.update(task.id, USER, "spec accepted", { sdlc: next }, `issue #${next.issue}, body last edited ${spec.edit.lastEditedAt ?? "never"}`);
+    return this.host.update(task.id, by, "spec accepted", { sdlc: next }, `issue #${next.issue}, body last edited ${spec.edit.lastEditedAt ?? "never"}${actor === "conductor" ? CONDUCTOR_RUN : ""}`);
   }
 
   private readonly specCarries = new WeakMap<object, SpecCarryProof>();

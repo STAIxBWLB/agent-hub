@@ -68,6 +68,7 @@ import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMer
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
+import { personOrConductor, CONDUCTOR_RUN, type PersonStepPorts } from "./sdlc-person-step.ts";
 import { AREV_REVIEWER, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
@@ -5537,7 +5538,7 @@ export class Tasks {
     };
   }
   async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown): Promise<Task> {
-    if (by !== USER) throw new PreEffectToolRefusal("only the person may accept a plan departure");
+    const actor = personOrConductor(by, this.personStepPorts, "accept a plan departure");
     if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head) || typeof reason !== "string" || !reason.trim() || reason.length > 2048) throw new PreEffectToolRefusal("departure acceptance requires a full head and a bounded reason");
     const initial = this.need(id, false, true), identity = this.planIdentity(initial), scope = this.planScopeIdentity(initial), history = initial.history.length;
     const valid = () => { const now = this.need(id, false, true); if (isClosedTaskState(now.state) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length) throw new PreEffectToolRefusal("task changed during departure readback"); return now; };
@@ -5550,7 +5551,7 @@ export class Tasks {
     const note = sanitize(reason.replace(/\s+/g, " ").trim());
     const withheld = await this.withholds("note", note, initial); const current = valid();
     this.capturePlanRead(current, evidence);
-    const next = this.d.board.update(current.id, USER, "plan departure accepted", {}, note, { withheld: withheld || undefined, ...this.planObservation(current),
+    const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current),
       planDeparture: { generation: this.departureGeneration, scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] } });
     this.invalidatedPlanDepartures.delete(current.id);
     return next;
@@ -5582,7 +5583,8 @@ export class Tasks {
   private specText(task: Task, state: Exclude<SpecState, "current">, verb: "blocked" | "advice"): string { return this.specs.specText(task, state, verb); }
 
   /** The person's acceptance of the task's spec issue at its current body (#481 S1); identity and edit times only. */
-  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }): Task { return this.specs.acceptSpec(by, id, spec); }
+  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }): Task { return this.specs.acceptSpec(by, id, spec, personOrConductor(by, this.personStepPorts, "accept a spec")); }
+  private readonly personStepPorts: PersonStepPorts = { conductor: by => this.configuredManualConductor(by), rostered: by => this.d.bus.isRostered(by), privateTurn: by => this.d.privateTurn?.(by) };
   /** Opaque host proof only: a virtual receipt never changes the stored row or its flow. */
   private stagedSpec(by: PeerId, task: Task, token?: object, preEffect = true): Task { return this.specs.stagedSpec(by, task, token, preEffect); }
   /** Called only at an admitted outer write; later failures keep ordinary post-effect error semantics. */

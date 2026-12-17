@@ -161,7 +161,8 @@ test("release authorization admits only the conductor class while live-test stil
   expect(classifyPeerCommand("sdlc", ["authorize-release", "1.2.3", "--json", "--color=never"])).toBe("conductor");
   expect(liveTestRefusal("sdlc", ["authorize-release", "1.2.3"])).toBe(true);
   for (const sub of ["release-guard", "release-guard-hook"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("allowed");
-  for (const sub of ["record", "accept", "accept-departure", "plan-review", "release-assign", "unknown"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("console");
+  for (const sub of ["record", "plan-review", "release-assign", "unknown"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("console");
+  for (const sub of ["accept", "accept-departure"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("conductor");   // #2248
   // #786: the guarded merge is the person's or the configured conductor's (the daemon checks the role); live-test never delegates it.
   expect(classifyPeerCommand("sdlc", ["merge", "1"])).toBe("conductor");
   // #2245: the dry run prints the same gates and writes nothing, so an agent shell may run it; `--yes` is an apply flag and stays conductor.
