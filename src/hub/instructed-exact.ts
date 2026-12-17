@@ -78,6 +78,12 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
   if (command === "model") {
     try { const model = parseModelCommand(argv.slice(1)); if ((model.op === "set" || model.op === "clear") && model.peer) return { argv: [...argv], targetPeer: model.peer }; } catch { return; }
   }
+  // #2253: the person confirms the exact plan digest and the named documents in the conductor's own session; the argv is what they typed, so both are bound by the receipt.
+  if (command === "specs" && sub === "stamp") {
+    const [flag, digest, ...targets] = tail;
+    if (flag === "--apply" && digest && /^[a-f0-9]{64}$/.test(digest) && targets.length && targets.length <= 32 && targets.every(target => /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,255}$/.test(target) && !target.includes(".."))) return { argv: [...argv] };
+    return;
+  }
   if (["stop", "pause", "resume"].includes(command ?? "") && argv.length === 2 && sub && /^[a-z][a-z0-9-]*$/.test(sub)) return { argv: [...argv], targetPeer: sub };
   if (command === "settings" && sub === "set" && tail.length >= 2 && tail.length <= 3) {
     const [key, value, flag] = tail;

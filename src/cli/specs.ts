@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { SpecsEngine, stampFrontmatter, type SpecsConfig, type SpecsStampRow } from "../hub/specs.ts";
@@ -76,11 +77,49 @@ function prepareStamps(root: string, rows: readonly SpecsStampRow[]): PreparedSt
   return files;
 }
 
+/** #2253: one digest over everything a stamp review covers: the full HEAD, every named document's row, and the exact bytes each changing file holds now. Any difference makes it another digest. */
+export function stampPlanDigest(head: string, rows: readonly SpecsStampRow[], files: readonly { path: string; original: Buffer }[]): string {
+  const hash = createHash("sha256");
+  hash.update(JSON.stringify({ head, rows: rows.map(row => [row.path, row.document ?? null, row.from, row.to]), files: files.map(file => [file.path, createHash("sha256").update(file.original).digest("hex")]) }));
+  return hash.digest("hex");
+}
+
+const STAMP_PLAN_USAGE = "usage: ahub specs stamp-plan <id-or-document>...";
+/** #2253: `ahub specs stamp-plan <id-or-document>...` shows what a stamp would write and the digest of that exact review. It never writes and talks to no hub, so any agent may run it. */
+export function runSpecsStampPlan(args: readonly string[], root: string, config: SpecsConfig, io: SpecsOutput = output): number {
+  if (!args.length || args.some(arg => arg.startsWith("-"))) { io.error(STAMP_PLAN_USAGE); return 1; }
+  try {
+    const engine = new SpecsEngine(root, config), plan = engine.stampPlan(args);
+    if (plan.refusals.length) {
+      for (const refusal of plan.refusals) io.error(terminalText(`ahub: specs: ${refusal}`));
+      io.error("ahub: specs: no plan was made; nothing was written");
+      return 1;
+    }
+    const short = (sha: string | null) => sha === null ? "none" : sha.slice(0, 12);
+    io.out(terminalText(`stamp plan against HEAD ${plan.head}:`));
+    for (const row of plan.rows) io.out(terminalText(`  ${row.path}${row.document ? ` (${row.document})` : ""}: ${short(row.from)} -> ${short(row.to)}${row.from === row.to ? " (already this stamp)" : ""}`));
+    const changing = plan.rows.filter(row => row.from !== row.to);
+    if (!changing.length) { io.out("specs: every named document already holds this stamp; nothing to apply"); return 0; }
+    const prepared = prepareStamps(engine.rootPath, changing);
+    if (typeof prepared === "string") { io.error(terminalText(`ahub: specs: ${prepared}; nothing can be applied`)); return 1; }
+    io.out(`plan digest: ${stampPlanDigest(plan.head, plan.rows, prepared)}`);
+    io.out("specs: nothing was written. Only the person's own review, confirmed to the conductor in its own session, applies this plan.");
+    return 0;
+  } catch (error) {
+    io.error(terminalText(`ahub: specs: ${error instanceof Error ? error.message : "planning unavailable"}; check the repository and specs configuration, then run ahub specs stamp-plan again`));
+    return 1;
+  }
+}
+
 /** What `ahub specs stamp` needs from its surroundings: whether a person is at a terminal, and a yes/no question to ask them. Tests pass their own. */
 // used-by: test/specs-stamp.test.ts
-export interface SpecsStampTerminal { isTTY: boolean; ask(question: string): Promise<boolean> }
+export interface SpecsStampTerminal {
+  isTTY: boolean; ask(question: string): Promise<boolean>;
+  /** #2253: the instructed run's route to the hub. Only an instruction the person gave the configured conductor yields `ok`; a terminal, `--yes` or a TTY never does. */
+  authorize?(grant: { digest: string; head: string; documents: number }): Promise<{ ok: true; peer: string; receipt: string } | { ok: false; error: string }>;
+}
 
-const STAMP_USAGE = "usage: ahub specs stamp <id-or-document>... [--yes]";
+const STAMP_USAGE = "usage: ahub specs stamp <id-or-document>... [--yes] | stamp --apply <plan-digest> <id-or-document>...";
 const writeAtomic = (path: string, bytes: Buffer, mode: number): void => {
   const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temporary, bytes, { mode, flag: "wx" });
@@ -97,14 +136,23 @@ const writeAtomic = (path: string, bytes: Buffer, mode: number): void => {
  */
 export async function runSpecsStamp(args: readonly string[], root: string, config: SpecsConfig, terminal: SpecsStampTerminal, io: SpecsOutput = output): Promise<number> {
   const targets: string[] = [];
-  let yes = false;
-  for (const arg of args) {
+  let yes = false, digest: string | undefined;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
     if (arg === "--yes" && !yes) yes = true;
+    else if (arg === "--apply" && digest === undefined) {
+      digest = args[++index];
+      if (!digest || !/^[a-f0-9]{64}$/.test(digest)) { io.error(STAMP_USAGE); return 1; }
+    }
     else if (!arg.startsWith("-")) targets.push(arg);
     else { io.error(STAMP_USAGE); return 1; }
   }
-  if (!targets.length) { io.error(STAMP_USAGE); return 1; }
-  if (!terminal.isTTY) {
+  if (!targets.length || digest !== undefined && yes) { io.error(STAMP_USAGE); return 1; }
+  if (digest !== undefined && !terminal.authorize) {
+    io.error("ahub: specs: applying a reviewed plan needs the person's instruction to the configured conductor in its own session; --yes and a terminal do not stand in for it; nothing was written");
+    return 1;
+  }
+  if (digest === undefined && !terminal.isTTY) {
     io.error("ahub: specs: stamping records a person's review and needs a terminal, even with --yes; run ahub specs stamp in your own terminal, or in ahub console; nothing was written");
     return 1;
   }
@@ -125,7 +173,17 @@ export async function runSpecsStamp(args: readonly string[], root: string, confi
     // exactly what is written. `original` is what the new bytes were made from.
     const prepared = prepareStamps(engine.rootPath, changing);
     if (typeof prepared === "string") { io.error(terminalText(`ahub: specs: ${prepared}; nothing was written`)); return 1; }
-    if (!yes && !await terminal.ask(`Record that you reviewed ${changing.length === 1 ? "this document" : `these ${changing.length} documents`} against HEAD ${plan.head.slice(0, 12)}?`)) {
+    let authorized: { peer: string; receipt: string } | undefined;
+    if (digest !== undefined) {
+      // #2253: the digest names the exact review the person confirmed. A new HEAD, another target list, a changed document or a covered path that became dirty makes it another digest.
+      if (stampPlanDigest(plan.head, plan.rows, prepared) !== digest) {
+        io.error("ahub: specs: the plan changed since it was reviewed (HEAD, the named documents, their covered paths or their bytes); nothing was written; run ahub specs stamp-plan again and have the person review the new plan");
+        return 1;
+      }
+      const grant = await terminal.authorize!({ digest, head: plan.head, documents: changing.length });
+      if (!grant.ok) { io.error(terminalText(`ahub: specs: ${grant.error}; nothing was written`)); return 1; }
+      authorized = grant;
+    } else if (!yes && !await terminal.ask(`Record that you reviewed ${changing.length === 1 ? "this document" : `these ${changing.length} documents`} against HEAD ${plan.head.slice(0, 12)}?`)) {
       io.out("specs: not stamped; nothing was written");
       return 0;
     }
@@ -142,7 +200,7 @@ export async function runSpecsStamp(args: readonly string[], root: string, confi
     }
     // ponytail: a change in the instant between this recheck and the renames below is not seen; each rename is atomic and the diff is the person's to review before committing, so there is no lock. A lock file if two people stamp one checkout.
     for (const file of prepared) writeAtomic(file.absolute, file.next, file.mode);
-    io.out(`specs: stamped ${changing.length} document${changing.length === 1 ? "" : "s"} at ${plan.head.slice(0, 12)}; review the diff and commit it`);
+    io.out(`specs: stamped ${changing.length} document${changing.length === 1 ? "" : "s"} at ${plan.head.slice(0, 12)}${authorized ? `, run by ${terminalText(authorized.peer)} on the person's instruction (receipt ${terminalText(authorized.receipt)})` : ""}; review the diff and commit it`);
     return 0;
   } catch (error) {
     io.error(terminalText(`ahub: specs: ${error instanceof Error ? error.message : "stamping unavailable"}; check the repository and specs configuration, then run ahub specs stamp again`));

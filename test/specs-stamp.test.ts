@@ -268,3 +268,79 @@ test("a document that cannot be stamped is refused before the question is asked,
   expect(term.asked).toEqual([]); // the question never came up
   expect(readFileSync(join(root, "docs/dup.md"))).toEqual(before);
 });
+
+// #2253: the conductor applies a plan the person reviewed. The preview writes nothing; the apply needs the hub's grant and the digest of that exact review.
+import { runSpecsStampPlan } from "../src/cli/specs.ts";
+function planOf(root: string, targets: string[], config = parseSpecsConfig(undefined)) {
+  const out: string[] = [], err: string[] = [];
+  const code = runSpecsStampPlan(targets, root, config, { out: line => out.push(line), error: line => err.push(line) });
+  return { code, out, err, digest: out.join("\n").match(/plan digest: ([a-f0-9]{64})/)?.[1] };
+}
+function grantingTerminal(grant: { ok: true; peer: string; receipt: string } | { ok: false; error: string } = { ok: true, peer: "claude", receipt: "rcpt-1" }) {
+  const grants: unknown[] = [];
+  return { grants, term: { isTTY: false, ask: async () => false, authorize: async (request: unknown) => { grants.push(request); return grant; } } satisfies SpecsStampTerminal };
+}
+async function staleSpec() {
+  const { root, git } = fixture(), old = git("rev-parse", "HEAD");
+  writeFileSync(join(root, "docs/core.md"), specText(old)); git("add", "."); git("commit", "-qm", "spec");
+  writeFileSync(join(root, "src/core.ts"), "export const value = 2;\n"); git("add", "."); git("commit", "-qm", "source change");
+  return { root, git, old, head: git("rev-parse", "HEAD") };
+}
+
+test("#2253 AC1: the preview writes nothing, and the confirmed digest lets the conductor change only the stamp line, once", async () => {
+  const { root, old, head } = await staleSpec(), before = readFileSync(join(root, "docs/core.md"), "utf8");
+  const plan = planOf(root, ["core"]);
+  expect(plan.code, plan.err.join("\n")).toBe(0);
+  expect(plan.out.join("\n")).toContain(`stamp plan against HEAD ${head}`);
+  expect(readFileSync(join(root, "docs/core.md"), "utf8")).toBe(before);
+  const { term, grants } = grantingTerminal();
+  const applied = await stamp(root, ["--apply", plan.digest!, "core"], parseSpecsConfig(undefined), { term, asked: [] });
+  expect(applied.code, applied.err.join("\n")).toBe(0);
+  expect(grants).toEqual([{ digest: plan.digest, head, documents: 1 }]);
+  expect(readFileSync(join(root, "docs/core.md"), "utf8")).toBe(before.replace(`verified-against: ${old}`, `verified-against: ${head}`));
+  expect(applied.out.join("\n")).toContain("run by claude on the person's instruction (receipt rcpt-1)");   // AC3: the real actor and the exact revision
+  // reapplying the same review is a no-op that asks nothing
+  const again = await stamp(root, ["--apply", plan.digest!, "core"], parseSpecsConfig(undefined), { term, asked: [] });
+  expect(again.code).toBe(0); expect(again.out.join("\n")).toContain("already holds this stamp"); expect(grants).toHaveLength(1);
+});
+
+test("#2253 AC2: no hub grant, --yes, a terminal or a bad digest never applies, and a refusal writes nothing", async () => {
+  const { root } = await staleSpec(), before = readFileSync(join(root, "docs/core.md"));
+  const digest = planOf(root, ["core"]).digest!;
+  const none = await stamp(root, ["--apply", digest, "core"], parseSpecsConfig(undefined), terminal(true, true));   // a TTY that says yes, but no hub grant
+  expect(none.code).toBe(1); expect(none.err.join("\n")).toContain("needs the person's instruction to the configured conductor"); expect(none.asked).toEqual([]);
+  const withYes = await stamp(root, ["--apply", digest, "core", "--yes"], parseSpecsConfig(undefined), { term: grantingTerminal().term, asked: [] });
+  expect(withYes.code).toBe(1);
+  const wrong = await stamp(root, ["--apply", "0".repeat(64), "core"], parseSpecsConfig(undefined), { term: grantingTerminal().term, asked: [] });
+  expect(wrong.code).toBe(1); expect(wrong.err.join("\n")).toContain("the plan changed since it was reviewed");
+  expect((await stamp(root, ["--apply", "abc", "core"])).code).toBe(1);
+  const denied = grantingTerminal({ ok: false, error: "the person's instruction is no longer current" });
+  const refused = await stamp(root, ["--apply", digest, "core"], parseSpecsConfig(undefined), { term: denied.term, asked: [] });
+  expect(refused.code).toBe(1); expect(refused.err.join("\n")).toContain("no longer current");
+  expect(readFileSync(join(root, "docs/core.md"))).toEqual(before);
+});
+
+test("#2253 AC2: a new HEAD, a changed document, another target list or a dirty covered path voids the reviewed digest", async () => {
+  for (const change of ["head", "document", "targets", "dirty"] as const) {
+    const { root, git } = await staleSpec();
+    writeFileSync(join(root, "docs/extra.md"), specText(null).replace("id: core", "id: extra").replace("src/core.ts", "src/other.ts")); git("add", "."); git("commit", "-qm", "second spec");
+    const digest = planOf(root, ["core"]).digest!;
+    if (change === "head") { writeFileSync(join(root, "src/other.ts"), "export const other = 2;\n"); git("add", "."); git("commit", "-qm", "unrelated"); }
+    if (change === "document") writeFileSync(join(root, "docs/core.md"), readFileSync(join(root, "docs/core.md"), "utf8").replace("Body line one.", "Body line TWO."));
+    if (change === "dirty") writeFileSync(join(root, "src/core.ts"), "export const value = 3;\n");
+    const before = readFileSync(join(root, "docs/core.md")), extraBefore = readFileSync(join(root, "docs/extra.md"));
+    const { term, grants } = grantingTerminal();
+    const result = await stamp(root, ["--apply", digest, ...(change === "targets" ? ["core", "extra"] : ["core"])], parseSpecsConfig(undefined), { term, asked: [] });
+    expect(result.code, change).toBe(1);
+    expect(grants, change).toEqual([]);   // the hub is never asked to authorize a plan that is not the reviewed one
+    expect(readFileSync(join(root, "docs/core.md")), change).toEqual(change === "document" ? before : before);
+    expect(readFileSync(join(root, "docs/extra.md")), change).toEqual(extraBefore);
+  }
+});
+
+test("#2253 the person's own terminal stamp is unchanged, and the preview is an agent read while apply stays person-class", () => {
+  expect(classifyPeerCommand("specs", ["stamp-plan", "core"])).toBe("allowed");
+  expect(classifyPeerCommand("specs", ["stamp", "--apply", "a".repeat(64), "core"])).toBe("console");
+  expect(liveTestRefusal("specs", ["stamp", "--apply", "a".repeat(64), "core"])).toBe(true);
+  expect(cliCommandLabel("specs", ["stamp-plan", "core"])).toBe("specs stamp-plan");
+});

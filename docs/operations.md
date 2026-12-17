@@ -3498,6 +3498,17 @@ it adds or refreshes the block when specs are on and removes it when they are of
 the markers is never touched. A block with only one of its two markers is
 refused, naming the cause, and nothing is written.
 
+`ahub specs stamp-plan <id-or-document...>` is a read any agent may run: it prints
+what a stamp would write, the full HEAD and a plan digest, and writes nothing.
+The person may confirm that exact review to the configured conductor in its own
+session (`ahub instructed run` exact form `specs stamp --apply <digest>
+<id-or-document...>`); the conductor then applies it once, the hub checks that
+the instruction is current and the actor is the unique configured conductor, and
+the CLI refuses the whole run when HEAD, the named documents, their covered paths
+or their bytes differ from the reviewed plan. The result and the hub log name the
+conductor and the receipt, never the console user. This is a document review
+record, not the issue-spec acceptance of `ahub sdlc accept`.
+
 `ahub specs stamp <id-or-document...> [--yes]` is a person's record that they
 reviewed a spec or a stamped document against HEAD. It is person only: an agent
 identity is refused before the command runs (it is a console command, and
