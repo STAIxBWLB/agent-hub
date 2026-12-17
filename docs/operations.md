@@ -4655,12 +4655,12 @@ descriptor floor 16, the same daemon features, memory formats and MCP tool
 names. `hub.db` gains the additive `pi_tool_receipts.tool_name` column and the
 `pi_receipt_abandonments` audit table, which a 0.65.0 hub ignores. A 0.65.0
 hub counts a receipt abandoned with `ahub pi --abandon-receipts` as unsettled
-again, so offline Pi replacement stays blocked after a rollback until those
-calls settle. A 0.66.0 CLI sends `ahub sdlc record`, `release-assign`, `train`
-and `plan-review` to the daemon as one `step` message, which a 0.65.0 daemon
-refuses as an unknown SDLC operation; a 0.65.0 CLI keeps working against a
-0.66.0 daemon. Upgrade the hub before the global CLI, and in a project whose
-hub stays on 0.65.0 run those four commands from a 0.65.0 CLI. Public
+and cannot settle it, so after a rollback offline Pi replacement stays blocked
+until the hub runs 0.66.0 again. A 0.66.0 CLI sends `ahub sdlc record`, `release-assign`, `train configure`,
+`train cut` and `plan-review` to the daemon as one `step` message, which a
+0.65.0 daemon refuses as an unknown SDLC operation; a 0.65.0 CLI keeps working
+against a 0.66.0 daemon. Upgrade the hub before the global CLI; in a project
+whose hub stays on 0.65.0 the person runs those commands from a 0.65.0 CLI. Public
 `spec_read` export rows gain the optional `specsCovering` field. See the
 [upgrade notes](quickstart.md#upgrading-to-0660) before upgrading or rolling back.
 
