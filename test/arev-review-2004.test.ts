@@ -10,7 +10,7 @@ import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { ArevReviewer, acquireHeavySlot, armArevSupervision, arevSupervisionFields, disarmArevSupervision, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import { SupervisionFeed } from "../src/hub/supervision.ts";
-import { readLedger } from "@staix/agent-review/core";
+import { readLedger, resolveFinding, type RecordFinding } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #2004 part 1 (AC1, AC2, AC5, AC7): the hub runs `arev run` once per head and applies the ledger record. Offline: a fake arev executable, a
@@ -55,7 +55,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; baseOf?: ArevReviewDeps["baseOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
+async function rig(opts: { patterns?: string[]; piiScreen?: ConstructorParameters<typeof Tasks>[0]["piiScreen"]; reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; baseOf?: ArevReviewDeps["baseOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -85,7 +85,10 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
   const board = new Board(join(scratch("ahub-arev-db-"), "hub.db")); boards.push(board);
   const notices: string[] = [];
   const logs: string[] = [];
-  const tasks: Tasks = new Tasks({ board, bus, reviewAuthority: opts.reviewAuthority, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: line => notices.push(line), ...(opts.noRetry ? {} : { arevRetry: (task: Task) => reviewer.retry(task) }), ...(opts.roles ? { roles: opts.roles } : {}) });
+  const routing = loadRouting(dir);
+  if (opts.patterns) routing.signals.pii_patterns = opts.patterns;
+  if (opts.piiScreen) { routing.signals.pii_screen = "local"; routing.constraints.pii = "local_only"; }
+  const tasks: Tasks = new Tasks({ board, bus, reviewAuthority: opts.reviewAuthority, routing: () => routing, piiScreen: opts.piiScreen, cwd: dir, project: "agent-hub", notify: line => notices.push(line), ...(opts.noRetry ? {} : { arevRetry: (task: Task) => reviewer.retry(task) }), ...(opts.roles ? { roles: opts.roles } : {}) });
   await tasks.propose("claude", { title: "fix the parser", class: "implement", refs: {} });
   await tasks.assignTo(1, "claude", "user", true, "reviewer");
   tasks.accept("local", 1);
@@ -165,7 +168,8 @@ test("AC1 filing a head starts exactly one arev run, and the same head again sta
 });
 
 test("AC2 an approved record approves the task with reviewer arev, naming the host and model the record holds", async () => {
-  const { board, reviewer, settle } = await rig({ verdict: "approved" });
+  const { board, reviewer, settle, tasks } = await rig({ verdict: "approved" });
+  const messages = watchReviews(board, tasks);
   reviewer.request(board.get(1)!);
   await settle();
   const task = board.get(1)!;
@@ -173,6 +177,8 @@ test("AC2 an approved record approves the task with reviewer arev, naming the ho
   const approved = task.history.findLast(entry => entry.event === "approved")!;
   expect(approved.by).toBe("arev");
   expect(approved.note).toContain("Reviewed by arev on kimi k2-test");
+  expect(approved.note).toContain("The record's verdict is approved");
+  expect(messages.join("\n")).toContain("recorded approved");
 });
 
 test("AC2 a record with an open blocking finding returns the task naming the finding id, never its text", async () => {
@@ -185,6 +191,7 @@ test("AC2 a record with an open blocking finding returns the task naming the fin
   const rejected = task.history.findLast(entry => entry.event === "changes_requested")!;
   expect(rejected.by).toBe("arev");
   expect(rejected.note).toContain("bugs:off-by-one");
+  expect(rejected.note).not.toContain("another reason");
   expect(rejected.note).toContain("The record's verdict is changes_requested; the gate is open");   // #2262: an open introduced blocker is never reported as a passing gate
   expect(JSON.stringify([task.history, notices])).not.toContain("SECRET FINDING TEXT");
 });
@@ -192,9 +199,7 @@ test("AC2 a record with an open blocking finding returns the task naming the fin
 test("#2262 a passing gate does not approve a record whose verdict is changes_requested: the note names the recorded verdict and the open important id", async () => {
   process.env.FAKE_AREV_PREEXISTING = "1";
   const { board, reviewer, settle, notices, tasks } = await rig({});
-  const emitted: string[] = [];
-  const feed = new SupervisionFeed({ conductor: () => "claude", scope: () => "all", tasks: () => [board.get(1)!], task: id => board.get(id), isPrivate: () => false, publicTitle: task => `#${task.id}`, emit: notice => { emitted.push(notice.body); return true; } });
-  board.onChange = (task, entry) => feed.taskChanged(task, entry, arevSupervisionFields(tasks, task.id));
+  const emitted = watchReviews(board, tasks);
   reviewer.request(board.get(1)!);
   await settle();
   const task = board.get(1)!;
@@ -215,6 +220,70 @@ test("#2262 a passing gate does not approve a record whose verdict is changes_re
   expect(review[0]).toContain("bugs:source-bound-file-remedy-suppressed");
   expect(emitted.join("\n")).not.toMatch(/verdict approved|; approved/);
   expect(emitted.join("\n")).not.toContain("SECRET FINDING TEXT");
+});
+
+function watchReviews(board: Board, tasks: Tasks) {
+  const emitted: string[] = [];
+  const feed = new SupervisionFeed({ conductor: () => "claude", scope: () => "all", tasks: () => [board.get(1)!],
+    task: id => board.get(id), isPrivate: task => tasks.isPii(task), publicTitle: task => `#${task.id}`,
+    emit: notice => { emitted.push(notice.body); return true; } });
+  board.onChange = (task, entry) => feed.taskChanged(task, entry, arevSupervisionFields(tasks, task.id, entry));
+  return emitted;
+}
+
+function hostVerdict(head: string, ids: string[]) {
+  return { task: 1, head, verdict: "changes_requested" as const, blockingIds: ids, openImportant: ids,
+    recordedVerdict: "changes_requested" as const, gateOk: true, coverage: { reviewed: ["src/a.ts"], skipped: [] },
+    host: "kimi", model: "m", record: "d".repeat(64) };
+}
+
+for (const pattern of ["private-fixture", "Reviewed by arev"]) test(`#2262 a routing pattern on the id or the whole note withholds the milestone ids (${pattern})`, async () => {
+  const { board, tasks, head } = await rig({ patterns: [pattern] });
+  const messages = watchReviews(board, tasks);
+  await tasks.applyArevVerdict(hostVerdict(head, ["bugs:private-fixture"]));
+  expect(messages.join("\n")).toContain("verdict changes_requested");
+  expect(messages.join("\n")).not.toContain("private-fixture");
+  expect(JSON.stringify(tasks.publicView(board.get(1)!, true))).not.toContain("private-fixture");
+});
+
+test("#2262 the real supervision feed retains the last of nine cleared ids", async () => {
+  const { board, tasks, head } = await rig();
+  const messages = watchReviews(board, tasks);
+  const ids = Array.from({ length: 9 }, (_, i) => `bugs:finding-${i + 1}`);
+  await tasks.applyArevVerdict(hostVerdict(head, ids));
+  expect(messages.join("\n")).toContain(`findings ${ids.join(", ")}`);
+});
+
+test("#2262 one withheld review screen protects every id in supervision", async () => {
+  const screens: string[] = [];
+  const { board, tasks, head } = await rig({ piiScreen: async text => {
+    if (text.includes("bugs:")) screens.push(text);
+    return { label: text.includes("Reviewed by arev") ? "pii" : "clear", ms: 0 };
+  } });
+  const messages = watchReviews(board, tasks);
+  await tasks.applyArevVerdict(hostVerdict(head, ["bugs:first", "bugs:second"]));
+  expect(board.get(1)!.history.findLast(h => h.event === "changes_requested")?.withheld).toBe(true);
+  expect(messages.join("\n")).toContain("verdict changes_requested");
+  expect(messages.join("\n")).not.toContain("bugs:");
+  expect(screens).toHaveLength(1);
+});
+
+for (const match of ["bugs:pending", "Reviewed by arev"]) test(`#2262 a person approving during screening of ${match} keeps the independent verdict`, async () => {
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const { board, tasks, head } = await rig({ piiScreen: async text => {
+    if (text.includes(match)) { entered(); await hold; }
+    return { label: "clear", ms: 0 };
+  } });
+  const messages = watchReviews(board, tasks);
+  const applying = tasks.applyArevVerdict(hostVerdict(head, ["bugs:pending"])).then(() => "applied", () => "refused");
+  try { await started; await tasks.review("user", 1, "approved", "person override", undefined, head); }
+  finally { release(); }
+  expect(await applying).toBe("refused");
+  expect(board.get(1)!.state).toBe("approved");
+  expect(messages.join("\n")).toContain("verdict approved");
+  expect(messages.join("\n")).not.toMatch(/recorded changes_requested|bugs:pending/);
 });
 
 test("#2262 supervision metadata is bound to its host board, keeps every cleared id and drops withheld ones", async () => {
@@ -475,6 +544,7 @@ test("a gate that is open without a blocking finding carries its reason into the
   const entry = board.get(1)!.history.findLast(row => row.event === "changes_requested");
   expect(entry?.note).toContain("The AREV gate is open:");
   expect(entry?.note).toContain("coverage:src/a.ts was skipped");
+  expect(entry?.note).toContain("The record's verdict is approved; the gate is open");
 });
 
 test("the head check never blocks the event loop: an async headOf is awaited and the run starts after it resolves", async () => {
@@ -587,7 +657,7 @@ test("a PR link that changes during the async head check is not reviewed at the 
 });
 
 // hub task 1439 (Refs #2004): a no-PR task reads only the no-PR thread of the ledger, never a PR thread's record at the same head.
-async function seedRecord(dir: string, head: string, pr: number | undefined, implementer: string): Promise<void> {
+async function seedRecord(dir: string, head: string, pr: number | undefined, implementer: string, findings: RecordFinding[] = []): Promise<void> {
   const core = await import("@staix/agent-review/core");
   const bundle = core.buildPacket(dir, { kind: "range", base: "origin/main", head, ...(pr === undefined ? {} : { pr }) });
   core.appendPacketEvent(dir, bundle, core.packetSettings(dir, bundle));
@@ -595,9 +665,51 @@ async function seedRecord(dir: string, head: string, pr: number | undefined, imp
   core.recordReview(dir, {
     v: 1, packet: { id: bundle.packet.id, subject: { head, ...(pr === undefined ? {} : { pr }) } },
     reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer },
-    coverage: { reviewed: units, skipped: [] }, findings: [], verdict: "approved", call: { ok: true },
+    coverage: { reviewed: units, skipped: [] }, findings, verdict: findings.length ? "changes_requested" : "approved", call: { ok: true },
   }, { label: "arev run", implementer });
 }
+
+function important(term: RecordFinding["term"]): RecordFinding {
+  return { id: `${term}:pending`, term, severity: "blocking", origin: "introduced", disposition: "open", path: "src/a.ts", text: "fixture finding" };
+}
+
+test("#2262 a second PR head carries bugs and compliance ids until each is resolved", async () => {
+  const { board, dir, reviewer, settle, head, runs, tasks } = await rig();
+  const git = reviewGit(dir, "throw"), messages = watchReviews(board, tasks);
+  await seedRecord(dir, head, 7, "local", [important("bugs"), important("compliance")]);
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\n");
+  git("commit", "-qam", "second");
+  const next = git("rev-parse", "HEAD");
+  await seedRecord(dir, next, 7, "local");
+  board.update(1, HUB, "linked", { refs: { commit: next }, sdlc: { pr: 7 } as never });
+  reviewer.request(board.get(1)!); await settle();
+  const rejected = board.get(1)!.history.findLast(h => h.event === "changes_requested")!;
+  expect(rejected.note).toContain("bugs:pending");
+  expect(rejected.note).toContain("compliance:pending");
+  expect(rejected.note).not.toMatch(/compliance:gate-open|another reason/);
+  expect(messages.join("\n")).toContain("findings bugs:pending, compliance:pending");
+  resolveFinding(dir, "bugs:pending", { head: next, pr: 7, as: "fixed", person: false, evidence: ["src/a.ts:1"] });
+  board.update(1, HUB, "resubmitted", { state: "in_review" });
+  reviewer.request(board.get(1)!); await settle();
+  const remaining = board.get(1)!.history.findLast(h => h.event === "changes_requested")!;
+  expect(remaining.note).toContain("Unmet: compliance:pending");
+  expect(remaining.note).not.toContain("bugs:pending");
+  resolveFinding(dir, "compliance:pending", { head: next, pr: 7, as: "fixed", person: false, evidence: ["src/a.ts:1"] });
+  board.update(1, HUB, "resubmitted", { state: "in_review" });
+  reviewer.request(board.get(1)!); await settle();
+  expect(board.get(1)!.state).toBe("approved");
+  expect(board.get(1)!.history.findLast(h => h.event === "approved")?.note).not.toContain("pending");
+  expect(runs()).toEqual([]);
+});
+
+test("#2262 resolution in a numbered PR cannot settle a no-PR finding at the same head", async () => {
+  const { board, dir, reviewer, settle, head } = await rig();
+  const finding = { ...important("bugs"), origin: "pre_existing" as const };
+  for (const pr of [undefined, 7]) await seedRecord(dir, head, pr, "local", [finding]);
+  resolveFinding(dir, finding.id, { head, pr: 7, as: "fixed", person: false, evidence: ["src/a.ts:1"] });
+  reviewer.request(board.get(1)!); await settle();
+  expect(board.get(1)!.history.findLast(h => h.event === "changes_requested")?.note).toContain(finding.id);
+});
 
 test("an approved PR-thread record at the head does not approve a no-PR task", async () => {
   const { board, reviewer, settle, runs, dir, head } = await rig({ headOf: () => board.get(1)!.refs.commit, apply: async () => board.get(1)! });
