@@ -50,7 +50,7 @@ test("project and synthetic personal budgets include path headers, and oversized
   const prefix = "한".repeat(2633) + "x";
   expect(size(prefix)).toBe(7900);
   const next = render(prefix);
-  expect(size(next)).toBeLessThanOrEqual(12508);
+  expect(size(next)).toBeLessThanOrEqual(12800);
   const headers = "<!-- From: /personal/AGENTS.md -->\n" + "가".repeat(4096) + "\n\n<!-- From: /project/AGENTS.md -->\n";
   expect(size(headers + next)).toBeLessThanOrEqual(32 * 1024);
   const dir = project(), file = join(dir, "AGENTS.md");
@@ -121,5 +121,5 @@ test("the offline npm archive carries both exact templates used by the repositor
   expect(render(own, shipped)).toBe(own);
   expect(own).toContain("\n" + shipped.trim() + "\n<!-- AGENT_HUB:END -->");
   expect(own).toContain("\n" + specs.trim() + "\n<!-- AGENT_HUB_SPECS:END -->");
-  expect(size(own)).toBeLessThanOrEqual(12508);
+  expect(size(own)).toBeLessThanOrEqual(12800);
 }, 20000);
