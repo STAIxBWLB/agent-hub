@@ -10,7 +10,7 @@ export function specsStampMessage(scope: DaemonScope, m: ControlMessage): void {
   const grant = instructedExecution.getStore();
   // Only the daemon-spawned instructed child reaches here with a live binding. A console person, a tools connection or any other peer gets nothing, and neither does a replay.
   if (msg.op !== "authorize" || c.role !== "console" || !c.instructed || grant !== c.instructed || !grant.active) return refuse("stamping a reviewed plan needs the person's instruction to the configured conductor in its own session; ask the person to confirm the plan digest there");
-  if (typeof msg.digest !== "string" || !/^[a-f0-9]{64}$/.test(msg.digest) || typeof msg.head !== "string" || !/^[a-f0-9]{40}$/.test(msg.head) || !Number.isSafeInteger(msg.documents) || msg.documents < 1) return refuse("invalid stamp authorization request");
+  if (typeof msg.digest !== "string" || !/^[a-f0-9]{64}$/.test(msg.digest) || typeof msg.head !== "string" || !/^[a-f0-9]{40}$/.test(msg.head) || !Number.isSafeInteger(msg.documents) || msg.documents < 0) return refuse("invalid stamp authorization request");
   try { grant.current(); } catch { return refuse("the person's instruction is no longer current; ask them to confirm the plan again"); }
   let conductor: string | null | undefined;
   try { conductor = conductorPeer(scope.config.roles); } catch { conductor = undefined; }   // two conductors in the roles is no conductor

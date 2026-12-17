@@ -80,14 +80,17 @@ function prepareStamps(root: string, rows: readonly SpecsStampRow[]): PreparedSt
 /** #2253: one digest over everything a stamp review covers: the full HEAD, every named document's row, and the exact bytes each changing file holds now. Any difference makes it another digest. */
 function stampPlanDigest(root: string, head: string, rows: readonly SpecsStampRow[]): string {
   // The checkout root binds the review to one worktree, and every named document's bytes, an already-stamped one included, are hashed as they are now.
-  const bytes = (path: string): string => { try { return createHash("sha256").update(readFileSync(resolve(root, path))).digest("hex"); } catch { return "unreadable"; } };
-  return createHash("sha256").update(JSON.stringify({ root, head, rows: rows.map(row => [row.path, row.document ?? null, row.from, row.to, bytes(row.path)]) })).digest("hex");
+  // A stamps-file row names the manifest in `path` and the stamped document in `document`: both are hashed, and an unreadable one refuses the plan.
+  const bytes = (path: string): string => createHash("sha256").update(readFileSync(resolve(root, path))).digest("hex");
+  return createHash("sha256").update(JSON.stringify({ root, head, rows: rows.map(row => [row.path, row.document ?? null, row.from, row.to, bytes(row.path), row.document ? bytes(row.document) : null, row.paths]) })).digest("hex");
 }
 
 const STAMP_PLAN_USAGE = "usage: ahub specs stamp-plan <id-or-document>...";
 /** #2253: `ahub specs stamp-plan <id-or-document>...` shows what a stamp would write and the digest of that exact review. It never writes and talks to no hub, so any agent may run it. */
 export function runSpecsStampPlan(args: readonly string[], root: string, config: SpecsConfig, io: SpecsOutput = output): number {
   if (!args.length || args.some(arg => arg.startsWith("-"))) { io.error(STAMP_PLAN_USAGE); return 1; }
+  // The conductor's apply form takes at most 32 documents, so a larger plan could never be applied by it: split it, or stamp it in the person's own terminal.
+  if (args.length > 32) { io.error("ahub: specs: the conductor applies at most 32 documents in one plan; split the plan, or stamp these in your own terminal with ahub specs stamp"); return 1; }
   try {
     const engine = new SpecsEngine(root, config), plan = engine.stampPlan(args);
     if (plan.refusals.length) {
@@ -168,7 +171,15 @@ export async function runSpecsStamp(args: readonly string[], root: string, confi
     io.out(terminalText(`stamp against HEAD ${plan.head.slice(0, 12)}:`));
     for (const row of plan.rows) io.out(terminalText(`  ${row.path}${row.document ? ` (${row.document})` : ""}: ${short(row.from)} -> ${short(row.to)}${row.from === row.to ? " (already this stamp)" : ""}`));
     const changing = plan.rows.filter(row => row.from !== row.to);
-    if (!changing.length) { io.out("specs: every named document already holds this stamp; nothing to write"); return 0; }
+    if (!changing.length) {
+      // A retry of an applied review writes nothing, and its digest no longer matches (the stamped bytes changed), but it is still the conductor's own instruction: a caller the hub does not authorize gets no success.
+      if (digest !== undefined) {
+        const grant = await terminal.authorize!({ digest, head: plan.head, documents: 0 });
+        if (!grant.ok) { io.error(terminalText(`ahub: specs: ${grant.error}; nothing was written`)); return 1; }
+      }
+      io.out("specs: every named document already holds this stamp; nothing to write");
+      return 0;
+    }
     // Every file's new bytes are made before anyone is asked, so a document that cannot be stamped is refused up front and no file is written for it, and what the person approves is
     // exactly what is written. `original` is what the new bytes were made from.
     const prepared = prepareStamps(engine.rootPath, changing);

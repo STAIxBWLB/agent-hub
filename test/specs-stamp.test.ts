@@ -301,7 +301,7 @@ test("#2253 AC1: the preview writes nothing, and the confirmed digest lets the c
   expect(applied.out.join("\n")).toContain("run by claude on the person's instruction (receipt rcpt-1)");   // AC3: the real actor and the exact revision
   // reapplying the same review is a no-op that asks nothing
   const again = await stamp(root, ["--apply", plan.digest!, "core"], parseSpecsConfig(undefined), { term, asked: [] });
-  expect(again.code).toBe(0); expect(again.out.join("\n")).toContain("already holds this stamp"); expect(grants).toHaveLength(2);
+  expect(again.code).toBe(0); expect(again.out.join("\n")).toContain("already holds this stamp"); expect(grants).toHaveLength(3);   // a retry is still authorized and writes nothing
 });
 
 test("#2253 AC2: no hub grant, --yes, a terminal or a bad digest never applies, and a refusal writes nothing", async () => {
@@ -367,4 +367,25 @@ test("#2253 the digest covers a named document that already holds the stamp, and
   // another checkout of the same history is another digest
   const other = await staleSpec();
   expect(planOf(other.root, ["core"]).digest).not.toBe(planOf(root, ["core"]).digest);
+});
+
+test("#2253 the daemon-child run claims the inherited channel once, and a no-op retry of another plan is refused", async () => {
+  const { root } = await staleSpec(), digest = planOf(root, ["core"]).digest!;
+  const { run } = await import("../src/cli/commands/specs.ts");
+  const seen: unknown[] = []; let connects = 0, closes = 0;
+  const connect = async () => { if (++connects > 1) throw new Error("the inherited channel is claimed once"); return { request: async (message: unknown) => { seen.push(message); return { ok: true, peer: "claude", receipt: "rcpt-1" }; }, close: () => { closes++; } }; };
+  const saved = process.env.AGENTHUB_INSTRUCTED_IPC, savedCode = process.exitCode; process.env.AGENTHUB_INSTRUCTED_IPC = "1";
+  try {
+    await run({ args: ["stamp", "--apply", digest, "core"], cwd: root, connect } as unknown as Parameters<typeof run>[0]);
+    expect(process.exitCode ?? 0).toBe(0); expect(connects).toBe(1); expect(closes).toBe(1); expect(seen).toHaveLength(2);
+    expect((seen[1] as { recheck?: boolean }).recheck).toBe(true);
+    // everything is stamped now: a retry writes nothing but still asks the hub, and a caller it refuses gets no success
+    process.exitCode = 0; connects = 0; seen.length = 0;
+    await run({ args: ["stamp", "--apply", digest, "core"], cwd: root, connect } as unknown as Parameters<typeof run>[0]);
+    expect(process.exitCode ?? 0).toBe(0); expect(seen).toHaveLength(1);
+    const refusing = async () => ({ request: async () => ({ ok: false, error: "only the unique configured conductor may stamp on the person's instruction" }), close: () => {} });
+    process.exitCode = 0;
+    await run({ args: ["stamp", "--apply", digest, "core"], cwd: root, connect: refusing } as unknown as Parameters<typeof run>[0]);
+    expect(process.exitCode).toBe(1);
+  } finally { if (saved === undefined) delete process.env.AGENTHUB_INSTRUCTED_IPC; else process.env.AGENTHUB_INSTRUCTED_IPC = saved; process.exitCode = savedCode; }
 });

@@ -10,14 +10,14 @@ export async function run({ args, cwd, connect }: CommandContext) {
     // #2253: `stamp --apply <digest>` is the one other way in: the instructed exact form runs it as a daemon child over inherited IPC, and the hub authorizes it only for the configured conductor.
     const apply = args.includes("--apply");
     const rl = !apply && process.stdin.isTTY && process.stdout.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
+    // The inherited IPC channel is claimable once, so one client serves the grant and the recheck right before the write, and closes after the run.
+    let hub: Awaited<ReturnType<CommandContext["connect"]>> | undefined;
     const authorize: SpecsStampTerminal["authorize"] = apply && process.env.AGENTHUB_INSTRUCTED_IPC === "1" ? async grant => {
-      const hub = await connect();
-      try {
-        const reply = await hub.request({ t: "specs", op: "authorize", ...grant }, 30_000);
-        return reply.ok === true && typeof reply.peer === "string" && typeof reply.receipt === "string" ? { ok: true, peer: reply.peer, receipt: reply.receipt } : { ok: false, error: String(reply.error ?? "the hub did not authorize the stamp") };
-      } finally { hub.close(); }
+      hub ??= await connect();
+      const reply = await hub.request({ t: "specs", op: "authorize", ...grant }, 30_000);
+      return reply.ok === true && typeof reply.peer === "string" && typeof reply.receipt === "string" ? { ok: true, peer: reply.peer, receipt: reply.receipt } : { ok: false, error: String(reply.error ?? "the hub did not authorize the stamp") };
     } : undefined;
     try {
       process.exitCode = await runSpecsStamp(args.slice(1), cwd, loadConfig(cwd).specs, { isTTY: !!rl, ask: async question => !!rl && /^y(es)?$/i.test((await rl.question(`${question} [y/N] `)).trim()), ...(authorize ? { authorize } : {}) });
-    } finally { rl?.close(); }
+    } finally { rl?.close(); hub?.close(); }
   }

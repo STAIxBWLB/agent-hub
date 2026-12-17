@@ -48,7 +48,7 @@ test("AC2: a missing or ambiguous conductor, a private turn and malformed operan
     expect(r.ask({}, { role: "console", instructed: binding }, binding)).toMatchObject({ ok: false, error: expect.stringContaining("private turn") });
   }
   const r = rig(), binding = r.grant();
-  for (const bad of [{ digest: "short" }, { head: "nothex" }, { documents: 0 }, { documents: 1.5 }, { op: "other" }]) expect(r.ask(bad, { role: "console", instructed: binding }, binding).ok).toBe(false);
+  for (const bad of [{ digest: "short" }, { head: "nothex" }, { documents: -1 }, { documents: 1.5 }, { op: "other" }]) expect(r.ask(bad, { role: "console", instructed: binding }, binding).ok).toBe(false);
 });
 
 test("the exact instructed form admits only a literal digest and plain document names, and no other stamp form", () => {
