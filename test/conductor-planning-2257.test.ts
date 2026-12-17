@@ -55,7 +55,7 @@ test("#2257 AC2: another peer, a stale revision and a private turn have no deleg
 test("#2257 the agent-shell classes admit the conductor to the release writes and keep reads and forced forms closed", () => {
   for (const sub of ["new", "plan", "activate", "freeze", "ship", "drop"]) expect(classifyPeerCommand("release", [sub, "next", "0"])).toBe("conductor");
   for (const sub of ["list", "show"]) expect(classifyPeerCommand("release", [sub, "next"])).not.toBe("conductor");
-  for (const sub of ["new", "state", "done", "take"]) { expect(conductorOperation("goal", [sub, "x", "y"])).toBe(`goal ${sub}`); expect(classifyPeerCommand("goal", [sub, "x", "y"])).toBe("conductor"); expect(conductorLocalOperation(`goal ${sub}`)).toBe(true); }
+  for (const sub of ["new", "state", "done", "take"]) { expect(conductorOperation("goal", [sub, "x", "y"]) as string | undefined).toBe(`goal ${sub}`); expect(classifyPeerCommand("goal", [sub, "x", "y"])).toBe("conductor"); expect(conductorLocalOperation(`goal ${sub}`)).toBe(true); }
   expect(conductorOperation("goal", ["take", "x", "--force"])).toBeUndefined();
   expect(conductorOperation("goal", ["new", "x", "--shared"])).toBeUndefined();
   expect(classifyPeerCommand("goal", ["take", "x", "--force"])).toBe("console");
