@@ -104,10 +104,6 @@
       "lines": 8003,
       "bytes": 623803
     },
-    "src/hub/delivery-journal.ts": {
-      "lines": 1923,
-      "bytes": 120049
-    },
     "src/hub/facts.ts": {
       "lines": 1029,
       "bytes": 58222
