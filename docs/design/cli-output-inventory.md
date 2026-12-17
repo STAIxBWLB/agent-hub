@@ -140,7 +140,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | export | fail (1), console.log (2) |
 | bench | console.log (7), formatBenchReport (2), formatRuns (2), fail (5), formatCompare (1), process.stdout.write (1) |
 | memory | fail (3), console.log (2), formatMemoryProfileCheck (1) |
-| goal | fail (2), console.log (1) |
+| goal | Delegated / no direct output call |
 | research | console.log (4), fail (3), process.stdout.write (1), formatAddons (1), formatResearch (1) |
 | report | fail (2), console.log (2), formatDogfood (1), printOutput (1), renderReport (1) |
 | specs | Delegated / no direct output call |
