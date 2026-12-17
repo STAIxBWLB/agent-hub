@@ -734,7 +734,7 @@ let an agent write, and every other key keeps both forms the person's. The table
 | `ahub sdlc status\|explain [<task>] [--json] [--color=...]` | Allowed | public lifecycle status; private tasks stay stubs, without private evidence or receipts |
 | `ahub sdlc queue <owner/repo> [--json] [--color=...]`, `ahub sdlc release <owner/repo> [live-issue...] [--json] [--color=...]` | Allowed | public delivery/release readback for the checkout's GitHub origin, explicit SDLC config repos or person-imported public external records; no release authorization or mutation |
 | `ahub sdlc merge <task> --dry-run [--json] [--color=...]` | Allowed | the daemon re-reads every merge gate in dry-run mode and applies nothing (#2245); the applying `sdlc merge` stays Conductor, and recovery or a shutdown hold refuses even the dry run |
-| `ahub roadmap import-github [--repo <owner/repo>] [--json]` | Allowed | reads GitHub milestones and issues and reports what an import would add, under the roadmap read fence and writing nothing (#2245); `--apply` stays Console |
+| `ahub roadmap import-github [--repo <owner/repo>] [--json]` | Allowed | reads GitHub milestones and issues and reports what an import would add, under the roadmap read fence and writing nothing (#2245); `--apply` stays Console, and the configured conductor runs that exact form on the person's instruction, when the child arrives as the person's console (#2254) |
 | `ahub release show <name>` | Allowed | public release metadata; private scope and internal history remain withheld |
 | `ahub releases prune [--kind <kind>] [--older-than <age>] [--json]` | Allowed | lists the release entries it would remove and says nothing was changed (#2245); an agent shell's preview reads no process table, so an entry a running process holds may be listed as removable and the report says the pids were not read (`processTableSkipped`); `releases prune --apply` stays Console and always probes |
 | `ahub <native kind> --print-command`, `ahub <native kind> --dry-run` | Allowed | prints the argv the launcher would use (values redacted) and starts nothing: no version probe, no hub connect, no spawn, and a hub-started Claude, Codex or reviewer variant prints its hub-start note instead (#2245). The launcher without a preview flag stays Conductor; `local` has no such arm |
@@ -7190,8 +7190,12 @@ then adds its link; no link is applied without acceptance.
 
 The person can use `ahub roadmap import-github [--repo owner/name]` to preview
 open GitHub milestones and their issue links. Add `--apply` to import them as
-proposed milestones and link open issues. Imports are idempotent, partial reads
-are marked, and nothing is written back to GitHub. See the [bottom-up placement
+proposed milestones and link open issues; that applying form is the person's
+alone, and since #2254 the configured conductor may run the person's own exact
+command on their instruction, the child arriving as the person's console, so
+the created and linked entries record the executing peer and its receipt.
+Imports are idempotent, partial reads are marked, and nothing is written back
+to GitHub. See the [bottom-up placement
 contract](design/roadmap.md#bottom-up-placement-r3).
 
 ### Decomposition (R2)
