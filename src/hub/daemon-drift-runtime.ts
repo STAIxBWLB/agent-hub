@@ -1,5 +1,5 @@
 import { MERGE_READBACK_INTERVAL_MS } from "./sdlc-merge.ts";
-import { COMPAT, configuredCommands, hubPinnedVerified, piCommand, type CompatPolicy } from "../adapters/compat.ts";
+import { COMPAT, configuredCommands, hubPinnedVerified, isCompatId, type CompatId, type CompatPolicy } from "../adapters/compat.ts";
 import { agentVersionsAsync } from "../cli/agents.ts";
 import { driftedAgents, noticeDrift, withCurrentTrust, type DriftedAgent } from "./agent-drift.ts";
 import { type Board } from "./board.ts";
@@ -36,13 +36,13 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
   let agentDriftRunning = false;
   let commandGeneration = 0;
   // Keep the private probe target off the public status and notice rows.
-  let pinnedPiExecutable: string | undefined;
+  const probedPins = new Map<CompatId, string>();
   // The first probe is owed until one has run: a daemon that starts in recovery skips it, and the tick runs it once the hold releases.
   let agentDriftOwed = true;
   const currentAgentDrift = () => withCurrentTrust(agentDrift, undefined, id => {
-    if (id !== "pi") return false;
     // Installing a pin changes the selection without a config reload. A mismatch from the current pin is still drift.
-    return pinnedPiExecutable === undefined ? hubPinnedVerified(id, scope.config) : piCommand(scope.config.pi.cmd)[0] !== pinnedPiExecutable;
+    const executable = probedPins.get(id);
+    return executable ? configuredCommands(scope.config)[id]?.[0] !== executable : hubPinnedVerified(id, scope.config);
   });
   // A planner that is not attached yet gets it from the tick as soon as it is; a recorded marker is never sent twice.
   const offerAgentDrift = () => noticeDrift(currentAgentDrift(), {
@@ -57,11 +57,12 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
     const generation = commandGeneration;
     try {
       const commands = configuredCommands(scope.config);
-      const pinnedPi = !scope.config.pi.cmd?.length && commands.pi?.[0] !== COMPAT.pi.probe[0];
+      const pinned = new Set(Object.keys(commands).filter(isCompatId).filter(id => hubPinnedVerified(id, scope.config)));
       const rows = await (probe === true ? agentVersionsAsync(commands) : probe());
       if (scope.stopping || generation !== commandGeneration) return;
       agentDrift = driftedAgents(rows);
-      pinnedPiExecutable = pinnedPi ? rows.find(row => row.id === "pi")?.executable : undefined;
+      probedPins.clear();
+      for (const { id, executable } of rows) if (executable && pinned.has(id)) probedPins.set(id, executable);
       offerAgentDrift();
       scope.writeStatus();
     } catch { scope.log("agent CLI drift sweep failed; run ahub agents"); } finally { agentDriftRunning = false; }

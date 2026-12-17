@@ -75,7 +75,7 @@ async function piRuntimeAdoption(context: CommandContext, version: string): Prom
     try {
       const { ok, status } = await hub.request({ t: "status" }, RECEIPT_TIMEOUT_MS);
       if (ok === false || !hub.isOpen || !hub.instanceId || status?.instanceId !== hub.instanceId || status.cwd !== context.cwd) return result;
-      const unsettled = (row: { key: string }) => row.key === "pi.cmd" || row.key === "pi";
+      const unsettled = (row: { key: string }) => row.key === COMPAT.pi.config || COMPAT.pi.config.startsWith(row.key + ".");
       if (!Array.isArray(status.retainedConfig) || status.retainedConfig.some(unsettled) || status.pendingRestart?.some(unsettled)) {
         result.adoption = "reload";
       }
