@@ -78,9 +78,39 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
   const checkMemory = () => memoryBinding?.assertCurrent();
   let syncRun: Promise<void> | undefined;
   let memorySyncState = initialMemorySyncState();
+  const intervalMs = () => effectiveMemorySyncIntervalMin(config.memory.sync_interval_min) * MIN_MS;
+  const clearBackoff = () => {
+    // Keep the last automatic receipt, even if a separate manual pass succeeded.
+    const { backoff, failureSignature, ...history } = memorySyncState;
+    memorySyncState = history;
+  };
+  function currentBackoff() {
+    const { backoff } = memorySyncState;
+    if (backoff) {
+      try {
+        if (backoff.policyVersion !== scope.memorySyncPolicyVersion()) clearBackoff();
+      } catch { /* An unreadable policy is not evidence of a new version. */ }
+    }
+    return memorySyncState.backoff;
+  }
+  function manualSyncSucceeded(homeHash: unknown) {
+    if (!memoryBinding || homeHash !== createHash("sha256").update(memoryBinding.home).digest("hex")) return false;
+    checkMemory();
+    clearBackoff();
+    return true;
+  }
+  function syncIfDue(): Promise<void> {
+    if (!memoryStore || scope.stopping || intervalMs() <= 0 || syncRun) return syncRun ?? Promise.resolve();
+    const backoff = currentBackoff();
+    if (backoff?.blocked || (backoff?.retryAt !== undefined && Date.now() < backoff.retryAt)) return Promise.resolve();
+    return syncNow();
+  }
+
   /** Machine sync, when a person set a remote; one log line per failure, never a blocked turn. Stopping aborts and awaits it. */
   function syncNow(): Promise<void> {
     if (!memoryStore || syncRun || scope.stopping) return syncRun ?? Promise.resolve();
+    let policyVersion: string | undefined;
+    const schedule = () => policyVersion === undefined ? undefined : { policyVersion, intervalMs: intervalMs() };
     let attestation: ReturnType<typeof hostPlacementAttestation> | undefined;
     type Failure = { cause: MemorySyncCause; declinedCount?: number; declinedIdsFingerprint?: string; declinedIdsKnown?: false; failureDetailHash?: string; placementActive?: false;
       writerCategory?: string; writerCauseClass?: string; category?: MemorySyncFailureCategory; phase?: MemorySyncPhase; origin?: MemorySyncFailureOrigin;
@@ -89,12 +119,12 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
       if (allowQuiet && cause.cause !== "writer" && quietSyncError(errorText)) {
         const state = errorText?.startsWith("stopped") ? "stopped" : "not-configured";
         if (state !== "stopped" || !cause.progress?.mayHavePublished) {
-          memorySyncState = reduceMemorySync(memorySyncState, { type: "quiet", at: Date.now(), state }).state;
+          memorySyncState = reduceMemorySync(memorySyncState, { type: "quiet", at: Date.now(), state }, schedule()).state;
           return;
         }
         cause = { ...cause, cause: "stopped" };
       }
-      const reduced = reduceMemorySync(memorySyncState, { type: "failure", at: Date.now(), ...cause });
+      const reduced = reduceMemorySync(memorySyncState, { type: "failure", at: Date.now(), ...cause }, schedule());
       memorySyncState = reduced.state;
       if (reduced.logFailure && memorySyncState.outcome.state === "failed") log(memorySyncFailureLine(memorySyncState.outcome));
     };
@@ -115,12 +145,12 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
         memorySyncState = reduceMemorySync(memorySyncState, { type: "started", at: Date.now() }).state;
         checkMemory();
         const policy = currentMemorySyncPolicy();
-        const policyVersion = scope.memorySyncPolicyVersion();
+        policyVersion = scope.memorySyncPolicyVersion();
         // Fresh per pass: agent-mem re-measures every writer install on each check; the legacy transport ignores it.
         attestation = hostPlacementAttestation(memoryStore!.profile.home);
         const result = await (opts.memorySync ?? syncMemory)(memoryStore!, {
           signal: syncStop.signal,
-          ifRecentOkWithinMs: effectiveMemorySyncIntervalMin(config.memory.sync_interval_min) * MIN_MS,
+          ifRecentOkWithinMs: intervalMs(),
           placementAttestation: attestation.attest,
           placementCheckpoint: true,
           screen: row => policy.screen(row, true).ok,
@@ -141,7 +171,7 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
         try { checkMemory(); } catch { return bindingChanged(); }
         if (!r.ok && structured) {
           if (structured.cause === "stopped" && !progress?.mayHavePublished) {
-            memorySyncState = reduceMemorySync(memorySyncState, { type: "quiet", at: Date.now(), state: "stopped" }).state;
+            memorySyncState = reduceMemorySync(memorySyncState, { type: "quiet", at: Date.now(), state: "stopped" }, schedule()).state;
             return;
           }
           recordFailure({ ...structured, origin: "returned", progress, failureDetailHash: memorySyncFailureDetailHash(r.error) }, r.error, false);
@@ -168,8 +198,10 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
     };
     // Publish the single-flight promise before invoking policy construction or telemetry: either can fail before `run` reaches its first await.
     let settle!: () => void;
+    const previousBackoff = memorySyncState.backoff;
     const flight = new Promise<void>(resolve => { settle = resolve; }).finally(() => {
       if (syncRun === flight) syncRun = undefined;
+      if (periodic && previousBackoff !== memorySyncState.backoff) rescheduleMemorySync(false);
     });
     syncRun = flight;
     try {
@@ -183,11 +215,41 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
     return flight;
   }
 
+  let wake: ReturnType<typeof setTimeout> | undefined;
+  let periodic: ReturnType<typeof setInterval> | undefined;
+  const clearMemorySyncTimers = () => {
+    clearTimeout(wake);
+    clearInterval(periodic);
+    wake = periodic = undefined;
+  };
+  function rescheduleMemorySync(firstPass: boolean) {
+    clearMemorySyncTimers();
+    const every = intervalMs();
+    if (!memoryStore || opts.memorySyncTrigger || every <= 0 || scope.stopping) return;
+    // Ordinary ticks observe policy changes. A deadline measured from completion
+    // can fall between two ticks, including the first retry after a long pass.
+    const syncNow = syncIfDue;
+    periodic = setInterval(() => void syncNow(), every);
+    periodic.unref?.();
+    const pending = currentBackoff();
+    if (pending?.retryAt !== undefined) {
+      const remaining = Math.max(0, pending.retryAt - Date.now());
+      if (!remaining || remaining % every) {
+        wake = setTimeout(() => {
+          if (currentBackoff() === pending) void syncNow();
+        }, remaining);
+      }
+    } else if (firstPass) wake = setTimeout(() => void syncNow(), 5_000);
+    wake?.unref?.();
+  }
+  startupCleanup.push(clearMemorySyncTimers);
+
   return {
+    manualSyncSucceeded, syncIfDue, clearMemorySyncTimers, rescheduleMemorySync,
     memoryProjectRaw, memoryProject, executionLineageProjectKey, executionLineageCursorKey,
     memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, syncNow,
     set memoryNotice(notice: (line: string) => void) { memoryNotice = notice; },
-    get memorySyncState() { return memorySyncState; },
+    get memorySyncState() { currentBackoff(); return memorySyncState; },
     get syncRun() { return syncRun; },
   };
 }

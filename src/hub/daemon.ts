@@ -138,7 +138,7 @@ import { GROOM_FYI_WINDOW_SETTING, taskOperationalReaders } from "./operational-
 import { modelOperationalReaders } from "./operational-settings.ts";
 import { adapterOperationalReaders } from "./operational-settings.ts";
 import { busOperationalReaders } from "./operational-settings.ts";
-import { MIN_MS, scheduleKeyOf, scheduleViews } from "./schedules.ts";
+import { scheduleKeyOf, scheduleViews } from "./schedules.ts";
 import { RunTracker, outcomeOf, settleVerdict, type Run } from "./completions.ts";
 import { resultDetail, type ResultDetail } from "./completion-detail.ts";
 import { CompletionStore } from "./completions-store.ts";
@@ -1231,7 +1231,7 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   const {
     memoryProjectRaw, memoryProject, executionLineageProjectKey, executionLineageCursorKey,
-    memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, syncNow,
+    memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, syncNow, clearMemorySyncTimers, rescheduleMemorySync,
   } = memoryStartup;
   const memoryProfileStatus = (person = false) => {
     const value = memoryBinding?.status(memoryStore) ?? ({
@@ -3540,26 +3540,6 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   rescheduleSweep();
   startupCleanup.push(() => clearInterval(sweepTimer));
-  let memorySyncFirst: ReturnType<typeof setTimeout> | undefined;
-  let memorySyncTimer: ReturnType<typeof setInterval> | undefined;
-  const clearMemorySyncTimers = () => {
-    clearTimeout(memorySyncFirst);
-    clearInterval(memorySyncTimer);
-    memorySyncFirst = undefined;
-    memorySyncTimer = undefined;
-  };
-  const rescheduleMemorySync = (firstPass: boolean) => {
-    clearMemorySyncTimers();
-    const every = effectiveMemorySyncIntervalMin(config.memory.sync_interval_min);
-    if (!memoryStore || opts.memorySyncTrigger || every <= 0) return;
-    if (firstPass) {
-      memorySyncFirst = setTimeout(() => void syncNow(), 5_000);
-      memorySyncFirst.unref?.();
-    }
-    memorySyncTimer = setInterval(() => void syncNow(), every * MIN_MS);
-    memorySyncTimer.unref?.();
-  };
-  startupCleanup.push(clearMemorySyncTimers);
   const scheduleRuntime = createDaemonScheduleRuntime({
     get activeRouting() { return activeRouting; },
     get config() { return config; },
@@ -3910,6 +3890,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get memoryProject() { return memoryProject; },
     get memoryRepo() { return memoryRepo; },
     get memoryStore() { return memoryStore; },
+    get manualSyncSucceeded() { return memoryStartup.manualSyncSucceeded; },
     get modelCommandSafe() { return modelCommandSafe; },
     get modelFailure() { return modelFailure; },
     get notify() { return notify; },
