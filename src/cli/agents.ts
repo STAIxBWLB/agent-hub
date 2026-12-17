@@ -47,6 +47,38 @@ export function piInstallReport(probePath = true): { detail: string; command?: s
     ...(pinned !== latest ? { command: `ahub agents install pi ${latest}` } : {}) };
 }
 
+export interface PiInstallContext {
+  command: string;
+  sources: string[];
+  adoption: "verified" | "incompatible" | "unconfirmed" | "reload";
+}
+
+/** The boolean form formats a previously confirmed result. The install command supplies live evidence. */
+export function piInstallReceiptLines(pinned: { version: string; command: string }, context: PiInstallContext | boolean): string[] {
+  const { command, sources, adoption } = typeof context === "boolean"
+    ? { command: "ahub", sources: context ? ["config.local.json"] : [], adoption: "verified" }
+    : context;
+  const lines = [`Pi ${pinned.version} pinned at ${pinned.command}`];
+  const localOnly = sources.length === 1 && sources[0] === "config.local.json";
+  if (sources.length && !(localOnly && adoption === "verified")) {
+    lines.push(`This project sets pi.cmd in ${sources.join(" and ")}, overriding the hub pin.`);
+  }
+  if (adoption === "incompatible") {
+    lines.push(`The running project runtime does not verify Pi ${pinned.version}. Upgrade the project runtime with ${command} upgrade`);
+  } else if (adoption === "reload") {
+    lines.push(`Pin adoption is unconfirmed. Check the project configuration and confirm the reload with ${command} settings reload`);
+  } else if (adoption === "unconfirmed") {
+    lines.push("Pin adoption is unconfirmed. The running project's Pi compatibility could not be checked.");
+  } else if (localOnly) {
+    lines.push(`This project sets pi.cmd, which overrides the hub pin. To use the hub pin without restarting the hub, run: ${command} settings edit config.local.json remove pi.cmd`);
+  } else if (sources.length) {
+    lines.push(`To use the pin, remove pi.cmd from ${sources.join(" and ")} in the project's .agenthub directory, then run ${command} settings reload`);
+  } else {
+    lines.push(`No hub restart is needed; the next Pi start (${command} pi) uses this pin.`);
+  }
+  return lines;
+}
+
 const PROBE_OUTPUT_CAP = 64 * 1024;
 /** After the probe process ends, how long a descendant that kept the pipe open may still be read before the reader is cancelled. */
 const PROBE_EXIT_GRACE_MS = 250;

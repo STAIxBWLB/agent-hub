@@ -263,6 +263,9 @@ otherwise; see
 Agent CLIs update themselves. `ahub agents` shows which installed versions the hub
 accepts, `ahub agents trust <id> <version>` accepts an untested one on this
 machine, and the hub tells the planner when an installed version is not verified.
+`ahub agents install pi` pins a verified Pi and reports whether the running
+project can use it on the next start. See [Pi overrides and live drift
+checks](docs/operations.md#pi-with-dgx-and-mlx).
 
 Qwen Code dual-output 0.27.0 and 0.27.1 are qualified by source and account-free macOS arm64 checks ([0.27.0](docs/verification/2026-11-10-qwen-0270-dual-output.md), [0.27.1](docs/verification/2026-11-10-qwen-0271-dual-output.md)) (supported from 0.36.0 once a hub is upgraded); real-model turns and live TUI use here remain unverified. A hub deny keeps later input fenced until a new personal turn completes or a verified fresh generation starts; see [Qwen TUI operations](docs/operations.md#qwens-own-tui-driven-through-dual-output-286-part-3).
 

@@ -3424,7 +3424,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get tasks() { return tasks; },
     get writeStatus() { return writeStatus; },
   });
-  const { paneTick, sweepAcceptedChannelDeliveries, sweepAgentDrift, offerAgentDrift, paneWatch, stopMergeReadbackSchedule } = driftRuntime;
+  const { paneTick, sweepAcceptedChannelDeliveries, sweepAgentDrift, resweepAgentDrift, offerAgentDrift, paneWatch, stopMergeReadbackSchedule } = driftRuntime;
   const intervals = [
     setInterval(() => { void paneTick().catch(() => log("orca pane check failed; the item keeps its state")); }, opts.orcaPaneEveryMs ?? 30_000),
     setInterval(() => {
@@ -4934,7 +4934,7 @@ export async function startDaemon(opts: DaemonOptions) {
     pluginBundle: SERVER_JS,
     pendingRestart: allPendingRestart(),
     retainedConfig,
-    ...(driftRuntime.agentDrift.length ? { agentDrift: driftRuntime.currentAgentDrift() } : {}),
+    ...(() => { const drift = driftRuntime.currentAgentDrift(); return drift.length ? { agentDrift: drift } : {}; })(),
     ...(scheduleEntries().length ? { schedules: scheduleViews(scheduleEntries(), schedulesStore.rows(), scheduleNow(), tasks.openScheduled(), tasks.schedulesHeld() || opts.schedulesHeld?.() === true) } : {}),
     ...(() => { const warning = mainCheckoutWarning(opts.cwd, tasks.publicMetadataText, checkoutBranch); return warning ? { mainCheckout: warning } : {}; })(),
     startModes: Object.fromEntries([...START_MODE_PEERS, ...configuredIds].map(peer => [peer, startModeOf(config.peers, peer, declarations, adapterCatalog)])),
@@ -7015,6 +7015,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get rescheduleSchedules() { return rescheduleSchedules; },
     get rescheduleSweep() { return rescheduleSweep; },
     get resolvedProfile() { return resolvedProfile; },
+    get resweepAgentDrift() { return resweepAgentDrift; },
     get retainedConfig() { return retainedConfig; },
     set retainedConfig(value: { key: string; reason: string; }[]) { retainedConfig = value; },
     get retainedConfigAfterReload() { return retainedConfigAfterReload; },
