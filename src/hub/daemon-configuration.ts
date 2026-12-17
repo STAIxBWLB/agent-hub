@@ -70,7 +70,7 @@ interface DaemonConfigurationScope {
   readonly rescheduleSchedules: () => void;
   readonly rescheduleSweep: () => void;
   readonly resolvedProfile: ProjectProfile;
-  readonly resweepAgentDrift?: () => void;
+  readonly resweepAgentDrift?: (changedKeys: readonly string[]) => void;
   retainedConfig: { key: string; reason: string; }[];
   readonly retainedConfigAfterReload: (sources: ConfigSources, fileConfig: HubConfig, rejected: readonly { key: string; reason: string; }[], scope?: string) => { key: string; reason: string; }[];
   readonly rosterChanging: string | undefined;
@@ -308,6 +308,9 @@ export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
         if (change.applies === "restart" || change.key === "roles" || change.key.startsWith("roles.")) continue;
         putConfig(ports.config, change.key, change.after);
       }
+      // Invalidate the old command before any reload side effects can publish status or notify a newly settled planner.
+      const commandKeys = changes.filter(change => change.applies !== "restart" && COMPAT_COMMAND_KEYS.includes(change.key)).map(change => change.key);
+      if (commandKeys.length) ports.resweepAgentDrift?.(commandKeys);
       if (changes.some(change => change.key === "action_policy" || change.key.startsWith("action_policy."))) { ports.actionBudgets.policyChanged(); void ports.refreshFloorFacts(); }
       if (rolesChanged) { ports.policyRoles = structuredClone(prepared.running.roles); ports.settlePlanner(); }
       for (const change of changes.filter(change => change.key === "permission_modes" || change.key.startsWith("permission_modes."))) {
@@ -352,7 +355,6 @@ export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
       const failure = refusal ? `${fingerprint}:${refusal}` : undefined;
       if (failure && ports.lastReloadFailure !== failure) { try { ports.notify(`config retained: ${ports.retainedConfig.map(item => item.key).join(", ")}; run ahub settings reload`); } catch { ports.log("configuration retained notice unavailable"); } }
       ports.lastReloadFailure = failure;
-      if (changes.some(change => change.applies !== "restart" && COMPAT_COMMAND_KEYS.includes(change.key))) ports.resweepAgentDrift?.();
       ports.writeStatus();
       const applied = [...changes.filter(change => change.applies !== "restart").map(change => change.key), ...routingChanges.filter(key => configApply(key).applies !== "restart")];
       return { ok: true, applied, pendingRestart: ports.pendingRestart, rejected: prepared.rejected,

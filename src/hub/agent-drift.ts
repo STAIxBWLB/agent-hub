@@ -32,11 +32,11 @@ export function driftedAgents(rows: readonly AgentVersionRow[]): DriftedAgent[] 
 export function withCurrentTrust(
   drift: readonly DriftedAgent[],
   trusted: readonly TrustEntry[] = readTrust(),
-  pinned: (id: CompatId) => boolean = () => false,
+  superseded: (id: CompatId) => boolean = () => false,
 ): DriftedAgent[] {
   const out: DriftedAgent[] = [];
   for (const agent of drift) {
-    if (pinned(agent.id)) continue;
+    if (superseded(agent.id)) continue;
     const isTrusted = trusted.some(entry => entry.id === agent.id && entry.version === agent.version);
     if (isTrusted === (agent.state === "trusted")) { out.push(agent); continue; }
     const { state } = assessVersion(agent.id, agent.version, trusted);

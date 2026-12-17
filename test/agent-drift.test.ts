@@ -362,6 +362,76 @@ test("a daemon that starts inside a controlled recovery owes the first probe and
   } finally { console_.close(); await daemon.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("#2258 changing pi.cmd clears its drift before publication and discards a superseded probe", async () => {
+  const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-pi-drift-reload-"))), stateDir = join(dir, ".agenthub/state");
+  const previousHome = process.env.AGENTHUB_HOME;
+  process.env.AGENTHUB_HOME = join(dir, "hub-home");
+  const second = Promise.withResolvers<AgentVersionRow[]>(), third = Promise.withResolvers<AgentVersionRow[]>();
+  const other = row("jcode", "in-line", "9.9.9");
+  const pi = (version: string) => row("pi", "refused", version, process.execPath);
+  const notices: string[] = [], clients: ControlClient[] = [];
+  let probes = 0, daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    gitProject(dir);
+    writeFileSync(join(dir, ".agenthub/config.local.json"), JSON.stringify({
+      roles: { claude: ["planner"] }, batch_ms: 0, memory: { enabled: false }, pi: { cmd: [process.execPath, "old.ts"] },
+    }));
+    daemon = await startDaemon({
+      cwd: dir, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
+      agentDrift: async () => {
+        probes++;
+        return probes === 1 ? [other, pi("9.9.1")] : probes === 2 ? second.promise : third.promise;
+      }, agentDriftEveryMs: 86_400_000,
+    });
+    const editor = await ControlClient.connect(stateDir, { role: "console" }); clients.push(editor);
+    const status = async () => (await editor.request({ t: "status" })).status.agentDrift;
+    const saved = () => JSON.parse(readFileSync(join(stateDir, "status.json"), "utf8")).agentDrift;
+    const change = async (script: string) => {
+      const view = await editor.request({ t: "config_edit_get" });
+      const applied = await editor.request({ t: "config_edit_apply", confirm: "pi.cmd", edit: {
+        file: "config.local.json", revision: view.revisions["config.local.json"],
+        set: [{ path: ["pi", "cmd"], value: [process.execPath, script] }],
+      } });
+      expect(applied.ok === true, String(applied.error ?? "")).toBe(true);
+    };
+    await until(() => probes === 1, "initial sweep");
+    expect(await status()).toEqual(driftedAgents([other, pi("9.9.1")]));
+    // Changing only the argv tail changes the selected command too.
+    await change("intermediate.ts");
+    await until(() => probes === 2, "deferred second sweep");
+    const afterEdit = [saved(), await status()];
+    await change("current.ts");
+    const planner = await ControlClient.connect(stateDir, { role: "peer", peer: "claude" }); clients.push(planner);
+    planner.onPush = message => {
+      if (message.t !== "deliver") return;
+      for (const env of message.envs as { body: string }[]) if (env.body.startsWith("Agent CLI drift:")) notices.push(env.body);
+      void (async () => {
+        await planner.request({ t: "delivery_receipt", deliveryId: message.deliveryId, generation: message.generation, state: "accepted" });
+        await planner.request({ t: "delivery_complete", deliveryId: message.deliveryId, generation: message.generation });
+      })();
+    };
+    await until(() => notices.some(body => body.includes("jcode 9.9.9")), "unaffected late planner notice");
+    second.resolve([other, pi("9.9.2")]);
+    await until(() => probes === 3, "one fresh sweep is still owed after discarding the in-flight result");
+    const afterOldProbe = [saved(), await status()];
+    third.resolve([other, pi("9.9.3")]);
+    await until(() => notices.some(body => body.includes("pi 9.9.3")), "current Pi notice");
+    for (const snapshot of [...afterEdit, ...afterOldProbe]) expect(snapshot).toEqual(driftedAgents([other]));
+    expect(await status()).toEqual(driftedAgents([other, pi("9.9.3")]));
+    expect(notices).toEqual([
+      `Agent CLI drift: jcode 9.9.9 in-line; last receipt ${COMPAT.jcode.receipt}`,
+      `Agent CLI drift: pi 9.9.3 refused; last receipt ${COMPAT.pi.receipt}`,
+    ]);
+  } finally {
+    second.resolve([]); third.resolve([]);
+    for (const client of clients) client.close();
+    await daemon?.stop();
+    if (previousHome === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = previousHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
+
 async function pinVerifiedPiFixture(home: string, version: string) {
   const manifest = JSON.stringify({ name: PI_PACKAGE, version, bin: { pi: "cli.js" } });
   const cli = `#!${process.execPath}\nconsole.log(${JSON.stringify(version)});\n`;
@@ -384,6 +454,35 @@ async function pinVerifiedPiFixture(home: string, version: string) {
     },
   });
 }
+
+test("#2258 a fresh mismatch from the pinned Pi remains visible until another pin supersedes it", async () => {
+  const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-pi-pin-mismatch-")));
+  const home = join(dir, "hub-home"), stateDir = join(dir, ".agenthub/state"), previousHome = process.env.AGENTHUB_HOME;
+  process.env.AGENTHUB_HOME = home;
+  let probes = 0, daemon: Awaited<ReturnType<typeof startDaemon>> | undefined, client: ControlClient | undefined;
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    const pin = await pinVerifiedPiFixture(home, COMPAT.pi.verified.at(-2)!);
+    const mismatch = row("pi", "refused", "9.9.8", pin.command);
+    daemon = await startDaemon({
+      cwd: dir, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
+      config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false } },
+      agentDrift: async () => { probes++; return [mismatch]; }, agentDriftEveryMs: 86_400_000,
+    });
+    client = await ControlClient.connect(stateDir, { role: "console" });
+    await until(() => probes === 1, "pinned Pi mismatch");
+    expect((await client.request({ t: "status" })).status.agentDrift).toEqual([
+      { id: "pi", version: "9.9.8", state: "refused", receipt: COMPAT.pi.receipt },
+    ]);
+    await pinVerifiedPiFixture(home, COMPAT.pi.verified.at(-1)!);
+    expect((await client.request({ t: "status" })).status.agentDrift).toBeUndefined();
+    expect(probes).toBe(1);
+  } finally {
+    client?.close(); await daemon?.stop();
+    if (previousHome === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = previousHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("hubPinnedVerified clears stale Pi drift without extra probes, and removing pi.cmd live re-sweeps drift", async () => {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-drift-pi-pin-"))), home = join(dir, "hub-home");

@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMPAT, piCommand } from "../src/adapters/compat.ts";
 import { piInstallReceiptLines } from "../src/cli/agents.ts";
-import { ControlClient } from "../src/hub/control-client.ts";
+import { ControlClient, PROTOCOL } from "../src/hub/control-client.ts";
+import { shellQuote } from "../src/cli/shell-quote.ts";
+import { processSignature } from "../src/pi/process-signature.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { Registry } from "../src/hub/registry.ts";
 import { realPath } from "../src/hub/project.ts";
 import { installPinnedPi } from "../src/pi/install.ts";
 import { PI_PACKAGE, piInstallRoot, readPiPin } from "../src/pi/pin.ts";
@@ -44,8 +47,114 @@ await import(${JSON.stringify(join(import.meta.dir, "fakes/pi-rpc.ts"))});`;
     writeFileSync(join(pkg, "cli.js"), cli, { mode: 0o755 });
     symlinkSync(join("..", PI_PACKAGE, "cli.js"), join(prefix, "node_modules", ".bin", "pi"));
   };
-  return { integrity, fetchArtifact, install, getInstalls: () => installs };
+  return { integrity, fetchArtifact, install, getInstalls: () => installs, data, tarball };
 }
+
+test("#2258 Pi install scopes every action to the selected project and checks its running release", async () => {
+  const home = realPath(mkdtempSync(join(tmpdir(), "pi-receipt-")));
+  const a = join(home, "A"), b = join(home, "B's project"), state = join(b, ".agenthub/state");
+  const runtime = join(home, "runtime/plugins/agent-hub"), pluginBundle = join(runtime, "server.js");
+  const local = join(b, ".agenthub/config.local.json"), shared = join(b, ".agenthub/config.json");
+  const override = JSON.stringify({ pi: { cmd: ["pi-override"] } });
+  const version = [...COMPAT.pi.verified].sort(Bun.semver.order).at(-1)!;
+  const prefix = "ahub --project " + shellQuote(b);
+  const status = { cwd: b, instanceId: "fixture", version: "0.62.0", pluginBundle, retainedConfig: [] as { key: string }[] };
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    fetch(req, server) { if (server.upgrade(req)) return; return new Response("unexpected"); },
+    websocket: { message(sock, raw) {
+      const { t, rid } = JSON.parse(String(raw));
+      sock.send(JSON.stringify(t === "hello"
+        ? { t: "welcome", rid, ok: true, cwd: b, projectId: "fixture", instanceId: status.instanceId, protocol: PROTOCOL, features: [] }
+        : t === "status" ? { t, rid, status } : { t: "reply", rid, ok: false }));
+    } } });
+  try {
+    mkdirSync(join(a, ".agenthub"), { recursive: true });
+    mkdirSync(state, { recursive: true });
+    gitProject(a);
+    gitProject(b);
+    writeFileSync(join(a, ".agenthub/config.local.json"), override);
+    mkdirSync(runtime, { recursive: true });
+    writeFileSync(pluginBundle, "");
+    const table = (verified: string[], release = status.version) => writeFileSync(join(runtime, "compat.json"),
+      JSON.stringify({ schemaVersion: 1, release, entries: { pi: { verified, gate: "contract" } } }));
+    writeFileSync(join(state, "control-token"), "fixture-token");
+    writeFileSync(join(state, "status.json"), JSON.stringify({ ...status, controlPort: server.port, protocol: PROTOCOL,
+      projectId: "fixture", pid: process.pid, pidSignature: processSignature(process.pid) }));
+
+    // The CLI rechecks the registry artifact even for an existing install. Serve only the fixture in its process.
+    const archive = await fakePinnedArchive(version);
+    await installPinnedPi(version, { home, install: archive.install, fetch: archive.fetchArtifact(archive.integrity) });
+    const preload = join(home, "registry.js");
+    writeFileSync(preload, `globalThis.fetch = async url => String(url) === ${JSON.stringify(archive.tarball)}
+      ? new Response(Buffer.from("${archive.data.toString("base64")}", "base64"))
+      : Response.json(${JSON.stringify({ name: PI_PACKAGE, version, dist: { tarball: archive.tarball, integrity: archive.integrity } })});`);
+    const install = async (selector = b, expectedPrefix = prefix) => {
+      const child = Bun.spawn([process.execPath, "--preload", preload, join(import.meta.dir, "../src/cli/main.ts"),
+        ...(selector ? ["--project", selector] : []), "agents", "install", "pi", version], { cwd: selector ? a : b, stdout: "pipe", stderr: "pipe", stdin: "ignore",
+        env: { HOME: home, AGENTHUB_HOME: home, AMEM_HOME: home, PATH: "/usr/bin:/bin", NO_COLOR: "1" } });
+      const [exit, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+      expect(exit, err).toBe(0);
+      expect(out).toContain(`Pi ${version} pinned`);
+      expect(out.replaceAll(expectedPrefix, "")).not.toMatch(/\bahub (?:pi|settings|upgrade|--project)\b/);
+      return out;
+    };
+    table(["1.9.1"]);
+    const older = await install();
+    expect(older).toContain("does not verify");
+    expect(older.split(prefix).length).toBe(2);
+    expect(older).toContain(prefix + " upgrade");
+    expect(older).not.toContain("No hub restart");
+    table([version], "0.99.0");
+    expect(await install()).toContain("unconfirmed");
+    table([version]);
+    expect(await install()).toContain("No hub restart is needed; the next Pi start (" + prefix + " pi)");
+    writeFileSync(local, override);
+    expect(await install()).toContain(prefix + " settings edit config.local.json remove pi.cmd");
+    writeFileSync(shared, override);
+    const both = await install();
+    expect(both).toContain("config.json");
+    expect(both).toContain("config.local.json");
+    expect(both).toContain(prefix + " settings reload");
+    rmSync(local);
+    const sharedOnly = await install();
+    expect(sharedOnly).toContain("config.json");
+    expect(sharedOnly).not.toContain("config.local.json");
+    expect(Bun.spawnSync(["git", "add", ".agenthub/config.json"], { cwd: b }).exitCode).toBe(0);
+    expect(await install()).toContain("No hub restart is needed");
+    status.retainedConfig = [{ key: "pi.cmd" }];
+    const retained = await install();
+    expect(retained).toContain("unconfirmed");
+    expect(retained).toContain(prefix + " settings reload");
+    status.retainedConfig = [];
+    writeFileSync(local, "{");
+    const unreadable = await install();
+    expect(unreadable).toContain("unconfirmed");
+    expect(unreadable).toContain(prefix + " settings reload");
+    rmSync(local);
+    rmSync(join(state, "status.json"));
+    const offline = await install();
+    expect(offline).toContain("unconfirmed");
+    expect(offline).not.toContain("No hub restart");
+
+    // Exercise a real status reply (no "ok" flag), project-id selection, and the unqualified form.
+    const registry = new Registry(join(home, "registry.db"));
+    let projectId: string;
+    try { projectId = registry.register(b, state).id; } finally { registry.close(); }
+    const previousHome = process.env.AGENTHUB_HOME;
+    process.env.AGENTHUB_HOME = home;
+    try {
+      const daemon = await startDaemon({ cwd: b, stateDir: state, projectId, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+        configWatch: false, agentDrift: false, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false } } });
+      try {
+        const scoped = "ahub --project " + projectId;
+        expect(await install(projectId, scoped)).toContain("No hub restart is needed; the next Pi start (" + scoped + " pi)");
+        expect(await install("", "ahub")).toContain("No hub restart is needed; the next Pi start (ahub pi)");
+      } finally { await daemon.stop(); }
+    } finally {
+      if (previousHome === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = previousHome;
+    }
+  } finally { server.stop(true); rmSync(home, { recursive: true, force: true }); }
+}, 30_000);
 
 test("an exact verified Pi can be installed and adopted, and integrity failures preserve selection", async () => {
   const home = realPath(mkdtempSync(join(tmpdir(), "pi-install-")));

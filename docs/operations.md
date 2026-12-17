@@ -870,13 +870,24 @@ install or pin update. It records an existing matching version without
 reinstalling it. Each version stays under `<hub home>/agents/pi/<version>/`, so
 an already running Pi keeps its executable.
 
-When `pi.cmd` is omitted, the hub starts the selected install on the next Pi
-start (`ahub pi`, or `ahub stop pi` then `ahub pi`) without restarting the hub,
-and live `agentDrift` status clears the resolved Pi drift without waiting for
-the next sweep. An explicit `pi.cmd` takes precedence; if a project sets one,
-removing it with `ahub settings edit config.local.json remove pi.cmd` (or
-editing the file and running `ahub settings reload`) switches to the hub pin on
-the next Pi start without restarting the hub and re-sweeps CLI drift.
+The install receipt checks the running project's release against its own Pi
+compatibility table. With a verified pin and no `pi.cmd` override, the next Pi
+start uses the pin without a hub restart. Exit a running TUI in its terminal
+before relaunching with `ahub pi`. For headless Pi, run `ahub stop pi` and then
+`ahub pi --headless`. If the runtime does not verify the version, follow the
+receipt's upgrade command. An unreachable hub or missing release table leaves
+adoption unconfirmed. The pin remains installed in either case.
+
+An explicit `pi.cmd` takes precedence. Remove a local override with
+`ahub settings edit config.local.json remove pi.cmd`. If an untracked
+`.agenthub/config.json` also sets it, remove the key there too. After manual
+edits or an unconfirmed reload, run `ahub settings reload` and confirm the
+change. When targeting another project, copy the receipt's `--project` prefix
+for each command.
+
+The live `agentDrift` list drops warnings for superseded commands immediately.
+Reloading a command schedules a fresh check. A version mismatch from the
+selected pin itself remains visible.
 `ahub agents install pi` writes no project configuration. The doctor and CLI
 watch report the Pi version on PATH, the hub pin and the newest verified
 version. `ahub agents --json` reports the executable the hub selects.
