@@ -16,6 +16,7 @@ interface ReleaseHost {
   readonly nameable: Tasks["nameable"];
   newRelease: Board["newRelease"];
   plan: Board["plan"];
+  isPerson: (by: PeerId) => boolean;
   plannerWriteAuthority: (by: PeerId, row?: Pick<Task, "planner">) => void;
   planningAuthority: (by: PeerId, row?: Pick<Task, "planner">) => void;
   planningRecorded: (change: { by: string; task?: number; release?: number; fields: string[]; revision: number }) => void;
@@ -83,7 +84,7 @@ export class ReleaseDomain {
       const task = this.d.board.get(input.id);
       if (!task || (task.planningRevision ?? 0) !== input.revision) throw new PreEffectToolRefusal("release assignment changed");
       this.host.plannerWriteAuthority(by, task);
-      if (by !== USER && (this.host.isPii(task) || task.pinned)) throw new PreEffectToolRefusal("private or pinned release scope requires the person");
+      if (!this.host.isPerson(by) && (this.host.isPii(task) || task.pinned)) throw new PreEffectToolRefusal("private or pinned release scope requires the person");
       for (const id of new Set([task.release, input.release])) if (id != null) {
         const release = this.d.board.release(id);
         if (!release || ["frozen", "shipped", "dropped"].includes(release.state)) throw new PreEffectToolRefusal("release scope is frozen or final");

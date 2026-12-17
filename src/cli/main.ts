@@ -571,9 +571,17 @@ function operationalIncomplete(result: {complete?:boolean;incompleteReason?:unkn
   else if(result.truncated)warn(`operational ${history} history is truncated`);
 }
 
+/** #2248: the hub tools behind `ahub sdlc record`, `release-assign`, `train` and `plan-review`. From `ahub sdlc` they go to the daemon as one person-step message, so the configured conductor can run them on the person's instruction. Never as the bare tool call, which keeps every planner's own rules. */
+const SDLC_STEP_TOOLS = new Set(["hub_sdlc_record", "hub_release_assign", "hub_release_configure", "hub_release_cut", "hub_plan_review"]);
+
 async function taskOp(op: string, a: Record<string, unknown>, throwOnError = false, connection?: ControlClient, timeoutMs?: number): Promise<string> {
   const hub = connection ?? await connect();
   try {
+    if (cmd === "sdlc" && SDLC_STEP_TOOLS.has(op)) {
+      const reply = await hub.request({ t: "sdlc", op: "step", tool: op, args: a }, timeoutMs);
+      if (!reply.ok) { if (throwOnError) throw new Error(reply.error); fail(`${reply.error}; run ahub sdlc status <task> to see where it stands`); }
+      return String(reply.text);
+    }
     if (op === "hub_task_cancel" && !hub.features.includes("task_cancel")) fail("this daemon does not support task cancellation; upgrade it first");
     if ((op === "study_evidence" || op === "study_check" || op === "claim_verdict" && a.synthesis !== undefined) && !hub.features.includes("research_synthesis"))
       fail("running hub lacks research_synthesis; upgrade and restart the hub before requesting synthesis evidence or recording a manifest-bound verdict");

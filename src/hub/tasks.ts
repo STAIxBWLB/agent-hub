@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { TriageClaim } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
@@ -68,6 +69,7 @@ import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMer
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
+import { personOrConductor, CONDUCTOR_RUN, type PersonStepPorts } from "./sdlc-person-step.ts";
 import { AREV_REVIEWER, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
@@ -872,6 +874,7 @@ export class Tasks {
       get nameable() { return host.nameable; },
       newRelease: (...args) => host.d.board.newRelease(...args),
       plan: (...args) => host.d.board.plan(...args),
+      isPerson: by => host.isPerson(by),
       plannerWriteAuthority: (...args) => host.plannerWriteAuthority(...args),
       planningAuthority: (...args) => host.planningAuthority(...args),
       planningRecorded: change => host.planningRecorded(change),
@@ -2033,9 +2036,18 @@ export class Tasks {
     return rulings;
   }
 
+  /** #2248: the one conductor whose person-instructed `ahub sdlc` step is running in this async chain. Nothing else (a tool call, another request) sees it. */
+  private readonly instructedStep = new AsyncLocalStorage<PeerId>();
+  /** The person, or the configured conductor inside its own person-instructed step. */
+  isPerson(by: PeerId): boolean { return by === USER || this.instructedStep.getStore() === by; }
+  /** #2248: runs one person-instructed step. The person runs it as is. The conductor gets the person's authority for this call chain only, and its own id stays the actor. */
+  async conductorStep<T>(by: PeerId, step: string, command: string, run: () => Promise<T>): Promise<T> {
+    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(by, run);
+  }
+
   private planningAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
     requireLocalTaskPeer(by);
-    if (by !== USER && (!this.d.roles?.[by]?.includes("planner") || task !== undefined && !this.taskPlanner(task).includes(by))) throw new PreEffectToolRefusal(`planning requires a person or configured planner role${task ? "; only the task's effective planner may act" : ""}`);
+    if (!this.isPerson(by) && (!this.d.roles?.[by]?.includes("planner") || task !== undefined && !this.taskPlanner(task).includes(by))) throw new PreEffectToolRefusal(`planning requires a person or configured planner role${task ? "; only the task's effective planner may act" : ""}`);
   }
 
   /** #812 AC5: a peer holding the configured planner role. The conductor's task reads accept it; it grants no write. */
@@ -2155,7 +2167,8 @@ export class Tasks {
     this.plannerWriteAuthority(by); // Independent settled holders have review authority only, not the task's other planner powers.
     const author = this.planAuthor(task);
     const independent = this.plannerHolders().filter(peer => peer !== author && this.d.bus.stateOf(peer) !== "offline");
-    if (by !== USER && by === author && independent.length) throw new PreEffectToolRefusal("an independent planner reviews this plan");
+    // #2248 AC3: a person-instructed conductor step passes this check as the person's own run does; hub_plan_review keeps it for every planner.
+    if (!this.isPerson(by) && by === author && independent.length) throw new PreEffectToolRefusal("an independent planner reviews this plan");
     return { planAuthor: author, ...(by === author ? { selfReview: true as const } : {}) };
   }
 
@@ -4779,10 +4792,10 @@ export class Tasks {
     if (issue && !this.isPii(task) && !this.nameable(JSON.stringify(issue))) throw new PreEffectToolRefusal("plan review metadata matches a PII pattern");
     this.plannerWriteAuthority(by);
     const current = this.need(task.id, false, true, true);
-    const authorship = this.planReviewAuthority(by, current);
+    const authorship = this.planReviewAuthority(by, current), conductorRun = by !== USER && this.isPerson(by);
     if (current.history.length !== flow || (current.planningRevision ?? 0) !== revision) throw new PreEffectToolRefusal("plan review changed during readback");
     let updated = this.d.board.update(current.id, by, "plan reviewed", { ...(Object.keys(scope).length ? { plan: { ...current.plan, ...scope } } : {}), sdlc: { ...current.sdlc, stage: current.sdlc?.stage ?? lifecycleStage(config, "plan"),
-      planReview: { planner: by, ...authorship, planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim(), { ...authorship, ...(withheld ? { withheld: true } : {}) }, flow);
+      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}) }, flow);
     this.planReviewRequests.delete(updated.id);
     if (config.mode !== "off") updated = this.linkIssue(updated); // #694
     if (updated.state === "proposed" && !updated.owner) {
@@ -4805,7 +4818,7 @@ export class Tasks {
     if (!input || typeof input !== "object" || Array.isArray(input) || !("deliverables" in input)) return this.recordLifecycle(by, id, input, undefined, spec?.carry);
     const { deliverables, ...receipt } = input as Record<string, unknown>;
     const task = this.need(id, false, true);
-    if (by !== USER && by !== task.owner && by !== task.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
+    if (!this.isPerson(by) && by !== task.owner && by !== task.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
     const claims = this.deliverableClaims(deliverables, task);
     const records = await this.hashClaims(claims, task, true);
     requestCheck();
@@ -4823,14 +4836,14 @@ export class Tasks {
     const plannerStage = !!input && typeof input === "object" && !Array.isArray(input) && Object.hasOwn(input, "stage")
       && Object.keys(input).every(key => ["stage", "repo", "issue"].includes(key))
       && (definition?.actor === "planner" || definition?.actor === "owner/planner") && this.taskPlanner(task).includes(by);
-    if (by !== USER && by !== task.owner && by !== task.reviewer && !plannerStage && !syncRepair) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence; a stage planner may record stage identity");
+    if (!this.isPerson(by) && by !== task.owner && by !== task.reviewer && !plannerStage && !syncRepair) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence; a stage planner may record stage identity");
     // The spec identity is person-owned in enforce. No observation cache or restart can reopen a relink bypass.
     const specRelink = (task.sdlc?.repo !== undefined && next.repo !== task.sdlc.repo) || (task.sdlc?.issue !== undefined && next.issue !== task.sdlc.issue);
-    if (config.mode === "enforce" && by !== USER && specRelink) throw new PreEffectToolRefusal("only the person may relink an established repository or issue in enforce");
+    if (config.mode === "enforce" && !this.isPerson(by) && specRelink) throw new PreEffectToolRefusal("only the person may relink an established repository or issue in enforce");
     if (next.redFirst && input && typeof input === "object" && "redFirst" in input && !this.isPii(task) && !this.publicMetadataText(JSON.stringify(next.redFirst))) throw new PreEffectToolRefusal("red-first metadata matches a PII pattern; use private work");
     // #481 S1: entering a build stage in enforce needs the person's spec acceptance; the person may move any stage.
-    if (config.mode === "enforce" && by !== USER && next.stage !== task.sdlc?.stage && definition && canonicalStage(definition.base) === "build" && specState(next, undefined) === "missing") throw new PreEffectToolRefusal(this.specText(task, "missing", "blocked"));
-    if (config.mode === "enforce" && config.definitions && input && typeof input === "object" && "stage" in input && next.stage !== task.sdlc?.stage && by !== USER) {
+    if (config.mode === "enforce" && !this.isPerson(by) && next.stage !== task.sdlc?.stage && definition && canonicalStage(definition.base) === "build" && specState(next, undefined) === "missing") throw new PreEffectToolRefusal(this.specText(task, "missing", "blocked"));
+    if (config.mode === "enforce" && config.definitions && input && typeof input === "object" && "stage" in input && next.stage !== task.sdlc?.stage && !this.isPerson(by)) {
       const actor = definition?.actor;
       const acts = actor === "owner" ? by === task.owner : actor === "reviewer" ? by === task.reviewer : actor === "planner" ? this.taskPlanner(task).includes(by) : actor === "owner/planner" && (by === task.owner || this.taskPlanner(task).includes(by));
       if (!acts) throw new PreEffectToolRefusal(`lifecycle stage requires its ${actor ?? "unknown"} actor or the person`);
@@ -5537,7 +5550,7 @@ export class Tasks {
     };
   }
   async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown): Promise<Task> {
-    if (by !== USER) throw new PreEffectToolRefusal("only the person may accept a plan departure");
+    const actor = personOrConductor(by, this.personStepPorts, "accept a plan departure", "ahub sdlc accept-departure <task> <head> <reason...>");
     if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head) || typeof reason !== "string" || !reason.trim() || reason.length > 2048) throw new PreEffectToolRefusal("departure acceptance requires a full head and a bounded reason");
     const initial = this.need(id, false, true), identity = this.planIdentity(initial), scope = this.planScopeIdentity(initial), history = initial.history.length;
     const valid = () => { const now = this.need(id, false, true); if (isClosedTaskState(now.state) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length) throw new PreEffectToolRefusal("task changed during departure readback"); return now; };
@@ -5550,7 +5563,7 @@ export class Tasks {
     const note = sanitize(reason.replace(/\s+/g, " ").trim());
     const withheld = await this.withholds("note", note, initial); const current = valid();
     this.capturePlanRead(current, evidence);
-    const next = this.d.board.update(current.id, USER, "plan departure accepted", {}, note, { withheld: withheld || undefined, ...this.planObservation(current),
+    const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current),
       planDeparture: { generation: this.departureGeneration, scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] } });
     this.invalidatedPlanDepartures.delete(current.id);
     return next;
@@ -5582,7 +5595,8 @@ export class Tasks {
   private specText(task: Task, state: Exclude<SpecState, "current">, verb: "blocked" | "advice"): string { return this.specs.specText(task, state, verb); }
 
   /** The person's acceptance of the task's spec issue at its current body (#481 S1); identity and edit times only. */
-  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }): Task { return this.specs.acceptSpec(by, id, spec); }
+  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }): Task { return this.specs.acceptSpec(by, id, spec, personOrConductor(by, this.personStepPorts, "accept a spec", "ahub sdlc accept <task> --issue <n>")); }
+  private readonly personStepPorts: PersonStepPorts = { conductor: by => this.configuredManualConductor(by), rostered: by => this.d.bus.isRostered(by), privateTurn: by => this.d.privateTurn?.(by) };
   /** Opaque host proof only: a virtual receipt never changes the stored row or its flow. */
   private stagedSpec(by: PeerId, task: Task, token?: object, preEffect = true): Task { return this.specs.stagedSpec(by, task, token, preEffect); }
   /** Called only at an admitted outer write; later failures keep ordinary post-effect error semantics. */

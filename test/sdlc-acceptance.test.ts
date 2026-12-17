@@ -16,7 +16,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => { for (const c of cleanups.splice(0).reverse()) c(); });
 const EDITED = "2026-10-18T01:00:00Z", LATER = "2026-10-18T02:00:00Z";
 
-function rig(mode: SdlcMode, taskClass: TaskClass = "implement", scenario: { plannerReview?: boolean; capacity?: number; plannerScope?: import("../src/hub/cost-governance.ts").CostPlan } = {}) {
+function rig(mode: SdlcMode, taskClass: TaskClass = "implement", scenario: { conductor?: boolean; plannerReview?: boolean; capacity?: number; plannerScope?: import("../src/hub/cost-governance.ts").CostPlan } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-spec-")), board = new Board(join(dir, "hub.db")), notices: string[] = [];
   cleanups.push(() => { board.close(); rmSync(dir, { recursive: true, force: true }); });
   const issue = { lastEditedAt: EDITED as string | null, updatedAt: EDITED, fail: false };
@@ -30,7 +30,7 @@ function rig(mode: SdlcMode, taskClass: TaskClass = "implement", scenario: { pla
   };
   const config = sdlcConfig({ mode, required_checks: ["gate"] });
   const bus = new Bus({ batchMs: 0 });
-  const tasks = new Tasks({ board, bus, ...(scenario.plannerReview ? { roles: { claude: ["planner"] } } : {}), ...(scenario.capacity === undefined ? {} : { wipLimit: () => scenario.capacity! }), cwd: dir, project: "spec", routing: () => loadRouting(dir), notify: text => notices.push(text), sdlc: { config: () => config, gh } });
+  const tasks = new Tasks({ board, bus, ...(scenario.plannerReview ? { roles: { claude: ["planner"] } } : scenario.conductor ? { roles: { claude: ["conductor"] } } : {}), ...(scenario.capacity === undefined ? {} : { wipLimit: () => scenario.capacity! }), cwd: dir, project: "spec", routing: () => loadRouting(dir), notify: text => notices.push(text), sdlc: { config: () => config, gh } });
   const task = board.propose(USER, { title: "build it", class: taskClass });
   board.update(task.id, USER, "assigned", { owner: "codex", reviewer: USER });
   const accept = async () => { await tasks.specGate("codex", task.id); return scenario.plannerReview ? tasks.acceptReviewed("codex", task.id) : tasks.accept("codex", task.id); };
@@ -46,7 +46,7 @@ function rig(mode: SdlcMode, taskClass: TaskClass = "implement", scenario: { pla
 test("acceptance is the person's, stores identity and edit times only, and is dropped when the receipt is relinked", async () => {
   const r = rig("enforce");
   const edit = (await readSpecEdit("owner/repo", 7, r.gh))!;
-  expect(() => r.tasks.acceptSpec("codex", r.id, { repo: "owner/repo", issue: 7, edit })).toThrow("spec acceptance is the person's");
+  expect(() => r.tasks.acceptSpec("codex", r.id, { repo: "owner/repo", issue: 7, edit })).toThrow("only the person or the current configured conductor may accept a spec");
   expect(() => r.tasks.recordLifecycle("codex", r.id, { acceptance: { repo: "owner/repo", issue: 7, lastEditedAt: null, updatedAt: EDITED, acceptedAt: 1 } })).toThrow("unsupported");
   const accepted = await r.acceptSpec();
   expect(accepted.sdlc?.acceptance).toMatchObject({ repo: "owner/repo", issue: 7, lastEditedAt: EDITED, updatedAt: EDITED });
@@ -54,6 +54,27 @@ test("acceptance is the person's, stores identity and edit times only, and is dr
   expect(accepted.history.at(-1)).toMatchObject({ event: "spec accepted", by: USER });
   expect(() => r.tasks.acceptSpec(USER, r.id, { repo: "owner/repo", issue: 8, edit })).toThrow("links issue #7");
   expect(r.tasks.recordLifecycle(USER, r.id, { issue: 9 }).sdlc?.acceptance).toBeUndefined();
+});
+
+test("#2248 the configured conductor accepts a spec as itself on the person's instruction, and no other peer can", async () => {
+  const r = rig("enforce", "implement", { conductor: true });
+  const edit = (await readSpecEdit("owner/repo", 7, r.gh))!;
+  for (const peer of ["codex", "kimi"]) expect(() => r.tasks.acceptSpec(peer, r.id, { repo: "owner/repo", issue: 7, edit })).toThrow("only the person or the current configured conductor");
+  expect(r.board.get(r.id)!.sdlc?.acceptance).toBeUndefined();
+  const accepted = r.tasks.acceptSpec("claude", r.id, { repo: "owner/repo", issue: 7, edit });
+  expect(accepted.sdlc?.acceptance).toMatchObject({ repo: "owner/repo", issue: 7, lastEditedAt: EDITED });
+  const entry = accepted.history.at(-1)!;
+  expect(entry).toMatchObject({ event: "spec accepted", by: "claude" });   // AC4: the conductor, never user
+  expect(entry.note).toContain("run by the conductor on the person's instruction");
+  expect(() => r.tasks.acceptSpec("claude", r.id, { repo: "owner/repo", issue: 8, edit })).toThrow("links issue #7");   // the same validation as the person's run
+});
+
+test("#2248 a conductor in a private turn is refused before any effect", async () => {
+  const r = rig("enforce", "implement", { conductor: true });
+  const edit = (await readSpecEdit("owner/repo", 7, r.gh))!;
+  (r.tasks as unknown as { d: { privateTurn?: (peer: string) => boolean } }).d.privateTurn = peer => peer === "claude";
+  expect(() => r.tasks.acceptSpec("claude", r.id, { repo: "owner/repo", issue: 7, edit })).toThrow("private turn");
+  expect(r.board.get(r.id)!.sdlc?.acceptance).toBeUndefined();
 });
 
 test("enforce refuses build entry until the spec is accepted, and again after a body edit; comments do not count", async () => {
@@ -160,7 +181,7 @@ test("specState reads only the stored identity and the body edit time", () => {
   expect(specState({ ...receipt, issue: 8 }, undefined)).toBe("missing");
 });
 
-test("ahub sdlc accept is refused to agent shells and live tests", () => {
-  expect(classifyPeerCommand("sdlc", ["accept", "5", "--issue", "7"])).toBe("console");
+test("ahub sdlc accept is the conductor's in an agent shell and still refused to live tests", () => {
+  expect(classifyPeerCommand("sdlc", ["accept", "5", "--issue", "7"])).toBe("conductor");
   expect(liveTestRefusal("sdlc", ["accept", "5", "--issue", "7"])).toBe(true);
 });

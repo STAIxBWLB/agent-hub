@@ -49,12 +49,12 @@ test("#481 S2 accept-departure closes the control port after a refused write", a
   const result = await run(["accept-departure", "1", head, "reviewed departure"], false);
   expect(result.error).toBe("departure refused"); expect(result.closed).toBe(1);
 });
-test("#481 S2 departure acceptance remains person-only including live-test delegation", () => {
+test("#481 S2 departure acceptance is the person's or the conductor's, and live-test delegation is still refused (#2248)", () => {
   const args = ["accept-departure", "1", head, "reason"];
-  expect(classifyPeerCommand("sdlc", args)).toBe("console");
+  expect(classifyPeerCommand("sdlc", args)).toBe("conductor");
   expect(liveTestRefusal("sdlc", args)).toBe(true);
   expect(liveTestRefusal("sdlc", ["status", "1"])).toBe(false);
 });
 test("#481 S2 help states exact person-only departure acceptance syntax", () => {
-  expect(HELP.find(row => row.usage === "ahub sdlc accept-departure <task> <head> <reason...>")?.description).toContain("person only");
+  expect(HELP.find(row => row.usage === "ahub sdlc accept-departure <task> <head> <reason...>")?.description).toContain("person, or the configured conductor on the person's instruction");
 });
