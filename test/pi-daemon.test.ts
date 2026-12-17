@@ -1991,9 +1991,8 @@ test("#2247 live, unknown and restored owners without a PID never get unusable r
   }
 }, 20_000);
 
-test("#2247 console admission rechecks approvals and lifecycle holds even after a valid preview", async () => {
+async function piReceiptControl() {
   const { dispatchControlMessage } = await import("../src/hub/control/dispatch.ts");
-  const { checkPiReplacement, piReceiptRefusal } = await import("../src/hub/control/pi-receipts.ts");
   type Scope = import("../src/hub/control/scope.ts").DaemonScope;
   type Message = import("../src/hub/control/scope.ts").ControlMessage;
   const h = await pendingPiReceipts();
@@ -2002,20 +2001,61 @@ test("#2247 console admission rechecks approvals and lifecycle holds even after 
   cleanup.push(() => ledger.close());
   const approvals = new Map<string, { peer: string }>();
   const ports = {
-    bus: h.daemon.bus, permissions: approvals, piReceiptLedgers: new Map([["pi", ledger]]),
+    bus: h.daemon.bus, permissions: approvals, permissionChanges: new Map<string, Promise<void>>(), piReceiptLedgers: new Map([["pi", ledger]]),
     definitionOf: () => ({ start: { daemonPort: "pi-rpc" }, kind: "pi" }), membershipAllowed: () => true,
     recoveryActive: () => false, stopping: false, starting: new Map(), requestedPeerStops: new Set(), rosterChanging: undefined,
   };
   const scope = ports as unknown as Scope;
-  const send = (msg: Record<string, unknown>, instructed = false, target = scope) => {
-    const replies: Record<string, unknown>[] = [];
+  const dispatch = (msg: Record<string, unknown>, reply: Message["reply"], instructed = false, target = scope) =>
     dispatchControlMessage(target, {
       c: { authed: true, role: "console", ...(instructed ? { instructed: {} } : {}) } as Message["c"],
-      sock: {} as Message["sock"], msg: { t: "pi_receipts", peer: "pi", rid: 1, ...msg }, reply: body => { replies.push(body); },
+      sock: {} as Message["sock"], msg: { t: "pi_receipts", peer: "pi", rid: 1, ...msg }, reply,
     });
+  const send = (msg: Record<string, unknown>, instructed = false, target = scope) => {
+    const replies: Record<string, unknown>[] = [];
+    dispatch(msg, body => { replies.push(body); }, instructed, target);
     expect(replies).toHaveLength(1);
     return replies[0]!;
   };
+  return { h, ledger, approvals, ports, scope, send, dispatch };
+}
+
+test("#2247 a failed confirmation reply after commit never reports a storage refusal", async () => {
+  const { h, ledger, send, dispatch } = await piReceiptControl();
+  const { fingerprint } = send({});
+  const replies: Record<string, unknown>[] = [];
+  dispatch({ confirm: fingerprint }, body => {
+    replies.push(body);
+    if (body.ok) throw new Error("send failed");
+  });
+  expect(ledger.unsettledCount).toBe(0);
+  expect(h.db.query("SELECT * FROM pi_receipt_abandonments").all()).toHaveLength(2);
+  expect(replies).toEqual([
+    expect.objectContaining({ ok: true, count: 2, abandoned: true }),
+    expect.objectContaining({ ok: false, outcome: "unknown", error: expect.stringContaining("pi_receipt_abandonments") }),
+  ]);
+  expect(replies[1]!.error).not.toContain("selection changed");
+}, 20_000);
+
+test("#2247 a permission change blocks both Pi receipt requests until that peer settles", async () => {
+  const { h, ports, scope, send } = await piReceiptControl();
+  const { piReceiptRefusal } = await import("../src/hub/control/pi-receipts.ts");
+  const { fingerprint } = send({});
+  ports.permissionChanges.set("pi", Promise.resolve());
+  const preview = send({}), confirmation = send({ confirm: fingerprint });
+  expect([preview.ok, confirmation.ok]).toEqual([false, false]);
+  expect(piReceiptRefusal(scope, "pi", h.previous)).not.toContain("--abandon-receipts");
+  expect(h.db.query("SELECT * FROM pi_receipt_abandonments").all()).toEqual([]);
+  ports.permissionChanges.delete("pi");
+  ports.permissionChanges.set("other", Promise.resolve());
+  expect(send({}).fingerprint).toBe(fingerprint);
+  expect(send({ confirm: fingerprint })).toMatchObject({ ok: true, count: 2, abandoned: true });
+}, 20_000);
+
+test("#2247 console admission rechecks approvals and lifecycle holds even after a valid preview", async () => {
+  const { h, ledger, approvals, ports, scope, send } = await piReceiptControl();
+  const { checkPiReplacement, piReceiptRefusal } = await import("../src/hub/control/pi-receipts.ts");
+  type Scope = import("../src/hub/control/scope.ts").DaemonScope;
   const { fingerprint } = send({});
   expect(fingerprint).toBeString();
   expect(send({ confirm: fingerprint }, true).ok).toBe(false);

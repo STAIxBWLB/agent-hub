@@ -360,6 +360,7 @@ export interface DaemonScope {
   readonly pendingPermissionDefaults: Map<string, string>;
   readonly pendingReviewObserverInputs: Map<string, { deliveryKey: string; outputKey?: string; turnId?: string; reviewHoldTurnId?: string; inputId?: string; awaitingTurn?: boolean; held: boolean; reviewInputScoped: boolean; heldSameTurnAtAdmission?: boolean; anchoredSubmission?: boolean; unboundReviewInput?: true; } & { previous?: { deliveryKey: string; outputKey?: string; turnId?: string; reviewHoldTurnId?: string; inputId?: string; awaitingTurn?: boolean; held: boolean; reviewInputScoped: boolean; heldSameTurnAtAdmission?: boolean; anchoredSubmission?: boolean; unboundReviewInput?: true; }; sessionHash?: string; durableSessionHash?: string; heldSameTurnAtAdmission?: boolean; }>;
   readonly permissionChange: (peer: unknown, action: () => Promise<Record<string, unknown>>, wait?: boolean) => Promise<Record<string, unknown>>;
+  readonly permissionChanges: ReadonlyMap<string, Promise<void>>;
   readonly permissionDisplay: (id: string, peer: PeerAdapter | undefined) => string;
   readonly permissionModeSources: Map<string, string>;
   readonly permissionModes: Map<string, "ask" | "ask-when-needed" | "never-ask">;

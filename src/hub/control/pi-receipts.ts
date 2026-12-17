@@ -1,4 +1,5 @@
 import { isPiPeer, type PiPeer } from "../../adapters/pi.ts";
+import { toolWriteUnknownReply } from "../tool-request.ts";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
 
 const replacementRefusal = "Pi replacement requires an existing offline, settled owner with no live/unknown process, tools, receipts or approvals";
@@ -16,7 +17,8 @@ function canAbandon(scope: DaemonScope, peer: string, owner: PiPeer): boolean {
   const definition = scope.definitionOf(peer);
   return definition?.start.daemonPort === "pi-rpc" && definition.kind === peer && owner.mode === "tui" && owner.replacementReady && !approvalPending(scope, peer)
     && !scope.stopping && !scope.recoveryActive() && scope.membershipAllowed(peer)
-    && scope.rosterChanging !== peer && !scope.requestedPeerStops.has(peer) && !scope.piReceiptLedgers.get(peer)?.inFlight;
+    && scope.rosterChanging !== peer && !scope.requestedPeerStops.has(peer) && !scope.permissionChanges.has(peer)
+    && !scope.piReceiptLedgers.get(peer)?.inFlight;
 }
 
 function receiptAdvice(scope: DaemonScope, peer: string, owner: PiPeer): string | undefined {
@@ -63,11 +65,21 @@ export function piReceiptsMessage(scope: DaemonScope, { c, msg, reply }: Control
     return refuse("Pi receipts require an offline TUI with a verified owner exit, no active tools or approvals, and no lifecycle change in progress");
   }
   // Synchronous through commit. The actor comes from console admission, never the request.
+  let result: Record<string, unknown>;
   try {
-    if (confirm === undefined) return reply({ ok: true, ...ledger.previewAbandonment(), abandoned: false });
-    const sessions = ledger.abandon(confirm, "user", Date.now());
-    reply({ ok: true, count: sessions.reduce((n, row) => n + row.count, 0), sessions, abandoned: true });
+    if (confirm === undefined) result = { ok: true, ...ledger.previewAbandonment(), abandoned: false };
+    else {
+      const sessions = ledger.abandon(confirm, "user", Date.now());
+      result = { ok: true, count: sessions.reduce((n, row) => n + row.count, 0), sessions, abandoned: true };
+    }
   } catch {
-    refuse("Pi receipt selection changed or storage is unavailable. Inspect the ledger and list the pending receipts again.");
+    return refuse("Pi receipt selection changed or storage is unavailable. Inspect the ledger and list the pending receipts again.");
+  }
+  if (confirm === undefined) return reply(result);
+  // The audit already committed. Never turn a failed send into a storage refusal.
+  try { reply(result); }
+  catch {
+    try { reply(toolWriteUnknownReply(msg)); }
+    catch { /* A lost connection or a timeout gives the client the same unknown outcome. */ }
   }
 }

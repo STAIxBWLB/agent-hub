@@ -4079,6 +4079,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get pendingPermissionDefaults() { return pendingPermissionDefaults; },
     get pendingReviewObserverInputs() { return pendingReviewObserverInputs; },
     get permissionChange() { return permissionChange; },
+    get permissionChanges() { return permissionChanges; },
     get permissionDisplay() { return permissionDisplay; },
     get permissionModeSources() { return permissionModeSources; },
     get permissionModes() { return permissionModes; },
