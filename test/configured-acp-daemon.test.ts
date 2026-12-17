@@ -345,3 +345,17 @@ test("concurrent configured ACP starts never join a different requested native s
     expect(f.records().filter(row => row.method === "session/load")).toEqual([]);
   } finally { await f.close(); }
 }, 20_000);
+
+test("#2270 configured ACP exposes only safe recovery guidance for an unproven load", async () => {
+  const f = await fixture({ on: true });
+  try {
+    const result = await f.client.request({ t: "start", peer: "fixture", args: { sessionId: "private-saved-id" } });
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("session/load");
+    expect(result.error).toContain("returned no usable ID");
+    expect(result.error).toContain("without --session-id");
+    expect(result.error).not.toContain("private-saved-id");
+    expect(f.records().map(row => row.method)).toEqual(["initialize", "session/load"]);
+    expect(f.daemon.bus.stateOf("fixture")).toBe("offline");
+  } finally { await f.close(); }
+}, 20_000);

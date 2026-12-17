@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { configuredAcpDefinitions } from "../src/adapters/configured-acp.ts";
+import { loadPresets, presetDeclaration } from "../src/adapters/presets.ts";
 
 const config = () => ({ transport: "acp", command: "fixture-agent", args: ["stdio"], displayName: "Fixture ACP", roles: ["implementer"] });
 const compile = (declarations: unknown) => configuredAcpDefinitions(declarations, []);
@@ -25,4 +26,16 @@ test("an empty permission map compiles exactly like an omitted one (unmanaged)",
   const [omitted] = compile({ fixture: config() }), [empty] = compile({ fixture: { ...config(), permission: {} } });
   expect(empty!.permission.genericAcp).toEqual(omitted!.permission.genericAcp);
   expect(empty!.permission.genericAcp).not.toHaveProperty("modes");
+});
+
+test("#2270 every configured ACP kind retains the exact session/load identity guard", () => {
+  const custom = { ...config(), identity: { name: "Fixture", version: "1" } };
+  const declarations = Object.fromEntries(loadPresets().filter(row => row.acp).map(row => [row.id, presetDeclaration(row, row.executable, "1.0.0")]));
+  const definitions = compile({ ...declarations, fixture: custom });
+  expect(definitions).toHaveLength(Object.keys(declarations).length + 1);
+  for (const definition of definitions) {
+    const peer = definition.start.create!({ instance: definition.kind, projectRoot: "/fixture", stateDir: "/state", kindConfig: {}, permission: "ask",
+      mcpServers: [], daemon: { acp: { cwd: "/fixture", cmd: [], requireLoadSessionEcho: false } } });
+    expect(peer).toMatchObject({ opts: { requireLoadSessionEcho: true } });
+  }
 });
