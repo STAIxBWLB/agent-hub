@@ -428,7 +428,7 @@ test("enabled managed plan schemas advertise cost scopes across profiles without
   const off = profileTaskTools("dev").find(tool => tool.name === "hub_task_propose")!.inputSchema.properties.plan as { properties: Record<string, unknown> };
   expect(off.properties).not.toHaveProperty("review");
   expect(PLANNER_REVIEW_TOOLS.find(tool => tool.name === "hub_plan_review")!.inputSchema.properties.review).toBeDefined();
-  expect(classifyPeerCommand("sdlc", ["plan-review", "1", "0", "scope", "--review", "full", "--reviewers", "1", "--ci", "full"])).toBe("console");
+  expect(classifyPeerCommand("sdlc", ["plan-review", "1", "0", "scope", "--review", "full", "--reviewers", "1", "--ci", "full"])).toBe("conductor");   // #2248
   expect(liveTestRefusal("sdlc", ["plan-review", "1", "0", "scope", "--review", "full", "--reviewers", "1", "--ci", "full"])).toBe(true);
 });
 
