@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ACTION_CLASSES, classifyAction, type ActionClass } from "../src/hub/action-class.ts";
+import { shellCommandTargets } from "../src/hub/shell-targets.ts";
+import { nativeProtectedWriteReason } from "../src/hub/native-write-policy.ts";
 
 const root = "/work/project";
 const cases: Array<[string, ActionClass[]]> = [
@@ -497,3 +502,192 @@ for (const [command, expected] of r3Cases) {
     expect(classifyAction("Bash", { command }, root)).toEqual(expected);
   });
 }
+
+test("#1280 shell redirect targets: writes records > and >> while outputs keeps the destroy rule's targets", () => {
+  const targets = (command: string, start: string[] = [""]) => { const found = shellCommandTargets("Bash", { command }, start); return found && { writes: found.writes.map(item => item.target), words: found.words.map(item => item.target) }; };
+  // `>` and `>|` are writes and stay outputs of the destroy rule; `>>` was never an output and is a write now.
+  expect(targets("printf x > a.txt")).toEqual({ writes: ["a.txt"], words: ["printf", "x"] });
+  expect(targets("printf x >| a.txt")).toEqual({ writes: ["a.txt"], words: ["printf", "x"] });
+  expect(targets("printf x >> a.txt")).toEqual({ writes: ["a.txt"], words: ["printf", "x"] });
+  // A read redirect names no write; a substitution's own writes count.
+  expect(targets("cat < a.txt")).toEqual({ writes: [], words: ["cat"] });
+  // A substitution's words are judged too, and the outer word that held it is opaque.
+  // An expansion word is a shape the checker does not read, so the whole line is unverified (allowlist, #1280 round 5).
+  expect(targets("echo $(printf y > b.txt)")).toBeUndefined();
+  // An expansion is opaque, not a path the policy may read.
+  expect(targets('printf x > "$TARGET"')).toBeUndefined();
+  // Only a shell call has shell targets, and an unreadable command has none.
+  expect(shellCommandTargets("Write", { file_path: "a.txt" })).toBeUndefined();
+  expect(targets(`printf x > a.txt; ${"#".repeat(17_000)}`)).toBeUndefined();
+});
+
+test("#1280 shell targets: an unreadable form and a nested shell wrapper are both judged", () => {
+  const targets = (command: string, start: string[] = [""]) => { const found = shellCommandTargets("Bash", { command }, start); return found && { writes: found.writes.map(item => item.target), words: found.words.map(item => item.target) }; };
+  // The tokenizer stops at a here-document, so what follows it is a prefix, never a full parse: the line is unverified.
+  expect(targets("cat <<EOF\nx\nEOF\nprintf x > .git/config")).toBeUndefined();
+  expect(targets("printf x > a.txt\nprintf y > b.txt")).toEqual({ writes: ["a.txt", "b.txt"], words: ["printf", "x", "y"] });
+  // A wrapper's own string is read like classifyAction already reads it.
+  expect(targets("sh -c 'printf x > .git/config'")?.writes).toEqual([".git/config"]);
+  expect(targets("bash -lc 'printf x >> .agenthub/config.json'")?.writes).toEqual([".agenthub/config.json"]);
+  expect(targets("sh -c 'cat normal.txt'")).toEqual({ writes: [], words: ["sh", "-c", "cat normal.txt", "cat", "normal.txt"] });
+  // Two wrappers are read too; deeper than the classifier reads is unverified rather than assumed clean.
+  expect(targets(`sh -c "sh -c 'printf x > .git/config'"`)?.writes).toEqual([".git/config"]);
+  expect(targets(`sh -c "sh -c 'sh -c \\"printf x > .git/config\\"'"`)).toBeUndefined();
+});
+
+test("#1280 shell targets: a wrapper option or script it cannot read past is unverified", () => {
+  const targets = (command: string, start: string[] = [""]) => { const found = shellCommandTargets("Bash", { command }, start); return found && { writes: found.writes.map(item => item.target), words: found.words.map(item => item.target) }; };
+  // A no-argument option before -c is skipped, so the script is still read.
+  expect(targets("sh -x -c 'printf x > .git/config'")?.writes).toEqual([".git/config"]);
+  expect(targets("bash -e -o pipefail -c 'printf x > .git/config'")?.writes).toEqual([".git/config"]);
+  expect(targets("sh -x -c 'cat normal.txt'")).toEqual({ writes: [], words: ["sh", "-x", "-c", "cat normal.txt", "cat", "normal.txt"] });
+  // An unknown long option, a script run from a file, and a wrapper with no script are unread: unverified, never "no target".
+  expect(targets("bash --posix -c 'printf x > .git/config'")).toBeUndefined();
+  expect(targets("sh build.sh")).toBeUndefined();
+  expect(targets("sh -c")).toBeUndefined();
+});
+
+test("#1280 shell targets: a substitution past the nesting cutoff is unverified", () => {
+  const targets = (command: string, start: string[] = [""]) => { const found = shellCommandTargets("Bash", { command }, start); return found && { writes: found.writes.map(item => item.target), words: found.words.map(item => item.target) }; };
+  expect(targets("echo $(printf x > .git/config)")).toBeUndefined();
+  expect(targets("echo $(echo $(echo $(echo $(printf x > .git/config))))")).toBeUndefined();
+  expect(targets("echo $(echo $(echo $(echo $(echo $(printf x > .git/config)))))")).toBeUndefined();
+});
+
+test("#1280 a command word the policy cannot resolve asks instead of passing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-word-policy-"));
+  try {
+    mkdirSync(join(dir, ".git"));
+    symlinkSync(join(dir, ".git", "new-config"), join(dir, "dangling"));
+    // A dangling alias of a protected path is a resolution error in word mode: it asks rather than passing unread.
+    expect(nativeProtectedWriteReason("Bash", { command: "cp normal.txt dangling" }, dir, false, [])?.decision).toBe("force_ask");
+    // Ordinary words — flags, plain names, a name that does not exist yet — still resolve, so they pass as before.
+    for (const command of ["cp normal.txt normal-copy.txt", "printf x > new-file.txt", "git status", "ls -la", "echo x", "cat missing.txt"]) {
+      expect(nativeProtectedWriteReason("Bash", { command }, dir, false, []), command).toBeUndefined();
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 shell targets: each command is judged under the cwd its line reached", () => {
+  const root = "/work/project";
+  const writes = (command: string) => shellCommandTargets("Bash", { command }, [root])?.writes;
+  // A literal cd retains both outcomes (it may fail) and flows into the next command of the line.
+  expect(writes("cd subdir && printf x >> ../.git/config")).toEqual([{ target: "../.git/config", cwds: [root, `${root}/subdir`] }]);
+  // An unknown cd, and pushd/popd, leave the rest of the line in a directory the hub cannot settle.
+  expect(shellCommandTargets("Bash", { command: `cd "$X" && echo x >> .git/config` }, [root])).toBeUndefined();
+  expect(writes("pushd sub; echo x > ../.git/config")).toEqual([{ target: "../.git/config", cwds: [root, ""] }]);
+  // A wrapper's own string starts from its holder's cwd, and its cd does not flow back out.
+  expect(writes(`sh -c 'cd sub && echo x >> ../.git/config'`)).toEqual([{ target: "../.git/config", cwds: [root, `${root}/sub`] }]);
+  // A substitution's cd stays inside it: the outer redirect keeps the outer cwd.
+  expect(shellCommandTargets("Bash", { command: "echo $(cd sub; pwd) > .git/config" }, [root])).toBeUndefined();
+  // A program-level directory switch moves files where the shell's cwd does not, so the line is unread.
+  expect(shellCommandTargets("Bash", { command: "git -C .. config user.name x" }, [root])).toBeUndefined();
+});
+
+test("#1280 native shell policy asks for inline programs, including wrapped interpreters", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-inline-"));
+  try {
+    mkdirSync(join(dir, ".git"));
+    // These are policy inputs only. No command or interpreter runs.
+    const policy = (command: string) => nativeProtectedWriteReason("run_shell_command", { command, cwd: dir }, dir, false, []);
+    for (const command of [
+      `bun -e "require('fs').writeFileSync('.git/config','x')"`,
+      `python3 -c "open('.git/config','w').write('x')"`,
+      "python -c pass", "env X=1 /usr/bin/python3 -Ic pass", "sudo -u user node --eval=1",
+      "exec bun -p 1", "node -e1", "node --print 1", "deno eval 1", "deno --eval 1", "perl -e 1", "ruby -e 1",
+      "custom-runner --eval=1", "env /opt/bin/custom-runner -c pass", "sudo --unknown python3 -c pass",
+      "dash -c 'printf x > .git/config'", "sh -c 'python3 -c pass'", "echo x | xargs python3 -c pass",
+      "exec echo hello", "env X=1 xargs echo",
+    ]) {
+      expect(policy(command)?.decision, command).toBe("force_ask");
+    }
+    expect(policy("python3 tool.py")).toBeUndefined();
+    expect(policy("env X=1 python3 tool.py")).toBeUndefined();
+    expect(policy("mkdir -p sub && grep -e needle input.txt | wc -c")).toBeUndefined();
+    expect(policy("python3 .git/config")?.decision).toBe("force_ask");
+    expect(policy("printf x 1<> .git/config")?.decision).toBe("force_ask");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 native shell policy never checks a supplied cwd against a different directory", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-shell-base-"));
+  try {
+    const root = join(dir, "project");
+    mkdirSync(root);
+    const policy = (cwd: string, command: string) => nativeProtectedWriteReason("run_shell_command", { command, cwd }, root, true, ["ro.txt"])?.decision;
+    const sub = join(root, "sub");
+    mkdirSync(sub);
+    expect(policy(sub, "cd -P .. && printf x > ro.txt")).toBe("force_ask");
+    expect(policy(sub, "printf x > ../GEMINI.md")).toBe("deny");
+    expect(policy(sub, "printf x > ../ro.txt")).toBe("deny");
+    expect(policy(sub, "printf x > ../ordinary.txt")).toBeUndefined();
+    for (const name of ["sub$x", "sub`x"]) {
+      const cwd = join(root, name);
+      mkdirSync(cwd);
+      expect(policy(cwd, "printf x > ../GEMINI.md"), name).toBe("force_ask");
+      expect(policy(cwd, "printf x > ../ro.txt"), name).toBe("force_ask");
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 agy asks about attached operands even when a wrapper consumes the option", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-operands-"));
+  try {
+    // Policy inputs only. The programs never run.
+    for (const command of [
+      "dd if=ordinary of=.git/config", "dd of=ro.txt", "git config --file=.git/config user.name x",
+      "env X=1 git config --file=GEMINI.md user.name x", "time --output=.git/config echo ok",
+      "time -o.git/config echo ok", "sh -c 'dd of=.git/config'",
+    ]) {
+      expect(nativeProtectedWriteReason("Bash", { command }, dir, true, ["ro.txt"])?.decision, command).toBe("force_ask");
+    }
+    expect(nativeProtectedWriteReason("Bash", { command: "env X=1 python3 tool.py" }, dir, true, [])).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 agy cannot assume a literal cd when CDPATH can redirect it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-cdpath-"));
+  const original = process.env.CDPATH;
+  try {
+    delete process.env.CDPATH;
+    mkdirSync(join(dir, ".agents/plugins"), { recursive: true });
+    for (const command of [
+      "CDPATH=.agents cd plugins && printf x > agent-hub/hooks.json",
+      "export CDPATH=.agents; cd plugins && printf x > agent-hub/hooks.json",
+      "env CDPATH=.agents sh -c 'cd plugins && printf x > agent-hub/hooks.json'",
+    ]) {
+      expect(nativeProtectedWriteReason("Bash", { command }, dir, false, [])?.decision, command).toBe("force_ask");
+    }
+    process.env.CDPATH = ".agents";
+    expect(nativeProtectedWriteReason("Bash", { command: "cd plugins && printf x > agent-hub/hooks.json" }, dir, false, [])?.decision).toBe("force_ask");
+    expect(nativeProtectedWriteReason("Bash", { command: "cd ./plugins && printf x > ordinary" }, dir, false, [])).toBeUndefined();
+  } finally {
+    if (original === undefined) delete process.env.CDPATH; else process.env.CDPATH = original;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#1280 agy checks input redirects like other named paths and still denies protected output", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-input-"));
+  try {
+    const policy = (command: string) => nativeProtectedWriteReason("Bash", { command }, dir, true, ["ro.txt"]);
+    expect(policy("cat < .git/config")).toEqual(policy("cat .git/config"));
+    expect(policy("cd sub && cat 0< ../ro.txt")?.decision).toBe("force_ask");
+    expect(policy("sh -c 'cat < GEMINI.md'")?.decision).toBe("force_ask");
+    expect(policy("cat < .git/config > GEMINI.md")?.decision).toBe("deny");
+    expect(policy("cat < ordinary")).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 shell cwd: a literal cd past the candidate cap asks instead of dropping the new directory", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-cwd-cap-"));
+  try {
+    mkdirSync(join(dir, ".git"));
+    // Seven literal cds grow the candidate set to the 128 cap, so the eighth cannot keep every branch: the line is unsettled and asks.
+    const deep = "cd a; cd b; cd c; cd d; cd e; cd f; cd g; cd sub && printf x >> ../../../../../../../../.git/config";
+    expect(nativeProtectedWriteReason("Bash", { command: deep }, dir, false, [])?.decision).toBe("force_ask");
+    // Under the cap the shape is unchanged: the cd is kept and the target is judged where it lands.
+    expect(shellCommandTargets("Bash", { command: "cd sub && printf x >> t.txt" }, [dir])?.writes).toEqual([{ target: "t.txt", cwds: [dir, `${dir}/sub`] }]);
+    expect(nativeProtectedWriteReason("Bash", { command: "cd sub && printf x >> t.txt" }, dir, false, [])).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

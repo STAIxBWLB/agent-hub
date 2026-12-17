@@ -870,10 +870,27 @@ install or pin update. It records an existing matching version without
 reinstalling it. Each version stays under `<hub home>/agents/pi/<version>/`, so
 an already running Pi keeps its executable.
 
-When `pi.cmd` is omitted, the hub starts the selected install. An explicit
-`pi.cmd` takes precedence. The command writes no project configuration. The
-doctor and CLI watch report the Pi version on PATH, the hub pin and the newest
-verified version. `ahub agents --json` reports the executable the hub selects.
+The install receipt checks the running project's release against its own Pi
+compatibility table. With a verified pin and no `pi.cmd` override, the next Pi
+start uses the pin without a hub restart. Exit a running TUI in its terminal
+before relaunching with `ahub pi`. For headless Pi, run `ahub stop pi` and then
+`ahub pi --headless`. If the runtime does not verify the version, follow the
+receipt's upgrade command. An unreachable hub or missing release table leaves
+adoption unconfirmed. The pin remains installed in either case.
+
+An explicit `pi.cmd` takes precedence. Remove a local override with
+`ahub settings edit config.local.json remove pi.cmd`. If an untracked
+`.agenthub/config.json` also sets it, remove the key there too. After manual
+edits or an unconfirmed reload, run `ahub settings reload` and confirm the
+change. When targeting another project, copy the receipt's `--project` prefix
+for each command.
+
+The live `agentDrift` list drops warnings for superseded commands immediately.
+Reloading a command schedules a fresh check. A version mismatch from the
+selected pin itself remains visible.
+`ahub agents install pi` writes no project configuration. The doctor and CLI
+watch report the Pi version on PATH, the hub pin and the newest verified
+version. `ahub agents --json` reports the executable the hub selects.
 
 Before Pi is offered work as an owner, the hub checks that the selected model
 route answered within the last four minutes (#1973). In 0.61.0 the selection
@@ -2633,7 +2650,7 @@ stays the default until an evaluation says otherwise (`docs/cooperbench.md`).
 
 ## Always-ask action policy foundation (#636)
 
-The classifier, local configuration and session budget counter decide. The managed Claude PreToolUse hook (including the headless Claude implementer, #525-4), ACP permission requests with a host gate, received Codex command approval requests, and the hub-owned local/Pi tool boundary consume the same policy. Jcode still has no hub pre-tool approval path and remains listed as not enforceable. A default-on policy adds a pre-tool check only where the hub sees the call before it runs, and each peer's status row says whether it does.
+The classifier, local configuration and session budget counter decide. The managed Claude PreToolUse hook (including the headless Claude implementer, #525-4), agy's managed native PreToolUse hook, ACP permission requests with a host gate, received Codex command approval requests, and the hub-owned local/Pi tool boundary consume the same policy. Jcode still has no hub pre-tool approval path and remains listed as not enforceable. A default-on policy adds a pre-tool check only where the hub sees the call before it runs, and each peer's status row says whether it does.
 
 What is enforced, and where it is not:
 
@@ -2642,6 +2659,7 @@ What is enforced, and where it is not:
 | Claude (`ahub claude`) | the managed PreToolUse hook returns `ask` for a classed call in `ask`, `ask-when-needed` and `never-ask` alike, and `ask` beats every allow the hook would add | a session with no hub permission hook, or one whose attached session has not yet run it (the launch record outlives the process, so it proves nothing alone: the status row says `no live Claude session has run the hub permission hook yet`); an `--unattended` launch (`--dangerously-skip-permissions` skips every permission check, hooks included); a hub that cannot answer the hook leaves Claude's own policy |
 | Kimi and other hub-owned ACP peers with a host approval gate (headless) | `session/request_permission` for a classed call is never auto-approved (not even for a hub-owned tool title), carries `Action approval (<classes>): <command>`, withholds `allow_always`, and under `ahub --unattended` still waits for a person and expires as a denial | a peer in its native `ask-when-needed` (`yolo`) or `never-ask` (`auto`) mode: Kimi sends no request for a call that mode allows, so the hub cannot see it; the status row says `its native mode never-ask sends no request for a call it allows`. Switch the peer to `ask` to enforce. A request whose payload the agent did not report is not classed (unknown follows the mode) |
 | Claude headless implementer | the managed hook asks for classed calls, and the current-child-bound prompt tool accepts only a person's allow-once or denial; ask and ask-when-needed retain their native requirements | an idle/offline implementer without a current child; never-ask and unattended are refused at startup |
+| agy | the managed native PreToolUse hook returns `force_ask` for a classed call; it returns `deny` for a protected path the call writes (a `write_file`/`edit_file` target or a shell redirect target, an outside-project hard link included) and `force_ask` for a command that only names a protected path or whose write targets it cannot read, each reason naming the next step | always-ask remains not enforceable: workspace hooks fail open and native prompt enforcement is unverified; without a live native pre-tool hook session the native policy remains authoritative |
 | Codex app-server | received command approval RPCs (v2 command execution or legacy exec) are classed before reaching the TUI; a classed request offers only allow-once/deny and an explicit bounded class-budget choice | status conservatively says not enforceable: native policy can execute without emitting an approval request; never-ask sends approvalPolicy never. writeStdin, absent/unknown payloads, file-change and permission-profile requests retain native handling |
 | Local worker and Pi | every model tool call is classed at the host permit boundary before never-ask, ask-when-needed or Pi's tool-wide grant; unattended never answers a classed request. Pi replayed call ids return the stored result without spending again | an offline local worker or Pi without a verified live bridge; Pi's verified person-authored idle shell remains the person's command, not a model tool call |
 | Jcode | no hub pre-tool approval path | always-ask not enforceable; its unmanaged native policy remains authoritative |
@@ -6807,7 +6825,7 @@ Antigravity is optional and off roster by default. Use `ahub roster add agy`, th
 
 The launcher writes exactly `plugin.json`, `mcp_config.json` and `hooks.json` in `.agents/plugins/agent-hub/`, refusing linked or foreign entries before any write, and removes only its own matching files when the TUI ends. It never writes project-level `.agents/hooks.json` or the person's `~/.gemini` settings. Run `ahub init` afterwards to ignore the untracked plugin directory; a tracked plugin is written with a warning. The native model sees the hub tools under the server name `agent-hub_agent-hub`.
 
-Like Kimi's TUI, agy is pull-only: it reads `hub_inbox` and shares results with `hub_send`, messages do not interrupt it, and automatic routing never picks it. Its roles are capped at implementer and verifier; a plan or review assignment and PII work are refused. Native permissions are unmanaged, with no hub sandbox, hub permission mode, quota source or session resume. Plugin hooks bound to that launch carry the hub's turn facts and report each completed native turn. When messages wait at a model boundary (`SessionStart`, `PreInvocation`), the hook adds one count-only line asking it to call `hub_inbox`, never a body or sender (#1280). A native read is recorded as a peer `Read` fact: `view_file` (`AbsolutePath`) in 1.4.2 and `read_file` (`Path`) in 1.4.3; a `StartLine`/`EndLine` range counts as a partial read, never a whole-file view (#555). The live TUI/account leg is unverified ([T0 receipt](verification/2026-10-19-agy-p1-t0.md)). The 1.4.3 T0 re-run keeps 1.4.3 unverified: its `call_mcp_tool` schema and native tool names changed, and the TUI attaches the hub tools only from the second model turn ([1.4.3 receipt](verification/2026-10-21-agy-1.4.3-t0.md), #607).
+Like Kimi's TUI, agy is pull-only: it reads `hub_inbox` and shares results with `hub_send`, messages do not interrupt it, and automatic routing never picks it. Its roles are capped at implementer and verifier; a plan or review assignment and PII work are refused. Native permissions are unmanaged, with no hub sandbox, hub permission mode, quota source or session resume. Plugin hooks bound to that launch carry the hub's turn facts, report each completed native turn, emit `systemMessage` notices at model boundaries, surface `update_steps` active step titles as `DOING`, and return `PreToolUse` `deny`/`force_ask` policy decisions for protected paths (`.git`, `.agenthub`, project agent config directories, protected instruction files including `GEMINI.md`, hard-linked project targets, and `data.readonly`) and `always_ask` action classes (`run_command` and `edit_file` `Edits[]` included). Because workspace hooks fail open and native prompt enforcement is unverified, `ahub status` keeps `always-ask not enforceable` for `agy`. When messages wait at a model boundary (`SessionStart`, `PreInvocation`), the hook adds one count-only line asking it to call `hub_inbox`, never a body or sender (#1280). A native read is recorded as a peer `Read` fact: `view_file` (`AbsolutePath`) in 1.4.2 and `read_file` (`Path`) in 1.4.3; a `StartLine`/`EndLine` range counts as a partial read, never a whole-file view (#555). The live TUI/account leg is unverified ([T0 receipt](verification/2026-10-19-agy-p1-t0.md)). The 1.4.3 T0 re-run keeps 1.4.3 unverified: its `call_mcp_tool` schema and native tool names changed, and the TUI attaches the hub tools only from the second model turn ([1.4.3 receipt](verification/2026-10-21-agy-1.4.3-t0.md), #607).
 
 ## Configured ACP adapters (#451 A3)
 

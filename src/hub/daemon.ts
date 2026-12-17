@@ -3425,7 +3425,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get tasks() { return tasks; },
     get writeStatus() { return writeStatus; },
   });
-  const { paneTick, sweepAcceptedChannelDeliveries, sweepAgentDrift, offerAgentDrift, paneWatch, stopMergeReadbackSchedule } = driftRuntime;
+  const { paneTick, sweepAcceptedChannelDeliveries, sweepAgentDrift, resweepAgentDrift, offerAgentDrift, paneWatch, stopMergeReadbackSchedule } = driftRuntime;
   const intervals = [
     setInterval(() => { void paneTick().catch(() => log("orca pane check failed; the item keeps its state")); }, opts.orcaPaneEveryMs ?? 30_000),
     setInterval(() => {
@@ -4310,6 +4310,11 @@ export async function startDaemon(opts: DaemonOptions) {
       const mode = owner.permissionModeState;
       return mode === "ask" ? { enforced: true } : { enforced: false, reason: mode === "unknown" || mode === "unmanaged" ? "its native approval mode is not managed by the hub, so a request may never be sent" : `its native mode ${mode} sends no request for a call it allows` };
     }
+    if (definitionOf(peer)?.hooks?.factsHook?.preToolPolicy) {
+      const launch = nativeHookLaunches.current(peer);
+      const live = !!owner && owner.state !== "offline" && !!launch && launch.generation === owner.sessionGeneration;
+      return { enforced: false, reason: live ? "PreToolUse hook emits force_ask/deny, but workspace hooks fail open and native prompt enforcement is unverified" : "no live native pre-tool hook session" };
+    }
     return { enforced: false, reason: "this adapter has no hub pre-tool approval path" };
   };
   const permissionMode = (peer: string): PermissionMode => permissionModes.get(peer) ?? "ask";
@@ -4932,7 +4937,7 @@ export async function startDaemon(opts: DaemonOptions) {
     pluginBundle: SERVER_JS,
     pendingRestart: allPendingRestart(),
     retainedConfig,
-    ...(driftRuntime.agentDrift.length ? { agentDrift: driftRuntime.currentAgentDrift() } : {}),
+    ...(() => { const drift = driftRuntime.currentAgentDrift(); return drift.length ? { agentDrift: drift } : {}; })(),
     ...(scheduleEntries().length ? { schedules: scheduleViews(scheduleEntries(), schedulesStore.rows(), scheduleNow(), tasks.openScheduled(), tasks.schedulesHeld() || opts.schedulesHeld?.() === true) } : {}),
     ...(() => { const warning = mainCheckoutWarning(opts.cwd, tasks.publicMetadataText, checkoutBranch); return warning ? { mainCheckout: warning } : {}; })(),
     startModes: Object.fromEntries([...START_MODE_PEERS, ...configuredIds].map(peer => [peer, startModeOf(config.peers, peer, declarations, adapterCatalog)])),
@@ -7008,6 +7013,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get rescheduleSchedules() { return rescheduleSchedules; },
     get rescheduleSweep() { return rescheduleSweep; },
     get resolvedProfile() { return resolvedProfile; },
+    get resweepAgentDrift() { return resweepAgentDrift; },
     get retainedConfig() { return retainedConfig; },
     set retainedConfig(value: { key: string; reason: string; }[]) { retainedConfig = value; },
     get retainedConfigAfterReload() { return retainedConfigAfterReload; },

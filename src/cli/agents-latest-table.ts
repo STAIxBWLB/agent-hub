@@ -10,6 +10,7 @@ import type { LatestRow } from "./agents-output.ts";
 const COMPAT_TABLE_PATH = "plugins/agent-hub/compat.json";
 const REPO = "STAIxBWLB/agent-hub";
 const MAX_BYTES = 256 * 1024;
+export { MAX_BYTES as MAX_COMPAT_TABLE_BYTES };
 const MAX_ENTRIES = 64;
 const MAX_VERSIONS = 512;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -33,7 +34,7 @@ export const publishedCompatText = (release: string, table: Record<string, Compa
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** A table from the network, checked as strictly as a file: anything unexpected is refused as a whole, never partly read. */
-function parsePublishedTable(value: unknown): PublishedTable | undefined {
+export function parsePublishedTable(value: unknown): PublishedTable | undefined {
   if (!plain(value) || value.schemaVersion !== 1 || typeof value.release !== "string" || !SEMVER.test(value.release) || value.release.length > 64 || !plain(value.entries)) return undefined;
   const raw = Object.entries(value.entries);
   if (raw.length > MAX_ENTRIES) return undefined;

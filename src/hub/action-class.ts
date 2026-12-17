@@ -4,10 +4,10 @@ import { basename, isAbsolute, relative, resolve } from "node:path";
 export const ACTION_CLASSES = ["publish", "external-write", "destroy", "install"] as const;
 export type ActionClass = typeof ACTION_CLASSES[number];
 
-const SHELL_TOOLS = new Set(["bash", "shell", "shell_command", "exec_command", "run_shell_command"]);
+export const SHELL_TOOLS = new Set(["bash", "shell", "shell_command", "exec_command", "run_shell_command"]);
 const LIMIT = 16_384;
-/** `nested`: the commands of each substitution in the segment (`$(...)`, a backtick). They run in a subshell, so their `cd` never moves the outer cwd. */
-type Command = { words: string[]; outputs: string[]; nested?: Command[][]; /** A redirect of any kind (`>`, `>>`, `<`, `>|`): its target is not recorded as a word, so a caller that needs to know whether the command writes anything must count it. */ redirected?: true };
+/** `nested`: the commands of each substitution in the segment (`$(...)`, a backtick). They run in a subshell, so their `cd` never moves the outer cwd. `writes`: every redirect target the command writes (`>`, `>|`, `>>`); `outputs` keeps the `>` and `>|` ones, which the destroy rule reads. */
+export type Command = { words: string[]; outputs: string[]; writes?: string[]; inputs?: string[]; nested?: Command[][]; /** A redirect of any kind (`>`, `>>`, `<`, `>|`): its target is not recorded as a word, so a caller that needs to know whether the command writes anything must count it. */ redirected?: true };
 
 /** Bound the whole input before accepting any prefix, including unsupported suffixes. */
 function segmentLimit(text: string): boolean {
@@ -34,7 +34,7 @@ function segmentLimit(text: string): boolean {
  * An expansion (`$VAR`, `${...}`, `$(...)`, a backtick) stands in a word as this one character. The input itself may not contain it
  * (`commands` refuses a NUL), so a word has it only where the hub put it: the word's value is unknown (#762).
  */
-const OPAQUE = "\0";
+export const OPAQUE = "\0";
 const opaque = (word: string | undefined): boolean => word !== undefined && word.includes(OPAQUE);
 
 /** The index after the bracket that closes `text[at]` (`(` or `{`), quotes and nested expansions respected, or -1 when it never closes. */
@@ -102,25 +102,38 @@ function expansion(text: string, at: number, quoted: boolean, nest = 0): { end: 
 }
 
 /** Shell words, literal where they can be read. An expansion becomes an opaque word and the commands it runs are read too; unsupported syntax discards only its unfinished segment. */
-function commands(text: string, nest = 0): Command[] | undefined {
+/** `complete: false` means the tokenizer met a form it cannot read past (a here-document, an unterminated quote, an unsupported redirect): `list` is then only the prefix it collected, never the whole line. */
+export function parseCommands(text: string, nest = 0, keepInputs = false): { list: Command[]; complete: boolean } | undefined {
   if (text.length > LIMIT || text.includes("\0") || !segmentLimit(text)) return;
-  const result: Command[] = [];
-  let words: string[] = [], outputs: string[] = [], word = "", active = false, quote = "";
-  let redirect: false | "overwrite" | "skip" = false, redirected = false;
+  const result: Command[] = [], partial = () => ({ list: result, complete: false });
+  let nestedIncomplete = false;
+  let words: string[] = [], outputs: string[] = [], writes: string[] = [], word = "", active = false, quote = "";
+  // Only the native path check needs input paths. Keep them separate from argv and from the destroy rule.
+  let inputs: string[] = [];
+  let redirect: false | "overwrite" | "append" | "input" = false, redirected = false;
   const flush = () => {
     if (!active) return;
+    if (redirect === "overwrite" || redirect === "append") writes.push(word);
+    if (redirect === "input" && keepInputs) inputs.push(word);
     if (redirect === "overwrite") outputs.push(word);
     else if (!redirect) words.push(word);
     word = ""; active = false; redirect = false;
   };
   let nested: Command[][] = [];
-  const finish = () => { flush(); if (words.length || outputs.length || nested.length) result.push({ words, outputs, ...(nested.length ? { nested } : {}), ...(redirected ? { redirected: true as const } : {}) }); words = []; outputs = []; nested = []; redirected = false; };
+  const finish = () => {
+    flush();
+    if (words.length || outputs.length || writes.length || inputs.length || nested.length) result.push({
+      words, outputs, ...(writes.length ? { writes } : {}), ...(inputs.length ? { inputs } : {}),
+      ...(nested.length ? { nested } : {}), ...(redirected ? { redirected: true as const } : {}),
+    });
+    words = []; outputs = []; writes = []; inputs = []; nested = []; redirected = false;
+  };
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (quote === "'") { if (c === "'") quote = ""; else word += c; continue; }
     if (c === "\\") {
       const next = text[++i];
-      if (next === undefined) return result;
+      if (next === undefined) return partial();
       if (quote === '"' && !['$', '`', '"', "\\", "\n"].includes(next)) word += "\\";
       if (next !== "\n") word += next;
       active = true; continue;
@@ -128,7 +141,8 @@ function commands(text: string, nest = 0): Command[] | undefined {
     if (c === "$" || c === "`") {
       const found = expansion(text, i, quote === '"');
       if (!found) { word += c; active = true; continue; }         // a lone `$` is a literal dollar
-      if (nest < 4) for (const text of found.inners) { const inner = commands(text, nest + 1); if (inner?.length) nested.push(inner); }
+      if (nest < 4) for (const text of found.inners) { const inner = parseCommands(text, nest + 1, keepInputs); if (inner && !inner.complete) nestedIncomplete = true; if (inner?.list.length) nested.push(inner.list); }
+      else if (found.inners.length) nestedIncomplete = true;
       if (!found.drop) { word += OPAQUE; active = true; }
       i = found.end - 1; continue;
     }
@@ -136,38 +150,41 @@ function commands(text: string, nest = 0): Command[] | undefined {
     if (c === "'" || c === '"') { quote = c; active = true; continue; }
     if (c === "#" && !active) { while (i < text.length && text[i] !== "\n") i++; finish(); continue; }
     if ("(){}".includes(c)) {
-      if (redirect && !active) return result;
+      if (redirect && !active) return partial();
       finish(); continue;
     }
     if (c === ">" || c === "<") {
-      if (redirect && !active) return result;
+      if (redirect && !active) return partial();
       if (redirect) flush();
-      if (c === "<" && text[i + 1] === "<") return result;
+      if (c === "<" && text[i + 1] === "<") return partial();
       if (active && /^\d+$/.test(word)) { word = ""; active = false; } else flush();
       if (text[i + 1] === "&") {
         const duplicate = text.slice(i + 2).match(/^(?:\d+|-)(?=$|[ \t\r\n;|&(){}<>])/);
-        if (!duplicate) return result;
+        if (!duplicate) return partial();
         i += 1 + duplicate[0].length; continue;
       }
-      redirect = c === "<" || text[i + 1] === ">" ? "skip" : "overwrite";
+      redirect = c === "<" ? "input" : text[i + 1] === ">" ? "append" : "overwrite";
       redirected = true;
       if (text[i + 1] === ">" || text[i + 1] === "|") i++;
       continue;
     }
     if (/[ \t\r]/.test(c)) { flush(); continue; }
     if (";|&\n".includes(c)) {
-      if (redirect && !active) return result;
+      if (redirect && !active) return partial();
       finish();
       if (text[i + 1] === c && (c === "|" || c === "&")) i++;
       continue;
     }
     word += c; active = true;
-    if (words.length + outputs.length > 256) return result;
+    if (words.length + outputs.length > 256) return partial();
   }
-  if (quote || (redirect && !active)) return result;
+  if (quote || (redirect && !active)) return partial();
   finish();
-  return result;
+  return { list: result, complete: !nestedIncomplete };
 }
+
+/** The tokenizer's commands as every earlier caller received them: a line it gave up on keeps the prefix it collected. `shellCommandTargets` reads `parseCommands` instead, because a prefix is not a full parse. */
+function commands(text: string, nest = 0): Command[] | undefined { return parseCommands(text, nest)?.list; }
 
 /**
  * #725 (#1193): the device files a redirect can name without writing any file: `2>/dev/null` is the common case. Matched as the exact literal the command wrote, never as a resolved path, so
@@ -253,7 +270,7 @@ function forcedClean(words: string[]): boolean {
 }
 
 /** Peel only known transparent argv wrappers; no aliases or executable discovery. */
-function unwrapped(input: string[]): string[] {
+export function unwrapped(input: string[]): string[] {
   const words = [...input];
   for (let step = 0; step < 32; step++) {
     while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? "")) words.shift();
@@ -620,19 +637,29 @@ function sequence(parsed: Command[], root: string, initial: string[], found: Set
   for (const command of parsed) {
     classify(command, root, [...cwd], found, depth, facts);
     if (facts && !floorInert(command, root, [...cwd], facts)) facts = undefined;
-    const [program, ...args] = unwrapped(command.words);
-    const target = args[0] === "--" ? args[1] : args[0];
-    // Retain both outcomes: cd may fail, or be in a pipeline/conditional branch.
-    if (program === "cd" && (!target || target.startsWith("~") || opaque(target))) {   // an unknown directory is an unknown cwd
-      if (!cwd.has("") && cwd.size >= 128) cwd.delete(cwd.values().next().value!);
-      cwd.add("");
-    }
-    else if (program === "cd" && target && !target.startsWith("-") && !"$`*?[]".split("").some(c => target.includes(c))) {
-      for (const current of [...cwd]) {
-        if (cwd.size >= 128) break;
-        cwd.add(current || isAbsolute(target) ? resolve(current, target) : "");
-      }
-    }
+    stepCwd(cwd, command);
+  }
+}
+
+/**
+ * #1280: the cwd candidates a command leaves for the rest of its line, from the one place both the classifier and the shell write
+ * policy read it. A `cd` retains both outcomes (it may fail, or sit in a pipeline or conditional branch); `pushd` and `popd` leave
+ * the line's directory unknown.
+ */
+export function stepCwd(cwd: Set<string>, command: Command): void {
+  const [program, ...args] = unwrapped(command.words);
+  const operands = args[0] === "--" ? args.slice(1) : args;
+  const target = operands[0];
+  // An unknown directory, `pushd`/`popd`, and a literal `cd` whose every branch the 128 cap cannot hold all leave the line unsettled.
+  const unsettle = () => { if (!cwd.has("") && cwd.size >= 128) cwd.delete(cwd.values().next().value!); cwd.add(""); };
+  if (program === "pushd" || program === "popd") return unsettle();
+  if (program !== "cd") return;
+  // Only `cd <literal dir>` moves the line: an option, a second argument or a word the shell expands leaves its directory unsettled.
+  if (operands.length !== 1 || !target || target.startsWith("-") || target.startsWith("~") || opaque(target) || /[*?[\]{}~$`]/.test(target)) return unsettle();
+  for (const current of [...cwd]) {
+    // A candidate the cap drops would take the line's real directory with it, so the new directory is not fully kept: unsettle instead.
+    if (cwd.size >= 128) { unsettle(); return; }
+    cwd.add(current || isAbsolute(target) ? resolve(current, target) : "");
   }
 }
 function classify(command: Command, root: string, cwd: string[], found: Set<ActionClass>, depth = 0, floor?: FloorFacts): void {
@@ -749,3 +776,4 @@ export function classifyAction(tool: string, args: unknown, executionRoot: strin
   }
   return ACTION_CLASSES.filter(value => found.has(value));
 }
+

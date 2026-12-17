@@ -5,7 +5,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - When pending tool calls block offline Pi replacement, a person can review them across all sessions with `ahub pi --abandon-receipts` and confirm the exact list. The hub records the decision and prevents replay. Replacement remains a separate step (hub task 1601, Refs #2247).
+- The default managed AGENTS and specs blocks may now use 4,608 B (was 4,096 B), and again say that handoff status changes return to the origin, that spec coverage comes from frontmatter id/type/paths, and that missed spec acks name the filed head (hub task 1610, Refs #2211).
 - The shipped AGENTS block states again that a hub task, review or budget event is checked against board, role and user scope before acting, that `[FYI]` is never used for a message asking for action, and that the hub reports completion to owners of overlapping tasks, within the 4,096 B default (hub task 1600, Refs #2211).
+- `ahub agents install pi` now scopes follow-up commands to the selected project and checks its running release and `pi.cmd` overrides before promising adoption without a restart. Live drift warnings drop superseded probes and keep version mismatches from the current pin (hub task 1612, Refs #843, Refs #2258).
 
 ## 0.65.0
 
@@ -21,6 +23,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The local read tool no longer counts a zero-byte `SKILL.md` as a skill read when it displays the first line number (Refs #1732).
 - Covering-spec reads now persist per-turn and per-task content-hash telemetry in `hub.db` and `events.jsonl`, with hashed ids and covering read ratios in research and events exports and counts-only PII projections (Refs #1732).
 - `lean` is now a recorded add-on: on when the `alean` Claude Code plugin is enabled or the first `alean` on PATH answers `alean --version`. Session and research records and `--addon lean=on|off` carry it (Refs #2218).
+- `agy` managed hooks now emit nested `systemMessage` steps instead of deprecated `ephemeralMessage`, normalize `run_command` and multi-edit `edit_file` calls, return `PreToolUse` `deny`/`force_ask` decisions for protected paths and `always_ask` action classes (keeping `actionEnforcement` non-enforced), including shell redirect targets and outside-project hard-linked aliases, with a next step in every reason and `force_ask` for a command that only names a protected path, project active `update_steps` items to `DOING`, preserve previous-turn usage attribution across idle hooks, and render `ahub help agy` from `COMPAT.agy` (Refs #1280).
 - Turn events now report `launch_env` when only the host's launch hint identifies the task. Claude transcript usage from before an open turn counts toward peer totals without charging that turn. With no open turn, the channel still credits its sole in-progress task (Refs #1732).
 - A late `hub_delivery_done` now points channel recipients to their own held rows in `hub_inbox` and explains when they can record a disposition (Refs #2201).
 - Earlier CLI commands no longer inherit a newer delivery. Claude channel responses between delivery and the first tool hook can keep sole-task credit. A local worker that cannot check its task policy reports a safe failure before accepting input (Refs #1732).

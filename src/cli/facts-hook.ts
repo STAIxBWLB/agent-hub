@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { claudePeer as defaultChannelPeer } from "../hub/claude-state.ts";
 import { nativeFactsHook } from "../adapters/native-facts-hooks.ts";
+import type { NativeHookDecision } from "../adapters/registry-types.ts";
 // Managed Claude hook transport for turn-free facts, native observations and runtime permissions.
 // PreToolUse preserves facts additionalContext and adds permission decisions; other phases observe only.
 // A failed or timed-out hub decides nothing, leaving Claude's native permission rules in effect.
@@ -72,7 +73,11 @@ export async function factsHook(stdin: string, stateDir: string, peer: string, t
     const hub = await ControlClient.connect(stateDir, { role: "tools", peer, ...(nativeHookIdentity(stateDir, peer).nativeLaunchId ? { launchId: nativeHookIdentity(stateDir, peer).nativeLaunchId } : {}) }, timeoutMs);
     try {
       const reply = await hub.request({ t: "native_facts", event: nativeEvent, payload: forwarded, ...nativeHookIdentity(stateDir, peer), startedMs: performance.now() }, timeoutMs);
-      const output = reply.ok ? port.encode(nativeEvent, typeof reply.text === "string" ? reply.text : undefined) : undefined;
+      const rawDecision = reply.ok && reply.decision && typeof reply.decision === "object" && !Array.isArray(reply.decision) ? reply.decision as Record<string, unknown> : undefined;
+      const decision: NativeHookDecision | undefined = rawDecision && (rawDecision.decision === "deny" || rawDecision.decision === "force_ask") && typeof rawDecision.reason === "string" && rawDecision.reason.length > 0 && rawDecision.reason.length <= 512
+        ? { decision: rawDecision.decision, reason: rawDecision.reason }
+        : undefined;
+      const output = reply.ok ? port.encode(nativeEvent, typeof reply.text === "string" ? reply.text : undefined, decision) : undefined;
       return output ? JSON.stringify(output) : undefined;
     } finally { hub.close(); }
   }
