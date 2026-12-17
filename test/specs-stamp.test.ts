@@ -387,5 +387,5 @@ test("#2253 the daemon-child run claims the inherited channel once, and a no-op 
     process.exitCode = 0;
     await run({ args: ["stamp", "--apply", digest, "core"], cwd: root, connect: refusing } as unknown as Parameters<typeof run>[0]);
     expect(process.exitCode).toBe(1);
-  } finally { if (saved === undefined) delete process.env.AGENTHUB_INSTRUCTED_IPC; else process.env.AGENTHUB_INSTRUCTED_IPC = saved; process.exitCode = savedCode; }
+  } finally { if (saved === undefined) delete process.env.AGENTHUB_INSTRUCTED_IPC; else process.env.AGENTHUB_INSTRUCTED_IPC = saved; process.exitCode = savedCode ?? 0; }
 });
