@@ -5538,7 +5538,7 @@ export class Tasks {
     };
   }
   async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown): Promise<Task> {
-    const actor = personOrConductor(by, this.personStepPorts, "accept a plan departure");
+    const actor = personOrConductor(by, this.personStepPorts, "accept a plan departure", "ahub sdlc accept-departure <task> <head> <reason...>");
     if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head) || typeof reason !== "string" || !reason.trim() || reason.length > 2048) throw new PreEffectToolRefusal("departure acceptance requires a full head and a bounded reason");
     const initial = this.need(id, false, true), identity = this.planIdentity(initial), scope = this.planScopeIdentity(initial), history = initial.history.length;
     const valid = () => { const now = this.need(id, false, true); if (isClosedTaskState(now.state) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length) throw new PreEffectToolRefusal("task changed during departure readback"); return now; };
@@ -5583,7 +5583,7 @@ export class Tasks {
   private specText(task: Task, state: Exclude<SpecState, "current">, verb: "blocked" | "advice"): string { return this.specs.specText(task, state, verb); }
 
   /** The person's acceptance of the task's spec issue at its current body (#481 S1); identity and edit times only. */
-  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }): Task { return this.specs.acceptSpec(by, id, spec, personOrConductor(by, this.personStepPorts, "accept a spec")); }
+  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }): Task { return this.specs.acceptSpec(by, id, spec, personOrConductor(by, this.personStepPorts, "accept a spec", "ahub sdlc accept <task> --issue <n>")); }
   private readonly personStepPorts: PersonStepPorts = { conductor: by => this.configuredManualConductor(by), rostered: by => this.d.bus.isRostered(by), privateTurn: by => this.d.privateTurn?.(by) };
   /** Opaque host proof only: a virtual receipt never changes the stored row or its flow. */
   private stagedSpec(by: PeerId, task: Task, token?: object, preEffect = true): Task { return this.specs.stagedSpec(by, task, token, preEffect); }

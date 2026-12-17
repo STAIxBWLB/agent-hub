@@ -673,7 +673,6 @@
     "[\"src/hub/tasks.ts\",[\"one reviewed head supports at most 64 distinct finding IDs\"]]",
     "[\"src/hub/tasks.ts\",[\"only the console person may change review comments; use the person's task review surface\"]]",
     "[\"src/hub/tasks.ts\",[\"only the console user may record a claim verdict\"]]",
-    "[\"src/hub/tasks.ts\",[\"only the person may accept a plan departure\"]]",
     "[\"src/hub/tasks.ts\",[\"only the person may name a task planner\"]]",
     "[\"src/hub/tasks.ts\",[\"only the person may relink an established repository or issue in enforce\"]]",
     "[\"src/hub/tasks.ts\",[\"only the person's intake stages a backlog draft\"]]",

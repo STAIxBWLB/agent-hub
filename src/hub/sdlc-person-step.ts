@@ -10,10 +10,10 @@ export interface PersonStepPorts {
 }
 
 /** `person` for the console user, `conductor` for the current configured, rostered conductor in a public turn; every other caller is refused before any effect. */
-export function personOrConductor(by: PeerId, ports: PersonStepPorts, step: string): "person" | "conductor" {
+export function personOrConductor(by: PeerId, ports: PersonStepPorts, step: string, command: string): "person" | "conductor" {
   if (by === USER) return "person";
-  if (!ports.conductor(by) || !ports.rostered(by)) throw new PreEffectToolRefusal(`only the person or the current configured conductor may ${step}: ask the person to run it in a terminal`);
-  if (ports.privateTurn?.(by)) throw new PreEffectToolRefusal(`${step} is unavailable in a private turn; finish that turn and retry`);
+  if (!ports.conductor(by) || !ports.rostered(by)) throw new PreEffectToolRefusal(`only the person or the current configured conductor may ${step}; ask the person to run ${command} in a terminal`);
+  if (ports.privateTurn?.(by)) throw new PreEffectToolRefusal(`${step} is unavailable in a private turn; finish that turn and retry ${command}`);
   return "conductor";
 }
 
