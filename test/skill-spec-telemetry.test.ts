@@ -61,6 +61,8 @@ test("covering specs and hub_specs reads form task and turn ledgers and public r
   const exported = projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, at: "2026-12-16T00:00:00.000Z", ...raw }));
   expect(exported).toMatchObject({ kind: "spec_read", taskId: f.task.id, turnId: origin.id, specsCoveringCount: 1, specsReadCount: 1, specsReadRatio: 1 });
   expect(exported?.specsRead).toEqual([{ id: digest("bus"), sha256: f.sha256 }]);
+  expect(exported?.specsCovering).toEqual([digest("bus")]);   // #2267 AC2: the covering id is the same string as the read id, so a consumer can intersect them
+  expect(exported?.specsCovering?.[0]).toBe(exported?.specsRead?.[0]?.id);
 
   const stamp = (event: HubEvent, at: string): StampedEvent => ({ v: EVENTS_SCHEMA, at, ...event }) as StampedEvent;
   const boardEvent = (event: string, state: string, at: string) => stamp({ type: "task", id: f.task.id, event, by: "codex", state, owner: "codex", reviewer: USER, class: "implement", pii: false }, at);
@@ -80,10 +82,12 @@ test("PII spec telemetry exports counts without ids or turn attribution", () => 
   expect(row).toMatchObject({ kind: "spec_read", taskId: 7, specsCoveringCount: 1, specsReadCount: 1, specsReadRatio: null, pii: true, private: true });
   expect(row).not.toHaveProperty("turnId");
   expect(row).not.toHaveProperty("specsRead");
+  expect(row).not.toHaveProperty("specsCovering");   // #2267 AC3
   expect(JSON.stringify(row)).not.toContain("private-spec");
   const privateOnly = projectEventRow(JSON.stringify({ ...raw, pii: false }));
   expect(privateOnly).toMatchObject({ specsCoveringCount: 1, specsReadCount: 1, specsReadRatio: null, private: true });
   expect(privateOnly).not.toHaveProperty("specsRead");
+  expect(privateOnly).not.toHaveProperty("specsCovering");
   expect(JSON.stringify(privateOnly)).not.toContain("private-spec");
 });
 
@@ -258,6 +262,14 @@ test("at capacity a repeat replaces its digest without eviction and the next dis
   expect(ledger.specsReadCount).toBe(64);
   expect(ledger.specsRead[0]?.id).toBe("item-1");
   expect(folded(events)).toMatchObject({ specsReadRatio: null, specsReadCount: 64, specsRead: ledger.specsRead.map(row => ({ ...row, id: digest(row.id) })) });
+});
+
+test("#2267 a public notice exports the hashed covering set for two specs, distinct and equal to the count", () => {
+  const row: HubEvent = { type: "spec_read", task: 1, peer: "codex", pii: false, specsCoveringCount: 2, specsCovering: ["S1", "S2"], specsReadCount: 0, specsRead: [] };
+  const exported = projectEventRow(JSON.stringify(stampObservation(row)));
+  expect(exported).toMatchObject({ specsCoveringCount: 2, specsReadCount: 0, specsReadRatio: 0, specsCovering: [digest("S1"), digest("S2")] });
+  expect(exported?.specsCovering).toHaveLength(exported?.specsCoveringCount ?? -1);
+  expect(JSON.stringify(exported)).not.toContain('"S1"');
 });
 
 test("malformed public observations are withheld without corrupting backfill or exposing private data", () => {

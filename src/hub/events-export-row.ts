@@ -106,6 +106,8 @@ export interface EventExportFields {
   specsReadCount?: number;
   specsReadRatio?: number | null;
   specsRead?: { id: string; sha256: string }[];
+  /** #2267: the covering set, each id hashed like `specsRead[].id`; never on a PII or private row. */
+  specsCovering?: string[];
   pii: boolean;
   private: boolean;
 }
@@ -224,6 +226,7 @@ export function projectEventRow(line: string): EventExportFields | undefined {
     ...(pii ? {} : { ...labels(kind, raw), ...adecRouteFields(kind, raw) }),
     ...(skills ? skillFields(skills, pii || raw.private === true) : {}),
     ...(specs ? specFields(specs, pii || raw.private === true) : {}),
+    ...(specs && !pii && raw.private !== true ? { specsCovering: specs.specsCovering.map(id => createHash("sha256").update(id).digest("hex")) } : {}),
     pii,
     private: raw.private === true,
   };

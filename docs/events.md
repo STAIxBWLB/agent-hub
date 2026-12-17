@@ -62,7 +62,12 @@ unknown fields must accept them before it reads a release that has them.
 
 Before ingesting a release with spec telemetry, a strict collector must accept
 the `spec_read` kind and the optional fields `specsCoveringCount`, `specsReadCount`,
-`specsReadRatio` and `specsRead` under `agent-hub.events-export/v1`.
+`specsReadRatio`, `specsRead` and `specsCovering` under `agent-hub.events-export/v1`.
+
+A public `spec_read` export row also carries `specsCovering`: the covering ids, each the SHA-256 of
+the recorded identifier exactly like `specsRead[].id`, distinct, at most 64 and as many as
+`specsCoveringCount`. Intersect it with `specsRead` to find the specs a task covered but never
+read. A PII or private row carries the counts and a null ratio, never `specsCovering`.
 
 A public proposal or acceptance notice records the covering specs it names
 with zero reads and no `turnId`. A public `hub_specs covers` result includes
