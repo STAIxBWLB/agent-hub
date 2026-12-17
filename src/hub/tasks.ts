@@ -7310,7 +7310,7 @@ export class Tasks {
       if (reviewRound !== undefined && this.reviewRequestRevision(t) !== reviewRound) throw new PreEffectToolRefusal(`task #${t.id}: review request changed during the verdict; review the new head`);
       if (covered && (t.refs.commit !== covered.commit || JSON.stringify(t.sdlc ?? null) !== covered.receipt)) throw new PreEffectToolRefusal(`task #${t.id}'s commit or lifecycle receipt changed during the verdict: review the new head`);
       if (!arevVerdict) this.mine(t, by, "reviewer", true);
-      else if (this.isPii(t) || this.reviewHead(t) !== arevVerdict.head) throw new PreEffectToolRefusal("AREV review head or privacy changed");
+      else if (this.isPii(t) || this.reviewHead(t) !== arevVerdict.head) throw new PreEffectToolRefusal(`Review head or privacy changed. Check hub_task_show {id: ${t.id}} before retrying.`);
       if (verdict !== "approved" && verdict !== "changes_requested") throw new PreEffectToolRefusal('verdict must be "approved" or "changes_requested"');
       if (t.state !== (withdrawing ? "approved" : "in_review")) throw new PreEffectToolRefusal(`task #${t.id} is ${t.state}: cannot move to ${verdict} before its owner calls hub_task_done`);
       if (conformanceIdentity !== undefined && conformanceIdentity !== this.planIdentity(t)) throw new PreEffectToolRefusal("plan conformance identity changed during verdict");
