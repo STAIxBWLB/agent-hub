@@ -5,7 +5,9 @@ import { parseStudyArgs } from "../cli/study.ts";
 import { SCREEN_TIMEOUT_MS } from "./screen-deadline.ts";
 
 export const INSTRUCTION_CHILD_TIMEOUT_MS = 30_000;
-export const INSTRUCTION_CONTROL_TIMEOUT_MS = INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000;
+/** #2254: an applying roadmap import reads two GitHub page sets, screens each new milestone and writes them, under the op's own 60 s bound. */
+export const INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS = 55_000;
+export const INSTRUCTION_CONTROL_TIMEOUT_MS = Math.max(INSTRUCTION_CHILD_TIMEOUT_MS, INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS) + 3 * SCREEN_TIMEOUT_MS + 5_000;
 
 /** Parse only the explicit skill's `run` form; no shell syntax or implicit quoting is accepted. */
 export function parseExactInstruction(args: string): string[] | undefined {
@@ -22,7 +24,7 @@ export function instructedMode(value: unknown): "off" | "exact" | "intent" {
   throw new Error("instructed.mode must be off, exact or intent");
 }
 
-export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; study?: { id: string; revision: number } }
+export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; importApply?: true; study?: { id: string; revision: number } }
 
 /** Typed operands shared by classification and the host-only dispatch. No free text or file inputs. */
 export function instructedTaskOperation(argv: readonly string[]) {
@@ -75,6 +77,22 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
     const [id, state, ...extra] = tail;
     if (!extra.length && id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) && (state === "done" || state === "dropped")) return { argv: [...argv] };
     return;
+  }
+  // #2254: only the applying form needs the person's instruction, and the whole form is the person's own text. A dry run writes nothing,
+  // so it stays unproven here and needs no instruction at all.
+  if (command === "roadmap" && sub === "import-github") {
+    const seen = new Set<string>();
+    let apply = false;
+    for (let i = 0; i < tail.length; i++) {
+      const word = tail[i]!;
+      if (seen.has(word)) return;
+      if (word === "--apply") { seen.add(word); apply = true; continue; }
+      if (word === "--json") { seen.add(word); continue; }
+      const repo = word === "--repo" ? tail[i + 1] : undefined;
+      if (!repo || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) return;
+      seen.add(word); i++;
+    }
+    return apply ? { argv: [...argv], importApply: true } : undefined;
   }
   if (command === "study" && sub === "approve") {
     const parsed = parseStudyArgs(argv.slice(1));

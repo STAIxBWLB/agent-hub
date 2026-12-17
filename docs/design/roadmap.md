@@ -93,10 +93,17 @@ most 256 metadata events: actor, time, event, field names and link kind, never
 task text or the linked task id. A `done` or `dropped` verdict the person typed
 through an instructed session (#1622 family 4) also carries the three keys task
 history uses, `instructed: true`, `instructedPeer` and `instructionReceipt`
-(spread from `instructedHistory`, never a milestone-only shape). The parser
-accepts them only together, only on a `state` entry whose fields are exactly
-`["state"]`, with a lower-case peer id and a receipt UUID; the write path
-(`Board.writeMilestone`) refuses them on any change that is not a settlement.
+(spread from `instructedHistory`, never a milestone-only shape). #2254 admits the
+same keys on the two writes a GitHub milestone import makes: the `created` entry
+for a milestone it creates and the `linked` entry for each issue link it adds, so
+the history names the peer that executed the instruction instead of the console
+it arrived as. A repeat import finds the mark and the link, so it writes neither
+an entry nor a slot. The parser
+accepts them only together, only on one of those three entries (`state` with
+fields exactly `["state"]`, `created`, or `linked` with a link kind), with a
+lower-case peer id and a receipt UUID; the write path
+(`Board.writeMilestone`) refuses them on any other change, including a link that
+another route wrote.
 They carry no prompt text, session id or transcript path. Ordinary mutations reserve the last event slot
 for the person's done/dropped settlement, so reaching the ordinary-write ceiling
 cannot strand an active milestone. Duplicate link/unlink replays consume no slot.
@@ -283,7 +290,11 @@ due day) in one transaction with its `milestone_imports` mark, and its open issu
 link and changes nothing, a milestone that has since settled is not relinked, and text that fails the public screen is counted
 in `withheld`. Nothing is written to GitHub. Since #2245 the listing form is a preview any agent session may run: it needs the
 roadmap read fence (`roadmapReadAuthority`) and writes nothing, while `--apply` keeps the person-only refusal above. The CLI's
-refusal names that preview.
+refusal names that preview. Since #2254 an instructed session may run the person's own exact command, `roadmap import-github
+--apply` with an optional `--json` and a literal `--repo <owner>/<name>`: that child arrives as the person's console, so the
+refusal above sees a person's command, and the executing peer and receipt are what the created and linked entries then record.
+Beside a done or dropped verdict it is the only instructed write to milestone history. The applying child gets its own 55 s
+bound rather than the shared 30 s, because it reads two GitHub page sets and screens each new milestone before writing.
 
 `milestone_suggestions` and `milestone_imports` are additive tables outside the roadmap integrity digest: a lost suggestion is
 triaged again and an import mark only prevents a duplicate, so neither changes the recovery format.

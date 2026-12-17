@@ -236,7 +236,14 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
   await memory.save({ text: "MEMORY-CONTROL", project: "fixture", metadata: {} });
   let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
   try {
-    daemon = await startDaemon({ cwd, stateDir, memoryClient: memory, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, piiScreen: async text => { screenInputs.push(text); return screenInput(text); }, instructedRuntimeForTest: { root: install, bun: process.execPath }, instructionReceiptStore: store => { captured = store; return store; } });
+    daemon = await startDaemon({ cwd, stateDir, memoryClient: memory, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, piiScreen: async text => { screenInputs.push(text); return screenInput(text); }, instructedRuntimeForTest: { root: install, bun: process.execPath }, instructionReceiptStore: store => { captured = store; return store; }, roadmapGh: async args => {
+      // #2254: the instructed import reads one open milestone and one open issue, so no test reaches GitHub.
+      if (args[0] === "repo") return { code: 0, stdout: JSON.stringify({ nameWithOwner: "example/repo" }) };
+      const path = args[1] ?? "", rows = path.includes("/milestones?")
+        ? [{ number: 2, title: "Beta", description: "Ship the beta", due: null, url: "https://github.com/example/repo/milestone/2" }]
+        : [{ number: 10, title: "Issue 10 export", url: "https://github.com/example/repo/issues/10", pr: false, milestone: 2 }];
+      return { code: 0, stdout: JSON.stringify(/[?&]page=1(?:&|$)/.test(path) ? rows : []) };
+    } });
     expect(captured!.mode()).toBe("intent"); captured!.setMode("exact");
     const native = await ControlClient.connect(stateDir, { role: "peer", peer: "claude" });
     const pushes: unknown[] = []; native.onPush = message => { pushes.push(message); };
@@ -562,6 +569,23 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
         try { expect(privateStudyBoard.researchCampaign(privateDraft.id, privateDraft.revision)?.status).toBe("draft"); } finally { privateStudyBoard.close(); }
         expect(countTasks()).toBe(beforePrivateStudy);
       } finally { personControl.close(); }
+      // #2254 AC1 through the real wire: the import's child arrives as the person's console, so the milestone it creates and the
+      // issue link it adds name the peer that executed the instruction, and a repeat of the same instruction writes neither.
+      await typed("run roadmap import-github --apply --repo example/repo");
+      expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+      const importedBoard = new Board(join(stateDir, "hub.db"));
+      try {
+        const imported = importedBoard.milestones();
+        expect(imported).toHaveLength(1);
+        expect(imported[0]!.history).toEqual([
+          { at: expect.any(Number), by: "user", event: "created", instructed: true, instructedPeer: "claude", instructionReceipt: expect.any(String) },
+          { at: expect.any(Number), by: "user", event: "linked", kind: "issue", instructed: true, instructedPeer: "claude", instructionReceipt: expect.any(String) }]);
+        expect(importedBoard.milestoneLinks(imported[0]!.id).map(link => link.ref)).toEqual(["example/repo#10"]);
+      } finally { importedBoard.close(); }
+      await typed("run roadmap import-github --apply --repo example/repo");
+      expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+      const againBoard = new Board(join(stateDir, "hub.db"));
+      try { expect(againBoard.milestones()).toHaveLength(1); expect(againBoard.milestones()[0]!.history).toHaveLength(2); } finally { againBoard.close(); }
       const { SCREEN_TIMEOUT_MS } = await import("../src/hub/inference.ts");
       const { INSTRUCTION_CONTROL_TIMEOUT_MS, INSTRUCTION_CHILD_TIMEOUT_MS } = await import("../src/hub/instructed-exact.ts");
       expect(INSTRUCTION_CONTROL_TIMEOUT_MS).toBeGreaterThan(INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS);
