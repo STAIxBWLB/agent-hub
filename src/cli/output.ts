@@ -803,12 +803,16 @@ export function renderTurns(turns: any[], columns?: number, now = Date.now(), as
       span(state, state === "running" ? "attention" : state === "no end snapshot" ? "failure" : "success"), { ...span(`${plural(files.length, "file")}${shown.length ? `: ${shown.join(", ")}` : ""}`), ...(shown.length ? { items: shown, pathItems: true, prefix: `${plural(files.length, "file")}:` } : {}) }];
   }), columns)).lines();
 }
-export function renderOrphans(orphans: { project: any; pids: number[] }[], columns?: number, _now = Date.now(), killing = false, ascii = false): Span[][] {
+/** `pids` absent: the preview started no process and did not read the process table, so the row says so instead of claiming no live process (#2245). */
+export function renderOrphans(orphans: { project: any; pids?: number[] }[], columns?: number, _now = Date.now(), killing = false, ascii = false): Span[][] {
   if (!orphans.length) return lines("no orphaned hub registrations", columns);
   const report = listReport("Orphans", columns, ascii, "orphaned hub registrations (the project root is gone)");
   report.section("Orphans", String(orphans.length)).append(
-    rows(["PROJECT", "STATE", "PIDS", "ROOT"], orphans.map(({ project, pids }) => [span(project.id, "info"), span(pids.length ? "live" : "no live process", pids.length ? "attention" : "muted"), span(pids.length ? pids.join(", ") : "-", "number"), span(project.root)]), columns));
-  if (!killing && orphans.some(({ pids }) => pids.length)) report.section("Next").next("ahub doctor --orphans --kill");
+    rows(["PROJECT", "STATE", "PIDS", "ROOT"], orphans.map(({ project, pids }) => [span(project.id, "info"),
+      span(pids === undefined ? "not read" : pids.length ? "live" : "no live process", pids?.length ? "attention" : "muted"),
+      span(pids?.length ? pids.join(", ") : "-", "number"), span(project.root)]), columns));
+  if (orphans.some(({ pids }) => pids === undefined)) report.note("the process table was not read; run the command in ahub console to see live pids");
+  else if (!killing && orphans.some(({ pids }) => (pids?.length ?? 0) > 0)) report.section("Next").next("ahub doctor --orphans --kill");
   for (const { project } of orphans) report.next(`ahub projects remove ${project.id}`);
   return report.lines();
 }

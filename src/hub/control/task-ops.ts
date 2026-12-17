@@ -577,6 +577,13 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     if (!a || typeof a !== "object" || Array.isArray(a) || Object.hasOwn(a, "apply") || Object.hasOwn(a, "confirm")) throw new PreEffectToolRefusal("roadmap preview accepts no apply or confirmation fields");
     return JSON.stringify(op === "roadmap_sync" ? await scope.tasks.roadmapSync(by, a) : await scope.tasks.roadmapExport(by, a));
   }
+  if (op === "roadmap_import_github" && by !== USER && a?.apply !== true) {
+    // #2245: the default form only reads GitHub and the board, so a rostered peer asks for it under the roadmap read fence, like the
+    // sync preview above; the applying form falls through to the console gate below and its own person-only refusal. The person's own
+    // forms are unchanged.
+    if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["repo", "apply"].includes(key))) throw new PreEffectToolRefusal("roadmap import preview accepts only a repository; run ahub roadmap import-github --repo <owner/repo>");
+    return JSON.stringify(await scope.tasks.roadmapImportGitHub(by, a));
+  }
   if (by !== USER && !(Object.hasOwn(CONDUCTOR_TASK_OPS, op) && scope.operationalContext.getStore()?.actor === by)) throw new Error(`${op} is a console command`);
   return taskOpPart2(scope, by, op, a, inProcess, piiTurn, toolSocket, onPrem, line, need);
 }

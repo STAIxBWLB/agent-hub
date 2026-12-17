@@ -1,9 +1,11 @@
-import { conductorOperation, OPERATIONAL_PERSON_GUIDANCE } from "../hub/operational-authority.ts";
+import { conductorOperation, operationalRosterSettingKey, operationalSettingKey, OPERATIONAL_PERSON_GUIDANCE } from "../hub/operational-authority.ts";
 import { nativeCliMarkerPeer } from "../adapters/definitions/native-identity-defaults.ts";
 import { recoveryPresentationFlag } from "./recovery-presentation-options.ts";
+import { shellQuote } from "./shell-quote.ts";
+import { parseSettingsEditArgs } from "./settings-edit.ts";
 import { declaredKind } from "../adapters/declaration-resolution.ts";
 import { NATIVE_ADAPTER_POLICY } from "../adapters/definitions/native-adapter-policy.ts";
-import { isBuiltinAdapterKind } from "../adapters/definitions/native-help.ts";
+import { isBuiltinAdapterKind, NATIVE_CLI_HELP } from "../adapters/definitions/native-help.ts";
 import type { AdapterDefinition, KindMap, ProjectAdapterCatalog } from "../adapters/registry-types.ts";
 
 const builtinKinds = { has: isBuiltinAdapterKind };
@@ -146,6 +148,83 @@ const peerReadForms: Readonly<Record<string, Readonly<Record<string, PeerReadFor
   recovery: { status: { positional: 1 } },
 };
 
+/**
+ * #2245: a form that applies a change is never a preview, whatever else it carries. `--now` is a roster add/remove trigger,
+ * `--kill` ends processes and `--confirm`/`--apply`/`--yes` each commit what the same command prints without them.
+ */
+const peerApplyFlags = ["--yes", "--apply", "--confirm", "--kill", "--now"] as const;
+const hasPeerApplyFlag = (arg: string): boolean => peerApplyFlags.some((flag) => arg === flag || arg.startsWith(`${flag}=`));
+
+/**
+ * #2245: a native launcher carries its own preview arm, so it is not in the table below. `--print-command` or `--dry-run` prints the argv it
+ * would use and starts nothing (`src/cli/native-cli-entry-*.ts`, `src/adapters/agy/entry.ts`). The builtin set is read from each launcher's own
+ * usage, the same fact `ahub help` takes its example from, so `local` (which advertises neither flag) keeps its class; a catalog kind outside
+ * the builtin set prints through `configured-pull-entry.ts` / `configured-acp-entry.ts`, both of which return before the version probe and
+ * before `connect()`.
+ */
+const advertisesPreviewFlag = (kind: keyof typeof NATIVE_CLI_HELP): boolean =>
+  NATIVE_CLI_HELP[kind].cli.usage.some(([usage]) => usage.includes("--print-command") || usage.includes("--dry-run"));
+const hasNativePreviewForm = (kind: string): boolean => !isBuiltinAdapterKind(kind) || advertisesPreviewFlag(kind);
+
+/**
+ * #2245: the preview form of a command that has one — the same command computing what it would do and applying nothing.
+ * The person's instruction of 2026-12-16: every agent session may run the preview form; the form that applies keeps the class
+ * its own branch gives it, and its refusal names the preview (`peerPreviewAlternative`). required: flags without which the form
+ * is the applying one. There is no blanket `--dry-run` rule: a command enters this table with its own shape and a test.
+ */
+interface PeerPreviewForm extends PeerReadForm {
+  required?: readonly string[];
+  /** A form whose words interleave (`set <path> <json>`) is read by its own parser instead of the read-form's flat flag shape. */
+  accept?: (args: readonly string[]) => boolean;
+}
+/**
+ * #2245: `settings set` previews only a key the daemon would also let a peer apply — an operational key or a roster
+ * participation leaf. A person-only key (`routing.claude`, `instructed.mode`) keeps both forms the person's, and the hub's
+ * public settings read withholds what its preview would print, so that refusal names no preview.
+ */
+const settingsSetPreview = (args: readonly string[]): boolean =>
+  readFormArgs(args, { positional: 2, minimum: 2, displayFlags: ["--preview"] })
+  && (operationalSettingKey(args[0]) || operationalRosterSettingKey(args[0]));
+const peerPreviewForms: Readonly<Record<string, Readonly<Record<string, PeerPreviewForm>>>> = {
+  // init.ts: `--dry-run` never prompts and plans a new or an existing project; the setting flags are the usage's own list.
+  init: { "": { valueFlags: ["--profile", "--agents", "--sdlc", "--required-checks", "--coordination", "--spec-review", "--conductor", "--planner", "--reviewer", "--autonomy"],
+    displayFlags: ["--dry-run", "--json", "--no-jcode-home", "--shadow", "--release-guard", "--memory", "--no-memory", "--research", "--no-research",
+      "--snapshots", "--no-snapshots", "--pi", "--no-pi", "--specs", "--no-specs", "--track-config", "--no-track-config"], required: ["--dry-run"] } },
+  // settings.ts sends only settings_preview; the daemon checks the key's class and previews the same lines a set would print.
+  // `--json` is not in that subcommand's own flags (settings.ts allowed.set), so it is not accepted here either.
+  settings: {
+    set: { required: ["--preview"], accept: settingsSetPreview },
+    // settings-edit.ts requests config_edit_get and config_edit_preview, prints the diff and returns before the typed confirmation;
+    // its words interleave, so its own parser decides. Without --preview (or with --yes) it is the applying form and stays console.
+    edit: { required: ["--preview"], accept: (args) => typeof parseSettingsEditArgs(args) !== "string" },
+  },
+  // sdlc.ts asks the hub with dryRun: the daemon re-reads every gate in mode dry-run and writes nothing.
+  sdlc: { merge: { positional: 1, minimum: 1, displayFlags: ["--dry-run", "--json", "--ascii", "--color=auto", "--color=always", "--color=never"], required: ["--dry-run"] } },
+  // releases-inventory.ts: without `--apply` it lists what it would remove and says nothing was changed.
+  releases: { prune: { valueFlags: ["--kind", "--older-than"], displayFlags: ["--json", "--ascii", "--color=auto", "--color=always", "--color=never"] } },
+  // doctor.ts: `--orphans` without `--kill` reads the process table; `--kill` stays the conductor's (operational-authority.ts). Its own option
+  // parser takes these flags anywhere in argv, so the orphan preview carries the same presentation flags outputOptions reads.
+  doctor: { "": { displayFlags: ["--orphans", "--json", "--full", "--verbose", "--color=auto", "--color=always", "--color=never"], required: ["--orphans"] } },
+  // roadmap.ts: no `--apply` is the dry run — it reads GitHub and the board, writes nothing, and the daemon admits it under the roadmap read fence.
+  roadmap: { "import-github": { valueFlags: ["--repo"], displayFlags: ["--json"] } },
+};
+
+/** Whether argv matches one preview form exactly: no apply flag, the required preview flag, otherwise the read-form's own shape. */
+const isPeerPreviewForm = (command: string, args: readonly string[]): boolean => {
+  if (args.some(hasPeerApplyFlag)) return false;
+  const subs = peerPreviewForms[command];
+  if (subs === undefined) return false;
+  const first = args[0];
+  const bare = first === undefined || first.startsWith("--");
+  const sub = bare ? "" : first;
+  if (!Object.hasOwn(subs, sub)) return false;
+  const form = subs[sub]!;
+  const rest = bare ? args : args.slice(1);
+  if (form.required && !form.required.every((flag) => rest.includes(flag))) return false;
+  if (form.accept) return form.accept(rest);
+  return readFormArgs(rest, form);
+};
+
 /** Whether argv matches one Allowed read-form of this command: display flags, the subcommand shape's values only. */
 const readFormArgs = (args: readonly string[], { valueFlags = [], positional = 0, minimum = 0, displayFlags }: PeerReadForm = {}): boolean => {
   let positionals = 0;
@@ -191,10 +270,14 @@ export function classifyPeerCommand(command: string, args: readonly string[], ca
   if (native?.cli.personOnlyFlags?.some(flag => args.includes(flag))) return "console";
   if (command === "permission" || command === "watch") return "console";
   if (args.some((arg) => arg === "--as-user" || arg.startsWith("--as-user="))) return "console";
+  // #2245: a preview computes what the same command would do and applies nothing, so every agent shell may run it. The table is
+  // exact: no apply flag, no unknown flag, and the preview flag the form needs. Every apply form below keeps its own class.
+  if (isPeerPreviewForm(command, args)) return "allowed";
   if (command === "roadmap") {
     const sub = args[0] === "--json" ? args[1] : args[0];
     if (sub === "state" && ["done", "dropped"].includes(args[2] ?? "")) return "console";
-    // R3 (#1481): importing GitHub milestones is the person's alone, a dry run included; triage, accept and reject are the planner's own tools.
+    // R3 (#1481): applying an import is the person's alone (#2245 moved the dry run into peerPreviewForms above, which writes nothing);
+    // triage, accept and reject are the planner's own tools.
     if (sub === "import-github") return "console";
     if ((sub === "sync" || sub === "export") && args.includes("--apply")) return "conductor";
     return "allowed";
@@ -244,10 +327,33 @@ export function classifyPeerCommand(command: string, args: readonly string[], ca
   if ((command === "upgrade" || command === "restart") && !args.includes("--yes") && args.includes("--dry-run")
     && readFormArgs(args.filter((arg) => arg !== "--dry-run"), { valueFlags: ["--to"] })) return "allowed"; // a preview that applies nothing; --yes stays console
   if (isPeerReadForm(command, args)) return "allowed"; // exact read forms; every mutating neighbour remains below its existing authority gate
+  // #2245: the native launchers' own preview arms are pure too, so an agent shell reaches them. Without the preview flag, or with an apply
+  // flag beside it, the launcher keeps the class its branch gives it.
+  if (native && hasNativePreviewForm(command) && !args.some(hasPeerApplyFlag)
+    && (args.includes("--print-command") || args.includes("--dry-run"))) return "allowed";
   if (native || ["pause", "resume"].includes(command)) return "conductor";
   if (command === "board" && args[0] === "import") return "console";
   if (["help", "version", "--version", "completion", "say", "status", "pet", "board", "report", "usage", "turns", "review", "remember", "facts", "check-path"].includes(command)) return "allowed";
   return "console";
+}
+
+/** A bare word stays as typed; anything a shell would split or expand is quoted, so the printed line is the argument the form validated. */
+const shellArgument = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : shellQuote(value);
+
+/**
+ * #2245: the preview argv an apply-form refusal names, built from the caller's own arguments: the apply flags are dropped and the form's preview
+ * flag is added, so the line is copy-pasteable and complete. An argument that needs quoting keeps its own words (a two-word `--reason`, a JSON
+ * value) instead of splitting into extra operands. `undefined` when the command has no preview form, or when the built form would still be
+ * refused (an unknown flag, a value torn from its flag), so a refusal never sends an agent to a second refusal.
+ */
+export function peerPreviewAlternative(command: string, args: readonly string[]): string | undefined {
+  const subs = peerPreviewForms[command];
+  if (subs === undefined) return undefined;
+  const first = args[0];
+  const form = subs[first === undefined || first.startsWith("--") ? "" : first];
+  if (form === undefined) return undefined;
+  const preview = [...args.filter((arg) => !hasPeerApplyFlag(arg)), ...(form.required ?? []).filter((flag) => !args.includes(flag))];
+  return isPeerPreviewForm(command, preview) ? `ahub ${[command, ...preview].map(shellArgument).join(" ")}` : undefined;
 }
 
 /** No argument text is included: notices and refusal logs must not copy task text or credentials. */
@@ -322,7 +428,7 @@ export function agentShellCause(identity: CliIdentity, error: string, env: Reado
   return `This shell runs as agent "${identity.peer}" (${set}), not as you. Run the command in your own terminal, or use the ahub console: ${task ? `Tasks, select #${task}, r` : "Tasks, select the task, r"}.`;
 }
 
-export function peerCommandRefusal(peer: string, command: string, env: Readonly<Record<string, string | undefined>> = process.env): string {
+export function peerCommandRefusal(peer: string, command: string, env: Readonly<Record<string, string | undefined>> = process.env, preview?: string): string {
   const markers = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "AGENTHUB_PEER_ID", "CODEX_THREAD_ID"].filter(name => env[name] !== undefined);
-  return `${peer} cannot run ahub ${command}; ${OPERATIONAL_PERSON_GUIDANCE}. Refused because inherited agent markers${markers.length ? ` (${markers.join(", ")})` : ""} identify this shell as an agent. A ! command in an agent session runs as that agent; use a separate terminal outside the agent session`;
+  return `${peer} cannot run ahub ${command}; ${OPERATIONAL_PERSON_GUIDANCE}. Refused because inherited agent markers${markers.length ? ` (${markers.join(", ")})` : ""} identify this shell as an agent. A ! command in an agent session runs as that agent; use a separate terminal outside the agent session${preview ? `. The preview form applies nothing and is allowed: ${preview}` : ""}`;
 }

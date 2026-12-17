@@ -19,8 +19,12 @@ export interface ReleaseEntry {
   /** Why it stays; absent when it is removable. */
   kept?: string;
 }
-export interface ReleaseInventory { home: string; entries: ReleaseEntry[]; complete: boolean; cause?: string; next?: string }
-interface InventoryDeps { processTable?: () => string; now?: () => number; executingRoot?: string; /** test seam: runs after the scan and before each entry's locked recheck */ beforeRecheck?: (entry: ReleaseEntry) => void }
+export interface ReleaseInventory {
+  home: string; entries: ReleaseEntry[]; complete: boolean; cause?: string; next?: string;
+  /** #2245: the preview of an agent shell reads no process table, so an entry a running process holds may look removable; the caller discloses this. */
+  processTableSkipped?: boolean;
+}
+interface InventoryDeps { processTable?: () => string; now?: () => number; executingRoot?: string; /** #2245: read no process table at all (`--orphans` and `releases prune` previews); `complete` stays true and `processTableSkipped` says so */ skipProcessTable?: boolean; /** test seam: runs after the scan and before each entry's locked recheck */ beforeRecheck?: (entry: ReleaseEntry) => void }
 interface PruneOptions { kinds?: readonly ReleaseKind[]; /** Default: one hour. `0` removes entries of any age. */ olderThanDays?: number; apply: boolean }
 /** An entry written by an upgrade or a stage before its receipt or runtime.json exists has no referrer yet; keep anything this young unless --older-than says otherwise. */
 const DEFAULT_MIN_AGE_MS = 60 * 60 * 1000;
@@ -119,7 +123,8 @@ export function listReleases(homeInput: string, deps: InventoryDeps = {}): Relea
     }
   } catch (error) { cause = `references could not be read completely: ${(error as Error).message}`; next = RECOVERY_NEXT; }
   finally { registry?.close(); }
-  if (!cause && rows.length) {
+  // A skipped table is not a failed read: `complete` stays true, `holders` omits "running process", and the flag below discloses the gap.
+  if (!cause && rows.length && !deps.skipProcessTable) {
     try { table = (deps.processTable ?? readProcessTable)(); }
     catch (error) { cause = `references could not be read completely: ${(error as Error).message}`; next = "check that ps works for this user, then run the command again"; }
   }
@@ -141,7 +146,8 @@ export function listReleases(homeInput: string, deps: InventoryDeps = {}): Relea
     const inside = entries.find(other => other !== entry && other.path.startsWith(entry.path + sep) && (other.kind === "unknown" || other.kept));
     if (inside) entry.kept = `holds ${inside.kind === "unknown" ? "an unknown entry" : "a kept entry"}: ${relative(entry.path, inside.path)}`;
   }
-  return { home, entries, complete: !cause, ...(cause ? { cause } : {}), ...(next ? { next } : {}) };
+  return { home, entries, complete: !cause, ...(cause ? { cause } : {}), ...(next ? { next } : {}),
+    ...(deps.skipProcessTable && rows.length && !cause ? { processTableSkipped: true } : {}) };
 }
 
 /** Entries the rule allows removing, after the kind and age filters. `unknown` never qualifies. */
@@ -171,6 +177,7 @@ export function pruneReleases(homeInput: string, options: PruneOptions, deps: In
       const skip = (why: string) => { result.skipped.push({ path: entry.path, why }); };
       try {
         const fresh = observeRuntimeReferences(inventory.home, registry);
+        // #2245: applying is Console authority, which never carries `skipProcessTable`, so the removal proof always reads the table the preview skipped.
         const table = (deps.processTable ?? readProcessTable)();
         const row: Raw = { path: entry.path, name: entry.name, kind: entry.kind, version: entry.version, digest: entry.digest, info: lstatSync(entry.path) };
         const now = holders(row, fresh, table, deps.executingRoot ?? resolve(import.meta.dir, "../.."));

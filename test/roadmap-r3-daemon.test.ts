@@ -118,12 +118,24 @@ test("decompose is the planner's model call over the wire: an ordinary agent and
   expect(machine.code).not.toBe(0);
 }, 30_000);
 
-test("import-github is a console op: no agent and no conductor reaches it; the person's dry run writes nothing and apply is idempotent (AC4)", async () => {
+test("import-github's dry run reaches every agent and its apply is the person's: the dry run writes nothing and apply is idempotent (AC4)", async () => {
   const f = await fixture();
+  // #2245: the dry run only reads GitHub and the board, so every agent reaches it and no milestone is written.
   for (const client of [f.planner, f.conductor, f.ordinary]) {
-    const refused = await f.op(client, "roadmap_import_github", {});
+    const planned = await f.op(client, "roadmap_import_github", {});
+    expect(planned.ok, String(planned.error)).toBe(true);
+    expect(JSON.parse(planned.text)).toMatchObject({ apply: false, created: 0, linked: 0 });
+  }
+  expect(f.board.milestones()).toEqual([]);
+  // The applying form is still the person's, refused before any further gh call.
+  const reads = f.calls.length;
+  expect(reads).toBeGreaterThan(0);
+  for (const client of [f.planner, f.conductor, f.ordinary]) {
+    const refused = await f.op(client, "roadmap_import_github", { apply: true });
     expect(refused.ok).toBe(false); expect(String(refused.error)).toMatch(/console command|person/);
   }
+  expect(f.calls.length).toBe(reads);
+  expect(f.board.milestones()).toEqual([]);
   const dry = await f.cli(["roadmap", "import-github"]);
   expect(dry.code, dry.err).toBe(0);
   expect(dry.out).toContain("dry run, nothing written"); expect(dry.out).toContain("GitHub #2 GitHub beta: would create; 1 issue, 1 new link");

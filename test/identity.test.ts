@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { findSymbol, parseSource } from "../scripts/lib/ts-ast.ts";
-import { classifyPeerCommand, cliCommandLabel, detectCliIdentity, liveTestRefusal, peerCommandRefusal, type PeerCommandAccess } from "../src/cli/identity.ts";
+import { classifyPeerCommand, cliCommandLabel, detectCliIdentity, liveTestRefusal, peerCommandRefusal, peerPreviewAlternative, type PeerCommandAccess } from "../src/cli/identity.ts";
 import { operationalRequestLabel } from "../src/hub/operational-authority.ts";
 import { HELP, helpCommands } from "../src/cli/help.ts";
 
@@ -152,11 +152,68 @@ test("release authorization admits only the conductor class while live-test stil
   for (const sub of ["release-guard", "release-guard-hook"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("allowed");
   for (const sub of ["record", "accept", "accept-departure", "plan-review", "release-assign", "unknown"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("console");
   // #786: the guarded merge is the person's or the configured conductor's (the daemon checks the role); live-test never delegates it.
-  expect(classifyPeerCommand("sdlc", ["merge", "1"])).toBe("conductor"); expect(classifyPeerCommand("sdlc", ["merge", "1", "--dry-run"])).toBe("conductor");
+  expect(classifyPeerCommand("sdlc", ["merge", "1"])).toBe("conductor");
+  // #2245: the dry run prints the same gates and writes nothing, so an agent shell may run it; `--yes` is an apply flag and stays conductor.
+  expect(classifyPeerCommand("sdlc", ["merge", "1", "--dry-run"])).toBe("allowed");
+  expect(classifyPeerCommand("sdlc", ["merge", "1", "--dry-run", "--yes"])).toBe("conductor");
   expect(liveTestRefusal("sdlc", ["merge", "1"])).toBe(true);
 });
 
+test("#2245: every inventoried preview form is allowed, its apply twin keeps its class, and the refusal names the preview it will accept", () => {
+  // The printed line is shell text: shellArgument quotes only what a shell would split or expand, so the words are read the way a POSIX shell passes them (single quotes stripped, none of these values carry one).
+  const shellWords = (line: string): string[] => (line.match(/'[^']*'|[^ ]+/g) ?? []).map(word => word.startsWith("'") ? word.slice(1, -1) : word);
+  // The preview the apply form's refusal prints is built from the caller's own words, so following it never lands on a second refusal.
+  for (const [command, args, preview] of [
+    ["init", ["--yes", "--profile", "dev"], "ahub init --profile dev --dry-run"],
+    ["settings", ["set", "research.enabled", "true", "--now"], "ahub settings set research.enabled true --preview"],
+    ["settings", ["set", "roster.kimi", "false", "--now"], "ahub settings set roster.kimi false --preview"],
+    ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--yes"], "ahub settings edit sdlc.toml set mode '\"off\"' --preview"],
+    // A two-word reason stays one operand on the printed line, or following it would add operands the form refuses.
+    ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--reason", "mode reset by review", "--yes"], "ahub settings edit sdlc.toml set mode '\"off\"' --reason 'mode reset by review' --preview"],
+    ["sdlc", ["merge", "1", "--yes"], "ahub sdlc merge 1 --dry-run"],
+    ["releases", ["prune", "--apply"], "ahub releases prune"],
+    ["doctor", ["--orphans", "--kill", "--json"], "ahub doctor --orphans --json"],
+    ["roadmap", ["import-github", "--apply"], "ahub roadmap import-github"],
+  ] as [string, string[], string][]) {
+    expect(peerPreviewAlternative(command, args)).toBe(preview);
+    expect(classifyPeerCommand(command, args)).not.toBe("allowed"); // the applying form keeps the class its own branch gives it
+    expect(classifyPeerCommand(command, shellWords(preview).slice(2))).toBe("allowed"); // the printed line runs as itself
+  }
+  // No preview form, or a built form that would still be refused: the refusal names nothing rather than a second refusal.
+  for (const [command, args] of [
+    ["upgrade", ["--yes"]], ["restart", ["--yes"]], ["task", ["unassign", "1"]], ["queue", ["show", "d1"]], ["settings", ["reload"]],
+    ["init", ["--yes", "--verbose"]], ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--yes", "--json"]],
+    // A person-only setting has no preview an agent shell may run: the hub previews only a key a peer could also set, so its
+    // refusal names nothing rather than a line the daemon answers with the same reservation.
+    ["settings", ["set", "routing.claude", "implement", "--now"]], ["settings", ["set", "instructed.mode", "intent", "--now"]],
+    ["sdlc", ["merge", "1", "--yes", "--verbose"]], ["roadmap", ["import-github", "--apply", "--json", "--verbose"]],
+  ] as [string, string[]][]) expect(peerPreviewAlternative(command, args)).toBeUndefined();
+  // AC5: a preview flag next to an apply flag, an unknown argument, or a preview flag used as a value is refused as before, and the apply forms
+  // keep the class they had (`doctor --orphans --kill` was and stays the conductor's; the rest are the person's).
+  for (const [command, args] of [
+    ["init", ["--dry-run", "--yes"]], ["doctor", ["--orphans", "--kill"]], ["releases", ["prune", "--apply", "--json"]],
+    ["init", ["--dry-run", "--verbose"]], ["doctor", ["--orphans", "--loud"]], ["settings", ["set", "routing.claude", "implement", "--preview", "--json"]],
+    ["releases", ["prune", "--kind"]], ["settings", ["edit", "sdlc.toml", "set", "mode"]],
+    // The preview flag in a value slot: `--preview` where `--kind`'s value or the setting's value belongs is not the preview form.
+    ["releases", ["prune", "--kind", "--preview"]], ["settings", ["set", "routing.claude", "--preview"]],
+  ] as [string, string[]][]) expect(classifyPeerCommand(command, args)).not.toBe("allowed");
+});
+
 // #812 Allowed (round 2): only the forms the daemon admits for a tools connection; every demoted row sits in its command's block as a console expectation.
+
+test("#2245: a native launcher's own preview arm is allowed, and its start keeps the class beside an apply flag or for local", () => {
+  // Each builtin entry but `local` prints the launch it would use on --print-command/--dry-run and starts nothing; a configured kind prints through its own entry.
+  for (const kind of ["claude", "codex", "kimi", "pi", "qwen", "jcode", "agy"]) {
+    for (const flag of ["--print-command", "--dry-run"]) expect(classifyPeerCommand(kind, [flag])).toBe("allowed");
+    expect(classifyPeerCommand(kind, [])).toBe("conductor");
+    expect(classifyPeerCommand(kind, ["--dry-run", "--yes"])).toBe("conductor"); // a preview beside an apply flag is not the preview form
+  }
+  expect(classifyPeerCommand("local", ["--dry-run"])).toBe("conductor"); // local carries no preview arm, so neither flag demotes it
+  expect(classifyPeerCommand("local", ["--print-command"])).toBe("conductor");
+  expect(classifyPeerCommand("pause", ["kimi"])).toBe("conductor");
+  expect(classifyPeerCommand("resume", ["kimi"])).toBe("conductor");
+});
+
 // queue list, bare roster (+ display flags), settings/list/get, sdlc status|explain|queue|release|costs|metrics, release show, backlog list and release list need a daemon check (#812 follow-up).
 const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = [
   ["doctor", [], "allowed"],
@@ -165,7 +222,8 @@ const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = 
   ["doctor", ["--color=always"], "allowed"],
   ["doctor", ["--stale-anchors"], "allowed"],
   ["doctor", ["--stale-anchors", "--json"], "allowed"],
-  ["doctor", ["--orphans"], "console"],
+  ["doctor", ["--orphans"], "allowed"], // #2245: the orphan report without --kill lists the registrations and reads no process table
+  ["doctor", ["--orphans", "--json"], "allowed"],
   ["doctor", ["--orphans", "--kill", "--json"], "conductor"], // #818 routes doctor orphans kill to the conductor
   ["queue", ["list"], "allowed"],
   ["queue", ["list", "--peer", "kimi", "--json", "--color=never"], "allowed"],
@@ -211,10 +269,26 @@ const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = 
   ["settings", ["get", "routing.claude"], "allowed"],
   ["settings", ["get", "routing.claude", "--json"], "allowed"],
   ["settings", ["set", "routing.claude", "implement"], "console"],
+  // #2245: the hub previews only a key a peer may also set; a person-only key keeps both forms the person's.
+  ["settings", ["set", "routing.claude", "implement", "--preview"], "console"],
+  ["settings", ["set", "instructed.mode", "intent", "--preview"], "console"],
+  ["settings", ["set", "research.enabled", "true", "--preview"], "allowed"],
+  ["settings", ["set", "roster.kimi", "false", "--preview"], "allowed"],
   ["settings", ["undo"], "console"],
   ["settings", ["reload"], "console"],
   ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--yes"], "console"],
+  ["settings", ["edit", "sdlc.toml", "set", "mode", "\"off\"", "--preview"], "allowed"], // #2245
   ["settings", ["backups"], "console"],
+  ["init", [], "console"],
+  ["init", ["--dry-run"], "allowed"], // #2245
+  ["init", ["--dry-run", "--json", "--profile", "dev"], "allowed"],
+  ["releases", ["prune"], "allowed"], // #2245: without --apply it prints what it would remove
+  ["releases", ["prune", "--kind", "capture", "--older-than", "30", "--json"], "allowed"],
+  ["releases", ["prune", "--apply"], "console"],
+  ["releases", ["list"], "console"],
+  ["roadmap", ["import-github"], "allowed"], // #2245: no --apply is the dry run
+  ["roadmap", ["import-github", "--repo", "o/r", "--json"], "allowed"],
+  ["roadmap", ["import-github", "--apply"], "console"],
   ["sdlc", ["status"], "allowed"],
   ["sdlc", ["status", "42"], "allowed"],
   ["sdlc", ["explain", "42"], "allowed"],

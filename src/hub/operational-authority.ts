@@ -21,11 +21,17 @@ export function operationalSetting(def: Pick<SettingDef,"key"|"path"|"applies"|"
   return !def.locked && def.applies==="live" && def.store==="config" && def.path.join(".")===def.key && operationalSettingKey(def.key);
 }
 
+const rosterPeer = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
+
+/** `roster.<peer>` by the key alone: the settings CLI previews a form from argv, before any registry definition is in hand. */
+export const operationalRosterSettingKey = (value: unknown): value is string =>
+  typeof value === "string" && value.startsWith("roster.") && rosterPeer(value.slice("roster.".length));
+
 /** Roster participation uses its existing lifecycle-aware write, independently of generic settings set. */
 export function operationalRosterSetting(def: Pick<SettingDef,"key"|"path"|"applies"|"store"|"locked"|"group">): boolean {
   return !def.locked && def.group==="Roster" && def.applies==="live" && def.store==="config"
-    && def.path.length===2 && def.path[0]==="roster" && typeof def.path[1]==="string"
-    && /^[a-z][a-z0-9-]{0,31}$/.test(def.path[1]) && def.key===`roster.${def.path[1]}`;
+    && def.path.length===2 && def.path[0]==="roster" && rosterPeer(def.path[1])
+    && def.key===`roster.${def.path[1]}`;
 }
 
 const CONDUCTOR_LOCAL_ACTIONS = ["doctor orphans kill","logs","export"] as const;
