@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { TriageClaim } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
@@ -873,6 +874,7 @@ export class Tasks {
       get nameable() { return host.nameable; },
       newRelease: (...args) => host.d.board.newRelease(...args),
       plan: (...args) => host.d.board.plan(...args),
+      isPerson: by => host.isPerson(by),
       plannerWriteAuthority: (...args) => host.plannerWriteAuthority(...args),
       planningAuthority: (...args) => host.planningAuthority(...args),
       planningRecorded: change => host.planningRecorded(change),
@@ -2034,9 +2036,18 @@ export class Tasks {
     return rulings;
   }
 
+  /** #2248: the one conductor whose person-instructed `ahub sdlc` step is running in this async chain. Nothing else (a tool call, another request) sees it. */
+  private readonly instructedStep = new AsyncLocalStorage<PeerId>();
+  /** The person, or the configured conductor inside its own person-instructed step. */
+  isPerson(by: PeerId): boolean { return by === USER || this.instructedStep.getStore() === by; }
+  /** #2248: runs one person-instructed step. The person runs it as is. The conductor gets the person's authority for this call chain only, and its own id stays the actor. */
+  async conductorStep<T>(by: PeerId, step: string, command: string, run: () => Promise<T>): Promise<T> {
+    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(by, run);
+  }
+
   private planningAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
     requireLocalTaskPeer(by);
-    if (by !== USER && (!this.d.roles?.[by]?.includes("planner") || task !== undefined && !this.taskPlanner(task).includes(by))) throw new PreEffectToolRefusal(`planning requires a person or configured planner role${task ? "; only the task's effective planner may act" : ""}`);
+    if (!this.isPerson(by) && (!this.d.roles?.[by]?.includes("planner") || task !== undefined && !this.taskPlanner(task).includes(by))) throw new PreEffectToolRefusal(`planning requires a person or configured planner role${task ? "; only the task's effective planner may act" : ""}`);
   }
 
   /** #812 AC5: a peer holding the configured planner role. The conductor's task reads accept it; it grants no write. */
@@ -2156,7 +2167,8 @@ export class Tasks {
     this.plannerWriteAuthority(by); // Independent settled holders have review authority only, not the task's other planner powers.
     const author = this.planAuthor(task);
     const independent = this.plannerHolders().filter(peer => peer !== author && this.d.bus.stateOf(peer) !== "offline");
-    if (by !== USER && by === author && independent.length) throw new PreEffectToolRefusal("an independent planner reviews this plan");
+    // #2248 AC3: a person-instructed conductor step passes this check as the person's own run does; hub_plan_review keeps it for every planner.
+    if (!this.isPerson(by) && by === author && independent.length) throw new PreEffectToolRefusal("an independent planner reviews this plan");
     return { planAuthor: author, ...(by === author ? { selfReview: true as const } : {}) };
   }
 
@@ -4780,10 +4792,10 @@ export class Tasks {
     if (issue && !this.isPii(task) && !this.nameable(JSON.stringify(issue))) throw new PreEffectToolRefusal("plan review metadata matches a PII pattern");
     this.plannerWriteAuthority(by);
     const current = this.need(task.id, false, true, true);
-    const authorship = this.planReviewAuthority(by, current);
+    const authorship = this.planReviewAuthority(by, current), conductorRun = by !== USER && this.isPerson(by);
     if (current.history.length !== flow || (current.planningRevision ?? 0) !== revision) throw new PreEffectToolRefusal("plan review changed during readback");
     let updated = this.d.board.update(current.id, by, "plan reviewed", { ...(Object.keys(scope).length ? { plan: { ...current.plan, ...scope } } : {}), sdlc: { ...current.sdlc, stage: current.sdlc?.stage ?? lifecycleStage(config, "plan"),
-      planReview: { planner: by, ...authorship, planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim(), { ...authorship, ...(withheld ? { withheld: true } : {}) }, flow);
+      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}) }, flow);
     this.planReviewRequests.delete(updated.id);
     if (config.mode !== "off") updated = this.linkIssue(updated); // #694
     if (updated.state === "proposed" && !updated.owner) {
@@ -4806,7 +4818,7 @@ export class Tasks {
     if (!input || typeof input !== "object" || Array.isArray(input) || !("deliverables" in input)) return this.recordLifecycle(by, id, input, undefined, spec?.carry);
     const { deliverables, ...receipt } = input as Record<string, unknown>;
     const task = this.need(id, false, true);
-    if (by !== USER && by !== task.owner && by !== task.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
+    if (!this.isPerson(by) && by !== task.owner && by !== task.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
     const claims = this.deliverableClaims(deliverables, task);
     const records = await this.hashClaims(claims, task, true);
     requestCheck();
@@ -4824,14 +4836,14 @@ export class Tasks {
     const plannerStage = !!input && typeof input === "object" && !Array.isArray(input) && Object.hasOwn(input, "stage")
       && Object.keys(input).every(key => ["stage", "repo", "issue"].includes(key))
       && (definition?.actor === "planner" || definition?.actor === "owner/planner") && this.taskPlanner(task).includes(by);
-    if (by !== USER && by !== task.owner && by !== task.reviewer && !plannerStage && !syncRepair) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence; a stage planner may record stage identity");
+    if (!this.isPerson(by) && by !== task.owner && by !== task.reviewer && !plannerStage && !syncRepair) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence; a stage planner may record stage identity");
     // The spec identity is person-owned in enforce. No observation cache or restart can reopen a relink bypass.
     const specRelink = (task.sdlc?.repo !== undefined && next.repo !== task.sdlc.repo) || (task.sdlc?.issue !== undefined && next.issue !== task.sdlc.issue);
-    if (config.mode === "enforce" && by !== USER && specRelink) throw new PreEffectToolRefusal("only the person may relink an established repository or issue in enforce");
+    if (config.mode === "enforce" && !this.isPerson(by) && specRelink) throw new PreEffectToolRefusal("only the person may relink an established repository or issue in enforce");
     if (next.redFirst && input && typeof input === "object" && "redFirst" in input && !this.isPii(task) && !this.publicMetadataText(JSON.stringify(next.redFirst))) throw new PreEffectToolRefusal("red-first metadata matches a PII pattern; use private work");
     // #481 S1: entering a build stage in enforce needs the person's spec acceptance; the person may move any stage.
-    if (config.mode === "enforce" && by !== USER && next.stage !== task.sdlc?.stage && definition && canonicalStage(definition.base) === "build" && specState(next, undefined) === "missing") throw new PreEffectToolRefusal(this.specText(task, "missing", "blocked"));
-    if (config.mode === "enforce" && config.definitions && input && typeof input === "object" && "stage" in input && next.stage !== task.sdlc?.stage && by !== USER) {
+    if (config.mode === "enforce" && !this.isPerson(by) && next.stage !== task.sdlc?.stage && definition && canonicalStage(definition.base) === "build" && specState(next, undefined) === "missing") throw new PreEffectToolRefusal(this.specText(task, "missing", "blocked"));
+    if (config.mode === "enforce" && config.definitions && input && typeof input === "object" && "stage" in input && next.stage !== task.sdlc?.stage && !this.isPerson(by)) {
       const actor = definition?.actor;
       const acts = actor === "owner" ? by === task.owner : actor === "reviewer" ? by === task.reviewer : actor === "planner" ? this.taskPlanner(task).includes(by) : actor === "owner/planner" && (by === task.owner || this.taskPlanner(task).includes(by));
       if (!acts) throw new PreEffectToolRefusal(`lifecycle stage requires its ${actor ?? "unknown"} actor or the person`);

@@ -291,7 +291,8 @@ export function classifyPeerCommand(command: string, args: readonly string[], ca
   if (command === "instruction-hook" || command === "instructed" && args[0] === "run") return "allowed";
   // #786, #1063, #1328: guarded merge, merge adoption and explicitly instructed release consent admit the person or unique configured conductor; the daemon checks the role.
   // #2248: spec and plan-departure acceptance join them; the person instructs the conductor in its own session and the daemon checks the role.
-  if (command === "sdlc" && ["merge", "authorize-release", "adopt-merge", "configure", "accept", "accept-departure"].includes(args[0] ?? "")) return "conductor";
+  if (command === "sdlc" && ["merge", "authorize-release", "adopt-merge", "configure", "accept", "accept-departure", "record", "release-assign", "plan-review"].includes(args[0] ?? "")) return "conductor";
+  if (command === "sdlc" && args[0] === "train" && args[1] !== "report") return "conductor";
   if (command === "role") return ["list", "show"].includes(args[0] ?? "") ? "allowed" : "console";
   // The original tools identity reaches Tasks for read visibility or task-scoped link admission.
   if (command === "lineage") return ["show", "link"].includes(args[0] ?? "") ? "allowed" : "console";

@@ -243,7 +243,7 @@ test("real daemon exposes planner review and grooming with role checks and durab
 
 import { classifyPeerCommand, liveTestRefusal } from "../src/cli/identity.ts";
 test("planner review CLI cannot be delegated as person-attributed content (#481 S9)", () => {
-  expect(classifyPeerCommand("sdlc", ["plan-review", "1", "0", "reviewed"])).toBe("console");
+  expect(classifyPeerCommand("sdlc", ["plan-review", "1", "0", "reviewed"])).toBe("conductor");   // #2248: the daemon admits only the configured conductor
   expect(liveTestRefusal("sdlc", ["plan-review", "1", "0", "reviewed"])).toBe(true);
   expect(liveTestRefusal("backlog", ["return-untouched", "1", "0", "queue"])).toBe(true);
 });

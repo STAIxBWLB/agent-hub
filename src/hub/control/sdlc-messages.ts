@@ -18,6 +18,15 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
 
+/** #2248: the hub tools a person-instructed `ahub sdlc` step runs, with the words its refusal uses. */
+const PERSON_STEP_TOOLS: Record<string, { what: string; command: string }> = {
+  hub_sdlc_record: { what: "record lifecycle evidence as the person", command: "ahub sdlc record <task> '<receipt JSON>'" },
+  hub_release_assign: { what: "assign a release as the person", command: "ahub sdlc release-assign <task> <planning-revision> <release|none> <reason...>" },
+  hub_release_configure: { what: "configure a release train as the person", command: "ahub sdlc train configure <release-id> <revision> <configuration-json>" },
+  hub_release_cut: { what: "cut a release train as the person", command: "ahub sdlc train cut <release-id> <revision>" },
+  hub_plan_review: { what: "record a plan review as the person", command: "ahub sdlc plan-review <task> <revision> <reason...>" },
+};
+
 function publicDeliveryQueue(scope: DaemonScope, report: Awaited<ReturnType<typeof scope.tasks.deliveryQueue>>) {
   const privateTasks = scope.board.list().filter(task => scope.tasks.isPii(task));
   const privateIds = new Set(privateTasks.map(task => task.id));
@@ -295,7 +304,7 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       return;
     }
     // #2248: spec and plan-departure acceptance are the person's steps, also run by the one configured conductor on the person's instruction.
-    const personStep = msg.op === "accept" || msg.op === "accept-departure";
+    const personStep = msg.op === "accept" || msg.op === "accept-departure" || msg.op === "step";
     const stepAsker = c.role === "console" ? USER : personStep && c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
     const stepCurrent = () => {
       if (stepAsker === USER) { if (sock.data !== c || sock.readyState !== WebSocket.OPEN || c.role !== "console") throw new Error("person session changed"); return; }
@@ -311,6 +320,18 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
     }
     if (msg.op === "export") {
       try { return void reply({ ok: true, export: scope.tasks.workflowExport(msg.id) }); } catch { return void reply({ ok: false, error: "workflow export unavailable" }); }
+    }
+    if (msg.op === "step") {
+      // #2248: record, release-assign, train and plan-review run the hub tool of the same name as the person's step. Only this message carries the person's authority to the conductor, never the tool call itself.
+      const step = PERSON_STEP_TOOLS[typeof msg.tool === "string" ? msg.tool : ""];
+      if (!step || !msg.args || typeof msg.args !== "object" || Array.isArray(msg.args)) return void reply({ ok: false, error: "unknown SDLC step" });
+      try { stepCurrent(); } catch { return void reply({ ok: false, error: "the conductor session changed; retry the step" }); }
+      scope.taskOpsInFlight++;
+      void scope.tasks.conductorStep(stepAsker, step.what, step.command, () => scope.taskOp(stepAsker, msg.tool, msg.args)).then(
+        text => reply({ ok: true, text }),
+        (error: Error) => reply({ ok: false, error: sanitize(error.message) }),
+      ).finally(() => { scope.taskOpsInFlight--; });
+      return;
     }
     if (msg.op === "accept-departure") {
       try { stepCurrent(); } catch { return void reply({ ok: false, error: "plan departure not accepted: the conductor session changed" }); }

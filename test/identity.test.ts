@@ -161,7 +161,8 @@ test("release authorization admits only the conductor class while live-test stil
   expect(classifyPeerCommand("sdlc", ["authorize-release", "1.2.3", "--json", "--color=never"])).toBe("conductor");
   expect(liveTestRefusal("sdlc", ["authorize-release", "1.2.3"])).toBe(true);
   for (const sub of ["release-guard", "release-guard-hook"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("allowed");
-  for (const sub of ["record", "plan-review", "release-assign", "unknown"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("console");
+  for (const sub of ["record", "plan-review", "release-assign"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("conductor");   // #2248
+  expect(classifyPeerCommand("sdlc", ["unknown"])).toBe("console");
   for (const sub of ["accept", "accept-departure"]) expect(classifyPeerCommand("sdlc", [sub])).toBe("conductor");   // #2248
   // #786: the guarded merge is the person's or the configured conductor's (the daemon checks the role); live-test never delegates it.
   expect(classifyPeerCommand("sdlc", ["merge", "1"])).toBe("conductor");
@@ -309,9 +310,9 @@ const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = 
   ["sdlc", ["costs"], "console"],
   ["sdlc", ["metrics", "--since", "2026-10-01"], "console"],
   ["sdlc", ["export", "42"], "console"],
-  ["sdlc", ["record", "42", "{}"], "console"],
+  ["sdlc", ["record", "42", "{}"], "conductor"],
   ["sdlc", ["train", "report"], "console"],
-  ["sdlc", ["release-assign", "42", "1", "none", "reason"], "console"],
+  ["sdlc", ["release-assign", "42", "1", "none", "reason"], "conductor"],
   ["backlog", ["list"], "console"],
   ["backlog", ["list", "--json", "--full", "--color=always"], "console"],
   ["backlog", ["add", "implement", "a title"], "console"],

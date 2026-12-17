@@ -14,6 +14,12 @@ import type { CommandContext, SdlcReceiptOutput } from "../command-context.ts";
 export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOutput) {
     const { SDLC_READ, connect, cwd, outputArguments, outputOptions, printOutput, sdlcOperands, showToolText, splitPresentation, takeFlags, taskOp } = context;
     const fail: CommandContext["fail"] = context.fail;
+    // #2248: record, release-assign, train and plan-review are the person's steps, which the configured conductor may also run on the person's instruction. They go to the daemon as one step message, never as the bare tool call.
+    const stepOp = async (tool: string, args: Record<string, unknown>): Promise<string> => {
+      const hub = await connect();
+      try { const reply = await hub.request({ t: "sdlc", op: "step", tool, args }, 30_000); if (!reply.ok) fail(`${reply.error}; run ahub sdlc status <task> to see where it stands`); return String(reply.text); }
+      finally { hub.close(); }
+    };
     const args = sdlcOperands(), present = SDLC_READ.includes(args[0] ?? "") ? outputOptions() : undefined;
     /** The human form (#814). Each site keeps its own `if (present.json) console.log(JSON.stringify(...))`, so the JSON branch stays visible to the guard test. */
     const human = (render: Parameters<typeof showToolText>[0], data: unknown, display = present ?? outputOptions([])) =>
@@ -191,19 +197,19 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
       if (!Number.isSafeInteger(releaseId) || releaseId <= 0) fail("usage: ahub sdlc train report|configure|cut <release-id> [revision] [configuration-json]");
       if (operation === "report" && args.length === 3) return toolReport(renderSdlcTrain, taskOp("hub_release_report", { id: releaseId }));
       if (!Number.isSafeInteger(revision) || revision < 0) fail("train mutation requires its current revision");
-      if (operation === "cut" && args.length === 4) return toolReport(renderSdlcTrain, taskOp("hub_release_cut", { id: releaseId, revision }));
+      if (operation === "cut" && args.length === 4) return toolReport(renderSdlcTrain, stepOp("hub_release_cut", { id: releaseId, revision }));
       if (operation === "configure" && args.length === 5) {
         let fields;
         try { fields = JSON.parse(args[4]!); } catch { return fail("release train configuration must be JSON"); }
         if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some(key => !["state", "cut", "hotfix"].includes(key))) fail("invalid release train configuration fields");
-        return toolReport(renderSdlcTrain, taskOp("hub_release_configure", { ...fields, id: releaseId, revision }));
+        return toolReport(renderSdlcTrain, stepOp("hub_release_configure", { ...fields, id: releaseId, revision }));
       }
       fail("usage: ahub sdlc train report|configure|cut <release-id> [revision] [configuration-json]");
     }
     if (sub === "release-assign") {
       const revision = Number(args[2]), release = args[3] === "none" ? null : Number(args[3]);
       if (!Number.isSafeInteger(id) || id! <= 0 || !Number.isSafeInteger(revision) || revision < 0 || release !== null && (!Number.isSafeInteger(release) || release <= 0) || args.length < 5) fail("usage: ahub sdlc release-assign <task> <planning-revision> <release-id|none> <reason...>");
-      return toolReport(renderTaskShow, taskOp("hub_release_assign", { id, revision, release, reason: args.slice(4).join(" ") }));
+      return toolReport(renderTaskShow, stepOp("hub_release_assign", { id, revision, release, reason: args.slice(4).join(" ") }));
     }
     if (sub === "costs") {
       if (args.length > 2) fail("usage: ahub sdlc costs [owner/repository]");
@@ -222,7 +228,7 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
       const flags = takeFlags(args.slice(3), ["--review", "--reviewers", "--ci"], []);
       const scope = flags.one["--review"], reviewers = flags.one["--reviewers"];
       if (!flags.rest.length || (scope === undefined) !== (reviewers === undefined)) fail("plan-review needs a reason and both --review and --reviewers when supplying review scope");
-      return toolReport(renderTaskShow, taskOp("hub_plan_review", { id, revision, reason: flags.rest.join(" "), ...(scope !== undefined ? { review: { scope, reviewers: Number(reviewers) } } : {}), ...(flags.one["--ci"] !== undefined ? { ci: flags.one["--ci"] } : {}) }));
+      return toolReport(renderTaskShow, stepOp("hub_plan_review", { id, revision, reason: flags.rest.join(" "), ...(scope !== undefined ? { review: { scope, reviewers: Number(reviewers) } } : {}), ...(flags.one["--ci"] !== undefined ? { ci: flags.one["--ci"] } : {}) }));
     }
     if (sub === "accept-departure") {
       const head = args[2], rawReason = args.slice(3).join(" "), reason = rawReason.trim();
@@ -303,7 +309,7 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
     if (sub === "record") {
       if (args.length !== 3 || !Number.isSafeInteger(id) || id! <= 0 || Buffer.byteLength(args[2]!) > 32768) fail("usage: ahub sdlc record <task> '<receipt JSON>'");
       let receipt: unknown; try { receipt = JSON.parse(args[2]!); } catch { fail("receipt must be valid JSON"); }
-      return console.log(await taskOp("hub_sdlc_record", { id, receipt }));
+      return console.log(await stepOp("hub_sdlc_record", { id, receipt }));
     }
     // #1856 T1: `--all` belongs to `status` only; without it and without a task, status lists the unsettled tasks.
     const all = sub === "status" && args.includes("--all");

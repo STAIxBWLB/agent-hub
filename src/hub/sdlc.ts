@@ -54,6 +54,8 @@ export interface PlanReviewReceipt {
   planner: string;
   planAuthor?: string | null;
   selfReview?: true;
+  /** #2248: recorded by the configured conductor on the person's instruction. */
+  conductorRun?: true;
   planningRevision: number;
   recordedAt: number;
   scope?: CostPlan;
