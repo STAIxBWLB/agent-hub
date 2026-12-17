@@ -57,7 +57,8 @@ type Applying = Pick<ArevVerdict, "head" | "verdict"> & { fields: ReviewFields }
 // verdict during a screen, a lifecycle check or any subsequent asynchronous work.
 const applying = new WeakMap<object, Map<number, Applying>>();
 const FEED_ID = /^[A-Za-z0-9:._-]{1,120}$/;
-export function armArevSupervision(scope: object, input: ArevVerdict, withheld: (id: string) => boolean): void {
+export function commitArevReview(scope: object, input: ArevVerdict | undefined, withheld: (id: string) => boolean, write: () => Task): Task {
+  if (!input) return write();
   const ids = new Set([...(input.openImportant ?? []), ...input.blockingIds]);
   const findings = [...ids].filter(id => FEED_ID.test(id) && !withheld(id));
   const fields: ReviewFields = {};
@@ -66,19 +67,14 @@ export function armArevSupervision(scope: object, input: ArevVerdict, withheld: 
   const rows = applying.get(scope) ?? new Map<number, Applying>();
   rows.set(input.task, { head: input.head, verdict: input.verdict, fields });
   applying.set(scope, rows);
-}
-export const disarmArevSupervision = (scope: object, task: number): void => { applying.get(scope)?.delete(task); };
-export function arevSupervisionFields(scope: object, task: number, entry?: HistoryEntry): ReviewFields {
-  const active = applying.get(scope)?.get(task);
-  if (!active || entry && (entry.by !== AREV_REVIEWER || entry.event !== active.verdict || entry.reviewedHead !== active.head)) return {};
-  return entry?.withheld ? { recorded: active.fields.recorded } : active.fields;
+  try { return write(); }
+  finally { rows.delete(input.task); }
 }
 
-export function commitArevReview(scope: object, input: ArevVerdict | undefined, withheld: (id: string) => boolean, write: () => Task): Task {
-  if (!input) return write();
-  armArevSupervision(scope, input, withheld);
-  try { return write(); }
-  finally { disarmArevSupervision(scope, input.task); }
+export function arevSupervisionFields(scope: object, task: number, entry: HistoryEntry): ReviewFields {
+  const active = applying.get(scope)?.get(task);
+  if (!active || entry.by !== AREV_REVIEWER || entry.event !== active.verdict || entry.reviewedHead !== active.head) return {};
+  return entry.withheld ? { recorded: active.fields.recorded } : active.fields;
 }
 
 interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal }

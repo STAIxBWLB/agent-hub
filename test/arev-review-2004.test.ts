@@ -8,7 +8,7 @@ import { HUB } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { ArevReviewer, acquireHeavySlot, armArevSupervision, arevSupervisionFields, disarmArevSupervision, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { ArevReviewer, acquireHeavySlot, arevSupervisionFields, commitArevReview, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import { SupervisionFeed } from "../src/hub/supervision.ts";
 import { readLedger, resolveFinding, type RecordFinding } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
@@ -286,15 +286,21 @@ for (const match of ["bugs:pending", "Reviewed by arev"]) test(`#2262 a person a
   expect(messages.join("\n")).not.toMatch(/recorded changes_requested|bugs:pending/);
 });
 
-test("#2262 supervision metadata is bound to its host board, keeps every cleared id and drops withheld ones", async () => {
-  const verdict = (ids: string[]) => ({ task: 1, head: "a".repeat(40), verdict: "changes_requested" as const, blockingIds: ids, coverage: { reviewed: [], skipped: [] }, host: "kimi", model: "m", record: "r".repeat(8), recordedVerdict: "changes_requested" as const, openImportant: ids });
+test("#2262 supervision metadata is bound to its host board, keeps every cleared id and drops withheld ones", () => {
   const hostA = {}, hostB = {};
   const nine = Array.from({ length: 9 }, (_, i) => `bugs:finding-${i + 1}`);
-  await armArevSupervision(hostA, verdict([...nine, "bugs:Jane-Doe-ssn"]), id => id.includes("Jane"));
-  expect(arevSupervisionFields(hostA, 1)).toEqual({ recorded: "changes_requested", findings: nine });   // the last id arrives, the withheld one never does
-  expect(arevSupervisionFields(hostB, 1)).toEqual({});   // another hosted project's task #1 sees nothing of it
-  disarmArevSupervision(hostA, 1);
-  expect(arevSupervisionFields(hostA, 1)).toEqual({});
+  const input = hostVerdict("a".repeat(40), [...nine, "bugs:Jane-Doe-ssn"]);
+  const entry = { by: "arev", at: 1, event: input.verdict, reviewedHead: input.head };
+  expect(() => commitArevReview(hostA, input, id => id.includes("Jane"), () => {
+    expect(arevSupervisionFields(hostA, 1, entry)).toEqual({ recorded: "changes_requested", findings: nine });
+    expect(arevSupervisionFields(hostB, 1, entry)).toEqual({});
+    expect(arevSupervisionFields(hostA, 1, { ...entry, by: "user" })).toEqual({});
+    expect(arevSupervisionFields(hostA, 1, { ...entry, event: "approved" })).toEqual({});
+    expect(arevSupervisionFields(hostA, 1, { ...entry, reviewedHead: "b".repeat(40) })).toEqual({});
+    expect(arevSupervisionFields(hostA, 1, { ...entry, withheld: true })).not.toHaveProperty("findings");
+    throw new Error("fixture write failure");
+  })).toThrow("fixture write failure");
+  expect(arevSupervisionFields(hostA, 1, entry)).toEqual({});
 });
 
 for (const outcome of ["nonzero exit", "zero exit without record", "ledger refusal"] as const) {
