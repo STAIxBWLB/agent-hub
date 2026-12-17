@@ -18,6 +18,7 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, re
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { replaceProcess } from "./replace-process.ts";
+import { personStepQuery, personStepRequest } from "./sdlc-step.ts";
 import { retryLaunchConnect, ControlClient, readControl } from "../hub/control-client.ts";
 import { loadConfig } from "../hub/config.ts";
 import { hubHome, projectContext, projectRoot, realPath } from "../hub/project.ts";
@@ -578,8 +579,8 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
   const hub = connection ?? await connect();
   try {
     if (cmd === "sdlc" && SDLC_STEP_TOOLS.has(op)) {
-      const reply = await hub.request({ t: "sdlc", op: "step", tool: op, args: a }, timeoutMs);
-      if (!reply.ok) { if (throwOnError) throw new Error(reply.error); fail(`${reply.error}; run ahub sdlc status <task> to see where it stands`); }
+      const reply = await hub.request(personStepRequest(op, a, hub.features), timeoutMs);
+      if (!reply.ok) { if (throwOnError) throw new Error(reply.error); fail(reply.error, false, undefined, `run ahub sdlc ${personStepQuery(op, a.id)} to see where it stands, then retry`); }
       return String(reply.text);
     }
     if (op === "hub_task_cancel" && !hub.features.includes("task_cancel")) fail("this daemon does not support task cancellation; upgrade it first");

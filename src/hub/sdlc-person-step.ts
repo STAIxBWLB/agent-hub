@@ -19,5 +19,18 @@ export function personOrConductor(by: PeerId, ports: PersonStepPorts, step: stri
   return "conductor";
 }
 
+/**
+ * #2279: the grant one running step carries in place of its own id, so a recheck after an await asks the same question the step's entry asked.
+ * `current()` ends the grant rather than throwing, because its callers sit inside boolean rules of their own (owner, reviewer, plan author).
+ */
+export interface PersonStepGrant {
+  readonly by: PeerId;
+  current: () => boolean;
+}
+
+export function personStepGrant(by: PeerId, ports: PersonStepPorts, step: string, command: string): PersonStepGrant {
+  return { by, current: () => { try { return personOrConductor(by, ports, step, command) === "conductor"; } catch (error) { if (error instanceof PreEffectToolRefusal) return false; throw error; } } };
+}
+
 /** The suffix a conductor-run step adds to its history note: the actor is the conductor, never the person. */
 export const CONDUCTOR_RUN = " (run by the conductor on the person's instruction)";

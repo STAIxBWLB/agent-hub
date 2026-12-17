@@ -69,7 +69,7 @@ import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMer
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
-import { personOrConductor, CONDUCTOR_RUN, type PersonStepPorts } from "./sdlc-person-step.ts";
+import { personOrConductor, personStepGrant, CONDUCTOR_RUN, type PersonStepGrant, type PersonStepPorts } from "./sdlc-person-step.ts";
 import { AREV_REVIEWER, arevApproval, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
@@ -2037,12 +2037,12 @@ export class Tasks {
   }
 
   /** #2248: the one conductor whose person-instructed `ahub sdlc` step is running in this async chain. Nothing else (a tool call, another request) sees it. */
-  private readonly instructedStep = new AsyncLocalStorage<PeerId>();
-  /** The person, or the configured conductor inside its own person-instructed step. */
-  isPerson(by: PeerId): boolean { return by === USER || this.instructedStep.getStore() === by; }
+  private readonly instructedStep = new AsyncLocalStorage<PersonStepGrant>();
+  /** The person, or the configured conductor inside its own person-instructed step, while that step's grounds still hold (#2279). */
+  isPerson(by: PeerId): boolean { if (by === USER) return true; const grant = this.instructedStep.getStore(); return grant !== undefined && grant.by === by && grant.current(); }
   /** #2248: runs one person-instructed step. The person runs it as is. The conductor gets the person's authority for this call chain only, and its own id stays the actor. */
   async conductorStep<T>(by: PeerId, step: string, command: string, run: () => Promise<T>): Promise<T> {
-    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(by, run);
+    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(personStepGrant(by, this.personStepPorts, step, command), run);
   }
 
   private planningAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
