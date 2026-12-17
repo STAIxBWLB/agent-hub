@@ -20,6 +20,8 @@ import type { ControlMessage, DaemonScope } from "./scope.ts";
 
 /** #2248: the hub tools a person-instructed `ahub sdlc` step runs, with the words its refusal uses. */
 const PERSON_STEP_TOOLS: Record<string, { what: string; command: string }> = {
+  release_new: { what: "create a release planning row as the person", command: "ahub release new <name> <goal> <order>" },
+  release_change: { what: "change a release plan as the person", command: "ahub release plan|activate|freeze|ship|drop <name> <revision> ..." },
   hub_sdlc_record: { what: "record lifecycle evidence as the person", command: "ahub sdlc record <task> '<receipt JSON>'" },
   hub_release_assign: { what: "assign a release as the person", command: "ahub sdlc release-assign <task> <planning-revision> <release|none> <reason...>" },
   hub_release_configure: { what: "configure a release train as the person", command: "ahub sdlc train configure <release-id> <revision> <configuration-json>" },

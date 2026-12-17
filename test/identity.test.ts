@@ -319,8 +319,8 @@ const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = 
   ["backlog", ["pull", "42"], "console"],
   ["release", ["list"], "console"],
   ["release", ["show", "0.18.0"], "allowed"],
-  ["release", ["new", "0.18.0", "goal", "1"], "console"],
-  ["release", ["freeze", "0.18.0", "1"], "console"],
+  ["release", ["new", "0.18.0", "goal", "1"], "conductor"],   // #2257: the daemon's person-step message decides who may run it
+  ["release", ["freeze", "0.18.0", "1"], "conductor"],
 ];
 
 test("#812 Allowed: every read-only form classifies allowed and each listed neighbour keeps its class", () => {
@@ -416,7 +416,8 @@ const consoleClassForms: readonly [string, readonly string[], PeerCommandAccess]
   ["memory", ["sync", "--remote", "git@example.com:o/r.git"], "allowed"],
   ["memory", ["graph", "x"], "console"],
   ["memory", ["confirm", "x"], "console"],
-  ...["new", "state", "done", "take"].map((sub): [string, string[], PeerCommandAccess] => ["goal", [sub, "x"], "console"]),
+  ...["new", "state", "done", "take"].map((sub): [string, string[], PeerCommandAccess] => ["goal", [sub, "x"], "conductor"]),   // #2257: project-local goal writes join the conductor forms
+  ["goal", ["new", "x", "--shared"], "console"], ["goal", ["done", "x", "--force"], "console"],
   ["goal", ["link", "x", "1"], "conductor"], // the daemon records the peer as the link's actor
   ["goal", ["take", "x", "--force"], "console"],
   // any agent, as itself, on its own task (the daemon refuses another peer's)

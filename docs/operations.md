@@ -7140,7 +7140,13 @@ edit is stale. A person's order, pins and frozen scopes protect planner changes.
 Create a phase with `ahub release new <name> <goal> <order>`, inspect `list` or
 `show`, and set planned start/cut/ship with `plan <name> <revision> <dates-json>`.
 `activate`, `freeze`, `ship` and `drop` need its current revision. Only a person
-freezes, ships, drops or edits frozen scope. Ship records the first ship time
+freezes, ships, drops or edits frozen scope; the configured conductor may run
+`new`, `plan`, `activate`, `freeze`, `ship` and `drop` itself on the person's
+instruction in its own session (#2257), as itself and not as the console user,
+with the same revision, date, train and cut checks. A release state never grants
+a tag or a publication. The conductor's `ahub goal new|state|done|take <id>`
+runs the same way and is recorded under its peer id; `--shared` and `--force`
+stay the person's. Ship records the first ship time
 only after every member is approved, cancelled or moved out; it runs no tag or publish.
 The dashboard shows phase progress, blocking dependencies, dates and remaining
 work. Actual task dates come from execution/review/approval history, never input.
