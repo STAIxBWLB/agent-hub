@@ -163,6 +163,30 @@ test("#2247 Pi confirmation lost after commit directs the person to inspect the 
   } finally { server.stop(true); await ledger.close(); rmSync(root, { recursive: true, force: true }); }
 }, 20_000);
 
+test("#2247 Pi reports a thrown confirmation request as unknown and closes without retry", async () => {
+  const digest = "a".repeat(64);
+  for (const synchronous of [true, false]) {
+    const lost = new Error("transport failure");
+    let requests = 0, closed = 0;
+    const run = (...args: string[]) => runPiEntry({
+      args: ["--abandon-receipts", ...args], person: true,
+      connect: async () => ({
+        request() {
+          requests++;
+          if (synchronous) throw lost;
+          return Promise.reject(lost);
+        },
+        close() { closed++; },
+      }),
+      fail(message: string): never { throw new Error(message); },
+    } as unknown as NativeCliEntryContext);
+    await expect(run("--confirm", digest)).rejects.toThrow(/outcome unknown.*may have committed.*ahub pi --abandon-receipts.*pi_receipt_abandonments/i);
+    expect([requests, closed]).toEqual([1, 1]);
+    await expect(run()).rejects.toBe(lost);
+    expect([requests, closed]).toEqual([2, 2]);
+  }
+});
+
 test("#2247 Pi receipt and replacement actions refuse even a live-test agent shell before dispatch", async () => {
   const root = project(), actor = { AGENTHUB_PEER_ID: "codex" };
   try {

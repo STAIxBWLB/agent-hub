@@ -2,6 +2,7 @@ import { retainedLaunchWarning } from "./native-cli-retained.ts";
 import { printLaunchCheck } from "../../cli/launch-check.ts";
 import { Report } from "../../cli/report-layout.ts";
 import { asciiMarkers } from "../../cli/output-standard.ts";
+import { toolWriteUnknownReply } from "../../hub/tool-request.ts";
 import type { PiReceiptPreview } from "../../pi/receipt-abandonment.ts";
 import { parsePiFlags, parsePiReceiptAction } from "./native-cli-pi.ts";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
@@ -12,7 +13,13 @@ async function runPiReceiptAction(ctx: NativeCliEntryContext, action: { confirm?
   if (ctx.instance) return ctx.fail("Pi receipt abandonment does not accept --as");
   if (!ctx.person) return ctx.fail("Only a person can inspect or abandon Pi receipts");
   const hub = await ctx.connect();
-  const reply: ReceiptReply = await hub.request({ t: "pi_receipts", peer: "pi", ...action }).finally(() => hub.close());
+  const request = { t: "pi_receipts", peer: "pi", ...action };
+  let reply: ReceiptReply;
+  try { reply = await hub.request(request); }
+  catch (error) {
+    if (action.confirm === undefined) throw error;
+    reply = { ok: false, error: String(toolWriteUnknownReply(request).error) };
+  } finally { hub.close(); }
   if (reply.ok !== true) return ctx.fail(reply.error);
   const { sessions, count, fingerprint, abandoned } = reply;
   // Never print a confirmation command for a partial or malformed preview.
