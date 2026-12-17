@@ -132,6 +132,11 @@ export function operationalRefusal(peer:string,command:string):string {
 }
 /** #933: the console task ops the conductor may now run, by audit label. The daemon admits each through `admitOperational` before Tasks sees it. */
 export const CONDUCTOR_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {github_import:"board import",intake_approve:"intake approve",schedule_run:"schedule run",schedule_pause:"schedule pause",schedule_resume:"schedule resume",task_unassign:"task unassign",task_handoff:"task handoff",task_handoffs:"task handoffs",task_handoff_sync:"task handoff sync",roadmap_sync_apply:"roadmap sync",roadmap_export_apply:"roadmap export"};
+/**
+ * #2252: conductor ops that keep their own broader authority. A tools caller that is not the admitted conductor falls through to the ordinary
+ * dispatch (the person's or a configured planner's handoff, for example) instead of being refused at admission, and Tasks decides there.
+ */
+export const CONDUCTOR_SHARED_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {task_handoff:"task handoff",task_handoffs:"task handoffs",task_handoff_sync:"task handoff sync"};
 /** Fixed labels only; refused requests never put argument text in the audit. */
 export function operationalRequestLabel(value:unknown):string|undefined {
   if(!value || typeof value!=="object" || Array.isArray(value))return undefined;

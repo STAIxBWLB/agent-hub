@@ -87,9 +87,9 @@ test("AC2: an unregistered, same-project or not-running target, a private turn, 
   expect(await refused({ project: b.id, title: "x", paths: ["/etc/passwd"] })).toContain("repository-relative");
   expect(await refused({ project: b.id, title: "x", detail: "d".repeat(5000) })).toContain("over 4000 characters");
   expect(await refused({ project: b.id, title: "x", extra: 1 })).toContain("unknown field");
-  // #2252: the handoff tool ops are now an admitted conductor family, so a non-conductor tools peer is refused at the admission
-  // (conductor role) before Tasks' own "person, planner or conductor" check can run.
-  expect(await refused({ project: b.id, title: "x" }, await a.connect({ role: "tools", peer: "codex" }))).toContain("this operation requires the explicit conductor role");   // an implementer is none of them
+  // #2252: the handoff tool ops are a shared conductor family, so a tools caller that is not the admitted conductor falls through to Tasks'
+  // own check: an implementer is refused there, with the unchanged cause, never given the conductor grant.
+  expect(await refused({ project: b.id, title: "x" }, await a.connect({ role: "tools", peer: "codex" }))).toContain("needs the person, a configured planner or the conductor");   // an implementer is none of them
   // not running: B's daemon is stopped, its descriptor is gone or its port refuses
   await b.daemon.stop();
   expect(await refused({ project: b.id, title: "x" })).toMatch(/not running|did not answer/);
