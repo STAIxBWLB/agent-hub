@@ -4641,14 +4641,30 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.65.0 | 2026-12-16 |
+| 17 | v0.26.0 | 2026-11-01 | v0.66.0 | 2026-12-17 |
 
-Through 2026-12-16, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-17, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.65.x, N-1 is 0.64.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.66.x, N-1 is 0.65.0,
+the latest published patch of 0.65.x. Both declare `@staix/agent-mem`
+`>=0.54.0 <1.0.0`, and the fixture pins 0.54.0. Both use protocol 17 with
+descriptor floor 16, the same daemon features, memory formats and MCP tool
+names. `hub.db` gains the additive `pi_tool_receipts.tool_name` column and the
+`pi_receipt_abandonments` audit table, which a 0.65.0 hub ignores. A 0.65.0
+hub counts a receipt abandoned with `ahub pi --abandon-receipts` as unsettled
+again, so offline Pi replacement stays blocked after a rollback until those
+calls settle. A 0.66.0 CLI sends `ahub sdlc record`, `release-assign`, `train`
+and `plan-review` to the daemon as one `step` message, which a 0.65.0 daemon
+refuses as an unknown SDLC operation; a 0.65.0 CLI keeps working against a
+0.66.0 daemon. Upgrade the hub before the global CLI, and in a project whose
+hub stays on 0.65.0 run those four commands from a 0.65.0 CLI. Public
+`spec_read` export rows gain the optional `specsCovering` field. See the
+[upgrade notes](quickstart.md#upgrading-to-0660) before upgrading or rolling back.
+
+For 0.65.x, N-1 is 0.64.0,
 the latest published patch of 0.64.x. Both declare `@staix/agent-mem`
 `>=0.54.0 <1.0.0`, and the fixture pins 0.54.0. Both use protocol 17 with
 descriptor floor 16, the same memory formats and the same MCP tool names. The

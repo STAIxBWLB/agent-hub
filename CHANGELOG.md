@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.66.0
+
 - Release N-1 for 0.66.x is published 0.65.0. Both declare `@staix/agent-mem` `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Control protocol 17, descriptor floor 16, daemon features, memory formats and MCP tool names are unchanged. `hub.db` gains the additive `pi_tool_receipts.tool_name` column and `pi_receipt_abandonments` audit table, which 0.65.0 ignores; after a rollback, receipts abandoned with `ahub pi --abandon-receipts` count as unsettled again and block offline Pi replacement until settled. A 0.66.0 CLI sends `ahub sdlc record`, `release-assign`, `train` and `plan-review` to the daemon as a new `step` message that a 0.65.0 daemon refuses as an unknown SDLC operation, so upgrade the hub before the global CLI, and in a project whose hub stays on 0.65.0 run those four commands from a 0.65.0 CLI. Public `spec_read` export rows gain the optional `specsCovering` field. See the [upgrade notes](docs/quickstart.md#upgrading-to-0660) (#1164).
 - When pending tool calls block offline Pi replacement, a person can review them across all sessions with `ahub pi --abandon-receipts` and confirm the exact list. The hub records the decision and prevents replay. Replacement remains a separate step (hub task 1601, Refs #2247).
 - The hub approves an AREV review only when the gate passes and the record says `approved`. The board shows both results and tracks unresolved blockers across PR revisions. Conductor notices include the recorded verdict and open Important IDs that cleared the review privacy checks (hub task 1614, Refs #2262).
