@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The default managed AGENTS and specs blocks may now use 4,608 B (was 4,096 B), and again say that handoff status changes return to the origin, that spec coverage comes from frontmatter id/type/paths, and that missed spec acks name the filed head (hub task 1610, Refs #2211).
 - The shipped AGENTS block states again that a hub task, review or budget event is checked against board, role and user scope before acting, that `[FYI]` is never used for a message asking for action, and that the hub reports completion to owners of overlapping tasks, within the 4,096 B default (hub task 1600, Refs #2211).
 - `ahub agents install pi` now scopes follow-up commands to the selected project and checks its running release and `pi.cmd` overrides before promising adoption without a restart. Live drift warnings drop superseded probes and keep version mismatches from the current pin (hub task 1612, Refs #843, Refs #2258).
 

@@ -67,11 +67,11 @@ Before edits, check each path in `docs/agent-notes/paths.md` and read **all** ma
 - Keep your turn open until every check you started, pre-push included, has exited and you have acted on its result (push and `hub_task_done`, or fix/report failure).
 - After pushing a PR, call `hub_task_done` stating the PR, its head commit and the CI state, then end your turn. Include change, why, check/result. Do not wait for or poll CI. AREV runs on filing. People review.
 - hub_remember shares decisions, findings, contracts and failures with reasons. Retry failures only on new evidence. [pii] is on-prem worker only. Never request its content.
-- Use hub_task_handoff across projects, never by attaching to that project's hub or sending as one of its peers. File and pass the target spec `issue` for behavior/features. Chores go direct. Status follows. No [pii] or private-turn handoffs.
+- Use hub_task_handoff across projects, never by attaching to that project's hub or sending as one of its peers. File and pass the target spec `issue` for behavior/features. Chores go direct. Status changes return to the origin. No [pii] or private-turn handoffs.
 <!-- AGENT_HUB:END -->
 <!-- AGENT_HUB_SPECS:BEGIN (managed by `ahub init`, edits inside are overwritten; `ahub init --no-specs` removes it) -->
 ## Design specs
 
-- Markdown id/type/paths define coverage. Read affected specs (propose/accept notices, hub_specs). Follow or reconcile boundaries, contracts, invariants and decisions. If rules change, update the spec in that change. Only people edit verified-against.
-- Preserve unchanged specs. For public specs review, ack each unchanged covering spec at submitted head via hub_task_done spec_ack [{id,reason}] (public reasons). Add missed acks via hub_spec_ack {id,head,spec_ack}.
+- Frontmatter id/type/paths define coverage. Read affected specs (propose/accept notices, hub_specs). Follow or reconcile boundaries, contracts, invariants and decisions. If rules change, update the spec in that change. Only people edit verified-against.
+- Preserve unchanged specs. For public specs review, ack each unchanged covering spec at submitted head via hub_task_done spec_ack [{id,reason}] (public reasons). Add missed acks at the filed head via hub_spec_ack {id,head,spec_ack}.
 <!-- AGENT_HUB_SPECS:END -->
