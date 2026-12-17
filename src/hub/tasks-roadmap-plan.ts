@@ -372,10 +372,14 @@ export class RoadmapPlanDomain {
   async roadmapImportGitHub(by: PeerId, input: { repo?: unknown; apply?: unknown } = {}, run?: SdlcGh): Promise<{
     repo: string; apply: boolean; partial: boolean; milestones: { number: number; title: string; milestone: number | null; action: "create" | "exists"; issues: string[]; newLinks: number }[]; created: number; linked: number; withheld: number;
   }> {
-    const current = this.host.roadmapWriteAuthority(by);
-    if (by !== USER) throw new PreEffectToolRefusal("GitHub milestone import is a console command; ask the person to run ahub roadmap import-github");
+    // #2245: an apply is the person's and takes the roadmap write fence; a dry run only reads GitHub and the board, so any rostered peer
+    // may ask for it under the roadmap read fence (its private turn, review-observer turn and recovery holds still apply).
+    const apply = input.apply === true;
+    if (!apply) this.host.roadmapReadAuthority(by);
+    const current = apply ? this.host.roadmapWriteAuthority(by) : () => this.host.roadmapReadAuthority(by);
+    if (apply && by !== USER) throw new PreEffectToolRefusal("GitHub milestone import is a console command; ask the person to run ahub roadmap import-github");
     if (input.apply !== undefined && typeof input.apply !== "boolean") throw new PreEffectToolRefusal("roadmap import apply must be true or false; omit it for a dry run");
-    const apply = input.apply === true, gh = this.host.roadmapGh(run), repoInput = this.host.roadmapRepo(input.repo);
+    const gh = this.host.roadmapGh(run), repoInput = this.host.roadmapRepo(input.repo);
     const milestonePages = await readGitHubMilestonePages({ ...(repoInput === undefined ? {} : { repo: repoInput }) }, gh);
     const issuePages = await readGitHubIssuePages({ repo: milestonePages.repo }, gh);
     current();

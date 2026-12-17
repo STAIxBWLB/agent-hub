@@ -102,7 +102,7 @@ import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
 import { LeanReview } from "./lean-review.ts";
 import { buildReviewBrief, recordHubReviewFromBrief, withCodeSymbols } from "./review-brief.ts";
 import { undescribedFindings } from "./review-ledger.ts";
-import { ArevReviewer } from "./arev-review.ts";
+import { ArevReviewer, arevSupervisionFields } from "./arev-review.ts";
 import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
@@ -287,7 +287,7 @@ export function loadConfig(...[cwd, layers, routingRetired, externalDefinitions]
 export { stateDirFor };
 
 /** Ids an external process may not claim: the console user and the adapters the daemon runs itself. */
-const READ_ONLY_HUB_TOOLS = new Set(["hub_roadmap_list", "hub_roadmap_show", "hub_roadmap_check", "hub_roadmap_unplaced", "roadmap_sync", "roadmap_export", "hub_guidance_list", "hub_guidance_show", "hub_lineage_show", "hub_visual_show", "hub_capabilities", "hub_inbox", "hub_send", "hub_delivery_done", "hub_review", "hub_review_file", "hub_task_show", "hub_task_list", "hub_study_show", "hub_experiment_show", "hub_memory_search", "hub_memory_show", "hub_memory_graph", "hub_source_read", "hub_evidence_read", "hub_status", "hub_specs", "hub_supervision_list"]);
+const READ_ONLY_HUB_TOOLS = new Set(["hub_roadmap_list", "hub_roadmap_show", "hub_roadmap_check", "hub_roadmap_unplaced", "roadmap_sync", "roadmap_export", "roadmap_import_github", "hub_guidance_list", "hub_guidance_show", "hub_lineage_show", "hub_visual_show", "hub_capabilities", "hub_inbox", "hub_send", "hub_delivery_done", "hub_review", "hub_review_file", "hub_task_show", "hub_task_list", "hub_study_show", "hub_experiment_show", "hub_memory_search", "hub_memory_show", "hub_memory_graph", "hub_source_read", "hub_evidence_read", "hub_status", "hub_specs", "hub_supervision_list"]);
 const BASE_RESERVED_IDS = new Set<string>([USER, ...SUPPORTED_PEERS.filter(peer => definitionOf(peer)?.attach?.externalHello !== true), HUB, DIGEST]);
 const PEER_ID = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -2432,7 +2432,7 @@ export async function startDaemon(opts: DaemonOptions) {
         try { turnLog.rememberTaskStart(t.id, created, tree); } catch { log(`task #${t.id} projection baseline unavailable`); }
       }
     }
-    supervision.taskChanged(t, h);
+    supervision.taskChanged(t, h, arevSupervisionFields(tasks, t.id, h));
     const previousRoadmapState = roadmapStates.get(t.id); roadmapStates.set(t.id, t.state);
     if (previousRoadmapState !== t.state || ["merge result", "merge observed", "merged outside the hub"].includes(h.event)) queueRoadmapNotices(t.id);
     // #1221 T2: the rules read only after the board has the record; a mode that is off costs one string comparison.

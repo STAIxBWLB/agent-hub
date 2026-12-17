@@ -519,12 +519,11 @@ function lockedCommandPrompt(lock: NonNullable<ConsoleState["actionLock"]>, args
   const guidance = role === "reviewer" && lock.state !== "in_review" ? "; later completion without a reviewer may approve directly" : lock.state === "in_review" ? `; use ahub review ${lock.id}` : "";
   return `unassign ${role} ${affected} on task #${lock.id} at revision ${lock.revision} -> ${resulting}${guidance}; native work and uncertain deliveries are not stopped or resolved`;
 }
-export function reduceConsole(state: ConsoleState, key: string, now = Date.now()): { state: ConsoleState; effects: ConsoleEffect[] } {
-  const attentionKeyBlocked = !!(state.settingsEdit || state.confirm || state.optionChoice || state.modeChoice || state.reviewChoice || state.help || state.editing || state.input);
-  // A notice answers the key before this one; one that pruning raises now stays.
-  let s = pruneApprovals({ ...state, notice: "" }, now); const effects: ConsoleEffect[] = [];
-  const done = () => ({ state: bound(s), effects });
-  const answered = (id: string) => { s.approvals = s.approvals.filter(a => a.id !== id); if (s.approvalId === id) s.approvalId = undefined; };
+type ConsoleKeyResult = { state: ConsoleState; effects: ConsoleEffect[] };
+/** One reduceConsole call: the working copy `s` is mutated in place by each key stage, in order, until one answers. */
+type ConsoleKeyContext = { s: ConsoleState; key: string; now: number; effects: ConsoleEffect[]; attentionKeyBlocked: boolean; done: () => ConsoleKeyResult; answered: (id: string) => void };
+function consoleKeysCore(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, now, effects, done, answered } = c;
   if (key === "\x03") { effects.push({ type: "exit" }); return done(); }
   // #1053 T4: a question being answered takes every key until it is sent or left; the hub validates the answers against the stored row.
   if (s.questionFlow) {
@@ -542,6 +541,10 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
     s.questionFlow = startFlow(row); s.detail = undefined; s.requestDetail = undefined; showQuestion(s, row, effects);
     return done();
   }
+  return undefined;
+}
+function consoleKeysForms(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, now, effects, done } = c;
   if (s.configForm) {
     const step = reduceConfigForm(s.configForm, key, s.configRevisions ?? {});
     s.configForm = step.form;
@@ -580,6 +583,10 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
     } else if (!key.startsWith("\x1b")) edit.text += terminalText(key).replace(/\n/g, "").slice(0, Math.max(0, 1000 - edit.text.length));
     return done();
   }
+  return undefined;
+}
+function consoleKeysChoices(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, now, effects, done, answered } = c;
   if (s.confirm) {
     const confirm = s.confirm; s.confirm = undefined;
     if (confirm.type === "permission_default") {
@@ -627,6 +634,10 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
     }
     return done();                                                                            // any other key leaves the choice open
   }
+  return undefined;
+}
+function consoleKeysInput(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, now, effects, done } = c;
   if (s.help && s.mode === "panels" && !["?", "\x1b", "q"].includes(key)) return done(); // the key table is modal
   if (s.editing || s.input) {
     if (key === "\x1b") { s.input = ""; s.editing = false; s.actionLock = undefined; s.reviewGuide = undefined; }
@@ -679,6 +690,10 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
     } else if (!key.startsWith("\x1b")) s.input += terminalText(key).replace(/\n/g, "");
     return done();
   }
+  return undefined;
+}
+function consoleKeysGlobal(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, now, effects, done, attentionKeyBlocked } = c;
   if (s.mode === "panels" && s.panel === 3 && key === "b") {
     s.backlogView = !s.backlogView; s.selection = 0; s.taskSelection = undefined; s.detail = undefined; s.detailOffset = 0; return done();
   }
@@ -731,6 +746,10 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
   }
   if (key === "\t") { s.mode = s.mode === "panels" ? "stream" : "panels"; s.detail = undefined; s.requestDetail = undefined; return done(); }
   if (key === ":") { s.editing = true; return done(); }
+  return undefined;
+}
+function consoleKeysPanels(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, now, effects, done } = c;
   const switchPanel = (panel: number) => {
     // The task selected in Tasks is the one the Usage panel shows; switchPanel clears that selection, so it is read first (#683 U3).
     // With no valid selected row (an empty Tasks panel) the old task is cleared, never kept: the panel must not show a task that is no longer the selection.
@@ -772,6 +791,10 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
     if (key === "u") effects.push({ type: "settings_preview", token, undo: true });
     return done();
   }
+  return undefined;
+}
+function consoleKeysNav(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, effects, done } = c;
   if (key === "?") {
     if (s.mode === "stream") effects.push({ type: "keys" });
     else s.help = !s.help;
@@ -803,6 +826,10 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
     if (n) s.approvalId = s.approvals[i < 0 ? (key === "]" ? 0 : n - 1) : (i + (key === "[" ? -1 : 1) + n) % n]!.id;
     return done();
   }
+  return undefined;
+}
+function consoleKeysApproval(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, now, effects, done, answered } = c;
   const approval = selectedApproval(s);
   if (s.optionChoice) {
     const a = s.approvals.find(a => a.id === s.optionChoice);
@@ -825,11 +852,11 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
     if (key === "v" && s.mode === "stream") { effects.push({ type: "print", text: permissionText(approval), kind: "permission", tone: "attention" }); return done(); }
     if (key === "v") { s.requestDetail = approval.id; s.detailOffset = 0; return done(); }
   }
+  return undefined;
+}
+function consoleKeysRowOpen(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, now, effects, done } = c;
   const row = selectedPanelRow(s);
-  // With a detail open the keys act on the item it shows (its id), never on what a refresh moved under the selection;
-  // a detail that is only a message names no item.
-  const selected = s.detail === undefined ? row : typeof s.detail === "object" ? s.detail : undefined;
-  const item = selected?.id;
   if (s.mode === "panels" && row && s.detail === undefined && (key === "\r" || key === "\n")) {
     if (s.panel === 3 || s.panel === 4) effects.push({ type: "show", panel: s.panel, id: String(row.id) });
     else if (s.panel === 9) effects.push({ type: "show", panel: 9, id: String(row.id) }); // the hub's public milestone view, with its links and roll-up
@@ -839,6 +866,15 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
     else { s.detail = s.panel === 5 ? String(row.text) : s.panel === 1 ? peerDetailRow(s, row, now) : { ...row }; s.detailOffset = 0; }
     return done();
   }
+  return undefined;
+}
+function consoleKeysRowAct(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, now, effects, done } = c;
+  const row = selectedPanelRow(s);
+  // With a detail open the keys act on the item it shows (its id), never on what a refresh moved under the selection;
+  // a detail that is only a message names no item.
+  const selected = s.detail === undefined ? row : typeof s.detail === "object" ? s.detail : undefined;
+  const item = selected?.id;
   if (s.mode === "panels" && item !== undefined && item !== null) {
     if (s.panel === 3 && (selected.state === "backlog" && ["p", "a", "e"].includes(key) || key === "R" && ["proposed", "in_progress"].includes(selected.state))) {
       const ownerless = key === "R" && selected.state === "proposed" && !selected.owner;
@@ -922,6 +958,10 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
       s.editing = true; return done();
     }
   }
+  return undefined;
+}
+function consoleKeysTail(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
+  const { s, key, done } = c;
   if (s.mode === "panels" && s.panel === 5 && (key === "f" || key === "g")) {
     const field = key === "f" ? "peer" : "kind"; const current = key === "f" ? s.peerFilter : s.kindFilter;
     const values = [...new Set(s.events.map(e => e[field]).filter((x): x is string => !!x))];
@@ -930,6 +970,18 @@ export function reduceConsole(state: ConsoleState, key: string, now = Date.now()
     s.selection = newestEvent(s); return done();
   }
   if (s.mode === "stream" && !key.startsWith("\x1b")) { s.editing = true; s.input = terminalText(key).replace(/\n/g, ""); }
+  return done();
+  return undefined;
+}
+const CONSOLE_KEY_STAGES = [consoleKeysCore, consoleKeysForms, consoleKeysChoices, consoleKeysInput, consoleKeysGlobal, consoleKeysPanels, consoleKeysNav, consoleKeysApproval, consoleKeysRowOpen, consoleKeysRowAct, consoleKeysTail];
+export function reduceConsole(state: ConsoleState, key: string, now = Date.now()): ConsoleKeyResult {
+  const attentionKeyBlocked = !!(state.settingsEdit || state.confirm || state.optionChoice || state.modeChoice || state.reviewChoice || state.help || state.editing || state.input);
+  // A notice answers the key before this one; one that pruning raises now stays.
+  const s = pruneApprovals({ ...state, notice: "" }, now); const effects: ConsoleEffect[] = [];
+  const done = () => ({ state: bound(s), effects });
+  const answered = (id: string) => { s.approvals = s.approvals.filter(a => a.id !== id); if (s.approvalId === id) s.approvalId = undefined; };
+  const context: ConsoleKeyContext = { s, key, now, effects, attentionKeyBlocked, done, answered };
+  for (const stage of CONSOLE_KEY_STAGES) { const result = stage(context); if (result) return result; }
   return done();
 }
 // used-by: test/role-visibility-cli-345.test.ts

@@ -163,10 +163,11 @@ test("import-github is a dry run by default, lists what it would create, and --a
   const f = fixture();
   const gh = fakeGh({ milestones: [{ number: 2, title: "Beta", description: "Ship the beta", due: "2026-12-31T00:00:00Z", url: "https://github.com/example/repo/milestone/2" }],
     issues: [issueRow(10, 2), issueRow(11, 2), issueRow(12, null)] });
-  await expect(f.tasks.roadmapImportGitHub("kimi", {}, gh)).rejects.toThrow("console command");
   const dry = await f.tasks.roadmapImportGitHub(USER, {}, gh);
   expect(dry).toMatchObject({ apply: false, repo: "example/repo", created: 0, linked: 0 });
   expect(dry.milestones).toEqual([{ number: 2, title: "Beta", milestone: null, action: "create", issues: ["example/repo#10", "example/repo#11"], newLinks: 2 }]);
+  // #2245: an agent session runs the same dry run — it reads GitHub and the roadmap, and writes no row.
+  expect(await f.tasks.roadmapImportGitHub("kimi", {}, gh)).toEqual(dry);
   expect(f.board.milestones()).toEqual([]);
   const applied = await f.tasks.roadmapImportGitHub(USER, { apply: true }, gh);
   expect(applied).toMatchObject({ apply: true, created: 1, linked: 2 });
@@ -182,20 +183,25 @@ test("import-github is a dry run by default, lists what it would create, and --a
   await expect(f.tasks.roadmapImportGitHub(USER, { apply: "yes" }, gh)).rejects.toThrow("true or false");
 });
 
-test("import-github is the console user's alone: the configured conductor is refused before any gh call, dry run and apply (hub task 982)", async () => {
+test("import-github applies only for the console user: a conductor's dry run plans without a write, and its apply is refused before any gh call (hub task 982)", async () => {
   const f = fixture();
-  const calls: string[][] = [];
-  const gh = fakeGh({ milestones: [{ number: 2, title: "Beta", description: "Ship the beta", due: "2026-12-31T00:00:00Z", url: "https://github.com/example/repo/milestone/2" }], issues: [issueRow(10, 2)], calls });
+  const plan = { milestones: [{ number: 2, title: "Beta", description: "Ship the beta", due: "2026-12-31T00:00:00Z", url: "https://github.com/example/repo/milestone/2" }], issues: [issueRow(10, 2)] };
+  const reads: string[][] = [];
+  const gh = fakeGh({ ...plan, calls: reads });
   // Control: this fixture's conductor passes a person-or-conductor guard (it reaches the id check), so the refusal below is the import's own.
   await expect(f.tasks.approveIntake("claude", "x")).rejects.toThrow("positive task number");
-  for (const input of [{}, { apply: true }]) {
-    await expect(f.tasks.roadmapImportGitHub("claude", input, gh)).rejects.toThrow("console command");
-  }
-  expect(calls).toEqual([]);
+  // #2245: a dry run is a read, so the conductor may run it, and the board stays empty.
+  expect(await f.tasks.roadmapImportGitHub("claude", {}, gh)).toMatchObject({ apply: false, created: 0, linked: 0 });
+  expect(reads.length).toBeGreaterThan(0);
   expect(f.board.milestones()).toEqual([]);
   expect(f.board.milestoneLinks()).toEqual([]);
-  await f.tasks.roadmapImportGitHub(USER, {}, gh);
-  expect(calls.length).toBeGreaterThan(0);
+  // Applying keeps the person's authority and is refused before any gh call.
+  const calls: string[][] = [];
+  await expect(f.tasks.roadmapImportGitHub("claude", { apply: true }, fakeGh({ ...plan, calls }))).rejects.toThrow("console command");
+  expect(calls).toEqual([]);
+  expect(f.board.milestones()).toEqual([]);
+  await f.tasks.roadmapImportGitHub(USER, { apply: true }, gh);
+  expect(f.board.milestones()).toHaveLength(1);
 });
 
 test("import never relinks into a settled milestone and withholds text that fails the public screen", async () => {

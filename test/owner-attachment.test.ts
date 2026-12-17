@@ -358,17 +358,31 @@ test("detach leaves the peer offline with no owner object, in the reply and in n
   expect(row).not.toHaveProperty("ownerAttachment");
 });
 
+/** Structural leak check (#2259): the state also holds a random 64-hex pid signature that can contain the pid digits by chance, so a substring match on the serialized text is not a valid assertion. Looks for the attachment keys and for the pid as a whole value, never inside a string. */
+function leaksOwner(value: unknown, pid: number): boolean {
+  if (Array.isArray(value)) return value.some(item => leaksOwner(item, pid));
+  if (value !== null && typeof value === "object") return Object.entries(value).some(([key, inner]) => ["ownerAttachment", "ownerPid", "attachedAt"].includes(key) || leaksOwner(inner, pid));
+  return value === pid || value === String(pid);
+}
+
+test("the structural owner leak check ignores a pid signature containing the pid digits and still catches real leaks", () => {
+  expect(leaksOwner({ peers: { claude: { pidSignature: "ab7101cd".repeat(8) } } }, 7101)).toBe(false);
+  expect(leaksOwner({ peers: { claude: { ownerPid: 1 } } }, 7101)).toBe(true);
+  expect(leaksOwner({ peers: [{ nested: { n: 7101 } }] }, 7101)).toBe(true);
+  expect(leaksOwner({ a: { ownerAttachment: {} } }, 7101)).toBe(true);
+  expect(leaksOwner({ a: ["7101"] }, 7101)).toBe(true);
+});
+
 test("status.json on disk and every non-console reader never carry the owner pid: only the console's detailed status does", async () => {
   const f = await daemonFixture();
   await f.connect({ clientPid: 7101 });
   await until(() => f.daemon.bus.stateOf("claude") === "idle", "owner attached");
   expect((await f.peers()).claude.ownerAttachment?.ownerPid).toBe(7101);
   const onDisk = readFileSync(join(f.stateDir, "status.json"), "utf8");
-  expect(onDisk).not.toContain("ownerAttachment"); expect(onDisk).not.toContain("7101"); expect(onDisk).not.toContain("attachedAt");
+  expect(leaksOwner(JSON.parse(onDisk), 7101)).toBe(false);
   // a tools caller's status is the same public projection without the console's attention items
   const tools = await ControlClient.connect(f.stateDir, { role: "tools", peer: "claude" }); cleanup.push(() => tools.close());
-  const text = JSON.stringify((await tools.request({ t: "status" })).status.peers);
-  expect(text).not.toContain("ownerAttachment"); expect(text).not.toContain("7101");
+  expect(leaksOwner((await tools.request({ t: "status" })).status.peers, 7101)).toBe(false);
 });
 
 test("a claiming hello is not shown as attached: while a newer hello's preface is pending the peer shows no owner", async () => {

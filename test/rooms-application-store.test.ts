@@ -553,7 +553,8 @@ test("settled chat prunes null inbox receipts without presence traffic and retai
   const final = new Database(join(directory, "rooms.db"));
   try { expect(final.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM inbox WHERE plaintext IS NULL").get()?.n).toBe(ROOM_STORE_LIMITS.receiptsPerRoom); } finally { final.close(); }
   f.guest = await opened(f.clock, directory); expect(f.guest.pendingApplications("work")).toEqual([]);
-});
+  // 60 s per test (#2259): the loop opens receiptsPerRoom + 1 (1,001) receipts. On a runner with three other full suites it took 18.5-20.02 s against the suite-wide 20 s, which stays unchanged in scripts/check.sh.
+}, 60_000);
 
 
 test("schema3 migrates v2 handoff deadlines conservatively and never infers receipt reserve from legacy plaintext", async () => {

@@ -698,19 +698,42 @@ only the person's own terminal. A command the gate does not name is Console,
 and so is every help entry the gate has no class for yet;
 `test/identity.test.ts` pins each classed form below.
 
+A command that has a **preview form** may be run from any agent shell in the
+form that computes what it would do and applies nothing: `init --dry-run`,
+`settings set … --preview` and `settings edit … --preview`, `sdlc merge …
+--dry-run`, `roadmap import-github` without `--apply`, `doctor --orphans`,
+`releases prune` without `--apply`, and `<native kind> --print-command` or
+`--dry-run`. Each one's applying form keeps the class its
+own rule gives it, and its refusal names the preview built from the caller's own
+arguments (#2245). A preview starts nothing: the two forms that would read the
+process table (`doctor --orphans`, `releases prune`) skip it and say so instead
+of claiming no live process. `settings set` is the one form narrowed by key: it previews an
+operational key or a `roster.<peer>` participation leaf, a key the hub would also
+let an agent write, and every other key keeps both forms the person's. The table is exact and lives in `src/cli/identity.ts`
+(`peerPreviewForms`): there is no blanket `--dry-run` rule, and a form carrying
+`--yes`, `--apply`, `--confirm`, `--kill` or `--now` is never the preview.
+
 ### Allowed (any agent)
 
 | Command | Class | Why |
 | --- | --- | --- |
 | `ahub doctor [--json] [--full] [--color=...]` | Allowed | a read-only check of tools, daemon, plugin, gateway, models and memory; the `memory capture: codex` and `memory capture: kimi` rows come from agent-mem's setup state (`amem setup <tool> --json` on PATH, a preview that writes nothing), as set up, setup pending, client missing, or unknown when the preview is unavailable (#1008). For agent-suite, the row passes when capture hooks are current and otherwise points to `amem doctor`. A legacy replacement preview also triggers a bounded read of the selected host MCP file to detect the suite shim before suggesting `amem setup <tool> --apply` (#1996) |
 | `ahub doctor --stale-anchors [--json]` | Allowed | a bounded read-only report of memory symbol anchors at current HEAD |
+| `ahub doctor --orphans [--json] [--full] [--verbose] [--color=...]` | Allowed | lists the orphaned hub registrations whose project root is gone and the next step, and stops nothing; an agent shell's preview reads no process table, so its rows name no pid (`pids: null, pidsRead: false`) and say so rather than report no live process; `--kill` stays the conductor's operation and still probes (#2245) |
+| `ahub init --dry-run [settings flags] [--json]` | Allowed | plans a new or an existing project and writes nothing, prompting for nothing; the applying `ahub init` stays Console (#2245) |
 | `ahub queue list [--peer <id>] [--json] [--full] [--color=...]` | Allowed | public queue metadata only; inspect your own public held bodies through `hub_inbox`; `ahub queue show` and operator resolution remain person/conductor operations |
 | `ahub roster [list] [--json] [--color=...]` | Allowed | public roster status; add/remove retain conductor admission |
 | `ahub roles [--json] [--color=...]` | Allowed | each rostered peer's flow roles as the running hub settled them (#1411 T2); no operand |
 | `ahub settings [list] [--json]`, `ahub settings get <key> [--json]` | Allowed | public registry values; secret-locating values, paths, undo records and config-editor details are withheld |
+| `ahub settings set <key> <value> --preview` (operational or `roster.<peer>` key) | Allowed | asks the daemon for the same lines a set would print and writes nothing (#2245); the applying set keeps its own class (Conductor for an operational key, Console otherwise); a person-only key such as `routing.claude` or `instructed.mode` keeps both forms the person's |
+| `ahub settings edit <file> set\|remove <path> [<json>] --preview` | Allowed | reads `config_edit_get` and `config_edit_preview` under the public read fence, prints the diff and returns before the confirmation; tier 3 values stay masked as `(set)` (#2245). The applying form stays Console, and recovery or shutdown holds every edit |
 | `ahub sdlc status\|explain [<task>] [--json] [--color=...]` | Allowed | public lifecycle status; private tasks stay stubs, without private evidence or receipts |
 | `ahub sdlc queue <owner/repo> [--json] [--color=...]`, `ahub sdlc release <owner/repo> [live-issue...] [--json] [--color=...]` | Allowed | public delivery/release readback for the checkout's GitHub origin, explicit SDLC config repos or person-imported public external records; no release authorization or mutation |
+| `ahub sdlc merge <task> --dry-run [--json] [--color=...]` | Allowed | the daemon re-reads every merge gate in dry-run mode and applies nothing (#2245); the applying `sdlc merge` stays Conductor, and recovery or a shutdown hold refuses even the dry run |
+| `ahub roadmap import-github [--repo <owner/repo>] [--json]` | Allowed | reads GitHub milestones and issues and reports what an import would add, under the roadmap read fence and writing nothing (#2245); `--apply` stays Console |
 | `ahub release show <name>` | Allowed | public release metadata; private scope and internal history remain withheld |
+| `ahub releases prune [--kind <kind>] [--older-than <age>] [--json]` | Allowed | lists the release entries it would remove and says nothing was changed (#2245); an agent shell's preview reads no process table, so an entry a running process holds may be listed as removable and the report says the pids were not read (`processTableSkipped`); `releases prune --apply` stays Console and always probes |
+| `ahub <native kind> --print-command`, `ahub <native kind> --dry-run` | Allowed | prints the argv the launcher would use (values redacted) and starts nothing: no version probe, no hub connect, no spawn, and a hub-started Claude, Codex or reviewer variant prints its hub-start note instead (#2245). The launcher without a preview flag stays Conductor; `local` has no such arm |
 | `ahub projects [--json] [--color=...]` | Allowed | lists registered projects; `projects remove` stays Console |
 | `ahub models status [--json] [--color=...]` | Allowed | reads local model state; `setup\|start\|stop` stay Console |
 | `ahub recovery status [<op-id>] [--json]` | Allowed | reads a preflight operation; the bare interactive screen and `reattach` stay Console |
@@ -3435,7 +3458,7 @@ Rules:
 - A whole instance that holds a native home, account or model (`jcode_home`, `provider`, `model`, `provider_profile`) is tier 3 to remove or replace, so a dashboard can neither see nor delete those values; an existing instance changes leaf by leaf (`instances.<id>.<field>`), and `clear` removes one field. A preview or write shows a tier 3 value only as `(set)`, and a write changes exactly one tier 3 key, counting the keys the file adds (removing two Jcode instances is two writes, each confirmed by its own typed name). The audit record gives a tier 3 key no value hash at all, because a model or provider name is easy to recover from an unsalted hash; the file revisions bind the change instead. An instance already in `config.local.json` is changed leaf by leaf even before a restart has started it. If `.agenthub` or `config.local.json` is a symlink, the Settings view reports its revision as `unavailable` and no edit is planned. An edit of `sdlc.toml` keeps the file's own line endings.
 - Every write records a `config_edit` event: the file, each key path with a short hash of its value before and after (never a value), the file revisions before and after, the tier, the source (`dashboard` or `terminal`) and `by: person`. The notice and `hub.log` name key paths only.
 - A changed instance declaration is restart-bound: it is listed as `pending restart` (`instances`) and takes effect at the next hub start. A changed `sdlc.toml` is read once at start and is listed as `sdlc.mode` or `sdlc.required_checks` until the running hub holds the same value. `review`, `snapshots`, `approvals` and `context.gate` publish through the one reload path, one key at a time.
-- Person only: an agent shell or a hub tool is refused (`ahub settings edit` is a console command in the identity gate, and the three control requests answer only the console role). Recovery or shutdown holds every edit.
+- Person only: an agent shell or a hub tool cannot apply an edit (`ahub settings edit` is a console command in the identity gate, and `config_edit_apply` answers only the console role). Since #2245 the preview is open to an agent session: `ahub settings edit <file> set <path> <json> --preview` reads `config_edit_get` and `config_edit_preview` under the public read fence, prints the same lines a write would, and returns before the confirmation; a tier 3 value stays masked as `(set)`. Recovery or shutdown holds every edit.
 - The hub must run this release: an older hub answers `unknown message` and the command says to upgrade and restart it.
 
 ## Design spec inspection

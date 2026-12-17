@@ -68,7 +68,7 @@ import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMer
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
-import { AREV_REVIEWER, type ArevVerdict } from "./arev-review.ts";
+import { AREV_REVIEWER, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
@@ -5217,7 +5217,9 @@ export class Tasks {
    * and post-run host observations, claiming eligible post-MERGED remote cleanup and owner notices durably.
    */
   async guardedMerge(by: PeerId, id: unknown, opts: { dryRun?: boolean; trigger?: "review" | "command" } = {}): Promise<{ task: number } & MergeView> {
-    if (!this.mergeAuthority(by)) throw new Error("only the console user or the configured conductor may merge");
+    // #2245: a dry run re-reads every gate and writes nothing, so it needs no merge authority; its own caller fence is the daemon's public read.
+    const preview = opts.dryRun === true;
+    if (!preview && !this.mergeAuthority(by)) throw new Error("only the console user or the configured conductor may merge");
     const task = this.need(id), label = `#${task.id}`;   // the number only: a notice about a merge never carries a title (a PII task has none to show)
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     const mode = opts.dryRun ? "dry-run" as const : mergeModeFor(config, task.sdlc?.repo);
@@ -5241,7 +5243,7 @@ export class Tasks {
       const outcome = await guardedMerge({ mode, subject, state: task.state, taskState: n => this.d.board.get(n)?.state, config, tasks: links, run: this.d.sdlc?.gh ?? sdlcGh, readableMetadata: this.publicMetadataText, firstSubmittedHead: task.history.find(entry => entry.event === "done")?.requestHead,
         recordMerge: record=>this.recordMergeResult(task.id,by,record,artifactCurrent),
         beforeMerge: queue => {
-          if (!this.mergeAuthority(by)) return "merge authority changed during the merge check: nothing was run";
+          if (!preview && !this.mergeAuthority(by)) return "merge authority changed during the merge check: nothing was run";
           // Only the links this queue read count: a change to one of those (a dependency artifact, an ordering edge, a relink, a new holder of an open PR) invalidates
           // that remote evidence, and any other task's change does not. Both sides are projected through the same queue, so a new holder of an open PR shows.
           const currentConfig = this.d.sdlc?.config() ?? sdlcConfig(undefined);
@@ -5254,7 +5256,7 @@ export class Tasks {
         fresh: () => {
           const now = this.d.board.get(task.id), cfg = this.d.sdlc?.config() ?? sdlcConfig(undefined);
           const current = now && this.deliveryLinks(cfg).find(link => link.id === now.id);
-          return now && current ? { subject: current, state: now.state, config: cfg, mode: opts.dryRun ? "dry-run" : mergeModeFor(cfg, now.sdlc?.repo), allowed: this.mergeAuthority(by) && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError } : undefined;
+          return now && current ? { subject: current, state: now.state, config: cfg, mode: opts.dryRun ? "dry-run" : mergeModeFor(cfg, now.sdlc?.repo), allowed: (preview || this.mergeAuthority(by)) && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError } : undefined;
         } });
       if(mode==="on" && !outcome.ran && "refused" in outcome.decision)this.recordMergeRefusal(task.id,by,outcome.decision.refused);
       if(outcome.result?.state==="merged") {
@@ -7274,12 +7276,12 @@ export class Tasks {
     } catch { return prefix("Review brief unavailable: it could not be built."); }
   }
 
-  async review(by: PeerId, id: unknown, verdict: unknown, note?: string, unmet?: unknown, head?: unknown, coverage?: unknown, findings?: unknown, securityPass?: unknown, hostAuthority?: typeof HOST_AREV_VERDICT): Promise<Task & { reopenedWithoutReason?: string[] }> {
+  async review(by: PeerId, id: unknown, verdict: unknown, note?: string, unmet?: unknown, head?: unknown, coverage?: unknown, findings?: unknown, securityPass?: unknown, hostAuthority?: { [HOST_AREV_VERDICT]: ArevVerdict }): Promise<Task & { reopenedWithoutReason?: string[] }> {
     if (by !== USER && hasReviewAnchorInput(findings)) {
       try { this.d.onReviewObserverInput?.(by); }
       catch { throw new PreEffectToolRefusal("the anchored review input could not be privately scoped; retry after ordinary new input"); }
     }
-    const arevVerdict = hostAuthority === HOST_AREV_VERDICT && by === AREV_REVIEWER;
+    const arevVerdict = by === AREV_REVIEWER ? hostAuthority?.[HOST_AREV_VERDICT] : undefined;
     const evidenceObserverExcluded = this.observerExcluded(by);
     const requestCheck = this.requestCheck(by);
     if (typeof id !== "number" && !(typeof id === "string" && /^\s*\d+\s*$/.test(id))) this.need(id, false, true);
@@ -7300,7 +7302,7 @@ export class Tasks {
     let withdrawalRevision: number | undefined;
     const before = this.need(id, false, true);
     const reviewObserverTurn = this.reviewObserverTurn(by, before.id);
-    const withdrawing = before.state === "approved" && verdict === "changes_requested";
+    const withdrawing = !arevVerdict && before.state === "approved" && verdict === "changes_requested";
     const valid = (): Task => {
       requestCheck();
       const refused = authority?.();
@@ -7310,6 +7312,7 @@ export class Tasks {
       if (reviewRound !== undefined && this.reviewRequestRevision(t) !== reviewRound) throw new PreEffectToolRefusal(`task #${t.id}: review request changed during the verdict; review the new head`);
       if (covered && (t.refs.commit !== covered.commit || JSON.stringify(t.sdlc ?? null) !== covered.receipt)) throw new PreEffectToolRefusal(`task #${t.id}'s commit or lifecycle receipt changed during the verdict: review the new head`);
       if (!arevVerdict) this.mine(t, by, "reviewer", true);
+      else if (this.isPii(t) || this.reviewHead(t) !== arevVerdict.head) throw new PreEffectToolRefusal(`Review head or privacy changed. Check hub_task_show {id: ${t.id}} before retrying.`);
       if (verdict !== "approved" && verdict !== "changes_requested") throw new PreEffectToolRefusal('verdict must be "approved" or "changes_requested"');
       if (t.state !== (withdrawing ? "approved" : "in_review")) throw new PreEffectToolRefusal(`task #${t.id} is ${t.state}: cannot move to ${verdict} before its owner calls hub_task_done`);
       if (conformanceIdentity !== undefined && conformanceIdentity !== this.planIdentity(t)) throw new PreEffectToolRefusal("plan conformance identity changed during verdict");
@@ -7424,7 +7427,8 @@ export class Tasks {
       ...(anchor.projection ? { projection: anchor.projection } : {}),
     } } : {}) }));
     const withheld = evidenceObserverExcluded || await this.withholds("review note", parsed.length ? JSON.stringify({ note, findings: screenFindings }) : note, valid())
-      || parsed.length > 0 && !this.findingTextAllowed(initial, parsed);
+      || parsed.length > 0 && !this.findingTextAllowed(initial, parsed)
+      || !!arevVerdict && !this.nameable(note ?? "");
     let task = valid();
     let reviewedHead: string | undefined;
     if (head !== undefined) {
@@ -7511,6 +7515,7 @@ export class Tasks {
     // #507b: unmet items that start with a recorded criterion id name that criterion. The ids come from the checklist on the board as it is at this
     // write (the `task` just rechecked by valid()), never from the caller; a PII task carries none, its checklist being private.
     const unmetCriteria = pii ? [] : unmetCriteriaIds(items, checklistOf(task.sdlc));
+    const commit = (write: () => Task) => commitArevReview(this, arevVerdict, id => withheld || !this.candidateTextAllowed(id, task), write);
     const flag = { ...(findingHead ? { reviewedHead: findingHead } : {}), ...(checkout ? { checkout } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(report ? { reviewFindings: report } : {}), ...(securityRecord && !pii ? { securityPass: { ...securityRecord, ...((reviewedHead ?? findingHead) ? { head: (reviewedHead ?? findingHead)! } : {}) } } : {}), ...(unmetCriteria.length ? { unmetCriteria } : {}), ...(boundDeliverables ? { deliverables: boundDeliverables } : {}), ...(reviewContext ? { reviewContext } : {}), ...(codeScope ? { reviewScope: "code" as const } : {}), ...(evidenceOnly ? { evidenceOnly: true as const } : {}), ...(reviewerFamily ? { reviewerFamily } : {}), ...(reviewerReason ? { reviewerReason } : {}) };
     const lifecycleOn = (this.d.sdlc?.config().mode ?? "off") !== "off";
     const reopenedWithoutReason = lifecycleOn ? missingReopenReason.map(({ item }) => item.id) : [];
@@ -7528,7 +7533,7 @@ export class Tasks {
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);
       this.roundsHeld.delete(task.id);
-      const next = this.d.board.update(task.id, by, "approved", { state: "approved", ...(arevVerdict ? { reviewer: by } : {}), rejections: 0, ...(reviewedHead && task.sdlc ? { sdlc: { ...task.sdlc, reviewedHead, stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), "merge") } } : {}) }, note, flag);
+      const next = commit(() => this.d.board.update(task.id, by, "approved", { state: "approved", ...(arevVerdict ? { reviewer: by } : {}), rejections: 0, ...(reviewedHead && task.sdlc ? { sdlc: { ...task.sdlc, reviewedHead, stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), "merge") } } : {}) }, note, flag));
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
@@ -7558,7 +7563,7 @@ export class Tasks {
       return result(next);
     }
     this.heldReviews.delete(task.id);
-    const rejected = this.d.board.update(task.id, by, "changes_requested", { state: "changes_requested", ...(arevVerdict ? { reviewer: by } : {}), rejections: evidenceOnly ? task.rejections : task.rejections + 1 }, note, flag, task.history.length);
+    const rejected = commit(() => this.d.board.update(task.id, by, "changes_requested", { state: "changes_requested", ...(arevVerdict ? { reviewer: by } : {}), rejections: evidenceOnly ? task.rejections : task.rejections + 1 }, note, flag, task.history.length));
     // #554 H4a: an evidence-only verdict is not a rejection, so it never labels the observation.
     if (!evidenceOnly) void this.d.taskModelSettled?.(rejected.id, { accepted: false, rejections: rejected.rejections });
     this.watchCi(rejected);
@@ -7619,22 +7624,17 @@ export class Tasks {
   /** #2004: the round signal read with an AREV record, held for the one `review()` call that applies it. */
   private readonly arevRounds = new Map<number, HubRounds>();
 
-  /**
-   * #2004 part 1: apply the verdict AREV recorded in the ledger for this task's head, the way a `hub_review` would: approved when `arev gate`
-   * passes for the head, else changes_requested naming the open blocking finding ids. The task's reviewer becomes `arev`, and the host and
-   * model the record names go in the verdict note. Host-only (the daemon's `ArevReviewer` calls it); a [pii] task, a task that left
-   * in_review and a head that moved are refused before any write, so such a task stays as it was.
-   */
+  /** Host only. Approval requires both a passing gate and an approving record.
+   * The ordinary review path screens the whole note and rechecks the request before committing. */
   async applyArevVerdict(input: ArevVerdict): Promise<Task> {
     const task = this.need(input.task, false, true);
     if (this.isPii(task)) throw new PreEffectToolRefusal("a [pii] task takes a person verdict through hub_review");
     if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review; read it with hub_task_show before any verdict`);
     if (this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s head moved from ${input.head}; the AREV record is for the old head, so the hub reviews the new head on its next pass (hub_task_show ${task.id} shows the head)`);
-    const reviewer = `${input.host}${input.model === "unknown" ? "" : ` ${input.model}`}`;
-    const note = `Reviewed by arev on ${reviewer} (record ${input.record.slice(0, 8)}).${input.gateOpen?.length ? ` The AREV gate is open: ${input.gateOpen.join("; ")}.` : ""}`;
+    const note = arevVerdictNote(input);
     if (input.rounds) this.arevRounds.set(task.id, input.rounds);
     try {
-      return await this.review(AREV_REVIEWER, task.id, input.verdict, note, input.verdict === "approved" ? undefined : input.blockingIds, input.head, input.coverage, undefined, undefined, HOST_AREV_VERDICT);
+      return await this.review(AREV_REVIEWER, task.id, input.verdict, note, input.verdict === "approved" ? undefined : input.blockingIds, input.head, input.coverage, undefined, undefined, { [HOST_AREV_VERDICT]: input });
     } finally { this.arevRounds.delete(task.id); }
   }
 
