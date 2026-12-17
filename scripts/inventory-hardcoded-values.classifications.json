@@ -961,6 +961,7 @@
   "src/cli/launch.ts:bytes:inline:Buffer.alloc=4#0": "contract",
   "src/cli/launch.ts:deadline:inline:deadline=250#0": "operational",
   "src/cli/main.ts:connect:inline:timeoutMs=3000#0": "test seam",
+  "src/cli/main.ts:goalWriteArgs:inline:operands.length < 2=2#0": "contract",
   "src/cli/main.ts:installed:inline:config.jcode_cmd[0] ?? jcode=0#0": "contract",
   "src/cli/main.ts:killOrphan:inline:Bun.sleep=100#0": "operational",
   "src/cli/main.ts:killOrphan:inline:Bun.sleep=100#1": "operational",
