@@ -564,10 +564,9 @@ export function preserveSource(plan: UpgradePlan, home = hubHome()): string {
 
 const unboundRecoveryInspection = inspectRecovery;
 
-/** `clock.waitSliceMs` (#1578) is forwarded to the attachment wait as its poll slice, so a test can poll coarser; production passes nothing and keeps 1 s. */
-export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: string, clock?: Pick<RecoveryDriver, "now" | "sleep"> & { waitSliceMs?: number }, conductorPeer?: string): RecoveryDriver {
-  let authorizedOperation: RecoveryOperation | undefined;
-  const recoveryCurrent = async () => { if (conductorPeer) { if (!authorizedOperation) throw new FinalRefusal("conductor recovery authority unavailable"); await authorizeConductorOperation(authorizedOperation, conductorPeer); } };
+function makeRecoveryContext(run: RunCommand, liveTestPeer?: string, clock?: Pick<RecoveryDriver, "now" | "sleep"> & { waitSliceMs?: number }, conductorPeer?: string) {
+  const authority: { operation?: RecoveryOperation } = {};
+  const recoveryCurrent = async () => { if (conductorPeer) { if (!authority.operation) throw new FinalRefusal("conductor recovery authority unavailable"); await authorizeConductorOperation(authority.operation, conductorPeer); } };
   const inspectRecovery = (project: Project, features?: readonly string[], purpose?: "cleanup") => unboundRecoveryInspection(project, features, purpose, conductorPeer);
   const now = clock?.now ?? (() => Date.now());
   const sleep = clock?.sleep ?? ((ms: number) => Bun.sleep(ms));
@@ -602,7 +601,7 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
   const control = async (project: Project, op: string, id: string, instance: string, targetFeatures?: readonly string[], keptRoster?: readonly KeptSession[], targetContract?: SessionContract) => {
     await recoveryCurrent();
     const protocol = recoveryProtocol(readControl(project.stateDir));
-    return rpc(project, { t: "recovery", op, operationId: id, expectedInstanceId: instance, ...(targetFeatures === undefined ? {} : { targetFeatures }), ...(keptRoster === undefined ? {} : { keptRoster, targetSessionContract: targetContract }), ...(conductorPeer && authorizedOperation ? { authority: conductorRecoveryBinding(authorizedOperation, project, conductorPeer) } : {}) }, protocol, conductorPeer).then(() => {});
+    return rpc(project, { t: "recovery", op, operationId: id, expectedInstanceId: instance, ...(targetFeatures === undefined ? {} : { targetFeatures }), ...(keptRoster === undefined ? {} : { keptRoster, targetSessionContract: targetContract }), ...(conductorPeer && authority.operation ? { authority: conductorRecoveryBinding(authority.operation, project, conductorPeer) } : {}) }, protocol, conductorPeer).then(() => {});
   };
   const nativeFailure = (planned: PlannedProject, peer: string, reason: RecoveryNativeCause["reason"], message: string,
     details: Omit<RecoveryNativeCause, "kind" | "reason" | "projectId" | "peer"> = {}) =>
@@ -818,122 +817,550 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
       else finish();
     }
   };
-  return {
-    ...(liveTestPeer === undefined ? {} : { liveTestPeer }),
-    ...(conductorPeer ? { conductorPeer, authorize: async (op: RecoveryOperation) => { await authorizeConductorOperation(op, conductorPeer); authorizedOperation = op; } } : {}),
-    now, sleep, inspect: inspectRecovery,
-    recordedSessionState: async (binding, kind) => nativeRecordedSessionState(binding, kind),
-    stage: async (op) => {
-      if (packageDigest(op.sourceRoot, { ownDependencies: true }) !== op.plan.sourceDigest) throw new FinalRefusal("preserved source changed");
-      const scoped = recoveryScope(op.plan) !== undefined;
-      let target: { root: string; digest: string };
-      if (scoped && op.plan.kind === "upgrade" && (op.targetRoot !== undefined || op.targetDigest !== undefined)) {
-        if (!op.targetRoot || !op.targetDigest || !/^[a-f0-9]{64}$/.test(op.targetDigest)
-          || realPath(op.targetRoot) !== realPath(join(hubHome(), "releases", op.plan.version, `source-${op.targetDigest}`)))
-          throw new FinalRefusal("retained project target path changed; runtimes unchanged");
-        const digest = verifyPackage(op.targetRoot, op.plan.version, { ownDependencies: true });
-        if (digest !== op.targetDigest) throw new FinalRefusal("retained project target changed; runtimes unchanged");
-        target = { root: op.targetRoot, digest };
-      } else {
-        const staged = op.plan.kind === "restart" ? { root: op.sourceRoot, digest: verifyPackage(op.sourceRoot, op.plan.version, { ownDependencies: true }) }
-          : await stageRelease(op.plan.version, op.plan.integrity!, run, hubHome(), scoped);
-        target = scoped && op.plan.kind === "upgrade" ? stageCurrentRuntime(staged.root, op.plan.version) : staged;
-      }
-      if (op.plan.targetSessionContract) {
-        const expected = op.plan.targetSessionContract, actual = readSessionContract(target.root);
-        if (actual?.claude !== expected.claude || actual?.codex !== expected.codex)
-          throw new FinalRefusal("target session contract changed; run ahub upgrade again to make a new plan");
-      }
-      const identityPath = join(target.root, "src/cli/identity.ts");
-      if (liveTestPeer && (!existsSync(identityPath) || !readFileSync(identityPath, "utf8").includes("export const LIVE_TEST_SUPPORTED = true;"))) {
-        throw new FinalRefusal("target does not support live-test delegation; choose a supporting target before retrying; runtimes unchanged");
-      }
-      // Reuse capability proof only after verifying the cached root and digest still identify these exact bytes.
-      const cached = op.targetDigest === target.digest && op.targetRoot === target.root;
-      // Once every source committed, compatibility cannot be re-applied using mutable project declarations.
-      // Package identity/hash and live-test authority above still bind these retained bytes.
-      const committed = op.projects?.every(project => ["stopped", "started", "peers-restored", "verified"].includes(project.phase));
-      if (!committed) {
-        for (const planned of op.plan.projects) {
-          const progress = op.projects?.find(project => project.id === planned.project?.id);
-          if (progress?.commitSent || progress && ["stopped", "started", "peers-restored", "verified"].includes(progress.phase)) continue;
-          if (typeof planned.project?.root !== "string" || !Array.isArray(planned.source?.peers)) continue;
-          const keptBridges = (planned.keptRoster ?? []).map(row => planned.source.peers.find(peer => peer.id === row.peerId))
-            .filter(peer => peer && !peer.claudeRelay);
-          if (keptBridges.length) {
-            const accepted = await targetBridgeWindow(target.root, planned.project.root, run);
-            for (const peer of keptBridges) {
-              const bridge = protocolWindow(peer?.controlProtocol);
-              if (!accepted || !bridge || negotiateProtocol(accepted, bridge) === undefined)
-                throw new FinalRefusal(`${peer?.id ?? "kept Claude"}: target bridge window changed; run ahub upgrade again to make a new plan`);
-            }
-          }
-          const gates = recoveryVersionGates(planned, peer => projectDefinition(peer, planned.project.root), configuredCommands(loadConfig(planned.project.root)));
-          const rows = await readRecoveryVersionPreflight(target.root, planned.project.root, gates, { run, current: () => { try { return recoveryTargetDigest(op.plan.kind, target.root) === target.digest; } catch { return false; } } });
-          const failures = rows.filter(row => row.state !== "accepted");
-          if (failures.length) throw new Error(`${failures.map(row => row.message).join("; ")}; this source has not been committed; fix the cause, then ${recoveryCommand(op, "resume")}`);
+  return { authority, run, liveTestPeer, conductorPeer, now, sleep, clock, recoveryCurrent, inspectRecovery, env, command, control, nativeFailure, revalidateTerminal, listed, peerEvidence, detached, closeRetired, awaitAttachment };
+}
+type RecoveryCtx = ReturnType<typeof makeRecoveryContext>;
+
+function recoveryStage(c: RecoveryCtx): RecoveryDriver["stage"] {
+  const { run, liveTestPeer, control } = c;
+  return async (op) => {
+        if (packageDigest(op.sourceRoot, { ownDependencies: true }) !== op.plan.sourceDigest) throw new FinalRefusal("preserved source changed");
+        const scoped = recoveryScope(op.plan) !== undefined;
+        let target: { root: string; digest: string };
+        if (scoped && op.plan.kind === "upgrade" && (op.targetRoot !== undefined || op.targetDigest !== undefined)) {
+          if (!op.targetRoot || !op.targetDigest || !/^[a-f0-9]{64}$/.test(op.targetDigest)
+            || realPath(op.targetRoot) !== realPath(join(hubHome(), "releases", op.plan.version, `source-${op.targetDigest}`)))
+            throw new FinalRefusal("retained project target path changed; runtimes unchanged");
+          const digest = verifyPackage(op.targetRoot, op.plan.version, { ownDependencies: true });
+          if (digest !== op.targetDigest) throw new FinalRefusal("retained project target changed; runtimes unchanged");
+          target = { root: op.targetRoot, digest };
+        } else {
+          const staged = op.plan.kind === "restart" ? { root: op.sourceRoot, digest: verifyPackage(op.sourceRoot, op.plan.version, { ownDependencies: true }) }
+            : await stageRelease(op.plan.version, op.plan.integrity!, run, hubHome(), scoped);
+          target = scoped && op.plan.kind === "upgrade" ? stageCurrentRuntime(staged.root, op.plan.version) : staged;
         }
-      }
-      // A legacy coordinator already chose and started this target. Resume its retained evidence without retroactive staging gates.
-      if (cached && committed && op.schema !== 3) return { ...target, ...(op.targetFeatures === undefined ? {} : { targetFeatures: [...op.targetFeatures] }) };
-      if (cached && committed && op.targetFeatures !== undefined) {
-        if (!op.targetFeatures.includes("schema_guard")) throw new FinalRefusal("target lacks schema_guard; choose a supporting target before recovery effects");
-        return { ...target, targetFeatures: [...op.targetFeatures] };
-      }
-      if (cached && op.targetFeatures !== undefined) {
+        if (op.plan.targetSessionContract) {
+          const expected = op.plan.targetSessionContract, actual = readSessionContract(target.root);
+          if (actual?.claude !== expected.claude || actual?.codex !== expected.codex)
+            throw new FinalRefusal("target session contract changed; run ahub upgrade again to make a new plan");
+        }
+        const identityPath = join(target.root, "src/cli/identity.ts");
+        if (liveTestPeer && (!existsSync(identityPath) || !readFileSync(identityPath, "utf8").includes("export const LIVE_TEST_SUPPORTED = true;"))) {
+          throw new FinalRefusal("target does not support live-test delegation; choose a supporting target before retrying; runtimes unchanged");
+        }
+        // Reuse capability proof only after verifying the cached root and digest still identify these exact bytes.
+        const cached = op.targetDigest === target.digest && op.targetRoot === target.root;
+        // Once every source committed, compatibility cannot be re-applied using mutable project declarations.
+        // Package identity/hash and live-test authority above still bind these retained bytes.
+        const committed = op.projects?.every(project => ["stopped", "started", "peers-restored", "verified"].includes(project.phase));
+        if (!committed) {
+          for (const planned of op.plan.projects) {
+            const progress = op.projects?.find(project => project.id === planned.project?.id);
+            if (progress?.commitSent || progress && ["stopped", "started", "peers-restored", "verified"].includes(progress.phase)) continue;
+            if (typeof planned.project?.root !== "string" || !Array.isArray(planned.source?.peers)) continue;
+            const keptBridges = (planned.keptRoster ?? []).map(row => planned.source.peers.find(peer => peer.id === row.peerId))
+              .filter(peer => peer && !peer.claudeRelay);
+            if (keptBridges.length) {
+              const accepted = await targetBridgeWindow(target.root, planned.project.root, run);
+              for (const peer of keptBridges) {
+                const bridge = protocolWindow(peer?.controlProtocol);
+                if (!accepted || !bridge || negotiateProtocol(accepted, bridge) === undefined)
+                  throw new FinalRefusal(`${peer?.id ?? "kept Claude"}: target bridge window changed; run ahub upgrade again to make a new plan`);
+              }
+            }
+            const gates = recoveryVersionGates(planned, peer => projectDefinition(peer, planned.project.root), configuredCommands(loadConfig(planned.project.root)));
+            const rows = await readRecoveryVersionPreflight(target.root, planned.project.root, gates, { run, current: () => { try { return recoveryTargetDigest(op.plan.kind, target.root) === target.digest; } catch { return false; } } });
+            const failures = rows.filter(row => row.state !== "accepted");
+            if (failures.length) throw new Error(`${failures.map(row => row.message).join("; ")}; this source has not been committed; fix the cause, then ${recoveryCommand(op, "resume")}`);
+          }
+        }
+        // A legacy coordinator already chose and started this target. Resume its retained evidence without retroactive staging gates.
+        if (cached && committed && op.schema !== 3) return { ...target, ...(op.targetFeatures === undefined ? {} : { targetFeatures: [...op.targetFeatures] }) };
+        if (cached && committed && op.targetFeatures !== undefined) {
+          if (!op.targetFeatures.includes("schema_guard")) throw new FinalRefusal("target lacks schema_guard; choose a supporting target before recovery effects");
+          return { ...target, targetFeatures: [...op.targetFeatures] };
+        }
+        if (cached && op.targetFeatures !== undefined) {
+          for (const planned of op.plan.projects) {
+            const refusal = typeof planned.project?.root === "string" ? instanceRecoveryTargetRefusal(planned.project.root, op.targetFeatures, planned.source.peers) : undefined;
+            if (refusal) throw new FinalRefusal(refusal);
+          }
+          if (!op.targetFeatures.includes("external_adapter_modules") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && (readInstanceConfig(planned.project.root).adapter_modules?.length ?? 0) > 0)) throw new FinalRefusal("target lacks external_adapter_modules; module peers require a supporting target before recovery effects");
+          if (!op.targetFeatures.includes("configured_acp") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && Object.keys(readInstanceConfig(planned.project.root).adapters ?? {}).length > 0)) throw new FinalRefusal("target lacks configured_acp; configured adapters require a supporting target before recovery effects");
+          if (!op.targetFeatures.includes("peer_instances") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && Object.keys(readInstanceConfig(planned.project.root).instances ?? {}).length > 0)) throw new FinalRefusal("target lacks peer_instances; declared project instances require a supporting target before recovery effects");
+          if (!op.targetFeatures.includes("schema_guard")) throw new FinalRefusal("target lacks schema_guard; choose a supporting target before recovery effects");
+          return { ...target, targetFeatures: [...op.targetFeatures] };
+        }
+        // A prepared commitSent receipt remains uncertain and must still obtain proof before a possible commit.
+        // Legacy uncommitted receipts acquire verified feature evidence before source compatibility checks.
+        const probe = await run([process.execPath, "-e", `import * as target from ${JSON.stringify(join(target.root, "src/hub/control-client.ts"))}; console.log(JSON.stringify({protocol: target.PROTOCOL, protocolMin: target.PROTOCOL_MIN, features: target.DAEMON_FEATURES ?? []}))`]);
+        let metadata: { protocol?: unknown; protocolMin?: unknown; features?: unknown } | undefined;
+        try { if (probe.code === 0) metadata = JSON.parse(probe.stdout); } catch { /* Unknown metadata refuses before effects. */ }
+        if (!metadata || typeof metadata !== "object" || !Number.isInteger(metadata.protocol)) throw new Error(`the staged target's control protocol could not be read (probe exit ${probe.code}); staged package retained, runtimes unchanged; resume again once it can run`);
+        if (!Array.isArray(metadata.features) || !metadata.features.every((feature: unknown) => typeof feature === "string" && feature.length > 0)) throw new Error("the staged target features could not be read; staged package retained, runtimes unchanged");
+        const targetFeatures: readonly string[] = [...metadata.features];
+        const targetWindow = protocolWindow(metadata.protocol, metadata.protocolMin);
+        if (!targetWindow || negotiateProtocol(protocolWindow(PROTOCOL, PROTOCOL_MIN)!, targetWindow) === undefined) throw new FinalRefusal("target protocol requires a compatible coordinator; staged package retained, runtimes unchanged");
+        const verified = { ...target, targetFeatures };
+        if (cached && committed) {
+          if (!targetFeatures.includes("schema_guard")) throw new FinalRefusal("target lacks schema_guard; choose a supporting target before recovery effects");
+          return verified;
+        }
         for (const planned of op.plan.projects) {
-          const refusal = typeof planned.project?.root === "string" ? instanceRecoveryTargetRefusal(planned.project.root, op.targetFeatures, planned.source.peers) : undefined;
+          const refusal = typeof planned.project?.root === "string" ? instanceRecoveryTargetRefusal(planned.project.root, targetFeatures, planned.source.peers) : undefined;
           if (refusal) throw new FinalRefusal(refusal);
         }
-        if (!op.targetFeatures.includes("external_adapter_modules") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && (readInstanceConfig(planned.project.root).adapter_modules?.length ?? 0) > 0)) throw new FinalRefusal("target lacks external_adapter_modules; module peers require a supporting target before recovery effects");
-        if (!op.targetFeatures.includes("configured_acp") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && Object.keys(readInstanceConfig(planned.project.root).adapters ?? {}).length > 0)) throw new FinalRefusal("target lacks configured_acp; configured adapters require a supporting target before recovery effects");
-        if (!op.targetFeatures.includes("peer_instances") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && Object.keys(readInstanceConfig(planned.project.root).instances ?? {}).length > 0)) throw new FinalRefusal("target lacks peer_instances; declared project instances require a supporting target before recovery effects");
-        if (!op.targetFeatures.includes("schema_guard")) throw new FinalRefusal("target lacks schema_guard; choose a supporting target before recovery effects");
-        return { ...target, targetFeatures: [...op.targetFeatures] };
-      }
-      // A prepared commitSent receipt remains uncertain and must still obtain proof before a possible commit.
-      // Legacy uncommitted receipts acquire verified feature evidence before source compatibility checks.
-      const probe = await run([process.execPath, "-e", `import * as target from ${JSON.stringify(join(target.root, "src/hub/control-client.ts"))}; console.log(JSON.stringify({protocol: target.PROTOCOL, protocolMin: target.PROTOCOL_MIN, features: target.DAEMON_FEATURES ?? []}))`]);
-      let metadata: { protocol?: unknown; protocolMin?: unknown; features?: unknown } | undefined;
-      try { if (probe.code === 0) metadata = JSON.parse(probe.stdout); } catch { /* Unknown metadata refuses before effects. */ }
-      if (!metadata || typeof metadata !== "object" || !Number.isInteger(metadata.protocol)) throw new Error(`the staged target's control protocol could not be read (probe exit ${probe.code}); staged package retained, runtimes unchanged; resume again once it can run`);
-      if (!Array.isArray(metadata.features) || !metadata.features.every((feature: unknown) => typeof feature === "string" && feature.length > 0)) throw new Error("the staged target features could not be read; staged package retained, runtimes unchanged");
-      const targetFeatures: readonly string[] = [...metadata.features];
-      const targetWindow = protocolWindow(metadata.protocol, metadata.protocolMin);
-      if (!targetWindow || negotiateProtocol(protocolWindow(PROTOCOL, PROTOCOL_MIN)!, targetWindow) === undefined) throw new FinalRefusal("target protocol requires a compatible coordinator; staged package retained, runtimes unchanged");
-      const verified = { ...target, targetFeatures };
-      if (cached && committed) {
+        if (!targetFeatures.includes("external_adapter_modules") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && (readInstanceConfig(planned.project.root).adapter_modules?.length ?? 0) > 0)) throw new FinalRefusal("target lacks external_adapter_modules; module peers require a supporting target before recovery effects");
+        if (!targetFeatures.includes("configured_acp") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && Object.keys(readInstanceConfig(planned.project.root).adapters ?? {}).length > 0)) throw new FinalRefusal("target lacks configured_acp; configured adapters require a supporting target before recovery effects");
+        if (!targetFeatures.includes("peer_instances") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && Object.keys(readInstanceConfig(planned.project.root).instances ?? {}).length > 0)) throw new FinalRefusal("target lacks peer_instances; declared project instances require a supporting target before recovery effects");
         if (!targetFeatures.includes("schema_guard")) throw new FinalRefusal("target lacks schema_guard; choose a supporting target before recovery effects");
+        // Existing peer/waiver compatibility checks remain properties of the already verified bytes.
+        if (op.targetDigest && op.targetDigest === target.digest && op.targetRoot === target.root) return verified;
+        for (const adapter of ADAPTERS) {
+          const probe = adapter.session.legacyTargetSupport;
+          if (!probe || !op.plan.projects.some(p => p.source.peers.some(peer => peer.id === adapter.kind && peer.state !== "offline"))) continue;
+          if (!legacyTargetLists(target.root, probe, adapter.kind)) throw new FinalRefusal(probe.refusal);
+        }
+        // Reconnect-only (#206) and fresh sessions (#215) need a target hub that reads recovery-waivers.json.
+        if (op.plan.projects.some((p) => p.reconnectOnly?.length || p.keptRoster?.length || p.freshStart?.length) && !targetReadsWaivers({ targetRoot: target.root })) {
+          throw new FinalRefusal(`target ${op.plan.version} predates recovery waivers, so its hub could never accept a reconnect-only Claude or a fresh Codex start; staged package retained, runtimes unchanged; choose a newer target once this operation is cancelled or ended`);
+        }
+        for (const planned of op.plan.projects) for (const id of planned.reconnectOnly ?? []) {
+          const peer = planned.source.peers.find(peer => peer.id === id);
+          const sourceWindow = planned.source.protocolMin === undefined || planned.source.protocolMax === undefined ? undefined : controlProtocolWindow(planned.source);
+          const pluginProtocol = peer?.controlProtocol ?? (sourceWindow?.v === sourceWindow?.vMin ? sourceWindow?.v : undefined);
+          const pluginWindow = protocolWindow(pluginProtocol);
+          if (!pluginWindow || negotiateProtocol(targetWindow, pluginWindow) === undefined) throw new FinalRefusal(`${id}: unmanaged plugin protocol cannot reconnect to the staged target; runtimes unchanged`);
+        }
         return verified;
-      }
-      for (const planned of op.plan.projects) {
-        const refusal = typeof planned.project?.root === "string" ? instanceRecoveryTargetRefusal(planned.project.root, targetFeatures, planned.source.peers) : undefined;
-        if (refusal) throw new FinalRefusal(refusal);
-      }
-      if (!targetFeatures.includes("external_adapter_modules") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && (readInstanceConfig(planned.project.root).adapter_modules?.length ?? 0) > 0)) throw new FinalRefusal("target lacks external_adapter_modules; module peers require a supporting target before recovery effects");
-      if (!targetFeatures.includes("configured_acp") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && Object.keys(readInstanceConfig(planned.project.root).adapters ?? {}).length > 0)) throw new FinalRefusal("target lacks configured_acp; configured adapters require a supporting target before recovery effects");
-      if (!targetFeatures.includes("peer_instances") && op.plan.projects.some(planned => typeof planned.project?.root === "string" && Object.keys(readInstanceConfig(planned.project.root).instances ?? {}).length > 0)) throw new FinalRefusal("target lacks peer_instances; declared project instances require a supporting target before recovery effects");
-      if (!targetFeatures.includes("schema_guard")) throw new FinalRefusal("target lacks schema_guard; choose a supporting target before recovery effects");
-      // Existing peer/waiver compatibility checks remain properties of the already verified bytes.
-      if (op.targetDigest && op.targetDigest === target.digest && op.targetRoot === target.root) return verified;
-      for (const adapter of ADAPTERS) {
-        const probe = adapter.session.legacyTargetSupport;
-        if (!probe || !op.plan.projects.some(p => p.source.peers.some(peer => peer.id === adapter.kind && peer.state !== "offline"))) continue;
-        if (!legacyTargetLists(target.root, probe, adapter.kind)) throw new FinalRefusal(probe.refusal);
-      }
-      // Reconnect-only (#206) and fresh sessions (#215) need a target hub that reads recovery-waivers.json.
-      if (op.plan.projects.some((p) => p.reconnectOnly?.length || p.keptRoster?.length || p.freshStart?.length) && !targetReadsWaivers({ targetRoot: target.root })) {
-        throw new FinalRefusal(`target ${op.plan.version} predates recovery waivers, so its hub could never accept a reconnect-only Claude or a fresh Codex start; staged package retained, runtimes unchanged; choose a newer target once this operation is cancelled or ended`);
-      }
-      for (const planned of op.plan.projects) for (const id of planned.reconnectOnly ?? []) {
-        const peer = planned.source.peers.find(peer => peer.id === id);
-        const sourceWindow = planned.source.protocolMin === undefined || planned.source.protocolMax === undefined ? undefined : controlProtocolWindow(planned.source);
-        const pluginProtocol = peer?.controlProtocol ?? (sourceWindow?.v === sourceWindow?.vMin ? sourceWindow?.v : undefined);
-        const pluginWindow = protocolWindow(pluginProtocol);
-        if (!pluginWindow || negotiateProtocol(targetWindow, pluginWindow) === undefined) throw new FinalRefusal(`${id}: unmanaged plugin protocol cannot reconnect to the staged target; runtimes unchanged`);
-      }
-      return verified;
-    },
+  };
+}
+
+function recoveryCloseTerminals(c: RecoveryCtx): RecoveryDriver["closeTerminals"] {
+  const { run, recoveryCurrent, inspectRecovery, control, listed, detached } = c;
+  return async (planned, progress, op, save) => {
+        for (const binding of planned.terminals as TerminalBinding[]) {
+          const key = `closed:${binding.peer}`;
+          if (progress.terminals[key] === true) continue;
+          if (progress.terminals[key] === "pending") {
+            const seen = await listed(binding);
+            if (seen !== "absent") throw new Error(closeUnsettled(binding, seen)); // the receipt stays pending
+            progress.terminals[key] = true; save(); continue;
+          }
+          // A peer whose TUI already exited left nothing to close: the source reports it
+          // detached, and inventory silence is the same proof the pending-reconcile path
+          // accepts. No mutation is issued for a terminal that no longer exists (#21).
+          const sourceNow = await inspectRecovery(planned.project);
+          const attached = sourceNow.peers.find((item) => item.id === binding.peer);
+          if (attached?.state === "offline") {
+            const seen = await listed(binding);
+            if (seen !== "absent") throw new Error(closeUnsettled(binding, seen));
+            progress.terminals[key] = true; save(); continue;
+          }
+          // #215: check resume viability again right before the destructive effect (a planned fresh start has none to lose).
+          const transcript = projectDefinition(binding.peer, binding.projectRoot)?.session.missingEvidence === "rollout" ? sessionState(binding) : "found";
+          if (transcript === "unknown") throw new Error(`${unresumable(binding)}; no terminal was closed; make that store readable first`);
+          if (transcript === "missing" && !planned.freshStart?.includes(binding.peer)) {
+            throw new Error(`${unresumable(binding)}; no terminal was closed. To continue without its conversation, end that Codex session and close its Orca terminal ${binding.handle} first, then resume`);
+          }
+          const idle = await waitForIdle(binding, 600_000, terminalOptions(run));
+          if (!idle.satisfied) throw new Error(`${binding.peer}: terminal is not verified idle; source retained; finish or cancel its turn first`);
+          const source = await inspectRecovery(planned.project);
+          if (source.instanceId !== planned.source.instanceId || source.recovery?.operationId !== op.id || !source.recovery.ready) {
+            throw new Error(`source preparation expired or changed while waiting for the terminal; no terminal was closed`);
+          }
+          // Refresh the same prepared lease immediately before the terminal effect. Preserve
+          // the original peer roster and verified target features, including after a resume.
+          await control(planned.project, "prepare", op.id, planned.source.instanceId!, op.targetFeatures, planned.keptRoster, op.plan.targetSessionContract);
+          progress.terminals[key] = "pending"; save();
+          await recoveryCurrent();
+          const result = await closeTerminal(binding, 0, terminalOptions(run));
+          if (result.manualRequired) throw new Error(`${binding.peer}: terminal close not verified; manual-required`);
+          progress.terminals[key] = true; save();
+        }
+  };
+}
+
+function recoveryRestore(c: RecoveryCtx): RecoveryDriver["restore"] {
+  const { run, conductorPeer, now, sleep, clock, recoveryCurrent, inspectRecovery, env, command, nativeFailure, revalidateTerminal, peerEvidence, detached, closeRetired, awaitAttachment } = c;
+  return async (planned, progress, op, group, save, onlyPeer) => {
+        const live = await inspectRecovery(planned.project);
+        if (live.instanceId !== progress.instanceId) throw new Error("target daemon changed before peer restore");
+        if (group === "native" && !onlyPeer) {
+          for (const peer of planned.source.peers.filter(p => projectDefinition(p.id, planned.project.root)?.session.restoreArgs && p.state !== "offline" && !(projectDefinition(p.id, planned.project.root)?.session.launchRecord && p.args?.mode === "tui"))) {
+            const current = live.peers.find((p) => p.id === peer.id);
+            if (current && current.state !== "offline") continue;
+            const adapter = projectDefinition(peer.id, planned.project.root)!;
+            if (conductorPeer) {
+              await rpc(planned.project, { t: "recovery_restore", peer: peer.id, authority: conductorRecoveryBinding(op, planned.project, conductorPeer) }, live.protocol, conductorPeer);
+              continue;
+            }
+            const args = [adapter.cli.command, ...(peer.id !== adapter.kind ? ["--as", peer.id] : [])];
+            const refusal = adapter.session.recoveryRefusal?.(peer, "restore");
+            if (refusal) throw new Error(refusal);
+            const captured = adapter.session.restoreArgs!(peer);
+            for (const [key, value] of Object.entries(captured)) args.push(`--${key}`, value);
+            const legacy = adapter.session.legacyHeadlessArgv;
+            if (legacy && legacyTargetLists(op.targetRoot!, legacy, adapter.kind)) args.push(...legacy.argv);
+            await command(op, args, planned.project);
+          }
+        }
+        let claudeGroup = false;
+        for (const plannedBinding of planned.terminals as TerminalBinding[]) {
+          if ((projectDefinition(plannedBinding.peer, plannedBinding.projectRoot)?.transport === "claude-channel") !== (claudeGroup = group !== "native") || onlyPeer && plannedBinding.peer !== onlyPeer) continue;
+          const key = `restored:${plannedBinding.peer}`;
+          try {
+            // #225: after a restart, the stopped target's terminal for this peer goes first; a session it had accepted
+            // instead of the planned one (fresh choice, fresh start, zero-turn Claude) is relaunched by that id, which the
+            // operation-fenced waiver already covers.
+            await closeRetired(progress, plannedBinding.peer, save);
+            const retired = progress.terminals[`retired:${plannedBinding.peer}`] as TerminalBinding | undefined;
+            const accepted = retired && typeof retired === "object" && retired.sessionId !== plannedBinding.sessionId ? retired.sessionId : undefined;
+            const repair = progress.reattachments?.[plannedBinding.peer];
+            const recordedOnly = !!repair || progress.repairedSessions?.[plannedBinding.peer] === true && !progress.fresh?.[plannedBinding.peer]?.repaired;
+            const retiredReceipt = recordedOnly && retired !== undefined ? decodeRestoreReceipt({ state: "done", binding: retired }) : undefined;
+            const recordedBinding = retiredReceipt?.state === "done" && retiredReceipt.binding.peer === plannedBinding.peer && retiredReceipt.binding.projectRoot === planned.project.root ? retiredReceipt.binding : undefined;
+            const original = repair?.binding ?? recordedBinding ?? (accepted ? { ...plannedBinding, sessionId: accepted } : plannedBinding);
+            // A new session is accepted only by the operator's choice (#215 dispose --fresh-session) or a planned fresh
+            // start of a Codex thread with nothing to lose that still has no rollout; an unreadable store is neither.
+            const chosen = !recordedOnly && !!progress.fresh?.[original.peer];
+            let read: ReturnType<typeof sessionState> | undefined;
+            const transcript = () => projectDefinition(original.peer, original.projectRoot)?.session.missingEvidence !== "rollout" || (chosen && !accepted) ? "found" : (read ??= sessionState(original));
+            // An accepted session starts new again only when it has nothing to resume: a Codex thread that never got a
+            // rollout, or a Claude session with no transcript (`--resume` could never succeed, #21).
+            const fresh = () => recordedOnly ? false : accepted
+              ? (projectDefinition(original.peer, original.projectRoot)?.session.missingEvidence === "rollout" ? (chosen || !!planned.freshStart?.includes(original.peer)) && transcript() === "missing" : nativeZeroTurn(planned.project.stateDir, original, "attach"))
+              : chosen || (!!planned.freshStart?.includes(original.peer) && transcript() === "missing");
+            // The runner ends this with the choices `status` shows (nextActions); resume comes first and launches a failed
+            // peer again, which helps once its cause (a transient Orca create failure, a fixed store) is gone.
+            // The waiver's audit label: the operator's choice, a Claude with nothing to resume, or the plan's Codex fresh start.
+            const waiver = () => progress.fresh?.[original.peer] ? "fresh-session" : projectDefinition(original.peer, original.projectRoot)?.transport === "claude-channel" ? "zero-turn" : "fresh-start";
+            const notRestored = (why: string) => new Error(fresh()
+              ? `${original.peer}: ${why}; read that terminal in Orca for the launcher's error and fix its cause`
+              : `${original.peer}: ${why}; session ${original.sessionId} was not restored; resume launches it again once the cause is fixed`);
+            // Anything live or unknown blocks a create and keeps the receipt: never decide on evidence that could not be read.
+            const blocked = (evidence: Exclude<Awaited<ReturnType<typeof peerEvidence>>, { state: "gone" }>) => evidence.state === "unknown"
+              ? new Error(`${original.peer}: whether a ${original.peer} session or launcher is live cannot be told (${evidence.why}); nothing was recorded or created${evidence.step ? `; ${evidence.step} first` : ""}`)
+              : nativeFailure(planned, original.peer, evidence.session ? "session_changed" : "launcher_unverified", evidence.session
+                ? `${original.peer}: session ${evidence.session} is attached instead of ${original.sessionId}; no terminal was created; end that ${original.peer} session and close its terminal first`
+                : `${original.peer}: its launcher in terminal ${evidence.handle} is running but no ${original.peer} session ${evidence.attached ? "with an id " : ""}attached yet; no terminal was created; wait until it attaches, or end it and close terminal ${evidence.handle} first`,
+              evidence.session
+                ? { expectedSession: original.sessionId, observedSession: evidence.session }
+                : { ...(evidence.handle ? { handle: evidence.handle } : {}), launcherState: evidence.terminal ? "live" : "older-instance" });
+            const decide = (receipt: RestoreReceipt, evidence: Awaited<ReturnType<typeof peerEvidence>>) => restoreTransition(receipt, {
+              target: "running", launcher: evidence.state === "unknown" ? "unknown" : evidence.state === "gone" ? "gone" : evidence.terminal ? "live" : "older-instance",
+              session: evidence.state === "live" && evidence.session ? evidence.session === original.sessionId ? "planned" : "other" : "none",
+              allowOther: fresh() || (!recordedOnly && nativeZeroTurn(planned.project.stateDir, original, "attach")),
+              binding: evidence.state === "live" && evidence.terminal ? { ...original, ...evidence.terminal } : original,
+            });
+            const receipt = decodeRestoreReceipt(progress.terminals[key]);
+            function awaitBound(waiting: Extract<RestoreReceipt, { state: "waiting" }> & { origin: "pending" }, expected: string | null): Promise<string>;
+            function awaitBound(waiting: Extract<RestoreReceipt, { state: "waiting" }>, expected: string | null): Promise<string | undefined>;
+            async function awaitBound(waiting: Extract<RestoreReceipt, { state: "waiting" }>, expected: string | null): Promise<string | undefined> {
+              try { return await awaitAttachment(planned, progress, op, waiting, save, expected, clock?.waitSliceMs); }
+              catch (error) {
+                if (!(error instanceof AttachmentLauncherGone)) throw error;
+                progress.terminals[key] = error.transition.next; save();
+                // The table decides whether this failed wait blocks or is eligible for a new launch.
+                if (error.transition.action === "create") return undefined;
+                throw notRestored(`its launcher no longer runs and no ${original.peer} session attached`);
+              }
+            }
+            // #215: the pending row of the receipt table, used wherever a pending launch meets an attached session.
+            const settle = async (attached: string, recovered?: TerminalBinding) => {
+              // #21: a Claude session that never got a first turn has no transcript, so `claude --resume S` can never
+              // succeed and accepting its fresh attach loses nothing. Otherwise only the planned id, or a new session
+              // the operator or the plan accepted, counts as restored.
+              await recoveryCurrent();
+              if (attached !== original.sessionId && !fresh() && !(!recordedOnly && nativeZeroTurn(planned.project.stateDir, original, "attach"))) {
+                throw new Error(`${original.peer}: terminal creation outcome is uncertain: session ${attached} is attached instead of ${original.sessionId}; end that ${original.peer} session and close its terminal first`);
+              }
+              // Validate the proposed transition before committing continuity/waiver effects or a done receipt.
+              const verified = await revalidateTerminal(planned, progress, attachedBinding(recovered ?? original, attached), !!recovered);
+              // The planned session came back after all: a fresh session chosen for it lost nothing. Compared with the plan,
+              // never with a session accepted after a restart (#225), whose choice must stay on record.
+              if (attached === plannedBinding.sessionId && progress.fresh?.[original.peer]?.lost === plannedBinding.sessionId) {
+                delete progress.fresh[original.peer];
+                if (!Object.keys(progress.fresh).length) delete progress.fresh;
+              }
+              // Any other accepted session needs the target to waive the saved id, or release would wait for it forever;
+              // a launch writes the waiver first, but this must not rely on that.
+              // The planned session needs no waiver: the target's snapshot already expects it.
+              await recoveryCurrent();
+              if (attached !== original.sessionId && attached !== plannedBinding.sessionId) waiveRecoveryPeers(planned.project.stateDir, op.id, { [original.peer]: waiver() });
+              if (repair) repair.state = "attempted"; // a verified spontaneous reattachment also closes this repair allowance
+              // The person accepted one loss, not a permanent exemption for later repairs of the replacement.
+              if (progress.fresh?.[original.peer]?.repaired) delete progress.fresh[original.peer]!.repaired;
+              progress.terminals[key] = { state: "done", binding: verified } satisfies RestoreReceipt; save();
+            };
+            if (receipt?.state === "done") {
+              // A completed restoration is never a waiting launch. A closed terminal blocks exact revalidation;
+              // it cannot erase continuity or create a fresh-session choice (PROBE-B).
+              await detached(planned, progress, op, receipt.binding, save);
+              const observed = await peerEvidence(planned, progress, original.peer);
+              const decision = restoreTransition(receipt, { target: "running", launcher: "no-record-yet", session: observed.state === "live" && observed.session === receipt.binding.sessionId ? "planned" : observed.state === "live" && observed.session ? "other" : "none", allowOther: false });
+              if (decision.action === "block") {
+                const condition = observed.state === "unknown" ? `cannot be verified (${observed.why})`
+                  : observed.state === "live" && observed.session ? `session ${observed.session} is attached instead of ${receipt.binding.sessionId}`
+                  : observed.state === "live" ? `is not attached; its launcher in terminal ${observed.handle ?? "unknown"} may still run` : "is not attached";
+                throw new Error(`${original.peer}: completed restoration ${condition}; saved done receipt retained; resume its recorded conversation`);
+              }
+              progress.terminals[key] = { state: "done", binding: await revalidateTerminal(planned, progress, receipt.binding, true) } satisfies RestoreReceipt; save();
+              continue;
+            }
+            if (receipt?.state === "waiting") {
+              const binding = receipt.binding;
+              const sessionId = await awaitBound(receipt, fresh() && binding.sessionId === original.sessionId ? null : binding.sessionId);
+              if (sessionId !== undefined) { await settle(sessionId, binding); continue; }
+            }
+            if (receipt?.state === "pending" || receipt?.state === "failed") {
+              const evidence = await peerEvidence(planned, progress, original.peer);
+              const decision = decide(receipt, evidence);
+              if (decision.action === "settle" && evidence.state === "live" && evidence.session) { await settle(evidence.session); continue; }
+              if (decision.action === "poll" && decision.next.state === "waiting") {
+                const waiting = decision.next;
+                progress.terminals[key] = waiting; save();
+                const session = await awaitBound(waiting, fresh() ? null : original.sessionId);
+                if (session !== undefined) { await settle(session, waiting.binding); continue; }
+              } else if (decision.action === "fail") {
+                progress.terminals[key] = decision.next; save();
+                throw notRestored(`its launcher no longer runs and no ${original.peer} session attached`);
+              } else if (decision.action === "block") {
+                if (evidence.state === "live" && evidence.session) {
+                  throw new Error(`${original.peer}: terminal creation outcome is uncertain: session ${evidence.session} is attached instead of ${original.sessionId}; end that ${original.peer} session and close its terminal first`);
+                }
+                if (evidence.state !== "gone") throw blocked(evidence);
+                throw new Error(`${original.peer}: restoration evidence is not actionable`);
+              }
+            }
+            // Never create beside a live launch, nor on evidence that could not be read: read now, not at restore start.
+            // The planned session already attached is the restoration (the table's row for it), not a reason to block.
+            const evidence = await peerEvidence(planned, progress, original.peer);
+            if (evidence.state === "live" && evidence.session === original.sessionId) {
+              if (repair) await settle(evidence.session!); // equality with the recorded string session id above proves this value
+              else { progress.terminals[key] = { state: "done", binding: await revalidateTerminal(planned, progress, original, false) } satisfies RestoreReceipt; save(); }
+              continue;
+            }
+            if (evidence.state !== "gone") throw blocked(evidence);
+            if (transcript() === "unknown") throw new Error(`${unresumable(original)}; no terminal was created; make that store readable first`);
+            if (transcript() === "missing" && !fresh()) {
+              progress.terminals[key] = { state: "failed" } satisfies RestoreReceipt; save();
+              if (recordedOnly) throw new MissingRecordedSession({ projectId: planned.project.id, peer: original.peer, sessionId: original.sessionId, kind: projectDefinition(original.peer, original.projectRoot)!.session.missingEvidence!, checkedPath: sessionPath(original) });
+              throw notRestored(unresumable(original).slice("codex: ".length));
+            }
+            if (fresh()) {
+              if (!targetReadsWaivers(op)) throw new Error(`${original.peer}: target ${op.plan.version} predates recovery waivers, so it cannot accept a new session`);
+              // The restored daemon must accept the new session instead of the recorded one.
+              await recoveryCurrent();
+              waiveRecoveryPeers(planned.project.stateDir, op.id, { [original.peer]: waiver() });
+            }
+            if (repair) {
+              if (repair.state === "attempted") throw new ReattachmentRequired(planned.project.id, original.peer, `${original.peer}: recorded-session reattachment already attempted; no second terminal will be created`);
+              repair.state = "attempted"; save(); // durable before any terminal creation, including an uncertain failure
+            }
+            const entrypoint = join(op.targetRoot!, "src/cli/main.js");
+            const argv = restoredTerminalArgv(entrypoint, planned.project.root, original, fresh());
+            const assignments = { ...original.launch.env, AGENTHUB_HOME: hubHome(), AGENTHUB_RECOVERY_OPERATION: op.id };
+            const launch = { ...original.launch, packageEntrypoint: entrypoint, argv,
+              command: ["env", ...Object.entries(assignments).map(([k, v]) => `${k}=${v}`), ...argv].map(shellQuote).join(" ") };
+            const binding = { ...original, launch, launchMetadata: launch };
+            progress.terminals[key] = { state: "pending" } satisfies RestoreReceipt; save();
+            await recoveryCurrent();
+            const capture = prepareRecoveryLaunch(planned.project.stateDir, original.peer, argv, assignments, planned.project.root);
+            let restored: Awaited<ReturnType<typeof createTerminal>>;
+            try {
+              const captured = { ...binding, launch: { ...launch, command: capture.command }, launchMetadata: { ...launch, command: capture.command } };
+              restored = await createTerminal(captured, { ...terminalOptions(run), stateDir: planned.project.stateDir, instanceId: progress.instanceId, launchFailure: capture.read }, undefined, fresh());
+            } finally { capture.dispose(); }
+            const launchFailure = restored.blockers.find(item => item.code === "launch-failed")?.failure;
+            if (launchFailure) {
+              // Block immediately on the positive command outcome. Resume still re-reads independent native/session evidence.
+              progress.terminals[key] = { state: "failed", failure: launchFailure } satisfies RestoreReceipt; save();
+              throw new RecoveryLaunchError(original.peer, launchFailure, recoveryCommand(op, "resume"));
+            }
+            const exited = restored.blockers.find((b) => b.code === "launcher-exited");
+            if (exited) {
+              // #215: the launcher's exit alone is not the peer's state (a target that died or flapped also ends it): only
+              // nothing live makes it failed; an attached session is settled as the pending row settles it; anything else
+              // stays pending.
+              const after = await peerEvidence(planned, progress, original.peer);
+              const decision = decide({ state: "pending" }, after);
+              if (decision.action === "settle" && after.state === "live" && after.session) { await settle(after.session); continue; }
+              if (decision.action === "poll" && decision.next.state === "waiting") {
+                progress.terminals[key] = decision.next; save();
+                const session = await awaitBound(decision.next, fresh() ? null : original.sessionId);
+                if (session !== undefined) { await settle(session, decision.next.binding); continue; }
+              }
+              if (decision.action === "fail") {
+                progress.terminals[key] = decision.next; save();
+                throw notRestored(exited.message);
+              }
+              if (after.state !== "gone") throw blocked(after);
+            }
+            if (restored.manualRequired || !restored.newBinding) {
+              const handle = restored.binding?.handle ?? restored.blockers[0]?.handle;
+              throw new Error(`${original.peer}: original session restoration needs manual verification${restored.blockers[0] ? ` (${restored.blockers[0].message})` : ""}; wait until it attaches, or end that launch and close its terminal${handle ? ` ${handle}` : ""} first`);
+            }
+            // The daemon's id is authoritative: a fresh session is recorded under the id it reports once attached.
+            const awaiting = { state: "waiting", origin: "pending", binding: restored.newBinding } satisfies RestoreReceipt;
+            progress.terminals[key] = awaiting; save();
+            const sessionId = await awaitBound(awaiting, fresh() ? null : restored.newBinding.sessionId);
+            await settle(sessionId, awaiting.binding);
+          } catch (error) {
+            if (error instanceof MissingRecordedSession || isDatabaseBusy(error)) throw error;
+            // A failed recorded-only Claude launch may prove that its transcript is gone. No error text is evidence.
+            if (claudeGroup && progress.repairedSessions?.[plannedBinding.peer] && !progress.fresh?.[plannedBinding.peer]?.repaired) {
+              const chosenReceipt = decodeRestoreReceipt(progress.terminals[key]);
+              // A bare pending/failed row can hide an uncertain create. Only a durable exact chosen binding
+              // can become the terminal that an explicit fresh choice must close before another create.
+              const binding = chosenReceipt?.state === "waiting" ? chosenReceipt.binding : undefined;
+              if (binding && sessionState(binding) === "missing" && (await peerEvidence(planned, progress, plannedBinding.peer)).state === "gone") {
+                // Retain the exact chosen terminal so an explicit later fresh choice closes it before creating again.
+                progress.terminals[`retired:${plannedBinding.peer}`] = binding;
+                delete progress.terminals[`closedRetired:${plannedBinding.peer}`];
+                const marker = progress.reattachments?.[plannedBinding.peer];
+                if (marker) marker.binding = binding;
+                progress.terminals[key] = { state: "failed" } satisfies RestoreReceipt; save();
+                throw new MissingRecordedSession({ projectId: planned.project.id, peer: plannedBinding.peer, sessionId: binding.sessionId, kind: projectDefinition(plannedBinding.peer, plannedBinding.projectRoot)!.session.missingEvidence!, checkedPath: sessionPath(binding) });
+              }
+            }
+            if (error instanceof ReattachmentRequired || isDatabaseBusy(error)) throw error;
+            if (progress.reattachments?.[plannedBinding.peer]) throw new ReattachmentRequired(planned.project.id, plannedBinding.peer,
+              error instanceof Error ? error.message : `${plannedBinding.peer}: recorded-session reattachment is unconfirmed`, error instanceof RecoveryPresentationError ? error : undefined);
+            throw error;
+          }
+        }
+        if (group !== "native" && !onlyPeer) {
+          const kept = planned.keptRoster ?? [];
+          for (const id of [...(planned.reconnectOnly ?? []), ...kept.map(row => row.peerId)]) {
+            const expectedSession = kept.find(row => row.peerId === id)?.sessionId;
+            const waitMs = readRecoveryWaits(planned.project.root).unmanagedReconnectWaitMs;
+            const deadline = now() + waitMs;
+            for (;;) {
+              const latest = await inspectRecovery(planned.project);
+              const attached = latest.peers.find(peer => peer.id === id && peer.state !== "offline");
+              if (expectedSession) {
+                if (latest.instanceId !== progress.instanceId) throw new Error("target daemon changed while a kept Claude session reattached; inspect ahub recovery status");
+                if (attached?.reportedClaudeSessionId === expectedSession) break;
+                if (attached?.reportedClaudeSessionId) throw nativeFailure(planned, id, "session_changed", `${id}: a different Claude session attached; restore the original session and run ahub recovery resume ${op.id}`);
+              } else if (attached) break;
+              if (now() >= deadline) throw nativeFailure(planned, id, "attachment_timeout", expectedSession
+                ? `${id}: kept session did not reconnect; reconnect it and run ahub recovery resume ${op.id}`
+                : `${id}: the unmanaged session did not reconnect within ${waitMs / 1000} s; if that Claude session was closed, start Claude in the project again (its plugin reconnects) first`, { timeoutMs: waitMs });
+              await sleep(1000);
+            }
+          }
+        }
+  };
+}
+
+function recoveryStopAndArchive(c: RecoveryCtx): RecoveryDriver["stopAndArchive"] {
+  const { now } = c;
+  return async (project, op, instance) => {
+        if (instance) {
+          // #215: a target an older coordinator started speaks its own protocol, which the lifecycle stop's inspection
+          // refuses. Ask it to stop at that protocol, fenced by its instance (the daemon refuses another), then wait as
+          // the lifecycle stop does until its manifest and registry claim are gone.
+          const protocol = recoveryProtocol(readControl(project.stateDir));
+          await rpc(project, { t: "kill", instanceId: instance }, protocol);
+          await awaitStopped(project, instance);
+        }
+        abandonRestartSnapshot(project.stateDir, op.id);
+        const planned = op.plan.projects?.find(item => item.project.id === project.id);
+        const progress = op.projects?.find(item => item.id === project.id);
+        const source = planned?.source.peers.find(peer => definitionOf(peer.id)?.start.autoStart && peer.state !== "offline");
+        if (source && progress) {
+          // abandonRestartSnapshot is deliberately a no-op for another operation or an unreadable snapshot.
+          // A continuity bookmark needs positive archival evidence, including when disposal resumes after a crash.
+          const archive = join(project.stateDir, `restart.abandoned.${createHash("sha256").update(op.id).digest("hex")}.json`);
+          let archived: unknown;
+          try { archived = JSON.parse(readFileSync(archive, "utf8")); } catch { return { continuity: "not-archived" }; }
+          if (!archived || typeof archived !== "object" || (archived as { operationId?: unknown }).operationId !== op.id) return { continuity: "not-archived" };
+          try {
+            const continuity = projectDefinition(source.id, project.root)?.session.continuityBookmark;
+            if (!continuity) return;
+            const binding = planned ? resolveAcceptedBinding(planned, progress, source.id as TerminalBinding["peer"]) : undefined;
+            writeRecoveryContinuity(project.stateDir, { schema: 1, operationId: op.id, projectId: project.id, projectRoot: project.root, at: now(),
+              ...continuity(source, binding) });
+          } catch { return { continuity: "unavailable" }; } // optional metadata must not wedge stop-and-archive
+        }
+  };
+}
+
+function recoveryVerify(c: RecoveryCtx): RecoveryDriver["verify"] {
+  const { run, inspectRecovery, nativeFailure, revalidateTerminal, detached } = c;
+  return async (planned, progress, op, save) => {
+        const live = await inspectRecovery(planned.project);
+        if (live.instanceId !== progress.instanceId || live.version !== op.plan.version || live.recovery?.operationId !== op.id) throw new Error("target identity verification failed");
+        for (const old of planned.source.peers.filter((p) => p.state !== "offline")) {
+          const peer = live.peers.find((p) => p.id === old.id);
+          if (!peer || !["idle", "busy", "paused"].includes(peer.state)) {
+            const receipt = decodeRestoreReceipt(progress.terminals[`restored:${old.id}`]);
+            if (receipt?.state === "done") await detached(planned, progress, op, receipt.binding, save);
+            throw new Error(`${old.id}: peer reattachment not verified`);
+          }
+          const kept = planned.keptRoster?.find(row => row.peerId === old.id);
+          if (kept) {
+            if (peer.reportedClaudeSessionId !== kept.sessionId)
+              throw nativeFailure(planned, old.id, "session_changed", `${old.id}: kept Claude session changed; reconnect the original session and run ahub recovery resume ${op.id}`);
+            continue;
+          }
+          const accepted = decodeRestoreReceipt(progress.terminals[`restored:${old.id}`]);
+          const repair = progress.reattachments?.[old.id as "codex" | "pi" | "claude"];
+          const recordedOnly = !!repair || progress.repairedSessions?.[old.id as keyof NonNullable<ProjectProgress["repairedSessions"]>] === true && !progress.fresh?.[old.id]?.repaired;
+          const retiredValue = progress.terminals[`retired:${old.id}`];
+          const retired = retiredValue === undefined ? undefined : decodeRestoreReceipt({ state: "done", binding: retiredValue });
+          // A #225 restart clears the old target's repair fence, never its accepted conversation.
+          const retained = retired?.state === "done" && accepted?.state === "done" && retired.binding.peer === old.id && retired.binding.projectRoot === planned.project.root && retired.binding.sessionId === accepted.binding.sessionId;
+          if ((recordedOnly || retained) && accepted?.state === "done") {
+            const session = observedSession(old.id, peer, planned.project.root);
+            if (session !== accepted.binding.sessionId || repair && accepted.binding.sessionId !== repair.binding.sessionId ||
+                projectDefinition(old.id, planned.project.root)?.session.launchRecord && projectDefinition(old.id, planned.project.root)?.session.crashIdentity && (recordedOnly || old.sessionFile) && accepted.binding.sessionFile && peer.sessionFile !== accepted.binding.sessionFile) throw nativeFailure(planned, old.id, "session_changed", `${old.id}: reattached a different recorded conversation`, { handle: accepted.binding.handle, expectedSession: accepted.binding.sessionId, ...(session === undefined ? {} : { observedSession: session }) });
+            continue;
+          }
+          if (!recordedOnly && (progress.fresh?.[old.id] || planned.freshStart?.includes(old.id))) continue; // #215: a new session was accepted (recorded)
+          if (projectDefinition(old.id, planned.project.root)?.session.idField === "threadId" && peer.threadId !== old.threadId) throw nativeFailure(planned, old.id, "session_changed", "Codex resumed a different conversation", { ...(old.threadId ? { expectedSession: old.threadId } : {}), ...(peer.threadId ? { observedSession: peer.threadId } : {}) });
+          if (projectDefinition(old.id, planned.project.root)?.transport === "claude-channel" && peer.sessionId !== old.sessionId) {
+            // #64: the restore gate already accepted a fresh session when the original never
+            // persisted a transcript. Re-derive persistence from the binding exactly like that
+            // gate did, so a first turn landing after the plan was made keeps the check strict.
+            const binding = (planned.terminals as TerminalBinding[]).find((t) => t.peer === old.id && projectDefinition(t.peer, t.projectRoot)?.transport === "claude-channel");
+            if (recordedOnly || !binding || binding.sessionId !== old.sessionId || !nativeZeroTurn(planned.project.stateDir, binding, "verify")) throw nativeFailure(planned, old.id, "session_changed", "Claude resumed a different conversation", { ...(old.sessionId ? { expectedSession: old.sessionId } : {}), ...(peer.sessionId ? { observedSession: peer.sessionId } : {}) });
+          }
+          if (projectDefinition(old.id, planned.project.root)?.session.launchRecord && projectDefinition(old.id, planned.project.root)?.session.crashIdentity && (peer.sessionId !== old.sessionId || (old.sessionFile && peer.sessionFile !== old.sessionFile))) throw nativeFailure(planned, old.id, "session_changed", "Pi resumed a different conversation", { ...(old.sessionId ? { expectedSession: old.sessionId } : {}), ...(peer.sessionId ? { observedSession: peer.sessionId } : {}) });
+        }
+        for (const original of planned.terminals as TerminalBinding[]) {
+          const saved = decodeRestoreReceipt(progress.terminals[`restored:${original.peer}`]);
+          if (saved?.state !== "done") throw new Error(`${original.peer}: restored terminal outcome is not recorded; manual-required`);
+          await revalidateTerminal(planned, progress, saved.binding, true);
+        }
+        const snapshot = await rpc(planned.project, { t: "ui_snapshot", after: 0 });
+        if (snapshot.ok === false) throw new Error("dashboard snapshot readback failed");
+        const recovery = await rpc(planned.project, { t: "recovery", op: "inspect", expectedInstanceId: progress.instanceId });
+        const integrity = recovery.recovery?.integrity;
+        if (integrity?.expected && integrity.current) {
+          for (const check of ["queues", "manualPaused", "boardDigest", "budgetDigest"] as const) {
+            if (JSON.stringify(integrity.current[check]) !== JSON.stringify(integrity.expected[check])) {
+              throw new RecoveryPreservationError(check, planned.project.id);
+            }
+          }
+        }
+        if (!integrity?.expected || JSON.stringify(integrity.current) !== JSON.stringify(integrity.expected)) {
+          throw new Error("queue, manual pause, task board or budget preservation was not verified");
+        }
+  };
+}
+
+/** `clock.waitSliceMs` (#1578) is forwarded to the attachment wait as its poll slice, so a test can poll coarser; production passes nothing and keeps 1 s. */
+export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: string, clock?: Pick<RecoveryDriver, "now" | "sleep"> & { waitSliceMs?: number }, conductorPeer?: string): RecoveryDriver {
+  const ctx = makeRecoveryContext(run, liveTestPeer, clock, conductorPeer);
+  const { authority, now, sleep, inspectRecovery, control, recoveryCurrent, command, env } = ctx;
+  return {
+    ...(liveTestPeer === undefined ? {} : { liveTestPeer }),
+    ...(conductorPeer ? { conductorPeer, authorize: async (op: RecoveryOperation) => { await authorizeConductorOperation(op, conductorPeer); authority.operation = op; } } : {}),
+    now, sleep, inspect: inspectRecovery,
+    recordedSessionState: async (binding, kind) => nativeRecordedSessionState(binding, kind),
+    stage: recoveryStage(ctx),
     prepare: (p, id, instance, features, keptRoster, targetContract) => control(p, "prepare", id, instance, features, keptRoster, targetContract),
     abort: (p, id, instance) => control(p, "abort", id, instance),
     commit: (p, id, instance, features) => control(p, "commit", id, instance, features),
@@ -946,47 +1373,7 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
         catch { warnLine("Pi continuity retirement is unconfirmed after successful recovery release: inspect the retained bookmark before another automatic start"); }
       }
     },
-    closeTerminals: async (planned, progress, op, save) => {
-      for (const binding of planned.terminals as TerminalBinding[]) {
-        const key = `closed:${binding.peer}`;
-        if (progress.terminals[key] === true) continue;
-        if (progress.terminals[key] === "pending") {
-          const seen = await listed(binding);
-          if (seen !== "absent") throw new Error(closeUnsettled(binding, seen)); // the receipt stays pending
-          progress.terminals[key] = true; save(); continue;
-        }
-        // A peer whose TUI already exited left nothing to close: the source reports it
-        // detached, and inventory silence is the same proof the pending-reconcile path
-        // accepts. No mutation is issued for a terminal that no longer exists (#21).
-        const sourceNow = await inspectRecovery(planned.project);
-        const attached = sourceNow.peers.find((item) => item.id === binding.peer);
-        if (attached?.state === "offline") {
-          const seen = await listed(binding);
-          if (seen !== "absent") throw new Error(closeUnsettled(binding, seen));
-          progress.terminals[key] = true; save(); continue;
-        }
-        // #215: check resume viability again right before the destructive effect (a planned fresh start has none to lose).
-        const transcript = projectDefinition(binding.peer, binding.projectRoot)?.session.missingEvidence === "rollout" ? sessionState(binding) : "found";
-        if (transcript === "unknown") throw new Error(`${unresumable(binding)}; no terminal was closed; make that store readable first`);
-        if (transcript === "missing" && !planned.freshStart?.includes(binding.peer)) {
-          throw new Error(`${unresumable(binding)}; no terminal was closed. To continue without its conversation, end that Codex session and close its Orca terminal ${binding.handle} first, then resume`);
-        }
-        const idle = await waitForIdle(binding, 600_000, terminalOptions(run));
-        if (!idle.satisfied) throw new Error(`${binding.peer}: terminal is not verified idle; source retained; finish or cancel its turn first`);
-        const source = await inspectRecovery(planned.project);
-        if (source.instanceId !== planned.source.instanceId || source.recovery?.operationId !== op.id || !source.recovery.ready) {
-          throw new Error(`source preparation expired or changed while waiting for the terminal; no terminal was closed`);
-        }
-        // Refresh the same prepared lease immediately before the terminal effect. Preserve
-        // the original peer roster and verified target features, including after a resume.
-        await control(planned.project, "prepare", op.id, planned.source.instanceId!, op.targetFeatures, planned.keptRoster, op.plan.targetSessionContract);
-        progress.terminals[key] = "pending"; save();
-        await recoveryCurrent();
-        const result = await closeTerminal(binding, 0, terminalOptions(run));
-        if (result.manualRequired) throw new Error(`${binding.peer}: terminal close not verified; manual-required`);
-        progress.terminals[key] = true; save();
-      }
-    },
+    closeTerminals: recoveryCloseTerminals(ctx),
     start: async (p, op) => {
       const checkpoint = JSON.parse(readFileSync(join(p.stateDir, "restart.json"), "utf8"));
       if (checkpoint.projectId !== p.id || checkpoint.projectRoot !== p.root || checkpoint.operationId !== op.id) {
@@ -998,275 +1385,7 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
       if (reconnect.length) waiveRecoveryPeers(p.stateDir, op.id, Object.fromEntries(reconnect.map((peer) => [peer, "reconnect-only"])));
       await command(op, ["up"], p);
     },
-    restore: async (planned, progress, op, group, save, onlyPeer) => {
-      const live = await inspectRecovery(planned.project);
-      if (live.instanceId !== progress.instanceId) throw new Error("target daemon changed before peer restore");
-      if (group === "native" && !onlyPeer) {
-        for (const peer of planned.source.peers.filter(p => projectDefinition(p.id, planned.project.root)?.session.restoreArgs && p.state !== "offline" && !(projectDefinition(p.id, planned.project.root)?.session.launchRecord && p.args?.mode === "tui"))) {
-          const current = live.peers.find((p) => p.id === peer.id);
-          if (current && current.state !== "offline") continue;
-          const adapter = projectDefinition(peer.id, planned.project.root)!;
-          if (conductorPeer) {
-            await rpc(planned.project, { t: "recovery_restore", peer: peer.id, authority: conductorRecoveryBinding(op, planned.project, conductorPeer) }, live.protocol, conductorPeer);
-            continue;
-          }
-          const args = [adapter.cli.command, ...(peer.id !== adapter.kind ? ["--as", peer.id] : [])];
-          const refusal = adapter.session.recoveryRefusal?.(peer, "restore");
-          if (refusal) throw new Error(refusal);
-          const captured = adapter.session.restoreArgs!(peer);
-          for (const [key, value] of Object.entries(captured)) args.push(`--${key}`, value);
-          const legacy = adapter.session.legacyHeadlessArgv;
-          if (legacy && legacyTargetLists(op.targetRoot!, legacy, adapter.kind)) args.push(...legacy.argv);
-          await command(op, args, planned.project);
-        }
-      }
-      let claudeGroup = false;
-      for (const plannedBinding of planned.terminals as TerminalBinding[]) {
-        if ((projectDefinition(plannedBinding.peer, plannedBinding.projectRoot)?.transport === "claude-channel") !== (claudeGroup = group !== "native") || onlyPeer && plannedBinding.peer !== onlyPeer) continue;
-        const key = `restored:${plannedBinding.peer}`;
-        try {
-          // #225: after a restart, the stopped target's terminal for this peer goes first; a session it had accepted
-          // instead of the planned one (fresh choice, fresh start, zero-turn Claude) is relaunched by that id, which the
-          // operation-fenced waiver already covers.
-          await closeRetired(progress, plannedBinding.peer, save);
-          const retired = progress.terminals[`retired:${plannedBinding.peer}`] as TerminalBinding | undefined;
-          const accepted = retired && typeof retired === "object" && retired.sessionId !== plannedBinding.sessionId ? retired.sessionId : undefined;
-          const repair = progress.reattachments?.[plannedBinding.peer];
-          const recordedOnly = !!repair || progress.repairedSessions?.[plannedBinding.peer] === true && !progress.fresh?.[plannedBinding.peer]?.repaired;
-          const retiredReceipt = recordedOnly && retired !== undefined ? decodeRestoreReceipt({ state: "done", binding: retired }) : undefined;
-          const recordedBinding = retiredReceipt?.state === "done" && retiredReceipt.binding.peer === plannedBinding.peer && retiredReceipt.binding.projectRoot === planned.project.root ? retiredReceipt.binding : undefined;
-          const original = repair?.binding ?? recordedBinding ?? (accepted ? { ...plannedBinding, sessionId: accepted } : plannedBinding);
-          // A new session is accepted only by the operator's choice (#215 dispose --fresh-session) or a planned fresh
-          // start of a Codex thread with nothing to lose that still has no rollout; an unreadable store is neither.
-          const chosen = !recordedOnly && !!progress.fresh?.[original.peer];
-          let read: ReturnType<typeof sessionState> | undefined;
-          const transcript = () => projectDefinition(original.peer, original.projectRoot)?.session.missingEvidence !== "rollout" || (chosen && !accepted) ? "found" : (read ??= sessionState(original));
-          // An accepted session starts new again only when it has nothing to resume: a Codex thread that never got a
-          // rollout, or a Claude session with no transcript (`--resume` could never succeed, #21).
-          const fresh = () => recordedOnly ? false : accepted
-            ? (projectDefinition(original.peer, original.projectRoot)?.session.missingEvidence === "rollout" ? (chosen || !!planned.freshStart?.includes(original.peer)) && transcript() === "missing" : nativeZeroTurn(planned.project.stateDir, original, "attach"))
-            : chosen || (!!planned.freshStart?.includes(original.peer) && transcript() === "missing");
-          // The runner ends this with the choices `status` shows (nextActions); resume comes first and launches a failed
-          // peer again, which helps once its cause (a transient Orca create failure, a fixed store) is gone.
-          // The waiver's audit label: the operator's choice, a Claude with nothing to resume, or the plan's Codex fresh start.
-          const waiver = () => progress.fresh?.[original.peer] ? "fresh-session" : projectDefinition(original.peer, original.projectRoot)?.transport === "claude-channel" ? "zero-turn" : "fresh-start";
-          const notRestored = (why: string) => new Error(fresh()
-            ? `${original.peer}: ${why}; read that terminal in Orca for the launcher's error and fix its cause`
-            : `${original.peer}: ${why}; session ${original.sessionId} was not restored; resume launches it again once the cause is fixed`);
-          // Anything live or unknown blocks a create and keeps the receipt: never decide on evidence that could not be read.
-          const blocked = (evidence: Exclude<Awaited<ReturnType<typeof peerEvidence>>, { state: "gone" }>) => evidence.state === "unknown"
-            ? new Error(`${original.peer}: whether a ${original.peer} session or launcher is live cannot be told (${evidence.why}); nothing was recorded or created${evidence.step ? `; ${evidence.step} first` : ""}`)
-            : nativeFailure(planned, original.peer, evidence.session ? "session_changed" : "launcher_unverified", evidence.session
-              ? `${original.peer}: session ${evidence.session} is attached instead of ${original.sessionId}; no terminal was created; end that ${original.peer} session and close its terminal first`
-              : `${original.peer}: its launcher in terminal ${evidence.handle} is running but no ${original.peer} session ${evidence.attached ? "with an id " : ""}attached yet; no terminal was created; wait until it attaches, or end it and close terminal ${evidence.handle} first`,
-            evidence.session
-              ? { expectedSession: original.sessionId, observedSession: evidence.session }
-              : { ...(evidence.handle ? { handle: evidence.handle } : {}), launcherState: evidence.terminal ? "live" : "older-instance" });
-          const decide = (receipt: RestoreReceipt, evidence: Awaited<ReturnType<typeof peerEvidence>>) => restoreTransition(receipt, {
-            target: "running", launcher: evidence.state === "unknown" ? "unknown" : evidence.state === "gone" ? "gone" : evidence.terminal ? "live" : "older-instance",
-            session: evidence.state === "live" && evidence.session ? evidence.session === original.sessionId ? "planned" : "other" : "none",
-            allowOther: fresh() || (!recordedOnly && nativeZeroTurn(planned.project.stateDir, original, "attach")),
-            binding: evidence.state === "live" && evidence.terminal ? { ...original, ...evidence.terminal } : original,
-          });
-          const receipt = decodeRestoreReceipt(progress.terminals[key]);
-          function awaitBound(waiting: Extract<RestoreReceipt, { state: "waiting" }> & { origin: "pending" }, expected: string | null): Promise<string>;
-          function awaitBound(waiting: Extract<RestoreReceipt, { state: "waiting" }>, expected: string | null): Promise<string | undefined>;
-          async function awaitBound(waiting: Extract<RestoreReceipt, { state: "waiting" }>, expected: string | null): Promise<string | undefined> {
-            try { return await awaitAttachment(planned, progress, op, waiting, save, expected, clock?.waitSliceMs); }
-            catch (error) {
-              if (!(error instanceof AttachmentLauncherGone)) throw error;
-              progress.terminals[key] = error.transition.next; save();
-              // The table decides whether this failed wait blocks or is eligible for a new launch.
-              if (error.transition.action === "create") return undefined;
-              throw notRestored(`its launcher no longer runs and no ${original.peer} session attached`);
-            }
-          }
-          // #215: the pending row of the receipt table, used wherever a pending launch meets an attached session.
-          const settle = async (attached: string, recovered?: TerminalBinding) => {
-            // #21: a Claude session that never got a first turn has no transcript, so `claude --resume S` can never
-            // succeed and accepting its fresh attach loses nothing. Otherwise only the planned id, or a new session
-            // the operator or the plan accepted, counts as restored.
-            await recoveryCurrent();
-            if (attached !== original.sessionId && !fresh() && !(!recordedOnly && nativeZeroTurn(planned.project.stateDir, original, "attach"))) {
-              throw new Error(`${original.peer}: terminal creation outcome is uncertain: session ${attached} is attached instead of ${original.sessionId}; end that ${original.peer} session and close its terminal first`);
-            }
-            // Validate the proposed transition before committing continuity/waiver effects or a done receipt.
-            const verified = await revalidateTerminal(planned, progress, attachedBinding(recovered ?? original, attached), !!recovered);
-            // The planned session came back after all: a fresh session chosen for it lost nothing. Compared with the plan,
-            // never with a session accepted after a restart (#225), whose choice must stay on record.
-            if (attached === plannedBinding.sessionId && progress.fresh?.[original.peer]?.lost === plannedBinding.sessionId) {
-              delete progress.fresh[original.peer];
-              if (!Object.keys(progress.fresh).length) delete progress.fresh;
-            }
-            // Any other accepted session needs the target to waive the saved id, or release would wait for it forever;
-            // a launch writes the waiver first, but this must not rely on that.
-            // The planned session needs no waiver: the target's snapshot already expects it.
-            await recoveryCurrent();
-            if (attached !== original.sessionId && attached !== plannedBinding.sessionId) waiveRecoveryPeers(planned.project.stateDir, op.id, { [original.peer]: waiver() });
-            if (repair) repair.state = "attempted"; // a verified spontaneous reattachment also closes this repair allowance
-            // The person accepted one loss, not a permanent exemption for later repairs of the replacement.
-            if (progress.fresh?.[original.peer]?.repaired) delete progress.fresh[original.peer]!.repaired;
-            progress.terminals[key] = { state: "done", binding: verified } satisfies RestoreReceipt; save();
-          };
-          if (receipt?.state === "done") {
-            // A completed restoration is never a waiting launch. A closed terminal blocks exact revalidation;
-            // it cannot erase continuity or create a fresh-session choice (PROBE-B).
-            await detached(planned, progress, op, receipt.binding, save);
-            const observed = await peerEvidence(planned, progress, original.peer);
-            const decision = restoreTransition(receipt, { target: "running", launcher: "no-record-yet", session: observed.state === "live" && observed.session === receipt.binding.sessionId ? "planned" : observed.state === "live" && observed.session ? "other" : "none", allowOther: false });
-            if (decision.action === "block") {
-              const condition = observed.state === "unknown" ? `cannot be verified (${observed.why})`
-                : observed.state === "live" && observed.session ? `session ${observed.session} is attached instead of ${receipt.binding.sessionId}`
-                : observed.state === "live" ? `is not attached; its launcher in terminal ${observed.handle ?? "unknown"} may still run` : "is not attached";
-              throw new Error(`${original.peer}: completed restoration ${condition}; saved done receipt retained; resume its recorded conversation`);
-            }
-            progress.terminals[key] = { state: "done", binding: await revalidateTerminal(planned, progress, receipt.binding, true) } satisfies RestoreReceipt; save();
-            continue;
-          }
-          if (receipt?.state === "waiting") {
-            const binding = receipt.binding;
-            const sessionId = await awaitBound(receipt, fresh() && binding.sessionId === original.sessionId ? null : binding.sessionId);
-            if (sessionId !== undefined) { await settle(sessionId, binding); continue; }
-          }
-          if (receipt?.state === "pending" || receipt?.state === "failed") {
-            const evidence = await peerEvidence(planned, progress, original.peer);
-            const decision = decide(receipt, evidence);
-            if (decision.action === "settle" && evidence.state === "live" && evidence.session) { await settle(evidence.session); continue; }
-            if (decision.action === "poll" && decision.next.state === "waiting") {
-              const waiting = decision.next;
-              progress.terminals[key] = waiting; save();
-              const session = await awaitBound(waiting, fresh() ? null : original.sessionId);
-              if (session !== undefined) { await settle(session, waiting.binding); continue; }
-            } else if (decision.action === "fail") {
-              progress.terminals[key] = decision.next; save();
-              throw notRestored(`its launcher no longer runs and no ${original.peer} session attached`);
-            } else if (decision.action === "block") {
-              if (evidence.state === "live" && evidence.session) {
-                throw new Error(`${original.peer}: terminal creation outcome is uncertain: session ${evidence.session} is attached instead of ${original.sessionId}; end that ${original.peer} session and close its terminal first`);
-              }
-              if (evidence.state !== "gone") throw blocked(evidence);
-              throw new Error(`${original.peer}: restoration evidence is not actionable`);
-            }
-          }
-          // Never create beside a live launch, nor on evidence that could not be read: read now, not at restore start.
-          // The planned session already attached is the restoration (the table's row for it), not a reason to block.
-          const evidence = await peerEvidence(planned, progress, original.peer);
-          if (evidence.state === "live" && evidence.session === original.sessionId) {
-            if (repair) await settle(evidence.session!); // equality with the recorded string session id above proves this value
-            else { progress.terminals[key] = { state: "done", binding: await revalidateTerminal(planned, progress, original, false) } satisfies RestoreReceipt; save(); }
-            continue;
-          }
-          if (evidence.state !== "gone") throw blocked(evidence);
-          if (transcript() === "unknown") throw new Error(`${unresumable(original)}; no terminal was created; make that store readable first`);
-          if (transcript() === "missing" && !fresh()) {
-            progress.terminals[key] = { state: "failed" } satisfies RestoreReceipt; save();
-            if (recordedOnly) throw new MissingRecordedSession({ projectId: planned.project.id, peer: original.peer, sessionId: original.sessionId, kind: projectDefinition(original.peer, original.projectRoot)!.session.missingEvidence!, checkedPath: sessionPath(original) });
-            throw notRestored(unresumable(original).slice("codex: ".length));
-          }
-          if (fresh()) {
-            if (!targetReadsWaivers(op)) throw new Error(`${original.peer}: target ${op.plan.version} predates recovery waivers, so it cannot accept a new session`);
-            // The restored daemon must accept the new session instead of the recorded one.
-            await recoveryCurrent();
-            waiveRecoveryPeers(planned.project.stateDir, op.id, { [original.peer]: waiver() });
-          }
-          if (repair) {
-            if (repair.state === "attempted") throw new ReattachmentRequired(planned.project.id, original.peer, `${original.peer}: recorded-session reattachment already attempted; no second terminal will be created`);
-            repair.state = "attempted"; save(); // durable before any terminal creation, including an uncertain failure
-          }
-          const entrypoint = join(op.targetRoot!, "src/cli/main.js");
-          const argv = restoredTerminalArgv(entrypoint, planned.project.root, original, fresh());
-          const assignments = { ...original.launch.env, AGENTHUB_HOME: hubHome(), AGENTHUB_RECOVERY_OPERATION: op.id };
-          const launch = { ...original.launch, packageEntrypoint: entrypoint, argv,
-            command: ["env", ...Object.entries(assignments).map(([k, v]) => `${k}=${v}`), ...argv].map(shellQuote).join(" ") };
-          const binding = { ...original, launch, launchMetadata: launch };
-          progress.terminals[key] = { state: "pending" } satisfies RestoreReceipt; save();
-          await recoveryCurrent();
-          const capture = prepareRecoveryLaunch(planned.project.stateDir, original.peer, argv, assignments, planned.project.root);
-          let restored: Awaited<ReturnType<typeof createTerminal>>;
-          try {
-            const captured = { ...binding, launch: { ...launch, command: capture.command }, launchMetadata: { ...launch, command: capture.command } };
-            restored = await createTerminal(captured, { ...terminalOptions(run), stateDir: planned.project.stateDir, instanceId: progress.instanceId, launchFailure: capture.read }, undefined, fresh());
-          } finally { capture.dispose(); }
-          const launchFailure = restored.blockers.find(item => item.code === "launch-failed")?.failure;
-          if (launchFailure) {
-            // Block immediately on the positive command outcome. Resume still re-reads independent native/session evidence.
-            progress.terminals[key] = { state: "failed", failure: launchFailure } satisfies RestoreReceipt; save();
-            throw new RecoveryLaunchError(original.peer, launchFailure, recoveryCommand(op, "resume"));
-          }
-          const exited = restored.blockers.find((b) => b.code === "launcher-exited");
-          if (exited) {
-            // #215: the launcher's exit alone is not the peer's state (a target that died or flapped also ends it): only
-            // nothing live makes it failed; an attached session is settled as the pending row settles it; anything else
-            // stays pending.
-            const after = await peerEvidence(planned, progress, original.peer);
-            const decision = decide({ state: "pending" }, after);
-            if (decision.action === "settle" && after.state === "live" && after.session) { await settle(after.session); continue; }
-            if (decision.action === "poll" && decision.next.state === "waiting") {
-              progress.terminals[key] = decision.next; save();
-              const session = await awaitBound(decision.next, fresh() ? null : original.sessionId);
-              if (session !== undefined) { await settle(session, decision.next.binding); continue; }
-            }
-            if (decision.action === "fail") {
-              progress.terminals[key] = decision.next; save();
-              throw notRestored(exited.message);
-            }
-            if (after.state !== "gone") throw blocked(after);
-          }
-          if (restored.manualRequired || !restored.newBinding) {
-            const handle = restored.binding?.handle ?? restored.blockers[0]?.handle;
-            throw new Error(`${original.peer}: original session restoration needs manual verification${restored.blockers[0] ? ` (${restored.blockers[0].message})` : ""}; wait until it attaches, or end that launch and close its terminal${handle ? ` ${handle}` : ""} first`);
-          }
-          // The daemon's id is authoritative: a fresh session is recorded under the id it reports once attached.
-          const awaiting = { state: "waiting", origin: "pending", binding: restored.newBinding } satisfies RestoreReceipt;
-          progress.terminals[key] = awaiting; save();
-          const sessionId = await awaitBound(awaiting, fresh() ? null : restored.newBinding.sessionId);
-          await settle(sessionId, awaiting.binding);
-        } catch (error) {
-          if (error instanceof MissingRecordedSession || isDatabaseBusy(error)) throw error;
-          // A failed recorded-only Claude launch may prove that its transcript is gone. No error text is evidence.
-          if (claudeGroup && progress.repairedSessions?.[plannedBinding.peer] && !progress.fresh?.[plannedBinding.peer]?.repaired) {
-            const chosenReceipt = decodeRestoreReceipt(progress.terminals[key]);
-            // A bare pending/failed row can hide an uncertain create. Only a durable exact chosen binding
-            // can become the terminal that an explicit fresh choice must close before another create.
-            const binding = chosenReceipt?.state === "waiting" ? chosenReceipt.binding : undefined;
-            if (binding && sessionState(binding) === "missing" && (await peerEvidence(planned, progress, plannedBinding.peer)).state === "gone") {
-              // Retain the exact chosen terminal so an explicit later fresh choice closes it before creating again.
-              progress.terminals[`retired:${plannedBinding.peer}`] = binding;
-              delete progress.terminals[`closedRetired:${plannedBinding.peer}`];
-              const marker = progress.reattachments?.[plannedBinding.peer];
-              if (marker) marker.binding = binding;
-              progress.terminals[key] = { state: "failed" } satisfies RestoreReceipt; save();
-              throw new MissingRecordedSession({ projectId: planned.project.id, peer: plannedBinding.peer, sessionId: binding.sessionId, kind: projectDefinition(plannedBinding.peer, plannedBinding.projectRoot)!.session.missingEvidence!, checkedPath: sessionPath(binding) });
-            }
-          }
-          if (error instanceof ReattachmentRequired || isDatabaseBusy(error)) throw error;
-          if (progress.reattachments?.[plannedBinding.peer]) throw new ReattachmentRequired(planned.project.id, plannedBinding.peer,
-            error instanceof Error ? error.message : `${plannedBinding.peer}: recorded-session reattachment is unconfirmed`, error instanceof RecoveryPresentationError ? error : undefined);
-          throw error;
-        }
-      }
-      if (group !== "native" && !onlyPeer) {
-        const kept = planned.keptRoster ?? [];
-        for (const id of [...(planned.reconnectOnly ?? []), ...kept.map(row => row.peerId)]) {
-          const expectedSession = kept.find(row => row.peerId === id)?.sessionId;
-          const waitMs = readRecoveryWaits(planned.project.root).unmanagedReconnectWaitMs;
-          const deadline = now() + waitMs;
-          for (;;) {
-            const latest = await inspectRecovery(planned.project);
-            const attached = latest.peers.find(peer => peer.id === id && peer.state !== "offline");
-            if (expectedSession) {
-              if (latest.instanceId !== progress.instanceId) throw new Error("target daemon changed while a kept Claude session reattached; inspect ahub recovery status");
-              if (attached?.reportedClaudeSessionId === expectedSession) break;
-              if (attached?.reportedClaudeSessionId) throw nativeFailure(planned, id, "session_changed", `${id}: a different Claude session attached; restore the original session and run ahub recovery resume ${op.id}`);
-            } else if (attached) break;
-            if (now() >= deadline) throw nativeFailure(planned, id, "attachment_timeout", expectedSession
-              ? `${id}: kept session did not reconnect; reconnect it and run ahub recovery resume ${op.id}`
-              : `${id}: the unmanaged session did not reconnect within ${waitMs / 1000} s; if that Claude session was closed, start Claude in the project again (its plugin reconnects) first`, { timeoutMs: waitMs });
-            await sleep(1000);
-          }
-        }
-      }
-    },
+    restore: recoveryRestore(ctx),
     installPlugin: async (op) => {
       const configured = new Set<string>();
       for (const planned of op.plan.projects) {
@@ -1287,95 +1406,8 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
       const readback = await run(["ahub", "--version"], { env: env(op) });
       if (readback.code !== 0 || readback.stdout.trim() !== op.plan.version) throw new Error("global CLI version was not verified");
     },
-    stopAndArchive: async (project, op, instance) => {
-      if (instance) {
-        // #215: a target an older coordinator started speaks its own protocol, which the lifecycle stop's inspection
-        // refuses. Ask it to stop at that protocol, fenced by its instance (the daemon refuses another), then wait as
-        // the lifecycle stop does until its manifest and registry claim are gone.
-        const protocol = recoveryProtocol(readControl(project.stateDir));
-        await rpc(project, { t: "kill", instanceId: instance }, protocol);
-        await awaitStopped(project, instance);
-      }
-      abandonRestartSnapshot(project.stateDir, op.id);
-      const planned = op.plan.projects?.find(item => item.project.id === project.id);
-      const progress = op.projects?.find(item => item.id === project.id);
-      const source = planned?.source.peers.find(peer => definitionOf(peer.id)?.start.autoStart && peer.state !== "offline");
-      if (source && progress) {
-        // abandonRestartSnapshot is deliberately a no-op for another operation or an unreadable snapshot.
-        // A continuity bookmark needs positive archival evidence, including when disposal resumes after a crash.
-        const archive = join(project.stateDir, `restart.abandoned.${createHash("sha256").update(op.id).digest("hex")}.json`);
-        let archived: unknown;
-        try { archived = JSON.parse(readFileSync(archive, "utf8")); } catch { return { continuity: "not-archived" }; }
-        if (!archived || typeof archived !== "object" || (archived as { operationId?: unknown }).operationId !== op.id) return { continuity: "not-archived" };
-        try {
-          const continuity = projectDefinition(source.id, project.root)?.session.continuityBookmark;
-          if (!continuity) return;
-          const binding = planned ? resolveAcceptedBinding(planned, progress, source.id as TerminalBinding["peer"]) : undefined;
-          writeRecoveryContinuity(project.stateDir, { schema: 1, operationId: op.id, projectId: project.id, projectRoot: project.root, at: now(),
-            ...continuity(source, binding) });
-        } catch { return { continuity: "unavailable" }; } // optional metadata must not wedge stop-and-archive
-      }
-    },
+    stopAndArchive: recoveryStopAndArchive(ctx),
     refreshManager: async (op) => { if (recoveryScope(op.plan) !== undefined || conductorPeer && op.plan.kind === "restart") return; await refreshManager({ home: hubHome(), cli: join(op.targetRoot!, "src/cli/main.ts") }); },
-    verify: async (planned, progress, op, save) => {
-      const live = await inspectRecovery(planned.project);
-      if (live.instanceId !== progress.instanceId || live.version !== op.plan.version || live.recovery?.operationId !== op.id) throw new Error("target identity verification failed");
-      for (const old of planned.source.peers.filter((p) => p.state !== "offline")) {
-        const peer = live.peers.find((p) => p.id === old.id);
-        if (!peer || !["idle", "busy", "paused"].includes(peer.state)) {
-          const receipt = decodeRestoreReceipt(progress.terminals[`restored:${old.id}`]);
-          if (receipt?.state === "done") await detached(planned, progress, op, receipt.binding, save);
-          throw new Error(`${old.id}: peer reattachment not verified`);
-        }
-        const kept = planned.keptRoster?.find(row => row.peerId === old.id);
-        if (kept) {
-          if (peer.reportedClaudeSessionId !== kept.sessionId)
-            throw nativeFailure(planned, old.id, "session_changed", `${old.id}: kept Claude session changed; reconnect the original session and run ahub recovery resume ${op.id}`);
-          continue;
-        }
-        const accepted = decodeRestoreReceipt(progress.terminals[`restored:${old.id}`]);
-        const repair = progress.reattachments?.[old.id as "codex" | "pi" | "claude"];
-        const recordedOnly = !!repair || progress.repairedSessions?.[old.id as keyof NonNullable<ProjectProgress["repairedSessions"]>] === true && !progress.fresh?.[old.id]?.repaired;
-        const retiredValue = progress.terminals[`retired:${old.id}`];
-        const retired = retiredValue === undefined ? undefined : decodeRestoreReceipt({ state: "done", binding: retiredValue });
-        // A #225 restart clears the old target's repair fence, never its accepted conversation.
-        const retained = retired?.state === "done" && accepted?.state === "done" && retired.binding.peer === old.id && retired.binding.projectRoot === planned.project.root && retired.binding.sessionId === accepted.binding.sessionId;
-        if ((recordedOnly || retained) && accepted?.state === "done") {
-          const session = observedSession(old.id, peer, planned.project.root);
-          if (session !== accepted.binding.sessionId || repair && accepted.binding.sessionId !== repair.binding.sessionId ||
-              projectDefinition(old.id, planned.project.root)?.session.launchRecord && projectDefinition(old.id, planned.project.root)?.session.crashIdentity && (recordedOnly || old.sessionFile) && accepted.binding.sessionFile && peer.sessionFile !== accepted.binding.sessionFile) throw nativeFailure(planned, old.id, "session_changed", `${old.id}: reattached a different recorded conversation`, { handle: accepted.binding.handle, expectedSession: accepted.binding.sessionId, ...(session === undefined ? {} : { observedSession: session }) });
-          continue;
-        }
-        if (!recordedOnly && (progress.fresh?.[old.id] || planned.freshStart?.includes(old.id))) continue; // #215: a new session was accepted (recorded)
-        if (projectDefinition(old.id, planned.project.root)?.session.idField === "threadId" && peer.threadId !== old.threadId) throw nativeFailure(planned, old.id, "session_changed", "Codex resumed a different conversation", { ...(old.threadId ? { expectedSession: old.threadId } : {}), ...(peer.threadId ? { observedSession: peer.threadId } : {}) });
-        if (projectDefinition(old.id, planned.project.root)?.transport === "claude-channel" && peer.sessionId !== old.sessionId) {
-          // #64: the restore gate already accepted a fresh session when the original never
-          // persisted a transcript. Re-derive persistence from the binding exactly like that
-          // gate did, so a first turn landing after the plan was made keeps the check strict.
-          const binding = (planned.terminals as TerminalBinding[]).find((t) => t.peer === old.id && projectDefinition(t.peer, t.projectRoot)?.transport === "claude-channel");
-          if (recordedOnly || !binding || binding.sessionId !== old.sessionId || !nativeZeroTurn(planned.project.stateDir, binding, "verify")) throw nativeFailure(planned, old.id, "session_changed", "Claude resumed a different conversation", { ...(old.sessionId ? { expectedSession: old.sessionId } : {}), ...(peer.sessionId ? { observedSession: peer.sessionId } : {}) });
-        }
-        if (projectDefinition(old.id, planned.project.root)?.session.launchRecord && projectDefinition(old.id, planned.project.root)?.session.crashIdentity && (peer.sessionId !== old.sessionId || (old.sessionFile && peer.sessionFile !== old.sessionFile))) throw nativeFailure(planned, old.id, "session_changed", "Pi resumed a different conversation", { ...(old.sessionId ? { expectedSession: old.sessionId } : {}), ...(peer.sessionId ? { observedSession: peer.sessionId } : {}) });
-      }
-      for (const original of planned.terminals as TerminalBinding[]) {
-        const saved = decodeRestoreReceipt(progress.terminals[`restored:${original.peer}`]);
-        if (saved?.state !== "done") throw new Error(`${original.peer}: restored terminal outcome is not recorded; manual-required`);
-        await revalidateTerminal(planned, progress, saved.binding, true);
-      }
-      const snapshot = await rpc(planned.project, { t: "ui_snapshot", after: 0 });
-      if (snapshot.ok === false) throw new Error("dashboard snapshot readback failed");
-      const recovery = await rpc(planned.project, { t: "recovery", op: "inspect", expectedInstanceId: progress.instanceId });
-      const integrity = recovery.recovery?.integrity;
-      if (integrity?.expected && integrity.current) {
-        for (const check of ["queues", "manualPaused", "boardDigest", "budgetDigest"] as const) {
-          if (JSON.stringify(integrity.current[check]) !== JSON.stringify(integrity.expected[check])) {
-            throw new RecoveryPreservationError(check, planned.project.id);
-          }
-        }
-      }
-      if (!integrity?.expected || JSON.stringify(integrity.current) !== JSON.stringify(integrity.expected)) {
-        throw new Error("queue, manual pause, task board or budget preservation was not verified");
-      }
-    },
+    verify: recoveryVerify(ctx),
   };
 }
