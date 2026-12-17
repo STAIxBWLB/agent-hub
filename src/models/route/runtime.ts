@@ -26,7 +26,12 @@ export interface AdvisorEvent { route: string; trigger: string; verdict: "approv
 interface RouteState { fingerprint: string; stage: FallbackStageState; pin?: Tier; profilePin?: string; plan: PlanPhase; escalation: EscalationControl; advisor: AdvisorTrigger }
 export interface RouteHost extends DecisionHost {
   execute: (model: string, messages: ChatMessage[], judge: boolean, signal: AbortSignal, maxTokens?: number, decisionChoice?: ChatOptions["decisionChoice"],
-    admission?: { tools: unknown[]; assertCurrent(): void }) => Promise<ChatResult>;
+    admission?: {
+      tools: unknown[];
+      assertCurrent(): void;
+      /** Direct executors dispatch on entry. Defer to the gateway's final assertCurrent and return a guard for earlier checks. */
+      deferDispatch(): () => void;
+    }) => Promise<ChatResult>;
   profileCurrent?: (route: string, fingerprint: string) => boolean;
   shadowAllowed?: () => boolean;
   /** Read on every stage call (#197); absent is the shadow default. */
@@ -43,6 +48,7 @@ export class HubRouteRuntime {
   private readonly states = new ScopeStore<RouteState>();
   private readonly labels: RouteLabelTracker;
   private readonly decisions: DecisionRouteController;
+  private readonly pendingProfiles = new Set<() => void>();
   private judgeOffUntil = 0;
   private comparison?: { turn: string; abort: AbortController };
   constructor(private readonly host: RouteHost, private readonly judgeTimeoutMs = 8000, private readonly proof?: RouteProofPorts) {
@@ -60,6 +66,7 @@ export class HubRouteRuntime {
   }
 
   beginTurn(context: RouteTurnContext): void {
+    this.pendingProfiles.clear();
     this.cancelComparison();
     try { this.labels.beginTurn(context); } catch { /* labels are optional telemetry */ }
   }
@@ -71,6 +78,11 @@ export class HubRouteRuntime {
 
   endTurn(turnId: string, outcome: RouteTurnOutcome): void {
     if (this.comparison?.turn === turnId) this.cancelComparison();
+    // LocalPeer closes the turn before aborting the call. Attach failed decisions while its labels are still open.
+    if (this.labels.captureTurn()?.context.turn === turnId) {
+      if (outcome === "failed") for (const fail of this.pendingProfiles) fail();
+      this.pendingProfiles.clear();
+    }
     try { this.labels.endTurn(turnId, outcome, event => this.publishOutcome(event)); } catch { /* labels are optional telemetry */ }
   }
 
@@ -225,22 +237,30 @@ export class HubRouteRuntime {
       if (estimateStageInputTokens(messages, tools) !== plan.inputTokens) throw new DecisionPolicyChangedError();
     };
     guard();
-    let result: ChatResult;
-    try {
-      result = await this.host.execute(model, messages, false, signal, config.profile!.output_tokens,
-        picked.apply ? { effort: picked.apply.effort, assertCurrent: guard } : undefined, { tools: tools ?? [], assertCurrent: guard });
-    } catch (error) {
-      // An ordinary executor failure on a still-current turn gets a decision, so the turn's route_outcome settles it as failed.
-      // A cancelled attempt that was dispatched settles the same way. A policy-changed or stale turn publishes nothing, and never an applied pair.
-      // The turn may have become private or PII while the call ran: recheck right before publishing, as at entry.
-      let allowed = false;
-      try { allowed = this.decisions.profileAllowed(false); } catch { /* inconsistent privacy: publish nothing */ }
-      if (!(error instanceof DecisionPolicyChangedError) && allowed && fresh()) {
+    let dispatched = true;
+    const deferDispatch = () => { dispatched = false; return guard; };
+    const dispatch = () => { guard(); dispatched = true; };
+    const fail = () => {
+      // Either endTurn or the executor rejection consumes this attempt. Never report a proposal as applied.
+      if (turn && !this.pendingProfiles.delete(fail)) return;
+      try {
+        if (!dispatched || !fresh() || !this.decisions.profileAllowed(false)) return;
         const decisionId = this.emitRoute({ route, tier: model, source: fallback.source, score: fallback.score, ms: selectionMs, ...plan.switchTrace, profile: { ...trace } },
           turn, dimensions, false, messages);
         if (decisionId) this.labels.attachProfile(decisionId, trace);
-      }
+      } catch { /* unavailable authority must not publish or prevent turn closure */ }
+    };
+    if (turn) this.pendingProfiles.add(fail);
+    let result: ChatResult;
+    try {
+      result = await this.host.execute(model, messages, false, signal, config.profile!.output_tokens,
+        picked.apply ? { effort: picked.apply.effort, assertCurrent: dispatch } : undefined,
+        { tools: tools ?? [], assertCurrent: dispatch, deferDispatch });
+    } catch (error) {
+      if (!(error instanceof DecisionPolicyChangedError)) fail();
       throw error;
+    } finally {
+      this.pendingProfiles.delete(fail);
     }
     assertCurrent();
     state.profilePin = model;

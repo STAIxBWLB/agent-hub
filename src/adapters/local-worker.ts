@@ -249,12 +249,14 @@ export class LocalPeer extends BasePeer {
     super(id, opts.watchdogMs);
     this.routes = new HubRouteRuntime({
       execute: async (model, messages, judge, signal, maxTokens, decisionChoice, admission) => {
+        // The budget and gateway discovery can both outlast the watchdog. Only the final gateway guard marks dispatch.
+        const checkBeforeDiscovery = admission?.deferDispatch();
         if (signal.aborted) throw new Error("turn cancelled before model request");
         const envs = this.routeEnvs, pii = this.routePii, generation = this.turn, task = this.routeTask;
         await this.requireBudget(envs, "model_calls");
         if (generation !== this.turn) throw new Error("route belongs to an ended turn");
         if (signal.aborted) throw new Error("turn cancelled before model request");
-        admission?.assertCurrent();
+        checkBeforeDiscovery?.();
         const tools = judge ? undefined : admission?.tools ?? [...this.toolSchemas(), ...(this.opts.taskTool ? [...profileTaskTools(this.opts.profile, this.opts.sdlcStages, this.opts.sdlcCriteria, this.opts.sdlcAudit, this.opts.sdlcSurvey, this.opts.taskWait).filter(tool => tool.name !== "hub_delivery_retry"), ...CONDUCTOR_TOOLS].concat(SESSION_TITLE_TOOL).map(asFunction) : [])];
         this.releaseObserverInput(this.currentObserverInputContext, envs);
         const result = await this.opts.omni.chat({ model, messages, ...(tools ? { tools } : {}), ...(judge || admission ? { max_tokens: maxTokens ?? 2048 } : {}) }, { signal, ...(pii ? { onCampusOnly: true } : {}), decisionChoice, ...(admission && !decisionChoice ? { assertCurrent: admission.assertCurrent } : {}) });
