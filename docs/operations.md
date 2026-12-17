@@ -6430,6 +6430,12 @@ and in `hub.log`. It keeps tool arguments and results out of both records.
 Pi stays offline. Select a preserved file separately with the replacement
 command above.
 
+If a confirmation times out or the connection closes, the change may already
+have committed. Run `ahub pi --abandon-receipts` again in the same project.
+Compare the pending list with the session IDs, counts and time in the
+`pi_receipt_abandonments` table and `hub.log`. Only confirm again after
+reviewing the remaining pending calls. Never retry the old command blindly.
+
 Both listing and confirmation require a verified terminal exit and no active
 tools, approvals or lifecycle changes. If the owner PID is missing or the
 process state is uncertain, inspect the original terminal and preserved

@@ -9,9 +9,10 @@ const MAX_PAYLOAD_BYTES = 1024 * 1024;
 const MAX_FUTURE_MS = 30_000;
 type Reply = Record<string, unknown>;
 
-/** Writes with uncertain transport outcomes; delivery completion uses its journal rather than the replay registry. */
-export function toolWriteOperation(msg: Record<string, unknown>): "hub_task_propose" | "hub_review" | "hub_task_pr_reply" | "hub_delivery_done" | undefined {
+/** Only task writes use the replay registry. Delivery and Pi confirmations settle through their own ledgers. */
+export function toolWriteOperation(msg: Record<string, unknown>): "hub_task_propose" | "hub_review" | "hub_task_pr_reply" | "hub_delivery_done" | "pi_receipts" | undefined {
   if (msg.t === "delivery_complete") return "hub_delivery_done";
+  if (msg.t === "pi_receipts" && typeof msg.confirm === "string") return "pi_receipts";
   if (msg.t === "task") {
     // Match the control dispatcher's legacy operation coercion, so accepted writes cannot bypass replay protection.
     let operation: string;
@@ -39,6 +40,10 @@ function safeRequestId(requestId: unknown): string | undefined {
   return typeof requestId === "string" && requestId.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(requestId) ? requestId : undefined;
 }
 export function toolWriteUnknownReply(msg: Record<string, unknown>, requestId?: string, cause?: string): Reply {
+  if (toolWriteOperation(msg) === "pi_receipts") {
+    return { ok: false, outcome: "unknown",
+      error: "Pi receipt abandonment outcome unknown. The hub may have committed the change. Before retrying, run ahub pi --abandon-receipts in the same project and check the pi_receipt_abandonments audit in hub.db and hub.log. Only confirm a pending selection you have reviewed again." };
+  }
   const token = safeRequestId(requestId), settlement = settlingRead(msg);
   const replay = token && toolWriteOperation(msg) !== "hub_delivery_done" ? `, reusing request_id ${JSON.stringify(token)}` : "";
   return { ok: false, outcome: "unknown", ...(token ? { requestId: token } : {}),

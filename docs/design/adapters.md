@@ -424,6 +424,8 @@ Each claim stores the registered tool name when available. The listing groups pe
 
 Only `done` and `abandoned` settle a receipt. An abandoned session and call ID always return a fixed error, including after restart or a change of arguments. The action neither runs a tool nor starts Pi. History replacement still requires its own explicit request.
 
+If the reply to a confirmation is lost, the client reports an unknown write outcome. It directs the person to inspect the pending selection and the audit before retrying. The client sends no replay key and never repeats the confirmation. A preview is read-only. A refusal received from the hub remains a refusal.
+
 ## Pi accepted-worktree dependencies (#1447 T5)
 
 The localhost listener leg is a no-go under the two tested Seatbelt rules: neither

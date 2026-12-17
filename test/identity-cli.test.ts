@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { PiToolReceipts } from "../src/pi/tool-receipts.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,6 +122,45 @@ test("#2247 Pi receipt commands list, confirm or refuse without launching a sess
     const list = { t: "pi_receipts", peer: "pi" };
     expect(requests).toEqual([list, { ...list, confirm: "b".repeat(64) }, { ...list, confirm: fingerprint }, list]);
   } finally { server.stop(true); rmSync(root, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2247 Pi confirmation lost after commit directs the person to inspect the audit without retrying", async () => {
+  const root = project(), stateDir = join(root, ".agenthub/state");
+  mkdirSync(stateDir);
+  const file = join(stateDir, "hub.db"), ledger = new PiToolReceipts(file);
+  const requests: Record<string, unknown>[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    fetch(req, server) { if (server.upgrade(req)) return; return new Response("unexpected"); },
+    websocket: { message(ws, raw) {
+      const { rid, ...msg } = JSON.parse(String(raw));
+      if (msg.t === "hello") {
+        ws.send(JSON.stringify({ t: "welcome", rid, ok: msg.role === "console", cwd: root, protocol: PROTOCOL,
+          instanceId: "fixture", features: ["tool_write_idempotency"] }));
+        return;
+      }
+      requests.push(msg);
+      if (msg.t === "pi_receipts" && msg.confirm && requests.length === 1) ledger.abandon(msg.confirm, "user", 101);
+      ws.close();
+    } } });
+  try {
+    writeFileSync(join(stateDir, "status.json"), JSON.stringify({ cwd: root, controlPort: server.port, protocol: PROTOCOL }));
+    writeFileSync(join(stateDir, "control-token"), "fixture-token");
+    await ledger.execute("fixture", "c1", "read", {}, async () => { throw new Error("unsettled"); });
+    const confirm = ledger.previewAbandonment().fingerprint!;
+    const result = await cli(root, ["pi", "--abandon-receipts", "--confirm", confirm]);
+    expect(requests).toEqual([{ t: "pi_receipts", peer: "pi", confirm }]);
+    expect(ledger.unsettledCount).toBe(0);
+    const audit = new Database(file, { readonly: true });
+    try { expect(audit.query("SELECT session,count FROM pi_receipt_abandonments").all()).toEqual([{ session: "fixture", count: 1 }]); }
+    finally { audit.close(); }
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/outcome unknown/i);
+    expect(result.stderr).toContain("ahub pi --abandon-receipts");
+    expect(result.stderr).toContain("pi_receipt_abandonments");
+    expect(result.stderr).toContain("hub.log");
+    expect(result.stderr).not.toContain(confirm);
+    expect(result.stdout).not.toContain("Abandoned");
+  } finally { server.stop(true); await ledger.close(); rmSync(root, { recursive: true, force: true }); }
 }, 20_000);
 
 test("#2247 Pi receipt and replacement actions refuse even a live-test agent shell before dispatch", async () => {
