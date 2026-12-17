@@ -15,4 +15,4 @@
 - Keep your turn open until every check you started, pre-push included, has exited and you have acted on its result (push and `hub_task_done`, or fix/report failure).
 - After pushing a PR, call `hub_task_done` stating the PR, its head commit and the CI state, then end your turn. Include change, why, check/result. Do not wait for or poll CI. AREV runs on filing. People review.
 - hub_remember shares decisions, findings, contracts and failures with reasons. Retry failures only on new evidence. [pii] is on-prem worker only. Never request its content.
-- Use hub_task_handoff across projects, never by attaching to that project's hub or sending as one of its peers. File and pass the target spec `issue` for behavior/features. Chores go direct. Status follows. No [pii] or private-turn handoffs.
+- Use hub_task_handoff across projects, never by attaching to that project's hub or sending as one of its peers. File and pass the target spec `issue` for behavior/features. Chores go direct. Status changes return to the origin. No [pii] or private-turn handoffs.

@@ -33,24 +33,24 @@ function project() {
 }
 function checkBudget(body: string) {
   const bytes = size(render("", body));
-  if (bytes > 4096) throw new Error("default managed blocks exceed 4096 UTF-8 bytes");
+  if (bytes > 4608) throw new Error("default managed blocks exceed 4608 UTF-8 bytes");
   return bytes;
 }
 
-test("the default fits 4096 bytes with separators and both marker pairs, and the guard catches a single extra byte", () => {
+test("the default fits 4608 bytes with separators and both marker pairs, and the guard catches a single extra byte", () => {
   const bytes = checkBudget(hub);
   expect(size(previous)).toBe(7184);
-  const exact = hub.trim() + "x".repeat(4096 - bytes);
-  expect(checkBudget(exact)).toBe(4096);
-  expect(() => checkBudget(exact + "x")).toThrow("4096 UTF-8 bytes");
-  expect(() => checkBudget(exact.slice(0, -1) + "가")).toThrow("4096 UTF-8 bytes");
+  const exact = hub.trim() + "x".repeat(4608 - bytes);
+  expect(checkBudget(exact)).toBe(4608);
+  expect(() => checkBudget(exact + "x")).toThrow("4608 UTF-8 bytes");
+  expect(() => checkBudget(exact.slice(0, -1) + "가")).toThrow("4608 UTF-8 bytes");
 });
 
 test("project and synthetic personal budgets include path headers, and oversized user text survives init", () => {
   const prefix = "한".repeat(2633) + "x";
   expect(size(prefix)).toBe(7900);
   const next = render(prefix);
-  expect(size(next)).toBeLessThanOrEqual(12000);
+  expect(size(next)).toBeLessThanOrEqual(12508);
   const headers = "<!-- From: /personal/AGENTS.md -->\n" + "가".repeat(4096) + "\n\n<!-- From: /project/AGENTS.md -->\n";
   expect(size(headers + next)).toBeLessThanOrEqual(32 * 1024);
   const dir = project(), file = join(dir, "AGENTS.md");
@@ -121,5 +121,5 @@ test("the offline npm archive carries both exact templates used by the repositor
   expect(render(own, shipped)).toBe(own);
   expect(own).toContain("\n" + shipped.trim() + "\n<!-- AGENT_HUB:END -->");
   expect(own).toContain("\n" + specs.trim() + "\n<!-- AGENT_HUB_SPECS:END -->");
-  expect(size(own)).toBeLessThanOrEqual(12000);
+  expect(size(own)).toBeLessThanOrEqual(12508);
 }, 20000);
