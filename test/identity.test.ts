@@ -55,6 +55,9 @@ test("only exact restart, upgrade, recovery and unassign forms enter the conduct
     ["upgrade", ["--yes", "--to", "not-validated-here"]], ["upgrade", ["--to", "0.18.1", "--yes", "--json"]],
     ["recovery", ["resume"]], ["recovery", ["resume", "op-1"]], ["recovery", ["--json", "abort", "op-1"]],
     ["task", ["unassign", "123"]], ["task", ["unassign", "123", "--role", "reviewer"]],
+    // #2252: the cross-project handoff forms the daemon already admits for the person, a planner or the conductor.
+    ["task", ["handoff"]], ["task", ["handoff", "--sync"]],
+    ["task", ["handoff", "--project", "/tmp/other", "A fixture card"]],
   ];
   for (const [command, args] of conductor) expect(classifyPeerCommand(command, args)).toBe("conductor");
 
@@ -73,6 +76,9 @@ test("operational request audit labels are closed and never include operands", (
     expect(operationalRequestLabel({ t: "conductor_operational", op: "authorize", command, id: "PRIVATE_ID_CANARY", reason: "PRIVATE_REASON_CANARY" })).toBe(command);
   }
   expect(operationalRequestLabel({ t: "task", op: "task_unassign", args: { id: "PRIVATE_ID_CANARY", role: "owner" } })).toBe("task unassign");
+  // #2252: the handoff labels are fixed and carry no project path, title or detail.
+  for (const [op, label] of [["task_handoff", "task handoff"], ["task_handoffs", "task handoffs"], ["task_handoff_sync", "task handoff sync"]] as const)
+    expect(operationalRequestLabel({ t: "task", op, args: { project: "/tmp/PRIVATE_PATH_CANARY", title: "PRIVATE_TITLE_CANARY" } })).toBe(label);
   expect(operationalRequestLabel({ t: "conductor_operational", op: "authorize", command: "recovery-run", id: "PRIVATE_ID_CANARY" })).toBe("unknown");
   expect(operationalRequestLabel({ t: "task", op: "task_cancel", args: { id: "PRIVATE_ID_CANARY" } })).toBeUndefined();
 });

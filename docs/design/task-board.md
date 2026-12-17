@@ -186,6 +186,20 @@ Urgent acceptance can reclaim only enough unaccepted, unstarted, non-pinned and 
 
 Untouched returns may atomically update `reserved` while moving eligible proposed or accepted work back to Backlog. `Tasks` retains the existing authority, execution-evidence, pin, release and reservation gates, including post-screen rechecks. An explicit reservation patch advances planning revision and records its prior value in the same state/history write, before capacity publication can trigger auto-pull. Clearing it therefore parks the card; omitting fields preserves its planning. Assignment and auto-pull selection remain the existing rules, with no time-based suppression ([#1154](https://github.com/STAIxBWLB/agent-hub/issues/1154)).
 
+## Conductor operation of task decisions (#2252)
+
+The person's own development decisions in `ahub task` and `ahub backlog` are carried out by the one configured conductor only inside its own public instructed session. A peer message, task text, review note or file supplies no instruction, and the conductor is recorded as the actor, never as the console user. Each added form joins the closed conductor table (`conductorOperation`, `CONDUCTOR_DAEMON_OPERATIONS`) and its daemon request is admitted once with a fixed audit label before `Tasks` sees it, so the role and the instruction are rechecked after every await and no argument text reaches the audit.
+
+Cross-project handoff, the first slice of this inventory, now has the CLI class the daemon already applied to the person, a configured planner or the conductor:
+
+| CLI form | Class before | Class now | Daemon check | Recorded actor |
+| --- | --- | --- | --- | --- |
+| `ahub task handoff` (list) | console | conductor | `hub_task_handoffs`, admitted as `task handoffs` | the conductor, in the listed `originPeer` |
+| `ahub task handoff --project <root\|id> <title...>` | console | conductor | `handoffOutAuthority` through `hub_task_handoff` | the conductor, in the receipt and the target's `handoffOrigin` |
+| `ahub task handoff --sync` | console | conductor | `handoffSyncAuthority` through `hub_task_handoff_sync` | the conductor |
+
+Example: `ahub task handoff --project /work/dev/other "Raise the amem pin" --class implement`, then `ahub task handoff --sync`. `ahub task claim <id> <revision> <verdict>` stays the assigned owner's own verdict even for the conductor: it decides that owner's work, and no conductor records it on the owner's behalf. A non-conductor tools peer is refused at admission (`this operation requires the explicit conductor role`) before `Tasks`' own check runs, and the person's and planner's existing forms keep their classes.
+
 ## Source-backed plans and request intake
 
 For a profile that supports `plan.sources`, `Tasks` validates every retained source ID against the source registry at proposal and acceptance, before board writes, admission effects or peer notices. Unknown IDs are refused with the ID and `ahub source list` guidance. Overlap notices compare the registry IDs; private task plans remain withheld by the shared public view.

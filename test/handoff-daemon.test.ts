@@ -87,7 +87,9 @@ test("AC2: an unregistered, same-project or not-running target, a private turn, 
   expect(await refused({ project: b.id, title: "x", paths: ["/etc/passwd"] })).toContain("repository-relative");
   expect(await refused({ project: b.id, title: "x", detail: "d".repeat(5000) })).toContain("over 4000 characters");
   expect(await refused({ project: b.id, title: "x", extra: 1 })).toContain("unknown field");
-  expect(await refused({ project: b.id, title: "x" }, await a.connect({ role: "tools", peer: "codex" }))).toContain("needs the person, a configured planner or the conductor");   // an implementer is none of them
+  // #2252: the handoff tool ops are now an admitted conductor family, so a non-conductor tools peer is refused at the admission
+  // (conductor role) before Tasks' own "person, planner or conductor" check can run.
+  expect(await refused({ project: b.id, title: "x" }, await a.connect({ role: "tools", peer: "codex" }))).toContain("this operation requires the explicit conductor role");   // an implementer is none of them
   // not running: B's daemon is stopped, its descriptor is gone or its port refuses
   await b.daemon.stop();
   expect(await refused({ project: b.id, title: "x" })).toMatch(/not running|did not answer/);
@@ -990,4 +992,19 @@ test("#734 AC6: a catch-up reply with ok: false is a recorded failure with its c
   const lines = logOf(a).split("\n").filter(line => line.includes(`handoff catch-up of ${b.id} failed: no answer to the state request`));
   expect(lines).toHaveLength(1);
   expect(lines[0]).not.toContain("refused");                                                                // the target's own words never reach the log
+}, 60_000);
+
+test("#2252: the configured conductor hands off, lists and syncs through the admitted task ops, and the origin records the conductor", async () => {
+  const { a, b } = await pair({ a: { roles: { claude: ["conductor"], codex: ["implementer"] } } });
+  const conductor = await a.connect({ role: "tools", peer: "claude" });
+  const created = body(await task(conductor, "hub_task_handoff", { project: b.id, title: "Conductor handoff", class: "implement", detail: "from the conductor's own instructed session" }));
+  expect(created).toMatchObject({ project: b.id, task: 1 });
+  const read = boardOf(b);
+  try {
+    expect(read.board.get(1)!.detail).toContain(`handed off from project ${a.id} by claude`);
+    expect(read.board.handoffOrigin(1)).toMatchObject({ projectId: a.id, peer: "claude" });   // the conductor, never the console user
+  } finally { read.close(); }
+  // the list and the sync are the same admitted family, so no operand and no second authority path
+  expect(body(await task(conductor, "hub_task_handoffs")).handoffs[0]).toMatchObject({ remoteProject: b.id, remoteTask: 1, originPeer: "claude" });
+  expect(body(await task(conductor, "hub_task_handoff_sync")).synced).toBe(true);
 }, 60_000);
