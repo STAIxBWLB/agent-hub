@@ -78,7 +78,7 @@ function prepareStamps(root: string, rows: readonly SpecsStampRow[]): PreparedSt
 }
 
 /** #2253: one digest over everything a stamp review covers: the full HEAD, every named document's row, and the exact bytes each changing file holds now. Any difference makes it another digest. */
-export function stampPlanDigest(head: string, rows: readonly SpecsStampRow[], files: readonly { path: string; original: Buffer }[]): string {
+function stampPlanDigest(head: string, rows: readonly SpecsStampRow[], files: readonly { path: string; original: Buffer }[]): string {
   const hash = createHash("sha256");
   hash.update(JSON.stringify({ head, rows: rows.map(row => [row.path, row.document ?? null, row.from, row.to]), files: files.map(file => [file.path, createHash("sha256").update(file.original).digest("hex")]) }));
   return hash.digest("hex");
