@@ -36,18 +36,30 @@ export interface ArevVerdict {
   /** Why the gate is not ok when no open blocking finding names it (a skipped unit, no implementer, self-review): bounded gate lines, ids and paths only. */
   gateOpen?: string[];
   /** The verdict the record itself carries (#2262), named in the note whenever it asks for changes or an important finding is open. */
-  recordedVerdict?: "approved" | "changes_requested";
+  recordedVerdict?: "approved" | "changes_requested" | "unsupported";
+  /** Whether `arev gate` passed for the head, kept apart from the recorded verdict (#2262). */
+  gateOk?: boolean;
   /** Ids of the open important findings of the record, pre_existing ones included (#2262). Ids only, never finding text. */
   openImportant?: string[];
 }
 
-/** The verdict note: who reviewed, the gate's open causes, and (#2262) the recorded verdict and every open important finding id. */
+/** The verdict note: who reviewed, the gate's open causes, and (#2262) the recorded verdict beside the gate result and every open important finding id. */
 export function arevVerdictNote(input: ArevVerdict): string {
   const reviewer = `${input.host}${input.model === "unknown" ? "" : ` ${input.model}`}`;
-  const asked = input.recordedVerdict === "changes_requested";
   return `Reviewed by arev on ${reviewer} (record ${input.record.slice(0, 8)}).${input.gateOpen?.length ? ` The AREV gate is open: ${input.gateOpen.join("; ")}.` : ""}`
-    + (asked ? ` The record's verdict is changes_requested${input.gateOpen?.length ? "" : "; the gate passes, but the record asks for changes"}.` : "")
+    + (input.recordedVerdict ? ` The record's verdict is ${input.recordedVerdict}; the gate ${input.gateOk === false ? "is open" : "passes"}.` : "")
     + (input.openImportant?.length ? ` Open important findings: ${input.openImportant.join(", ")}.` : "");
+}
+
+/** The verdict being applied, by task, for the supervision feed: the board verdict is public, the recorded verdict and finding ids are ids only (#2262). Set around `Tasks.review`, which notifies synchronously. */
+const applying = new Map<number, ArevVerdict>();
+export const armArevSupervision = (input: ArevVerdict): void => { applying.set(input.task, input); };
+export const disarmArevSupervision = (task: number): void => { applying.delete(task); };
+export function arevSupervisionFields(task: number): { recorded?: "approved" | "changes_requested"; findings?: string[] } {
+  const input = applying.get(task);
+  if (!input) return {};
+  const ids = [...new Set([...(input.openImportant ?? []), ...input.blockingIds])].filter(id => /^[A-Za-z0-9:._-]{1,120}$/.test(id)).slice(0, 8);
+  return { ...(input.recordedVerdict && input.recordedVerdict !== "unsupported" ? { recorded: input.recordedVerdict } : {}), ...(ids.length ? { findings: ids } : {}) };
 }
 
 interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal }
@@ -138,14 +150,23 @@ const ATTEMPTS = 2;
 const oneLine = (value: unknown): string => String(value instanceof Error ? value.message : value ?? "").replace(/[^\x20-\x7e]+/g, " ").replace(/\s+/g, " ").trim().slice(0, REASON_CHARS);
 
 /** The newest record of the AREV ledger at `head` (and `pr` when given), with the gate's answer for it. Throws the reason the gate cannot answer. */
-function readArevRecord(cwd: string, head: string, pr?: number, owner?: string): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; rounds?: HubRounds } | undefined {
-  const events = readLedger(cwd);
-  const event = events.findLast(e => e.type === "record" && e.record.packet.subject.head === head && (pr === undefined ? e.record.packet.subject.pr === undefined : e.record.packet.subject.pr === pr));
-  if (event?.type !== "record") return undefined;
-  // A task without a PR has only the head to bind a record to it, and `arev gate` judges the newest record at the head whoever wrote it: so the
-  // newest record must be this owner's, else the gate answers for another implementer's review and the task has no record of its own yet.
-  if (pr === undefined && owner !== undefined && event.record.reviewer.implementer !== owner) return undefined;
-  const gate = gateReport(cwd, { head, pr: pr ?? "none" });
+function readArevRecord(cwd: string, head: string, pr?: number, owner?: string): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; settled: string[]; rounds?: HubRounds } | undefined {
+  let events = readLedger(cwd), event: ReturnType<typeof newestRecord>, gate: ReturnType<typeof gateReport> | undefined;
+  // The gate rereads the ledger: a record appended between the two reads would be judged by one and applied from the other, so a mismatch is read again (#2262).
+  for (let attempt = 0; attempt < 3; attempt++) {
+    events = readLedger(cwd); event = newestRecord(events, head, pr);
+    if (event?.type !== "record") return undefined;
+    // A task without a PR has only the head to bind a record to it, and `arev gate` judges the newest record at the head whoever wrote it: so the
+    // newest record must be this owner's, else the gate answers for another implementer's review and the task has no record of its own yet.
+    if (pr === undefined && owner !== undefined && event.record.reviewer.implementer !== owner) return undefined;
+    gate = gateReport(cwd, { head, pr: pr ?? "none" });
+    if (gate.record === undefined || gate.record === event.id) break;
+    gate = undefined;
+  }
+  if (event?.type !== "record" || !gate) return undefined;
+  // Settled after the record: the gate replays a resolve of the thread, the immutable record does not.
+  const at = events.indexOf(event);
+  const settled = events.slice(at + 1).flatMap(e => e.type === "resolve" && (pr === undefined ? e.head === head : e.pr === pr) ? [e.finding] : []);
   let rounds: HubRounds | undefined;
   if (pr !== undefined) {
     try {
@@ -158,7 +179,11 @@ function readArevRecord(cwd: string, head: string, pr?: number, owner?: string):
       }
     } catch { /* an unreadable round signal leaves escalate_after as it was */ }
   }
-  return { id: event.id, record: event.record, ok: gate.ok, open: gate.open, ...(rounds ? { rounds } : {}) };
+  return { id: event.id, record: event.record, ok: gate.ok, open: gate.open, settled, ...(rounds ? { rounds } : {}) };
+}
+
+function newestRecord(events: ReturnType<typeof readLedger>, head: string, pr?: number) {
+  return events.findLast(e => e.type === "record" && e.record.packet.subject.head === head && (pr === undefined ? e.record.packet.subject.pr === undefined : e.record.packet.subject.pr === pr));
 }
 
 /** A gate line as fixed text: ids and paths only, never the reviewer's free-form text (a manually recorded `call.error` rides on the gate's lines). */
@@ -178,18 +203,19 @@ function gateCause(line: string): string {
 }
 
 function verdictOf(task: Task, head: string, read: NonNullable<ReturnType<typeof readArevRecord>>): ArevVerdict {
-  // A record's `blocking` severity is the review finding's Important; an open one with origin pre_existing does not fail the gate but is still named (#2262).
-  const blocking = read.record.findings.filter((f: RecordFinding) => f.severity === "blocking" && f.disposition === "open").map(f => f.id), important = blocking;
-  // #2262: a passing gate is not the whole verdict. A record that itself says changes_requested holds the head too, naming its open important ids.
-  const asked = read.record.verdict === "changes_requested";
+  // A record's `blocking` severity is the review finding's Important. Only findings still open after a later resolve count (#2262).
+  const blocking = read.record.findings.filter((f: RecordFinding) => f.severity === "blocking" && f.disposition === "open" && !read.settled.includes(f.id)).map(f => f.id), important = blocking;
+  // #2262: a passing gate is not the whole verdict. Approval needs the record to say `approved` too; any other recorded verdict holds the head.
+  const recorded = read.record.verdict === "approved" || read.record.verdict === "changes_requested" ? read.record.verdict : "unsupported";
+  const agreed = recorded === "approved";
   // A gate that is not ok without an open blocking finding (a skipped unit, a missing coverage) still holds the head: the verdict names the gate.
-  const blockingIds = !read.ok ? blocking.length ? blocking : ["compliance:gate-open"] : asked ? important.length ? important : ["record:changes_requested"] : [];
+  const blockingIds = !read.ok ? blocking.length ? blocking : ["compliance:gate-open"] : agreed ? [] : important.length ? important : [recorded === "unsupported" ? "record:verdict-unsupported" : "record:changes_requested"];
   const gateOpen = !read.ok && !blocking.length ? [...new Set(read.open.slice(0, 8).map(gateCause))] : [];
   return {
-    task: task.id, head, verdict: read.ok && !asked ? "approved" : "changes_requested", blockingIds, coverage: read.record.coverage,
+    task: task.id, head, verdict: read.ok && agreed ? "approved" : "changes_requested", blockingIds, coverage: read.record.coverage,
     host: read.record.reviewer.id, model: read.record.reviewer.model ?? "unknown", record: read.id, ...(read.rounds ? { rounds: read.rounds } : {}),
     ...(gateOpen.length ? { gateOpen } : {}),
-    recordedVerdict: read.record.verdict, ...(important.length ? { openImportant: important } : {}),
+    recordedVerdict: recorded, gateOk: read.ok, ...(important.length ? { openImportant: important } : {}),
   };
 }
 

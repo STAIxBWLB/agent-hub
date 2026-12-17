@@ -102,7 +102,7 @@ import { gitAuditSource, checkoutAuditSource } from "./audit-source.ts";
 import { LeanReview } from "./lean-review.ts";
 import { buildReviewBrief, recordHubReviewFromBrief, withCodeSymbols } from "./review-brief.ts";
 import { undescribedFindings } from "./review-ledger.ts";
-import { ArevReviewer } from "./arev-review.ts";
+import { ArevReviewer, arevSupervisionFields } from "./arev-review.ts";
 import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
@@ -2431,7 +2431,7 @@ export async function startDaemon(opts: DaemonOptions) {
         try { turnLog.rememberTaskStart(t.id, created, tree); } catch { log(`task #${t.id} projection baseline unavailable`); }
       }
     }
-    supervision.taskChanged(t, h);
+    supervision.taskChanged(t, h, arevSupervisionFields(t.id));
     const previousRoadmapState = roadmapStates.get(t.id); roadmapStates.set(t.id, t.state);
     if (previousRoadmapState !== t.state || ["merge result", "merge observed", "merged outside the hub"].includes(h.event)) queueRoadmapNotices(t.id);
     // #1221 T2: the rules read only after the board has the record; a mode that is off costs one string comparison.

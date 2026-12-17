@@ -124,7 +124,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   window slowest goes first), and owners of overlapping work are told what changed. A
   peer that accepted or finished a task never reviews it. When AREV stops after two
   failed runs of a head, the person (`ahub task assign <id> arev --role reviewer`) or
-  the conductor (`hub_task_assign`) can ask for one more run. A review request lists
+  the conductor (`hub_task_assign`) can ask for one more run. AREV approves a task only when `arev gate` passes and the record itself says approved; a passing gate with a changes_requested record returns the task naming the open finding ids. A review request lists
   the task's acceptance criteria by id, and a done report can name deliverable
   files that the hub hashes itself, so an approval binds the bytes reviewed, and
   `ahub deliverables` lists them. Extra

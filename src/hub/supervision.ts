@@ -14,6 +14,9 @@ interface SupervisionFields {
   verdict?: "approved" | "changes_requested";
   reason?: SupervisionReason;
   sweep?: "unaccepted-assignment" | "idle-owner" | "review-pending" | "ready-unassigned";
+  /** #2262: the verdict the AREV record carries and the open finding ids, ids only, never reviewer prose. */
+  recorded?: "approved" | "changes_requested";
+  findings?: string[];
 }
 // used-by: test/bus-hold-1946.test.ts
 export interface SupervisionNotice {
@@ -96,6 +99,8 @@ export class SupervisionFeed {
     if ("owner" in fields) bits.push(`owner ${fields.owner ?? "none"}`);
     if (fields.check) bits.push(`check ${fields.check}`);
     if (fields.verdict) bits.push(`verdict ${fields.verdict}`);
+    if (fields.recorded) bits.push(`recorded ${fields.recorded}`);
+    if (fields.findings?.length) bits.push(`findings ${fields.findings.join(", ")}`);
     if (fields.reason) bits.push(`reason ${fields.reason}`);
     if (fields.sweep) bits.push(`finding ${fields.sweep}`);
     return this.send(`task:${id}:${milestone}`, bits.join("; "), "status", id);

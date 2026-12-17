@@ -8,7 +8,8 @@ import { HUB } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { ArevReviewer, acquireHeavySlot, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { ArevReviewer, acquireHeavySlot, arevSupervisionFields, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { SupervisionFeed } from "../src/hub/supervision.ts";
 import { readLedger } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
@@ -184,12 +185,16 @@ test("AC2 a record with an open blocking finding returns the task naming the fin
   const rejected = task.history.findLast(entry => entry.event === "changes_requested")!;
   expect(rejected.by).toBe("arev");
   expect(rejected.note).toContain("bugs:off-by-one");
+  expect(rejected.note).toContain("The record's verdict is changes_requested; the gate is open");   // #2262: an open introduced blocker is never reported as a passing gate
   expect(JSON.stringify([task.history, notices])).not.toContain("SECRET FINDING TEXT");
 });
 
 test("#2262 a passing gate does not approve a record whose verdict is changes_requested: the note names the recorded verdict and the open important id", async () => {
   process.env.FAKE_AREV_PREEXISTING = "1";
   const { board, reviewer, settle, notices } = await rig({});
+  const emitted: string[] = [];
+  const feed = new SupervisionFeed({ conductor: () => "claude", scope: () => "all", tasks: () => [board.get(1)!], task: id => board.get(id), isPrivate: () => false, publicTitle: task => `#${task.id}`, emit: notice => { emitted.push(notice.body); return true; } });
+  board.onChange = (task, entry) => feed.taskChanged(task, entry, arevSupervisionFields(task.id));
   reviewer.request(board.get(1)!);
   await settle();
   const task = board.get(1)!;
@@ -201,6 +206,15 @@ test("#2262 a passing gate does not approve a record whose verdict is changes_re
   expect(rejected.note).toContain("bugs:source-bound-file-remedy-suppressed");
   expect(JSON.stringify([task.history, notices])).not.toContain("SECRET FINDING TEXT");
   expect(JSON.stringify(notices)).not.toMatch(/verdict approved/);
+  expect(rejected.note).toContain("The record's verdict is changes_requested; the gate passes");   // the fixture gate passes: the open finding is pre_existing
+  // The conductor's real supervision milestone carries the recorded verdict and the id, never an approval or the finding text.
+  const review = emitted.filter(body => body.includes("review;"));
+  expect(review).toHaveLength(1);
+  expect(review[0]).toContain("verdict changes_requested");
+  expect(review[0]).toContain("recorded changes_requested");
+  expect(review[0]).toContain("bugs:source-bound-file-remedy-suppressed");
+  expect(emitted.join("\n")).not.toMatch(/verdict approved|; approved/);
+  expect(emitted.join("\n")).not.toContain("SECRET FINDING TEXT");
 });
 
 for (const outcome of ["nonzero exit", "zero exit without record", "ledger refusal"] as const) {
