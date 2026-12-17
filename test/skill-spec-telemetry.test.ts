@@ -61,7 +61,7 @@ test("covering specs and hub_specs reads form task and turn ledgers and public r
   const exported = projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, at: "2026-12-16T00:00:00.000Z", ...raw }));
   expect(exported).toMatchObject({ kind: "spec_read", taskId: f.task.id, turnId: origin.id, specsCoveringCount: 1, specsReadCount: 1, specsReadRatio: 1 });
   expect(exported?.specsRead).toEqual([{ id: digest("bus"), sha256: f.sha256 }]);
-  expect(exported?.specsCovering).toEqual([digest("bus")]);   // #2267 AC2: the covering id is the same string as the read id, so a consumer can intersect them
+  expect(exported?.specsCovering).toEqual([digest("bus")]);
   expect(exported?.specsCovering?.[0]).toBe(exported?.specsRead?.[0]?.id);
 
   const stamp = (event: HubEvent, at: string): StampedEvent => ({ v: EVENTS_SCHEMA, at, ...event }) as StampedEvent;
@@ -73,6 +73,7 @@ test("covering specs and hub_specs reads form task and turn ledgers and public r
   ], "project", { version: "fixture", source: "backfill" });
   expect(records).toHaveLength(1);
   expect(records[0]?.specs).toMatchObject({ specsCoveringCount: 1, specsReadCount: 1, specsReadRatio: 1, specsRead: [{ id: digest("bus"), sha256: f.sha256 }] });
+  expect(records[0]?.specs).not.toHaveProperty("specsCovering");
 });
 
 test("PII spec telemetry exports counts without ids or turn attribution", () => {
@@ -82,8 +83,12 @@ test("PII spec telemetry exports counts without ids or turn attribution", () => 
   expect(row).toMatchObject({ kind: "spec_read", taskId: 7, specsCoveringCount: 1, specsReadCount: 1, specsReadRatio: null, pii: true, private: true });
   expect(row).not.toHaveProperty("turnId");
   expect(row).not.toHaveProperty("specsRead");
-  expect(row).not.toHaveProperty("specsCovering");   // #2267 AC3
+  expect(row).not.toHaveProperty("specsCovering");
   expect(JSON.stringify(row)).not.toContain("private-spec");
+  const piiOnly = projectEventRow(JSON.stringify({ ...raw, private: false }));
+  expect(piiOnly).toMatchObject({ specsCoveringCount: 1, specsReadCount: 1, specsReadRatio: null, pii: true });
+  expect(piiOnly).not.toHaveProperty("specsRead");
+  expect(piiOnly).not.toHaveProperty("specsCovering");
   const privateOnly = projectEventRow(JSON.stringify({ ...raw, pii: false }));
   expect(privateOnly).toMatchObject({ specsCoveringCount: 1, specsReadCount: 1, specsReadRatio: null, private: true });
   expect(privateOnly).not.toHaveProperty("specsRead");
@@ -199,6 +204,8 @@ test("prose ids stay readable only in tool output and a hashless sibling does no
   const id = "sha256:" + digest(prose);
   expect(f.board.specTelemetry(1)).toMatchObject({ specsCovering: [id, "large"], specsRead: [{ id, sha256: f.sha256 }] });
   expect(JSON.stringify(f.events)).not.toContain(prose);
+  const notice = projectEventRow(JSON.stringify(stampObservation(f.events[0]!)));
+  expect(notice?.specsCovering).toEqual([digest(id), digest("large")]);
   expect(folded(f.events)).toMatchObject({ specsReadRatio: 0.5, specsRead: [{ id: digest(id), sha256: f.sha256 }] });
 });
 
@@ -270,6 +277,18 @@ test("#2267 a public notice exports the hashed covering set for two specs, disti
   expect(exported).toMatchObject({ specsCoveringCount: 2, specsReadCount: 0, specsReadRatio: 0, specsCovering: [digest("S1"), digest("S2")] });
   expect(exported?.specsCovering).toHaveLength(exported?.specsCoveringCount ?? -1);
   expect(JSON.stringify(exported)).not.toContain('"S1"');
+});
+
+test("#2267 public coverage accepts empty and full sets and rejects invalid sets as a whole", () => {
+  const project = (ids: string[]) => projectEventRow(JSON.stringify(stampObservation({
+    type: "spec_read", task: 1, peer: "codex", pii: false,
+    specsCoveringCount: ids.length, specsCovering: ids, specsReadCount: 0, specsRead: [],
+  })));
+  const full = Array.from({ length: 64 }, (_, i) => "spec-" + i);
+  expect(project([])).toMatchObject({ specsCoveringCount: 0, specsCovering: [], specsReadRatio: null });
+  expect(project(full)?.specsCovering).toEqual(full.map(digest));
+  expect(project([...full, "extra"])).toBeUndefined();
+  expect(project(["S1", "S1"])).toBeUndefined();
 });
 
 test("malformed public observations are withheld without corrupting backfill or exposing private data", () => {

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -195,6 +196,24 @@ test("AC8 links daemon-shaped turns across the export and projects stale task id
     { kind: "stale", taskId: 42, turnId: undefined },
   ]);
   expect(page.trailer).toMatchObject({ complete: true, exported: 6 });
+});
+
+test("#2267 v1 exports partial spec reads and preserves the bytes of a legacy row", () => {
+  const path = file(), at = "2026-12-16T00:00:00.000Z", schema = "agent-hub.events-export/v1";
+  writeFileSync(path, JSON.stringify({ v: EVENTS_SCHEMA, at, ...event }) + "\n");
+  const spec = { type: "spec_read" as const, task: 7, peer: "codex", turn: "codex#abc.1", pii: false,
+    specsCoveringCount: 2, specsCovering: ["S1", "S2"], specsReadCount: 1, specsRead: [{ id: "S1", sha256: "a".repeat(64) }] };
+  const append = eventLog(path);
+  expect(append(spec)).toBe(true);
+  expect(append({ ...spec, specsCovering: ["S1", "S1"] })).toBe(true);
+  const page = read(path);
+  expect(JSON.stringify(page.rows[0])).toBe(JSON.stringify({
+    schema, projectId, epoch: readEventEpoch(path), offset: 0, at, kind: "tokens", usage: { tokens: 1 }, pii: false, private: false,
+  }));
+  const ids = ["S1", "S2"].map(id => createHash("sha256").update(id).digest("hex"));
+  expect(page.rows[1]).toMatchObject({ schema, kind: "spec_read", specsCovering: ids, specsCoveringCount: 2,
+    specsRead: [{ id: ids[0], sha256: "a".repeat(64) }], specsReadCount: 1, specsReadRatio: 0.5 });
+  expect(page.trailer).toMatchObject({ schema, exported: 2, reason: "unparsed", unparsed: { count: 1 } });
 });
 
 test("#2129 task rows carry event, state and class, and usage rows carry what served them", () => {

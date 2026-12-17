@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import { safeModelLabel } from "../omniroute/usage.ts";
+import { sha256Hex } from "../primitives.ts";
 import type { TaskState } from "./board.ts";
 import { EVENTS_SCHEMA, type HubEvent } from "./events.ts";
 import { CLASSES, type TaskClass } from "./task-classes.ts";
@@ -106,7 +106,7 @@ export interface EventExportFields {
   specsReadCount?: number;
   specsReadRatio?: number | null;
   specsRead?: { id: string; sha256: string }[];
-  /** #2267: the covering set, each id hashed like `specsRead[].id`; never on a PII or private row. */
+  /** Public event export only. Each id is hashed like `specsRead[].id`. */
   specsCovering?: string[];
   pii: boolean;
   private: boolean;
@@ -176,7 +176,7 @@ export function specFields(snapshot: SpecTelemetry, pii: boolean): Pick<EventExp
   const covering = new Set(specsCovering);
   return { specsCoveringCount, specsReadCount,
     specsReadRatio: covering.size ? specsRead.filter(row => covering.has(row.id)).length / covering.size : null,
-    specsRead: specsRead.map(row => ({ id: createHash("sha256").update(row.id).digest("hex"), sha256: row.sha256 })) };
+    specsRead: specsRead.map(row => ({ id: sha256Hex(row.id), sha256: row.sha256 })) };
 }
 
 export function projectEventRow(line: string): EventExportFields | undefined {
@@ -205,7 +205,8 @@ export function projectEventRow(line: string): EventExportFields | undefined {
   const turn = attributed || kind === "turn_start" || kind === "turn_end" || kind === "supervision_turn" || kind === "route" ? raw.turn : kind === "route_outcome" ? raw.turnId : undefined;
   if (turn !== undefined && !validTurn(turn)) return undefined;
   // #1732: the kinds that gained turnId there leave it off a PII or private row, which keeps taskId and usage counts.
-  const turnId = attributed && (pii || raw.private === true) ? undefined : turn;
+  const hidden = pii || raw.private === true;
+  const turnId = attributed && hidden ? undefined : turn;
   const usage: Usage = {};
   if (kind === "tokens") {
     if (!nonnegative(raw.n)) return undefined;
@@ -224,9 +225,9 @@ export function projectEventRow(line: string): EventExportFields | undefined {
     ...(typeof turnId === "string" ? { turnId } : {}),
     ...(Object.keys(usage).length ? { usage } : {}),
     ...(pii ? {} : { ...labels(kind, raw), ...adecRouteFields(kind, raw) }),
-    ...(skills ? skillFields(skills, pii || raw.private === true) : {}),
-    ...(specs ? specFields(specs, pii || raw.private === true) : {}),
-    ...(specs && !pii && raw.private !== true ? { specsCovering: specs.specsCovering.map(id => createHash("sha256").update(id).digest("hex")) } : {}),
+    ...(skills ? skillFields(skills, hidden) : {}),
+    ...(specs ? specFields(specs, hidden) : {}),
+    ...(specs && !hidden ? { specsCovering: specs.specsCovering.map(sha256Hex) } : {}),
     pii,
     private: raw.private === true,
   };
