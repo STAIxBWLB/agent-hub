@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.65.0
+bun add -g github:STAIxBWLB/agent-hub#v0.66.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -107,6 +107,20 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.66.0
+
+Upgrade the hub (`ahub upgrade --to 0.66.0`) before the global CLI. A 0.66.0 CLI sends `ahub sdlc record`, `release-assign`, `train configure`, `train cut` and `plan-review` to the daemon as a new `step` message, so against a hub still on 0.65.0 those commands fail as an unknown SDLC operation; there the person runs them from a 0.65.0 CLI. A 0.65.0 CLI keeps working against a 0.66.0 hub. The configured conductor may now run `ahub sdlc accept`, `accept-departure`, `record`, `release-assign`, `train` (not `report`) and `plan-review` on the person's instruction in its own ordinary session, never as a live-test delegation, and the board history names the conductor.
+
+An AREV review now approves a task only when the gate passes and the record's verdict is `approved`. A passing gate on a `changes_requested` record returns the task to its owner with the open Important finding IDs, pre-existing ones included.
+
+Public `spec_read` rows in `ahub export --format jsonl --read-only` gain the optional hashed `specsCovering` field. Before upgrading, check that a collector that refuses unknown fields accepts it.
+
+The shipped Hub and design-spec blocks changed wording and may use 4,608 B. Preview the refresh with `ahub init --dry-run` and apply it with `ahub init --yes`, as described under [Refresh project instructions](#refresh-project-instructions).
+
+Before rolling back to 0.65.0, note Pi tool calls you abandoned with `ahub pi --abandon-receipts`: 0.65.0 counts them as unsettled and cannot settle them, so offline Pi replacement stays blocked on that `hub.db`. To replace Pi offline, stay on or return to 0.66.0. The added `hub.db` column and audit table are ignored by 0.65.0.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.66.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.65.0
 
@@ -680,7 +694,9 @@ The normal lifecycle is:
    lifecycle). See [lifecycle commands](sdlc.md#initial-commands).
 3. **Person:** read the linked issue, then run
    `ahub sdlc accept <task> --issue <n>` (add `--repo owner/repo` if needed).
-   This is a person-only command, not an agent-shell or live-test delegation.
+   This is a person-only command, never a live-test delegation; the one
+   configured conductor may run it in its own session on your explicit
+   instruction (#2269).
    An eligible replacement may reuse existing consent as described below.
 4. **Planner:** read `hub_planner_groom`, then record `hub_plan_review` with the
    `revision` equal to the current `planningRevision`, a reason and appropriate
