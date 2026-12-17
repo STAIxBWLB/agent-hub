@@ -302,6 +302,8 @@ import { createHash as createHash3, randomUUID } from "crypto";
 function toolWriteOperation(msg) {
   if (msg.t === "delivery_complete")
     return "hub_delivery_done";
+  if (msg.t === "pi_receipts" && typeof msg.confirm === "string")
+    return "pi_receipts";
   if (msg.t === "task") {
     let operation;
     try {
@@ -335,6 +337,13 @@ function safeRequestId(requestId) {
   return typeof requestId === "string" && requestId.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(requestId) ? requestId : undefined;
 }
 function toolWriteUnknownReply(msg, requestId, cause) {
+  if (toolWriteOperation(msg) === "pi_receipts") {
+    return {
+      ok: false,
+      outcome: "unknown",
+      error: "Pi receipt abandonment outcome unknown. The hub may have committed the change. Before retrying, run ahub pi --abandon-receipts in the same project and check the pi_receipt_abandonments audit in hub.db and hub.log. Only confirm a pending selection you have reviewed again."
+    };
+  }
   const token = safeRequestId(requestId), settlement = settlingRead(msg);
   const replay = token && toolWriteOperation(msg) !== "hub_delivery_done" ? `, reusing request_id ${JSON.stringify(token)}` : "";
   return {
@@ -1292,7 +1301,7 @@ class ControlClient {
       return Promise.resolve({ ok: false, error: "hub connection is not open" });
     const invocation = msg.t === "task" && (msg.op === "hub_invoke" || msg.op === "hub_ask");
     const operation = toolWriteOperation(msg), write = operation !== undefined;
-    const keyedWrite = write && operation !== "hub_delivery_done";
+    const keyedWrite = write && msg.t === "task";
     if (keyedWrite && msg.args && typeof msg.args === "object" && !Array.isArray(msg.args) && Object.hasOwn(msg.args, "request_id")) {
       const { request_id: key, ...args } = msg.args;
       if (typeof key !== "string" || !key || key.length > 256 || /[\p{Cc}\p{Cf}]/u.test(key) || msg.requestId !== undefined && msg.requestId !== key) {

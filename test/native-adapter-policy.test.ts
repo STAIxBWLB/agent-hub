@@ -37,7 +37,7 @@ const expected: Record<string, string> = {
   "codex:reviewer": "2094e01c4316e8a58944a84ada84148c98537d9e61ea957b07f7d6b8ef86a90d",
   "kimi": "f4294f9a4f5525353b1a4b58c08cb10c401bf356c5f72bd54c5604d0ca860e1a",
   "kimi:reviewer": "1c545c5474b687b1478d74214a1f14f103d66f51fc47bc68c4380b3442e9de00",
-  "pi": "4c942b054c99d662b38521665fa4a0ede023888614d54430726e9dae6017a66b",
+  "pi": "68ac2342f8c0921f589526fbc0a258acafdd84d796aba25eebf0084419756d3f",
   "local": "faef3d4ef880b04cf025e9798b73a794ffe0c3dbaef85c1707fa6fef63c44a3b",
   "qwen": "c8b554298788efb4484c155710bca669e6bf7ad594709f12d69171bc2cba0918",
   "jcode": "fc33ca6b6e350af9acfc371f1b35c532330478caae6cf48ab0317d132c45bc3c",
@@ -64,6 +64,15 @@ test("the registry and host-free help agree on builtin usage and rank order", ()
   const known = new Set(ADAPTERS.map(definition => definition.kind));
   const named = agents.map(entry => entry.usage.split(" ")[1]!).filter(kind => known.has(kind));
   expect([...new Set(named)]).toEqual([...deriveAdapterLists(ADAPTERS).HELP_ORDER]);
+});
+
+test("#2247 Pi help separates person-only receipt abandonment from session launch", () => {
+  const pi = ADAPTERS.find(definition => definition.kind === "pi")!;
+  expect(pi.cli.personOnlyFlags).toContain("--replace-session");
+  expect(pi.cli.personOnlyFlags).toContain("--abandon-receipts");
+  const entry = helpEntries().find(row => row.usage.startsWith("ahub pi --abandon-receipts"));
+  expect(entry?.usage).toContain("[--confirm <fingerprint>]");
+  expect(entry?.description).toContain("person");
 });
 
 test("configuration leaves retain the builtin registry provider identities and order", () => {

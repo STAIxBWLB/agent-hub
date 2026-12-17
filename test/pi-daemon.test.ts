@@ -1893,3 +1893,186 @@ test("#1967 AC1: a Pi owner killed by a signal logs a distinct cause and restart
   expect(exits).toHaveLength(2);
   expect(exits.every((line) => line.includes("reason=signal:SIGKILL") && line.includes("signal=SIGKILL") && line.includes("lastEvent="))).toBe(true);
 });
+
+async function pendingPiReceipts() {
+  const h = await offlineUnpersistedPi();
+  const db = new Database(join(h.stateDir, "hub.db"));
+  cleanup.push(() => db.close());
+  db.run("INSERT INTO pi_tool_receipts(session,call_id,fingerprint,state) VALUES ('lost-session','call','fp','pending'),('earlier','other','fp2','pending')");
+  const receipts = (extra: Record<string, unknown> = {}) => h.console_.request({ t: "pi_receipts", peer: "pi", ...extra });
+  const plain = () => h.console_.request({ t: "start", peer: "pi", args: { mode: "tui" } });
+  const terminal = () => h.console_.request({ t: "peer_start", peer: "pi" });
+  expect(h.previous.state).toBe("idle");
+  expect((await h.post({ type: "session_shutdown" })).ok).toBe(true);
+  expect(h.previous.state).toBe("offline");
+  const exit = async () => { h.owner.kill(); await h.owner.exited; expect(h.previous.replacementReady).toBe(true); };
+  return { ...h, db, receipts, plain, terminal, exit };
+}
+
+test("#2247 both starts and replacement point to confirmed abandonment across sessions", async () => {
+  const h = await pendingPiReceipts();
+  await h.exit();
+  for (const request of [h.plain, h.terminal, h.replace]) {
+    const refusal = await request();
+    expect(refusal.ok).toBe(false);
+    expect(refusal.error).toContain("2 unsettled");
+    expect(refusal.error).toContain("ahub pi --abandon-receipts");
+    expect(refusal.error).not.toContain("--replace-session");
+  }
+  const list = await h.receipts();
+  expect(list).toMatchObject({ ok: true, count: 2, abandoned: false, sessions: [
+    { session: "earlier", count: 1, tools: ["unknown"] }, { session: "lost-session", count: 1, tools: ["unknown"] },
+  ] });
+  expect(list.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+  const confirm = list.fingerprint;
+  const peer = await ControlClient.connect(h.stateDir, { role: "peer", peer: "claude" });
+  cleanup.push(() => peer.close());
+  for (const extra of [{}, { confirm }]) expect((await peer.request({ t: "pi_receipts", peer: "pi", ...extra })).ok).toBe(false);
+  for (const extra of [{ confirm: null }, { confirm: true }, { confirm: "0".repeat(64) }, { confirm, actor: "user" }, { confirm, peer: "other" }]) {
+    expect((await h.receipts(extra)).ok).toBe(false);
+  }
+  expect(h.db.query("SELECT state FROM pi_tool_receipts").all()).toEqual([{ state: "pending" }, { state: "pending" }]);
+  expect((await h.replace()).ok).toBe(false);
+  expect(await h.receipts({ confirm })).toMatchObject({ ok: true, count: 2, sessions: list.sessions, abandoned: true });
+  expect((await h.receipts({ confirm })).ok).toBe(false);
+  expect(h.db.query("SELECT state FROM pi_tool_receipts").all()).toEqual([{ state: "abandoned" }, { state: "abandoned" }]);
+  expect(h.db.query("SELECT actor,session,count FROM pi_receipt_abandonments ORDER BY session").all()).toEqual([
+    { actor: "user", session: "earlier", count: 1 }, { actor: "user", session: "lost-session", count: 1 },
+  ]);
+  expect(readFileSync(join(h.stateDir, "hub.log"), "utf8")).toContain("abandoned");
+  expect(h.daemon.bus.peers.get("pi")).toBe(h.previous);
+  expect((await h.plain()).error).toContain("ahub pi --replace-session");
+  expect((await h.replace({ mode: "tui" })).ok).toBe(true);
+  const records = join(h.stateDir, "pi-session-replacements"), files = readdirSync(records);
+  expect(files).toHaveLength(1);
+  expect(JSON.parse(readFileSync(join(records, files[0]!), "utf8"))).toMatchObject({
+    previous: { sessionId: "lost-session" }, selected: { sessionId: "preserved-session" },
+  });
+  expect(readFileSync(h.selected, "utf8")).toBe(h.history);
+}, 20_000);
+
+test("#2247 live, unknown and restored owners without a PID never get unusable recovery commands", async () => {
+  const h = await pendingPiReceipts();
+  const refused = async (confirm: string) => {
+    expect(h.previous.replacementReady).toBe(false);
+    for (const request of [h.plain, h.terminal, h.replace, h.receipts, () => h.receipts({ confirm })]) {
+      const result = await request();
+      expect(result.ok).toBe(false);
+      expect(result.error).not.toMatch(/--replace-session|--abandon-receipts/);
+    }
+    expect((await h.replace()).error).toContain("offline, settled");
+    expect(h.daemon.bus.peers.get("pi")).toBe(h.previous);
+    expect(existsSync(join(h.stateDir, "pi-session-replacements"))).toBe(false);
+    expect(h.db.query("SELECT state FROM pi_tool_receipts").all()).toEqual([{ state: "pending" }, { state: "pending" }]);
+  };
+  await refused("0".repeat(64));
+  const owner = h.previous as any, signature = owner.ownerSignature;
+  owner.ownerSignature = undefined;
+  await refused("0".repeat(64));
+  owner.ownerSignature = signature;
+  await h.exit();
+  const { fingerprint } = await h.receipts();
+  expect(fingerprint).toBeString();
+  owner.activeTools = 1;
+  await refused(fingerprint);
+  owner.activeTools = 0;
+  // Restored metadata alone cannot attest to the exit of the original process.
+  owner.ownerPid = undefined;
+  owner.ownerSignature = undefined;
+  await refused(fingerprint);
+  expect(h.db.query("SELECT * FROM pi_receipt_abandonments").all()).toEqual([]);
+  expect(readFileSync(h.selected, "utf8")).toBe(h.history);
+  h.db.run("UPDATE pi_tool_receipts SET state='done'");
+  for (const start of [h.plain, h.terminal]) {
+    const result = await start();
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("no verified persisted resume state");
+    expect(result.error).not.toMatch(/--replace-session|--abandon-receipts/);
+  }
+}, 20_000);
+
+async function piReceiptControl() {
+  const { dispatchControlMessage } = await import("../src/hub/control/dispatch.ts");
+  type Scope = import("../src/hub/control/scope.ts").DaemonScope;
+  type Message = import("../src/hub/control/scope.ts").ControlMessage;
+  const h = await pendingPiReceipts();
+  await h.exit();
+  const ledger = new PiToolReceipts(join(h.stateDir, "hub.db"));
+  cleanup.push(() => ledger.close());
+  const approvals = new Map<string, { peer: string }>();
+  const ports = {
+    bus: h.daemon.bus, permissions: approvals, permissionChanges: new Map<string, Promise<void>>(), piReceiptLedgers: new Map([["pi", ledger]]),
+    definitionOf: () => ({ start: { daemonPort: "pi-rpc" }, kind: "pi" }), membershipAllowed: () => true,
+    recoveryActive: () => false, stopping: false, starting: new Map(), requestedPeerStops: new Set(), rosterChanging: undefined,
+  };
+  const scope = ports as unknown as Scope;
+  const dispatch = (msg: Record<string, unknown>, reply: Message["reply"], instructed = false, target = scope) =>
+    dispatchControlMessage(target, {
+      c: { authed: true, role: "console", ...(instructed ? { instructed: {} } : {}) } as Message["c"],
+      sock: {} as Message["sock"], msg: { t: "pi_receipts", peer: "pi", rid: 1, ...msg }, reply,
+    });
+  const send = (msg: Record<string, unknown>, instructed = false, target = scope) => {
+    const replies: Record<string, unknown>[] = [];
+    dispatch(msg, body => { replies.push(body); }, instructed, target);
+    expect(replies).toHaveLength(1);
+    return replies[0]!;
+  };
+  return { h, ledger, approvals, ports, scope, send, dispatch };
+}
+
+test("#2247 a failed confirmation reply after commit never reports a storage refusal", async () => {
+  const { h, ledger, send, dispatch } = await piReceiptControl();
+  const { fingerprint } = send({});
+  const replies: Record<string, unknown>[] = [];
+  dispatch({ confirm: fingerprint }, body => {
+    replies.push(body);
+    if (body.ok) throw new Error("send failed");
+  });
+  expect(ledger.unsettledCount).toBe(0);
+  expect(h.db.query("SELECT * FROM pi_receipt_abandonments").all()).toHaveLength(2);
+  expect(replies).toEqual([
+    expect.objectContaining({ ok: true, count: 2, abandoned: true }),
+    expect.objectContaining({ ok: false, outcome: "unknown", error: expect.stringContaining("pi_receipt_abandonments") }),
+  ]);
+  expect(replies[1]!.error).not.toContain("selection changed");
+}, 20_000);
+
+test("#2247 a permission change blocks both Pi receipt requests until that peer settles", async () => {
+  const { h, ports, scope, send } = await piReceiptControl();
+  const { piReceiptRefusal } = await import("../src/hub/control/pi-receipts.ts");
+  const { fingerprint } = send({});
+  ports.permissionChanges.set("pi", Promise.resolve());
+  const preview = send({}), confirmation = send({ confirm: fingerprint });
+  expect([preview.ok, confirmation.ok]).toEqual([false, false]);
+  expect(piReceiptRefusal(scope, "pi", h.previous)).not.toContain("--abandon-receipts");
+  expect(h.db.query("SELECT * FROM pi_receipt_abandonments").all()).toEqual([]);
+  ports.permissionChanges.delete("pi");
+  ports.permissionChanges.set("other", Promise.resolve());
+  expect(send({}).fingerprint).toBe(fingerprint);
+  expect(send({ confirm: fingerprint })).toMatchObject({ ok: true, count: 2, abandoned: true });
+}, 20_000);
+
+test("#2247 console admission rechecks approvals and lifecycle holds even after a valid preview", async () => {
+  const { h, ledger, approvals, ports, scope, send } = await piReceiptControl();
+  const { checkPiReplacement, piReceiptRefusal } = await import("../src/hub/control/pi-receipts.ts");
+  type Scope = import("../src/hub/control/scope.ts").DaemonScope;
+  const { fingerprint } = send({});
+  expect(fingerprint).toBeString();
+  expect(send({ confirm: fingerprint }, true).ok).toBe(false);
+  expect(send({ t: "start", args: { replaceSession: true, sessionFile: h.selected } }, true).ok).toBe(false);
+  for (const hold of [{ recoveryActive: () => true }, { stopping: true }, { starting: new Map([["pi", {}]]) },
+    { requestedPeerStops: new Set(["pi"]) }, { rosterChanging: "pi" }, { membershipAllowed: () => false }]) {
+    const held = { ...ports, ...hold } as unknown as Scope;
+    expect(send({}, false, held).ok).toBe(false);
+    expect(send({ confirm: fingerprint }, false, held).ok).toBe(false);
+  }
+  approvals.set("pending", { peer: "pi" });
+  expect(send({}).ok).toBe(false);
+  expect(send({ confirm: fingerprint }).ok).toBe(false);
+  expect(piReceiptRefusal(scope, "pi", h.previous)).not.toMatch(/--replace-session|--abandon-receipts/);
+  expect(checkPiReplacement(scope, "pi", h.previous, { sessionFile: h.selected })).toMatchObject({ ok: false, error: expect.stringContaining("offline, settled") });
+  approvals.clear();
+  expect(send({}).fingerprint).toBe(fingerprint);
+  expect(ledger.unsettledCount).toBe(2);
+  expect(h.db.query("SELECT * FROM pi_receipt_abandonments").all()).toEqual([]);
+}, 20_000);

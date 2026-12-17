@@ -122,6 +122,17 @@ test("explicit Pi history replacement is a person-only CLI command", () => {
   expect(classifyPeerCommand("pi", ["--replace-session", "--session-file", "preserved.jsonl"])).toBe("console");
 });
 
+test("#2247 Pi receipt listing, abandonment and replacement never delegate console authority", () => {
+  for (const args of [["--abandon-receipts"], ["--abandon-receipts", "--confirm", "ab".repeat(32)],
+    ["--session-file", "preserved.jsonl", "--replace-session"]]) {
+    expect(classifyPeerCommand("pi", args)).toBe("console");
+    expect(liveTestRefusal("pi", args)).toBe(true);
+    expect(cliCommandLabel("pi", args)).toBe("pi");
+  }
+  expect(classifyPeerCommand("pi", ["--headless"])).toBe("conductor");
+  expect(liveTestRefusal("pi", ["--headless"])).toBe(false);
+});
+
 test("AC6: console refusal explains inherited markers and bang commands (#434)", () => {
   const refusal = peerCommandRefusal("claude", "queue");
   expect(refusal).toContain("inherited agent markers");

@@ -338,7 +338,7 @@ export class ControlClient {
     if (this.ws.readyState !== WebSocket.OPEN || this.closing && msg.t !== "request_cancel") return Promise.resolve({ ok: false, error: "hub connection is not open" });
     const invocation = msg.t === "task" && (msg.op === "hub_invoke" || msg.op === "hub_ask");
     const operation = toolWriteOperation(msg), write = operation !== undefined;
-    const keyedWrite = write && operation !== "hub_delivery_done";
+    const keyedWrite = write && msg.t === "task";
     if (keyedWrite && msg.args && typeof msg.args === "object" && !Array.isArray(msg.args) && Object.hasOwn(msg.args, "request_id")) {
       const { request_id: key, ...args } = msg.args as Record<string, unknown>;
       if (typeof key !== "string" || !key || key.length > 256 || /[\p{Cc}\p{Cf}]/u.test(key)

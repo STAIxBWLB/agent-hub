@@ -4151,6 +4151,15 @@ Start the selected persisted identity through the existing permission policy
 and verified teardown. There is no automatic fallback, implicit empty-session
 proof or effect retry; ordinary restart and captureResume remain strict.
 
+When pending receipts alone block replacement of the built-in Pi TUI,
+both start and replacement refusals report their count and name
+`ahub pi --abandon-receipts` (#2247). The person can review all affected
+sessions, then confirm the exact fingerprint through the console. The
+[adapter contract](../design/adapters.md#offline-pi-receipt-abandonment-2247)
+requires atomic audit, permanent replay refusal and a separate replacement
+request. A restored owner without a PID cannot prove exit. In that case
+neither operation is offered or admitted.
+
 ## Amendment: pull-only latency (#398)
 
 A pull-only peer learns of important work only when its model calls a hub tool,

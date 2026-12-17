@@ -198,6 +198,42 @@ test("lost review and delivery connections are unknown and name the right read",
   }
 });
 
+test("#2247 only Pi confirmation has an unknown outcome after a lost reply, without a replay key", async () => {
+  const preview = { t: "pi_receipts", peer: "pi" }, confirm = { ...preview, confirm: "f".repeat(64) };
+  for (const loss of ["timeout", "cancel", "close"]) {
+    const f = await writeOutcomeServer(), abort = new AbortController();
+    const pending = f.client.request(confirm, loss === "timeout" ? 100 : 3000, abort.signal);
+    await f.untilSeen(1);
+    if (loss === "cancel") abort.abort();
+    if (loss === "close") f.close();
+    const reply = await pending;
+    expect(reply).toMatchObject({ ok: false, outcome: "unknown" });
+    expect(reply.error).toContain("ahub pi --abandon-receipts");
+    expect(reply.error).toContain("pi_receipt_abandonments");
+    expect(reply.error).not.toMatch(/request_id|hub_task_list|--confirm/);
+    expect(reply).not.toHaveProperty("requestId");
+    expect(f.seen).toEqual([{ ...confirm, rid: expect.any(Number) }]);
+  }
+});
+
+test("#2247 Pi preview loss, cancellation before send and a definitive refusal are not uncertain writes", async () => {
+  const f = await writeOutcomeServer(), preview = { t: "pi_receipts", peer: "pi" };
+  const confirm = { ...preview, confirm: "f".repeat(64) };
+  const cancelled = await f.client.request(confirm, 3000, AbortSignal.abort());
+  expect(cancelled).toEqual({ ok: false, error: "hub request cancelled before sending" });
+  expect(f.seen).toHaveLength(0);
+  const rejected = f.client.request(confirm);
+  await f.untilSeen(1);
+  f.respond(f.seen[0]!.rid, { ok: false, error: "selection changed" });
+  const refusal = await rejected;
+  expect(refusal.error).toBe("selection changed");
+  expect(refusal).not.toHaveProperty("outcome");
+  const read = f.client.request(preview);
+  await f.untilSeen(2); f.close();
+  expect(await read).toEqual({ ok: false, error: "hub connection closed" });
+  expect(f.seen[1]).toEqual({ ...preview, rid: expect.any(Number) });
+});
+
 test("legacy write timeout remains unknown without pretending the old daemon supports replay", async () => {
   const f = await writeOutcomeServer(false);
   const original = globalThis.setTimeout, timers: ReturnType<typeof setTimeout>[] = [];

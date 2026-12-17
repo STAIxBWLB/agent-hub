@@ -402,8 +402,7 @@ export function helpFlags(command: string, entries: readonly HelpEntry[] = HELP)
 /**
  * #1504 AC3: what each flag is for, one short line, kept beside the usage text it describes (never a second table keyed by peer). The two flags the standard itself defines
  * (`--json`, `--color`, `docs/design/cli-output.md`) keep their longer text; every other line is at most `FLAG_LINE` cells, so it fits beside the longest label at 80 columns.
- * A key is a flag, or `<command> <flag>` where one command's flag is for something other than the flag's own entry. A flag with no entry (one a definition outside this
- * file adds) falls back to the forms that take it, and `test/help.test.ts` fails a flag of any command in this file that has no line.
+ * Keys are flags or `<command> <flag>` overrides. External flags fall back to their forms. `test/help.test.ts` checks every local flag has a line.
  */
 // used-by: test/help.test.ts
 export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
@@ -441,7 +440,8 @@ export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--stale-anchors": "report stale memory symbol anchors", "--orphans": "inspect registrations whose root is gone", "--kill": "stop the selected orphan's hub", "--revoke": "withdraw a trusted version", "--pull": "add a pull kind, print its registration", "--latest": "read the newest release's table; person only",
   "--fresh-session": "restart the peer as a new session", "--stop-and-archive": "stop its targets and archive the snapshot", "--print-command": "print the launch command, start nothing", "--as": "name of the extra instance",
   "--mode": "tui or headless", "--session-id": "session id to resume or pin", "--provider-profile": "Jcode provider profile to use", "--headless": "run without a terminal", "--backend": "Pi backend: auto, dgx or mlx",
-  "--session-file": "Pi session file to open", "--replace-session": "replace the saved session", "--route": "routing.toml route to use", "--group": "only this catalog group", "--no-thoughts": "hide the peer's reasoning lines",
+  "--session-file": "Pi session file to open", "--replace-session": "replace the saved session", "--abandon-receipts": "list pending calls or confirm abandonment",
+  "--route": "routing.toml route to use", "--group": "only this catalog group", "--no-thoughts": "hide the peer's reasoning lines",
   // messages, approvals and settings
   "--other": "answer in free text, not an option", "--instructed": "the person's quote the conductor acts on", "--unread": "only unread results", "--read": "mark one result read", "--read-all": "mark every result read",
   "--unread-last": "mark the latest read one unread", "--all-projects": "apply to every registered project", "--state": "only deliveries in this state",

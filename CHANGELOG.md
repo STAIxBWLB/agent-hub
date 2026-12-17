@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- When pending tool calls block offline Pi replacement, a person can review them across all sessions with `ahub pi --abandon-receipts` and confirm the exact list. The hub records the decision and prevents replay. Replacement remains a separate step (hub task 1601, Refs #2247).
 - The hub approves an AREV review only when the gate passes and the record says `approved`. The board shows both results and tracks unresolved blockers across PR revisions. Conductor notices include the recorded verdict and open Important IDs that cleared the review privacy checks (hub task 1614, Refs #2262).
 - The default managed AGENTS and specs blocks may now use 4,608 B (was 4,096 B), and again say that handoff status changes return to the origin, that spec coverage comes from frontmatter id/type/paths, and that missed spec acks name the filed head (hub task 1610, Refs #2211).
 - The shipped AGENTS block states again that a hub task, review or budget event is checked against board, role and user scope before acting, that `[FYI]` is never used for a message asking for action, and that the hub reports completion to owners of overlapping tasks, within the 4,096 B default (hub task 1600, Refs #2211).

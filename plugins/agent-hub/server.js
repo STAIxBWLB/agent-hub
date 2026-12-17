@@ -828,14 +828,20 @@ function compareNativeRank(left, right) {
     return -1;
   return left - right;
 }
-var NATIVE_CLI_HELP;
+var PI_RECEIPT_USAGE = "ahub pi --abandon-receipts [--confirm <fingerprint>]", NATIVE_CLI_HELP;
 var init_native_help = __esm(() => {
   init_compat();
   NATIVE_CLI_HELP = {
     claude: { kind: "claude", projection: { helpRank: 0 }, cli: { usage: [["ahub claude [--print-command] [--unattended] [args...]", "launch Claude Code with the hub channel", "launch Claude Code with the hub channel"]] }, instances: { mode: "external", roles: ["planner", "implementer", "verifier", "reviewer"] } },
     codex: { kind: "codex", projection: { helpRank: 1 }, cli: { usage: [["ahub codex [--print-command] [--unattended] [args...]", "start the Codex adapter and attach the TUI", "start the Codex adapter and attach the TUI"]] }, instances: { mode: "headless" } },
     kimi: { kind: "kimi", projection: { helpRank: 2 }, cli: { usage: [["ahub kimi [--print-command] [--mode tui|headless] [--model <alias>]", "default: Kimi's own TUI, pull-only via hub_inbox; no push, steer, watchdog, console approvals or automatic quota handoff. Select headless for ACP", "start Kimi in its own TUI, or headless over ACP"]] }, instances: { mode: "headless" } },
-    pi: { kind: "pi", projection: { helpRank: 6 }, cli: { usage: [["ahub pi [--print-command] [--mode headless|tui | --headless] [--backend auto|dgx|mlx] [--model <alias>] [--session-id <id>] [--session-file <path>] [--replace-session]", "start Pi: its TUI in this terminal unless --headless or the start mode setting (peers.pi.start_mode) says headless; without a terminal the hub opens one or says how", "start Pi in a terminal, or headless"]] }, instances: { mode: "headless" } },
+    pi: { kind: "pi", projection: { helpRank: 6 }, cli: { usage: [
+      [
+        `${PI_RECEIPT_USAGE} | [--print-command] [--mode headless|tui | --headless] [--backend auto|dgx|mlx] [--model <alias>] [--session-id <id>] [--session-file <path>] [--replace-session]`,
+        "start Pi: its TUI in this terminal unless --headless or the start mode setting (peers.pi.start_mode) says headless; without a terminal the hub opens one or says how. A person can instead run ahub pi --abandon-receipts to list pending tool calls by session. Confirm the exact fingerprint to block replay permanently. Effects may already have occurred. This command leaves Pi offline.",
+        "start Pi in a terminal, or headless"
+      ]
+    ] }, instances: { mode: "headless" } },
     local: { kind: "local", projection: { helpRank: 7 }, cli: { usage: [["ahub local [--route <id> | --model <id>]", "start the hub-native worker on the self-hosted models (routing.toml)", "start the hub-native worker on self-hosted models"]] }, instances: { mode: "headless" } },
     jcode: { kind: "jcode", projection: { helpRank: 3 }, cli: { usage: [["ahub jcode [--mode tui|headless] [--model <alias>] [--provider-profile <name>] [--session-id <id>] [--print-command]", "optional Jcode (roster.jcode, default off): its TUI on the hub-owned ACP session, opened once that session is saved; --mode headless for ACP only; native policy unmanaged, no hub sandbox", "start optional Jcode, in its TUI or headless"]] }, instances: { mode: "headless", nativeHome: true } },
     qwen: { kind: "qwen", projection: { helpRank: 5 }, cli: { usage: [["ahub qwen [--mode headless|tui] [--model <alias>] [--session-id <id>] [--print-command]", `start optional Qwen Code ACP (${describe("qwen")}; roster.qwen, default off); --mode tui runs Qwen's own TUI in this terminal, driven through its dual-output files (${describe("qwen-dual")}); a hub deny ends the turn without an answer and a stalled turn is stopped with Esc in the Qwen terminal`, "start optional Qwen Code, headless or in its TUI"]] }, instances: { mode: "headless" } },
@@ -1074,7 +1080,7 @@ var init_native_adapter_policy = __esm(() => {
         usage: NATIVE_CLI_HELP.pi.cli.usage,
         launchConfigKeys: ["pi.cmd", "pi.backend", "pi.dgx_coding", "pi.dgx_fast", "pi.max_steps", "routing.pi", "peers.pi.start_mode"],
         previewArgs: ["--mode", "tui"],
-        personOnlyFlags: ["--replace-session"],
+        personOnlyFlags: ["--replace-session", "--abandon-receipts"],
         startWords: (form) => ["pi", "--mode", form]
       }
     },
@@ -1570,6 +1576,8 @@ import { createHash, randomUUID } from "crypto";
 function toolWriteOperation(msg) {
   if (msg.t === "delivery_complete")
     return "hub_delivery_done";
+  if (msg.t === "pi_receipts" && typeof msg.confirm === "string")
+    return "pi_receipts";
   if (msg.t === "task") {
     let operation;
     try {
@@ -1603,6 +1611,13 @@ function safeRequestId(requestId) {
   return typeof requestId === "string" && requestId.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(requestId) ? requestId : undefined;
 }
 function toolWriteUnknownReply(msg, requestId, cause) {
+  if (toolWriteOperation(msg) === "pi_receipts") {
+    return {
+      ok: false,
+      outcome: "unknown",
+      error: "Pi receipt abandonment outcome unknown. The hub may have committed the change. Before retrying, run ahub pi --abandon-receipts in the same project and check the pi_receipt_abandonments audit in hub.db and hub.log. Only confirm a pending selection you have reviewed again."
+    };
+  }
   const token = safeRequestId(requestId), settlement = settlingRead(msg);
   const replay = token && toolWriteOperation(msg) !== "hub_delivery_done" ? `, reusing request_id ${JSON.stringify(token)}` : "";
   return {
@@ -2452,7 +2467,7 @@ class ControlClient {
       return Promise.resolve({ ok: false, error: "hub connection is not open" });
     const invocation = msg.t === "task" && (msg.op === "hub_invoke" || msg.op === "hub_ask");
     const operation = toolWriteOperation(msg), write = operation !== undefined;
-    const keyedWrite = write && operation !== "hub_delivery_done";
+    const keyedWrite = write && msg.t === "task";
     if (keyedWrite && msg.args && typeof msg.args === "object" && !Array.isArray(msg.args) && Object.hasOwn(msg.args, "request_id")) {
       const { request_id: key, ...args } = msg.args;
       if (typeof key !== "string" || !key || key.length > 256 || /[\p{Cc}\p{Cf}]/u.test(key) || msg.requestId !== undefined && msg.requestId !== key) {
