@@ -121,5 +121,5 @@ test("the offline npm archive carries both exact templates used by the repositor
   expect(render(own, shipped)).toBe(own);
   expect(own).toContain("\n" + shipped.trim() + "\n<!-- AGENT_HUB:END -->");
   expect(own).toContain("\n" + specs.trim() + "\n<!-- AGENT_HUB_SPECS:END -->");
-  expect(size(own)).toBeLessThanOrEqual(12800);
+  expect(size(own)).toBeLessThanOrEqual(12000);
 }, 20000);
