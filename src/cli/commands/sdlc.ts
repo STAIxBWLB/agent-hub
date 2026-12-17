@@ -12,16 +12,8 @@ import { renderAuthorization, renderSdlcCosts, renderSdlcExplain, renderSdlcMerg
 import type { CommandContext, SdlcReceiptOutput } from "../command-context.ts";
 
 export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOutput) {
-    const { SDLC_READ, connect, cwd, outputArguments, outputOptions, printOutput, sdlcOperands, showToolText, splitPresentation, takeFlags } = context;
+    const { SDLC_READ, connect, cwd, outputArguments, outputOptions, printOutput, sdlcOperands, showToolText, splitPresentation, takeFlags, taskOp } = context;
     const fail: CommandContext["fail"] = context.fail;
-    // #2248: record, release-assign, train and plan-review are the person's steps, which the configured conductor may also run on the person's instruction. Their tools go to the daemon as one step message, never as the bare tool call; every other tool is the plain task op.
-    const stepOp = async (tool: string, args: Record<string, unknown>): Promise<string> => {
-      const hub = await connect();
-      try { const reply = await hub.request({ t: "sdlc", op: "step", tool, args }, 30_000); if (!reply.ok) fail(`${reply.error}; run ahub sdlc status <task> to see where it stands`); return String(reply.text); }
-      finally { hub.close(); }
-    };
-    const STEP_TOOLS = new Set(["hub_sdlc_record", "hub_release_assign", "hub_release_configure", "hub_release_cut", "hub_plan_review"]);
-    const taskOp = (tool: string, args: Record<string, unknown>, ...rest: [boolean?, ControlClient?, number?]): Promise<string> => STEP_TOOLS.has(tool) ? stepOp(tool, args) : context.taskOp(tool, args, ...rest);
     const args = sdlcOperands(), present = SDLC_READ.includes(args[0] ?? "") ? outputOptions() : undefined;
     /** The human form (#814). Each site keeps its own `if (present.json) console.log(JSON.stringify(...))`, so the JSON branch stays visible to the guard test. */
     const human = (render: Parameters<typeof showToolText>[0], data: unknown, display = present ?? outputOptions([])) =>
