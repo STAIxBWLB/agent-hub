@@ -35,6 +35,19 @@ export interface ArevVerdict {
   rounds?: HubRounds;
   /** Why the gate is not ok when no open blocking finding names it (a skipped unit, no implementer, self-review): bounded gate lines, ids and paths only. */
   gateOpen?: string[];
+  /** The verdict the record itself carries (#2262), named in the note whenever it asks for changes or an important finding is open. */
+  recordedVerdict?: "approved" | "changes_requested";
+  /** Ids of the open important findings of the record, pre_existing ones included (#2262). Ids only, never finding text. */
+  openImportant?: string[];
+}
+
+/** The verdict note: who reviewed, the gate's open causes, and (#2262) the recorded verdict and every open important finding id. */
+export function arevVerdictNote(input: ArevVerdict): string {
+  const reviewer = `${input.host}${input.model === "unknown" ? "" : ` ${input.model}`}`;
+  const asked = input.recordedVerdict === "changes_requested";
+  return `Reviewed by arev on ${reviewer} (record ${input.record.slice(0, 8)}).${input.gateOpen?.length ? ` The AREV gate is open: ${input.gateOpen.join("; ")}.` : ""}`
+    + (asked ? ` The record's verdict is changes_requested${input.gateOpen?.length ? "" : "; the gate passes, but the record asks for changes"}.` : "")
+    + (input.openImportant?.length ? ` Open important findings: ${input.openImportant.join(", ")}.` : "");
 }
 
 interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal }
@@ -165,14 +178,18 @@ function gateCause(line: string): string {
 }
 
 function verdictOf(task: Task, head: string, read: NonNullable<ReturnType<typeof readArevRecord>>): ArevVerdict {
-  const blocking = read.record.findings.filter((f: RecordFinding) => f.severity === "blocking" && f.disposition === "open").map(f => f.id);
+  // A record's `blocking` severity is the review finding's Important; an open one with origin pre_existing does not fail the gate but is still named (#2262).
+  const blocking = read.record.findings.filter((f: RecordFinding) => f.severity === "blocking" && f.disposition === "open").map(f => f.id), important = blocking;
+  // #2262: a passing gate is not the whole verdict. A record that itself says changes_requested holds the head too, naming its open important ids.
+  const asked = read.record.verdict === "changes_requested";
   // A gate that is not ok without an open blocking finding (a skipped unit, a missing coverage) still holds the head: the verdict names the gate.
-  const blockingIds = read.ok ? [] : blocking.length ? blocking : ["compliance:gate-open"];
+  const blockingIds = !read.ok ? blocking.length ? blocking : ["compliance:gate-open"] : asked ? important.length ? important : ["record:changes_requested"] : [];
   const gateOpen = !read.ok && !blocking.length ? [...new Set(read.open.slice(0, 8).map(gateCause))] : [];
   return {
-    task: task.id, head, verdict: read.ok ? "approved" : "changes_requested", blockingIds, coverage: read.record.coverage,
+    task: task.id, head, verdict: read.ok && !asked ? "approved" : "changes_requested", blockingIds, coverage: read.record.coverage,
     host: read.record.reviewer.id, model: read.record.reviewer.model ?? "unknown", record: read.id, ...(read.rounds ? { rounds: read.rounds } : {}),
     ...(gateOpen.length ? { gateOpen } : {}),
+    recordedVerdict: read.record.verdict, ...(important.length ? { openImportant: important } : {}),
   };
 }
 

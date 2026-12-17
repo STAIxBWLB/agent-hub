@@ -68,7 +68,7 @@ import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMer
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
-import { AREV_REVIEWER, type ArevVerdict } from "./arev-review.ts";
+import { AREV_REVIEWER, arevVerdictNote, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
@@ -7630,8 +7630,7 @@ export class Tasks {
     if (this.isPii(task)) throw new PreEffectToolRefusal("a [pii] task takes a person verdict through hub_review");
     if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review; read it with hub_task_show before any verdict`);
     if (this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s head moved from ${input.head}; the AREV record is for the old head, so the hub reviews the new head on its next pass (hub_task_show ${task.id} shows the head)`);
-    const reviewer = `${input.host}${input.model === "unknown" ? "" : ` ${input.model}`}`;
-    const note = `Reviewed by arev on ${reviewer} (record ${input.record.slice(0, 8)}).${input.gateOpen?.length ? ` The AREV gate is open: ${input.gateOpen.join("; ")}.` : ""}`;
+    const note = arevVerdictNote(input);
     if (input.rounds) this.arevRounds.set(task.id, input.rounds);
     try {
       return await this.review(AREV_REVIEWER, task.id, input.verdict, note, input.verdict === "approved" ? undefined : input.blockingIds, input.head, input.coverage, undefined, undefined, HOST_AREV_VERDICT);

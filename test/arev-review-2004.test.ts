@@ -26,7 +26,7 @@ afterEach(() => {
   for (const board of boards.splice(0)) board.close();
   for (const f of cleanups.splice(0).reverse()) f();
   if (savedHome === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = savedHome;
-  delete process.env.FAKE_AREV_VERDICT; delete process.env.FAKE_AREV_FAIL;
+  delete process.env.FAKE_AREV_VERDICT; delete process.env.FAKE_AREV_FAIL; delete process.env.FAKE_AREV_PREEXISTING;
 });
 
 const FAKE = (core: string) => `#!${process.execPath}
@@ -48,8 +48,8 @@ recordReview(cwd, {
   v: 1, packet: { id: bundle.packet.id, subject: { head } },
   reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer: args[args.indexOf("--implementer") + 1] },
   coverage: process.env.FAKE_AREV_SKIP ? { reviewed: [], skipped: units.map(path => ({ path, reason: "not read" })) } : { reviewed: units, skipped: [] },
-  findings: process.env.FAKE_AREV_CALLERR ? [{ id: "bugs:minor-nit", term: "bugs", severity: "advisory", path: "src/a.ts", text: "a nit", disposition: "open", origin: "introduced" }] : blocked ? [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path: "src/a.ts", text: "SECRET FINDING TEXT", disposition: "open", origin: "introduced" }] : [],
-  verdict: blocked ? "changes_requested" : "approved", call: process.env.FAKE_AREV_CALLERR ? { ok: false, error: "SECRET REVIEWER PROSE" } : { ok: true },
+  findings: process.env.FAKE_AREV_CALLERR ? [{ id: "bugs:minor-nit", term: "bugs", severity: "advisory", path: "src/a.ts", text: "a nit", disposition: "open", origin: "introduced" }] : process.env.FAKE_AREV_PREEXISTING ? [{ id: "bugs:source-bound-file-remedy-suppressed", term: "bugs", severity: "blocking", path: "src/a.ts", text: "SECRET FINDING TEXT", disposition: "open", origin: "pre_existing" }] : blocked ? [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path: "src/a.ts", text: "SECRET FINDING TEXT", disposition: "open", origin: "introduced" }] : [],
+  verdict: blocked || process.env.FAKE_AREV_PREEXISTING ? "changes_requested" : "approved", call: process.env.FAKE_AREV_CALLERR ? { ok: false, error: "SECRET REVIEWER PROSE" } : { ok: true },
 }, { label: "arev run", implementer: args[args.indexOf("--implementer") + 1] });
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
@@ -185,6 +185,22 @@ test("AC2 a record with an open blocking finding returns the task naming the fin
   expect(rejected.by).toBe("arev");
   expect(rejected.note).toContain("bugs:off-by-one");
   expect(JSON.stringify([task.history, notices])).not.toContain("SECRET FINDING TEXT");
+});
+
+test("#2262 a passing gate does not approve a record whose verdict is changes_requested: the note names the recorded verdict and the open important id", async () => {
+  process.env.FAKE_AREV_PREEXISTING = "1";
+  const { board, reviewer, settle, notices } = await rig({});
+  reviewer.request(board.get(1)!);
+  await settle();
+  const task = board.get(1)!;
+  expect(task.state).toBe("in_progress");
+  expect(task.history.some(entry => entry.event === "approved")).toBe(false);
+  const rejected = task.history.findLast(entry => entry.event === "changes_requested")!;
+  expect(rejected.by).toBe("arev");
+  expect(rejected.note).toContain("changes_requested");
+  expect(rejected.note).toContain("bugs:source-bound-file-remedy-suppressed");
+  expect(JSON.stringify([task.history, notices])).not.toContain("SECRET FINDING TEXT");
+  expect(JSON.stringify(notices)).not.toMatch(/verdict approved/);
 });
 
 for (const outcome of ["nonzero exit", "zero exit without record", "ledger refusal"] as const) {
