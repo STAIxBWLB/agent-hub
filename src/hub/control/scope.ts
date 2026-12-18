@@ -130,7 +130,7 @@ export type ImplementerFailureEntry = { launchId: string; generation: string; si
 export interface DaemonScope {
   readonly activeRouting: () => Routing;
   readonly admit: (env: Envelope, parent?: string) => string | undefined;
-  readonly admitOperational: (sock: Sock, command: string) => () => void;
+  readonly admitOperational: (sock: Sock, command: string, instructionReceipt?: string) => () => void;
   readonly board: Board;
   readonly boundedSafe: (text: string) => boolean;
   readonly budget: Budget;
@@ -169,7 +169,7 @@ export interface DaemonScope {
   readonly firstSpecProbe: Promise<void> | undefined;
   readonly guidanceProbeRequestContext: AsyncLocalStorage<GuidanceProbeRequestContext>;
   readonly guidanceRead: (by: PeerId, op: "list" | "show", input: unknown, piiTurn?: boolean) => Record<string, unknown>;
-  readonly handoffCatchUp: (only?: ReadonlySet<string>, wait?: boolean) => Promise<void>;
+  readonly handoffCatchUp: (only?: ReadonlySet<string>, wait?: boolean, guard?: () => void) => Promise<void>;
   readonly handoffFailures: Map<string, { cause: string; at: number; }>;
   readonly handoffLog: (target: string, cause: string, line: string) => void;
   readonly handoffStateByKey: (target: { id: string; stateDir: string; root: string; }, projectRoot: string, key: string | undefined) => Promise<{ task: number; state: string; pr?: number; head?: string; seq?: number; } | undefined>;
