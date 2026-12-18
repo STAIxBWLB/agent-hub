@@ -19,7 +19,7 @@ import type { Envelope } from "../src/hub/envelope.ts";
 // #2295: a hub guard that refuses after the managed commit is reached through Tasks.done itself. No reviewer is named, so AREV names the
 // console user inside complete and the readiness read runs after the managed commit.
 // The rig repeats the pushed-worktree fixture of test/task-worktree-tasks.test.ts: that file predates this bug fix and stays unchanged.
-class Peer extends BasePeer {
+class GuardPeer extends BasePeer {
   async start() { this.setState("idle"); }
   async stop() { this.setState("offline"); }
   async deliver(_envs: Envelope[]) {}
@@ -44,7 +44,7 @@ async function guardRig(routing?: string) {
   git("remote", "add", "origin", "https://github.com/example/repo.git");
   const board = new Board(join(state, "hub.db")), bus = new Bus({ batchMs: 0 });
   cleanup.push(() => { bus.closeJournal(); board.close(); });
-  for (const id of ["pi", "codex"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
+  for (const id of ["pi", "codex"]) { const peer = new GuardPeer(id); bus.add(peer); await peer.start(); }
   const worktrees = new TaskWorktrees({ root: cwd, stateFile: join(state, "task-worktrees.json"), applies: peer => peer === "pi" || peer === "local", deny: () => [], protectInstructions: () => false });
   const port = {
     applies: worktrees.applies, available: () => worktrees.available(), create: worktrees.create.bind(worktrees), describe: worktrees.describe.bind(worktrees), remove: worktrees.remove.bind(worktrees),
