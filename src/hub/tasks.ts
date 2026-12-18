@@ -6326,8 +6326,10 @@ export class Tasks {
       if (handoff && (error instanceof PreEffectToolRefusal || error instanceof HubGuardRefusal)) {
         const row = this.d.board.get(handoff.task);
         if (row?.owner === by && !this.isPii(row) && !this.d.privateTurn?.(by) && row.sdlc?.pr && row.sdlc.localHead === handoff.commit) {
-          const text = `PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`;
-          throw PostEffectFailure.completionRefused(error instanceof HubGuardRefusal ? new HubGuardRefusal(text) : new PreEffectToolRefusal(text));
+          // #2295: each refusal keeps its own static fragment, so the refusal inventory can read the site (a shared `text` variable made it dynamic).
+          throw PostEffectFailure.completionRefused(error instanceof HubGuardRefusal
+            ? new HubGuardRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`)
+            : new PreEffectToolRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`));
         }
         throw PostEffectFailure.completionRefused(error);
       }
