@@ -163,6 +163,25 @@ test("the exact form policy closes unknown forms and detects task scope", async 
 });
 
 
+test("the bare instructed run asks the hub for the import's longer control bound, and a named form answers for itself (#2254)", async () => {
+  const { run } = await import("../src/cli/commands/instructed.ts");
+  const { INSTRUCTION_CONTROL_TIMEOUT_MS, INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS } = await import("../src/hub/instructed-exact.ts");
+  const prior = process.env.CLAUDE_CODE_SESSION_ID;
+  process.env.CLAUDE_CODE_SESSION_ID = "3004bef3-8884-4e54-bbf2-c5c760a52097";
+  const asked: { argv: unknown; bound: number | undefined }[] = [];
+  const context = (args: string[]) => ({ args, caller: { role: "tools" }, liveTest: false,
+    connect: async () => ({ request: async (payload: { argv?: unknown }, bound?: number) => { asked.push({ argv: payload.argv, bound }); return { ok: true, output: "" }; }, close: () => {} }),
+    fail: (message: string) => { throw new Error(message); } }) as never;
+  try {
+    for (const args of [["run"], ["run", "task", "assign", "1055", "jcode"], ["run", "roadmap", "import-github", "--apply"]]) await run(context(args));
+  } finally {
+    if (prior === undefined) delete process.env.CLAUDE_CODE_SESSION_ID; else process.env.CLAUDE_CODE_SESSION_ID = prior;
+  }
+  // The bare command carries the person's typed exact form, which no reader can narrow to an ordinary child, so only it must assume the import's bound.
+  expect(asked.map(entry => entry.bound)).toEqual([INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS, INSTRUCTION_CONTROL_TIMEOUT_MS, INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS]);
+  expect(asked.map(entry => entry.argv)).toEqual([undefined, ["task", "assign", "1055", "jcode"], ["roadmap", "import-github", "--apply"]]);
+});
+
 test("instructed handoff remains closed in exact and intent modes", async () => {
   const { exactForm } = await import("../src/hub/instructed-exact.ts");
   const { intentForm } = await import("../src/hub/instructed-intent.ts");
@@ -605,12 +624,6 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
       expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
       const againBoard = new Board(join(stateDir, "hub.db"));
       try { expect(againBoard.milestones()).toHaveLength(1); expect(againBoard.milestones()[0]!.history).toHaveLength(2); } finally { againBoard.close(); }
-      const { SCREEN_TIMEOUT_MS } = await import("../src/hub/inference.ts");
-      const { INSTRUCTION_CONTROL_TIMEOUT_MS, INSTRUCTION_CHILD_TIMEOUT_MS, INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS, INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS } = await import("../src/hub/instructed-exact.ts");
-      // An ordinary form's control round follows the shared 30 s child; only the applying import waits past it, on the CLI and here.
-      expect(INSTRUCTION_CONTROL_TIMEOUT_MS).toBe(INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000);
-      expect(INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS).toBe(INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000);
-      expect(INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS).toBeGreaterThan(INSTRUCTION_CONTROL_TIMEOUT_MS);
       screenInput = async () => ({ label: "clear", ms: 0 });
       const settingPrompt = "3004bef3-8884-4e54-bbf2-c5c760a52095", settingArgs = "run settings set tasks.auto_pull true --yes", settingAt = Date.now();
       expect(captured!.pending({ session, promptId: settingPrompt, transcript, home: config, cwd, project: cwd, peer: "claude", hash: instructionHash(settingArgs) }, settingAt)).toBe(true);

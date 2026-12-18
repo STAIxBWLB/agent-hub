@@ -9,7 +9,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { DAEMON_FEATURES } from "../src/hub/control-client.ts";
 import { MILESTONE_HISTORY_LIMIT, milestoneHistory, type MilestoneHistoryEntry } from "../src/hub/roadmap.ts";
-import { exactForm, instructedExecution, type InstructedExecution } from "../src/hub/instructed-exact.ts";
+import { exactForm, instructedExecution, parseExactInstruction, type InstructedExecution } from "../src/hub/instructed-exact.ts";
 import { intentForm, intentRefusal, literalInstructionIds } from "../src/hub/instructed-intent.ts";
 
 // #1622 family 4 (hub task 1081): an instructed milestone verdict carries the same three provenance keys task history does.
@@ -122,7 +122,11 @@ test("intent form admits only roadmap state done or dropped for one literal posi
   // #2254: the applying import names no milestone, so intent refuses it and only the person's exact command carries it.
   expect(intentForm(["roadmap", "import-github", "--apply"])).toBeUndefined();
   expect(intentForm(["roadmap", "import-github", "--apply", "--repo", "example/repo"])).toBeUndefined();
-  expect(intentRefusal(["roadmap", "import-github", "--apply"])).toContain("exact command");
+  // #2254: the refusal names the exact form the person can type, so that hint is itself parseable and admitted, with no shell prefix to strip.
+  expect(intentRefusal(["roadmap", "import-github", "--apply"])).toContain("type it as run roadmap import-github --apply");
+  const hinted = parseExactInstruction("run roadmap import-github --apply");
+  expect(hinted).toBeDefined();
+  expect(exactForm(hinted!)).toEqual({ argv: ["roadmap", "import-github", "--apply"], importApply: true });
   // The literal-id rule the daemon applies to verdictIds.
   expect(literalInstructionIds("mark milestone 12 as done", ["12"])).toBe(true);
   expect(literalInstructionIds("mark milestone as done", ["12"])).toBe(false);
@@ -142,18 +146,22 @@ test("exact mode admits the same form with the person's typed operands executed 
     ["roadmap", "import-github", "--apply", "--verbose"], ["roadmap", "import-github", "--apply", "--as-user"], ["roadmap", "--json", "import-github", "--apply"]]) expect(exactForm(args)).toBeUndefined();
 });
 
-test("recovery floor: roadmap_instructed is advertised, retained only while an instructed entry exists, and old rows still read", () => {
+test("recovery floor: roadmap_instructed covers verdicts and roadmap_import_instructed the import shapes, each retained only while such an entry exists", () => {
   expect(DAEMON_FEATURES).toContain("roadmap_instructed");
+  expect(DAEMON_FEATURES).toContain("roadmap_import_instructed");
   const { board, tasks, file } = rig(), a = created(board), b = created(board);
   expect(board.hasInstructedMilestoneHistory()).toBe(false); // none yet: a target without the feature is accepted
+  expect(board.hasInstructedImportHistory()).toBe(false);
   tasks.milestoneState("user", a.id, "done"); // the person's own run
   expect(board.hasInstructedMilestoneHistory()).toBe(false);
   instructedExecution.run(binding(), () => tasks.milestoneState("user", b.id, "dropped"));
   expect(board.hasInstructedMilestoneHistory()).toBe(true); // retained: a target without the feature is refused
+  expect(board.hasInstructedImportHistory()).toBe(false); // a verdict is not an import entry
   board.close();
   const reopened = new Board(file);
   try {
     expect(reopened.hasInstructedMilestoneHistory()).toBe(true);
+    expect(reopened.hasInstructedImportHistory()).toBe(false);
     expect(reopened.milestone(a.id)!.history.at(-1)).not.toHaveProperty("instructed"); // the old-format row still parses
     expect(reopened.milestone(b.id)!.history.at(-1)).toMatchObject({ instructed: true });
     expect(reopened.roadmapIntegrity().milestones).toBe(2);
@@ -179,6 +187,9 @@ test("an instructed import stamps created and linked with the executing peer, an
   const { board, tasks } = rig();
   const first = await instructedExecution.run(binding(), () => tasks.roadmapImportGitHub("user", { repo: "example/repo", apply: true }, importGh()));
   expect(first).toMatchObject({ repo: "example/repo", apply: true, created: 1, linked: 1, withheld: 0 });
+  // #2254: the created and linked rows raise the import floor only; a daemon advertising roadmap_instructed alone still throws on them.
+  expect(board.hasInstructedImportHistory()).toBe(true);
+  expect(board.hasInstructedMilestoneHistory()).toBe(false);
   const made = board.milestones()[0]!;
   expect(made.history).toHaveLength(2);
   expect(made.history[0]).toEqual({ at: expect.any(Number), by: "user", event: "created", instructed: true, instructedPeer: "claude", instructionReceipt: RECEIPT });
@@ -198,6 +209,7 @@ test("an import outside a live instruction writes the plain history, and an inac
   const { board, tasks } = rig();
   const own = await tasks.roadmapImportGitHub("user", { repo: "example/repo", apply: true }, importGh());
   expect(own.created).toBe(1);
+  expect(board.hasInstructedImportHistory()).toBe(false); // the person's own apply raises no floor
   const made = board.milestones()[0]!;
   const plain: MilestoneHistoryEntry[] = [{ at: expect.any(Number), by: "user", event: "created" }, { at: expect.any(Number), by: "user", event: "linked", kind: "issue" }];
   expect(made.history).toEqual(plain); // the person's own apply writes the plain history on both the creation and the link
