@@ -7673,21 +7673,21 @@ export class Tasks {
     if (this.isPii(task)) throw new PreEffectToolRefusal("a [pii] task takes a person verdict through hub_review");
     if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review; read it with hub_task_show before any verdict`);
     if (input.taskCreated !== undefined && task.created !== input.taskCreated || input.repository !== undefined && task.sdlc?.repo !== input.repository
-      || task.sdlc?.pr !== input.pr || this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s task incarnation, repository, PR or head changed while the AREV ledger was read; the hub retries on its next pass`);
+      || task.sdlc?.pr !== input.pr || this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s task incarnation, repository, PR or head changed while the AREV ledger was read; the hub retries on its next pass. Check the task with hub_task_show`);
     if (input.verdict === "carried") {
       const ids = [...new Set(input.carriedIds ?? [])].sort();
       if (input.gateOk !== false || input.recordedVerdict !== "approved" || !ids.length || ids.length !== (input.carriedIds ?? []).length
         || input.blockingIds.length !== ids.length || ids.some(id => !input.blockingIds.includes(id) || !this.publicMetadataText(id))
         || !input.pr || input.taskCreated !== task.created || !input.repository || !input.root || !/^[a-f0-9]{64}$/.test(input.record)
-        || !/^[a-f0-9]{40}$/.test(input.head)) throw new PreEffectToolRefusal("the carried AREV evidence is incomplete; the hub retries the gate on its next pass");
+        || !/^[a-f0-9]{40}$/.test(input.head)) throw new PreEffectToolRefusal("the carried AREV evidence is incomplete; the hub retries the gate on its next pass. Check the task with hub_task_show");
       const prior = task.history.find(entry => entry.event === "review carried" && entry.arevCarried?.head === input.head
         && JSON.stringify(entry.arevCarried.ids) === JSON.stringify(ids));
       if (prior) return task;
       const note = `Reviewed by arev on ${input.host}${input.model === "unknown" ? "" : ` ${input.model}`} (record ${input.record.slice(0, 8)}). The record approves head ${input.head.slice(0, 12)}. Open from earlier heads: ${ids.join(", ")}. Each needs a disposition before the gate passes.`;
-      if (!this.publicMetadataText(note) || await this.withholds("review note", note, task)) throw new PreEffectToolRefusal("the carried review note is withheld by privacy policy; a person can inspect the review locally");
+      if (!this.publicMetadataText(note) || await this.withholds("review note", note, task)) throw new PreEffectToolRefusal("the carried review note is withheld by privacy policy; a person can inspect the review locally. Check the task with hub_task_show");
       const current = this.need(task.id, false, true);
       if (!input.currentRecord?.() || current.created !== task.created || !sweepRowCurrent(task, current) || this.isPii(current) || current.state !== "in_review" || current.refs.commit !== input.head
-        || current.sdlc?.repo !== input.repository || current.sdlc?.pr !== input.pr) throw new PreEffectToolRefusal("the task changed during screening; the hub retries the review on its next pass");
+        || current.sdlc?.repo !== input.repository || current.sdlc?.pr !== input.pr) throw new PreEffectToolRefusal("the task changed during screening; the hub retries the review on its next pass. Check the task with hub_task_show");
       const next = this.d.board.update(task.id, AREV_REVIEWER, "review carried", {}, note,
         { arevCarried: { record: input.record, head: input.head, ids } }, task.history.length, undefined, undefined, HOST_AREV_CARRIED);
       this.tellArev(next, `Task #${next.id} remains in review at ${input.head.slice(0, 12)}. AREV approved this head, but carried findings remain open: ${ids.join(", ")}. The owner must resolve each carried finding with evidence. The hub rechecks the same record and gate on its next review pass.`, true);
