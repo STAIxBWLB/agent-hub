@@ -191,7 +191,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "conductor"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -222,7 +222,8 @@ async function instructedE2E(mode: "main" | "slow" | "bounded"): Promise<void> {
   const reviewFile = fileURLToPath(import.meta.resolve("@staix/agent-review/core"));
   cpSync(dirname(dirname(reviewFile)), join(install, "node_modules", "@staix", "agent-review"), { recursive: true });
   mkdirSync(join(cwd, ".agenthub"));
-  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
+  // #2254: the applying import is the configured conductor's, so claude holds that role here; the conductor leg names codex instead.
+  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, roles: mode === "conductor" ? { codex: ["conductor"] } : { claude: ["conductor"] }, tasks: { wip_limits: { claude: 8 } } }));
   writeFileSync(join(cwd, ".agenthub/routing.toml"), readFileSync(join(repo, "templates/routing.toml"), "utf8").replace('pii = "local_only"', 'pii = "off"').replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"'));
   const keys = ["HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"] as const, previous = keys.map(key => process.env[key]);
   Object.assign(process.env, { HOME: home, CLAUDE_CONFIG_DIR: config, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem") });
@@ -322,6 +323,24 @@ async function instructedE2E(mode: "main" | "slow" | "bounded"): Promise<void> {
         const bounded = await tools.request({ t: "instruction_execute", session }, INSTRUCTION_CONTROL_TIMEOUT_MS);
         expect(bounded.ok).toBe(false); expect(bounded.error).toContain("privacy screening");
         expect(countTasks()).toBe(beforeTimeout);
+          return;
+      }
+      if (mode === "conductor") {
+        // #2254 AC2 through the same wire: the roles block names another peer, so the applying import is refused before any child runs and
+        // the board keeps no milestone, while an ordinary instructed form is still the person's and runs as before.
+        const { INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS } = await import("../src/hub/instructed-exact.ts");
+        const milestoneCount = () => { const current = new Board(join(stateDir, "hub.db")); try { return current.milestones().length; } finally { current.close(); } };
+        await typed("run roadmap import-github --apply --repo example/repo");
+        const refused = await tools.request({ t: "instruction_execute", session }, INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS);
+        expect(refused.ok).toBe(false);
+        expect(refused.error).toContain("only the configured conductor may run the applying roadmap import");
+        expect(refused.error).toContain("cd '");
+        expect(refused.error).toContain("Success:");
+        expect(milestoneCount()).toBe(0);
+        await typed("run backlog add implement conductor ordinary form");
+        expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+        const ordinaryBoard = new Board(join(stateDir, "hub.db"));
+        try { expect(ordinaryBoard.list().some(row => row.title === "conductor ordinary form")).toBe(true); } finally { ordinaryBoard.close(); }
           return;
       }
       const countBeforeScreen = countTasks();
@@ -490,8 +509,11 @@ async function instructedE2E(mode: "main" | "slow" | "bounded"): Promise<void> {
       const againBoard = new Board(join(stateDir, "hub.db"));
       try { expect(againBoard.milestones()).toHaveLength(1); expect(againBoard.milestones()[0]!.history).toHaveLength(2); } finally { againBoard.close(); }
       const { SCREEN_TIMEOUT_MS } = await import("../src/hub/inference.ts");
-      const { INSTRUCTION_CONTROL_TIMEOUT_MS, INSTRUCTION_CHILD_TIMEOUT_MS } = await import("../src/hub/instructed-exact.ts");
-      expect(INSTRUCTION_CONTROL_TIMEOUT_MS).toBeGreaterThan(INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS);
+      const { INSTRUCTION_CONTROL_TIMEOUT_MS, INSTRUCTION_CHILD_TIMEOUT_MS, INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS, INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS } = await import("../src/hub/instructed-exact.ts");
+      // An ordinary form's control round follows the shared 30 s child; only the applying import waits past it, on the CLI and here.
+      expect(INSTRUCTION_CONTROL_TIMEOUT_MS).toBe(INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000);
+      expect(INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS).toBe(INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000);
+      expect(INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS).toBeGreaterThan(INSTRUCTION_CONTROL_TIMEOUT_MS);
       screenInput = async () => ({ label: "clear", ms: 0 });
       const settingPrompt = "3004bef3-8884-4e54-bbf2-c5c760a52095", settingArgs = "run settings set tasks.auto_pull true --yes", settingAt = Date.now();
       expect(captured!.pending({ session, promptId: settingPrompt, transcript, home: config, cwd, project: cwd, peer: "claude", hash: instructionHash(settingArgs) }, settingAt)).toBe(true);
@@ -710,6 +732,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded"): Promise<void> {
 test("the daemon executes confirmed exact and intent commands through its inherited installed CLI socket", () => instructedE2E("main"), 30_000);
 test("the daemon admits a slow but clear privacy screen through its inherited installed CLI socket", () => instructedE2E("slow"), 30_000);
 test("the daemon bounds a hung privacy screen through its inherited installed CLI socket", () => instructedE2E("bounded"), 30_000);
+test("the daemon refuses the applying import to a peer the roles block does not name conductor", () => instructedE2E("conductor"), 30_000);
 
 
 test("control client handshakes and exchanges a request over inherited Bun IPC", async () => {

@@ -68,17 +68,24 @@ test("the board refuses provenance on any write that is not a done or dropped ve
   expect(board.updateMilestone(m.id, { state: "done" }, m.revision, forged).history.at(-1)).toMatchObject({ instructed: true });
 });
 
-test("an instructed import marks the milestone it creates and the link it adds, and a repeat link adds no second entry", () => {
+test("the board refuses an instructed creation or link the import did not make, and the import's own writes carry it", () => {
   const { board } = rig();
-  const made = instructedExecution.run(binding(), () => board.newMilestone({ title: "Imported", outcome: "Outcome" }, "user", 1000));
+  // #2254: only the GitHub import's own milestone and link may claim the instruction that admitted it.
+  expect(() => instructedExecution.run(binding(), () => board.newMilestone({ title: "Imported", outcome: "Outcome" }, "user", 1000))).toThrow(/GitHub import/);
+  expect(board.milestones()).toEqual([]);
+  const m = created(board);
+  expect(() => instructedExecution.run(binding(), () => board.linkMilestone(m.id, "issue", "entelecheia/agent-hub#2254", "user", m.revision, 2000))).toThrow(/GitHub import/);
+  expect(board.milestone(m.id)).toEqual(m);
+  expect(board.milestoneLinks()).toEqual([]);
+  const made = instructedExecution.run(binding(), () => board.newMilestone({ title: "Imported", outcome: "Outcome" }, "user", 1000, true));
   expect(made.history).toEqual([{ at: 1000, by: "user", event: "created", instructed: true, instructedPeer: "claude", instructionReceipt: RECEIPT }]);
-  expect(created(board).history).toEqual([{ at: 1000, by: "user", event: "created" }]); // the person's own creation carries no instruction
-  const linked = instructedExecution.run(binding(), () => board.linkMilestone(made.id, "issue", "entelecheia/agent-hub#2254", "user", made.revision, 2000));
+  const linked = instructedExecution.run(binding(), () => board.linkMilestone(made.id, "issue", "entelecheia/agent-hub#2254", "user", made.revision, 2000, true));
   expect(linked.history.at(-1)).toEqual({ at: 2000, by: "user", event: "linked", kind: "issue", instructed: true, instructedPeer: "claude", instructionReceipt: RECEIPT });
-  const repeat = instructedExecution.run(binding(), () => board.linkMilestone(made.id, "issue", "entelecheia/agent-hub#2254", "user", linked.revision, 3000));
+  const repeat = instructedExecution.run(binding(), () => board.linkMilestone(made.id, "issue", "entelecheia/agent-hub#2254", "user", linked.revision, 3000, true));
   expect(repeat).toEqual(linked); // the existing link row is returned as is, so the history gains nothing
   const plain = board.linkMilestone(made.id, "spec", "docs/design/roadmap.md", "user", repeat.revision, 4000);
   expect(plain.history.at(-1)).toEqual({ at: 4000, by: "user", event: "linked", kind: "spec" });
+  expect(created(board).history).toEqual([{ at: 1000, by: "user", event: "created" }]); // the person's own creation carries no instruction
 });
 
 test("a revoked or stale instruction leaves the milestone and its history unchanged", () => {
