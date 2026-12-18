@@ -180,6 +180,34 @@ test("a failed ledger write leaves the verdict on the board, is reported with it
   expect(gateReport(dir, { head }).ok).toBe(true);
 });
 
+test("#2315: a contract-4 refusal of today's verdict keeps an earlier retry queued for the next one", async () => {
+  const { dir, head, units } = fixture();
+  let mode: "fail" | "refuse" | "write" = "fail";
+  const { board, tasks } = tasksFor(dir, { reviewLedger: (_t: unknown, i: HubReviewRecord) => {
+    if (mode === "refuse" && i.verdict === "approved")
+      throw new LedgerRefusal("the AREV ledger refused the record (contract 4 refuses an approval while these blocking findings of PR 42 are open: bugs:x); next: answer each in the verdict with a disposition and its evidence",
+        "answer each in the verdict with a disposition and its evidence");
+    if (mode !== "write") throw new Error("the AREV ledger refused the record (disk full); next: free space and retry");
+    return recordHubReview(i, target(dir));
+  } });
+  const t = inReview(board, head);
+  await tasks.review("claude", t.id, "changes_requested", "no", undefined, undefined, { reviewed: units }, [finding("bugs:x")]);
+  // Today's approval is refused by the core while the rejection's own write is still failing: the refusal must not take the queued verdict with it.
+  mode = "refuse";
+  board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "done");
+  const error = await tasks.review("claude", t.id, "approved", "ok", undefined, undefined, { reviewed: units }).catch((e: Error) => e);
+  expect(error).toBeInstanceOf(PreEffectToolRefusal);
+  expect(board.get(t.id)!.state).toBe("in_review");
+  expect(readLedger(dir).filter(event => event.type === "record")).toEqual([]);
+  // The next verdict retries the rejection first, so its recorded verdict is what the ledger now holds before the approval's own answer.
+  mode = "write";
+  await tasks.review("claude", t.id, "approved", "ok", undefined, undefined, { reviewed: units }, [finding("bugs:x", { disposition: "fixed" })]);
+  const events = readLedger(dir);
+  expect(events.filter(event => event.type === "record").map(event => event.type === "record" ? event.record.verdict : "")).toEqual(["changes_requested"]);
+  expect(events.filter(event => event.type === "resolve").map(event => event.type === "resolve" ? [event.finding, event.as] : [])).toEqual([["bugs:x", "fixed"]]);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
 test("hub_task_show says arev gate will not pass a private task's head", () => {
   const { dir, head } = fixture();
   const { board, tasks } = tasksFor(dir);
@@ -461,7 +489,7 @@ test("#2024: an approval with an open important structured finding and no unmet 
 const lastFindings = (dir: string) => { const e = readLedger(dir).findLast(row => row.type === "record"); return e?.type === "record" ? e.record.findings : []; };
 const bare = (id: string, over: Record<string, unknown> = {}) => { const { rationale: _, ...rest } = finding(id, over); return rest; };
 /** What `arev run` leaves for a PR: a record with the reviewer's text, path and anchor. */
-function arevRecord(dir: string, head: string, units: string[], pr: number, path = "src/a.ts") {
+function arevRecord(dir: string, head: string, units: string[], pr: number, path = "src/a.ts", origin: "introduced" | "pre_existing" = "introduced") {
   const bundle = buildPacket(dir, { kind: "range", base: "origin/main", head, pr });
   appendPacketEvent(dir, bundle, packetSettings(dir, bundle));
   const anchor = { path, side: "head" as const, selectors: [{ kind: "lineRange" as const, startLine: 1, endLine: 2 }] };
@@ -469,7 +497,7 @@ function arevRecord(dir: string, head: string, units: string[], pr: number, path
     v: 1, packet: { id: bundle.packet.id, subject: { head, pr } },
     reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer: "codex" },
     coverage: { reviewed: units, skipped: [] }, verdict: "changes_requested", call: { ok: true },
-    findings: [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path, anchor, text: "The loop reads one past the end.", disposition: "open", origin: "introduced" }],
+    findings: [{ id: "bugs:off-by-one", term: "bugs", severity: "blocking", path, anchor, text: "The loop reads one past the end.", disposition: "open", origin }],
   }, { label: "arev run", implementer: "codex" });
   return anchor;
 }
@@ -613,6 +641,63 @@ test("#2315: filing the same approval again after the carry writes no second rec
   expect(count("record")).toBe(records);
   expect(count("resolve")).toBe(resolves);
   expect(gateReport(dir, { head: next }).ok).toBe(true);
+});
+
+test("#2315 contract 4: refiling the same-head replacement writes no second record and no second resolution", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { pr: 42, verdict: "changes_requested", findings: [finding("bugs:off-by-one")] }), target(dir));
+  const c4 = contract4Target(dir);
+  expect(recordHubReview(input(head, units, { pr: 42 }), c4, "4.0.0").kind).toBe("recorded");
+  const count = (type: "record" | "resolve") => readLedger(dir).filter(event => event.type === type).length;
+  const records = count("record"), resolves = count("resolve");
+  // The standing record already carries the answer, so the retry reports nothing new: no second `approved` record and no resolve behind it.
+  expect(recordHubReview(input(head, units, { pr: 42 }), c4, "4.0.0")).toEqual({ kind: "unchanged" });
+  expect(count("record")).toBe(records);
+  expect(count("resolve")).toBe(resolves);
+  expect(lastFindings(dir).find(f => f.id === "bugs:off-by-one")).toMatchObject({ disposition: "fixed", evidence: ["hub task 7 review by claude"] });
+});
+
+test("#2315 contract 4: a reviewer's own fixed for the carried blocker reaches the record with its evidence, never a resolve", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { pr: 42, verdict: "changes_requested", findings: [finding("bugs:off-by-one")] }), target(dir));
+  const seen = { refused: [] as string[] };
+  const out = recordHubReview(input(head, units, { pr: 42, findings: [finding("bugs:off-by-one", { disposition: "fixed" })] }), contract4Target(dir, seen), "4.0.0");
+  expect(out.kind).toBe("recorded");
+  expect(seen.refused).toEqual([]);
+  expect(lastFindings(dir).find(f => f.id === "bugs:off-by-one")).toMatchObject({ disposition: "fixed", evidence: ["hub task 7 review by claude"] });
+  expect(readLedger(dir).filter(event => event.type === "resolve")).toEqual([]);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2315 contract 4: a same-head approval's own false_positive reaches the record with its evidence, never a resolve", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { pr: 42, verdict: "changes_requested", findings: [finding("bugs:off-by-one")] }), target(dir));
+  const seen = { refused: [] as string[] };
+  const out = recordHubReview(input(head, units, { pr: 42, findings: [finding("bugs:off-by-one", { disposition: "false_positive", rationale: "the loop stops on the sentinel here" })] }), contract4Target(dir, seen), "4.0.0");
+  expect(out.kind).toBe("recorded");
+  expect(seen.refused).toEqual([]);
+  expect(lastFindings(dir).find(f => f.id === "bugs:off-by-one")).toMatchObject({ disposition: "false_positive", evidence: ["hub task 7 review by claude"] });
+  expect(readLedger(dir).filter(event => event.type === "resolve")).toEqual([]);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2315: an approval never settles pre-existing debt the change did not introduce", () => {
+  const { dir, head, units, git } = fixture();
+  arevRecord(dir, head, units, 42, "src/a.ts", "pre_existing");
+  const { next, units: nextUnits } = secondHead(dir, git);
+  const statements = () => readLedger(dir).flatMap(event => event.type === "record" ? event.record.findings.filter(f => f.id === "bugs:off-by-one") : []);
+  // A new head: the approval records, and neither its report nor a resolve answers the debt.
+  expect(recordHubReview(input(next, nextUnits, { pr: 42 }), target(dir), "4.0.0").kind).toBe("recorded");
+  expect(lastFindings(dir).some(f => f.id === "bugs:off-by-one")).toBe(false);
+  expect(readLedger(dir).filter(event => event.type === "resolve")).toEqual([]);
+  expect(statements().map(f => f.disposition)).toEqual(["open"]);
+  expect(gateReport(dir, { head: next }).ok).toBe(true);
+  // The same head: the replacing record leaves it open too, and its own blocker still gates.
+  const same = fixture();
+  arevRecord(same.dir, same.head, same.units, 42, "src/a.ts", "pre_existing");
+  expect(recordHubReview(input(same.head, same.units, { pr: 42 }), target(same.dir), "4.0.0").kind).toBe("recorded");
+  expect(readLedger(same.dir).flatMap(event => event.type === "record" ? event.record.findings.filter(f => f.id === "bugs:off-by-one") : []).map(f => f.disposition)).toEqual(["open"]);
+  expect(readLedger(same.dir).filter(event => event.type === "resolve")).toEqual([]);
 });
 
 test("#2315: a core refusal reaches the caller with the ids and the next step, never the finding text, and appends no record", () => {

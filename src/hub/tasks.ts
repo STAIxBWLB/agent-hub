@@ -7724,19 +7724,22 @@ export class Tasks {
       if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
     };
     // An earlier verdict's record whose write failed is retried first, behind today's notice: its verdict is already on the board.
-    for (const item of queue) if (item !== input) {
-      this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
-        try { write(item); } catch (error) { failed.push(item); throw error; }
-      });
-    }
-    if (!coverageUnknown) {
-      try { write(input); } catch (error) {
-        if (error instanceof LedgerRefusal) throw error;
-        failed.push(input);
-        this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${input.head} was not written (the next verdict of this task retries it; arev record writes it by hand): ${error instanceof Error ? error.message : String(error)}`);
+    // #2315: a contract-4 refusal of today's verdict propagates, so the retry entries already collected are restored in a `finally`, never
+    // lost with the throw.
+    try {
+      for (const item of queue) if (item !== input) {
+        this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
+          try { write(item); } catch (error) { failed.push(item); throw error; }
+        });
       }
-    }
-    if (failed.length) this.ledgerPending.set(task.id, failed);
+      if (!coverageUnknown) {
+        try { write(input); } catch (error) {
+          if (error instanceof LedgerRefusal) throw error;
+          failed.push(input);
+          this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${input.head} was not written (the next verdict of this task retries it; arev record writes it by hand): ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    } finally { if (failed.length) this.ledgerPending.set(task.id, failed); }
     return rounds;
   }
 
