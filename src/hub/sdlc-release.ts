@@ -271,7 +271,7 @@ export type HotfixCause = "loss" | "security_privacy" | "upgrade_start_blocked" 
 export interface ReleaseTrainData {
   hotfix?: { cause: HotfixCause; reason: string };
   scope?: number[];
-  history: { at: number; by: string; event: "configured" | "cut" | "shipped"; scope?: number[]; ciRuns?: number; reviews?: number }[];
+  history: { at: number; by: string; event: "configured" | "cut" | "shipped"; scope?: number[]; ciRuns?: number; reviews?: number; personStep?: { instructed: true } }[];
 }
 export const RELEASE_TRAIN_HISTORY_LIMIT = 256;
 const HOTFIX_CAUSES: readonly string[] = ["loss", "security_privacy", "upgrade_start_blocked", "core_flow_no_workaround"];
@@ -301,9 +301,14 @@ export function releaseTrainData(input: unknown): ReleaseTrainData {
   // ponytail: 256 recorded train events; archive settled release evidence before increasing this ceiling.
   if (!Array.isArray(raw.history) || raw.history.length > RELEASE_TRAIN_HISTORY_LIMIT) throw new Error("release train: invalid history");
   result.history = raw.history.map(value => {
-    const row = trainObject(value); trainKeys(row, ["at", "by", "event", "scope", "ciRuns", "reviews"]);
+    const row = trainObject(value); trainKeys(row, ["at", "by", "event", "scope", "ciRuns", "reviews", "personStep"]);
     if (!Number.isSafeInteger(row.at) || (row.at as number) < 1 || (row.at as number) > 8_640_000_000_000_000 || typeof row.by !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(row.by) || !["configured", "cut", "shipped"].includes(String(row.event))) throw new Error("release train: invalid history event");
     const event: ReleaseTrainData["history"][number] = { at: row.at as number, by: row.by, event: row.event as "configured" | "cut" | "shipped" };
+    if (row.personStep !== undefined) {
+      const marker = trainObject(row.personStep); trainKeys(marker, ["instructed"]);
+      if (marker.instructed !== true || row.by === "user" || row.by === "hub" || row.event === "shipped") throw new Error("release train: invalid person step marker");
+      event.personStep = { instructed: true };
+    }
     if (row.scope !== undefined) event.scope = trainScope(row.scope);
     for (const key of ["ciRuns", "reviews"] as const) if (row[key] !== undefined) {
       if (!Number.isSafeInteger(row[key]) || (row[key] as number) < 0 || (row[key] as number) > 1_000_000) throw new Error("release train: invalid resource count");

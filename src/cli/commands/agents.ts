@@ -11,6 +11,7 @@ import { runAgentsAdd, runAgentsPresets } from "../agents-presets.ts";
 import { COMPAT, configuredCommands, newestVerifiedPiVersion } from "../../adapters/compat.ts";
 import { loadConfig } from "../../hub/config.ts";
 import type { CommandContext } from "../command-context.ts";
+import { recordPersonOpAudit } from "../identity-audit.ts";
 
 export function run(context: CommandContext) {
     const { args, cwd } = context;
@@ -22,7 +23,7 @@ export function run(context: CommandContext) {
   const commands = configuredCommands(loadConfig(cwd));
   // #1808 T5: the one network read, person-run (src/cli/identity.ts keeps an agent shell out of every `agents` form but a plain listing).
   if (args.includes("--latest")) return runAgentsLatest(args, commands, fail);
-  return runAgents(args, commands, fail);
+  return runAgents(args, commands, fail, (target) => recordPersonOpAudit(context.stateDir, "trust", context.conductorPeer ? "conductor" : "user", target));
 }
 
 function piReceiptSelector({ selector, cwd }: CommandContext): string | undefined {

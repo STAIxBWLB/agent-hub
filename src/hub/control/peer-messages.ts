@@ -37,6 +37,7 @@ export function peerTakeoverMessage(scope: DaemonScope, m: ControlMessage): void
   if (!peer || !claim) return void reply({ t: "peer_takeover", ok: false, error: "no eligible standby session is available; inspect ahub status and reconnect the intended standby session" });
   scope.revokeTerminalExecution(peerId);
   scope.startPeerTakeover(peer, claim);
+  scope.event({ type: "person_op", op: "takeover", actor: "user", target: peerId });
   return void reply({ t: "peer_takeover", ok: true, outcome: "requested", standbyId: claim.standbyId });
 }
 
