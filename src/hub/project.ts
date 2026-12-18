@@ -120,6 +120,12 @@ export function declaredStateDir(root: string, env: NodeJS.ProcessEnv = process.
   return stateDir;
 }
 
+/** A resolved project with the declaration applied: the per-root directory under the base outranks whichever registered row named the project. */
+export function withDeclaredState(context: ProjectContext, env: NodeJS.ProcessEnv = process.env): ProjectContext {
+  const declared = declaredStateDir(context.root, env);
+  return declared === undefined ? context : { root: context.root, stateDir: declared };
+}
+
 /** Resolve a project and accept an inherited state directory only with an ownership proof. */
 export function projectContext(cwd: string, env: NodeJS.ProcessEnv = process.env): ProjectContext {
   const root = projectRoot(cwd);

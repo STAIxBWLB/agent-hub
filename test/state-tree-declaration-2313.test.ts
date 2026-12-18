@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { launchLineProject } from "../src/cli/launch-line-project.ts";
 import { channelProjectBase } from "../src/hub/channel-project-base.ts";
 import { declaredStateDir, projectContext, realPath, STATE_BASE, STATE_TREE } from "../src/hub/project.ts";
 import { idFor } from "../src/hub/project-id.ts";
@@ -150,6 +151,20 @@ test("#2313 an explicit --project path with no declaration keeps the legacy pair
   expect(run.code).toBe(0);
   expect(auditRows(join(realPath(project), ".agenthub", "state"))).toHaveLength(1);
   expect(auditRows(custom)).toEqual([]);
+});
+
+test("#2313 a launch line resolved inside the tree takes the declared state, and the registered row's without it", () => {
+  const { tree, base, home, declared } = fixture();
+  const root = realPath(tree);
+  // The row names this root's own state directory, which a launch line handed the companion must not keep using.
+  const registeredState = new Registry(join(home, "registry.db")).register(root).stateDir;
+  const env = { AGENTHUB_HOME: home, ...declared }, wanted = { root, stateDir: join(realPath(base), idFor(root)) };
+  expect(launchLineProject(root, env)).toEqual(wanted);
+  expect(launchLineProject(idFor(root), env)).toEqual(wanted);
+  // Without the declaration the row answers as it always did, which is what every caller outside a declared tree keeps seeing.
+  expect(launchLineProject(root, { AGENTHUB_HOME: home }).stateDir).toBe(registeredState);
+  // A root no registry row names is still refused, declaration or not: the declaration picks a state directory, not a project.
+  expect(() => launchLineProject(join(tree, "plain", "deep"), env)).toThrow(/not a registered hub project/);
 });
 
 test("#2313 a channel process inside the tree keeps its own hub and never joins the caller's", () => {
