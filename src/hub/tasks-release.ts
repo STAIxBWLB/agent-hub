@@ -86,7 +86,7 @@ export class ReleaseDomain {
     try { return this.releaseList(by); }
     catch (error) {
       if (!this.host.isConductorRead(by)) throw error;
-      if (by !== USER && this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("release plan unavailable during a private turn");
+      if (by !== USER && this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("release plan unavailable during a private turn; run ahub release list after the turn");
     }
     return this.d.board.releases().map(release => {
       const shown = this.publicRelease(release);
