@@ -156,10 +156,14 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).
   On the person's instruction that conductor may also run the person's SDLC steps
   in its own session (`ahub sdlc accept`, `accept-departure`, `record`,
-  `release-assign`, `train`, `plan-review`), recorded under the conductor's name.
-  The grant needs a hub which announces `sdlc_person_steps`; on an older one
-  (0.66.0 included) the person runs those steps from a terminal and a conductor
-  on the newer CLI is refused before sending, so upgrade the hub first
+  `release-assign`, `train` (not `report`) and `plan-review`), recorded under the
+  conductor's name. `record`, `release-assign`, `train cut`, `train configure` and
+  `plan-review` need a hub which announces `sdlc_person_steps`; on an older one
+  (0.66.0 included) the person runs them from a terminal and a conductor on the
+  newer CLI is refused before sending, so upgrade the hub first. `accept` and
+  `accept-departure` send their own request and are admitted by the daemon's own
+  rule, so they keep working there, and `train report` is a console read outside
+  the grant
   ([person steps](docs/sdlc.md#spec-acceptance-481-s1)).
   With the lifecycle on, changes under `[security]` paths need a recorded security
   pass, and `ahub sdlc audit start|show` runs a read-only security audit with a
