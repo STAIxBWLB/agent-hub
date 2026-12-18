@@ -356,6 +356,8 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
       // #933: a console task op the conductor may run: admitted (role recheck and one audit row) before Tasks sees it; Tasks asks `operational` again.
       // #2252: an op that also has its own broader authority keeps it. A caller that is not the admitted conductor falls through to the
       // ordinary dispatch below (a configured planner's handoff, for example), where Tasks' own check decides and holds no conductor grant.
+      // ponytail: admission checks the conductor role and the public session only, as #2248 does; no receipt of the person's instruction is
+      // held, so a conductor call without one is not refused here. Upgrade: bind a target-bound instructed receipt at this admission (#2252).
       let admitted: (() => void) | undefined;
       try { admitted = ds.admitOperational(sock, CONDUCTOR_TASK_OPS[String(msg.op)]!); }
       catch (error) { if (!Object.hasOwn(CONDUCTOR_SHARED_TASK_OPS, String(msg.op))) return void reply({ t: "task", ...ds.operationalFailure(error) }); }

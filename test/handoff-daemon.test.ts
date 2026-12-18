@@ -998,7 +998,7 @@ test("#734 AC6: a catch-up reply with ok: false is a recorded failure with its c
 test("#2252: the configured conductor hands off, lists and syncs through the admitted task ops, and the origin records the conductor", async () => {
   const { a, b } = await pair({ a: { roles: { claude: ["conductor"], codex: ["implementer"] } } });
   const conductor = await a.connect({ role: "tools", peer: "claude" });
-  const created = body(await task(conductor, "hub_task_handoff", { project: b.id, title: "Conductor handoff", class: "implement", detail: "from the conductor's own instructed session" }));
+  const created = body(await task(conductor, "hub_task_handoff", { project: b.id, title: "Conductor handoff", class: "implement", detail: "from the conductor's own session" }));
   expect(created).toMatchObject({ project: b.id, task: 1 });
   const read = boardOf(b);
   try {
