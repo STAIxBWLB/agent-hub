@@ -7567,7 +7567,7 @@ export class Tasks {
         this.recordInLedger(task, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
       } catch (error) {
         if (!(error instanceof LedgerRefusal)) throw error;
-        throw new PreEffectToolRefusal(`the approval is not on the board: ${error.message}`);
+        throw new PreEffectToolRefusal(`the approval is not on the board: ${error.message}; answer the ids it names, then file the verdict again with hub_review`);
       }
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);

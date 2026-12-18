@@ -634,3 +634,23 @@ test("#2315: a core refusal reaches the caller with the ids and the next step, n
   expect(message).not.toContain("one past the end");
   expect(records()).toBe(before);
 });
+
+test("#2315 contract 4: a core refusal keeps the board in review and tells the reviewer the ids and what to file", async () => {
+  const { dir, head, units } = fixture();
+  const { board, tasks } = tasksFor(dir, { reviewLedger: (_t: unknown, i: HubReviewRecord) => {
+    expect(i.verdict).toBe("approved");
+    throw new LedgerRefusal("the AREV ledger refused the record (contract 4 refuses an approval while these blocking findings of PR 42 are open: bugs:off-by-one); next: answer each in the verdict with a disposition and its evidence",
+      "answer each in the verdict with a disposition and its evidence");
+  } });
+  const t = inReview(board, head);
+  board.update(t.id, "user", "fixture PR receipt", { sdlc: { stage: "review", pr: 42 } });
+  const before = JSON.stringify(board.get(t.id));
+  const error = await tasks.review("claude", t.id, "approved", "fine", undefined, undefined, { reviewed: units }).catch((e: Error) => e);
+  expect(error).toBeInstanceOf(PreEffectToolRefusal);
+  expect((error as Error).message).toContain("bugs:off-by-one");
+  expect((error as Error).message).toContain("hub_review");
+  // Nothing was written before the refusal: the board never says approved and no verdict was appended.
+  expect(JSON.stringify(board.get(t.id))).toBe(before);
+  expect(board.get(t.id)!.state).toBe("in_review");
+  expect(readLedger(dir).filter(event => event.type === "record")).toEqual([]);
+});
