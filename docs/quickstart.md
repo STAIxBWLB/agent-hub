@@ -134,6 +134,7 @@ Before rolling back to 0.64.0:
 
 - Remove the whole `[lean]` table from `.agenthub/sdlc.toml`. 0.64.0 refuses `sdlc.lean` as an unknown field and its daemon does not start, even with `mode = "off"`. Its `ahub bench` also refuses `--addon lean=on` and `lean=off`.
 - Replace a route that has a `profile` with a reviewed route without one, and check its candidates and tier defaults. 0.64.0 ignores `profile.targets` and its `available = false` marks, so it can select a model you held out.
+- Check the Antigravity version. The 0.64.0 CLI verifies 1.5.x releases only through 1.5.27. Its `ahub agy` refuses to start 1.5.30 unless you have trusted that exact version on this machine.
 - Recovery to a 0.64.0 daemon is refused once a peer recorded an observed turn on a lineage link, whether or not the client asked for turn fields, because 0.64.0 does not advertise `execution_lineage_turn`. Projects with only declared links can still be recovered.
 
 To shorten an existing project's managed instructions, preview with `ahub init --dry-run` and apply with `ahub init --yes`, as described under [Refresh project instructions](#refresh-project-instructions).
