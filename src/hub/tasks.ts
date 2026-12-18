@@ -5587,7 +5587,7 @@ export class Tasks {
       && !task.plan?.paths?.length && ["test", "review", "summarize", "triage", "plan"].includes(task.class);
     return lifecycleDisplay({ state: task.state, adopted, reviewRequired: !direct,
       approvedHead: adopted ? task.sdlc?.head : direct ? decision.requestHead : decision?.reviewedHead ?? task.sdlc?.reviewedHead,
-      latestHead: task.refs.commit, evidenceOnly }, task.sdlc, status, live ? "observed" : attempted ? "unavailable" : "not_read", live);
+      latestHead: direct ? this.reviewHead(task) : task.refs.commit, evidenceOnly }, task.sdlc, status, live ? "observed" : attempted ? "unavailable" : "not_read", live);
   }
 
   async lifecycleStatus(id: unknown, refresh = true): Promise<SdlcStatus> {

@@ -53,3 +53,42 @@ test("#2310 external merge after reviewerless completion uses only the completed
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+for (const field of ["head", "localHead"] as const) {
+  test(`#2310 reviewerless legacy done uses sdlc.${field} for the observed merge and display`, async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "legacy-completion-"));
+    const board = new Board(join(cwd, "board.db")), bus = new Bus({ batchMs: 0 });
+    const repo = "owner/repo", head = "e".repeat(40), other = "f".repeat(40);
+    try {
+      const tasks = new Tasks({ cwd, board, bus, project: "legacy", repository: repo,
+        routing: () => loadRouting(cwd), notify() {}, sdlc: { config: () => sdlcConfig({ mode: "advise", auto_merge: "off" }),
+          gh: async args => args[0] === "pr" ? { code: 0, stdout: JSON.stringify({
+            headRefOid: head, state: "MERGED", reviewDecision: "APPROVED", mergeCommit: { oid: other },
+            reviewRequests: [], files: [], changedFiles: 0, statusCheckRollup: [],
+          }) } : { code: 1, stdout: "" } } });
+      const { id } = board.propose("user", { class: "implement", title: "legacy direct completion" });
+      board.update(id, "user", "accepted", { owner: "codex", state: "in_progress", reviewer: null });
+      const done = board.update(id, "codex", "done", { state: "approved", sdlc: { repo, pr: 8, stage: "merge", [field]: head } });
+      expect(done.history.at(-1)?.requestHead).toBeUndefined();
+      expect(done.refs.commit).toBeUndefined();
+      expect(await tasks.captureExternalMerge(id)).toBe("merged");
+      const row = board.get(id)!;
+      expect(row.sdlc?.mergeReadback?.head).toBe(head);
+      const status = await tasks.lifecycleStatus(id, false);
+      expect(status.display).toEqual({ stage: "merged", next: "none", blockers: [], mergeCommit: other.slice(0, 12) });
+      expect(tasks.publicView(row).lifecycle).toMatchObject({ display: status.display });
+      expect(status.blockers).toContain("current PR evidence unknown");
+      for (const invalid of [
+        { ...row, sdlc: { ...row.sdlc!, [field]: undefined } },
+        { ...row, sdlc: { ...row.sdlc!, [field === "head" ? "localHead" : "head"]: other } },
+        { ...row, reviewer: "user" },
+        { ...row, history: row.history.filter(h => h.event !== "done") },
+        { ...row, history: row.history.map(h => h.event === "done" ? { ...h, requestHead: other } : h) },
+      ]) expect((tasks.publicView(invalid).lifecycle as SdlcStatus).display?.stage).not.toBe("merged");
+    } finally {
+      bus.closeJournal();
+      board.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+}
