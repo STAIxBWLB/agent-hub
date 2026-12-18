@@ -1,7 +1,7 @@
 // #1280: the write policy a managed native pre-tool hook (agy) applies before a call runs. The hub's own write rules
 // live here so the control handler keeps only the decision it sends back.
-import { isAbsolute, relative, resolve } from "node:path";
-import { shellCommandTargets, type ShellTarget } from "./shell-targets.ts";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { nativePath, shellCommandTargets, type ShellTarget } from "./shell-targets.ts";
 import { insideRoot, matchesPolicy, policyRealPath } from "./path-policy.ts";
 import { hardLinked, isAgentConfigPath, isHubWritePath, isInstructionPath } from "./permission-paths.ts";
 import { realPath } from "./project.ts";
@@ -15,6 +15,24 @@ const POLICY_READ_ONLY = "agent-hub policy: path is read-only; ask the person to
 const POLICY_UNVERIFIED = "agent-hub policy: target path could not be verified; inspect the target before retrying";
 const POLICY_SHELL_UNVERIFIED = "agent-hub policy: shell write targets could not be verified; inspect the target before retrying";
 
+// Resolve the existing directory before each parent step. The suffix after the last step may be a new file.
+// Keep the ordinary lexical spelling too, including names protected by the project even when aliased.
+function* nativeSpellings(absolute: string): Generator<string> {
+  const typed = resolve(absolute);
+  yield typed;
+  const parts = absolute.split(sep);
+  let base: string = sep, start = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] !== "..") continue;
+    if (i > start) base = realPath(join(base, parts.slice(start, i).join(sep)));
+    base = dirname(base);
+    start = i + 1;
+  }
+  if (!start) return;
+  const physical = join(base, parts.slice(start).join(sep));
+  if (physical !== typed) yield physical;
+}
+
 /**
  * #1280: one path judged against the hub's write policy. `write` is a target the call writes; `word` is only a word a
  * command names, so a protected match asks the person instead of denying a command that may only read it.
@@ -22,16 +40,19 @@ const POLICY_SHELL_UNVERIFIED = "agent-hub policy: shell write targets could not
 function nativeTargetReason(path: string, projectRoot: string, base: string, protectInstructions: boolean, readOnly: string[], mode: "write" | "word"): NativeWritePolicy | undefined {
   const decision = mode === "word" ? "force_ask" as const : "deny" as const;
   try {
-    const root = realPath(projectRoot), requested = resolve(base, path), lexical = relative(root, requested);
-    const resolvedTarget = policyRealPath(requested), canonical = relative(root, resolvedTarget);
+    const root = realPath(projectRoot);
     const inside = (rel: string) => rel !== "" && insideRoot(rel);
-    if (isHubWritePath(resolvedTarget) || (inside(lexical) && isHubWritePath(lexical)) || (inside(canonical) && isHubWritePath(canonical))) return { decision, reason: POLICY_PROTECTED };
-    // Before the outside-project return (#1280): an alias outside the project still writes the project's own file.
-    if (mode === "write" && hardLinked(resolvedTarget)) return { decision, reason: POLICY_HARD_LINK };
-    if (!inside(lexical) && !inside(canonical)) return undefined;
-    if ((inside(lexical) && isAgentConfigPath(lexical)) || (inside(canonical) && isAgentConfigPath(canonical))) return { decision, reason: POLICY_AGENT_CONFIG };
-    if (protectInstructions && ((inside(lexical) && isInstructionPath(lexical)) || (inside(canonical) && isInstructionPath(canonical)))) return { decision, reason: POLICY_INSTRUCTIONS };
-    if (matchesPolicy(root, requested, readOnly, true)) return { decision, reason: POLICY_READ_ONLY };
+    for (const requested of nativeSpellings(nativePath(base, path))) {
+      const lexical = relative(root, requested);
+      const resolvedTarget = policyRealPath(requested), canonical = relative(root, resolvedTarget);
+      if (isHubWritePath(resolvedTarget) || (inside(lexical) && isHubWritePath(lexical)) || (inside(canonical) && isHubWritePath(canonical))) return { decision, reason: POLICY_PROTECTED };
+      // An alias outside the project can still write the project's own file.
+      if (mode === "write" && hardLinked(resolvedTarget)) return { decision, reason: POLICY_HARD_LINK };
+      if (!inside(lexical) && !inside(canonical)) continue;
+      if ((inside(lexical) && isAgentConfigPath(lexical)) || (inside(canonical) && isAgentConfigPath(canonical))) return { decision, reason: POLICY_AGENT_CONFIG };
+      if (protectInstructions && ((inside(lexical) && isInstructionPath(lexical)) || (inside(canonical) && isInstructionPath(canonical)))) return { decision, reason: POLICY_INSTRUCTIONS };
+      if (matchesPolicy(root, requested, readOnly, true)) return { decision, reason: POLICY_READ_ONLY };
+    }
     return undefined;
   } catch {
     // A path the hub cannot resolve is unread in either mode: a write is denied, a command word asks (#1280 AREV round 3).
@@ -39,10 +60,15 @@ function nativeTargetReason(path: string, projectRoot: string, base: string, pro
   }
 }
 
-/** The shell's own cwd when the call reports one the hub can read literally, else the project root. */
-function nativeShellBase(input: Record<string, unknown>, projectRoot: string): string {
+/**
+ * The shell's own cwd when the call reports one the hub can read literally, else the project root. A call that REPORTS a cwd the hub cannot
+ * read (a substitution, a backtick, a relative or over-long value) answers `undefined`: judging its relative writes from the project root is
+ * the bypass AREV round 3 found (`unreadable-shell-cwd-uses-project-root`), so the line is unverified instead and asks.
+ */
+function nativeShellBase(input: Record<string, unknown>, projectRoot: string): string | undefined {
   const location = input.cwd ?? input.workdir;
-  return typeof location === "string" && isAbsolute(location) && location.length <= 4096 && !/[$`]/.test(location) ? resolve(projectRoot, location) : projectRoot;
+  if (location === undefined) return projectRoot;
+  return typeof location === "string" && isAbsolute(location) && location.length <= 4096 && !/[$`]/.test(location) ? location : undefined;
 }
 
 /**
@@ -54,6 +80,7 @@ function nativeShellBase(input: Record<string, unknown>, projectRoot: string): s
  */
 function nativeShellWriteReason(input: Record<string, unknown>, projectRoot: string, protectInstructions: boolean, readOnly: string[]): NativeWritePolicy | undefined {
   const base = nativeShellBase(input, projectRoot);
+  if (base === undefined) return { decision: "force_ask", reason: POLICY_SHELL_UNVERIFIED };
   const targets = shellCommandTargets("Bash", input, [base]);
   if (!targets) return { decision: "force_ask", reason: POLICY_SHELL_UNVERIFIED };
   // A target is judged under every cwd its line may have reached: an absolute one needs none, a relative one under an unsettled cwd

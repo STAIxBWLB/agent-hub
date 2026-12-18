@@ -646,7 +646,7 @@ function sequence(parsed: Command[], root: string, initial: string[], found: Set
  * policy read it. A `cd` retains both outcomes (it may fail, or sit in a pipeline or conditional branch); `pushd` and `popd` leave
  * the line's directory unknown.
  */
-export function stepCwd(cwd: Set<string>, command: Command): void {
+export function stepCwd(cwd: Set<string>, command: Command, resolveCwd: (base: string, target: string) => string = resolve): void {
   const [program, ...args] = unwrapped(command.words);
   const operands = args[0] === "--" ? args.slice(1) : args;
   const target = operands[0];
@@ -659,7 +659,7 @@ export function stepCwd(cwd: Set<string>, command: Command): void {
   for (const current of [...cwd]) {
     // A candidate the cap drops would take the line's real directory with it, so the new directory is not fully kept: unsettle instead.
     if (cwd.size >= 128) { unsettle(); return; }
-    cwd.add(current || isAbsolute(target) ? resolve(current, target) : "");
+    cwd.add(current || isAbsolute(target) ? resolveCwd(current, target) : "");
   }
 }
 function classify(command: Command, root: string, cwd: string[], found: Set<ActionClass>, depth = 0, floor?: FloorFacts): void {
