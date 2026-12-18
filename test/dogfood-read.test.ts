@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { dogfoodPiiInventory, dogfoodPrs, dogfoodTasks, readDogfood } from "../src/hub/dogfood-read.ts";
+import { formatDogfood } from "../src/hub/dogfood.ts";
+import { spawnMainCli } from "./helpers/cli-spawn.ts";
 import type { SdlcGh } from "../src/hub/sdlc.ts";
 
 // #1147: the scorecard read the newest 500 board rows with no window, so a board over 500 tasks never knew its PR flow.
@@ -163,5 +165,158 @@ test("a malformed receipt on an out-of-window row cannot break the linked-task r
     board(file, [...siblings(), { id: 4, created: 100, updated: 200, sdlc: "not json" }]);
     const r = dogfoodTasks(file, { since: 1000, until: 10000 }, [12]);
     expect(r.available).toBe(true); expect(r.data.map(t => t.id).sort()).toEqual([1, 2]);
+  } finally { f.close(); }
+});
+const offline: SdlcGh = async () => ({ code: 1, stdout: "" });
+
+test("ten newly created Pi cards retain distinct review and exit credit independently of PRs", async () => {
+  const f = fixture(), file = join(f.root, "hub.db");
+  try {
+    const accept = { event: "accepted", by: "pi" }, done = { event: "done", by: "pi" };
+    const approve = { event: "approved", by: "reviewer" }, changes = { event: "changes_requested", by: "reviewer" };
+    const manual = { event: "reassigned", by: "user", owner: "other", reason: "manual" };
+    const idle = { event: "reassigned", by: "hub", owner: "other", reason: "idle" };
+    const escalate = { event: "escalated", by: "hub", from: "pi", owner: "other", reason: "rejections" };
+    const cancel = { event: "cancelled", by: "user", supersededBy: "PRIVATE_REFERENCE" };
+    const redo = [accept, done, changes, { event: "reopened", by: "hub" }, done, approve];
+    const histories = [
+      [accept, ...redo], redo, redo, redo, [accept, done, approve],
+      [accept, done, manual, { event: "accepted", by: "other" }, { event: "done", by: "other" }, approve],
+      [accept, manual], [accept, done, changes, accept, done, changes, escalate],
+      [accept, { event: "idle sweep", by: "hub" }, idle], [accept, cancel],
+    ];
+    const row = (id: number, entries: object[], created = 1000): Row => ({
+      id, created, updated: 1500, sdlc: JSON.stringify({ repo: "org/repo", pr: 121212 }),
+      history: JSON.stringify(entries.map((entry, i) => ({ at: 1001 + i, note: "PRIVATE_NOTE", ...entry }))),
+    });
+    board(file, [...histories.map((h, i) => row(i + 1, h)),
+      row(11, [accept, done, approve], 999), // active in the window but created before it
+      { ...row(12, [{ event: "accepted", by: "hidden" }]), signals: '["pii_path"]' },
+      row(13, []), { ...row(14, [accept, done, { ...approve, at: 2001 }]), created: 2001 },
+    ]);
+    const db = new Database(file);
+    db.run("ALTER TABLE tasks ADD COLUMN class TEXT DEFAULT 'implement'");
+    db.run("ALTER TABLE tasks ADD COLUMN owner TEXT DEFAULT 'pi'");
+    db.run("ALTER TABLE tasks ADD COLUMN state TEXT DEFAULT 'approved'");
+    db.run("UPDATE tasks SET class='plan' WHERE id=5");
+    db.run("UPDATE tasks SET owner='other' WHERE id BETWEEN 6 AND 9");
+    db.run("UPDATE tasks SET state='proposed' WHERE id BETWEEN 7 AND 9");
+    db.run("UPDATE tasks SET state='cancelled' WHERE id=10");
+    db.close();
+    const report = await readDogfood(f.root, f.root, 1000, 2000, offline);
+    // Independent totals for the ten listed cases. Only cards 1-5 remain approved for Pi.
+    const expected = {
+      pi: { accepted: 10, submitted: 7, approvedStillOwned: 5,
+        firstVerdict: { approved: 1, changesRequested: 5, unknown: 1 },
+        approvedImplementations: 4, approvedImplementationsFirstChangesRequested: 4,
+        exits: { reassigned: 2, escalated: 1, idleSweep: 1, cancelledSuperseded: 1, cancelled: 0, unknown: 0 } },
+      other: { accepted: 1, submitted: 1, approvedStillOwned: 1,
+        firstVerdict: { approved: 1, changesRequested: 0, unknown: 0 },
+        approvedImplementations: 1, approvedImplementationsFirstChangesRequested: 0,
+        exits: { reassigned: 0, escalated: 0, idleSweep: 0, cancelledSuperseded: 0, cancelled: 0, unknown: 0 } },
+    };
+    expect(report.outcomes?.ownership).toMatchObject({ cards: 11, unknownHistory: 1, complete: true });
+    expect(report.outcomes?.ownership.byPeer).toEqual(expected);
+    for (const text of [JSON.stringify(report), formatDogfood(report).join("\n")]) {
+      expect(text).not.toMatch(/PRIVATE_|121212|hidden|org\/repo/);
+      expect(JSON.parse(text).outcomes.ownership.byPeer).toEqual(expected);
+    }
+  } finally { f.close(); }
+});
+
+test("retained refusals match each original only to a later completion on the same peer", async () => {
+  const f = fixture(), file = join(f.root, "hub.db");
+  try {
+    const db = new Database(file);
+    db.run(`CREATE TABLE deliveries (id TEXT, peer TEXT, state TEXT, created_at INTEGER, updated_at INTEGER,
+      failure_cause TEXT, originals TEXT, out_json TEXT, reason TEXT)`);
+    const insert = db.query("INSERT INTO deliveries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const add = (at: number, ids: string[], state = "completed", peer = "pi", updated = at, hidden = false) =>
+      insert.run("DELIVERY_" + at, peer, state, at, updated, state === "completed" ? null : "adapter refused",
+        JSON.stringify(ids.map(id => ({ id: "ORIGINAL_" + id, body: "PRIVATE_BODY", private: hidden }))),
+        '[{"from":"digest","body":"PRIVATE_OUTPUT"}]', "PRIVATE_REASON");
+    add(10, ["early"]);
+    add(20, ["a", "b", "a"], "discarded");
+    add(21, ["a", "early", "foreign", "late", "tie"], "failed");
+    add(21, ["tie"]);
+    add(22, ["a", "b", "another"]);
+    add(23, ["foreign"], "completed", "other");
+    add(24, ["late"], "completed", "pi", 101);
+    add(25, ["unmatched"], "failed", "other");
+    add(26, ["unmatched"], "completed", "other");
+    add(27, ["hidden"], "failed", "secretpeer", 27, true);
+    db.close();
+    const read = () => readDogfood(f.root, f.root, 1, 100, offline);
+    const report = await read();
+    const expected = {
+      pi: { refusedAttempts: 2, fullyMatchedAttempts: 1, refusedOriginals: 7, matchedOriginals: 3, unmatchedOriginals: 4 },
+      other: { refusedAttempts: 1, fullyMatchedAttempts: 1, refusedOriginals: 1, matchedOriginals: 1, unmatchedOriginals: 0 },
+    };
+    expect(report.outcomes?.retries).toMatchObject({ scope: "retained_journal", mayBePruned: true, complete: true, byPeer: expected });
+    expect(report.delivery.digests.value).toBe(10);
+    for (const text of [JSON.stringify(report), formatDogfood(report).join("\n")]) {
+      expect(text).not.toMatch(/PRIVATE_|DELIVERY_|ORIGINAL_|secretpeer|lost/i);
+      expect(JSON.parse(text).outcomes.retries.byPeer).toEqual(expected);
+    }
+    const prune = new Database(file);
+    prune.run("DELETE FROM deliveries WHERE created_at=22");
+    prune.close();
+    expect((await read()).outcomes?.retries).toMatchObject({ mayBePruned: true, byPeer: { pi: {
+      fullyMatchedAttempts: 0, unmatchedOriginals: 7,
+    } } });
+    const cap = new Database(file);
+    cap.run(`WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<10001)
+      INSERT INTO deliveries SELECT 'cap', 'pi', 'completed', 40, 40, NULL, '[{"id":"ORIGINAL_CAP"}]', '[]', NULL FROM nums`);
+    cap.close();
+    expect((await read()).outcomes?.retries).toMatchObject({ available: true, complete: false, byPeer: null });
+  } finally { f.close(); }
+});
+test("the CLI emits only the public peer summary in JSON and text when journal metadata is unavailable", async () => {
+  const f = fixture(), file = join(f.root, "hub.db"), now = Date.now() - 1000;
+  try {
+    board(file, [{ id: 881122, created: now, updated: now, history: JSON.stringify([
+      { at: now, by: "worker", event: "accepted", note: "PRIVATE_COMMENT" },
+      { at: now, by: "worker", event: "done", requestHead: "f".repeat(40) },
+    ]) }]);
+    const db = new Database(file);
+    db.run("ALTER TABLE tasks ADD COLUMN owner TEXT DEFAULT 'worker'");
+    db.run("ALTER TABLE tasks ADD COLUMN state TEXT DEFAULT 'approved'");
+    db.run("ALTER TABLE tasks ADD COLUMN class TEXT DEFAULT 'plan'");
+    db.close();
+    const env = { HOME: f.root, AGENTHUB_HOME: join(f.root, "hub"), AGENTHUB_PROJECT_DIR: f.root,
+      AGENTHUB_STATE_DIR: f.root, PATH: f.root, TERM: "dumb" };
+    for (const json of [true, false]) {
+      const result = await spawnMainCli(["report", "--dogfood", "--since", "7d", ...(json ? ["--json"] : [])],
+        { cwd: f.root, env }, 5000);
+      expect(result.code, result.stderr).toBe(0);
+      const outcomes = JSON.parse(result.stdout).outcomes;
+      expect(outcomes.ownership.byPeer.worker).toMatchObject({
+        accepted: 1, submitted: 1, approvedStillOwned: 1, firstVerdict: { unknown: 1 },
+      });
+      expect(outcomes.retries.byPeer).toBe(json ? null : "unknown");
+      expect(JSON.stringify(outcomes)).not.toMatch(/881122|PRIVATE_|f{40}/);
+    }
+  } finally { f.close(); }
+});
+test("a grouped refusal can match several completions, but none that preceded the refusal", async () => {
+  const f = fixture(), file = join(f.root, "hub.db");
+  try {
+    const db = new Database(file);
+    // Deliberately no output, body or reason columns. Use only retained metadata.
+    db.run(`CREATE TABLE deliveries (peer TEXT, state TEXT, created_at INTEGER, updated_at INTEGER,
+      failure_cause TEXT, originals TEXT)`);
+    db.run(`INSERT INTO deliveries VALUES
+      ('pi', 'failed', 1, 10, 'adapter refused', '[{"id":"a"},{"id":"b"}]'),
+      ('pi', 'completed', 2, 3, NULL, '[{"id":"a"}]'),
+      ('pi', 'completed', 11, 12, NULL, '[{"id":"b"}]'),
+      ('pi', 'failed', 13, 13, 'peer offline', '[{"id":"ignored"}]')`);
+    const read = async () => (await readDogfood(f.root, f.root, 1, 25, offline)).outcomes!.retries;
+    try {
+      expect((await read()).byPeer?.pi).toMatchObject({ refusedAttempts: 1, fullyMatchedAttempts: 0, unmatchedOriginals: 1 });
+      db.run(`INSERT INTO deliveries VALUES ('pi', 'completed', 14, 15, NULL, '[{"id":"a"}]')`);
+      expect((await read()).byPeer?.pi).toMatchObject({ refusedAttempts: 1, fullyMatchedAttempts: 1, unmatchedOriginals: 0 });
+      db.run(`UPDATE deliveries SET originals='[{"id":null}]' WHERE created_at=14`);
+      expect(await read()).toMatchObject({ complete: false, byPeer: null });
+    } finally { db.close(); }
   } finally { f.close(); }
 });

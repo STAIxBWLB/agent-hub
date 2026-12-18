@@ -315,7 +315,7 @@ agent-hub is developed with agent-hub. This page lists every feature, whether it
 | Observed model per turn (#1402 T1 to T5) | source and fixture coverage after merge and release; the running hub reports it after upgrade and restart. Live per-agent ids are unrecorded (no model call was made for it), so each agent's source below is from its native schema or the repo's receipts | the share of approved tasks whose owner model is known at `served` or `session` grade: `ahub research` prints `owner model known (served or session): N of M tasks`, and `by model` stops reading `unknown` for them (a `configured` grade counts as a model but not toward that share). `ahub status` and `ahub model list` show the last observed model with its grade (`observed (served)` / `observed (session)`) in place of `not reported` when no override, instance, launch or native baseline model is known. Sources: Codex thread/start and `model/rerouted`, Claude print `modelUsage`, ACP `currentModelId`, Pi `get_state`, Antigravity hook `modelName`; records written before #1402 stay `unknown` until `ahub research backfill` |
 | Edit-governance factorial analysis (#1556 T4) | fixture coverage; available after release, with no live arm selection | compare known and unknown edit-rate groups and 2x2 contrasts; `quality.json` reports cost per verified success unknown until component costs are measured |
 | Edit governance counts (#1556 T2) | runs on this repository once `research.enabled` is on and the hub restarts; source and fixture coverage only until then | `quality.json` `fields["edits.editTool.total"]`: `n` records and how many are `unknown` (tree_only or no evidence); a read-only turn adds no `edits` field |
-| Dogfood scorecard (#687) | on after release; read-only weekly receipt | `ahub report --dogfood --since 7d --json`; bounded evidence and explicit unknowns |
+| Dogfood scorecard (#687, #2273) | Weekly receipt in use. Peer outcomes have fixture coverage only. | `ahub report --dogfood --since 7d --json` shows accepted, submitted and approved cards by peer alongside retained refusal matches. |
 | Claim verdicts and fact_check provenance (#901) | source/fixture coverage; the live research pilot (a person entering verdicts with `ahub task claim`) remains unverified | `ahub report --dogfood` research rows: `claims.reachedPersonVerdict`, per-slot `personVerdict`/`modelLabel`/`agreement`, `factCheck.selection`/`passed`/`failed`/`missingKeysPerRun`; null until a verdict or a keyed check is recorded |
 | Claim evidence links and synthesis readiness (#931 T1-T3) | source/isolated fixtures after merge; this dev-profile repository publishes no evidence writer and has no live research evidence pilot | Unicode scalar offsets, complete/version-bound projections, duplicate-origin groups and private-upgrade readback; explicit offline manifests bind registered artifact hashes and the complete latest-link inventory; ready-then-new-counterevidence, changed claims/projections/artifacts, missing judgments, open/withdrawn historical contradictions, person disposition and privacy-race fixtures; separate citation/provenance/judgment statuses never certify truth; live research acceptance remains unverified |
 | Research campaigns (#930 T1) | source and CPU-only fixtures; no real campaign here; the public study CLI and tools are the T3 row below | draft versus child counts, stable unit/task ids across approved revisions and restart, intake reuse, stale role/source/revision refusals, private views, rollback and research_records recovery floors; no live/model receipt claimed |
@@ -405,3 +405,38 @@ Run `ahub report --dogfood --since 7d --json` against this repository's own hub 
 - Digest and held counts describe retained journal rows created in the window. The journal prunes terminal rows, so these are not historical totals. It does not record the first delivery timestamp: `updatedAt` must not be used as delivery latency.
 - Control latency, connection timeouts, CPU/RSS history, actual snapshot exhaustion totals and the adjudicated real-blocker rate currently have no durable source and remain unknown. Snapshot budget notices count one log diagnostic per affected burst. Error classes and advise-gate matches are fixed-pattern log counts; no raw line is exported.
 - Adoption row ids are the 1-based table-row order in this document at the feature-table source commit recorded in the receipt. A matching event is evidence of that leg's use, not proof that the entire feature was enabled or correct. Rows without a dedicated observable leg stay unknown.
+### Peer outcomes (#2273)
+
+Run `ahub report --dogfood --since 7d` with or without `--json`. The report uses
+the inclusive `since` and `until` timestamps at the top of the receipt. Compare
+these counts within the same window. They do not rank peers or trigger retries.
+
+- `outcomes.ownership.cards` counts public cards created in the window. Older
+  cards active in the window still inform the existing flow metrics. A shared
+  PR leaves each card distinct. A peer gets one acceptance per card and one
+  submission if it filed `done` in an accepted ownership period. A later
+  acceptance or re-file cannot add another count. Several peers can accept the
+  same card, so their counts need not sum to the number of cards.
+- `firstVerdict` splits submitted cards by the first filing's review. An absent
+  verdict, including direct approval without a reviewer, is unknown. A handoff
+  clears the pending review. A verdict for a different recorded head cannot
+  settle it. `approvedStillOwned` counts cards approved with that peer still
+  responsible at the cutoff. The two implementation counts show how many
+  such cards had class `implement` and how many of those first needed changes.
+- `exits` describes the last accepted period per peer and card. Explicit manual
+  reassignment, escalation, idle reassignment and cancellation are separate.
+  A cancellation with a public replacement reference is `cancelledSuperseded`.
+  A sweep warning alone is not a move. Unclear departures go to `unknown`,
+  and `unknownHistory` counts cards with missing or ambiguous evidence.
+- `outcomes.retries` covers retained rows created in the window with a terminal
+  state observed by the cutoff. A failed or discarded row marked `adapter refused`
+  is one refused attempt. Count each distinct original once per attempt. An
+  original matches only a completed row for the same peer created strictly
+  after the refused row's last transition. Several completions can cover a group. `fullyMatchedAttempts` requires
+  all its originals. Unmatched means no match was observed in retained rows.
+- `mayBePruned` is always true. Even a complete read cannot recover pruned
+  rows. Groups containing private envelopes are withheld. The reader projects
+  original IDs inside SQLite, never delivery text. It caps the read at 10,000
+  candidate rows, 256 KiB per originals cell and 16 MiB total. A missing or
+  incomplete source leaves that breakdown unknown. The other breakdown and the
+  existing PR, cost, digest and held counts use their own evidence.
