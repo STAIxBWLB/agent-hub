@@ -122,7 +122,7 @@ import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
 import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord, type OfflineEpisode } from "./task-sweep.ts";
-import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
+import { CiWatchers, ciWatchStatusKey, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcReceipt, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { SkillObserver } from "./skill-observer.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
@@ -7060,7 +7060,8 @@ export class Tasks {
 
   private ciWatchCurrent(watch: CiWatch): boolean {
     const task = this.d.board.get(watch.id), target = task && this.ciWatchTarget(task);
-    return !!target && target.created === watch.created && target.head === watch.head && target.repo === watch.repo && target.pr === watch.pr && target.phase === watch.phase;
+    return !!task && !!target && watch.created !== undefined && target.phase === watch.phase
+      && ciWatchStatusKey(task, target.repo, target.pr, target.head) === ciWatchStatusKey({ id: watch.id, created: watch.created }, watch.repo, watch.pr, watch.head);
   }
 
   private async retryCiShard(watch: CiWatch, retry: CiShardRetry, completed: boolean, mergeable: boolean): Promise<CiRetryDecision> {
