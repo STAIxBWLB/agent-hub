@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
 import { dogfoodScorecard, dogfoodSince, formatDogfood, source, missing, type DogfoodInput } from "../src/hub/dogfood.ts";
+import { cardOutcome } from "../src/hub/dogfood-outcomes.ts";
+import type { HistoryEntry } from "../src/hub/board.ts";
 import { dogfoodLines, dogfoodEvents, dogfoodTasks, dogfoodPrs, dogfoodFeatures, dogfoodJournal, readDogfood } from "../src/hub/dogfood-read.ts";
 import type { StampedEvent } from "../src/hub/events.ts";
 import type { SdlcGh } from "../src/hub/sdlc.ts";
@@ -298,4 +300,49 @@ test("same-head manual dispatch runs never count as pull-request CI",async()=>{
   leak=true;const i=input();i.since=1000;i.until=10000;i.prs=await collect();
   expect(i.prs.complete).toBe(false);
   expect(dogfoodScorecard(i).flow.prs[0]).toMatchObject({ciRuns:null,ciReruns:null,firstPassCi:null,sameHeadReruns:null});
+});
+test("one credit per peer and card, no verdict across handoffs, heads or cutoff", () => {
+  const first = "a".repeat(40), second = "b".repeat(40);
+  const history: HistoryEntry[] = [
+    { event: "accepted", by: "pi", at: 1 },
+    { event: "done", by: "pi", at: 2, requestHead: first },
+    { event: "reassigned", by: "user", at: 3, owner: "other", reason: "manual" },
+    { event: "accepted", by: "other", at: 4 },
+    { event: "approved", by: "reviewer", at: 5, reviewedHead: first },
+    { event: "done", by: "other", at: 6, requestHead: second },
+    { event: "approved", by: "reviewer", at: 7, reviewedHead: first },
+    { event: "changes_requested", by: "reviewer", at: 8, reviewedHead: second },
+    { event: "approved", by: "reviewer", at: 11, reviewedHead: second },
+  ];
+  const score = (entries: HistoryEntry[]) => {
+    const tasks = source([{ id: 121212, pii: false, history: [], outcome: cardOutcome(entries, 10, true) }]);
+    return dogfoodScorecard({ ...input(), until: 10, tasks, outcomes: { tasks, attempts: missing([]) } }).outcomes!.ownership;
+  };
+  expect(score(history)).toMatchObject({ cards: 1, unknownHistory: 1, byPeer: {
+    pi: { accepted: 1, submitted: 1, approvedStillOwned: 0, exits: { reassigned: 1 }, firstVerdict: { unknown: 1 } },
+    other: { accepted: 1, submitted: 1, approvedStillOwned: 0, firstVerdict: { changesRequested: 1 } },
+  } });
+  expect(score([...history.slice(0,8),
+    { event: "reassigned", by: "user", at: 9, owner: "pi", reason: "manual" },
+    { event: "accepted", by: "pi", at: 9 },
+    { event: "approved", by: "reviewer", at: 10 },
+  ]).byPeer?.pi).toMatchObject({ accepted: 1, submitted: 1, approvedStillOwned: 0, exits: { reassigned: 0 } });
+  expect(score([{ event: "accepted", by: "pi", at: 1 }, { event: "reassigned", by: "hub", at: 2, note: "idle sweep" }]))
+    .toMatchObject({ unknownHistory: 1, byPeer: { pi: { exits: { unknown: 1, idleSweep: 0 } } } });
+  expect(score([])).toMatchObject({ cards: 1, unknownHistory: 1, byPeer: {} });
+});
+
+test("unavailable or incomplete outcome sources preserve unknown in both formats", async () => {
+  const f = fixture();
+  try {
+    const absent = await readDogfood(f.root, f.root, 0, 100, async () => ({ code: 1, stdout: "" }));
+    expect(absent.outcomes).toMatchObject({
+      ownership: { available: false, cards: null, byPeer: null },
+      retries: { available: false, byPeer: null },
+    });
+    const limited = dogfoodScorecard({ ...input(), outcomes: { tasks: source([], false), attempts: source([], false) } });
+    expect(limited.outcomes?.ownership.byPeer).toBeNull();
+    expect(limited.outcomes?.retries.byPeer).toBeNull();
+    expect(formatDogfood(limited).join("\n")).toContain('"byPeer": "unknown"');
+  } finally { f.close(); }
 });
