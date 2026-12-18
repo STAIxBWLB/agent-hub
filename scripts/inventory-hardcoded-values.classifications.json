@@ -2373,7 +2373,7 @@
   "src/hub/kimi-usage.ts:observeReviewer:inline:counters.reduce=0#0": "operational",
   "src/hub/lean-quality-delta.ts:MARKER_BYTES:constant:MARKER_BYTES=400#0": "contract",
   "src/hub/lean-review.ts:DELTA_LIMIT:constant:DELTA_LIMIT=64#0": "operational",
-  "src/hub/lifecycle-display.ts:lifecycleDisplay:inline:commit.slice=12#0": "contract",
+  "src/hub/lifecycle-display.ts:mergeCommit:inline:commit.slice=12#0": "contract",
   "src/hub/lifecycle-schema.ts:activeLifecycle:inline:ControlClient.connect=1000#0": "operational",
   "src/hub/lifecycle-schema.ts:activeLifecycle:inline:stages.length > 32=32#0": "contract",
   "src/hub/lifecycle.ts:<anonymous>:inline:(error as Error).message.slice=160#0": "safety floor",
