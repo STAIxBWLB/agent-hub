@@ -191,7 +191,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -222,7 +222,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded"): Promise<void> {
   const reviewFile = fileURLToPath(import.meta.resolve("@staix/agent-review/core"));
   cpSync(dirname(dirname(reviewFile)), join(install, "node_modules", "@staix", "agent-review"), { recursive: true });
   mkdirSync(join(cwd, ".agenthub"));
-  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
+  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ ...(mode === "stamp" ? { roles: { claude: ["conductor"] } } : {}), memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
   writeFileSync(join(cwd, ".agenthub/routing.toml"), readFileSync(join(repo, "templates/routing.toml"), "utf8").replace('pii = "local_only"', 'pii = "off"').replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"'));
   const keys = ["HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"] as const, previous = keys.map(key => process.env[key]);
   Object.assign(process.env, { HOME: home, CLAUDE_CONFIG_DIR: config, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem") });
@@ -292,6 +292,53 @@ async function instructedE2E(mode: "main" | "slow" | "bounded"): Promise<void> {
         writeFileSync(transcript, JSON.stringify({ type: "user", uuid: crypto.randomUUID(), sessionId: session, promptId, version: "2.1.329", timestamp: new Date(created + 1).toISOString(), cwd, isSidechain: false, origin: { kind: "human" }, message: { role: "user", content: `<command-message>agent-hub:ahub</command-message>\n<command-name>/agent-hub:ahub</command-name>\n<command-args>${command}</command-args>` } }) + "\n");
         await Bun.sleep(5);
       };
+      if (mode === "stamp") {
+        const { hubGitSync } = await import("../src/hub/git.ts");
+        const { runSpecsStampPlan } = await import("../src/cli/specs.ts");
+        const { parseSpecsConfig } = await import("../src/hub/specs-config.ts");
+        const git = (...args: string[]) => {
+          const r = hubGitSync(["-C", cwd, ...args], { encoding: "utf8", timeout: 3000 });
+          expect(r.status, r.stderr).toBe(0);
+          return r.stdout.trim();
+        };
+        const source = join(cwd, "source.ts"), doc = join(cwd, "design.md");
+        writeFileSync(source, "export const a = 1;\n");
+        writeFileSync(doc, "---\nid: product\ntype: goal\ntitle: Product\npaths: [source.ts]\n---\nDesign.\n");
+        git("add", "source.ts", "design.md");
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "review");
+        const head = git("rev-parse", "HEAD"), before = readFileSync(doc, "utf8");
+        const preview: string[] = [];
+        expect(runSpecsStampPlan(["product"], cwd, parseSpecsConfig(undefined), {
+          out: line => preview.push(line), error: line => { throw new Error(line); },
+        })).toBe(0);
+        const digest = preview.join("\n").match(/plan digest: ([a-f0-9]{64})/)![1]!;
+        const command = "run specs stamp --apply " + digest + " product";
+        const execute = () => tools.request({ t: "instruction_execute", session }, 15000);
+        // Stop on the first current() check following the initial grant. The child must not write.
+        const store = captured!, current = store.exactCurrent.bind(store);
+        let stopped = false;
+        store.exactCurrent = (id, now) => {
+          if (readFileSync(join(stateDir, "hub.log"), "utf8").includes("specs stamp authorized:")) {
+            stopped = true;
+            store.stop(session);
+          }
+          return current(id, now);
+        };
+        try {
+          await typed(command);
+          expect((await execute()).ok).toBe(false);
+          expect(stopped).toBe(true);
+          expect(readFileSync(doc, "utf8")).toBe(before);
+        } finally { store.exactCurrent = current; }
+        await typed(command);
+        const granted = await execute();
+        expect(granted.ok, JSON.stringify(granted)).toBe(true);
+        expect(granted.output).toContain(head);
+        expect(granted.output).toContain("run by claude");
+        expect(readFileSync(doc, "utf8")).toContain("verified-against: " + head);
+        expect((await execute()).ok).toBe(false);
+        return;
+      }
       const countTasks = () => { const current = new Board(join(stateDir, "hub.db")); try { return current.list().length; } finally { current.close(); } };
       // ponytail: the two legs that wait out SCREEN_TIMEOUT_MS (8 s each) run in their own tests on the same fixture, so each fits its 30 s budget on a slow runner; upgrade: an injectable screen timeout in the daemon would remove the real wait.
       if (mode === "slow") {
@@ -683,6 +730,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded"): Promise<void> {
   }
 }
 
+test("#2253 the daemon revokes and commits distinct stamp receipts over inherited IPC", () => instructedE2E("stamp"), 20000);
 test("the daemon executes confirmed exact and intent commands through its inherited installed CLI socket", () => instructedE2E("main"), 30_000);
 test("the daemon admits a slow but clear privacy screen through its inherited installed CLI socket", () => instructedE2E("slow"), 30_000);
 test("the daemon bounds a hung privacy screen through its inherited installed CLI socket", () => instructedE2E("bounded"), 30_000);

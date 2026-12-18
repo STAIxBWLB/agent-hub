@@ -3498,6 +3498,22 @@ it adds or refreshes the block when specs are on and removes it when they are of
 the markers is never touched. A block with only one of its two markers is
 refused, naming the cause, and nothing is written.
 
+Run `ahub specs stamp-plan <id-or-document...>` to preview the full HEAD, each
+document, its covered paths and proposed stamp, and a digest. Preview writes
+nothing. Use up to 32 distinct plain names. For names the exact instruction
+cannot carry, use the ordinary terminal command below.
+
+After reviewing that revision and those documents, the person may type
+`/agent-hub:ahub run specs stamp --apply <digest> <id-or-document...>` in
+the unique configured conductor's managed Claude session in the same worktree.
+The skill invokes `ahub instructed run` with no arguments. The daemon takes
+the operands from the confirmed instruction. It rechecks HEAD, coverage,
+clean sources, the current grant and all named bytes before the first write.
+Changing one input refuses the batch. A new confirmation of the same result
+writes nothing. The output and audit identify the conductor, receipt and full
+revision. This records document review only. Issue acceptance uses
+`ahub sdlc accept`. In this repository, refresh stamps only in release PRs.
+
 `ahub specs stamp <id-or-document...> [--yes]` is a person's record that they
 reviewed a spec or a stamped document against HEAD. It is person only: an agent
 identity is refused before the command runs (it is a console command, and
