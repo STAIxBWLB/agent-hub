@@ -4095,6 +4095,14 @@ moves, reviews and assignments are recorded at `fyi` weight (no turn), at most
 once per planner per ten minutes. A newer notice replaces an unsettled copy, and
 the hub's own bookkeeping tells nobody.
 
+The notice labels the board revision. For `hub_plan_review`, copy the open
+task's `planningRevision` into `revision`, including zero. Read it on the
+corresponding `hub_planner_groom` item, in `hub_task_show` or in
+`hub_task_list` with `ids` or `detail: true`. The flow counter records
+history length. An offer records the flow counter at assignment. Neither
+counter tracks changes to the plan. When the hub reports a newer planning
+revision, read the changed task before reviewing it again.
+
 A task write also wakes the task's rostered planners when it frees capacity or
 releases backlog work (#785): a lower WIP for the owner or reserved peer adds a
 `capacity_released: <peer> WIP <n>; reserved ready #<id>|none` line, and an

@@ -8,6 +8,8 @@ agent-hub is developed with agent-hub. This page lists every feature, whether it
 
 ## Coordination
 
+For a planner notice, compare `planningRevision` on a public grooming item with the same task in `hub_task_show` and detailed `hub_task_list` (#2300). Count mismatches on unchanged tasks, including omitted zeroes. The expected count is zero.
+
 | Feature | State here | Measured by |
 | --- | --- | --- |
 | Suite launch governor (#1970) | Offline fixtures. Available after release with agent-suite v0.1.20 or later and governor settings enabled. | Compare native launch settings and the active account in `ahub status --json`. Count launch fallback and protected-setting notices. |
