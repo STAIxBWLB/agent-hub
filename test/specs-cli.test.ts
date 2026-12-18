@@ -152,3 +152,16 @@ test("actual agent-shell specs check succeeds offline without daemon output", ()
   const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "specs", "check"], { cwd: root, env, stdout: "pipe", stderr: "pipe", timeout: 10_000 });
   expect(result.exitCode).toBe(0); expect(result.stdout.toString()).toBe(""); expect(result.stderr.toString()).toBe("");
 });
+test("#2253 stamp-plan and apply separate usage failures from operational refusals", async () => {
+  const { root } = fixture();
+  const { spawnMainCli } = await import("./helpers/cli-spawn.ts");
+  const env = { HOME: root, PATH: process.env.PATH, AGENTHUB_HOME: join(root, "hub"), TERM: "dumb" };
+  for (const args of [["stamp-plan"], ["stamp-plan", "--unknown"], ["stamp", "--apply", "bad", "core"],
+    ["stamp", "--apply", "f".repeat(64), "core", "--yes"]]) {
+    const result = await spawnMainCli(["specs", ...args], { cwd: root, env }, 4000);
+    expect(result.code, result.stderr).toBe(2);
+    expect(result.stderr).toContain("ahub: usage:");
+  }
+  const refused = await spawnMainCli(["specs", "stamp", "--apply", "f".repeat(64), "core"], { cwd: root, env }, 4000);
+  expect(refused.code).toBe(1);
+}, 20000);

@@ -171,3 +171,14 @@ test("the owner can acknowledge an unchanged spec over control without re-filing
   expect(after.history.at(-1)).toMatchObject({ event: "spec acknowledged" });
   expect((await codex.request({ t: "task", op: "hub_task_done", args: { ...done, spec_ack } })).error).toContain("different full head SHA");
 });
+test("#2253 a console or tools socket cannot authorize or commit a stamp", async () => {
+  const { connect, root, head } = await project();
+  const spec = join(root, "docs/design/bus.md"), before = readFileSync(spec);
+  for (const client of [await connect("console"), await connect("tools", "claude")]) {
+    for (const recheck of [false, true]) {
+      const result = await client.request({ t: "specs", op: "authorize", documents: 1, digest: "e".repeat(64), head, recheck });
+      expect(result.ok).toBe(false);
+    }
+  }
+  expect(readFileSync(spec)).toEqual(before);
+});

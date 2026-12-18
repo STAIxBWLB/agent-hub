@@ -66,4 +66,11 @@ and the CLI, preserving unknown evidence and count-only private membership
 
 Product evidence separates source/fixture coverage from installed-hub and native use. The [dogfood scorecard](../dogfood.md) records which features actually run here and the metric that demonstrates them; unverified use stays unverified ([#687](https://github.com/STAIxBWLB/agent-hub/issues/687)).
 
+The scorecard reports each public card once for each peer that accepted it. A
+handoff ends that peer's review period. The first verdict on a submission and
+approval while still owning the card answer different questions. Separately,
+a refused attempt can have a later completed delivery for some or all of its
+originals. Retained rows cannot prove loss. Both projections are read-only and
+publish counts by peer without task or envelope identifiers ([#2273](https://github.com/STAIxBWLB/agent-hub/issues/2273)).
+
 The design-spec pilot began with this goal, the architecture and the bus, task-board and adapters modules. The current inventory under `docs/design/` also covers CLI output, execution references, guidance experiments and probes, model routes, the roadmap and supervision. Its four-week report targets at least 70% of PRs touching pilot paths also updating the owning spec, zero schema errors on main and zero stale documents after release review/restamping. Notice noise and contradictions are recorded before recommending broader coverage or require mode. These are pilot targets, not results established by this draft ([#1064](https://github.com/STAIxBWLB/agent-hub/issues/1064)).

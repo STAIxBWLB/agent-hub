@@ -679,6 +679,43 @@ test("#1280 agy checks input redirects like other named paths and still denies p
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("#1280 agy preserves links before parent traversal in native targets, shell cwd and literal cd", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-parents-"));
+  try {
+    mkdirSync(join(dir, "locked", "child"), { recursive: true });
+    mkdirSync(join(dir, "safe", "child"), { recursive: true });
+    symlinkSync(join(dir, "locked", "child"), join(dir, "link"));
+    symlinkSync(join(dir, "safe", "child"), join(dir, "ordinary"));
+    const readOnly = ["locked/new.txt", "typed.txt"];
+    const shell = (command: string, cwd = dir) => nativeProtectedWriteReason("Bash", { command, cwd }, dir, false, readOnly)?.decision;
+    // Leave the suffix missing and preserve the raw parent components all the way to the policy.
+    const target = "link/../new.txt";
+    expect(nativeProtectedWriteReason("Write", { file_path: target }, dir, false, readOnly)?.decision).toBe("deny");
+    expect(nativeProtectedWriteReason("Edit", { file_path: `${dir}/${target}` }, dir, false, readOnly)?.decision).toBe("deny");
+    expect(shell("printf x >> ../new.txt", join(dir, "link"))).toBe("deny");
+    expect(shell("printf x >> new.txt", `${dir}/link/..`)).toBe("deny");
+    expect(shell("cd link/.. && printf x >> new.txt")).toBe("deny");
+    expect(shell("cd link && printf x >> ../new.txt")).toBe("deny");
+    expect(shell("cat < link/../new.txt")).toBe("force_ask");
+    expect(shell("printf x >> ordinary/../typed.txt")).toBe("deny");
+    expect(shell("printf x >> ordinary/../new.txt")).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 agy asks before a builtin wrapper can hide a change of directory", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-builtin-"));
+  try {
+    mkdirSync(join(dir, "sub"));
+    for (const command of [
+      "builtin cd sub && printf x >> ../GEMINI.md",
+      "command builtin cd sub && printf x >> ../ro.txt",
+      "sh -c 'builtin cd sub && printf x >> ../.agents/config'",
+    ]) {
+      expect(nativeProtectedWriteReason("Bash", { command }, dir, true, ["ro.txt"])?.decision, command).toBe("force_ask");
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("#1280 shell cwd: a literal cd past the candidate cap asks instead of dropping the new directory", () => {
   const dir = mkdtempSync(join(tmpdir(), "agy-cwd-cap-"));
   try {
@@ -689,5 +726,24 @@ test("#1280 shell cwd: a literal cd past the candidate cap asks instead of dropp
     // Under the cap the shape is unchanged: the cd is kept and the target is judged where it lands.
     expect(shellCommandTargets("Bash", { command: "cd sub && printf x >> t.txt" }, [dir])?.writes).toEqual([{ target: "t.txt", cwds: [dir, `${dir}/sub`] }]);
     expect(nativeProtectedWriteReason("Bash", { command: "cd sub && printf x >> t.txt" }, dir, false, [])).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#1280 agy asks when the shell's own cwd cannot be read, instead of judging from the project root", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-cwd-"));
+  try {
+    const shell = (cwd: string | undefined, command: string) => nativeProtectedWriteReason("Bash", cwd === undefined ? { command } : { command, cwd }, dir, false, []);
+    // A reported cwd the hub cannot read is unverified: the relative write is not silently re-based onto the project root.
+    for (const cwd of [`${dir}/$sub`, `${dir}/` + "`sub`", "sub", `${dir}/${"x".repeat(5000)}`])
+      expect(shell(cwd, "printf x >> anywhere.txt")?.decision, cwd).toBe("force_ask");
+    // Under a readable cwd the same line is ordinary and passes, so the refusal is about the unreadable cwd alone.
+    expect(shell(dir, "printf x >> anywhere.txt")).toBeUndefined();
+    expect(shell(join(dir, "sub"), "printf x >> anywhere.txt")).toBeUndefined();
+    // No reported cwd keeps the documented default: the project root.
+    expect(shell(undefined, "printf x >> .git/config")?.decision).toBe("deny");
+    // The whole line asks, absolute targets included: an unreadable cwd is unverified, and asking never writes. It never allows either,
+    // so the fail-closed direction holds even where a readable cwd would have denied the same absolute target.
+    expect(shell(`${dir}/$sub`, `printf x >> ${dir}/.git/config`)?.decision).toBe("force_ask");
+    expect(nativeProtectedWriteReason("Bash", { command: `printf x >> ${dir}/.git/config`, cwd: dir }, dir, false, [])?.decision).toBe("deny");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

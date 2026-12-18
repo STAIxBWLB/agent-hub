@@ -612,6 +612,18 @@ test("the gate note carries fixed text for known causes, never the reviewer's ca
   expect(note).not.toContain("SECRET REVIEWER PROSE");
 });
 
+test("#2260 a blocked GitHub approval gives the next step without offering a hub override", async () => {
+  const { board, reviewer, settle, notices } = await rig({ apply: async () => {
+    throw new Error("GitHub review approval missing. Request approval from a non-author account");
+  } });
+  reviewer.request(board.get(1)!); await settle();
+  const notice = notices.find(line => line.includes("could not be applied"));
+  expect(notice).toContain("non-author");
+  expect(notice).toContain("ahub sdlc status 1");
+  expect(notice).not.toContain("hub_review");
+  expect(board.get(1)!.state).toBe("in_review");
+});
+
 test("a security pass that is unknown (unreadable inventory) stays on the retry notice, not the person route", async () => {
   const { board, reviewer, settle, notices } = await rig({ apply: async () => { throw new Error("security pass applicability unknown: the PR file inventory is incomplete or unreadable; fix the readback, then approve"); } });
   reviewer.request(board.get(1)!); await settle();

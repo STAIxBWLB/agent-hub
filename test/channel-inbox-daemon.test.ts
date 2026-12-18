@@ -197,7 +197,9 @@ test("real channel MCP inbox pulls a busy daemon queue and later idle sends no d
     } catch (cause) {
       const project = channelProject(f.dir, env, channelProjectRoles);
       const mode = !project ? "no project" : project.session ? "distinct session" : project.inherited ? "inherited peer" : "own project";
-      throw new Error(`Expected the channel to connect as "claude" (project resolution: ${mode})`, { cause });
+      // Name the cause and the next step: the mode says how the channel resolved its project, and the fixture's own root and daemon are what
+      // it has to resolve to. The remedy is runnable in the fixture, so a failure here points at the check that settles it (#2244).
+      throw new Error(`Expected the channel to connect as "claude" (project resolution: ${mode}, so the channel resolved to a project other than this fixture: check that ${f.dir} is a Git work tree (gitProject(f.dir)) and that it is the project of the daemon on AGENTHUB_STATE_DIR — run \`ahub projects\` in ${f.dir} and \`ahub status\` there, and keep TMPDIR out of another Git checkout (#2203) — then retry)`, { cause });
     }
     f.native.nativeStarted("mcp-fixture-session");
     const first = newEnvelope("hub", "queued workflow update", { to: ["claude"], kind: "review" });

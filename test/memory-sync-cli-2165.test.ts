@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MemoryStore, type NoteInput } from "@staix/agent-mem";
+import { memoryProjectKey, MemoryStore, type NoteInput } from "@staix/agent-mem";
 import { processSignature } from "@staix/agent-mem/platform";
+import { hubGitSync } from "../src/hub/git.ts";
 import { memoryProjectFor } from "../src/hub/memory-profile.ts";
 import { gitProject } from "./fakes/git-project.ts";
 import { spawnMainCli } from "./helpers/cli-spawn.ts";
@@ -28,17 +29,39 @@ interface Fixture {
   remote: string;
   env: Record<string, string>;
   config: string;
+  deadline?: number;
 }
 
-function fixture(remoteExists = true): Fixture {
+const N1_TIMEOUT_MS = 60_000;
+const REAP_MS = 5_000;
+
+function remainingMs(deadline: number | undefined, cap: number, now = performance.now()): number {
+  if (deadline === undefined) return cap;
+  const remaining = Math.floor(deadline - now);
+  // A zero subprocess timeout disables the bound.
+  if (remaining < 1) throw new Error("published memory sync fixture deadline exhausted");
+  return Math.min(cap, remaining);
+}
+
+test("the N-1 budget caps each new child and refuses to launch once only cleanup time remains", () => {
+  const deadline = N1_TIMEOUT_MS - REAP_MS;
+  expect(remainingMs(deadline, 7000, 0)).toBe(7000);
+  expect(remainingMs(deadline, 20000, deadline - 82.5)).toBe(82);
+  expect(() => remainingMs(deadline, 7000, deadline)).toThrow("deadline exhausted");
+});
+
+function fixture(remoteExists = true, deadline?: number): Fixture {
   const root = mkdtempSync(join(tmpdir(), "ahub-memory-sync-2165-"));
   cleanup.push(root);
   const home = join(root, "home"), memory = join(root, "memory"), hubHome = join(root, "hub");
   const project = join(root, "project"), remote = join(root, remoteExists ? "remote.git" : "missing.git");
   for (const path of [home, memory, project]) mkdirSync(path, { mode: 0o700 });
-  gitProject(project);
+  gitProject(project, deadline === undefined ? undefined : () => remainingMs(deadline, 20_000));
   if (remoteExists) {
-    const result = Bun.spawnSync(["git", "init", "-q", "--bare", remote], { stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(["git", "init", "-q", "--bare", remote], {
+      stdout: "pipe", stderr: "pipe",
+      ...(deadline !== undefined && { timeout: remainingMs(deadline, 20_000), killSignal: "SIGKILL" }),
+    });
     if (result.exitCode !== 0) throw new Error(`fixture remote setup failed: ${result.stderr.toString()}`);
   }
   const env = {
@@ -51,11 +74,15 @@ function fixture(remoteExists = true): Fixture {
   };
   const config = join(memory, "amem.config.json");
   writeFileSync(config, `${JSON.stringify({ privateRemotes: [remote], piiPatterns: ["DECLINED_CANARY"] })}\n`, { mode: 0o600 });
-  return { root, home, memory, hubHome, project, remote, env, config };
+  return { root, home, memory, hubHome, project, remote, env, config, deadline };
 }
 
 function seed(f: Fixture, notes: readonly NoteInput[]): void {
-  const project = memoryProjectFor(f.project, { home: f.memory });
+  // The disposable home has no aliases. Bound the Git reads used to derive its project key too.
+  const project = f.deadline === undefined ? memoryProjectFor(f.project, { home: f.memory }) : memoryProjectKey(f.project, {
+    strictGitErrors: true,
+    gitRead: (args, env) => hubGitSync(args, { encoding: "utf8", env, timeout: remainingMs(f.deadline, 20_000), killSignal: "SIGKILL" }),
+  });
   const store = new MemoryStore({ memoryDir: f.memory, deferPromotions: true });
   try { for (const note of notes) store.note({ ...note, project }); }
   finally { store.close(); }
@@ -65,17 +92,19 @@ const note = (text: string, scope: "project" | "shared" = "project"): NoteInput 
   op: "note", project: "fixture", scope, tier: "long", kind: "finding", peer: "person", source: "person", text, about: [],
 });
 
-async function run(command: string, args: string[], cwd: string, env: Record<string, string>, timeoutMs = 8000) {
-  const child = Bun.spawn([process.execPath, command, ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+async function run(command: string, args: string[], cwd: string, env: Record<string, string>, timeoutMs = 8000, deadline?: number) {
+  const child = Bun.spawn([process.execPath, command, ...args], {
+    cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    timeout: remainingMs(deadline, timeoutMs), killSignal: "SIGKILL",
+  });
   try {
     const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     return { code, stdout, stderr };
-  } finally { clearTimeout(timer); await child.exited; }
+  } finally { await child.exited; }
 }
 
 async function amem(f: Fixture, bin: string, args: string[]): Promise<string> {
-  const result = await run(bin, args, f.project, f.env, 7000);
+  const result = await run(bin, args, f.project, f.env, 7000, f.deadline);
   if (result.code !== 0) throw new Error(`synthetic amem setup failed: ${result.stderr}`);
   return result.stdout;
 }
@@ -191,12 +220,13 @@ test("a successful busy skip keeps exit status zero in JSON and text", async () 
 });
 
 test.skipIf(!existsSync(N1_HUB_MAIN) || !existsSync(N1_AMEM))("the published N-1 CLI, which carries the #2179 fix since 0.64.0, completes the active placement sync", async () => {
-  const f = fixture();
+  // Setup and publication share one clock. Leave time for SIGKILL and child.exited before afterEach.
+  const deadline = performance.now() + N1_TIMEOUT_MS - REAP_MS;
+  const f = fixture(true, deadline);
   seed(f, [note("N-1 synthetic project fact"), note("N-1 synthetic shared fact", "shared")]);
   await activePlacement(f, N1_AMEM, N1_AGENT_MEM_ROOT);
   // The published CLI runs the whole publication without the source's later lookup savings, so it gets a longer deadline.
-  // Worst case: three 7 s amem setup children plus the 20 s sync child stay inside the 60 s test timeout, so cleanup never races a live child.
-  const n1 = await run(N1_HUB_MAIN, ["memory", "sync", "--remote", f.remote, "--json"], f.project, f.env, 20000);
+  const n1 = await run(N1_HUB_MAIN, ["memory", "sync", "--remote", f.remote, "--json"], f.project, f.env, 20000, deadline);
   expect(n1.code, n1.stderr).toBe(0);
   expect(JSON.parse(n1.stdout)).toMatchObject({ ok: true, pushed: true });
-}, 60000);
+}, N1_TIMEOUT_MS);

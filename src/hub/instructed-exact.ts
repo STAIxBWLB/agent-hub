@@ -1,3 +1,4 @@
+import { stampTargets } from "./specs-stamp-targets.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseModelCommand } from "../cli/model.ts";
 import { parseStudyArgs } from "../cli/study.ts";
@@ -78,6 +79,12 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
   if (command === "model") {
     try { const model = parseModelCommand(argv.slice(1)); if ((model.op === "set" || model.op === "clear") && model.peer) return { argv: [...argv], targetPeer: model.peer }; } catch { return; }
   }
+  // #2253: the person confirms the exact plan digest and the named documents in the conductor's own session; the argv is what they typed, so both are bound by the receipt.
+  if (command === "specs" && sub === "stamp") {
+    const [flag, digest, ...targets] = tail;
+    if (flag === "--apply" && digest && /^[a-f0-9]{64}$/.test(digest) && stampTargets(targets)) return { argv: [...argv] };
+    return;
+  }
   if (["stop", "pause", "resume"].includes(command ?? "") && argv.length === 2 && sub && /^[a-z][a-z0-9-]*$/.test(sub)) return { argv: [...argv], targetPeer: sub };
   if (command === "settings" && sub === "set" && tail.length >= 2 && tail.length <= 3) {
     const [key, value, flag] = tail;
@@ -86,7 +93,10 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
   return;
 }
 
-export interface InstructedExecution { peer: string; receipt: string; taskId?: number; active: boolean; current(): void; beginStudy?(): void }
+export interface InstructedExecution {
+  /** Exact operands from the consumed transcript. Never accept target names from the control message. */
+  stamp?: { digest: string; targets: string[]; pending?: { head: string; documents: number }; spent?: true } | null;
+  peer: string; receipt: string; taskId?: number; active: boolean; current(): void; beginStudy?(): void }
 /** Host-only provenance follows the actual control request into board writes. */
 export const instructedExecution = new AsyncLocalStorage<InstructedExecution>();
 export function instructedHistory(by: string): { instructed: true; instructedPeer: string; instructionReceipt: string } | Record<string, never> {

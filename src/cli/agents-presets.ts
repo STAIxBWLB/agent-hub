@@ -35,13 +35,16 @@ export function runAgentsPresets(args: string[], fail: Fail): void {
   const presets = loadPresets();
   const rows = presetRows(presets).map(row => {
     const found = installed(presets.find(preset => preset.id === row.id)!);
-    return { ...row, installed: found.path !== undefined, version: found.version ?? null };
+    const evidence = row.freshOnlyVersion && found.version === row.freshOnlyVersion
+      ? { version: row.freshOnlyVersion, fresh: "tested-offline", resume: "unverified" } : undefined;
+    return { ...row, installed: found.path !== undefined, version: found.version ?? null, evidence };
   });
-  if (args.includes("--json")) return console.log(JSON.stringify(rows.map(row => ({ id: row.id, displayName: row.displayName, executable: row.executable, installed: row.installed, version: row.version, headless: row.acp, status: row.status, receipt: row.receipt })), null, 2));
+  if (args.includes("--json")) return console.log(JSON.stringify(rows.map(row => ({ id: row.id, displayName: row.displayName, executable: row.executable, installed: row.installed, version: row.version, headless: row.acp, status: row.status, receipt: row.receipt, evidence: row.evidence })), null, 2));
   const { print, columns, ascii } = printer();
   const items = rows.map(row => [s(row.id, "info"), s(row.installed ? row.version ?? "installed" : "not installed"), s(row.acp ? "headless" : "no headless line"), s(row.status, row.status === "verified" ? "success" : "attention")]);
-  print(new Report(columns, ascii).titled("ahub", "Agent presets").section("Presets", String(rows.length)).append(grid(["PRESET", "VERSION", "HEADLESS", "STATUS"], items, columns))
-    .note("untested means no receipt is committed for this preset; it gets exactly the limits a hand-written kind has. ahub agents add <preset> writes its declaration.").next("ahub agents add <preset> [--as <kind>]"));
+  const report = new Report(columns, ascii).titled("ahub", "Agent presets").section("Presets", String(rows.length)).append(grid(["PRESET", "VERSION", "HEADLESS", "STATUS"], items, columns));
+  for (const row of rows) if (row.evidence) report.note(`${row.displayName} ${row.version} passed a fresh session offline. Resume is unverified. See ${row.receipt}.`);
+  print(report.note("An untested preset lacks full verification. The same limits apply as for a hand-written kind.").next("ahub agents add <preset> [--as <kind>]"));
 }
 
 /**

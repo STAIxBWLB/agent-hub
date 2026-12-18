@@ -515,6 +515,23 @@ test("agy PreToolUse enforces protected paths and always-ask, updates DOING, and
     expect((await runHook("PreToolUse", { ...fromSub, cwd: join(root, "sub") }))?.decision).toBe("deny");
     expect(await runHook("PreToolUse", { stepIdx: 5, toolCall: { name: "run_command", args: { CommandLine: "git status" } } })).toBeUndefined();
 
+    // Only the hook sees these strings. A parent of the linked cwd is the physical parent of .git/objects.
+    const link = join(root, "link");
+    symlinkSync(join(root, ".git", "objects"), link);
+    const shellHook = (cwd: string, command: string) => runHook("PreToolUse", {
+      stepIdx: 5, cwd, toolCall: { name: "run_command", args: { CommandLine: command } },
+    });
+    const linked = await shellHook(link, "printf x >> ../config");
+    expect(linked?.decision).toBe("deny");
+    expect(linked?.reason).toContain("choose an unprotected target");
+    expect((await shellHook(root, "printf x >> link/../config"))?.decision).toBe("deny");
+    mkdirSync(join(root, "sub"), { recursive: true });
+    const builtin = await shellHook(root, "builtin cd sub && printf x >> ../GEMINI.md");
+    expect(builtin?.decision).toBe("force_ask");
+    expect(builtin?.reason).toContain("inspect the target before retrying");
+    expect((await shellHook(root, "cd sub && printf x >> ../GEMINI.md"))?.decision).toBe("deny");
+    expect(await shellHook(join(root, "sub"), "printf x >> ../ordinary.txt")).toBeUndefined();
+
     // Always-ask action classes return force_ask on PreToolUse; ordinary shell commands return nothing.
     const forcedGit = await runHook("PreToolUse", { stepIdx: 6, cwd: root, toolCall: { name: "run_command", args: { CommandLine: "git push --force origin main" } } });
     expect(forcedGit).toEqual({ decision: "force_ask", reason: "agent-hub always-ask: publish; approve it, or revise the command" });

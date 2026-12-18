@@ -1,11 +1,16 @@
 // #1280: the shell write-target reader, kept out of action-class.ts for its 800-line structure budget. It reads the tokenizer's full
 // parse (`parseCommands`) and the classifier's own cwd step (`stepCwd`), so every target is judged under the directory its line reached.
-import { basename, isAbsolute, resolve } from "node:path";
+import { basename, isAbsolute, sep } from "node:path";
 import { asRecord as object } from "../primitives.ts";
 import { OPAQUE, SHELL_TOOLS, parseCommands, stepCwd, unwrapped, type Command } from "./action-class.ts";
 
 /** A target and the cwd candidates of the command that names it: an empty string is a directory the line could not settle. */
 export type ShellTarget = { target: string; cwds: string[] };
+
+/** Keep links and parent segments in lookup order until the native path policy can check both spellings. */
+export function nativePath(base: string, target: string): string {
+  return isAbsolute(target) ? target : `${base}${sep}${target}`;
+}
 
 /** A program-level directory switch: the line's files move where the shell's own cwd does not. */
 const DIRECTORY_SWITCHES = new Set(["-C", "--chdir", "--directory", "--git-dir", "--work-tree"]);
@@ -19,7 +24,7 @@ const UNSAFE_WORD = /[*?[\]{}~$`]/;
  * Script filenames get path checks, contents and other interpreter syntax remain opaque. Add tested command
  * shapes here to distinguish more literal options from inline programs.
  */
-const RUNNERS = new Set(["eval", "exec", "source", ".", "xargs"]);
+const RUNNERS = new Set(["builtin", "eval", "exec", "source", ".", "xargs"]);
 const FIND_RUNNERS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 const SHELLS = new Set(["sh", "bash", "zsh"]);
 // These programs take literal options such as mkdir -p, wc -c or grep -e. Their words still get path checks.
@@ -63,7 +68,7 @@ export function shellCommandTargets(tool: string, args: unknown, startCwd: strin
   if (typeof raw !== "string") return undefined;
   // A supplied native cwd can be rejected upstream. Never judge a relative write from a fallback directory.
   const location = input?.cwd ?? input?.workdir;
-  if (location !== undefined && (typeof location !== "string" || !isAbsolute(location) || !startCwd.includes(resolve(location)))) return undefined;
+  if (location !== undefined && (typeof location !== "string" || !isAbsolute(location) || !startCwd.includes(location))) return undefined;
   // The tokenizer cannot distinguish a read-write redirect (`<>`) from an input redirect or model process substitution.
   if (/<>|[<>]\(/.test(raw)) return undefined;
   const parsed = parseCommands(raw, 0, true);
@@ -123,7 +128,7 @@ export function shellCommandTargets(tool: string, args: unknown, startCwd: strin
         }
       }
       for (const group of command.nested ?? []) collect(group, depth, cwds);
-      stepCwd(cwd, command);
+      stepCwd(cwd, command, nativePath);
     }
   };
   collect(parsed.list, 0, startCwd);
