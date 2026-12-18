@@ -14,7 +14,8 @@ import { taskWait } from "../src/hub/task-sweep.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { TaskWorktrees } from "../src/hub/task-worktree.ts";
 import { BasePeer } from "../src/hub/peers.ts";
-import { PostEffectFailure, PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
+import { POST_EFFECT_CAUSE_TEXT, PostEffectFailure, PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
+import { taskToolError } from "../src/adapters/local-worker.ts";
 import { PiToolReceipts } from "../src/pi/tool-receipts.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 
@@ -27,7 +28,7 @@ class Peer extends BasePeer {
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 
-async function rig(options: { pushed?: boolean; gh?: SdlcGh; mode?: "off" | "advise"; turnFree?: boolean; inspectSpecs?: ConstructorParameters<typeof Tasks>[0]["inspectSpecs"] } = {}) {
+async function rig(options: { pushed?: boolean; gh?: SdlcGh; mode?: "off" | "advise"; turnFree?: boolean; checks?: string[]; arevReview?: boolean; inspectSpecs?: ConstructorParameters<typeof Tasks>[0]["inspectSpecs"] } = {}) {
   const base = mkdtempSync(join(tmpdir(), "ahub-task-worktree-tasks-")); cleanup.push(() => rmSync(base, { recursive: true, force: true })); // registered before anything can throw
   const dir = realPath(base), cwd = join(dir, "project"), state = join(dir, "state");
   mkdirSync(cwd); mkdirSync(state); mkdirSync(join(cwd, ".agenthub"), { recursive: true });
@@ -50,7 +51,7 @@ async function rig(options: { pushed?: boolean; gh?: SdlcGh; mode?: "off" | "adv
   } : worktrees;
   let lifecycleMode: "off" | "advise" | "enforce" = options.mode ?? "off";
   const tasks = new Tasks({ cwd, board, bus, inspectSpecs: options.inspectSpecs, project: "fixture", roles: { claude: ["planner"] }, routing: () => loadRouting(cwd), notify: line => notices.push(line), wipLimit: () => 5,
-    ...(options.pushed ? { repository: "example/repo" } : {}), sdlc: { config: () => sdlcConfig({ mode: lifecycleMode }), ...(options.gh ? { gh: options.gh } : {}) }, taskWorktree: port,
+    ...(options.pushed ? { repository: "example/repo" } : {}), sdlc: { config: () => sdlcConfig({ mode: lifecycleMode, ...(options.checks ? { required_checks: options.checks } : {}) }), ...(options.gh ? { gh: options.gh } : {}) }, taskWorktree: port, arevReview: options.arevReview,
     ...(options.turnFree ? { turnFree: () => true, capable: () => true, idle: () => false, treeHash: () => "same", integrationFacts: () => ({ id: "facts", text: "facts" }), factsCurrent: () => true } : {}),
     capabilities: () => ({ pi: { tests: true, spec: true, network: true, worktree: true }, codex: { tests: true, spec: true, network: true, worktree: true } }) });
   const offer = (owner: string, signals: string[] = ["needs_worktree"], cls: "implement" | "bulk_edit" | "test" | "summarize" | "triage" | "review" | "plan" = "implement") => { const row = board.propose("user", { title: "raise the pin", class: cls, signals: signals as any }); board.update(row.id, "user", "assigned", { owner }); return row; };
@@ -428,6 +429,86 @@ test("a managed draft receipt survives a held review, without carrying the earli
   expect(f.board.get(row.id)).toMatchObject({
     state: "in_progress", sdlc: { pr: 32, localHead: refs?.commit, localResult: "unknown" },
   });
+});
+
+// #2295: the guard is reached through Tasks.done itself. No reviewer is named, so AREV names the console user inside complete and the
+// readiness read runs after the managed commit.
+async function guardRig(routing?: string) {
+  const checks = ["check (ubuntu-latest)", "seeded guards"];
+  const world = { ci: "PENDING", read: () => {} };
+  let f: Awaited<ReturnType<typeof rig>>;
+  const gh: SdlcGh = async args => {
+    const head = f.git("rev-parse", "task/1-pi");
+    if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: JSON.stringify([{ number: 32, state: "OPEN", headRefName: "task/1-pi", headRefOid: head, isDraft: true, isCrossRepository: false, headRepository: { nameWithOwner: "example/repo" } }]) };
+    if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: head, state: "OPEN", statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }) };
+    world.read();
+    const issue = args.find(arg => arg.startsWith("issue="));
+    return { code: 0, stdout: JSON.stringify({ data: { repository: { ...(issue ? { issue: { number: Number(issue.split("=")[1]), labels: { nodes: [], pageInfo: { hasNextPage: false } } } } : {}), pullRequest: { headRefOid: head, state: "OPEN",
+      commits: { nodes: [{ commit: { oid: head, tree: { oid: "b".repeat(40) }, statusCheckRollup: { contexts: { nodes: checks.map(name => ({ name, status: world.ci === "PENDING" ? "IN_PROGRESS" : "COMPLETED", conclusion: world.ci })), pageInfo: { hasNextPage: false } } } } }] },
+      reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) };
+  };
+  f = await rig({ pushed: true, gh, checks, arevReview: true });
+  if (routing) writeFileSync(join(f.cwd, ".agenthub", "routing.toml"), routing);
+  const lines: string[] = [];
+  const receipts = new PiToolReceipts(join(f.state, "receipts.db"), { warn: line => lines.push(line) });
+  cleanup.push(() => { void receipts.close(); });
+  receipts.setRegistered(name => name === "hub_task_done");
+  const file = (call: string, id: number) => receipts.execute("session", call, "hub_task_done", { task: id }, async () => {
+    const refs = await f.tasks.worktreeHandoff("pi", id, undefined);
+    return (await f.tasks.done("pi", id, "finished", refs)).state;
+  });
+  return { f, world, lines, file };
+}
+
+test("#2295: a pending required check reaches the managed owner's receipt through Tasks.done, and the green re-file reuses the commit", async () => {
+  const { f, world, lines, file } = await guardRig();
+  const row = f.offer("pi");
+  f.board.update(row.id, "user", "link issue", { sdlc: { stage: "build", issue: 7, repo: "example/repo" } });
+  f.tasks.accept("pi", row.id);
+  const base = f.git("rev-parse", "task/1-pi");
+  f.enforce();
+  writeFileSync(join(f.cwd, ".worktrees", "pi-1", "a.txt"), "edited\n");
+  expect(await file("commit", row.id)).toContain("local gate on current head missing or failed");   // the managed commit exists from here on
+  const head = f.git("rev-parse", "task/1-pi");
+  f.board.update(row.id, "user", "local gate", { sdlc: { ...f.board.get(row.id)!.sdlc!, localResult: "passed" } });
+  const blockers = "premature review: exact-head full CI is not green: pending check (ubuntu-latest); pending seeded guards (task #1)";
+  const refused = await file("pending", row.id);
+  expect(refused).toContain(`${POST_EFFECT_CAUSE_TEXT["completion-refused"]}. PR #32 at ${head}. Read hub_task_pr for the recorded head. ${blockers})`);
+  expect(refused).not.toContain("withheld");
+  expect(lines.at(-1)).toBe("pi tool hub_task_done stayed unsettled: completion-refused");   // the code, never the blockers
+  expect(f.board.get(row.id)?.state).toBe("in_progress");
+  // The local worker shares this path and reads only the error text: it gets the same cause, and a private turn the fixed wording.
+  const failure = await f.tasks.done("pi", row.id, "finished", await f.tasks.worktreeHandoff("pi", row.id, undefined)).catch(error => error);
+  expect(taskToolError(false)(failure)).toBe(`error: ${POST_EFFECT_CAUSE_TEXT["completion-refused"]}. PR #32 at ${head}. Read hub_task_pr for the recorded head. ${blockers}`);
+  expect(taskToolError(true)(failure)).toBe(`error: ${POST_EFFECT_CAUSE_TEXT["completion-refused"]}`);
+  expect(taskToolError(false)(new Error("plain"))).toBe("error: plain");
+  world.ci = "SUCCESS";
+  expect(await file("green", row.id)).toBe("in_review");
+  expect(f.board.get(row.id)?.refs.commit).toBe(head);
+  expect(f.git("rev-parse", "task/1-pi")).toBe(head);
+  expect(f.git("rev-list", "--count", `${base}..task/1-pi`)).toBe("1");
+});
+
+test("#2295: a task that turns private during the final readiness read keeps the guard text out of the receipt", async () => {
+  const open = "[local]\nfixed_model=\"m\"\n[classes.implement]\npeers=[\"pi\",\"codex\"]\n";
+  const { f, world, lines, file } = await guardRig(`${open}[constraints]\npii=\"off\"\n`);
+  const row = f.offer("pi", ["needs_worktree", "pii"]);
+  f.board.update(row.id, "user", "link issue", { sdlc: { stage: "build", issue: 7, repo: "example/repo" } });
+  f.tasks.accept("pi", row.id);
+  f.enforce();
+  writeFileSync(join(f.cwd, ".worktrees", "pi-1", "a.txt"), "edited\n");
+  await file("commit", row.id);
+  f.board.update(row.id, "user", "local gate", { sdlc: { ...f.board.get(row.id)!.sdlc!, localResult: "passed" } });
+  // The policy tightens to local_only inside the last read, so both snapshots the admission guard compares are private and it lets the
+  // premature-review refusal through with the task id and the check names.
+  let reads = 0;
+  world.read = () => { if (++reads === 2) writeFileSync(join(f.cwd, ".agenthub", "routing.toml"), open); };
+  const refused = await file("pending", row.id);
+  expect(reads).toBe(2);
+  expect(refused).toContain("(withheld: ");
+  for (const leaked of ["premature review", "check (ubuntu-latest)", "PR #32", "task #1"]) expect(refused).not.toContain(leaked);
+  expect(lines.at(-1)).toBe("pi tool hub_task_done stayed unsettled: withheld");
+  expect(f.board.get(row.id)?.state).toBe("in_progress");
 });
 
 for (const scenario of ["success", "bounded wait", "in-process Pi owner", "wrong PR", "wrong thread", "non-owner", "wrong state", "PII task", "private turn", "owner changes during lookup"] as const) {

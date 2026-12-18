@@ -6325,12 +6325,16 @@ export class Tasks {
       // own guard type qualifies: an arbitrary Error on the same path stays withheld in both sinks.
       if (handoff && (error instanceof PreEffectToolRefusal || error instanceof HubGuardRefusal)) {
         const row = this.d.board.get(handoff.task);
-        if (row?.owner === by && !this.isPii(row) && !this.d.privateTurn?.(by) && row.sdlc?.pr && row.sdlc.localHead === handoff.commit) {
+        const open = row?.owner === by && !this.isPii(row) && !this.d.privateTurn?.(by);
+        if (open && row.sdlc?.pr && row.sdlc.localHead === handoff.commit) {
           // #2295: each refusal keeps its own static fragment, so the refusal inventory can read the site (a shared `text` variable made it dynamic).
           throw PostEffectFailure.completionRefused(error instanceof HubGuardRefusal
             ? new HubGuardRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`)
             : new PreEffectToolRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`));
         }
+        // #2295 AC5: the guard text names the task and its checks. A row or turn that is private by now shows what it showed before the guard
+        // type existed: the bare error, which a Pi receipt withholds.
+        if (error instanceof HubGuardRefusal && !open) throw error;
         throw PostEffectFailure.completionRefused(error);
       }
       throw error;
@@ -6880,7 +6884,8 @@ export class Tasks {
     }
     if (!admitted.ready) {
       const message = `task ${this.publicTitle(current)}: premature review: ${admitted.blockers.join("; ")}`;
-      if (mode === "enforce") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(message);
+      // #2295: the receipt cuts a long detail in the middle, so this one leads with the label and the blockers and leaves the title out.
+      if (mode === "enforce") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(preEffect ? message : `premature review: ${admitted.blockers.join("; ")} (task #${current.id})`);
       this.releaseNotice(message);
     }
     if (anchored) {

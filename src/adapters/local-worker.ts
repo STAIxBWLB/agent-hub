@@ -12,6 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { MAX_HOP, remoteEnvelope, renderDigest, replyAudience, replyParent, STANDING_INSTRUCTION, USER, type Envelope, type EnvelopeOpts, type PeerId } from "../hub/envelope.ts";
 import { CONDUCTOR_TOOL_NAMES, CONDUCTOR_TOOLS, TASK_TOOL_NAMES, TASK_TOOLS, profileTaskTools, SESSION_TITLE_TOOL } from "../hub/hub-tools.ts";
 import { BasePeer, type SessionTitleResult } from "../hub/peers.ts";
+import { PostEffectFailure } from "../hub/tool-refusal.ts";
 import type { PublishResult } from "../hub/bus.ts";
 import { profile, proxyEnv, type SandboxNetwork } from "../local/sandbox.ts";
 import type { DocReadPort } from "../local/doc-read.ts";
@@ -539,7 +540,7 @@ export class LocalPeer extends BasePeer {
             : reviewScope.excluded && reviewNoteWrite
             ? Promise.resolve("error: anchored review in this batch; save notes in a later turn")
             : (TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name)) && this.opts.taskTool
-              ? this.opts.taskTool(name, safeParse(call.function.arguments), { pii: !!policy?.pii, signal: turnSignal }).catch((e: Error) => `error: ${e.message}`)
+              ? this.opts.taskTool(name, safeParse(call.function.arguments), { pii: !!policy?.pii, signal: turnSignal }).catch(taskToolError(!!policy?.pii))
               : runTool(name, call.function.arguments, this.probeConfinement ? ctx : this.toolContext(envs, turnSignal, !!policy?.pii, reply, policy?.task));
           const probe = this.probeSession;
           const running = probe ? (async () => {
@@ -855,6 +856,9 @@ export class LocalPeer extends BasePeer {
     }
   }
 }
+
+/** #2295: a completion refused after the managed commit keeps its cause apart from the fixed message, and this caller is the one it is for. A private turn shows the fixed wording only. */
+export const taskToolError = (pii: boolean) => (e: Error): string => `error: ${e.message}${!pii && e instanceof PostEffectFailure && e.receiptDetail ? `. ${e.receiptDetail}` : ""}`;
 
 function safeParse(json: string): Record<string, unknown> {
   try {

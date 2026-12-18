@@ -27,11 +27,11 @@ describe("#2295 a hub guard that refused after the managed commit", () => {
   test("reaches the caller receipt with its own cause, and the log line carries the code only", async () => {
     const { lines, call } = rig();
     // The shape the premature-review guard throws on the done path: the owner needs the blocker, not "withheld".
-    const guard = new HubGuardRefusal("task #1411: premature review: required check check (ubuntu-latest): not successful on current head");
+    const guard = new HubGuardRefusal("premature review: required check check (ubuntu-latest): not successful on current head (task #1411)");
     const failure = PostEffectFailure.completionRefused(guard);
     const receipt = await call(failure);
     expect(receipt).toContain("error: tool outcome is uncertain; stop and reconcile it, do not repeat the effect");
-    expect(receipt).toContain(`${POST_EFFECT_CAUSE_TEXT["completion-refused"]}. task #1411: premature review: required check check (ubuntu-latest): not successful on current head`);
+    expect(receipt).toContain(`${POST_EFFECT_CAUSE_TEXT["completion-refused"]}. premature review: required check check (ubuntu-latest): not successful on current head (task #1411)`);
     expect(receipt).not.toContain("withheld");
     expect(lines).toEqual(["pi tool hub_task_done stayed unsettled: completion-refused"]);   // the code, never the guard text
     // The failure's own message stays the fixed wording, so an ordinary handler or JSON never reaches the detail.

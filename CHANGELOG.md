@@ -9,7 +9,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - When the local worker's watchdog cancels a dispatched activity profile request, the hub now records one route decision and one failed outcome. The cancelled request carries no applied model choice (#2238).
 - Automatic memory sync pauses when a failure needs a person and retries temporary failures at increasing intervals up to 24 hours. Check `ahub status`, `ahub doctor` or the dashboard for the next step or retry time. A successful `ahub memory sync` clears the pause for the running project (hub task 1616, Refs #2275).
 - Preview a document review with `ahub specs stamp-plan`. The person can confirm the digest and documents in the configured conductor's managed Claude session. The hub checks the worktree, review inputs and current instruction before stamping. The ordinary terminal flow is unchanged (Refs #2253).
-- A Pi owner whose `hub_task_done` is refused by a hub guard after the managed commit now reads that guard's cause in the receipt as a completion refusal, sanitized and bounded, while the log line keeps only the code; an arbitrary failure on the same path stays withheld with no text (hub task 1636, Refs #2295).
+- A Pi or local owner whose `hub_task_done` is refused by a hub guard after the managed commit now reads that guard's cause as a completion refusal (a premature review leads with its blockers), sanitized and bounded, while the log line keeps only the code; an arbitrary failure on the same path stays withheld with no text, and a guard refusal on a task or turn that is private by then shows no more than before (hub task 1636, Refs #2295).
 
 ## 0.66.0
 
