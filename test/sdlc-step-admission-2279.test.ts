@@ -65,6 +65,8 @@ test("#2279 a step naming a tool outside the five is refused after admission, an
   expect(await r.ask("step", { role: "tools", peer: "claude" }, { tool: "hub_task_done", args: { id: 7 } })).toEqual({ ok: false, error: "unknown SDLC step" });
   expect(await r.ask("step", { role: "tools", peer: "claude" }, { tool: "hub_sdlc_record" })).toEqual({ ok: false, error: "unknown SDLC step" });
   expect(await r.ask("step", { role: "tools", peer: "claude" }, { tool: "hub_sdlc_record", args: [] })).toEqual({ ok: false, error: "unknown SDLC step" });
+  // A name inherited from Object.prototype is not a step: the lookup reads the table's own keys only.
+  for (const tool of ["toString", "constructor", "__proto__"]) expect(await r.ask("step", { role: "tools", peer: "claude" }, { tool, args: { id: 7 } })).toEqual({ ok: false, error: "unknown SDLC step" });
   expect(r.seen).toEqual({});
 });
 

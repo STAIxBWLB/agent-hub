@@ -323,7 +323,7 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
     }
     if (msg.op === "step") {
       // #2248: record, release-assign, train and plan-review run the hub tool of the same name as the person's step. Only this message carries the person's authority to the conductor, never the tool call itself.
-      const step = PERSON_STEP_TOOLS[typeof msg.tool === "string" ? msg.tool : ""];
+      const step = typeof msg.tool === "string" && Object.hasOwn(PERSON_STEP_TOOLS, msg.tool) ? PERSON_STEP_TOOLS[msg.tool] : undefined;
       if (!step || !msg.args || typeof msg.args !== "object" || Array.isArray(msg.args)) return void reply({ ok: false, error: "unknown SDLC step" });
       try { stepCurrent(); } catch { return void reply({ ok: false, error: "the conductor session changed; retry the step" }); }
       scope.taskOpsInFlight++;
