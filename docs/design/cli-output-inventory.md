@@ -328,9 +328,9 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/study-output.ts:renderStudyEvidence | CLI | Direct | Report | 73 |
 | src/cli/study-output.ts:renderSynthesisReadiness | CLI | Direct | Report | 78 |
 | src/cli/tail-render.ts:renderTailEvent | CLI | - | Inline / indirect | 17 |
-| src/cli/task-output.ts:renderTaskShow | CLI | Direct | Report | 61 |
-| src/cli/task-output.ts:renderTaskCancel | CLI | Direct | Report | 61 |
-| src/cli/task-output.ts:renderBacklogResult | CLI | Direct | Report, grid | 61 |
+| src/cli/task-output.ts:renderTaskShow | CLI | Direct | Report | 60 |
+| src/cli/task-output.ts:renderTaskCancel | CLI | Direct | Report | 60 |
+| src/cli/task-output.ts:renderBacklogResult | CLI | Direct | Report, grid | 60 |
 | src/cli/task-output.ts:renderGroom | CLI | Direct | Report, grid | 50 |
 | src/cli/task-output.ts:renderReleaseList | CLI | Direct | Report | 41 |
 | src/cli/task-output.ts:renderReleaseShow | CLI | Direct | Report | 41 |

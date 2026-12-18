@@ -17,13 +17,15 @@ const HEAD = "a".repeat(40);
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-async function fixture() {
+async function fixture(privateWork = false) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-step-socket-2279-"))), stateDir = join(root, "state");
   cleanup.push(() => rmSync(root, { recursive: true, force: true })); gitProject(root); mkdirSync(join(root, ".agenthub")); mkdirSync(stateDir);
   const board = new Board(join(stateDir, "hub.db"));
   const task = board.propose("user", { title: "person step over the control socket", class: "test" });
   board.update(task.id, "user", "assigned", { owner: "claude", reviewer: "user" });
   const history = board.get(task.id)!.history.length;
+  // The daemon reads a peer's private context from its open tasks, so one open PII task owned by the conductor is enough to put it there.
+  if (privateWork) board.update(board.propose("user", { title: "private work", class: "test", signals: ["pii"] }).id, "user", "assigned", { owner: "claude", reviewer: "user" });
   board.close();
   const daemon = await startDaemon({ cwd: root, stateDir, projectId: "step-socket-fixture", controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
     config: { ...DEFAULT_CONFIG, roles: { claude: ["conductor"], codex: ["implementer"] },
@@ -53,4 +55,24 @@ test("#2279 the configured conductor's own connection reaches the step's tool, a
   expect(after.sdlc).toMatchObject({ repo: "owner/repo", issue: 1 });
   expect(after.history.at(-1)).toMatchObject({ by: "claude" });
   expect(after.history.length).toBeGreaterThan(f.history);
+});
+
+// #2279 review: the two refusals the handler-level file pins against a fake scope, asked again of the daemon's own state. A conductor holding open
+// private work is in a private context for every step, also for one that names a public task.
+test("#2279 a conductor with open private work is refused both forms over its own connection, and the public task stays unchanged", async () => {
+  const f = await fixture(true), claude = await f.connect("claude");
+  expect(await claude.request({ t: "sdlc", op: "step", tool: "hub_sdlc_record", args: { id: f.id, receipt: { repo: "owner/repo", issue: 1 } } })).toMatchObject({ ok: false, error: REFUSED });
+  expect(await claude.request({ t: "sdlc", op: "accept-departure", id: f.id, head: HEAD, reason: "person asked" })).toMatchObject({ ok: false, error: REFUSED });
+  const after = f.read();
+  expect(after.sdlc).toBeUndefined();
+  expect(after.history.length).toBe(f.history);
+});
+
+test("#2279 a public conductor cannot name a hub tool outside the person's steps through the step op", async () => {
+  const f = await fixture(), claude = await f.connect("claude");
+  for (const tool of ["hub_task_cancel", "hub_review", "toString", "__proto__"])
+    expect(await claude.request({ t: "sdlc", op: "step", tool, args: { id: f.id, reason: "person asked", verdict: "approved" } }), tool).toMatchObject({ ok: false, error: "unknown SDLC step" });
+  const after = f.read();
+  expect(after.state).toBe("proposed");
+  expect(after.history.length).toBe(f.history);
 });

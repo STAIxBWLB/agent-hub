@@ -576,28 +576,22 @@ function operationalIncomplete(result: {complete?:boolean;incompleteReason?:unkn
 const SDLC_STEP_TOOLS = new Set(["hub_sdlc_record", "hub_release_assign", "hub_release_configure", "hub_release_cut", "hub_plan_review"]);
 
 /**
- * #2279: the follow-up a refused step prints. `personStepForm` decides which view the form needs, and each view's command is spelled here, in the
- * refusal's own sentence and on its second line alike, so the sentence names a runnable command and the person pastes the same one. `upgrade`
- * refuses a caller whose hub predates the step op, `person` hands a tools caller what the person must run in a terminal, `run` is the console
- * person's own retry after a stale revision, and `unknown` is a lost reply. A release's read is `ahub release list`, which prints the revision in
- * every scope: `ahub sdlc train report` stays a console-only form that refuses a release holding private work, so it is named as the fuller view
- * the person may run and never as the command a retry depends on.
+ * #2279: what a step prints when it did not report success. The daemon's own sentence comes first, then one plain sentence that names the record
+ * the form writes (`personStepForm`) and no command: the read that shows it depends on the project the caller selected and on what that caller may
+ * run, and a printed command that drops either one sends the reader to another task or into a refusal. `upgrade` is a tools caller on a hub
+ * without the step op, `lost` a reply that never arrived, `refused` every other failure.
  */
-function stepFollowUp(op: string, id: unknown, error: string, how: "run" | "person" | "upgrade" | "unknown"): never {
-  const at = String(id), form = personStepForm(op), ask = how === "run" ? "run " : "ask the person to run ";
+function stepFailed(op: string, error: string, how: "refused" | "upgrade" | "lost", person: boolean): never {
+  const form = personStepForm(op), record = form === "release" ? "the release train" : form === "task" ? "the task" : "the task's lifecycle receipt and history";
+  if (how === "upgrade")
+    // refusal:by-design human-authority: only the person can upgrade the hub or run the step from their own terminal.
+    fail(`${error}; ask the person to upgrade the hub or to run this step in their own terminal`);
   // #2279 review: the step has no replay key and `plan-review` writes before it reports, so a lost reply is not a refusal: read first, retry only if absent.
-  if (how === "unknown") {
-    if (form === "release") fail(`${error}; the step may already be recorded: read ahub release list and retry only if the release is not at the expected revision`, false, undefined, "ahub release list");
-    if (form === "task") fail(`${error}; the step may already be recorded: read ahub task show ${at} and retry only if the step is absent`, false, undefined, `ahub task show ${at}`);
-    fail(`${error}; the step may already be recorded: read ahub sdlc status ${at} and retry only if the receipt is absent`, false, undefined, `ahub sdlc status ${at}`);
-  }
-  if (form === "release") {
-    if (how === "run") fail(`${error}; run ahub release list to see the release's revision, then retry`, false, undefined, "ahub release list");
-    fail(`${error}; ${ask}ahub sdlc train report ${at} in a terminal, or read ahub release list for the revision${how === "upgrade" ? ", or upgrade the hub first" : ""}`, false, undefined, `ahub sdlc train report ${at}`);
-  }
-  const tail = how === "run" ? " to see where it stands, then retry" : how === "upgrade" ? " in a terminal, or upgrade the hub first" : " in a terminal";
-  if (form === "task") fail(`${error}; ${ask}ahub task show ${at}${tail}`, false, undefined, `ahub task show ${at}`);
-  fail(`${error}; ${ask}ahub sdlc status ${at}${tail}`, false, undefined, `ahub sdlc status ${at}`);
+  if (how === "lost")
+    // refusal:by-design operator-knowledge: the read depends on the selected project and on the caller's own command access.
+    fail(`${error}; the step may already be recorded: read ${record} before any retry and retry only if the step is absent${person ? "" : ", or ask the person if you cannot read it"}`);
+  // refusal:by-design operator-knowledge: the read depends on the selected project and on the caller's own command access.
+  fail(`${error}; see where ${record} stands before any retry`);
 }
 
 async function taskOp(op: string, a: Record<string, unknown>, throwOnError = false, connection?: ControlClient, timeoutMs?: number): Promise<string> {
@@ -608,19 +602,14 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
       // #2279: without `sdlc_person_steps` the only wire left is the bare task op, which the hub authorizes as the task owner and never as a person
       // step. Only the console person keeps it; a tools caller is refused before anything is sent, because that write would run with its own authority.
       // A hub that implements `step` yet announces nothing (0.66.0) lands here too, so a conductor keeps its grant only on a hub that announces the op.
-      if (!request) stepFollowUp(op, a.id, "this hub does not announce the SDLC step op, and the older form would run with your own authority instead of the person's", "upgrade");
+      if (!request) stepFailed(op, "this hub does not announce the SDLC step op, and the older form would run with your own authority instead of the person's", "upgrade", false);
       const reply = await hub.request(request, timeoutMs);
       if (!reply.ok) {
         if (throwOnError) throw new Error(reply.error);
         // #2279 review: `ControlClient` reports a timeout or a lost connection as a failed reply and the step carries no replay key, so that outcome is
         // unknown rather than refused: the daemon may have written the receipt (or, for `plan-review`, the review) before the reply was lost.
         const lost = String(reply.error);
-        if (lost === "hub connection closed" || lost === "hub request could not be sent" || /^no answer from the hub within \d+ s$/.test(lost))
-          stepFollowUp(op, a.id, lost, "unknown");
-        // #2279: `train report` is a console-only form too, so a tools caller hands this fully populated command to the person instead of running it.
-        if (identity.role !== "console") stepFollowUp(op, a.id, reply.error, "person");
-        // #2279 review: the explanation stays in the message, so the next line is the one command the person can paste.
-        stepFollowUp(op, a.id, reply.error, "run");
+        stepFailed(op, lost, lost === "hub connection closed" || lost === "hub request could not be sent" || /^no answer from the hub within \d+ s$/.test(lost) ? "lost" : "refused", identity.role === "console");
       }
       return String(reply.text);
     }

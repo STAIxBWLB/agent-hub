@@ -6,7 +6,7 @@ import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 // conductor's own session, in a public turn and outside a PII context, and a `step` names one of the five tools it may run.
 const REFUSED = "only the console user or the configured conductor may run this SDLC step; ask the person to run it in a terminal";
 
-interface Seen { step?: { by: string; what: string }; tool?: { by: string; tool: string }; departure?: string; grants?: string[] }
+interface Seen { step?: { by: string; what: string }; tool?: { by: string; tool: string }; departure?: string }
 
 function rig(options: { roles?: Record<string, string[]>; pii?: boolean; privateTurn?: boolean } = {}) {
   const seen: Seen = {};
@@ -18,9 +18,6 @@ function rig(options: { roles?: Record<string, string[]>; pii?: boolean; private
     taskOpsInFlight: 0,
     tasks: {
       conductorStep: async (by: string, what: string, _command: string, run: () => Promise<string>) => { seen.step = { by, what }; return run(); },
-      // #2284: the handler asks the departure step's own grant beside the session before handing the receipt to Tasks. That question's arms are
-      // pinned against a real instance in conductor-departure-2279.test.ts; here the fake records who was asked.
-      planDepartureAllowed: (by: string) => { (seen.grants ??= []).push(by); return true; },
       acceptPlanDeparture: async (by: string) => { seen.departure = by; },
     },
     taskOp: async (by: string, tool: string) => { seen.tool = { by, tool }; return "recorded"; },
@@ -91,6 +88,4 @@ test("#2279 the configured conductor's own session runs the step's tool, and con
   expect(r.seen.departure).toBe("claude");
   expect(await r.ask("accept-departure", { role: "console" }, departure)).toEqual({ ok: true });
   expect(r.seen.departure).toBe("user");
-  // The grant is asked for the step's own asker, so a roster drop or a private turn is answered for the peer that claims the step.
-  expect(r.seen.grants).toEqual(["claude", "user"]);
 });

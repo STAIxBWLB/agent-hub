@@ -117,8 +117,8 @@ test("#2279 a conductor role removed while deliverables are hashed records no re
   expect(JSON.stringify(r.board.get(task.id))).toBe(before);
 });
 
-// #2279 item 2: the CLI sends the step op only to a daemon that announces it, keeps the bare task op it sent before #2269 otherwise, and a
-// refusal carries the form's own follow-up command instead of a `<task>` placeholder.
+// #2279 item 2: the CLI sends the step op only to a daemon that announces it, keeps the bare task op it sent before #2269 for the console person
+// only, and a step that did not succeed names the record its form writes in a plain sentence: no `<task>` placeholder and no command line.
 const CLI = join(import.meta.dir, "../src/cli/main.ts");
 // The wire's own name, spelled here rather than imported: the constant stays module-local, and a rename reds this case and the daemon list.
 const STEP_FEATURE = "sdlc_person_steps";
@@ -137,7 +137,7 @@ test("#2279 a daemon without the feature leaves a tools caller no fallback wire"
   expect(personStepRequest("hub_sdlc_record", { id: 7 }, ["roadmap", "questions"], false)).toBeUndefined();
 });
 
-test("#2279 a refused step is pointed at the view that shows where it stands: the task, the release train, or the lifecycle receipt", () => {
+test("#2279 each step form names the record it writes: the task, the release train, or the lifecycle receipt", () => {
   expect(personStepForm("hub_sdlc_record")).toBe("lifecycle");
   expect(personStepForm("hub_plan_review")).toBe("task");
   expect(personStepForm("hub_release_assign")).toBe("task");
@@ -196,88 +196,84 @@ test("#2279 a daemon without the feature gets the bare task op it always underst
   expect(f.sent()[0]).toMatchObject({ t: "task", op: "hub_sdlc_record", args: { id: 7, receipt: {} } });
 });
 
-test("#2279 a refused record prints the task's own follow-up, never a placeholder", async () => {
+/** No second line: a printed command would drop the caller's `--project` selector or name a form the caller may not run. */
+const NEXT_LINE = /^\s+(?:->|→) /m;
+
+test("#2279 a refused record names the lifecycle receipt in a sentence, never a placeholder or a command line", async () => {
   const f = cliFixture(DAEMON_FEATURES);
   f.answer({ ok: false, error: "only the person or the current configured conductor may record lifecycle evidence; ask the person to run ahub sdlc record in a terminal" });
   const result = await f.run(["sdlc", "record", "7", "{}"]);
   expect(result.code).toBe(1);
-  expect(result.stderr).toContain("ahub sdlc status 7");
+  expect(result.stderr).toContain("in a terminal; see where the task's lifecycle receipt and history stands before any retry");
   expect(result.stderr).not.toContain("<task>");
+  expect(result.stderr).not.toMatch(NEXT_LINE);
 });
 
-// #2279 review: a console retrying `plan-review` after a stale revision needs the revision the task actually stands at, and the next line must be that
-// one command. The explanation belongs on the message line, because a copied `next` starting with prose runs nothing.
-test("#2279 a refused plan-review points at the task's own revision and keeps the next line copyable", async () => {
+// #2279 review: a console retrying `plan-review` after a stale revision is told which record to read. The daemon's sentence already carries the revision.
+test("#2279 a refused plan-review keeps the daemon's sentence and names the task", async () => {
   const f = cliFixture(DAEMON_FEATURES);
   f.answer({ ok: false, error: "task #7 is at planning revision 2; retry with that revision" });
   const result = await f.run(["sdlc", "plan-review", "7", "1", "person asked"]);
   expect(result.code).toBe(1);
-  const lines = result.stderr.trimEnd().split("\n");
-  expect(lines[0]).toContain("task #7 is at planning revision 2; retry with that revision; run ahub task show 7 to see where it stands, then retry");
-  expect(lines.at(-1)).toMatch(/^\s+(?:->|→) ahub task show 7$/);
+  expect(result.stderr).toContain("task #7 is at planning revision 2; retry with that revision; see where the task stands before any retry");
+  expect(result.stderr).not.toMatch(NEXT_LINE);
   expect(f.sent()[0]).toMatchObject({ t: "sdlc", op: "step", tool: "hub_plan_review", args: { id: 7, revision: 1 } });
 });
 
-// #2279 review: `ahub sdlc train report` is a console-only form that refuses a release holding private work, so a refused train step sends the console
-// person to the release list, which prints every release's revision in every scope.
-test("#2279 a refused train step points at the release list that prints its revision, not the task's receipt", async () => {
-  for (const args of [["sdlc", "train", "cut", "3", "1"], ["sdlc", "train", "configure", "3", "1", "{}"]]) {
-    const f = cliFixture(DAEMON_FEATURES);
+// #2279 review: `ahub sdlc train report` and `ahub release list` are console-only forms, and the report refuses a release holding private work. A
+// refused train step therefore names the release train and neither command, for the console person and for a conductor alike.
+test("#2279 a refused train step names the release train and no command, for the console and for an agent", async () => {
+  for (const args of [["sdlc", "train", "cut", "3", "1"], ["sdlc", "train", "configure", "3", "1", "{}"]]) for (const env of [undefined, { AGENTHUB_PEER_ID: "claude" }]) {
+    const f = cliFixture(DAEMON_FEATURES), at = `${args} ${env?.AGENTHUB_PEER_ID ?? "console"}`;
     f.answer({ ok: false, error: "release 3 is at revision 2; retry with that revision" });
-    const result = await f.run(args);
-    expect(result.code, String(args)).toBe(1);
-    expect(result.stderr, String(args)).toContain("run ahub release list to see the release's revision, then retry");
-    expect(result.stderr.trimEnd().split("\n").at(-1), String(args)).toMatch(/^\s+(?:->|→) ahub release list$/);
-    expect(result.stderr, String(args)).not.toContain("ahub sdlc train report");
-    expect(f.sent()[0], String(args)).toMatchObject({ t: "sdlc", op: "step", args: { id: 3, revision: 1 } });
+    const result = await f.run(args, env);
+    expect(result.code, at).toBe(1);
+    expect(result.stderr, at).toContain("release 3 is at revision 2; retry with that revision; see where the release train stands before any retry");
+    expect(result.stderr, at).not.toContain("ahub sdlc train report");
+    expect(result.stderr, at).not.toContain("ahub release list");
+    expect(result.stderr, at).not.toMatch(NEXT_LINE);
+    expect(f.sent()[0], at).toMatchObject({ t: "sdlc", op: "step", args: { id: 3, revision: 1 } });
   }
 });
 
-// #2279: `sdlc record` is conductor-class command access, so a tools peer reaches the step branch. On a daemon that does not announce the step op
-// it must be refused before anything is sent, for the task's owner as well as for the configured conductor.
-test("#2279 a featureless daemon refuses an agent's record before it sends anything", async () => {
-  for (const peer of ["codex", "claude"]) {
-    const f = cliFixture();
-    const result = await f.run(["sdlc", "record", "7", "{}"], { AGENTHUB_PEER_ID: peer });
-    expect(result.code, peer).toBe(1);
-    expect(result.stderr, peer).toContain("this hub does not announce the SDLC step op");
-    expect(result.stderr, peer).toContain("upgrade the hub first");
-    expect(result.stderr, peer).toContain("ahub sdlc status 7");
-    expect(f.sent(), peer).toHaveLength(0);
+// #2279: these forms are conductor-class command access, so a tools peer reaches the step branch. On a daemon that does not announce the step op
+// it must be refused before anything is sent, for a task's owner as well as for the configured conductor, while the console keeps the older wire.
+test("#2279 a featureless daemon refuses an agent's step before it sends anything, and the console still sends the older form", async () => {
+  for (const args of [["sdlc", "record", "7", "{}"], ["sdlc", "plan-review", "7", "1", "person asked"], ["sdlc", "train", "cut", "7", "1"]]) {
+    for (const peer of ["codex", "claude"]) {
+      const f = cliFixture(), at = `${args} ${peer}`;
+      const result = await f.run(args, { AGENTHUB_PEER_ID: peer });
+      expect(result.code, at).toBe(1);
+      expect(result.stderr, at).toContain("this hub does not announce the SDLC step op");
+      expect(result.stderr, at).toContain("ask the person to upgrade the hub or to run this step in their own terminal");
+      expect(result.stderr, at).not.toMatch(NEXT_LINE);
+      expect(f.sent(), at).toHaveLength(0);
+    }
+    const f = cliFixture(), result = await f.run(args);
+    expect(result.code, `${args} ${result.stderr}`).toBe(0);
+    expect(f.sent(), String(args)).toHaveLength(1);
+    expect(f.sent()[0], String(args)).toMatchObject({ t: "task", args: { id: 7 } });
   }
-});
-
-// #2279: a conductor told to run a step in its own session is handed the fully populated form for the person's terminal, and the refusal still
-// carries that same copyable command as its next line. The list is named beside it, because `train report` cannot show a private release's revision.
-test("#2279 an agent's refused step names the fully populated command the person should run", async () => {
-  const f = cliFixture(DAEMON_FEATURES);
-  f.answer({ ok: false, error: "only the person or the current configured conductor may cut a release train; ask the person to run ahub sdlc train cut in a terminal" });
-  const result = await f.run(["sdlc", "train", "cut", "3", "1"], { AGENTHUB_PEER_ID: "claude" });
-  expect(result.code).toBe(1);
-  expect(result.stderr).toContain("ask the person to run ahub sdlc train report 3 in a terminal");
-  expect(result.stderr).toContain("ahub sdlc train report 3 in a terminal, or read ahub release list for the revision");
-  expect(result.stderr.trimEnd().split("\n").at(-1)).toMatch(/^\s+(?:->|→) ahub sdlc train report 3$/);
-  // the daemon still saw the step, so the refusal is the daemon's own authority rule and not a client-side guess
-  expect(f.sent()[0]).toMatchObject({ t: "sdlc", op: "step", tool: "hub_release_cut", args: { id: 3, revision: 1 } });
 });
 
 // #2279 review: a lost reply is not a refusal. The step carries no replay key and `plan-review` writes before it reports, so the caller reads the
-// receipt first and retries only if that write is absent. `ControlClient` spells the loss three ways and each one reaches the same arm.
-test("#2279 a lost reply to a step reads the receipt before any retry", async () => {
+// record first and retries only if that write is absent. `ControlClient` spells the loss three ways and each one reaches the same arm. An agent
+// that cannot read the record is sent to the person instead of to a console-only command.
+test("#2279 a lost reply to a step reads the record before any retry, for the console and for an agent", async () => {
   const cases: [string[], string, string][] = [
-    [["sdlc", "plan-review", "7", "1", "person asked"], "no answer from the hub within 30 s", "ahub task show 7"],
-    [["sdlc", "plan-review", "7", "1", "person asked"], "hub connection closed", "ahub task show 7"],
-    [["sdlc", "train", "cut", "3", "1"], "hub request could not be sent", "ahub release list"],
+    [["sdlc", "plan-review", "7", "1", "person asked"], "no answer from the hub within 30 s", "the task"],
+    [["sdlc", "record", "7", "{}"], "hub connection closed", "the task's lifecycle receipt and history"],
+    [["sdlc", "train", "cut", "3", "1"], "hub request could not be sent", "the release train"],
   ];
-  for (const [args, lost, read] of cases) {
-    const f = cliFixture(DAEMON_FEATURES);
+  for (const [args, lost, record] of cases) for (const env of [undefined, { AGENTHUB_PEER_ID: "claude" }]) {
+    const f = cliFixture(DAEMON_FEATURES), at = `${lost} ${env?.AGENTHUB_PEER_ID ?? "console"}`;
     f.answer({ ok: false, error: lost });
-    const result = await f.run(args);
-    expect(result.code, lost).toBe(1);
-    expect(result.stderr, lost).toContain(`${lost}; the step may already be recorded: read ${read}`);
-    expect(result.stderr, lost).toContain("retry only if");
-    expect(result.stderr, lost).not.toContain("then retry");
-    expect(result.stderr.trimEnd().split("\n").at(-1), lost).toMatch(new RegExp(`^\\s+(?:->|→) ${read}$`));
-    expect(f.sent(), lost).toHaveLength(1);
+    const result = await f.run(args, env);
+    expect(result.code, at).toBe(1);
+    const sentence = `${lost}; the step may already be recorded: read ${record} before any retry and retry only if the step is absent`;
+    expect(result.stderr, at).toContain(env ? `${sentence}, or ask the person if you cannot read it` : sentence);
+    if (!env) expect(result.stderr, at).not.toContain("ask the person");
+    expect(result.stderr, at).not.toMatch(NEXT_LINE);
+    expect(f.sent(), at).toHaveLength(1);
   }
 });

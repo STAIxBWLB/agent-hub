@@ -35,9 +35,7 @@ function taskBlock(out: Report, task: any, now: number, detail: boolean): void {
   if (typeof task?.rank === "number" || typeof task?.priority === "number") rows.push(["planning", [typeof task.rank === "number" ? `rank ${task.rank}` : "", typeof task.priority === "number" ? `priority P${task.priority}` : "", task.pinned ? "pinned" : ""].filter(Boolean).join(", ")]);
   // The operands the next command needs: backlog plan|pin|split|pull-ready|undo take the planning revision (0 on an unedited card),
   // task cancel and assign --revision take the flow revision. A person must not have to switch to --json to read them.
-  // #2279: a row that omits the planning revision has the effective revision 0, the value release-assign and plan-review compare against, so the
-  // number is printed for every task and not only for a backlog card.
-  const revisions = [task ? `planning rev ${count(task?.planningRevision ?? 0)}` : "", typeof task?.flowRevision === "number" ? `flow rev ${count(task.flowRevision)}` : ""].filter(Boolean);
+  const revisions = [task?.state === "backlog" || typeof task?.planningRevision === "number" ? `planning rev ${count(task?.planningRevision ?? 0)}` : "", typeof task?.flowRevision === "number" ? `flow rev ${count(task.flowRevision)}` : ""].filter(Boolean);
   if (revisions.length) rows.push(["revisions", revisions.join(", ")]);
   rows.push(["created", when(task?.created, now)], ["updated", when(task?.updated, now)]);
   out.section("Task").kv(rows);
