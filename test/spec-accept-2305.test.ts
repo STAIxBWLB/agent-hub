@@ -38,7 +38,7 @@ function rig() {
     if (!args.join(" ").includes("issue(number")) return { code: 1, stdout: "" };
     return { code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, lastEditedAt: issue.lastEditedAt, updatedAt: issue.updatedAt } } } }) };
   };
-  const tasks = new Tasks({ board, bus, cwd: dir, project: "spec-accept", routing: () => loadRouting(dir), sdlc: { config: () => sdlcConfig({ mode: "enforce" }), gh } });
+  const tasks = new Tasks({ board, bus, cwd: dir, project: "spec-accept", notify: () => {}, routing: () => loadRouting(dir), sdlc: { config: () => sdlcConfig({ mode: "enforce" }), gh } });
   const task = board.propose(USER, { title: "build", class: "implement" });
   tasks.recordLifecycle(USER, task.id, { repo: "owner/repo", issue: 7 });
   const current = () => board.get(task.id)!;
@@ -56,7 +56,7 @@ function rig() {
 }
 
 function controlAccept(f: ReturnType<typeof rig>) {
-  const c = { role: "console" } as ControlMessage["c"];
+  const c: ControlMessage["c"] = { role: "console", authed: true };
   const sock = { data: c, readyState: WebSocket.OPEN } as ControlMessage["sock"];
   const scope = { board: f.board, tasks: f.tasks, config: { roles: {} }, turns: new Map(), contextPii: () => false,
     opts: { cwd: f.dir, boundedTools: { specEdit: f.gh } } } as unknown as DaemonScope;
@@ -162,7 +162,7 @@ test("#2305 a conductor losing its grant during readback cannot reuse an unchang
   const f = rig();
   await f.accept();
   const before = f.current(), roles = { claude: ["conductor"] };
-  const c = { role: "tools", peer: "claude", toolsOwner: false } as ControlMessage["c"];
+  const c: ControlMessage["c"] = { role: "tools", peer: "claude", authed: true };
   const sock = { data: c, readyState: WebSocket.OPEN } as ControlMessage["sock"];
   const scope = { board: f.board, tasks: f.tasks, config: { roles }, turns: new Map(), contextPii: () => false,
     operationalCurrent: () => () => {}, opts: { cwd: f.dir, boundedTools: { specEdit: async (...args: Parameters<SdlcGh>) => {
