@@ -138,11 +138,26 @@ test("a new turn, a reconnect or a late event cannot inherit the previous turn's
   const tracker = new PeerActivityTracker();
   tracker.observe("peer", "files", () => false, "turn-1");
   expect(tracker.view("peer", () => false, "turn-2")).toBeUndefined();
-  expect(tracker.view("peer", () => false, null)).toBeUndefined();
+  expect(tracker.view("peer", () => false, undefined)).toBeUndefined();
   expect(tracker.view("peer", () => false, "turn-1")?.kind).toBe("files");
   tracker.observe("peer", "shell", () => false, "turn-2");
   expect(tracker.view("peer", () => false, "turn-1")).toBeUndefined();
   expect(tracker.view("peer", () => false, "turn-2")?.kind).toBe("shell");
+});
+
+test("an observation with no open turn leaves no row for the next turn to inherit", () => {
+  const tracker = new PeerActivityTracker();
+  tracker.observe("peer", "shell", () => false, undefined);
+  // No row exists at all, so no read — not even one that names no turn — can serve it.
+  expect(tracker.view("peer", () => false, "turn-2")).toBeUndefined();
+  expect(tracker.view("peer", () => false, undefined)).toBeUndefined();
+  tracker.observe("peer", "files", () => false, "turn-2");
+  expect(tracker.view("peer", () => false, "turn-2")?.kind).toBe("files");
+  // Between turns there is no row at all: a late observation drops the closed-out row instead of standing in for a turn.
+  tracker.observe("peer", "network", () => false, undefined);
+  expect(tracker.view("peer", () => false, "turn-2")).toBeUndefined();
+  tracker.observe("peer", "memory", () => false, "turn-2");
+  expect(tracker.view("peer", () => false, "turn-2")?.kind).toBe("memory");
 });
 
 test("activity privacy suppression is sticky until clear", () => {
@@ -198,4 +213,43 @@ test("daemon exposes activity only on live console status and never records it i
       expect(body.includes('"kind":"agents","since"'), file).toBe(false);
     }
   } finally { client.close(); board.close(); await daemon.stop(); rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test("the daemon binds activity to the turn that was open and keeps a paused turn's clocks (#2274)", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-peer-turn-"))), stateDir = join(cwd, ".agenthub/state");
+  gitProject(cwd);
+  const cfg = DEFAULT_CONFIG;
+  const daemon = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
+    config: { ...cfg, memory: { ...cfg.memory, enabled: false, native: false }, snapshots: { ...cfg.snapshots, enabled: false },
+      inference: { ...cfg.inference, enabled: false, triage: false }, pi: { ...cfg.pi, enabled: false, auto_start: false },
+      mlx: { ...cfg.mlx, enabled: false } } });
+  const client = await ControlClient.connect(stateDir, { role: "console" });
+  const peer = new FixturePeer("turn-fixture");
+  const row = async () => (await client.request({ t: "status" })).status.peers[peer.id];
+  try {
+    daemon.bus.add(peer); await peer.deliver();
+    peer.onActivity?.("shell");
+    const first = await row();
+    expect(first.state).toBe("busy");
+    expect(typeof first.turnStartedAt).toBe("number");
+    expect(first.activity).toEqual({ kind: "shell", since: expect.any(Number) });
+    // A pause shows the adapter's row as paused while its turn goes on, so the clocks follow the turn rather than the displayed state.
+    daemon.bus.pause(peer.id);
+    const paused = await row();
+    expect(paused.state).toBe("paused");
+    expect(paused.turnStartedAt).toBe(first.turnStartedAt);
+    expect(paused.activity).toEqual(first.activity);
+    daemon.bus.resume(peer.id);
+    // AC2: an observation that arrives with no open turn names no turn and leaves nothing behind, so the next turn inherits no activity.
+    peer.idle();
+    peer.onActivity?.("network");
+    await peer.deliver();
+    const next = await row();
+    expect(next.state).toBe("busy");
+    expect(typeof next.turnStartedAt).toBe("number");
+    expect(next.activity).toBeUndefined();
+    // The daemon forwards the open turn's id: an observation inside the new turn is recorded against that turn alone.
+    peer.onActivity?.("files");
+    expect((await row()).activity).toEqual({ kind: "files", since: expect.any(Number) });
+  } finally { client.close(); await daemon.stop(); rmSync(cwd, { recursive: true, force: true }); }
 });

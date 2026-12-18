@@ -1183,7 +1183,8 @@ export async function startDaemon(opts: DaemonOptions) {
       return sender === USER ? false : !bus.peers.has(sender) || !!turns.get(sender)?.private || contextPii(sender);
     },
     doing: (peer, kind, text) => observeDoing(peer, kind, text),
-    activity: (peer, kind) => activities.observe(peer, kind, () => activityPrivate(peer), turns.get(peer)?.id ?? null),
+    // #2274 AC2: the row names the turn open when the observation arrives, and there is none between turns, so a row never outlives or crosses the turn it was observed in.
+    activity: (peer, kind) => activities.observe(peer, kind, () => activityPrivate(peer), turns.get(peer)?.id),
     reviewObserverScope: peer => readReviewObserverScope ? readReviewObserverScope(peer) : "review-scope-unavailable",
     reviewObserverInputExcluded: (peer, envs) => reviewInputHeld(peer, envs) || reviewObserverInput(peer),
     onImportantQueued: (peer, counts) => { const p = bus.peers.get(peer); if (isWsPeer(p)) p.notifyQueued(counts); } });
@@ -5018,10 +5019,12 @@ export async function startDaemon(opts: DaemonOptions) {
     // #878: live readers only (the status reply, the dashboard); writeStatus never asks, so status.json never holds it.
     if (includeDoing) for (const [id, doing] of Object.entries(doingRows(peerIds, includeIncomingLabels))) Object.assign(view.peers[id]!, { doing });
     if (includeActivity) for (const id of peerIds) {
-      if (bus.stateOf(id) !== "busy") continue;
-      const activity = activities.view(id, () => activityPrivate(id), turns.get(id)?.id ?? null);
+      // The adapter's own state: a pause shows a busy peer as paused while its turn goes on all the same, so the clocks follow the turn the hub keeps rather than the state the row displays.
+      if (bus.peers.get(id)?.state !== "busy") continue;
+      const turn = turns.get(id);
+      const activity = activities.view(id, () => activityPrivate(id), turn?.id);
       // #2274: the turn's own clock and its last observed activity, so an operator can tell a long active turn from a silent one. Elapsed time alone proves no stall and triggers nothing.
-      const startedAt = turns.get(id)?.start, waitingSince = approvalWaitingSince(id);
+      const startedAt = turn?.start, waitingSince = approvalWaitingSince(id);
       Object.assign(view.peers[id]!, { ...(activity ? { activity: { kind: activity.kind, since: activity.since } } : {}), ...(typeof startedAt === "number" ? { turnStartedAt: startedAt } : {}), ...(waitingSince === undefined ? {} : { approvalWaitingSince: waitingSince }) });
     }
     return finishStatus(view, taskNeeds, taskStalls, pendingTaskOffers, includeAttentionItems, includeAttentionInput, peerIds);

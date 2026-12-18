@@ -10,6 +10,8 @@ import { startDaemon, DEFAULT_CONFIG } from "../src/hub/daemon.ts";
 import { ControlClient, PROTOCOL, PROTOCOL_MIN } from "../src/hub/control-client.ts";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
 import { attachWatch, renderActivity, type WatchClient } from "../src/cli/watch.ts";
+import { renderStatus, renderStatusDefault } from "../src/cli/output.ts";
+import { paint } from "../src/cli/console-state.ts";
 import { startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { untilExpectTries300Sleep10P1 as until } from "./helpers/until.ts";
 const fake = [process.execPath, join(import.meta.dir, "fakes/watch-acp.ts")];
@@ -86,6 +88,22 @@ test("watch separates an active turn, a silent turn, queued work and a confirmed
   expect(printed[2]).toContain("approval waiting 5m ago");
   expect(printed[2]).not.toContain("last observed");
   expect(printed[2]).not.toContain("NO hub sandbox");
+  // The same rows reach both status renderers, so the four clocks read apart there too and not only in `ahub watch`.
+  const status = (row: Record<string, unknown>) => renderStatus({ peers: { qwen: row } }, 200, now).map(line => paint(line, false)).join("\n");
+  const facts = (row: Record<string, unknown>) => renderStatusDefault({ peers: { qwen: row } }, 200, now).map(line => paint(line, false)).join("\n");
+  expect(status(rows[0]!)).toContain("1h00m ago; last observed shell 1m ago");
+  expect(status(rows[0]!)).toContain("oldest queued");
+  expect(status(rows[0]!)).toContain("15m ago");
+  expect(status(rows[0]!)).toContain("NO hub sandbox");
+  expect(status(rows[1]!)).toContain("1h00m ago; last activity unknown");
+  expect(status(rows[1]!)).not.toMatch(/stall|stuck|hung/i);
+  expect(status(rows[2]!)).toContain("approval waiting");
+  expect(status(rows[2]!)).toContain("5m ago");
+  expect(facts(rows[0]!)).toContain("active turn");
+  expect(facts(rows[0]!)).toContain("1h00m ago; last observed shell 1m ago");
+  expect(facts(rows[1]!)).toContain("1h00m ago; last activity unknown");
+  expect(facts(rows[2]!)).toContain("approval waiting");
+  expect(facts(rows[2]!)).toContain("5m ago");
 });
 
 test("watch is console only and its client sends watch/status only, including old-hub refusal (#286)", async () => {
