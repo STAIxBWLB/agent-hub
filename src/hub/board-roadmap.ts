@@ -26,7 +26,7 @@ export class BoardRoadmap {
       this.milestoneParent(undefined, value.parent);
       const entry: MilestoneHistoryEntry = { at, by: actor, event: "created", ...instructedHistory(by) };
       // #2254: the import's own creation carries the instruction that admitted it; no other creation may claim that provenance.
-      if (entry.instructed && !importLink) throw new PreEffectToolRefusal("instructed provenance is recorded only on a done or dropped verdict or a GitHub import; ask the person to run ahub roadmap add");
+      if (entry.instructed && !importLink) throw new PreEffectToolRefusal("instructed provenance is recorded only on a done or dropped verdict or a GitHub import; ask the person to run ahub roadmap new --title <text> --outcome <text>");
       const history = milestoneHistory([entry]);
       const inserted = this.store.db.query("INSERT INTO milestones(title,outcome,state,horizon,milestone_order,target,parent,history,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)")
         .run(value.title, value.outcome, value.state, value.horizon, value.order, value.target, value.parent, JSON.stringify(history), at, at);
@@ -53,9 +53,19 @@ export class BoardRoadmap {
       ref: milestoneLinkRef(row.kind as MilestoneLinkKind, row.ref), by: milestoneActor(row.by), at: milestoneId(row.at) }));
   }
 
-  /** #1622 family 4: whether any milestone history holds an instructed entry; a daemon without `roadmap_instructed` cannot read such a row. */
+  /** #1622 family 4: whether a milestone history holds an instructed verdict; a daemon without `roadmap_instructed` cannot parse such a row. */
   hasInstructedMilestoneHistory(): boolean {
-    const row = this.store.db.query("SELECT EXISTS(SELECT 1 FROM milestones WHERE history LIKE '%\"instructed\"%') AS present").get() as { present: number };
+    return this.instructedHistoryEntries("'state'");
+  }
+
+  /** #2254: whether a milestone history holds an instructed import entry. `roadmap_instructed` covers the verdict shape only, so a daemon
+   * that advertises it still throws on a created or linked row and these shapes need their own floor. */
+  hasInstructedImportHistory(): boolean {
+    return this.instructedHistoryEntries("'created','linked'");
+  }
+
+  private instructedHistoryEntries(events: string): boolean {
+    const row = this.store.db.query(`SELECT EXISTS(SELECT 1 FROM milestones, json_each(CASE WHEN json_valid(milestones.history) THEN milestones.history ELSE '[]' END) AS entry WHERE json_extract(entry.value,'$.instructed')=1 AND json_extract(entry.value,'$.event') IN (${events})) AS present`).get() as { present: number };
     return row.present === 1;
   }
 
