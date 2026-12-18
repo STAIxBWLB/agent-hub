@@ -196,10 +196,19 @@ function declaredStateDir(root, env = process.env) {
     throw new Error(`${STATE_TREE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
   if (!base)
     throw new Error(`${STATE_BASE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
+  if (!isAbsolute2(tree))
+    throw new Error(`${STATE_TREE} ${tree} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
+  if (!isAbsolute2(base))
+    throw new Error(`${STATE_BASE} ${base} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
   const declaredTree = declaredDirectory(STATE_TREE, tree), declaredBase = declaredDirectory(STATE_BASE, base);
   if (inside(declaredBase, declaredTree))
     throw new Error(`${STATE_BASE} ${declaredBase} is the tree ${STATE_TREE} ${declaredTree} or lies inside it; the state base must be outside that tree`);
-  return inside(root, declaredTree) ? join3(declaredBase, idFor(root)) : undefined;
+  if (!inside(root, declaredTree))
+    return;
+  const stateDir = join3(declaredBase, idFor(root));
+  if (lstatSync3(stateDir, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new Error(`${STATE_BASE} ${declaredBase} derives ${stateDir} for this root, but that path is a symbolic link; the state directory must be a real path under the base`);
+  return stateDir;
 }
 function projectContext(cwd, env = process.env) {
   const root = projectRoot(cwd);
