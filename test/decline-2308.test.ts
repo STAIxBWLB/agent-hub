@@ -10,15 +10,15 @@ import { untilExpectDeadlineTimeoutSleep10AsyncP1 as until } from "./helpers/unt
 import { Tasks } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 
-class Peer extends BasePeer { async start() { this.setState("idle"); } async stop() { this.setState("offline"); } busy() { this.setState("busy"); } idle() { this.setState("idle"); } async deliver(_items: Envelope[]) {} }
+class DeclinePeer extends BasePeer { async start() { this.setState("idle"); } async stop() { this.setState("offline"); } busy() { this.setState("busy"); } idle() { this.setState("idle"); } async deliver(_items: Envelope[]) {} }
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 
 async function rig() {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-decline-2308-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   const routing = loadRouting(cwd), roles = { claude: ["planner"], codex: ["implementer"], kimi: ["implementer"] };
-  const peers = new Map<string, Peer>();
-  for (const id of Object.keys(roles)) { const peer = new Peer(id); peers.set(id, peer); bus.add(peer); await peer.start(); }
+  const peers = new Map<string, DeclinePeer>();
+  for (const id of Object.keys(roles)) { const peer = new DeclinePeer(id); peers.set(id, peer); bus.add(peer); await peer.start(); }
   const deps = { cwd, board, bus, roles, project: "decline-2308", notify: () => {}, wipLimit: () => 3, autoPull: () => true,
     routing: () => ({ ...routing, classes: { ...routing.classes, implement: { ...routing.classes.implement, peers: ["codex", "kimi"] } } }) };
   const tasks = new Tasks(deps);
