@@ -284,7 +284,7 @@ test("AC2 every print of a hub tool's text in src/cli is behind --json, a named 
     expect(daemonToolCase(daemon, op), `${op} is conductor debt but the daemon's tool switch serves it as a sentence`).toBeUndefined();
   }
   // the converted ops (#814 T2) are still called, and never printed bare
-  const converted = ["task_show", "hub_task_cancel", "hub_backlog_plan", "hub_backlog_return_untouched", "hub_backlog_pull", "hub_backlog_split", "hub_backlog_undo", "hub_planner_groom", "hub_release_list", "release_show", "release_new", "release_change"];
+  const converted = ["task_show", "hub_task_cancel", "hub_backlog_plan", "hub_backlog_return_untouched", "hub_backlog_pull", "hub_backlog_split", "hub_backlog_undo", "hub_planner_groom", "release_plan", "release_show", "release_new", "release_change"];
   const calls = cliSources().flatMap(name => {
     const source = parseSource(name, readFileSync(join(CLI_DIR, name), "utf8"));
     return callSites(source, "taskOp").map(call => call.arguments[0]?.getText(source));
