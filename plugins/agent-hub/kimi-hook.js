@@ -49,7 +49,7 @@ var __esm = (fn, res, err) => () => {
 var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value), shellQuote = (value) => `'${value.replace(/'/g, `'\\''`)}'`;
 var init_primitives = () => {};
 
-// ../../node_modules/@staix/agent-mem/src/memory/platform.ts
+// node_modules/@staix/agent-mem/src/memory/platform.ts
 import { lstatSync as lstatSync2, realpathSync } from "fs";
 import { basename, dirname, join as join2, resolve, sep } from "path";
 import { createRequire } from "module";
@@ -1435,7 +1435,7 @@ var init_control_client = __esm(() => {
   QUESTION_CONTROL_TIMEOUT_MS = QUESTION_WAIT_MAX_MS + 15000;
 });
 
-// ../../node_modules/@staix/cli-output/src/index.ts
+// node_modules/@staix/cli-output/src/index.ts
 var ROLE_SGR, MARKERS, EXIT;
 var init_src = __esm(() => {
   ROLE_SGR = Object.freeze({
