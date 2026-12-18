@@ -143,7 +143,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | goal | fail (2), console.log (1) |
 | research | console.log (4), fail (3), process.stdout.write (1), formatAddons (1), formatResearch (1) |
 | report | fail (2), console.log (2), formatDogfood (1), printOutput (1), renderReport (1) |
-| specs | console.log (1), fail (1), console.error (1) |
+| specs | fail (1) |
 | worktrees | fail (3), console.log (3), printOutput (3), renderWorktrees (1), renderTidyPreview (1), renderTidyResult (1) |
 | usage | fail (5), process.stderr.write (1), console.log (1), printOutput (1), renderLimits (1), renderTotal (1), renderUsage (1) |
 | instructed | fail (3), process.stdout.write (1) |

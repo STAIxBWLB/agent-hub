@@ -6,6 +6,7 @@ import { stampTargets } from "../hub/specs-stamp-targets.ts";
 
 interface SpecsOutput { out(line: string): void; error(line: string): void }
 const output: SpecsOutput = { out: line => console.log(line), error: line => console.error(line) };
+export { output as specsOutput };
 
 /** Read-only repository inspection: no daemon connection or stamp mutation. */
 export function runSpecs(args: readonly string[], root: string, config: SpecsConfig, io: SpecsOutput = output): number {

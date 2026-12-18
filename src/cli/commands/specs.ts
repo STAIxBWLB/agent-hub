@@ -1,15 +1,12 @@
 import { loadConfig } from "../../hub/config.ts";
 import { createInterface } from "node:readline/promises";
-import { runSpecs, runSpecsStamp, runSpecsStampPlan, type SpecsStampTerminal } from "../specs.ts";
+import { runSpecs, runSpecsStamp, runSpecsStampPlan, specsOutput, type SpecsStampTerminal } from "../specs.ts";
 import type { CommandContext } from "../command-context.ts";
 
 export async function run({ args, cwd, connect, fail }: CommandContext) {
     const io = {
-      out: (line: string) => console.log(line),
-      error: (line: string) => {
-        if (line.startsWith("usage:")) fail(`usage: ${line.slice("usage: ".length)}. See ahub help specs`);
-        console.error(line);
-      },
+      out: specsOutput.out,
+      error: (line: string) => line.startsWith("usage:") ? fail(`${line}. See ahub help specs`) : specsOutput.error(line),
     };
     if (args[0] === "stamp-plan") { process.exitCode = runSpecsStampPlan(args.slice(1), cwd, loadConfig(cwd).specs, io); return; }
     if (args[0] !== "stamp") { process.exitCode = runSpecs(args, cwd, loadConfig(cwd).specs); return; }
