@@ -30,7 +30,12 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
     for (const audit of drainCliAudits(scope.opts.stateDir)) {
       if (audit.personOp) {
         if (retainedOperations.has(audit.id)) continue;
-        if (!scope.event({ type: "person_op", op: audit.personOp.op, actor: audit.personOp.actor, ...(audit.personOp.target ? { target: audit.personOp.target } : {}) })) {
+        // A stopped daemon can drain the spool in a later reporting interval.
+        const at = new Date(audit.at);
+        if (!Number.isFinite(at.getTime())) continue;
+        const operation = { type: "person_op" as const, at: at.toISOString(), op: audit.personOp.op,
+          actor: audit.personOp.actor, ...(audit.personOp.target ? { target: audit.personOp.target } : {}) };
+        if (!scope.event(operation)) {
           throw new Error("person operation audit event was not retained");
         }
         retainedOperations.add(audit.id);

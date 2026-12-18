@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { drainCliAudits, recordPersonOpAudit } from "../src/cli/identity-audit.ts";
+import { createDaemonAuditRuntime } from "../src/hub/daemon-audit-runtime.ts";
 import { EVENTS_SCHEMA } from "../src/hub/events.ts";
 import { projectEventRow } from "../src/hub/events-export-row.ts";
 
@@ -28,4 +29,22 @@ test("v1 event export accepts person_op while withholding its identity fields", 
   expect(projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, type: "person_op", at: "2026-12-18T00:00:00.000Z", op: ["takeover"], actor: "user" }))).toBeUndefined();
   expect(row).toMatchObject({ kind: "person_op", pii: false, private: false });
   expect(Object.keys(row ?? {}).sort()).toEqual(["at", "kind", "pii", "private"]);
+});
+
+test("a replayed operation is emitted once and never acknowledges a delegated CLI audit", () => {
+  const stateDir = fixture(), dir = join(stateDir, "cli-audit");
+  recordPersonOpAudit(stateDir, "trust", "user", "codex");
+  const name = readdirSync(dir).find(entry => entry.endsWith(".json"))!;
+  const file = join(dir, name), original = readFileSync(file, "utf8");
+  const observed: unknown[] = [];
+  const runtime = createDaemonAuditRuntime({
+    event: e => { observed.push(e); return true; },
+    notify: () => {}, openTurn: () => undefined, taskAttribution: () => ({ attribution: "unattributed" }),
+    opts: { stateDir } as import("../src/hub/daemon.ts").DaemonOptions,
+  });
+  runtime.drainCliAuditsNow();
+  writeFileSync(file, original);
+  runtime.drainCliAuditsNow();
+  expect(observed).toEqual([{ at: new Date(JSON.parse(original).at).toISOString(), type: "person_op", op: "trust", target: "codex", actor: "user" }]);
+  expect(runtime.retainedCliAudits.size).toBe(0);
 });

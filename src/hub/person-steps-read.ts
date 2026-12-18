@@ -7,8 +7,8 @@ import type { PersonStepInput, StepTask } from "./person-steps.ts";
 
 // A single read snapshot per command. Never open the writable Board or project a current
 // receipt onto an earlier decision. Old open holds may precede the entire reporting interval.
-// Stream at most 512 MiB of retained segments. Keep at most 64 MiB from the requested interval.
-const MAX_SCAN = 536_870_912;
+// Stream at most 512 MiB of retained segments. The frozen 30-day window has 408,844 rows (about 67 MiB).
+const MAX_SCAN = 536_870_912, MAX_EVENT_BYTES = 134_217_728, MAX_EVENT_ROWS = 500_000;
 const MAX_TASKS = 4096, MAX_HISTORY = 1_048_576, MAX_BYTES = 67_108_864, MAX_EVENTS = 250_000;
 
 function histories(file: string, until: number, unknown: string[]) {
@@ -57,29 +57,36 @@ function histories(file: string, until: number, unknown: string[]) {
 
 function periodEvents(file: string, from: number, to: number) {
   const segments = segmentsOf(file), end = streamEnd(segments);
-  if (!segments.length || !segments.at(-1)?.live || end > MAX_SCAN) throw new Error();
-  let offset = 0;
+  const start = segments[0]?.start;
+  if (start === undefined || !segments.at(-1)?.live || !Number.isSafeInteger(end) || end - start > MAX_SCAN) throw new Error();
+  let offset = start;
   for (const s of segments) {
     if (s.start !== offset) throw new Error();
     offset += s.size;
   }
   const events: StampedEvent[] = [];
   let bytes = 0, coverage = false;
-  const stopped = scanEventLines(file, 0, line => {
+  let covered = start === 0;
+  const stopped = scanEventLines(file, start, line => {
     const row = parseEventLine(line);
     if (!row || row.v !== 1 || typeof row.type !== "string" || !Number.isFinite(Date.parse(row.at))) throw new Error();
     const at = Date.parse(row.type === "usage" && row.measuredAt ? row.measuredAt : row.at);
+    // A pruned prefix is harmless only when a retained observation covers the requested start.
+    if (!covered) {
+      if (Date.parse(row.at) > from) throw new Error();
+      covered = true;
+    }
     if (row.type === "hub_start") {
       if (at <= from) coverage = row.personOperations === true;
       else if (at <= to && !row.personOperations) coverage = false;
     }
     if (at >= from && at <= to) {
-      if (events.length >= MAX_EVENTS || (bytes += Buffer.byteLength(line)) > MAX_BYTES) throw new Error();
+      if (events.length >= MAX_EVENT_ROWS || (bytes += Buffer.byteLength(line)) > MAX_EVENT_BYTES) throw new Error();
       events.push(row);
     }
   }, end);
   const after = segmentsOf(file);
-  if (stopped !== end || after.length !== segments.length || after.some((s,i) => s.start !== segments[i]!.start || s.path !== segments[i]!.path || s.size < segments[i]!.size)) throw new Error();
+  if (!covered || stopped !== end || after.length !== segments.length || after.some((s,i) => s.start !== segments[i]!.start || s.path !== segments[i]!.path || s.size < segments[i]!.size)) throw new Error();
   return { events, operationCoverage: coverage };
 }
 

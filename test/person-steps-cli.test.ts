@@ -67,3 +67,15 @@ test("#2304 text mode lists only decisions and covers operations after a reporti
     expect(r.stdout).not.toContain("body last edited");
   } finally { f.close(); }
 });
+
+test("#2304 a retained segment covers a recent interval but not one that begins before retained evidence", () => {
+  const f = fixture();
+  try {
+    const start = { at: new Date(80).toISOString(), v: 1, type: "hub_start", instance: "fixture", personOperations: true };
+    const op = { at: new Date(120).toISOString(), v: 1, type: "person_op", op: "queue-resolve", actor: "conductor" };
+    writeFileSync(join(f.root, "events.jsonl.4096"), JSON.stringify(start) + "\n");
+    writeFileSync(join(f.root, "events.jsonl"), JSON.stringify(op) + "\n");
+    expect(personSteps(readPersonSteps(f.root, 100, 150)).offBoard?.["queue-resolve"]).toEqual({ person: 0, conductor: 1 });
+    expect(personSteps(readPersonSteps(f.root, 50, 150)).offBoard).toBeNull();
+  } finally { f.close(); }
+});

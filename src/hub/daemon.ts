@@ -757,7 +757,8 @@ export async function startDaemon(opts: DaemonOptions) {
     if (entry.type === "permission") log(`permission event recording failed at ${entry.event} for ${entry.peer}`);
   });
   const event: ReturnType<typeof eventLog> = entry => {
-    const stamped = { ...entry, at: new Date().toISOString() };
+    const at = entry.type === "person_op" && "at" in entry && typeof entry.at === "string" ? entry.at : new Date().toISOString();
+    const stamped = { ...entry, at };
     const committed = appendEvent(stamped);
     if (!committed) reviewerJournalComplete = false;
     else if (reviewerAccountingRelevant(entry)) reviewerJournalRows.push(stamped);

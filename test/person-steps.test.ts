@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { personSteps, type StepTask } from "../src/hub/person-steps.ts";
 import { summarize, summarizeByTask } from "../src/hub/report.ts";
 import type { StampedEvent } from "../src/hub/events.ts";
+import { taskEvent as researchTaskEvent } from "./helpers/research-fixture.ts";
 import frozen from "./fixtures/person-steps-2304.json";
 
 const from = 100, to = 200;
@@ -9,10 +10,10 @@ const spec = "issue #7, body last edited never";
 const held = { event: "ready held", by: "hub", note: "spec not accepted (person: ahub sdlc accept 1 --issue 7)" };
 const accepted = { event: "spec accepted", by: "user", note: spec };
 const run = (history: StepTask["history"]) => personSteps({ tasks: [{ id: 1, created: 1, history }], from, to, events: [] }, true);
-const taskEvent = (event: string): StampedEvent => ({ v: 1, at: new Date(150).toISOString(), type: "task", id: 1, event, state: "proposed", owner: null, reviewer: null, by: "user", class: "implement", pii: false });
+const measuredTaskEvent = (event: string) => researchTaskEvent(0, 1, event, "proposed", { by: "user", at: new Date(150).toISOString() });
 
 test("#2304 event-only reports keep their original shape and ignore task actors", () => {
-  const events = [taskEvent("spec accepted")];
+  const events = [measuredTaskEvent("spec accepted")];
   expect(summarize(events).tasks).toEqual({ "spec accepted": 1 });
   expect(summarize(events)).not.toHaveProperty("personSteps");
   expect(summarizeByTask(events)).not.toHaveProperty("personSteps");
@@ -45,7 +46,7 @@ test("#2304 no cross-incarnation repeats or double counting of instructed batche
   const tasks = [{ id: 2, created: 80, history: [{ at: 110, ...accepted, ...receipt }] },
     { id: 1, created: 10, history: [{ at: 110, ...accepted, ...receipt }, { at: 120, ...accepted, note: "issue #7, body last edited 2026-12-12T00:00:00Z" }] },
     { id: 1, created: 140, history: [{ at: 150, ...accepted }] }];
-  const r = personSteps({ tasks, from, to, events: [taskEvent("spec accepted")] }, true);
+  const r = personSteps({ tasks, from, to, events: [measuredTaskEvent("spec accepted")] }, true);
   expect(r.byKind?.["spec-accept"]).toEqual({ person: 2, conductor: 1, repeats: 0 });
   expect(r.byTask!.flatMap(t => t.steps)).toHaveLength(4);
   expect(JSON.stringify(r)).not.toContain(receipt.instructionReceipt);
@@ -63,7 +64,7 @@ test("#2304 no untrusted text, stale approval, anonymous receipt or peer suffix 
 });
 
 test("#2304 event denominators, off-board sources and unknown evidence", () => {
-  const events: StampedEvent[] = [...Array.from({ length: 754 }, () => taskEvent("assigned")), ...Array.from({ length: 395 }, () => taskEvent("declined")), taskEvent("reassigned"),
+  const events: StampedEvent[] = [...Array.from({ length: 754 }, () => measuredTaskEvent("assigned")), ...Array.from({ length: 395 }, () => measuredTaskEvent("declined")), measuredTaskEvent("reassigned"),
     { v: 1, at: new Date(150).toISOString(), type: "person_op", op: "trust", actor: "user", target: "private-name" },
     { v: 1, at: new Date(150).toISOString(), type: "settings", key: "private-name", source: "conductor", from: false, to: true }];
   const r = personSteps({ from, to, tasks: [], events });
@@ -116,4 +117,14 @@ test("#2304 an odd wait sample preserves the middle observation and a free-text 
     { at: 120, ...held }, { at: 130, ...accepted }, { at: 140, event: "cancelled", by: "user", note: "merged", deliveredVerified: true }]);
   expect(p.waits?.["spec-accept"]).toMatchObject({ n: 3, p50Ms: 5, p90Ms: 9, sumMs: 16 });
   expect(p.assignments).toMatchObject({ confirmedDeliveredPersonCancels: null, cancellationCoverage: { total: 1, verified: 0 } });
+});
+
+test("#2304 a ready readback cannot settle an earlier incarnation even at the same repository, PR and head", () => {
+  const pr = { repo: "o/r", pr: 10, head: "b".repeat(40) };
+  const p = personSteps({ from, to, events: [], tasks: [
+    { id: 7, created: 50, history: [{ ...pr, at: 110, event: "approved", draft: true, by: "reviewer" }] },
+    { id: 7, created: 140, history: [{ ...pr, at: 160, event: "ready confirmed", by: "hub" }] },
+  ] });
+  expect(p.ready).toMatchObject({ n: 0, open: 1, oldestOpenMs: 90 });
+  expect(p.unknown).toContain("ready start unknown");
 });

@@ -56,7 +56,7 @@ function actorOf(h: Entry): Actor | "unknown" | undefined {
 
 function prKey(row: unknown): string | undefined {
   const repo = field(row,"repo"), pr = field(row,"pr"), head = field(row,"head");
-  if (token(repo) && positive(pr) && sha(head)) return repo.toLowerCase() + "#" + pr + "@" + head;
+  if (token(repo) && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(repo) && positive(pr) && sha(head)) return repo.toLowerCase() + "#" + pr + "@" + head;
   return;
 }
 function subject(h: Entry, kind: Kind, previousOwner: unknown): string | undefined {
@@ -134,6 +134,44 @@ function companions(input: PersonStepInput, unknown: Set<string>) {
   if (!assigned) unknown.add("assignment denominator unavailable");
   return { assignments: { assigned, declined, reassignments, declinesPer100: assigned ? Number((100 * declined / assigned).toFixed(2)) : null }, offBoard: reportedOps };
 }
+// Correlation stays local to one task incarnation. The current PR receipt cannot
+// establish the draft status or operator of an earlier approval.
+function readyHandoffs(task: StepTask, from: number, to: number, unknown: Set<string>, waits: number[], open: number[]) {
+  let start: { key: string; at: number } | undefined;
+  const completed = new Set<string>();
+  let observed = false;
+  for (const h of task.history) {
+    if (h.at > to) continue;
+    if (h.event === "changes_requested" || h.event === "cancelled") start = undefined;
+    if (h.event === "done" && start && (!sha(h.requestHead) || !start.key.endsWith("@" + h.requestHead))) {
+      unknown.add("draft head changed");
+      start = undefined;
+    }
+    if (h.event === "approved") {
+      const key = prKey(h);
+      if (h.draft !== true || h.withheld || !key || (h.reviewedHead !== undefined && h.reviewedHead !== h.head)) {
+        if (h.at >= from && h.draft !== false) unknown.add("draft status unknown");
+        start = undefined;
+        continue;
+      }
+      observed = true;
+      if (start?.key !== key && !completed.has(key)) start = { key, at: h.at };
+    }
+    if (h.event !== "ready confirmed" || h.by !== "hub" || h.withheld) continue;
+    const key = prKey(h);
+    if (key && completed.has(key)) continue;
+    if (!start || key !== start.key || h.at < start.at) {
+      if (h.at >= from) unknown.add("ready start unknown");
+      continue;
+    }
+    if (h.at >= from) waits.push(h.at - start.at);
+    completed.add(key);
+    start = undefined;
+  }
+  if (start) open.push(to - start.at);
+  return observed;
+}
+
 const bucket = () => ({ closed: [] as number[], open: [] as number[], holds: 0, tasks: 0 });
 const byKindMap = <T>(make: () => T) => Object.fromEntries(KINDS.map(k => [k,make()])) as Record<Kind,T>;
 export function personSteps(input: PersonStepInput, detail = false) {
@@ -141,14 +179,15 @@ export function personSteps(input: PersonStepInput, detail = false) {
   const { assignments, offBoard } = companions(input, unknown);
   const byKind = byKindMap(() => ({ ...counts(), repeats: 0 }));
   const waits = byKindMap(bucket), perTask: TaskSteps[] = [], batches = new Set<string>(), approved: number[] = [];
-  const ready = new Map<string,number>(), completed = new Set<string>(), readyWaits: number[] = [];
-  let cancellations = 0, readyEvidence = false, readyMissing = false;
+  const readyWaits: number[] = [], openDrafts: number[] = [];
+  let cancellations = 0, readyEvidence = false;
   const answered = new Set<string>();
   if (!input.tasks) unknown.add("board history unavailable");
   for (const task of input.tasks ?? []) {
     const holds = new Map<Kind,number>(), seenHolds = new Set<Kind>(), active = new Map<Kind,string>();
     let n = 0, throughApproval: number | null = null, incomplete = !!task.incomplete;
-    let owner: unknown, draft: string | undefined;
+    if (readyHandoffs(task, from, to, unknown, readyWaits, openDrafts)) readyEvidence = true;
+    let owner: unknown;
     const steps: Step[] = [];
     for (const h of task.history) {
       if (h.at > to) continue;
@@ -156,31 +195,8 @@ export function personSteps(input: PersonStepInput, detail = false) {
       if (h.planDepartureInvalidated || h.planRevision || h.event === "done") active.delete("departure-accept");
       if (h.event === "spec acceptance carried" || h.event === "spec invalidated" || h.event === "lifecycle linked") active.delete("spec-accept");
       if (h.event === "planned" || h.planRevision) active.delete("plan-review");
-      if (h.event === "done" && draft && sha(h.requestHead) && !draft.endsWith("@" + h.requestHead)) {
-        ready.delete(draft); draft = undefined; unknown.add("draft head changed");
-      }
-      if (h.event === "approved" && within && typeof h.draft !== "boolean") readyMissing = true;
-      if (h.event === "approved" && h.draft === true && !h.withheld) {
-        if (draft && draft !== prKey(h)) ready.delete(draft);
-        draft = prKey(h);
-        if (!draft) unknown.add("draft approval identity unavailable");
-        else if (h.reviewedHead !== undefined && h.reviewedHead !== h.head) unknown.add("draft approval head mismatch");
-        else {
-          readyEvidence = true;
-          if (!ready.has(draft) && !completed.has(draft)) ready.set(draft,h.at);
-        }
-      }
-      if ((h.event === "changes_requested" || h.event === "cancelled") && draft) {
-        ready.delete(draft); draft = undefined;
-      }
-      if (h.event === "ready confirmed" && h.by === "hub" && !h.withheld) {
-        const key = prKey(h), start = key && ready.get(key);
-        if (key && typeof start === "number" && h.at >= start) {
-          if (within) readyWaits.push(h.at - start);
-          ready.delete(key); completed.add(key);
-        } else if (within && (!key || !completed.has(key))) unknown.add("ready start unknown");
-      }
       const pending = hold(h);
+      if (h.event === "ready held" && (h.withheld || typeof h.note !== "string") && within) unknown.add("hold start unknown");
       if (pending) {
         if (!holds.has(pending)) holds.set(pending,h.at);
         if (within) { waits[pending].holds++; seenHolds.add(pending); }
@@ -216,9 +232,10 @@ export function personSteps(input: PersonStepInput, detail = false) {
           if (kind === "cancel" && actor === "person") cancellations++;
         }
       }
-      if (actor && actor !== "unknown" && holds.has(kind)) {
+      if ((actor && actor !== "unknown" || !actor && (kind === "plan-review" || kind === "record")) && holds.has(kind)) {
         const start = holds.get(kind)!;
-        if (within) { waits[kind].closed.push(h.at - start); seenHolds.add(kind); }
+        if (h.at < start || task.incomplete) unknown.add("hold start unknown");
+        else if (within) { waits[kind].closed.push(h.at - start); seenHolds.add(kind); }
         holds.delete(kind);
       }
       if (h.event === "approved" || h.event === "merged outside the hub") {
@@ -227,7 +244,10 @@ export function personSteps(input: PersonStepInput, detail = false) {
       }
       if (h.event === "cancelled") holds.clear();
     }
-    for (const [kind,start] of holds) { waits[kind].open.push(to - start); seenHolds.add(kind); }
+    for (const [kind, start] of holds) {
+      if (task.incomplete) unknown.add("hold start unknown");
+      else { waits[kind].open.push(to - start); seenHolds.add(kind); }
+    }
     for (const kind of seenHolds) waits[kind].tasks++;
     if (throughApproval !== null) approved.push(throughApproval);
     if (steps.length || throughApproval !== null) perTask.push({ id: task.id, created: task.created, steps, throughApproval });
@@ -249,7 +269,7 @@ export function personSteps(input: PersonStepInput, detail = false) {
   approved.sort((a,b) => a-b);
   // #2308 D4 must provide a verified artifact-to-cancellation binding. A note, issue or delivery flag is insufficient.
   if (cancellations) unknown.add("delivery evidence incomplete");
-  if (readyMissing) unknown.add("draft status unknown");
+  const readyMissing = unknown.has("draft status unknown") || unknown.has("ready start unknown");
   const waitRows = Object.fromEntries(KINDS.map(k => [k, { ...distribution(waits[k].closed, waits[k].open), holds: waits[k].holds, tasks: waits[k].tasks }]));
   const reported = { ...byKind, answer: input.events ? byKind.answer : null,
     release: unknown.has("release history unavailable") ? null : byKind.release };
@@ -258,7 +278,7 @@ export function personSteps(input: PersonStepInput, detail = false) {
       zeroStepShare: approved.length ? approved.filter(n => n === 0).length / approved.length : null } : null,
     assignments: assignments && { ...assignments, confirmedDeliveredPersonCancels: !input.tasks || cancellations ? null : 0,
       cancellationCoverage: input.tasks ? { verified: 0, total: cancellations } : null }, offBoard,
-    ready: input.tasks && (!readyMissing || readyEvidence) ? distribution(readyWaits, [...ready.values()].map(at => to-at)) : null,
+    ready: input.tasks && (!readyMissing || readyEvidence) ? distribution(readyWaits, openDrafts) : null,
     ...(detail && input.tasks ? { byTask: perTask } : {}), unknown: [...unknown].sort() };
 }
 export type PersonSteps = ReturnType<typeof personSteps>;
