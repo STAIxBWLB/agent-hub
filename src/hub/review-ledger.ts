@@ -40,8 +40,19 @@ interface HubLedgerTarget {
 }
 
 /** #1983: arev's round signal for the PR after this record (`stop_after` read from the merge base REVIEW.md); absent without a PR. */
-export type HubRounds = Pick<RoundSignal, "round" | "changesRequested" | "stop" | "blockingIds" | "paths">;
+export type HubRounds = Pick<RoundSignal, "round" | "changesRequested" | "stop" | "blockingIds" | "paths">
+  & { latched?: boolean; record?: string };
 export type LedgerOutcome = { kind: "recorded"; id: string; rounds?: HubRounds } | { kind: "resolved"; count: number } | { kind: "unchanged" } | { kind: "skipped"; why: string };
+
+/** Keep the provider latch even after the triggering head. Record identifies the observed review, not a guessed origin. */
+export function hubRoundsFor(events: ReturnType<typeof readLedger>, pr: number, stopAfter: number, record?: string): HubRounds {
+  const signal = roundSignal(events, pr, stopAfter);
+  return {
+    round: signal.round, changesRequested: signal.changesRequested, stop: signal.stop, latched: signal.latched,
+    blockingIds: signal.blockingIds, paths: signal.paths,
+    ...(signal.latched && record ? { record } : {}),
+  };
+}
 
 const SLUG_MAX = 60;
 const unmetSlug = (item: string): string => item.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/g, "") || "item";
@@ -215,8 +226,8 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
     if (settles) settleReplaced(cwd, input, packet.subject.head, packet.id, readLedger(cwd), priorRecords, new Set(findings.filter(f => f.disposition === "open").map(f => f.id)), target.resolve ?? resolveFinding);
     // `accepted` is a person's decision and a report cannot carry it: the finding is recorded open, then resolved.
     if (input.person) for (const f of accepted) resolveFinding(cwd, f.id, { as: "accepted", person: true, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }), ...(f.rationale ? { rationale: f.rationale } : { rationale: `accepted by the person in hub task ${input.task}` }) });
-    const signal = input.pr === undefined ? undefined : roundSignal(readLedger(cwd), input.pr, settings.stopAfter);
-    return { kind: "recorded", id: done.id, ...(signal ? { rounds: { round: signal.round, changesRequested: signal.changesRequested, stop: signal.stop, blockingIds: signal.blockingIds, paths: signal.paths } } : {}) };
+    const rounds = input.pr === undefined ? undefined : hubRoundsFor(readLedger(cwd), input.pr, settings.stopAfter, done.id);
+    return { kind: "recorded", id: done.id, ...(rounds ? { rounds } : {}) };
   } catch (error) {
     if (error instanceof Refusal) throw new Error(`the AREV ledger refused the record (${error.message}); next: ${error.next}`);
     throw error;

@@ -240,7 +240,7 @@ const schema: Record<string, Check> = {
   approvals: block({ timeout_s: timerSeconds, notify: bool }), tasks: block({ groom_fyi_window_min: operationalNumberCheck("tasks.groom_fyi_window_min"), demote_at: operationalNumberCheck("tasks.demote_at"), demotion_half_life_h: operationalNumberCheck("tasks.demotion_half_life_h"), contradiction_window_days: operationalNumberCheck("tasks.contradiction_window_days"), rescreen_max: operationalNumberCheck("tasks.rescreen_max"), split_min_observations: operationalNumberCheck("tasks.split_min_observations"), split_max_failure_share: operationalNumberCheck("tasks.split_max_failure_share"), release_after_min: number(0), wip_limits: map(number(0, 32, true)), wip_default: number(0, 32, true), escalate_after: number(1, 10, true), auto_pull: bool, auto_pull_unreserved: bool, queue_backpressure: block({ max_queued: number(0, QUEUE_BACKPRESSURE_LIMITS.max_queued, true), max_oldest_s: number(0, QUEUE_BACKPRESSURE_LIMITS.max_oldest_s, true) }) }),
   schedules: v => { schedulesConfig(v); },
   folder_triggers: v => { foldersConfig(v); },
-  task_sweep: (v, k) => { block({ enabled: bool, auto_reassign: bool, no_writes_turns: number(0, Number.MAX_SAFE_INTEGER, true), interval_s: timerSeconds, unaccepted_min: timerMinutes, idle_min: timerMinutes, review_min: timerMinutes, ready_min: timerMinutes, ladder_min: timerMinutes })(v, k); taskSweepConfig(v); },
+  task_sweep: (v, k) => { block({ enabled: bool, auto_reassign: bool, no_writes_turns: number(0, Number.MAX_SAFE_INTEGER, true), interval_s: timerSeconds, unaccepted_min: timerMinutes, idle_min: timerMinutes, review_min: timerMinutes, ready_min: timerMinutes, ladder_min: timerMinutes, person_owner_min: timerMinutes })(v, k); taskSweepConfig(v); },
   checks: (v, k) => { for (const [key, value] of Object.entries(object(v, k))) {
     if (value === undefined) continue;
     if (key === "timeout_s") timerSeconds(value, `${k}.${key}`);
@@ -317,7 +317,7 @@ export function configApply(key: string, scopes: readonly ConfigIdentityScope[] 
     const special: Record<string, readonly string[]> = {
       specs: ["enabled", "review", "roots", "stamps_file"],
       upgrade: Object.keys(DEFAULT_BRIDGE_WINDOW),
-      task_sweep: ["enabled", "auto_reassign", "no_writes_turns", "interval_s", "unaccepted_min", "idle_min", "review_min", "ready_min", "ladder_min"],
+      task_sweep: ["enabled", "auto_reassign", "no_writes_turns", "interval_s", "unaccepted_min", "idle_min", "review_min", "ready_min", "ladder_min", "person_owner_min"],
       checks: ["timeout_s", "runner", "remote", ...CLASSES], terminal: ["open"], start: ["agents"],
     };
     let check = schema[top];

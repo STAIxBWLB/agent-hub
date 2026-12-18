@@ -32,6 +32,14 @@ Plan of record: entelecheia/ai-workspace#78, phase **V4 hub adoption** ("agent-h
 - **OCR note.** Mark `docs/addons/open-code-review.md` retired. Keep `open-code-review` in the closed `ADDONS` list so stored `tooling` events still parse.
 - **Reviewer role text.** The `reviewer` role is audit-only (#2004 option A): it verifies and settles `hub_audit_report` findings for a peer other than the finder and is not offered review work. A peer that lists it stays valid with no notice; `ahub doctor` says so in its own row. The person can record a verdict directly with `hub_review` after `arev resolve` or when an AREV run is unavailable. A configured conductor first names a task reviewer with `hub_task_assign` (`role: reviewer`), and that task's current reviewer records the verdict with `hub_review`; the conductor role alone does not authorize a verdict. The hub writes the arev record with its existing finding, coverage and security-pass rules. A `[classes.review]` table in `routing.toml` still loads and prints one deprecation notice and routes nothing: no peer is chosen as reviewer or as owner of a review-class card from it (#2004 follow-up). The `reviewer` role text, the non-dev profile role text and the `code-reviewer` catalog role say audit-only, and `ahub doctor` neither requires a reviewer nor warns that one cannot receive `hub_review`; the shipped template carries no such table since 0.63.0, so a default file written by an earlier release prints the notice too. `pi` and `local` own a review-class card only when `[classes.review]` sets `local_allowed = true`.
 
+### Outstanding review rounds (#2307)
+
+Honor both the current stop signal and the ledger's outstanding PR latch.
+A later record may report only the latch. Read it in the same execution
+root before starting a fresh run and again after asynchronous admission.
+Persist the observed round with the board verdict. A person disposition
+releases only the corresponding board stop and never rewrites the ledger.
+
 ## Upstream dependencies
 
 - Agent-review 0.17.0 ships the versioned core export and shared fixture.

@@ -1907,14 +1907,28 @@ is withheld from the sentence.
 A task reaching `approved` is a board transition. It is not proof that an
 external side effect happened unless the task's refs and a live readback show
 that effect. After `tasks.escalate_after` consecutive `changes_requested` verdicts
-(default 3, `.agenthub/config.json`), the hub moves the task to the next attached
-peer in the class's `escalate_to`. When the task's PR has a recorded AREV round signal
-that says stop (`stop_after` in `REVIEW.md`, default five `changes_requested` heads, and
-the last two heads each naming a new blocking id), the hub does not move it: it asks the
-person (reason `rounds`, round count, blocking id count and paths only) to choose a
-redesign, a narrower spec or a split, and `tasks.escalate_after` leaves the task alone
-until the person reassigns, escalates or approves it (held in memory, so a hub restart
-lets it fire once more).
+(default 3, `.agenthub/config.json`), the hub checks the class's `escalate_to`
+peers for current availability, routing and capacity. A paused peer cannot
+take an escalation even if ordinary routing permits it. A registered
+checkout or uncertain branch handoff keeps the work with the holder.
+The hub never detaches or replaces that checkout.
+
+A public `escalation waiting` entry adds one judgment item to status.
+Read the task's history with `ahub task show` and the task number to see
+each skipped peer and the evidence that blocked the move. Idle and resume
+events retry a pending escalation. The sweep protects this owner. Separately,
+a person assignment delays automatic owner reassignment for
+`task_sweep.person_owner_min` minutes (default 1440). The earlier reminders
+still apply. An explicit reassignment or release takes effect immediately.
+
+A review stop takes priority. When AREV reports a stop or an outstanding
+latch, the hub records the round, task incarnation, PR and full head before
+asking the person to choose a redesign, narrower scope or split. The board
+hold survives a restart, generic assignment and reopening. The person's
+explicit `ahub task escalate` for the matching task records the disposition.
+A changed PR or head cannot discharge an earlier stop. A separate AREV
+latch continues to prevent new runs until its own decision is recorded.
+Legacy history without a typed stop cannot establish a prior decision.
 
 A review request carries a checklist: map the changed signatures and call sites
 to the task's plan (without one, to its detail, which the request then

@@ -4882,6 +4882,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get taskPortsRuntime() { return taskPortsRuntime; },
     get recoveryOperationId() { return recoveryOperationId; },
     get unreadResults() { return unreadResults; },
+    get escalationNeeds() { return () => tasks.escalationNeeds(); },
     get paneWatch() { return paneWatch; },
     get budget() { return budget; },
     get windowRow() { return windowRow; },
