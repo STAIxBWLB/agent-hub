@@ -196,6 +196,7 @@ export interface DaemonScope {
   readonly memoryProject: string;
   readonly memoryRepo: string;
   readonly memoryStore: MemoryStore | undefined;
+  readonly manualSyncSucceeded: (homeHash: unknown) => boolean;
   readonly modelCommandSafe: (input: Record<string, unknown>, grant: ModelGrant) => Record<string, unknown>;
   readonly modelFailure: (error: string) => { ok: false; error: string };
   readonly notify: (line: string) => void;

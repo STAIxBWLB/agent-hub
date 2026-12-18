@@ -1,6 +1,7 @@
 import { TaskRepositories } from "../hub/task-repository.ts";
 import type { TaskPlan, TaskRefs } from "../hub/board.ts";
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { CodeFacts } from "../hub/code-facts.ts";
@@ -228,6 +229,20 @@ async function memoryReviewCommand(args: string[], cwd: string, person: boolean)
   } finally { hub.close(); }
 }
 
+/** The package returns text to hosts unless --json was requested. A busy skip can include a second, successful-looking line. */
+async function reportManualSync(cwd: string, home: string, text: string, json: boolean): Promise<void> {
+  try {
+    if (json) {
+      const result = JSON.parse(text);
+      if (result?.ok !== true || result.skipped !== undefined) return;
+    } else if (!/^synced(?: and pushed)?: [0-9]+ long-term entries /.test(text)) return;
+    const homeHash = createHash("sha256").update(home).digest("hex");
+    const hub = await ControlClient.connect(stateDirFor(cwd), { role: "console", projectRoot: cwd });
+    try { await hub.request({ t: "task", op: "memory_sync_succeeded", args: { homeHash } }, 3_000); }
+    finally { hub.close(); }
+  } catch { /* Offline and older hubs must not turn a completed manual sync into a CLI failure. */ }
+}
+
 async function memoryCommandBody(args: string[], cwd: string, opts: { store?: MemoryStore; sync?: Omit<SyncOptions, "remote">; now?: () => number }, person: boolean): Promise<string> {
   const privatePaths = (): string[] => { try { return loadConfig(cwd).pii?.paths ?? []; } catch (e) { return fail(`the project's config does not load (${(e as Error).message}); fix it before reading hub memory`); } };
   const rest = args.filter(arg => arg !== "--json");
@@ -333,7 +348,9 @@ async function memoryCommandBody(args: string[], cwd: string, opts: { store?: Me
       if (args.includes("--json")) text = writerRefusalJson(text, writerRefusal);
       else throw new Error(writerRefusalText(writerRefusal, syncProgressFromFailure(text)));
     }
-    return profileOutput(showStale ? `${text}\n(stale?)` : text, args.includes("--json"), context.binding.status(context.store), person);
+    const output = profileOutput(showStale ? `${text}\n(stale?)` : text, args.includes("--json"), context.binding.status(context.store), person);
+    if (person && isSync && !writerRefusal) await reportManualSync(cwd, context.binding.home, text, args.includes("--json"));
+    return output;
   } finally { if (context.owned) context.store.close(); }
 }
 

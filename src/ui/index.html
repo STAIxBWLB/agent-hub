@@ -3182,6 +3182,10 @@ function layout(graph) {
 function selectMemoryNode(node) { memoryQuery.node = memoryQuery.node === node ? '' : node; rerenderMemory(); }
 function memorySyncLine(sync) {
   if (!sync || typeof sync.state !== 'string') return 'Machine sync: unknown';
+  if (sync.blocked === true || (Number.isSafeInteger(sync.retryAt) && Number.isFinite(new Date(sync.retryAt).getTime()))) {
+    const schedule = sync.blocked ? 'periodic sync blocked' : 'periodic retry at ' + time(sync.retryAt);
+    return memorySyncLine({ ...sync, blocked: undefined, retryAt: undefined }) + ' / ' + schedule;
+  }
   const hasTimestamp = sync.at !== undefined, validTimestamp = Number.isSafeInteger(sync.at) && Math.abs(sync.at) <= 8640000000000000;
   const stamp = hasTimestamp ? ' / last ' + (validTimestamp ? time(sync.at) : 'unknown') : '';
   // Standalone copy of MEMORY_SYNC_GUIDANCE. The parity test compares every entry and rendered decision.

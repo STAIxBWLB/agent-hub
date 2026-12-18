@@ -6,6 +6,7 @@ import { MEMORY_SYNC_FAILURE_CATEGORIES, MEMORY_SYNC_GUIDANCE, MEMORY_SYNC_PHASE
 export interface PeerRow { permissionMode?: string; context?: ContextView; state?: string; queued?: number; queuedImportant?: number; needsReview?: number; heldBy?: string; holdNote?: string; reviewObserverHoldNote?: string; liveAccepted?: string[]; oldestQueuedAt?: number; importantWaitingSince?: number; importantWaitingNote?: string; attached?: boolean; attachMode?: "channel" | "tools-only"; attachEvidence?: string; toolsOnly?: string; pullOnly?: boolean; lastInboxAt?: number | null; permissionNote?: string; reviewerUnavailable?: string; paused?: string; servedBy?: string; requestedModel?: string }
 interface BackendRow { kind?: string; alias?: string; state?: string; active?: number; requestedModel?: string; actualModel?: string; provider?: string; coolingUntil?: string; failures?: number; failingUntil?: string }
 interface MemorySyncRow {
+  blocked?: true; retryAt?: number;
   state?: string; at?: number; cause?: string; category?: string; phase?: string; origin?: string; declinedCount?: number; declinedIdsKnown?: false;
   withheldCount?: number; exportedCount?: number; placementActive?: false; writerCategory?: string; writerCauseClass?: string; nextStep?: string;
   progress?: MemorySyncProgressView;
@@ -51,6 +52,10 @@ export function memorySyncLine(sync: MemorySyncRow, time = (at: number) => new D
       ? `; attempted ${time(sync.lastAttempt.at!)}` : "; attempted unknown";
     const previous = memorySyncLine({ ...sync, lastAttempt: undefined }, time);
     return `skipped (${reason})${attemptAt}; previous ${previous}`;
+  }
+  if (sync.blocked === true || (Number.isSafeInteger(sync.retryAt) && Number.isFinite(new Date(sync.retryAt!).getTime()))) {
+    const schedule = sync.blocked ? "periodic sync blocked" : `periodic retry at ${time(sync.retryAt!)}`;
+    return `${memorySyncLine({ ...sync, blocked: undefined, retryAt: undefined }, time)}; ${schedule}`;
   }
   if (state === "not-configured" || state === "stopped") return `${state}${stamp}; next: ${MEMORY_SYNC_GUIDANCE.causes[state === "stopped" ? "stopped" : "remote"].nextStep}`;
   if (state === "ok" && Number.isSafeInteger(sync.withheldCount) && sync.withheldCount! >= 0

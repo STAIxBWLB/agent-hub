@@ -67,6 +67,9 @@ export async function taskOpPart2(scope: DaemonScope, by: PeerId, op: string, a:
     case "schedule_resume":
       scope.tasks.setSchedulePaused(by, scope.schedulesStore, scope.scheduleEntries(), a.id, op === "schedule_pause", scope.scheduleNow());
       return JSON.stringify(scheduleViews(scope.scheduleEntries(), scope.schedulesStore.rows(), scope.scheduleNow(), scope.tasks.openScheduled(), scope.tasks.schedulesHeld() || scope.opts.schedulesHeld?.() === true).filter(view => view.id === a.id));
+    case "memory_sync_succeeded":
+      if (by !== USER) throw new PreEffectToolRefusal("only a person can clear the pause with a successful ahub memory sync");
+      return JSON.stringify({ reset: scope.manualSyncSucceeded(a.homeHash) });
     // #1329 part 1: `ahub memory review on|off|status`. Person only: it is deliberately absent from CONDUCTOR_TASK_OPS, so the
     // gate above refuses every other caller. The switch is the machine-local `memory.review.enabled` key, written through the
     // same writer and loader check as `ahub settings set`, so enabling without both caps is refused by the config, not here;
