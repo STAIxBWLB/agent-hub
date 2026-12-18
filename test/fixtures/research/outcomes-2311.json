@@ -1,0 +1,13 @@
+{
+  "cutoff": "8a1df265558e817d92f756a9d7087b271e6f574e",
+  "knownFailures": [
+    { "task": 1533, "originPr": 2199, "originMerge": "0652f24f6ffb034afd8be1c37bb43b28e6da8d5c", "fixPr": 2226, "fixMerge": "072d97b9134082b13d6a426f65123ae4090a0418", "label": "regressed", "matchedTo": 1514 },
+    { "task": 1534, "originPr": 2212, "originMerge": "23d4cd653e51bcbc2c7e3b981ddc25c5ac7d3e6d", "fixTask": 1576, "fixPr": 2221, "fixMerge": "3059000dcfb7a29253f6c39c87a72ef78aebf2c7", "label": "regressed", "matchedTo": 1530 },
+    { "task": 1581, "originPr": 2231, "originMerge": "de073282ee54f74314079ffbf02262c2c9c68753", "fixTask": 1600, "fixPr": 2246, "fixMerge": "bee380be8c27fce5b83afdd766cc90b2972ce194", "label": "regressed", "matchedTo": 1529 }
+  ],
+  "controls": [
+    { "task": 1514, "pr": 2101, "merge": "2376f98fc3442c1e59197d3d3ae09a579f09cb38" },
+    { "task": 1530, "pr": 2119, "merge": "746d77e8c0ada33df3a3389dbb1afe3aa813876d" },
+    { "task": 1529, "pr": 2120, "merge": "08d54f98852b1ef59a49c999ba0b4f1ba8f16d3c" }
+  ]
+}
