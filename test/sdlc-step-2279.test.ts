@@ -218,13 +218,19 @@ test("#2279 a refused plan-review points at the task's own revision and keeps th
   expect(f.sent()[0]).toMatchObject({ t: "sdlc", op: "step", tool: "hub_plan_review", args: { id: 7, revision: 1 } });
 });
 
-test("#2279 a refused train cut points at the release's revision report, not the task's receipt", async () => {
-  const f = cliFixture(DAEMON_FEATURES);
-  f.answer({ ok: false, error: "only the person or the current configured conductor may cut a release train; ask the person to run ahub sdlc train cut in a terminal" });
-  const result = await f.run(["sdlc", "train", "cut", "3", "1"]);
-  expect(result.code).toBe(1);
-  expect(result.stderr).toContain("ahub sdlc train report 3");
-  expect(f.sent()[0]).toMatchObject({ t: "sdlc", op: "step", tool: "hub_release_cut", args: { id: 3, revision: 1 } });
+// #2279 review: `ahub sdlc train report` is a console-only form that refuses a release holding private work, so a refused train step sends the console
+// person to the release list, which prints every release's revision in every scope.
+test("#2279 a refused train step points at the release list that prints its revision, not the task's receipt", async () => {
+  for (const args of [["sdlc", "train", "cut", "3", "1"], ["sdlc", "train", "configure", "3", "1", "{}"]]) {
+    const f = cliFixture(DAEMON_FEATURES);
+    f.answer({ ok: false, error: "release 3 is at revision 2; retry with that revision" });
+    const result = await f.run(args);
+    expect(result.code, String(args)).toBe(1);
+    expect(result.stderr, String(args)).toContain("run ahub release list to see the release's revision, then retry");
+    expect(result.stderr.trimEnd().split("\n").at(-1), String(args)).toMatch(/^\s+(?:->|→) ahub release list$/);
+    expect(result.stderr, String(args)).not.toContain("ahub sdlc train report");
+    expect(f.sent()[0], String(args)).toMatchObject({ t: "sdlc", op: "step", args: { id: 3, revision: 1 } });
+  }
 });
 
 // #2279: `sdlc record` is conductor-class command access, so a tools peer reaches the step branch. On a daemon that does not announce the step op
@@ -242,14 +248,36 @@ test("#2279 a featureless daemon refuses an agent's record before it sends anyth
 });
 
 // #2279: a conductor told to run a step in its own session is handed the fully populated form for the person's terminal, and the refusal still
-// carries that same copyable command as its next line.
+// carries that same copyable command as its next line. The list is named beside it, because `train report` cannot show a private release's revision.
 test("#2279 an agent's refused step names the fully populated command the person should run", async () => {
   const f = cliFixture(DAEMON_FEATURES);
   f.answer({ ok: false, error: "only the person or the current configured conductor may cut a release train; ask the person to run ahub sdlc train cut in a terminal" });
   const result = await f.run(["sdlc", "train", "cut", "3", "1"], { AGENTHUB_PEER_ID: "claude" });
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("ask the person to run ahub sdlc train report 3 in a terminal");
-  expect(result.stderr).toContain("ahub sdlc train report 3");
+  expect(result.stderr).toContain("ahub sdlc train report 3 in a terminal, or read ahub release list for the revision");
+  expect(result.stderr.trimEnd().split("\n").at(-1)).toMatch(/^\s+(?:->|→) ahub sdlc train report 3$/);
   // the daemon still saw the step, so the refusal is the daemon's own authority rule and not a client-side guess
   expect(f.sent()[0]).toMatchObject({ t: "sdlc", op: "step", tool: "hub_release_cut", args: { id: 3, revision: 1 } });
+});
+
+// #2279 review: a lost reply is not a refusal. The step carries no replay key and `plan-review` writes before it reports, so the caller reads the
+// receipt first and retries only if that write is absent. `ControlClient` spells the loss three ways and each one reaches the same arm.
+test("#2279 a lost reply to a step reads the receipt before any retry", async () => {
+  const cases: [string[], string, string][] = [
+    [["sdlc", "plan-review", "7", "1", "person asked"], "no answer from the hub within 30 s", "ahub task show 7"],
+    [["sdlc", "plan-review", "7", "1", "person asked"], "hub connection closed", "ahub task show 7"],
+    [["sdlc", "train", "cut", "3", "1"], "hub request could not be sent", "ahub release list"],
+  ];
+  for (const [args, lost, read] of cases) {
+    const f = cliFixture(DAEMON_FEATURES);
+    f.answer({ ok: false, error: lost });
+    const result = await f.run(args);
+    expect(result.code, lost).toBe(1);
+    expect(result.stderr, lost).toContain(`${lost}; the step may already be recorded: read ${read}`);
+    expect(result.stderr, lost).toContain("retry only if");
+    expect(result.stderr, lost).not.toContain("then retry");
+    expect(result.stderr.trimEnd().split("\n").at(-1), lost).toMatch(new RegExp(`^\\s+(?:->|→) ${read}$`));
+    expect(f.sent(), lost).toHaveLength(1);
+  }
 });

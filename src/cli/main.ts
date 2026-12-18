@@ -578,16 +578,26 @@ const SDLC_STEP_TOOLS = new Set(["hub_sdlc_record", "hub_release_assign", "hub_r
 /**
  * #2279: the follow-up a refused step prints. `personStepForm` decides which view the form needs, and each view's command is spelled here, in the
  * refusal's own sentence and on its second line alike, so the sentence names a runnable command and the person pastes the same one. `upgrade`
- * refuses a caller whose hub predates the step op, `person` hands a tools caller what the person must run in a terminal, and `run` is the console
- * person's own retry after a stale revision.
+ * refuses a caller whose hub predates the step op, `person` hands a tools caller what the person must run in a terminal, `run` is the console
+ * person's own retry after a stale revision, and `unknown` is a lost reply. A release's read is `ahub release list`, which prints the revision in
+ * every scope: `ahub sdlc train report` stays a console-only form that refuses a release holding private work, so it is named as the fuller view
+ * the person may run and never as the command a retry depends on.
  */
-function stepFollowUp(op: string, id: unknown, error: string, how: "run" | "person" | "upgrade"): never {
-  const ask = how === "run" ? "run " : "ask the person to run ";
+function stepFollowUp(op: string, id: unknown, error: string, how: "run" | "person" | "upgrade" | "unknown"): never {
+  const at = String(id), form = personStepForm(op), ask = how === "run" ? "run " : "ask the person to run ";
+  // #2279 review: the step has no replay key and `plan-review` writes before it reports, so a lost reply is not a refusal: read first, retry only if absent.
+  if (how === "unknown") {
+    if (form === "release") fail(`${error}; the step may already be recorded: read ahub release list and retry only if the release is not at the expected revision`, false, undefined, "ahub release list");
+    if (form === "task") fail(`${error}; the step may already be recorded: read ahub task show ${at} and retry only if the step is absent`, false, undefined, `ahub task show ${at}`);
+    fail(`${error}; the step may already be recorded: read ahub sdlc status ${at} and retry only if the receipt is absent`, false, undefined, `ahub sdlc status ${at}`);
+  }
+  if (form === "release") {
+    if (how === "run") fail(`${error}; run ahub release list to see the release's revision, then retry`, false, undefined, "ahub release list");
+    fail(`${error}; ${ask}ahub sdlc train report ${at} in a terminal, or read ahub release list for the revision${how === "upgrade" ? ", or upgrade the hub first" : ""}`, false, undefined, `ahub sdlc train report ${at}`);
+  }
   const tail = how === "run" ? " to see where it stands, then retry" : how === "upgrade" ? " in a terminal, or upgrade the hub first" : " in a terminal";
-  const form = personStepForm(op);
-  if (form === "task") fail(`${error}; ${ask}ahub task show ${String(id)}${tail}`, false, undefined, `ahub task show ${String(id)}`);
-  if (form === "release") fail(`${error}; ${ask}ahub sdlc train report ${String(id)}${tail}`, false, undefined, `ahub sdlc train report ${String(id)}`);
-  fail(`${error}; ${ask}ahub sdlc status ${String(id)}${tail}`, false, undefined, `ahub sdlc status ${String(id)}`);
+  if (form === "task") fail(`${error}; ${ask}ahub task show ${at}${tail}`, false, undefined, `ahub task show ${at}`);
+  fail(`${error}; ${ask}ahub sdlc status ${at}${tail}`, false, undefined, `ahub sdlc status ${at}`);
 }
 
 async function taskOp(op: string, a: Record<string, unknown>, throwOnError = false, connection?: ControlClient, timeoutMs?: number): Promise<string> {
@@ -602,6 +612,11 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
       const reply = await hub.request(request, timeoutMs);
       if (!reply.ok) {
         if (throwOnError) throw new Error(reply.error);
+        // #2279 review: `ControlClient` reports a timeout or a lost connection as a failed reply and the step carries no replay key, so that outcome is
+        // unknown rather than refused: the daemon may have written the receipt (or, for `plan-review`, the review) before the reply was lost.
+        const lost = String(reply.error);
+        if (lost === "hub connection closed" || lost === "hub request could not be sent" || /^no answer from the hub within \d+ s$/.test(lost))
+          stepFollowUp(op, a.id, lost, "unknown");
         // #2279: `train report` is a console-only form too, so a tools caller hands this fully populated command to the person instead of running it.
         if (identity.role !== "console") stepFollowUp(op, a.id, reply.error, "person");
         // #2279 review: the explanation stays in the message, so the next line is the one command the person can paste.
