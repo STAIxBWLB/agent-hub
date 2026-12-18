@@ -39,7 +39,7 @@ function sessionFixture() {
   const operationalContext = new AsyncLocalStorage<{ current(): void }>();
   const rows: { remoteProject: string; remoteTask: number; localTask: number; state: string; updatedAt: number }[] = [];
   const board = { peerTaskSignals: () => [], handoffOutboundOpen: () => rows, get: (_id: number): unknown => undefined };
-  type Scope = Parameters<typeof instructionExecuteMessage>[0];
+  type Scope = Parameters<typeof instructionExecuteMessage>[0] & Parameters<typeof createDaemonOperationalView>[0];
   const sync = (by: string) => taskOpPart1(scope, by, "hub_task_handoff_sync", {}, false, false, undefined, false);
   const scope: Scope = {
     opts: { cwd, stateDir: root, handoffSyncBoundMs: 5, piiScreen: async () => ({ label: "clear" }) },
