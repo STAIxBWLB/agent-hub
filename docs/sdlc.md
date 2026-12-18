@@ -157,9 +157,33 @@ are the ones printed by `ahub help`; placeholders name values to choose.
 
 Task lifecycle fields store stage, issue/PR identity, observed head, reviewed head, local-gate head/result and bounded check/readback metadata. Legacy rows read with no lifecycle metadata. Every change goes through Tasks and records its actor; adapters/tools/CLI never write Board directly. Readback timestamps identify observations, not a freshness promise. Persist no task text in lifecycle receipts; public output uses the existing PII stub and publicTitle/publicView.
 
-AREV records the head it reviewed; the person can record an explicit override directly with `hub_review`. A configured conductor starts an override by naming a task reviewer with `hub_task_assign` (`role: reviewer`); that task's current reviewer then records the verdict with `hub_review`. If GitHub no longer reports that head, a stale verdict refuses before effects. Changes requested does not require green CI. Approval requires a current head-bound verdict from AREV or an authorized override, and all configured required checks successful on that head, except the proven draft macOS deferral described below; neutral/skipped does not substitute unless explicitly allowed by the project's gate contract. For that draft only, missing GitHub approval and outstanding review requests are deferred to merge, because the connector does not review a draft. Unknown review-request evidence, a pending change request, unresolved threads and all other blockers still refuse approval. A local check records an exact SHA and its result; it is a claimed local receipt, labelled separately from externally fetched CI.
+AREV records the head it reviewed; the person can record an explicit override directly with `hub_review`. A configured conductor starts an override by naming a task reviewer with `hub_task_assign` (`role: reviewer`); that task's current reviewer then records the verdict with `hub_review`. If GitHub no longer reports that head, a stale verdict refuses before effects. Changes requested does not require green CI. Approval requires a current head-bound verdict from AREV or an authorized override, and all configured required checks successful on that head, except the proven draft macOS deferral described below; neutral/skipped does not substitute unless explicitly allowed by the project's gate contract. Under the default review policy, that draft alone defers missing GitHub approval and outstanding review requests to merge because the connector does not review a draft. Unknown review-request evidence, a pending change request, unresolved threads and all other blockers still refuse approval. A local check records an exact SHA and its result; it is a claimed local receipt, labelled separately from externally fetched CI.
 
 **What the AREV review reads (#1646).** The review request carries the hub's brief of the task head: the changed files of that commit against the work it merges into (the remote default branch), the files left out and why, and the rules that apply to each, with the reviewed head and the merge base as full commit ids. The brief is built from Git objects, so the same pair gives the same brief whatever any checkout holds. An authorized caller can read any file the brief lists at the reviewed head with `hub_review_file`, which serves the immutable commit rather than a working tree; the path must be one the brief lists, and the hub's material caps bound each answer. The verdict records what the review checkout held for those files, as that checkout's head plus the reviewed paths that differ from the reviewed commit or are untracked, and names which checkout it was: the review checkout when the hub knows it, otherwise the project checkout. A known checkout that cannot be read records no evidence rather than a clean one, and in `advise` a difference is recorded and allowed (no refusal is implemented yet).
+
+### Task approval when the PR author is the only maintainer
+
+By default, task approval requires a GitHub approval from a non-author account.
+The existing draft deferral is described below. A project that uses AREV for
+this review can set the following top-level key in `.agenthub/sdlc.toml`
+before any table header (#2260).
+
+```toml
+github_review = "arev"
+```
+
+Omitting the key or setting it to `"required"` keeps the default. With
+`"arev"`, a GitHub approval still counts. If GitHub explicitly returns
+`null` or `REVIEW_REQUIRED`, the hub checks the owner's verified checkout.
+The latest AREV record for that repository, PR number and current head must
+say `approved`, and the gate for that record must pass. Missing or unreadable
+evidence blocks the substitution. A hub verdict alone cannot supply this proof.
+
+Address any `CHANGES_REQUESTED` decision on GitHub, clear pending requests,
+resolve threads and rerun failing required checks on the current head. The
+AREV setting waives none of these requirements. Inspect `ahub sdlc status <id>`
+for the task before retrying. This setting governs task approval only.
+GitHub branch protection and the merge checks stay in effect.
 
 ## Readbacks and presentation
 

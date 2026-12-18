@@ -190,7 +190,7 @@ function openImportantIds(events: ReturnType<typeof readLedger>, head: string, p
 
 /** A resolve can change the gate without changing the newest record id. Read across
  * the gate only while the append-only ledger stays at the same length. */
-function readArevRecord(cwd: string, head: string, pr?: number, owner?: string): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; important: string[]; rounds?: HubRounds } | undefined {
+function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
   let events = readLedger(cwd), event: ReturnType<typeof newestRecord>, gate: ReturnType<typeof gateReport> | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     event = newestRecord(events, head, pr);
@@ -202,6 +202,23 @@ function readArevRecord(cwd: string, head: string, pr?: number, owner?: string):
     events = after;
   }
   if (!gate || event?.type !== "record") throw new Refusal("the AREV ledger changed while it was read", "retry the ledger check on the next pass");
+  return { event, gate, events };
+}
+
+/** Approval is a fresh, read-only lookup. No packet building, reviewer launch or ledger write. */
+export function arevApproval(cwd: string, repo: string, head: string, pr: number): boolean {
+  try {
+    if (githubOriginRepository(cwd) !== repo.toLowerCase()) return false;
+    assertArevContract(CORE_CONTRACT);
+    const read = gatedRecord(cwd, head, pr);
+    return read?.gate.ok === true && read.event.record.verdict === "approved";
+  } catch { return false; }
+}
+
+function readArevRecord(cwd: string, head: string, pr?: number, owner?: string): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; important: string[]; rounds?: HubRounds } | undefined {
+  const read = gatedRecord(cwd, head, pr, owner);
+  if (!read) return undefined;
+  const { event, gate, events } = read;
   const important = openImportantIds(events, head, pr);
   let rounds: HubRounds | undefined;
   if (pr !== undefined) {
@@ -468,6 +485,6 @@ export class ArevReviewer {
     catch (error) {
       // An approval that needs a security pass cannot come from a record: the person or the task's current reviewer gives it through hub_review with security_pass.
       if (/security pass required/i.test(error instanceof Error ? error.message : String(error))) { this.tell(task, head, "security", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} cannot approve it because this PR touches security-sensitive paths (${oneLine(error)}). Next step: the person may call hub_review with security_pass {covered, not_covered}; a configured conductor first assigns a reviewer with hub_task_assign (role reviewer), then that reviewer calls hub_review with security_pass {covered, not_covered}.`, true); return; }
-      this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}). The hub retries on its next pass; hub_review is the override.`); }
+      this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}). Check ahub sdlc status ${id} and clear the blockers. The hub retries on its next pass.`); }
   }
 }

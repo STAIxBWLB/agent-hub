@@ -49,7 +49,10 @@ export interface SecurityScanConfig { everyH: number; sources: SecuritySource[];
 interface LeanConfig { mode: "off" | "advise" }
 /** #786: one repository's own gate: its required checks (before the top-level list) and its own merge mode. */
 export interface RepoMergePolicy { requiredChecks?: string[]; autoMerge?: AutoMergeMode }
-export interface SdlcConfig { workflow?: "gsd-lite"; maxNits?: number; /** #481 S7: optional control bands per metric; absent means none. */ bands?: BandsConfig; /** #481 S7: the scheduled security-scan baseline; absent means none is scheduled. */ securityScan?: SecurityScanConfig; /** #2190 L4: optional advisory alean review evidence; absent is off. */ lean?: LeanConfig; /** #481 S5: the one check a configuration PR needs; no default, the person names it. */ evalCheck?: string; /** #481 S5: patterns that mark a PR as a configuration change; absent reads as the defaults in eval-gate.ts, an empty list turns the gate off. */ configPaths?: string[]; /** #1403 A2: sensitive paths that need a recorded security pass, and the review companions that apply; absent means the feature is off. */ security?: SecurityPolicy; /** #1645 T1: paths that make a filed change high or low; absent means no tier is derived and nothing else changes. */ risk?: RiskPolicy; structure?: StructureRules; mode: SdlcMode; requiredChecks: string[]; ciShardRetries?: number; /** #786: absent reads as "off"; written only when the file names it. */ autoMerge?: AutoMergeMode; /** #786: per-repository tables, keyed by lowercase owner/name. */ repos?: Record<string, RepoMergePolicy>; stages: SdlcStage[]; definitions?: Record<string, StageDefinition>; deprecations?: string[]; }
+export interface SdlcConfig {
+  /** A missing key retains the GitHub approval requirement. */
+  githubReview?: "required" | "arev";
+  workflow?: "gsd-lite"; maxNits?: number; /** #481 S7: optional control bands per metric; absent means none. */ bands?: BandsConfig; /** #481 S7: the scheduled security-scan baseline; absent means none is scheduled. */ securityScan?: SecurityScanConfig; /** #2190 L4: optional advisory alean review evidence; absent is off. */ lean?: LeanConfig; /** #481 S5: the one check a configuration PR needs; no default, the person names it. */ evalCheck?: string; /** #481 S5: patterns that mark a PR as a configuration change; absent reads as the defaults in eval-gate.ts, an empty list turns the gate off. */ configPaths?: string[]; /** #1403 A2: sensitive paths that need a recorded security pass, and the review companions that apply; absent means the feature is off. */ security?: SecurityPolicy; /** #1645 T1: paths that make a filed change high or low; absent means no tier is derived and nothing else changes. */ risk?: RiskPolicy; structure?: StructureRules; mode: SdlcMode; requiredChecks: string[]; ciShardRetries?: number; /** #786: absent reads as "off"; written only when the file names it. */ autoMerge?: AutoMergeMode; /** #786: per-repository tables, keyed by lowercase owner/name. */ repos?: Record<string, RepoMergePolicy>; stages: SdlcStage[]; definitions?: Record<string, StageDefinition>; deprecations?: string[]; }
 export interface PlanReviewReceipt {
   planner: string;
   planAuthor?: string | null;
@@ -104,6 +107,8 @@ export interface PrEvidence {
   state: "OPEN" | "MERGED" | "CLOSED";
   checks: { name: string; state: "passed" | "failed" | "pending" | "unknown" }[];
   review: "approved" | "changes_requested" | "unknown";
+  /** An explicit absence of approval is distinct from unavailable review evidence. */
+  reviewAbsent?: true;
   unresolved: number | null;
   pendingReviews: number | null;
   paths: string[];
@@ -252,7 +257,10 @@ export function sdlcConfig(value: unknown, version?: string): SdlcConfig {
   if (value === undefined) return { mode: "off", requiredChecks: [], stages: [...SDLC_STAGES] };
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("sdlc: expected a table");
   const raw = value as Record<string, unknown>;
-  for (const key of Object.keys(raw)) if (!["mode", "required_checks", "stages", "workflow", "definitions", "max_nits", "bands", "auto_merge", "repos", "eval_check", "config_paths", "security_scan", "security", "risk", "structure", "ci_shard_retries", "lean"].includes(key)) throw new Error(`sdlc.${key}: unknown field`);
+  for (const key of Object.keys(raw)) if (!["mode", "github_review", "required_checks", "stages", "workflow", "definitions", "max_nits", "bands", "auto_merge", "repos", "eval_check", "config_paths", "security_scan", "security", "risk", "structure", "ci_shard_retries", "lean"].includes(key)) throw new Error(`sdlc.${key}: unknown field`);
+  const githubReview = raw.github_review;
+  if (githubReview !== undefined && githubReview !== "required" && githubReview !== "arev")
+    throw new Error('sdlc.github_review: set github_review to "required" or "arev" in .agenthub/sdlc.toml');
   const ciShardRetries = raw.ci_shard_retries;
   if (ciShardRetries !== undefined && (typeof ciShardRetries !== "number" || !Number.isSafeInteger(ciShardRetries) || ciShardRetries < 0 || ciShardRetries > 3)) {
     throw new Error("sdlc.ci_shard_retries: expected an integer from 0 to 3; set it in .agenthub/sdlc.toml and restart the hub (0 disables automatic retries)");
@@ -277,7 +285,7 @@ export function sdlcConfig(value: unknown, version?: string): SdlcConfig {
   const phaseAlias = { allowed: window, used: false };
   const checks = checkList(raw.required_checks ?? [], "sdlc.required_checks");
   // #786: absent keys add nothing to the config, so the off-mode default keeps its #257 shape byte for byte.
-  const mergeConfig = { ...(ciShardRetries === undefined ? {} : { ciShardRetries }), ...(raw.auto_merge === undefined ? {} : { autoMerge: autoMergeMode(raw.auto_merge, "sdlc.auto_merge") }), ...(raw.repos === undefined ? {} : { repos: mergeRepos(raw.repos)! }) };
+  const mergeConfig = { ...(githubReview === undefined ? {} : { githubReview } as const), ...(ciShardRetries === undefined ? {} : { ciShardRetries }), ...(raw.auto_merge === undefined ? {} : { autoMerge: autoMergeMode(raw.auto_merge, "sdlc.auto_merge") }), ...(raw.repos === undefined ? {} : { repos: mergeRepos(raw.repos)! }) };
   if (raw.definitions !== undefined) {
     const custom = definitions(raw.definitions, raw.stages, phaseAlias);
     if (phaseAlias.used) notes.push(`the sdlc phase gate is deprecated and stops loading in ${RETIRED_WORKFLOW_FROM} (#481): name it criteria`);
@@ -430,6 +438,7 @@ export function parsePrEvidence(value: unknown): PrEvidence {
   const completeTypes = p.files.every((file: Record<string, unknown>) => typeof file.changeType === "string" && ["ADDED", "DELETED", "MODIFIED", "CHANGED"].includes(file.changeType));
   // Rename/copy metadata exposes only its destination, never a complete inventory of affected identities.
   return { head: p.headRefOid, state: p.state, checks, paths, fileChanges: p.files.map((file: Record<string, unknown>) => ({ path: file.path as string, change: typeof file.changeType === "string" ? file.changeType : "UNKNOWN" })), pathsComplete: Number.isSafeInteger(p.changedFiles) && p.changedFiles >= 0 && p.changedFiles === paths.length, typesComplete: completeTypes, ...(typeof p.isDraft === "boolean" ? { draft: p.isDraft } : {}), ...(typeof p.baseRefName === "string" && p.baseRefName && p.baseRefName.length <= 200 && !/[\x00-\x1f\x7f]/.test(p.baseRefName) ? { base: p.baseRefName } : {}), ...(sha(p.baseRefOid) ? { baseHead: p.baseRefOid } : {}),
+    ...(Object.hasOwn(p, "reviewDecision") && (p.reviewDecision === null || p.reviewDecision === "REVIEW_REQUIRED") ? { reviewAbsent: true as const } : {}),
     review: p.reviewDecision === "APPROVED" ? "approved" : p.reviewDecision === "CHANGES_REQUESTED" ? "changes_requested" : "unknown",
     pendingReviews: Array.isArray(p.reviewRequests) && p.reviewRequests.length <= 100 && p.reviewRequests.every((r: unknown) => !!r && typeof r === "object") ? p.reviewRequests.length : null,
     unresolved: Number.isSafeInteger(p.unresolvedThreads) && p.unresolvedThreads >= 0 ? p.unresolvedThreads : null,
@@ -485,7 +494,7 @@ export const SPEC_STATE_TEXT: Record<Exclude<SpecState, "current">, string> = {
 export interface SdlcStatus { /** #1403 A2: shown only for an enabled lifecycle that configures `[security]`. */ securityPass?: SecurityPassView; evalGate?: EvalGate; testIntegrity?: TestIntegrity; planConformance?: PlanConformance & { accepted?: boolean; earlierPushes?: "unknown"; revisionsAfterFirstObservedPush?: number }; findings?: ReviewFindingTally; spec?: { issue: number; state: SpecState }; /** #1658: the read-back against the issue's current body; absent when no spec receipt exists. */ readback?: ReadbackView; playbook?: string; criteria?: CriteriaView; mode: SdlcMode; stage: SdlcStage; definition?: StageDefinition; entry?: string[]; exit?: string[]; blockers: string[]; ready: boolean; actor: string; next: string; }
 /** The acceptance-criteria checklist (#481 S8, Compliance pass) counts once recorded, and on every task under the retired gsd-lite setting. Off keeps #257's output. */
 export const criteriaRequired = (config: SdlcConfig, receipt: SdlcReceipt | undefined): boolean => config.workflow === "gsd-lite" || (config.mode !== "off" && !!checklistOf(receipt));
-export function sdlcStatus(config: SdlcConfig, receipt: SdlcReceipt | undefined, evidence?: PrEvidence, criteria?: CriteriaView, specEdit?: SpecEdit, sets: readonly ReviewFindingSet[] = [], commit?: string, plan?: SdlcStatus["planConformance"], integrity?: TestIntegrity, evalResult?: EvalResult, securityPass?: SecurityPassView, readback?: ReadbackView): SdlcStatus {
+export function sdlcStatus(config: SdlcConfig, receipt: SdlcReceipt | undefined, evidence?: PrEvidence, criteria?: CriteriaView, specEdit?: SpecEdit, sets: readonly ReviewFindingSet[] = [], commit?: string, plan?: SdlcStatus["planConformance"], integrity?: TestIntegrity, evalResult?: EvalResult, securityPass?: SecurityPassView, readback?: ReadbackView, arevApproved = false): SdlcStatus {
   const stage = receipt?.stage ?? config.stages[0] ?? "spec", blockers: string[] = [];
   const definition = stageDefinition(config, stage);
   const evalGate = evidence ? evalGateView(config, evidence, evalResult) : undefined;
@@ -512,7 +521,13 @@ export function sdlcStatus(config: SdlcConfig, receipt: SdlcReceipt | undefined,
     }
     // Gaps in the eval evidence block only in enforce; advise shows them in `evalGate` and the advice notice (never a silent pass, never an advise block).
     if (config.mode === "enforce") blockers.push(...evalGapBlockers(evalGate));
-    if (evidence.review !== "approved") blockers.push("GitHub review approval missing or changes requested");
+    if (evidence.review === "changes_requested") {
+      blockers.push("GitHub review approval missing or changes requested (CHANGES_REQUESTED). Address the requested changes and ask for another review");
+    } else if (evidence.review !== "approved") {
+      if (!evidence.reviewAbsent) blockers.push("GitHub review decision unavailable. Check PR access and refresh the review evidence");
+      else if (config.githubReview !== "arev") blockers.push("GitHub review approval missing. Request approval from a non-author account or configure github_review = \"arev\" in .agenthub/sdlc.toml");
+      else if (!arevApproved) blockers.push("GitHub review approval missing. Obtain a non-author approval or an approved AREV record with a passing gate for this PR and head");
+    }
     if (evidence.pendingReviews !== 0) blockers.push("review requests pending or unknown");
     if (evidence.unresolved !== 0) blockers.push("review threads unresolved or unknown");
   }
@@ -533,7 +548,7 @@ export function sdlcStatus(config: SdlcConfig, receipt: SdlcReceipt | undefined,
 function stageGates(def: StageDefinition, blockers: string[], checklist: string[]): { entry: string[]; exit: string[] } {
   const select = (gates: StageGate[]) => [...new Set(gates.flatMap(gate => {
     if (gate === "criteria") return checklist;
-    const matching = (text: string) => gate === "issue" ? text === "issue identity missing" : gate === "pr" ? ["PR identity missing", "current PR evidence unknown", "PR is not open"].includes(text) : gate === "local" ? ["current PR evidence unknown", "local gate on current head missing or failed"].includes(text) : gate === "checks" ? text === "current PR evidence unknown" || text === "required check set unknown" || text.startsWith("required check ") : ["current PR evidence unknown", "current head has not been reviewed", "GitHub review approval missing or changes requested", "review requests pending or unknown", "review threads unresolved or unknown"].includes(text);
+    const matching = (text: string) => gate === "issue" ? text === "issue identity missing" : gate === "pr" ? ["PR identity missing", "current PR evidence unknown", "PR is not open"].includes(text) : gate === "local" ? ["current PR evidence unknown", "local gate on current head missing or failed"].includes(text) : gate === "checks" ? text === "current PR evidence unknown" || text === "required check set unknown" || text.startsWith("required check ") : text.startsWith("GitHub review ") || ["current PR evidence unknown", "current head has not been reviewed", "review requests pending or unknown", "review threads unresolved or unknown"].includes(text);
     return blockers.filter(matching);
   }))];
   return { entry: select(def.entry_gates), exit: select(def.exit_gates) };
@@ -612,7 +627,7 @@ export async function readSdlcPr(receipt: SdlcReceipt, run: SdlcGh = sdlcGh, wit
     const [owner, name] = receipt.repo.split("/");
     // The enabled S4 label read shares the existing thread snapshot, never a second readback for a known non-bug.
     const labels = withIntegrity && id(receipt.issue) ? { issue: receipt.issue, labels: null as string[] | null } : undefined;
-    const query = `query($owner:String!,$name:String!,$number:Int!${labels ? ",$issue:Int!" : ""}){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid reviewThreads(first:100){nodes{isResolved} pageInfo{hasNextPage}}}${labels ? " issue(number:$issue){number labels(first:100){nodes{name} pageInfo{hasNextPage}}}" : ""}}}`;
+    const query = `query($owner:String!,$name:String!,$number:Int!${labels ? ",$issue:Int!" : ""}){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid reviewDecision reviewThreads(first:100){nodes{isResolved} pageInfo{hasNextPage}}}${labels ? " issue(number:$issue){number labels(first:100){nodes{name} pageInfo{hasNextPage}}}" : ""}}}`;
     const threads = await run(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`, ...(labels ? ["-F", `issue=${labels.issue}`] : []), "-F", `number=${receipt.pr}`]);
     const p = JSON.parse(view.stdout);
     if (Array.isArray(p.statusCheckRollup)) p.statusCheckRollup = latestCheckRuns(p.statusCheckRollup);
@@ -621,6 +636,16 @@ export async function readSdlcPr(receipt: SdlcReceipt, run: SdlcGh = sdlcGh, wit
       const response = JSON.parse(threads.stdout);
       const current = response?.data?.repository?.pullRequest;
       if (labels && response.errors === undefined) labels.labels = parseIssueLabels(response?.data?.repository?.issue, labels.issue) ?? null;
+      // gh pr view can encode a null decision as "". Confirm that case from the
+      // same-head GraphQL read. Never convert a missing field or a read error to consent.
+      if (current?.headRefOid === p.headRefOid && Object.hasOwn(current, "reviewDecision")) {
+        const decision = current.reviewDecision;
+        if (decision === "CHANGES_REQUESTED") p.reviewDecision = decision;
+        else if (p.reviewDecision !== "CHANGES_REQUESTED" && decision !== p.reviewDecision) {
+          p.reviewDecision = p.reviewDecision === "" && decision === null && response.errors === undefined ? null : undefined;
+        }
+      }
+      if (response.errors !== undefined && (p.reviewDecision === null || p.reviewDecision === "REVIEW_REQUIRED")) delete p.reviewDecision;
       const nodes = current?.reviewThreads?.nodes;
       // Paginated or malformed thread data is unknown, never a clean review.
       if (current?.headRefOid === p.headRefOid && current?.reviewThreads?.pageInfo?.hasNextPage === false && Array.isArray(nodes) && nodes.every(n => typeof n?.isResolved === "boolean")) p.unresolvedThreads = nodes.filter(n => !n.isResolved).length;
