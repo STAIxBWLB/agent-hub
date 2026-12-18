@@ -45,7 +45,8 @@ export const CONDUCTOR_DAEMON_OPERATIONS = ["roster add","roster remove","stop",
  * #933: forms whose effect runs in the CLI process itself (local files). The daemon admits and audits them once at the handshake (`admit`),
  * after the CLI has validated their arguments. Recovery-bearing restart/upgrade forms use the separate source-issued continuation proof.
  * ponytail: `memory promote|demote|forget|supersede|rebuild|machine --label` and the local `goal` changes stay the person's because the pinned
- * amem (0.12.0) recorded their actor as "user"; #2257 admits the project-local `goal new|state|done|take` only as instructed exact forms (`src/hub/control/goal-messages.ts`). `goal link` is a daemon form: the hub records the peer as its actor.
+ * amem (0.12.0) records their actor as "user"; once the hub passes an agent actor through agent-mem 0.13.0 attribution (agent-mem#143, after
+ * the pin bump in #958) they can join this list. `goal link` is a daemon form: the hub records the peer as its actor.
  */
 // used-by: test/console-class-933.test.ts
 export const CONDUCTOR_LOCAL_OPERATIONS = ["research backfill","bench run","source add"] as const;
