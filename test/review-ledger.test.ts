@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Refusal, appendPacketEvent, buildPacket, gateReport, ledgerPath, packetSettings, readLedger, recordReview, resolveFinding } from "@staix/agent-review/core";
 import { Board } from "../src/hub/board.ts";
@@ -577,7 +577,7 @@ function contract4Target(dir: string, seen: { refused: string[] } = { refused: [
       for (const event of readLedger(cwd)) {
         if (event.type === "record" && event.record.packet.subject.pr === pr)
           for (const f of event.record.findings) if (f.severity === "blocking") open.set(f.id, f.disposition === "open");
-        if (event.type === "resolve" && (event.pr === undefined || event.pr === pr)) open.delete(event.finding);
+        if (event.type === "resolve" && event.pr === pr) open.delete(event.finding);
       }
       for (const f of report.findings) if (f.disposition !== "open") open.delete(f.id);
       const unanswered = [...open.entries()].filter(([, still]) => still).map(([id]) => id).sort();
@@ -607,6 +607,22 @@ test("#2315 contract 4: an approval that drops a still-open PR blocker answers i
     id: "bugs:off-by-one", severity: "blocking", disposition: "fixed", text: "The loop reads one past the end.", path: "src/a.ts",
     evidence: ["hub task 7 review by claude"],
   });
+  expect(gateReport(dir, { head: next }).ok).toBe(true);
+});
+
+test("#2315 contract 4: a resolution stated outside the PR's thread answers none of its blockers", () => {
+  const { dir, head, units, git } = fixture();
+  arevRecord(dir, head, units, 42); // a blocker in PR 42's thread, still open
+  // A resolve with no PR at the same head: the shape a head reviewed in two threads carries. The core's `inThread` keeps it out of PR 42's replay,
+  // so it never answers this blocker.
+  appendFileSync(ledgerPath(dir), `${JSON.stringify({ v: 1, type: "resolve", at: new Date(0).toISOString(), head, finding: "bugs:off-by-one", as: "fixed", by: "agent" })}\n`);
+  const { next, units: nextUnits } = secondHead(dir, git);
+  const seen = { refused: [] as string[] };
+  const out = recordHubReview(input(next, nextUnits, { pr: 42 }), contract4Target(dir, seen), "4.0.0");
+  expect(out.kind).toBe("recorded");
+  // The approval answered the blocker itself, with its evidence: the report is not withheld and the guard sees nothing open.
+  expect(seen.refused).toEqual([]);
+  expect(lastFindings(dir).find(f => f.id === "bugs:off-by-one")).toMatchObject({ disposition: "fixed", evidence: ["hub task 7 review by claude"] });
   expect(gateReport(dir, { head: next }).ok).toBe(true);
 });
 
@@ -738,4 +754,34 @@ test("#2315 contract 4: a core refusal keeps the board in review and tells the r
   expect(JSON.stringify(board.get(t.id))).toBe(before);
   expect(board.get(t.id)!.state).toBe("in_review");
   expect(readLedger(dir).filter(event => event.type === "record")).toEqual([]);
+});
+
+test("#2315 contract 4: a same-head approval that answers the blocker itself with another coverage writes one record and no resolve", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { pr: 42, verdict: "changes_requested", coverage: { reviewed: [units[0]!] }, findings: [finding("bugs:off-by-one")] }), target(dir));
+  const c4 = contract4Target(dir);
+  const verdict = () => input(head, units, { pr: 42, findings: [finding("bugs:off-by-one", { disposition: "fixed" })] });
+  expect(recordHubReview(verdict(), c4, "4.0.0").kind).toBe("recorded");
+  expect(readLedger(dir).filter(event => event.type === "resolve")).toEqual([]);
+  // The retry states the same answer: the standing record's own `fixed` settles it, so no second record and no second resolution.
+  expect(recordHubReview(verdict(), c4, "4.0.0")).toEqual({ kind: "unchanged" });
+  expect(readLedger(dir).filter(event => event.type === "resolve")).toEqual([]);
+  expect(readLedger(dir).filter(event => event.type === "record" && event.record.verdict === "approved").length).toBe(1);
+  expect(lastFindings(dir).find(f => f.id === "bugs:off-by-one")).toMatchObject({ disposition: "fixed", evidence: ["hub task 7 review by claude"] });
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2315 contract 4: a reviewer's fixed retried at a new head writes no second resolution", () => {
+  const { dir, head, units, git } = fixture();
+  arevRecord(dir, head, units, 42); // the blocker, at the PR's first head
+  const { next, units: nextUnits } = secondHead(dir, git);
+  const c4 = contract4Target(dir);
+  // The new head's packet holds no rejection, so neither filing takes the replacing-record branch: the standing approval's own `fixed` is the answer.
+  const verdict = () => input(next, nextUnits, { pr: 42, findings: [finding("bugs:off-by-one", { disposition: "fixed" })] });
+  expect(recordHubReview(verdict(), c4, "4.0.0").kind).toBe("recorded");
+  expect(readLedger(dir).filter(event => event.type === "resolve")).toEqual([]);
+  expect(recordHubReview(verdict(), c4, "4.0.0")).toEqual({ kind: "unchanged" });
+  expect(readLedger(dir).filter(event => event.type === "resolve")).toEqual([]);
+  expect(lastFindings(dir).find(f => f.id === "bugs:off-by-one")).toMatchObject({ disposition: "fixed", evidence: ["hub task 7 review by claude"] });
+  expect(gateReport(dir, { head: next }).ok).toBe(true);
 });
