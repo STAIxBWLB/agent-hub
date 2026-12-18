@@ -505,6 +505,7 @@ export class Board {
   milestones(): Milestone[] { return this.roadmap.milestones(); }
   milestoneLinks(id?: number): MilestoneLink[] { return this.roadmap.milestoneLinks(id); }
   hasInstructedMilestoneHistory(): boolean { return this.roadmap.hasInstructedMilestoneHistory(); }
+  hasInstructedImportHistory(): boolean { return this.roadmap.hasInstructedImportHistory(); }
   hasMilestoneState(): boolean { return this.roadmap.hasMilestoneState(); }
   roadmapIntegrity(): { milestones: number; links: number; digest: string } { return this.roadmap.roadmapIntegrity(); }
   updateMilestone(id: number, patch: MilestonePatch, revision: number, event: MilestoneHistoryEntry): Milestone { return this.roadmap.updateMilestone(id, patch, revision, event); }
