@@ -6,6 +6,7 @@ import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { ControlClient, DAEMON_FEATURES } from "../src/hub/control-client.ts";
+import { instructedExecution } from "../src/hub/instructed-exact.ts";
 import { readRestartSnapshot, writeRestartSnapshot, type RestartSnapshot } from "../src/hub/restart.ts";
 import { realPath } from "../src/hub/project.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
@@ -112,6 +113,32 @@ test("an instructed milestone verdict raises the recovery floor to roadmap_instr
     expect(status.recovery?.operationId).toBeUndefined(); expect(status.stopping).not.toBe(true);
   }
   expect(JSON.stringify((await person.request(request("inspect", withoutInstructed))).error)).not.toContain("3004bef3");
+  const full = await person.request(request("inspect")); expect<boolean>(full.ok, full.error).toBe(true); // a supporting target is accepted
+}, 20_000);
+
+test("an instructed import entry raises the recovery floor to roadmap_import_instructed while it is retained (#2254)", async () => {
+  const f = fixture(); retained(f); await startFixture(f); const person = await personAt(f.stateDir);
+  const withoutImport = DAEMON_FEATURES.filter(feature => feature !== "roadmap_import_instructed");
+  // No instructed import row yet: a target advertising roadmap_instructed but not the import feature is accepted.
+  expect(DAEMON_FEATURES).toContain("roadmap_import_instructed");
+  const accepted = await person.request(request("inspect", withoutImport));
+  expect<boolean>(accepted.ok, accepted.error).toBe(true);
+  // Write the import the way an instructed run does: one created row and one linked row, each carrying the receipt.
+  instructedExecution.run({ peer: "claude", receipt: "3004bef3-8884-4e54-bbf2-c5c760a52090", active: true, current: () => {} }, () => {
+    const imported = f.board.importMilestone("example/repo", 7, { title: "ROADMAP_IMPORT_TITLE_CANARY", outcome: "ROADMAP_IMPORT_OUTCOME_CANARY" }, "user", 2000);
+    expect(imported.created).toBe(true);
+    f.board.linkMilestone(imported.milestone.id, "issue", "example/repo#7", "user", imported.milestone.revision, 3000, true);
+  });
+  expect(f.board.hasInstructedImportHistory()).toBe(true);
+  // The verdict floor stays clear, so only the new one can refuse this board.
+  expect(f.board.hasInstructedMilestoneHistory()).toBe(false);
+  for (const op of ["inspect", "prepare"]) {
+    const reply = await person.request(request(op, withoutImport));
+    expect(reply.ok).toBe(false); expect(String(reply.error)).toContain("target lacks roadmap_import_instructed");
+    const status = (await person.request({ t: "status" })).status;
+    expect(status.recovery?.operationId).toBeUndefined(); expect(status.stopping).not.toBe(true);
+  }
+  expect(JSON.stringify((await person.request(request("inspect", withoutImport))).error)).not.toContain("3004bef3");
   const full = await person.request(request("inspect")); expect<boolean>(full.ok, full.error).toBe(true); // a supporting target is accepted
 }, 20_000);
 
