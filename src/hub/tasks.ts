@@ -71,6 +71,7 @@ import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-
 import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
 import { personOrConductor, CONDUCTOR_RUN, type PersonStepPorts } from "./sdlc-person-step.ts";
 import { AREV_REVIEWER, arevApproval, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
+import { HOST_AREV_CARRIED } from "./board.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
@@ -1083,6 +1084,15 @@ export class Tasks {
           }
           continue;
         }
+        if (finding.kind === "review-pending") {
+          const carried = task.history.findLast(entry => ["done", "review carried", "changes_requested", "approved", "reopened"].includes(entry.event))?.arevCarried;
+          if (carried && carried.head === task.refs.commit && !this.isPii(task) && carried.ids.every(this.publicMetadataText)) {
+            this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
+            recorded.push({ task: task.id, finding });
+            if (finding.step === 1) this.releaseNotice(`Task #${task.id} needs your judgment: AREV approved ${carried.head.slice(0, 12)}, but earlier PR findings remain open: ${carried.ids.join(", ")}. Resolve each carried finding with evidence; the hub rechecks the existing record on its next review pass.`);
+            continue;
+          }
+        }
         const responsible = finding.kind === "review-pending" ? task.reviewer! : task.owner!;
         if (detached && finding.kind === "idle-owner") {
           const notice = { ...finding, step: 3 as const };
@@ -1623,6 +1633,7 @@ export class Tasks {
       ...(h.reviewerFamily ? { reviewerFamily: screenHistoryText(h.reviewerFamily, "reviewer family") } : {}),
       ...(h.reviewerReason ? { reviewerReason: h.reviewerReason } : {}),
       ...(h.reviewedHead ? { reviewedHead: h.reviewedHead } : {}),
+      ...(h.arevCarried && h.arevCarried.ids.every(this.publicMetadataText) ? { arevCarried: { record: h.arevCarried.record, head: h.arevCarried.head, ids: [...h.arevCarried.ids] } } : {}),
       ...(h.checkout ? { checkout: h.checkout } : {}),
       ...(h.reviewScope === "code" ? { reviewScope: "code" as const } : {}),
       ...(h.evidenceOnly ? { evidenceOnly: true as const } : {}),
@@ -7036,7 +7047,7 @@ export class Tasks {
     const head = local ?? submitted;
     if (!repo || !pr || !head || !/^[0-9a-f]{40}$/.test(head)) return;
     const phase = ownerPhase || head !== submitted ? "draft" : task.state === "approved" ? "approved" : "review";
-    return { id: task.id, head, repo, pr, phase };
+    return { id: task.id, created: task.created, head, repo, pr, phase };
   }
 
   private watchCi(task: Task, alreadyPassed = false): void {
@@ -7049,7 +7060,7 @@ export class Tasks {
 
   private ciWatchCurrent(watch: CiWatch): boolean {
     const task = this.d.board.get(watch.id), target = task && this.ciWatchTarget(task);
-    return !!target && target.head === watch.head && target.repo === watch.repo && target.pr === watch.pr && target.phase === watch.phase;
+    return !!target && target.created === watch.created && target.head === watch.head && target.repo === watch.repo && target.pr === watch.pr && target.phase === watch.phase;
   }
 
   private async retryCiShard(watch: CiWatch, retry: CiShardRetry, completed: boolean, mergeable: boolean): Promise<CiRetryDecision> {
@@ -7661,7 +7672,27 @@ export class Tasks {
     const task = this.need(input.task, false, true);
     if (this.isPii(task)) throw new PreEffectToolRefusal("a [pii] task takes a person verdict through hub_review");
     if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review; read it with hub_task_show before any verdict`);
-    if (this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s head moved from ${input.head}; the AREV record is for the old head, so the hub reviews the new head on its next pass (hub_task_show ${task.id} shows the head)`);
+    if (input.taskCreated !== undefined && task.created !== input.taskCreated || input.repository !== undefined && task.sdlc?.repo !== input.repository
+      || task.sdlc?.pr !== input.pr || this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s task incarnation, repository, PR or head changed while the AREV ledger was read; the hub retries on its next pass`);
+    if (input.verdict === "carried") {
+      const ids = [...new Set(input.carriedIds ?? [])].sort();
+      if (input.gateOk !== false || input.recordedVerdict !== "approved" || !ids.length || ids.length !== (input.carriedIds ?? []).length
+        || input.blockingIds.length !== ids.length || ids.some(id => !input.blockingIds.includes(id) || !this.publicMetadataText(id))
+        || !input.pr || input.taskCreated !== task.created || !input.repository || !input.root || !/^[a-f0-9]{64}$/.test(input.record)
+        || !/^[a-f0-9]{40}$/.test(input.head)) throw new PreEffectToolRefusal("the carried AREV evidence is incomplete; the hub retries the gate on its next pass");
+      const prior = task.history.find(entry => entry.event === "review carried" && entry.arevCarried?.head === input.head
+        && JSON.stringify(entry.arevCarried.ids) === JSON.stringify(ids));
+      if (prior) return task;
+      const note = `Reviewed by arev on ${input.host}${input.model === "unknown" ? "" : ` ${input.model}`} (record ${input.record.slice(0, 8)}). The record approves head ${input.head.slice(0, 12)}. Open from earlier heads: ${ids.join(", ")}. Each needs a disposition before the gate passes.`;
+      if (!this.publicMetadataText(note) || await this.withholds("review note", note, task)) throw new PreEffectToolRefusal("the carried review note is withheld by privacy policy; a person can inspect the review locally");
+      const current = this.need(task.id, false, true);
+      if (!input.currentRecord?.() || current.created !== task.created || !sweepRowCurrent(task, current) || this.isPii(current) || current.state !== "in_review" || current.refs.commit !== input.head
+        || current.sdlc?.repo !== input.repository || current.sdlc?.pr !== input.pr) throw new PreEffectToolRefusal("the task changed during screening; the hub retries the review on its next pass");
+      const next = this.d.board.update(task.id, AREV_REVIEWER, "review carried", {}, note,
+        { arevCarried: { record: input.record, head: input.head, ids } }, task.history.length, undefined, undefined, HOST_AREV_CARRIED);
+      this.tellArev(next, `Task #${next.id} remains in review at ${input.head.slice(0, 12)}. AREV approved this head, but carried findings remain open: ${ids.join(", ")}. The owner must resolve each carried finding with evidence. The hub rechecks the same record and gate on its next review pass.`, true);
+      return next;
+    }
     const note = arevVerdictNote(input);
     if (input.rounds) this.arevRounds.set(task.id, input.rounds);
     try {

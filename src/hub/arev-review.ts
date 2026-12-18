@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "nod
 import { join } from "node:path";
 import {
   CORE_CONTRACT, buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
-  findingsForHead, type ReviewFinding, type ReviewFindingSet, type ReviewRecordV1,
+  blocksApproval, findingsForHead, type ReviewFinding, type ReviewFindingSet, type ReviewRecordV1,
 } from "@staix/agent-review/core";
 import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
 import { assertArevContract } from "./arev-range.ts";
@@ -15,6 +15,7 @@ import { stopOwnedProcess } from "./child-process.ts";
 import { changedPathGroups, resolveReviewRange } from "./review-brief.ts";
 import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 import { githubOriginRepository } from "./task-repository.ts";
+import { arevGateCause, carriedBlockingIds } from "./arev-carried.ts";
 import type { HubRounds } from "./review-ledger.ts";
 import type { HistoryEntry, Task } from "./board.ts";
 
@@ -24,8 +25,13 @@ export const AREV_REVIEWER = "arev";
 /** What the ledger says about one head, reduced to what the board needs. Ids and paths only; no finding text. */
 export interface ArevVerdict {
   task: number;
+  /** Task incarnation and execution-root binding for a reread before the host applies the verdict. */
+  taskCreated?: number;
+  root?: string;
+  repository?: string;
+  pr?: number;
   head: string;
-  verdict: "approved" | "changes_requested";
+  verdict: "approved" | "changes_requested" | "carried";
   /** The open blocking finding ids of the record (empty for an approval). */
   blockingIds: string[];
   coverage: { reviewed: string[]; skipped: { path: string; reason: string }[] };
@@ -41,6 +47,10 @@ export interface ArevVerdict {
   gateOk?: boolean;
   /** Ids of the open important findings of the record, pre_existing ones included (#2262). Ids only, never finding text. */
   openImportant?: string[];
+  /** Prior-head open blockers exactly reconstructed from the same ledger snapshot as the gate. */
+  carriedIds?: string[];
+  /** Host-only freshness check after asynchronous screening or approval checks. */
+  currentRecord?: () => boolean;
 }
 
 /** The verdict note: who reviewed, the gate's open causes, and (#2262) the recorded verdict beside the gate result and every open important finding id. */
@@ -59,6 +69,7 @@ const applying = new WeakMap<object, Map<number, Applying>>();
 const FEED_ID = /^[A-Za-z0-9:._-]{1,120}$/;
 export function commitArevReview(scope: object, input: ArevVerdict | undefined, withheld: (id: string) => boolean, write: () => Task): Task {
   if (!input) return write();
+  if (input.currentRecord && !input.currentRecord()) throw new Error("the AREV record changed during review, retry on the next pass");
   const ids = new Set([...(input.openImportant ?? []), ...input.blockingIds]);
   const findings = [...ids].filter(id => FEED_ID.test(id) && !withheld(id));
   const fields: ReviewFields = {};
@@ -166,7 +177,7 @@ const oneLine = (value: unknown): string => String(value instanceof Error ? valu
 
 /** Replay structured findings, never the gate's prose. A PR carries open blockers across
  * heads. A review without a PR belongs only to its own head, even at a shared SHA. */
-function openImportantIds(events: ReturnType<typeof readLedger>, head: string, pr?: number): string[] {
+function effectiveFindings(events: ReturnType<typeof readLedger>, head: string, pr?: number): ReviewFinding[] {
   const sets: ReviewFindingSet[] = [], latest = new Map<string, ReviewFinding>();
   const matches = (subject: { pr?: number; head: string }) =>
     subject.pr === pr && (pr !== undefined || subject.head === head);
@@ -185,11 +196,11 @@ function openImportantIds(events: ReturnType<typeof readLedger>, head: string, p
       if (prior) sets.push({ head: event.head, items: [{ ...prior, disposition: event.as }] });
     }
   }
-  return findingsForHead(sets, head).filter(f => f.severity === "important" && f.disposition === "open").map(f => f.id);
+  return findingsForHead(sets, head);
 }
 
 /** A resolve can change the gate without changing the newest record id. Read across
- * the gate only while the append-only ledger stays at the same length. */
+ * the gate only while the ledger snapshot stays the same. */
 function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
   let events = readLedger(cwd), event: ReturnType<typeof newestRecord>, gate: ReturnType<typeof gateReport> | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -198,7 +209,7 @@ function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
     if (pr === undefined && owner !== undefined && event.record.reviewer.implementer !== owner) return undefined;
     const result = gateReport(cwd, { head, pr: pr ?? "none" });
     const after = readLedger(cwd);
-    if (result.record === event.id && events.length === after.length) { gate = result; break; }
+    if (result.record === event.id && events.length === after.length && JSON.stringify(events) === JSON.stringify(after)) { gate = result; break; }
     events = after;
   }
   if (!gate || event?.type !== "record") throw new Refusal("the AREV ledger changed while it was read", "retry the ledger check on the next pass");
@@ -215,11 +226,12 @@ export function arevApproval(cwd: string, repo: string, head: string, pr: number
   } catch { return false; }
 }
 
-function readArevRecord(cwd: string, head: string, pr?: number, owner?: string): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; important: string[]; rounds?: HubRounds } | undefined {
+function readArevRecord(cwd: string, head: string, pr?: number, owner?: string): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; important: string[]; carried: string[]; rounds?: HubRounds } | undefined {
   const read = gatedRecord(cwd, head, pr, owner);
   if (!read) return undefined;
   const { event, gate, events } = read;
-  const important = openImportantIds(events, head, pr);
+  const findings = effectiveFindings(events, head, pr);
+  const important = findings.filter(f => f.severity === "important" && f.disposition === "open").map(f => f.id);
   let rounds: HubRounds | undefined;
   if (pr !== undefined) {
     try {
@@ -232,42 +244,30 @@ function readArevRecord(cwd: string, head: string, pr?: number, owner?: string):
       }
     } catch { /* an unreadable round signal leaves escalate_after as it was */ }
   }
-  return { id: event.id, record: event.record, ok: gate.ok, open: gate.open, important, ...(rounds ? { rounds } : {}) };
+  const carried = gate.ok ? [] : carriedBlockingIds(events, head, pr, findings.filter(blocksApproval).map(f => f.id), gate.open);
+  return { id: event.id, record: event.record, ok: gate.ok, open: gate.open, important, carried, ...(rounds ? { rounds } : {}) };
 }
 
 function newestRecord(events: ReturnType<typeof readLedger>, head: string, pr?: number) {
   return events.findLast(e => e.type === "record" && e.record.packet.subject.head === head && (pr === undefined ? e.record.packet.subject.pr === undefined : e.record.packet.subject.pr === pr));
 }
 
-/** A gate line as fixed text: ids and paths only, never the reviewer's free-form text (a manually recorded `call.error` rides on the gate's lines). */
-function gateCause(line: string): string {
-  const skipped = /^coverage:(.+?) was skipped/.exec(line);
-  if (skipped) return `coverage:${oneLine(skipped[1]).slice(0, 120)} was skipped`;
-  if (/reviewer call failed/i.test(line)) return "the recorded review call failed";
-  if (/reviewed no path/i.test(line)) return "the record reviewed no path";
-  if (/names no implementer/i.test(line)) return "the record names no implementer";
-  if (/is the implementer|implementer's family|same-family fallback/i.test(line)) return "the reviewer is not independent of the implementer";
-  if (/merge base/i.test(line) && /record made against/i.test(line)) return "the record was made against another merge base";
-  if (/record subject is/i.test(line)) return "the record subject is not a range or PR review";
-  if (/unsupported claim/i.test(line)) return "an unsupported claim is open";
-  if (/no record for head/i.test(line)) return "no record exists for the head";
-  if (/REVIEW\.md/.test(line)) return "REVIEW.md cannot be read at the merge base";
-  return "the AREV gate is open for another reason";
-}
-
-function verdictOf(task: Task, head: string, read: NonNullable<ReturnType<typeof readArevRecord>>): ArevVerdict {
+/** A passing gate and an approving record are both required before the ordinary lifecycle checks. */
+function verdictOf(task: Task, head: string, root: string, read: NonNullable<ReturnType<typeof readArevRecord>>): ArevVerdict {
   const recorded = read.record.verdict === "approved" || read.record.verdict === "changes_requested" ? read.record.verdict : "unsupported";
   const agreed = recorded === "approved", important = read.important;
   const fallback = !read.ok ? "compliance:gate-open" : recorded === "unsupported" ? "record:verdict-unsupported" : "record:changes_requested";
+  const carried = agreed && !read.ok && read.carried.length > 0 && !!task.sdlc?.repo
+    && githubOriginRepository(root) === task.sdlc.repo.toLowerCase();
   const blockingIds = read.ok && agreed ? [] : important.length ? important : [fallback];
-  // A gate summary of the structured ids is not an additional failure.
-  const causes = read.open.filter(line => !line.startsWith("blocking findings are open: "));
-  const gateOpen = read.ok ? [] : [...new Set(causes.slice(0, 8).map(gateCause))];
+  const causes = read.open.length > 1 ? read.open.filter(line => !line.startsWith("blocking findings are open: ")) : read.open;
+  const gateOpen = read.ok ? [] : [...new Set(causes.slice(0, 8).map(arevGateCause))];
   return {
-    task: task.id, head, verdict: read.ok && agreed ? "approved" : "changes_requested", blockingIds, coverage: read.record.coverage,
+    task: task.id, taskCreated: task.created, root, ...(task.sdlc?.repo === undefined ? {} : { repository: task.sdlc.repo }), ...(task.sdlc?.pr === undefined ? {} : { pr: task.sdlc.pr }), head,
+    verdict: read.ok && agreed ? "approved" : carried ? "carried" : "changes_requested", blockingIds: carried ? read.carried : blockingIds, coverage: read.record.coverage,
     host: read.record.reviewer.id, model: read.record.reviewer.model ?? "unknown", record: read.id, ...(read.rounds ? { rounds: read.rounds } : {}),
     ...(gateOpen.length ? { gateOpen } : {}),
-    recordedVerdict: recorded, gateOk: read.ok, ...(important.length ? { openImportant: important } : {}),
+    recordedVerdict: recorded, gateOk: read.ok, ...(important.length ? { openImportant: important } : {}), ...(carried ? { carriedIds: read.carried } : {}),
   };
 }
 
@@ -389,7 +389,12 @@ export class ArevReviewer {
   private async execute(id: number, head: string): Promise<void> {
     let task = this.current(id, head);
     if (!task) return;
-    const pr = task.sdlc?.pr, root = this.d.root(task);
+    const pr = task.sdlc?.pr, root = this.d.root(task), repository = task.sdlc?.repo, created = task.created, owner = task.owner;
+    const stillCurrent = () => {
+      const row = this.current(id, head);
+      return row && row.created === created && row.owner === owner && row.sdlc?.pr === pr
+        && row.sdlc?.repo === repository && this.d.root(row) === root ? row : undefined;
+    };
     let read: ReturnType<typeof readArevRecord>;
     try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
     catch (error) {
@@ -416,13 +421,12 @@ export class ArevReviewer {
       try {
         try { release = await (this.d.slot ?? acquireHeavySlot)(root, this.abort.signal); }
         catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
-        if (!(task = this.current(id, head)) || task.sdlc?.pr !== pr || this.d.root(task) !== root) return;
+        if (!(task = stillCurrent())) return;
         const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
-        if (this.stopped || !(task = this.current(id, head))) return; // the head check awaited: the state or head may have moved
-        if (task.sdlc?.pr !== pr || this.d.root(task) !== root) return; // the PR link or checkout moved during the check: the next pass reviews the current one
+        if (this.stopped || !(task = stillCurrent())) return; // the head check awaited: the state or head may have moved
         if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
         const base = pr === undefined ? undefined : await (this.d.baseOf ?? prBaseOf)(root, pr, this.abort.signal);
-        if (this.stopped || !(task = this.current(id, head)) || task.sdlc?.pr !== pr || this.d.root(task) !== root) return; // the base read awaited too
+        if (this.stopped || !(task = stillCurrent())) return; // the base read awaited too
         // The screened range and the pinned base are the same commit: the PR's own base, or the default branch without a PR.
         const range = pr !== undefined && base === undefined ? { unavailable: "the PR's base commit could not be read from GitHub" } : resolveReviewRange(root, head, base);
         if (pr !== undefined && "unavailable" in range) {
@@ -462,7 +466,7 @@ export class ArevReviewer {
       let gateError: string | undefined;
       try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
       catch (error) { gateError = oneLine(error); }
-      if (!(task = this.current(id, head)) || this.stopped) return;
+      if (!(task = stillCurrent()) || this.stopped) return;
       if (!read) {
         // The host-selection refusal happens before AREV starts a reviewer.
         const unavailable = result.code !== 0 && /No selected reviewer executable is available/i.test(result.stderr);
@@ -480,8 +484,24 @@ export class ArevReviewer {
         return;
       }
     }
-    if (!(task = this.current(id, head))) return;
-    try { await this.d.apply(verdictOf(task, head, read)); }
+    const latest = stillCurrent();
+    if (!latest || this.stopped) return;
+    const verdict = verdictOf(latest, head, root, read);
+    if (verdict.verdict === "carried" || latest.history.some(h => h.arevCarried?.head === head)) {
+      const original = read;
+      verdict.currentRecord = () => {
+        if (this.stopped || !stillCurrent() || !repository || githubOriginRepository(root) !== repository.toLowerCase()) return false;
+        try {
+          const confirmed = readArevRecord(root, head, pr, owner ?? undefined);
+          return !!confirmed && confirmed.id === original.id && confirmed.ok === original.ok
+            && JSON.stringify(confirmed.open) === JSON.stringify(original.open)
+            && JSON.stringify(confirmed.important) === JSON.stringify(original.important)
+            && JSON.stringify(confirmed.carried) === JSON.stringify(original.carried);
+        } catch { return false; }
+      };
+    }
+    task = latest;
+    try { await this.d.apply(verdict); }
     catch (error) {
       // An approval that needs a security pass cannot come from a record: the person or the task's current reviewer gives it through hub_review with security_pass.
       if (/security pass required/i.test(error instanceof Error ? error.message : String(error))) { this.tell(task, head, "security", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} cannot approve it because this PR touches security-sensitive paths (${oneLine(error)}). Next step: the person may call hub_review with security_pass {covered, not_covered}; a configured conductor first assigns a reviewer with hub_task_assign (role reviewer), then that reviewer calls hub_review with security_pass {covered, not_covered}.`, true); return; }
