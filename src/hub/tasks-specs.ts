@@ -549,7 +549,10 @@ export class SpecDomain {
       return { ...task, unchanged: true, acceptedAt: prior.acceptedAt, ...(acceptedBy ? { acceptedBy } : {}) };
     }
     next.acceptance = fresh;
-    return this.host.update(task.id, by, "spec accepted", { sdlc: next }, `issue #${next.issue}, body last edited ${spec.edit.lastEditedAt ?? "never"}${actor === "conductor" ? CONDUCTOR_RUN : ""}`, {}, expected?.flowRevision);
+    return this.host.update(task.id, by, "spec accepted", { sdlc: next }, `issue #${next.issue}, body last edited ${spec.edit.lastEditedAt ?? "never"}${actor === "conductor" ? CONDUCTOR_RUN : ""}`, {
+      ...(actor === "conductor" ? { personStep: { instructed: true as const } } : {}),
+      personStepSubject: { kind: "spec-accept", id: `${next.repo}#${next.issue}@${spec.edit.lastEditedAt ?? "never"}` },
+    }, expected?.flowRevision);
   }
 
   private readonly specCarries = new WeakMap<object, SpecCarryProof>();

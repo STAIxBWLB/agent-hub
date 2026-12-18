@@ -1477,7 +1477,7 @@ function taskDetail(task, card, stage, ids, overdue) {
   if (card.waiting.length) status.append(el('p', 'Waiting: ' + card.waiting.join('; '), 'meta'));
   if (task.reworkRound) status.append(el('p', 'Rework round ' + task.reworkRound, 'meta'));
   if (task.checking) status.append(el('p', 'Check running', 'meta'));
-  if (task.lifecycle) status.append(el('p', 'SDLC ' + task.lifecycle.mode + ' / ' + task.lifecycle.stage + (task.lifecycle.playbook ? ' (' + task.lifecycle.playbook + ')' : '') + ': ' + task.lifecycle.next + ' / next: ' + task.lifecycle.actor, 'meta'));
+  if (task.lifecycle) status.append(el('p', 'SDLC ' + task.lifecycle.mode + ' / ' + (task.lifecycle.display?.stage ?? task.lifecycle.stage) + (task.lifecycle.playbook ? ' (' + task.lifecycle.playbook + ')' : '') + ': ' + (task.lifecycle.display?.next ?? task.lifecycle.next) + (task.lifecycle.display && !task.lifecycle.display.actor ? '' : ' / next: ' + (task.lifecycle.display?.actor ?? task.lifecycle.actor)), 'meta'));
   if (task.lifecycle?.definition) status.append(el('p', 'Stage base: ' + task.lifecycle.definition.base + ' / entry: ' + (task.lifecycle.entry?.length ? task.lifecycle.entry.join('; ') : 'ready') + ' / exit: ' + (task.lifecycle.exit?.length ? task.lifecycle.exit.join('; ') : 'ready'), 'meta'));
   if(overdue)status.append(badge('Overdue','warn'));
   row.append(status);

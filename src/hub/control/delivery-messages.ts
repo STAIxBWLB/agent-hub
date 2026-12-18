@@ -145,6 +145,7 @@ export function queueMessage(scope: DaemonScope, m: ControlMessage): void {
       catch (error) { const why = scope.resolutionRefusal(error).split(":")[0]!; refused[why] = (refused[why] ?? 0) + 1; }
     }
     scope.writeStatus();
+    if (discarded > 0) scope.event({ type: "person_op", op: "queue-discard", actor: c.role === "console" ? "user" : "conductor", count: discarded });
     return void reply({ ok: true, op: "discard", peer: msg.peer, state, ...many, count: rows.length, discarded, refused: rows.length - discarded, ...(rows.length - discarded ? { refusedBy: refused } : {}) });
   }
   if (typeof msg.id !== "string" || !msg.id || msg.id.length > 256) return void reply({ ok: false, error: "invalid delivery ID" });
@@ -160,6 +161,7 @@ export function queueMessage(scope: DaemonScope, m: ControlMessage): void {
     scope.bus.resolveDelivery(msg.id, msg.revision, msg.action, msg.reason.trim());
     if (before?.peer.includes("@")) scope.roomChat.disposition(before.peer, msg.id, msg.action);
     scope.writeStatus();
+    scope.event({ type: "person_op", op: "queue-resolve", actor: c.role === "console" ? "user" : "conductor", count: 1 });
     return void reply({ ok: true, delivery: queueView(scope, scope.bus.queueShow(msg.id),false,c.role!=="console") });
   } catch (error) { return void reply({ ok: false, error: scope.resolutionRefusal(error) }); }
 }
