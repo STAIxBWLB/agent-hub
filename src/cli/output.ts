@@ -274,6 +274,15 @@ function contextText(p: any, now: number): string {
   if (!c) return "unknown";
   return `${c.used === null || c.used === undefined ? "unknown" : `${Math.round(c.used * 100)}%`}${c.freshness === "stale" ? " stale" : ""}${typeof c.measuredAt === "number" ? ` ${relative(c.measuredAt, now)}` : ""}${c.source ? ` ${c.source}` : ""}`;
 }
+/**
+ * #2274 AC1/AC2: an active turn's own clock beside its last observed activity. The hub's timers say how long a turn has run and what it was
+ * last seen doing; neither is progress, so a silent turn reads as unknown instead of as a proved stall, and a queued wait keeps its own row.
+ */
+function turnProgressText(row: Record<string, any>, now: number): string {
+  const { kind, since } = row.activity ?? {};
+  const last = typeof kind === "string" && typeof since === "number" ? `last observed ${kind} ${relative(since, now)}` : "last activity unknown";
+  return `${relative(row.turnStartedAt, now)}; ${last}`;
+}
 function bridgeProtocolStatus(data: StatusOutput): string | undefined {
   const { bridgeProtocolFloorLimited, protocolMin, protocolMax } = data;
   if (typeof bridgeProtocolFloorLimited !== "boolean" || !Number.isSafeInteger(protocolMin) || !Number.isSafeInteger(protocolMax)) return;
@@ -408,6 +417,7 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     if (typeof p.reviewerUnavailable === "string" && p.reviewerUnavailable) out.push(...detail("reviewer", flat(p.reviewerUnavailable), columns, "failure")); // #722: the cause class, never a path
     if (p.ownerIsolationNote) out.push(...detail("owner isolation", p.ownerIsolationNote, columns, "attention"));
     if (p.permissionNote) out.push(...detail("permission", p.permissionNote, columns, "muted"));
+    if (typeof p.permissionContext === "string" && p.permissionContext) out.push(...detail(`${id} permission boundary`, p.permissionContext, columns, "muted")); // #2274 AC3: the mode's grant and the native boundary, so auto-approval is readable before a turn is left unattended
     if (typeof p.preset?.id === "string" && (p.preset.status === "verified" || p.preset.status === "untested")) out.push(...detail("preset", `${p.preset.id} (${p.preset.status})`, columns, p.preset.status === "verified" ? "muted" : "attention")); // #1809
     if (typeof p.statusNotice?.message === "string" && p.statusNotice.message) out.push(...detail("status notice", p.statusNotice.message, columns, "attention"));
     if (p.refusedHello && typeof p.refusedHello.at === "number") out.push(...detail("refused hello", `${refusedHelloText(p.refusedHello)}; the owned launch is serving, so ${id} is not detached`, columns, "attention")); // #1795
@@ -417,6 +427,9 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     if (typeof p.modelSource === "string" && p.modelSource) out.push(...detail("model source", flat(p.modelSource), columns, "muted")); // an extra Jcode instance (#685): names only, never a URL or token
     if (typeof p.importantWaitingSince === "number" && p.importantWaitingNote) out.push(...detail("important waiting", `${p.importantWaitingNote.replace(/^\d+ important messages? waiting/, "important messages waiting")}`, columns, "attention"));
     if (typeof p.oldestQueuedAt === "number") out.push(...detail(`${id} oldest queued`, relative(p.oldestQueuedAt, now), columns, "muted"));
+    // #2274 AC1/AC2: an active turn's own clock beside its last observed activity, and a queued wait on its own row, so neither is read as the other and a silent turn is not a proved stall.
+    if (typeof p.turnStartedAt === "number") out.push(...detail(`${id} active turn`, turnProgressText(p, now), columns, "muted"));
+    if (typeof p.approvalWaitingSince === "number") out.push(...detail(`${id} approval waiting`, relative(p.approvalWaitingSince, now), columns, "attention"));
     return out;
   });
   if (out.length > hubStart) out.splice(hubStart, 0, [], ...new LayoutReport(columns, ascii).section("Hub").lines());
@@ -555,6 +568,11 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
     if (Array.isArray(p.capableRoles)) facts.push(["capable roles", p.capableRoles.join(", ") || "none"]);
     if (p.catalogRoles && Array.isArray(p.catalogRoles.value) && p.catalogRoles.value.length) facts.push(["catalog roles", p.catalogRoles.value.join(", ")]);
     if (typeof p.oldestQueuedAt === "number") facts.push(["oldest queued", relative(p.oldestQueuedAt, now)]);
+    // #2274 AC1/AC3: the turn's clock beside its last observed activity, its approval wait, and the mode's grant plus the boundary the hub
+    // cannot see past, so an operator reads a long active turn and native auto-approval before leaving it unattended.
+    if (typeof p.turnStartedAt === "number") facts.push(["active turn", turnProgressText(p, now)]);
+    if (typeof p.approvalWaitingSince === "number") facts.push(["approval waiting", relative(p.approvalWaitingSince, now)]);
+    if (typeof p.permissionContext === "string" && p.permissionContext) facts.push(["permission boundary", p.permissionContext]);
     if (!facts.length) continue;
     report.append([[{ text: `  ${id}`, tone: peerTone(id) }]]).kv(facts, 4);
   }
