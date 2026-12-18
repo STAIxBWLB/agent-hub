@@ -35,7 +35,7 @@ test("#2300 planner reads and uses each effective planning revision independentl
     planner = await ControlClient.connect(stateDir, { role: "tools", peer: "claude" });
     const read = async (op: string, args: Record<string, unknown> = {}) => {
       const reply = await planner!.request({ t: "task", op, args });
-      expect(reply.ok, reply.error).toBe(true);
+      expect(reply.ok).toBe(true);
       expect(reply.text).not.toContain("PRIVATE-MARKER");
       return JSON.parse(reply.text);
     };
