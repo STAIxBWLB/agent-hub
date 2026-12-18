@@ -28,3 +28,12 @@ export function personStepForm(op: string): "task" | "release" | "lifecycle" {
   if (op === "hub_release_cut" || op === "hub_release_configure") return "release";
   return "lifecycle";
 }
+
+/**
+ * #2279: whether a failed reply is a transport loss rather than the daemon's refusal. `ControlClient` spells it four ways: a connection that closed
+ * with the request pending, a request it could not write, one it never wrote because the socket was no longer open, and its own wait bound. The step
+ * carries no replay key, so each of them leaves the outcome unknown.
+ */
+export function stepReplyLost(error: string): boolean {
+  return error === "hub connection closed" || error === "hub request could not be sent" || error === "hub connection is not open" || /^no answer from the hub within \d+ s$/.test(error);
+}

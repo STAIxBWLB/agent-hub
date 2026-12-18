@@ -10,7 +10,8 @@ import { Registry } from "../src/hub/registry.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { personStepForm, personStepRequest } from "../src/cli/sdlc-step.ts";
+import { personStepForm, personStepRequest, stepReplyLost } from "../src/cli/sdlc-step.ts";
+import { PERSON_STEP_RUN, PERSON_STEP_TOOLS } from "../src/hub/sdlc-person-step.ts";
 import { outputCliRunner } from "./helpers/output-cli-runner.ts";
 
 // #2279 item 1: the conductor grant is one check at the step's entry, and every recheck after an await asks again. A conductor role,
@@ -81,7 +82,7 @@ test("#2279 a conductor dropped from the roster while the issue metadata is read
   r.board.update(task.id, "user", "lifecycle", { sdlc: { stage: "build", repo: "owner/repo", issue: 7 } });
   r.board.update(task.id, "kimi", "planned", { plan: { steps: [{ description: "someone else's plan" }] } });
   const revision = r.board.get(task.id)!.planningRevision ?? 0, before = JSON.stringify(r.board.get(task.id));
-  await expect(r.tasks.conductorStep("claude", "record a plan review as the person", "ahub sdlc plan-review <task> <revision> <reason...>", () =>
+  await expect(r.tasks.conductorStep("claude", PERSON_STEP_TOOLS.hub_plan_review!, PERSON_STEP_RUN, () =>
     r.tasks.recordPlanReview("claude", task.id, { revision, reason: "person asked" })))
     .rejects.toThrow("the conductor's grant to record a plan review as the person ended while it ran");
   expect(r.board.get(task.id)!.sdlc?.planReview).toBeUndefined();
@@ -257,13 +258,14 @@ test("#2279 a featureless daemon refuses an agent's step before it sends anythin
 });
 
 // #2279 review: a lost reply is not a refusal. The step carries no replay key and `plan-review` writes before it reports, so the caller reads the
-// record first and retries only if that write is absent. `ControlClient` spells the loss three ways and each one reaches the same arm. An agent
+// record first and retries only if that write is absent. `ControlClient` spells the loss four ways and each one reaches the same arm. An agent
 // that cannot read the record is sent to the person instead of to a console-only command.
 test("#2279 a lost reply to a step reads the record before any retry, for the console and for an agent", async () => {
   const cases: [string[], string, string][] = [
     [["sdlc", "plan-review", "7", "1", "person asked"], "no answer from the hub within 30 s", "the task"],
     [["sdlc", "record", "7", "{}"], "hub connection closed", "the task's lifecycle receipt and history"],
     [["sdlc", "train", "cut", "3", "1"], "hub request could not be sent", "the release train"],
+    [["sdlc", "release-assign", "7", "1", "none", "person asked"], "hub connection is not open", "the task"],
   ];
   for (const [args, lost, record] of cases) for (const env of [undefined, { AGENTHUB_PEER_ID: "claude" }]) {
     const f = cliFixture(DAEMON_FEATURES), at = `${lost} ${env?.AGENTHUB_PEER_ID ?? "console"}`;
@@ -275,5 +277,53 @@ test("#2279 a lost reply to a step reads the record before any retry, for the co
     if (!env) expect(result.stderr, at).not.toContain("ask the person");
     expect(result.stderr, at).not.toMatch(NEXT_LINE);
     expect(f.sent(), at).toHaveLength(1);
+  }
+});
+
+// #2279 review: the console person's older wire on a hub that announces nothing goes through the same arm, so a request the client never wrote
+// is an unknown outcome there too, and a daemon sentence that only resembles a transport result stays a refusal.
+test("#2279 an unsent request is an unknown outcome on the console's older wire, and only the client's own four results count as lost", async () => {
+  const f = cliFixture();
+  f.answer({ ok: false, error: "hub connection is not open" });
+  const result = await f.run(["sdlc", "record", "7", "{}"]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("hub connection is not open; the step may already be recorded: read the task's lifecycle receipt and history before any retry and retry only if the step is absent");
+  expect(result.stderr).not.toMatch(NEXT_LINE);
+  expect(f.sent()[0]).toMatchObject({ t: "task", op: "hub_sdlc_record" });
+  for (const lost of ["hub connection closed", "hub request could not be sent", "hub connection is not open", "no answer from the hub within 30 s"]) expect(stepReplyLost(lost), lost).toBe(true);
+  for (const refused of ["task #7 is at planning revision 2; retry with that revision", "hub connection is not open for this project", "no answer from the hub within 30 s; retry"]) expect(stepReplyLost(refused), refused).toBe(false);
+});
+
+// #2279 review: the sentences the daemon itself builds for a step, taken from its own table and sent through the CLI. Each step's grant is ended
+// during the run, and its entry is refused for a peer outside the grant and for a private turn; none of the three sentences carries an operand
+// placeholder or a command form, and the CLI adds only the record to read.
+test("#2279 every step's own refusals reach the CLI without a placeholder or a command form", async () => {
+  const sentences: string[] = [];
+  const said = async (run: Promise<unknown>) => { const error = await run.then(() => undefined, (e: Error) => e); expect(error).toBeInstanceOf(Error); sentences.push(error!.message); return error!.message; };
+  for (const [tool, what] of Object.entries(PERSON_STEP_TOOLS)) {
+    const r = rig(), revision = r.board.get(r.task.id)!.planningRevision ?? 0, before = JSON.stringify(r.board.get(r.task.id));
+    expect(await said(r.tasks.conductorStep("codex", what, PERSON_STEP_RUN, async () => "ran")), tool).toBe(`only the person or the current configured conductor may ${what}; ask the person to run this step in a terminal`);
+    expect(await said(r.tasks.conductorStep("claude", what, PERSON_STEP_RUN, async () => {
+      r.roles.claude = ["planner"];
+      return r.tasks.recordPlanReview("claude", r.task.id, { revision, reason: "person asked" });
+    })), tool).toBe(`the conductor's grant to ${what} ended while it ran; ask the person to run this step in a terminal`);
+    expect(JSON.stringify(r.board.get(r.task.id)), tool).toBe(before);
+  }
+  expect(sentences).toHaveLength(2 * Object.keys(PERSON_STEP_TOOLS).length);
+  for (const sentence of sentences) { expect(sentence).not.toMatch(/[<>]/); expect(sentence).not.toContain("ahub "); }
+  const forms: Record<string, string[]> = { hub_sdlc_record: ["sdlc", "record", "7", "{}"], hub_release_assign: ["sdlc", "release-assign", "7", "1", "none", "person asked"],
+    hub_release_configure: ["sdlc", "train", "configure", "3", "1", "{}"], hub_release_cut: ["sdlc", "train", "cut", "3", "1"], hub_plan_review: ["sdlc", "plan-review", "7", "1", "person asked"] };
+  expect(Object.keys(forms).sort()).toEqual(Object.keys(PERSON_STEP_TOOLS).sort());
+  for (const [tool, what] of Object.entries(PERSON_STEP_TOOLS)) {
+    const f = cliFixture(DAEMON_FEATURES), ended = `the conductor's grant to ${what} ended while it ran; ask the person to run this step in a terminal`;
+    expect(sentences).toContain(ended);
+    f.answer({ ok: false, error: ended });
+    const result = await f.run(forms[tool]!, { AGENTHUB_PEER_ID: "claude" });
+    expect(result.code, tool).toBe(1);
+    expect(result.stderr, tool).toContain(`${ended}; see where `);
+    expect(result.stderr, tool).not.toMatch(/<[a-z| -]+(?:\.\.\.)?>/);
+    expect(result.stderr, tool).not.toContain("ahub sdlc");
+    expect(result.stderr, tool).not.toMatch(NEXT_LINE);
+    expect(f.sent()[0], tool).toMatchObject({ t: "sdlc", op: "step", tool });
   }
 });

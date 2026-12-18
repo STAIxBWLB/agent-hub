@@ -18,7 +18,7 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, re
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { replaceProcess } from "./replace-process.ts";
-import { personStepForm, personStepRequest } from "./sdlc-step.ts";
+import { personStepForm, personStepRequest, stepReplyLost } from "./sdlc-step.ts";
 import { retryLaunchConnect, ControlClient, readControl } from "../hub/control-client.ts";
 import { loadConfig } from "../hub/config.ts";
 import { hubHome, projectContext, projectRoot, realPath } from "../hub/project.ts";
@@ -609,7 +609,7 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
         // #2279 review: `ControlClient` reports a timeout or a lost connection as a failed reply and the step carries no replay key, so that outcome is
         // unknown rather than refused: the daemon may have written the receipt (or, for `plan-review`, the review) before the reply was lost.
         const lost = String(reply.error);
-        stepFailed(op, lost, lost === "hub connection closed" || lost === "hub request could not be sent" || /^no answer from the hub within \d+ s$/.test(lost) ? "lost" : "refused", identity.role === "console");
+        stepFailed(op, lost, stepReplyLost(lost) ? "lost" : "refused", identity.role === "console");
       }
       return String(reply.text);
     }
