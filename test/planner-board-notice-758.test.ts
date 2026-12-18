@@ -44,6 +44,9 @@ test("the first flush tells each attached planner once, as before, and an unchan
   expect(r.pending("claude")).toHaveLength(1); expect(r.pending("pi")).toHaveLength(1);
   expect(r.pending("claude")[0]).toMatchObject({ kind: "task", priority: "status" });
   expect(r.pending("claude")[0]!.body).toContain("hub_planner_groom");
+  expect(r.pending("claude")[0]!.body).toContain("board revision ");
+  expect(r.pending("claude")[0]!.body).toContain("planningRevision");
+  expect(r.pending("claude")[0]!.body).toContain("hub_task_show");
 });
 
 test("AC1: a planner's own plan, pull, review or assignment produces no notice to that planner, and still reaches the other planner", async () => {

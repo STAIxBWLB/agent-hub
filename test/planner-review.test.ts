@@ -421,3 +421,18 @@ test("enforce redo after an issue edit requires current spec acceptance and plan
   await r.tasks.recordPlanReview("claude", r.task.id, { revision: 0, reason: "reviewed edited issue before redo" , review: { scope: "full", reviewers: 1 }, ci: "full" });
   expect((await r.tasks.acceptReviewed("codex", r.task.id)).state).toBe("in_progress");
 });
+
+test("#2300 a concurrent edit names the new planning revision and leaves only the editor's write", async () => {
+  const r = reviewRig(async () => {
+    r.board.plan(r.task.id, "user", { priority: 2 }, 0, "concurrent edit");
+    return metadata();
+  });
+  const before = r.board.get(r.task.id)!;
+  await expect(r.tasks.recordPlanReview("claude", r.task.id, { revision: 0, reason: "reviewed" }))
+    .rejects.toThrow("planning revision changed: current is 1");
+  const after = r.board.get(r.task.id)!;
+  expect(after.history).toHaveLength(before.history.length + 1);
+  expect(after.history.at(-1)?.event).toBe("planned");
+  expect(after.sdlc?.planReview).toBeUndefined();
+  expect(r.tasks.publicView(after).planningRevision).toBe(1);
+});
