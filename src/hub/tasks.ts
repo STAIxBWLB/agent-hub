@@ -3472,7 +3472,7 @@ export class Tasks {
     // A planner explicitly pulling a reserved card keeps #531's manual admission. The persisted hold still governs automatic offers.
     const manualCapacityPeer = opts.plannerPull && by !== HUB && task.reserved === opts.namedOwner ? opts.namedOwner : undefined;
     const escalating = opts.event === "escalated" || opts.reason === "declined" && opts.expectedFlowRevision !== undefined;
-    const a = assign(opts.plannerPull ? { ...task, state: "proposed" } : escalating ? { ...task, reserved: null } : task, this.states(), this.d.routing(), { exclude: [...(opts.override ? [] : this.excluded(task, manualCapacityPeer)), ...(opts.exclude ?? []), ...(opts.event === "escalated" && task.owner ? [task.owner] : [])], excludeOwners: [...plannerFull, ...this.studyExcludedOwners(task)], ...(opts.candidates ? { candidates: opts.candidates } : {}), waitsFor: waits, ...this.weights(task.class, task), ...(opts.namedOwner ? { namedOwner: opts.namedOwner } : {}), // A self-claim hands over no envelope; reviewer admission remains automatic.
+    const a = assign(opts.plannerPull ? { ...task, state: "proposed" } : task, this.states(), this.d.routing(), { exclude: [...(opts.override ? [] : this.excluded(task, manualCapacityPeer)), ...(opts.exclude ?? []), ...(opts.event === "escalated" && task.owner ? [task.owner] : [])], excludeOwners: [...plannerFull, ...this.studyExcludedOwners(task)], ...(opts.candidates ? { candidates: opts.candidates } : {}), waitsFor: waits, ...this.weights(task.class, task), ...(opts.namedOwner ? { namedOwner: opts.namedOwner } : {}), // A self-claim hands over no envelope; reviewer admission remains automatic.
       contextOverride: !!(opts.queueOverride || opts.claim),
       ...(opts.queueOverride || opts.claim ? { queueOverride: opts.queueOverride ?? "owner" as const } : {}) });
 
@@ -6329,7 +6329,9 @@ export class Tasks {
       const choices = this.escalationChoices(back, candidates, skipped);
       try {
         if (choices.eligible.length) {
-          const next = await this.assignOwner(back, HUB, { event: "reassigned", reason: "declined", candidates: choices.eligible,
+          // An explicit candidate list supersedes a reservation. Prefer the reserved peer only if independently eligible.
+          const eligible = back.reserved && choices.eligible.includes(back.reserved) ? [back.reserved] : choices.eligible;
+          const next = await this.assignOwner(back, HUB, { event: "reassigned", reason: "declined", candidates: eligible,
             exclude: skipped, expectedFlowRevision: back.history.length });
           if (next.owner !== back.owner || !this.sameEscalation(back, next)) return next;
         }
@@ -8021,7 +8023,9 @@ export class Tasks {
   private checkoutBlocked(task: Task, target?: PeerId): boolean {
     const port = this.d.taskWorktree;
     try {
-      if (port && (task.owner && (port.describe(task.owner, task.id) || port.applies(task.owner) && task.state !== "proposed")
+      if (port?.registration) {
+        if (port.registration(task.id) !== "absent") return true;
+      } else if (port && (task.owner && (port.describe(task.owner, task.id) || port.applies(task.owner))
         || target && port.describe(target, task.id))) return true;
     } catch { return true; }
     // A standalone board without any repository or worktree port also accepts descriptive refs.
@@ -8093,13 +8097,15 @@ export class Tasks {
       if (task.state === "in_review") return task;
     }
     const choices = this.escalationChoices(task);
-    if (!choices.eligible.length) return this.holdEscalation(task, choices, reason);
     const from = task.owner;
+    // Count the initial escalation even when no peer can start. Later attempts in this episode only refresh eligibility.
+    const started = !waitingEscalation(task);
     // The hub's own escalations are not counted: after repeated changes_requested each one already was, and after a
     // Pi inference failure the backend failed, not the work. An escalation by hand counts on its own.
-    if (from && by !== HUB) this.d.board.recordOutcome(from, task.class, false);
+    if (started && from && by !== HUB) this.d.board.recordOutcome(from, task.class, false);
     // Only a reviewer that asked for changes on this work saw it fail: not an escalation of unreviewed work (a Pi failure).
-    if (from && task.reviewer && task.reviewer !== USER && this.requestedChanges(task).has(task.reviewer)) this.d.board.recordReview({ implementer: from, reviewer: task.reviewer, class: task.class, kind: "escalated", task: task.id });
+    if (started && from && task.reviewer && task.reviewer !== USER && this.requestedChanges(task).has(task.reviewer)) this.d.board.recordReview({ implementer: from, reviewer: task.reviewer, class: task.class, kind: "escalated", task: task.id });
+    if (!choices.eligible.length) return this.holdEscalation(task, choices, reason);
     const stopFormerOwner = (moved: Task) => {
       if (from && moved.owner && moved.owner !== from) this.releaseNotice(`task ${this.publicTitle(moved)}: could not tell ${from} it moved to ${moved.owner}`, () =>
         this.tell({ ...moved, owner: from }, `Task #${moved.id} moved to ${moved.owner} (${why}). Stop working on it.`, this.isPii(moved), "withdrawal"));
