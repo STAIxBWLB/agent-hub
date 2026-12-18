@@ -3394,6 +3394,8 @@ export class Tasks {
       // A self-claim reserves its caller without an offer. Preserve the existing explicit person assignment checks (#1328).
       const hold = !opts.claim && !opts.override ? this.entryBlocked(task) : undefined;
       if (hold && hold.code !== "plan-unreviewed") {
+        // A spec hold suppresses the offer, while a planner can still request independent review of this revision.
+        if (!task.sdlc?.planReview || planRevisionChanged(task, task.sdlc.planReview.planningRevision)) this.requestIndependentPlanReview(task);
         const reason = this.entryDiagnostic(task) ?? "spec acceptance required";
         if (opts.refuseNamed && opts.namedOwner) throw new (opts.refuseNamed === "pre" ? PreEffectToolRefusal : Error)(`cannot assign task #${task.id} to ${opts.namedOwner}: ${reason}`);
         if (!task.owner && !this.waitsFor(task).length) this.parkEntry(task, hold);
