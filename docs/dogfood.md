@@ -8,6 +8,8 @@ agent-hub is developed with agent-hub. This page lists every feature, whether it
 
 ## Coordination
 
+On this board, compare approved rows with matching merge receipts to the lifecycle display in `ahub sdlc status --all --json` (#2310). Count merged rows still showing a waiting actor or display blocker. The expected count is zero.
+
 For a planner notice, compare `planningRevision` on a public grooming item with the same task in `hub_task_show` and detailed `hub_task_list` (#2300). Count mismatches on unchanged tasks, including omitted zeroes. The expected count is zero.
 
 | Feature | State here | Measured by |

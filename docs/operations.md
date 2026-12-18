@@ -80,6 +80,8 @@ The transport probe found an inherited Unix socket on macOS. On Linux with Yama 
 
 ## Command output
 
+In `ahub sdlc status`, a dash in the actor column means the displayed step has nobody waiting. A task with matching merge evidence shows the short merge commit when available. JSON keeps the original gate status alongside `display`. A list reads stored receipts only. A single-task request can report a failed PR read separately (#2310).
+
 `ahub status` defaults to an attention-first summary with next-step commands; `--verbose` or `--full` prints the detailed view, `--full` also keeps long identifiers whole, and `--ascii` uses ASCII markers. `board`, `budget`, `doctor`, `projects`, `queue list`, `turns`, `report` and `usage` print shared console tables and labelled details.
 `status --all` uses the projects table. `queue show`, `models status` and `budget execution status` show labelled fields; add `--json` for the raw fetched document.
 `report --by task` keeps the attribution and coverage sentences with section headings and aligned counters.

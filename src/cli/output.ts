@@ -615,8 +615,10 @@ function compactBoard(tasks: any[], data: OutputCell[][], columns: number, stage
     const row = data[i]!, deps: number[] = task.deps ?? [];
     const after = deps.length ? `#${deps[0]}${deps.length > 1 ? `,+${deps.length - 1}` : ""}` : "-";
     const meter = /^\[[^\]]*\](?: cancelled)?/.exec(row[7]?.text ?? "")?.[0] ?? "[----]";
-    const stage = task.lifecycle ? `${meter} ${task.lifecycle.stage}: ${stageCode(String(task.lifecycle.next ?? ""))}` : meter;
-    const short = task.lifecycle ? `${meter} ${stageCode(String(task.lifecycle.next ?? ""))}` : meter;
+    const displayStage = task.lifecycle?.display?.stage ?? task.lifecycle?.stage;
+    const displayNext = task.lifecycle?.display?.next ?? task.lifecycle?.next;
+    const stage = task.lifecycle ? `${meter} ${displayStage}: ${stageCode(String(displayNext ?? ""))}` : meter;
+    const short = task.lifecycle ? `${meter} ${stageCode(String(displayNext ?? ""))}` : meter;
     return [row[0]!, row[1]!, row[2]!, row[3]!, row[4]!, row[5]!, span(after, undefined, true), ...(staged ? [{ ...span(stage, row[7]!.tone, true), short }] : []), span(`${flat(task.title)}${handoffMark(task)}`)];
   });
   let names = [...head];
