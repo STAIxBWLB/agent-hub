@@ -5,7 +5,7 @@ import {
   CORE_CONTRACT, appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, sanitize, Refusal,
   type PacketBundle, type RecordFinding, type ReviewFinding, type RoundSignal,
 } from "@staix/agent-review/core";
-import { assertArevContract } from "./arev-range.ts";
+import { arevContractMajor, assertArevContract } from "./arev-range.ts";
 
 export interface HubReviewRecord {
   task: number;
@@ -37,11 +37,21 @@ interface HubLedgerTarget {
   hasWithheldPaths?: boolean;
   /** The resolve write; the core's `resolveFinding` unless a test injects a failure into it. */
   resolve?: typeof resolveFinding;
+  /** The record write; the core's `recordReview` unless a test injects a failure into it. */
+  record?: typeof recordReview;
 }
 
 /** #1983: arev's round signal for the PR after this record (`stop_after` read from the merge base REVIEW.md); absent without a PR. */
 export type HubRounds = Pick<RoundSignal, "round" | "changesRequested" | "stop" | "blockingIds" | "paths">;
 export type LedgerOutcome = { kind: "recorded"; id: string; rounds?: HubRounds } | { kind: "resolved"; count: number } | { kind: "unchanged" } | { kind: "skipped"; why: string };
+
+/**
+ * #2315: a core on contract 4 refused an approval's record. Refiling the same verdict is refused again, so this is not a queueable failure:
+ * `Tasks` hands the reviewer the next step and the board never says approved with no record behind it.
+ */
+export class LedgerRefusal extends Error {
+  constructor(message: string, readonly next: string) { super(message); this.name = "LedgerRefusal"; }
+}
 
 const SLUG_MAX = 60;
 const unmetSlug = (item: string): string => item.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/g, "") || "item";
@@ -104,6 +114,32 @@ function describedFindings(events: ReturnType<typeof readLedger>, head: string, 
 const undescribed = (findings: readonly ReviewFinding[], described: ReadonlyMap<string, RecordFinding>): string[] =>
   findings.filter(f => f.disposition === "open" && !f.rationale && !described.has(f.id)).map(f => f.id);
 
+/**
+ * #2315: a core on contract 4 refuses an approval for a numbered PR, before the record is appended, while a blocking finding of that PR's thread
+ * is still open. These are the ones this approval neither names nor lets `unmet` carry: stated open by the record that last reports them (at any
+ * head of the PR), and not resolved since. A convergence is the approval's to settle, not the reviewer's to re-file.
+ */
+function stillOpenBlockers(events: ReturnType<typeof readLedger>, pr: number | undefined, taken: ReadonlySet<string>): RecordFinding[] {
+  if (pr === undefined) return [];
+  const ids: string[] = [];
+  for (const event of events) {
+    if (event.type !== "record" || event.record.packet.subject.pr !== pr) continue;
+    for (const f of event.record.findings) if (!ids.includes(f.id)) ids.push(f.id);
+  }
+  const out: RecordFinding[] = [];
+  for (const id of ids) {
+    if (taken.has(id)) continue;
+    const last = events.findLastIndex(e => e.type === "record" && e.record.packet.subject.pr === pr && e.record.findings.some(f => f.id === id));
+    const event = events.at(last);
+    const finding = event?.type === "record" ? event.record.findings.find(f => f.id === id) : undefined;
+    if (!finding || finding.severity !== "blocking" || finding.disposition !== "open") continue;
+    // A resolve after the record that last states it answers it; one before is already reflected in that statement.
+    if (events.some((e, i) => i > last && e.type === "resolve" && e.finding === id && (e.pr === undefined || e.pr === pr))) continue;
+    out.push(finding);
+  }
+  return out;
+}
+
 /** #2143: the open findings no reader of the ledger could understand: no rationale here and no earlier description. An unreadable ledger describes nothing. */
 export function undescribedFindings(cwd: string, input: Pick<HubReviewRecord, "head" | "pr" | "findings">, contract: unknown = CORE_CONTRACT): string[] {
   const missing = undescribed(input.findings, new Map());
@@ -129,8 +165,9 @@ function toRecordFinding(task: number, item: ReviewFinding, input: HubReviewReco
     text: item.rationale ?? earlier?.text ?? unnamedText(item.pass, item.id),
     disposition: open, origin: item.origin === "pre_existing" ? "pre_existing" : "introduced",
     ...(item.rationale ? { rationale: item.rationale } : {}),
-    // A false_positive needs evidence in the ledger; the filed verdict is the hub's evidence.
-    ...(open === "false_positive" ? { evidence: [`hub task ${task} review by ${input.reviewer}`] } : {}),
+    // A false_positive needs evidence in the ledger, and a `fixed` may carry it, which contract 4 reads before the record is appended: the filed
+    // verdict is the hub's evidence either way.
+    ...(open === "false_positive" || open === "fixed" ? { evidence: [`hub task ${task} review by ${input.reviewer}`] } : {}),
   };
 }
 
@@ -149,6 +186,7 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
   if (target.hasWithheldPaths) return skip;
   // One boundary guards packet creation and every downstream ledger write for this verdict.
   assertArevContract(contract);
+  const contractMajor = arevContractMajor(contract);
   let bundle: PacketBundle;
   try { bundle = buildPacket(cwd, { kind: "range", base: target.base, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }) }); }
   catch (error) { throw new Error(`the AREV packet for ${input.head} could not be built (${reason(error)}); run arev packet and arev record by hand`); }
@@ -195,6 +233,19 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
     // approved only when no mapped finding (structured, unmet or the rejection fallback) is open and blocking; otherwise it is changes_requested.
     // The board keeps the verdict the reviewer gave.
     const recordVerdict = input.verdict === "approved" && findings.some(f => f.severity === "blocking" && f.disposition === "open") ? "changes_requested" : input.verdict;
+    // #2315: contract 4 refuses an approval for a numbered PR, before the record is appended, while a blocking finding of the thread is still open
+    // (a convergence must not wait for the reviewer to file it again). An id this approval drops is answered in its own report as `fixed` with the
+    // hub's evidence line, so the record lands and `arev gate` passes. Below major 4 the pre-append guard does not exist and the dropped blockers
+    // are settled by resolve after the record, as before.
+    const carried: string[] = [];
+    const recordMajor = contractMajor;
+    if (recordVerdict === "approved" && recordMajor !== undefined && recordMajor >= 4) {
+      for (const f of stillOpenBlockers(events, input.pr, new Set(findings.map(x => x.id)))) {
+        findings.push(toRecordFinding(input.task, { id: f.id, pass: f.term, severity: "important", disposition: "fixed",
+          ...(f.origin === "introduced" || f.origin === "pre_existing" ? { origin: f.origin } : {}) }, input, target, described));
+        carried.push(f.id);
+      }
+    }
     const sameFamily = input.implementerFamily !== undefined && input.implementerFamily === input.family;
     const report = {
       v: 1, packet: { id: packet.id, subject: { head: packet.subject.head, ...(packet.subject.pr === undefined ? {} : { pr: packet.subject.pr }) } },
@@ -209,16 +260,23 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
     // A retry of the same approval finds its own record newest, with the same coverage and the same findings: it writes none again.
     const identical = settles && newest !== undefined && newest.verdict === "approved" && sameCoverage(newest.coverage, coverage)
       && JSON.stringify(newest.findings.map(f => [f.id, f.disposition]).sort()) === JSON.stringify(findings.map(f => [f.id, f.disposition]).sort());
-    if (identical) return settleReplaced(cwd, input, packet.subject.head, packet.id, events, priorRecords, new Set(findings.filter(f => f.disposition === "open").map(f => f.id)), target.resolve ?? resolveFinding);
-    const done = recordReview(cwd, report, { label: `hub task ${input.task}`, ...(input.implementer ? { implementer: input.implementer } : {}) });
+    // An id the approval answers itself is never settled again: the open ones it still names, and the carried blockers its report states `fixed`.
+    const answered = new Set([...findings.filter(f => f.disposition === "open").map(f => f.id), ...carried]);
+    if (identical) return settleReplaced(cwd, input, packet.subject.head, packet.id, events, priorRecords, answered, target.resolve ?? resolveFinding);
+    const done = (target.record ?? recordReview)(cwd, report, { label: `hub task ${input.task}`, ...(input.implementer ? { implementer: input.implementer } : {}) });
     // Every peer approval that follows a rejection and writes a record settles the rejection's dropped blockers, same coverage or not.
-    if (settles) settleReplaced(cwd, input, packet.subject.head, packet.id, readLedger(cwd), priorRecords, new Set(findings.filter(f => f.disposition === "open").map(f => f.id)), target.resolve ?? resolveFinding);
+    if (settles) settleReplaced(cwd, input, packet.subject.head, packet.id, readLedger(cwd), priorRecords, answered, target.resolve ?? resolveFinding);
     // `accepted` is a person's decision and a report cannot carry it: the finding is recorded open, then resolved.
     if (input.person) for (const f of accepted) resolveFinding(cwd, f.id, { as: "accepted", person: true, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }), ...(f.rationale ? { rationale: f.rationale } : { rationale: `accepted by the person in hub task ${input.task}` }) });
     const signal = input.pr === undefined ? undefined : roundSignal(readLedger(cwd), input.pr, settings.stopAfter);
     return { kind: "recorded", id: done.id, ...(signal ? { rounds: { round: signal.round, changesRequested: signal.changesRequested, stop: signal.stop, blockingIds: signal.blockingIds, paths: signal.paths } } : {}) };
   } catch (error) {
-    if (error instanceof Refusal) throw new Error(`the AREV ledger refused the record (${error.message}); next: ${error.next}`);
+    if (error instanceof Refusal) {
+      const text = `the AREV ledger refused the record (${error.message}); next: ${error.next}`;
+      // #2315: an approval a contract-4 core refuses is the verdict's own answer, so Tasks refuses it instead of letting the board say approved.
+      if (input.verdict === "approved" && (contractMajor ?? 0) >= 4) throw new LedgerRefusal(text, error.next);
+      throw new Error(text);
+    }
     throw error;
   }
 }

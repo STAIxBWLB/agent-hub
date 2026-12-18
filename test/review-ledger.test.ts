@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendPacketEvent, buildPacket, gateReport, ledgerPath, packetSettings, readLedger, recordReview, resolveFinding } from "@staix/agent-review/core";
+import { Refusal, appendPacketEvent, buildPacket, gateReport, ledgerPath, packetSettings, readLedger, recordReview, resolveFinding } from "@staix/agent-review/core";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { loadRouting } from "../src/hub/routing.ts";
@@ -9,7 +9,7 @@ import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { buildReviewBrief } from "../src/hub/review-brief.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
-import { recordHubReview, undescribedFindings, type HubReviewRecord } from "../src/hub/review-ledger.ts";
+import { recordHubReview, undescribedFindings, LedgerRefusal, type HubReviewRecord } from "../src/hub/review-ledger.ts";
 import { inReview, reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #1874 V4 step 5: a head-bound hub verdict is recorded in the AREV ledger and `arev gate` answers for it.
@@ -521,4 +521,116 @@ test("#2143: the hub's own old placeholder is not a description, and a path with
   expect(kept.anchor).toBeUndefined();
   recordHubReview(input(head, units, { findings: [finding("bugs:x", { rationale: "bugs finding bugs:x" })], pr: 42, verdict: "changes_requested" }), target(dir));
   expect(undescribedFindings(dir, { head, pr: 42, findings: [bare("bugs:x"), bare("bugs:off-by-one")] })).toEqual(["bugs:x"]);
+});
+
+/** A second head on the fixture's PR, and the packet units that head changes. */
+function secondHead(dir: string, git: (...args: string[]) => string) {
+  git("checkout", "-q", "work");
+  writeFileSync(join(dir, "src/b.ts"), "export const b = 2;\n");
+  git("commit", "-qam", "address the review");
+  const next = git("rev-parse", "HEAD");
+  git("checkout", "-q", "main");
+  const units = buildPacket(dir, { kind: "range", base: "origin/main", head: next, pr: 42 }).packet.units.map(unit => unit.path);
+  return { next, units };
+}
+
+/**
+ * Stand-in for the pre-append guard agent-review 4.0.0 publishes: an approval for a numbered PR is refused, before any record is appended, while a
+ * blocking finding of that PR's thread is still open and the report does not answer it. Contract 4 is not published yet, so the hub meets that rule
+ * through the `record` seam.
+ */
+function contract4Target(dir: string, seen: { refused: string[] } = { refused: [] }) {
+  type Report = { packet: { subject: { pr?: number } }; verdict: string; findings: { id: string; severity: string; disposition: string }[] };
+  const record = (cwd: string, raw: unknown, options: Parameters<typeof recordReview>[2]) => {
+    const report = raw as Report;
+    const pr = report.packet.subject.pr;
+    if (report.verdict === "approved" && pr !== undefined) {
+      const open = new Map<string, boolean>();
+      for (const event of readLedger(cwd)) {
+        if (event.type === "record" && event.record.packet.subject.pr === pr)
+          for (const f of event.record.findings) if (f.severity === "blocking") open.set(f.id, f.disposition === "open");
+        if (event.type === "resolve" && (event.pr === undefined || event.pr === pr)) open.delete(event.finding);
+      }
+      for (const f of report.findings) if (f.disposition !== "open") open.delete(f.id);
+      const unanswered = [...open.entries()].filter(([, still]) => still).map(([id]) => id).sort();
+      if (unanswered.length) {
+        seen.refused.push(...unanswered);
+        throw new Refusal(`contract 4 refuses an approval while these blocking findings of PR ${pr} are open: ${unanswered.join(", ")}`,
+          `answer each in the verdict with a disposition and its evidence, or file them by hand with arev record`);
+      }
+    }
+    return recordReview(cwd, raw, options);
+  };
+  return { ...target(dir), record: record as typeof recordReview };
+}
+
+test("#2315 contract 4: an approval that drops a still-open PR blocker answers it in its own report, so the record lands and the gate passes", () => {
+  const { dir, head, units, git } = fixture();
+  arevRecord(dir, head, units, 42); // an independent reviewer's blocker at the PR's first head, still open
+  const { next, units: nextUnits } = secondHead(dir, git);
+  const seen = { refused: [] as string[] };
+  const out = recordHubReview(input(next, nextUnits, { pr: 42 }), contract4Target(dir, seen), "4.0.0");
+  expect(out.kind).toBe("recorded");
+  // The guard the next core installs sees every thread blocker answered by the approval's own report.
+  expect(seen.refused).toEqual([]);
+  const recorded = readLedger(dir).filter(event => event.type === "record").at(-1);
+  const dropped = recorded?.type === "record" ? recorded.record.findings.find(f => f.id === "bugs:off-by-one") : undefined;
+  expect(dropped).toMatchObject({
+    id: "bugs:off-by-one", severity: "blocking", disposition: "fixed", text: "The loop reads one past the end.", path: "src/a.ts",
+    evidence: ["hub task 7 review by claude"],
+  });
+  expect(gateReport(dir, { head: next }).ok).toBe(true);
+});
+
+test("#2315: the contract major decides, so the same approval under major 3 keeps today's record — the blocker stays open", () => {
+  const { dir, head, units, git } = fixture();
+  arevRecord(dir, head, units, 42);
+  const { next, units: nextUnits } = secondHead(dir, git);
+  expect(recordHubReview(input(next, nextUnits, { pr: 42 }), target(dir), "3.1.2").kind).toBe("recorded");
+  expect(lastFindings(dir).some(f => f.id === "bugs:off-by-one")).toBe(false);
+  expect(gateReport(dir, { head: next }).open.join("\n")).toContain("blocking findings are open: bugs:off-by-one");
+});
+
+test("#2315 contract 4: a same-head approval that replaces the rejection leaves the carried blocker to its own record, not a second resolution", () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { pr: 42, verdict: "changes_requested", findings: [finding("bugs:off-by-one")], coverage: { reviewed: [units[0]!] } }), target(dir));
+  expect(recordHubReview(input(head, units, { pr: 42 }), target(dir), "4.0.0").kind).toBe("recorded");
+  expect(lastFindings(dir).find(f => f.id === "bugs:off-by-one")).toMatchObject({ disposition: "fixed", evidence: ["hub task 7 review by claude"] });
+  // The record's own `fixed` is the answer: no second resolution is appended for it.
+  expect(readLedger(dir).filter(event => event.type === "resolve")).toEqual([]);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+});
+
+test("#2315: filing the same approval again after the carry writes no second record and no second resolution", () => {
+  const { dir, head, units, git } = fixture();
+  arevRecord(dir, head, units, 42);
+  const { next, units: nextUnits } = secondHead(dir, git);
+  const c4 = contract4Target(dir);
+  expect(recordHubReview(input(next, nextUnits, { pr: 42 }), c4, "4.0.0").kind).toBe("recorded");
+  const count = (type: "record" | "resolve") => readLedger(dir).filter(event => event.type === type).length;
+  const records = count("record"), resolves = count("resolve");
+  expect(recordHubReview(input(next, nextUnits, { pr: 42 }), c4, "4.0.0")).toEqual({ kind: "unchanged" });
+  expect(count("record")).toBe(records);
+  expect(count("resolve")).toBe(resolves);
+  expect(gateReport(dir, { head: next }).ok).toBe(true);
+});
+
+test("#2315: a core refusal reaches the caller with the ids and the next step, never the finding text, and appends no record", () => {
+  const { dir, head, units, git } = fixture();
+  arevRecord(dir, head, units, 42); // the thread blocker whose text must not reach the refusal
+  const { next, units: nextUnits } = secondHead(dir, git);
+  const records = () => readLedger(dir).filter(event => event.type === "record").length;
+  const before = records();
+  const refusing = {
+    ...target(dir),
+    record: (() => { throw new Refusal("contract 4 refuses an approval while these blocking findings of PR 42 are open: bugs:off-by-one",
+      "answer each in the verdict with a disposition and its evidence"); }) as typeof recordReview,
+  };
+  const outcome = (() => { try { return recordHubReview(input(next, nextUnits, { pr: 42 }), refusing, "4.0.0"); } catch (e) { return e as Error; } })();
+  expect(outcome).toBeInstanceOf(Error);
+  const message = (outcome as Error).message;
+  expect(message).toContain("bugs:off-by-one");
+  expect(message).toContain("next: answer each in the verdict with a disposition and its evidence");
+  expect(message).not.toContain("one past the end");
+  expect(records()).toBe(before);
 });
