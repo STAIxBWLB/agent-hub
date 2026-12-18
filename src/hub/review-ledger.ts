@@ -2,8 +2,8 @@
 // the way it does for any other. Only the AREV core writes the ledger (`recordReview`, `resolveFinding`, `appendPacketEvent`);
 // this module builds the report from what the hub already validated and never touches the ledger files itself.
 import {
-  CORE_CONTRACT, appendPacketEvent, blocksApproval, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, sanitize, Refusal,
-  type PacketBundle, type RecordFinding, type ReviewFinding, type RoundSignal,
+  CORE_CONTRACT, appendPacketEvent, blocksApproval, buildPacket, findingsForHead, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, sanitize, Refusal,
+  type PacketBundle, type RecordFinding, type ReviewFinding, type ReviewFindingSet, type RoundSignal,
 } from "@staix/agent-review/core";
 import { arevContractMajor, assertArevContract } from "./arev-range.ts";
 
@@ -122,13 +122,10 @@ function describedFindings(events: ReturnType<typeof readLedger>, head: string, 
 const undescribed = (findings: readonly ReviewFinding[], described: ReadonlyMap<string, RecordFinding>): string[] =>
   findings.filter(f => f.disposition === "open" && !f.rationale && !described.has(f.id)).map(f => f.id);
 
-/**
- * A stored finding in the vocabulary the core decides in: `blocking`/`advisory` are the report's `important`/`nit`, as agent-review's own
- * `lifecycle` maps them on read. Only openness matters to `blocksApproval`, so every non-open disposition reads alike here.
- */
+/** Convert stored severities to the public finding lifecycle vocabulary. */
 const asReport = (f: RecordFinding): ReviewFinding => ({
   id: f.id, pass: f.term, severity: f.severity === "blocking" ? "important" : "nit",
-  disposition: f.disposition === "open" ? "open" : "fixed", ...(f.origin === "pre_existing" ? { origin: f.origin } : {}),
+  disposition: f.disposition, ...(f.origin === "pre_existing" ? { origin: f.origin } : {}),
 });
 
 /**
@@ -138,35 +135,23 @@ const asReport = (f: RecordFinding): ReviewFinding => ({
  */
 const delegated = (event: object): boolean => (event as { delegation?: unknown }).delegation !== undefined;
 
-/**
- * #2315: a core on contract 4 refuses an approval for a numbered PR, before the record is appended, while a blocking finding of that PR's thread
- * is still open. These are the ones this approval neither names nor lets `unmet` carry: stated open by the record that last reports them (at any
- * head of the PR), and not resolved since. A convergence is the approval's to settle, not the reviewer's to re-file.
- * Whether a finding obliges the approval at all is the core's own decision (`blocksApproval`), not a restatement of severity, disposition and
- * origin: debt the change did not introduce and a hypothesis awaiting its fact never oblige an approval, so an approval must never rewrite them
- * `fixed` (the reviewer's own review of that debt is where it gets settled).
- */
-function stillOpenBlockers(events: ReturnType<typeof readLedger>, pr: number | undefined, taken: ReadonlySet<string>): RecordFinding[] {
+/** Contract 4 judges the effective thread. An open downgrade preserves an earlier blocker until an explicit answer. */
+function stillOpenBlockers(events: ReturnType<typeof readLedger>, head: string, pr: number | undefined, taken: ReadonlySet<string>): ReviewFinding[] {
   if (pr === undefined) return [];
-  const ids: string[] = [];
+  const sets: ReviewFindingSet[] = [];
+  const latest = new Map<string, ReviewFinding>();
   for (const event of events) {
-    if (event.type !== "record" || event.record.packet.subject.pr !== pr) continue;
-    for (const f of event.record.findings) if (!ids.includes(f.id)) ids.push(f.id);
+    if (event.type === "record" && event.record.packet.subject.pr === pr) {
+      const items = event.record.findings.map(asReport);
+      for (const item of items) latest.set(item.id, item);
+      sets.push({ head: event.record.packet.subject.head, items });
+    } else if (event.type === "resolve" && event.pr === pr && !delegated(event)) {
+      const item = latest.get(event.finding);
+      if (item) sets.push({ head: event.head, items: [{ ...item, disposition: event.as }] });
+    }
   }
-  const out: RecordFinding[] = [];
-  for (const id of ids) {
-    if (taken.has(id)) continue;
-    const last = events.findLastIndex(e => e.type === "record" && e.record.packet.subject.pr === pr && e.record.findings.some(f => f.id === id));
-    const event = events.at(last);
-    const finding = event?.type === "record" ? event.record.findings.find(f => f.id === id) : undefined;
-    if (!finding || !blocksApproval(asReport(finding))) continue;
-    // A resolve after the record that last states it answers it, one before is already reflected in that statement. Only this PR's own thread
-    // counts, and only a resolution the reviewer made: the core's `inThread` keeps the no-PR thread out of a numbered PR and
-    // `replayWithoutDelegations` keeps a conductor's resolution out of the approval's obligations.
-    if (events.some((e, i) => i > last && e.type === "resolve" && e.finding === id && e.pr === pr && !delegated(e))) continue;
-    out.push(finding);
-  }
-  return out;
+  // Hub and ledger replay differ only in which settled entries they retain. Only open blockers can be carried.
+  return findingsForHead(sets, head).filter(item => !taken.has(item.id) && blocksApproval(item));
 }
 
 /** #2143: the open findings no reader of the ledger could understand: no rationale here and no earlier description. An unreadable ledger describes nothing. */
@@ -206,8 +191,9 @@ export function packetHasPrivatePath(packet: PacketBundle["packet"], privatePath
 }
 
 /**
- * Record `input` for its head, or append the resolutions it carries, through the AREV core. Idempotent: the same verdict twice is one
- * record. Throws an Error naming the cause and the next step when the ledger cannot be written; the verdict on the board stands.
+ * Record the head-bound verdict or its resolutions once through the AREV core. Under contract 4, an approval
+ * answers open PR blockers with evidence in the record. A core refusal raises LedgerRefusal before board approval.
+ * Other write failures follow the ordinary retry path with the board verdict retained.
  */
 export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget, contract: unknown = CORE_CONTRACT): LedgerOutcome {
   const { cwd } = target;
@@ -276,9 +262,8 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
     const carried: string[] = [];
     const recordMajor = contractMajor;
     if (recordVerdict === "approved" && recordMajor !== undefined && recordMajor >= 4) {
-      for (const f of stillOpenBlockers(events, input.pr, new Set(findings.map(x => x.id)))) {
-        findings.push(toRecordFinding(input.task, { id: f.id, pass: f.term, severity: "important", disposition: "fixed",
-          ...(f.origin === "introduced" || f.origin === "pre_existing" ? { origin: f.origin } : {}) }, input, target, described));
+      for (const f of stillOpenBlockers(events, packet.subject.head, input.pr, new Set(findings.map(x => x.id)))) {
+        findings.push(toRecordFinding(input.task, { ...f, disposition: "fixed" }, input, target, described));
         carried.push(f.id);
       }
     }
