@@ -86,9 +86,15 @@ export const handoffListView = (scope: DaemonScope) => {
  */
 export async function handoffOut(scope: DaemonScope, by: PeerId, input: unknown): Promise<{ project: string; task: number; state: string; note?: string }> {
   const request = parseHandoff(input);
-  const own = request.task === undefined ? undefined : scope.board.get(request.task);
-  if (request.task !== undefined && !own) throw new HandoffRefusal("invalid", `no task #${request.task} in this project to hand off from`);
-  scope.tasks.handoffOutAuthority(by, own);
+  const grant = scope.operationalContext.getStore();
+  const current = () => {
+    // Check even when the conductor independently holds the planner role.
+    grant?.current();
+    const own = request.task === undefined ? undefined : scope.board.get(request.task);
+    if (request.task !== undefined && !own) throw new HandoffRefusal("invalid", `no task #${request.task} in this project to hand off from`);
+    scope.tasks.handoffOutAuthority(by, own);
+  };
+  current();
   const self = { id: scope.projectId, root: scope.opts.cwd };
   const target = resolveTarget(request.project, registeredProjects(hubHome()).map(project => ({ id: project.id, root: project.root, stateDir: project.stateDir })), self, canonicalPath);
   const descriptor = readControl(target.stateDir);
@@ -100,10 +106,13 @@ export async function handoffOut(scope: DaemonScope, by: PeerId, input: unknown)
   const key = keyed ? given ?? randomUUID() : undefined;
   const requestMs = scope.opts.handoffRequestMs ?? HANDOFF_REQUEST_MS;
   const attempt = async (): Promise<{ reply: any } | { unreachable: unknown }> => {
+    current();
     let client: ControlClient;
     try { client = await ControlClient.connect(target.stateDir, { role: "console", projectRoot: descriptor!.cwd ?? target.root }, HANDOFF_CONNECT_MS); }
     catch (error) { return { unreachable: error }; }
-    try { return { reply: await client.request({ t: "task_handoff", origin: { projectId: scope.projectId, peer: by, ...(originTask === undefined ? {} : { taskId: originTask }) }, request: key === undefined ? body : { ...body, handoffKey: key } }, requestMs) }; }
+    try {
+      current();
+      return { reply: await client.request({ t: "task_handoff", origin: { projectId: scope.projectId, peer: by, ...(originTask === undefined ? {} : { taskId: originTask }) }, request: key === undefined ? body : { ...body, handoffKey: key } }, requestMs) }; }
     finally { client.close(); }
   };
   const result = await attempt();
@@ -118,7 +127,8 @@ export async function handoffOut(scope: DaemonScope, by: PeerId, input: unknown)
   // a refusal of the RESEND settles nothing about it (the resend's PII screen may refuse while the first one's still pending and later files the task): it is kept as a note, and the lookup still runs.
   let reply = result.reply, resendRefused: string | undefined;
   if (key !== undefined && handoffOutcomeUnknown(reply)) {
-    const again = await attempt();
+    // The first request may already have committed. Revocation bars a resend, never reconciliation by key.
+    const again = await attempt().catch((unreachable: unknown) => ({ unreachable }));
     if ("reply" in again) {
       if (again.reply.ok === true || handoffOutcomeUnknown(again.reply)) reply = again.reply;
       else resendRefused = sanitize(String(again.reply.error ?? "the resend was refused")).slice(0, 160);

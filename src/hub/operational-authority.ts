@@ -93,9 +93,7 @@ export function conductorOperation(command:string,args:readonly string[]): Condu
   if (command==="stop" && args.length===1 && /^[a-z][a-z0-9-]{0,31}$/.test(args[0]!)) return "stop";
   if (command==="queue" && (sub==="show" || sub==="resolve" || sub==="discard")) return `queue ${sub}`;
   if (command==="task" && sub==="unassign") return "task unassign";
-  // #2252: the cross-project handoff is the person's, a configured planner's or the conductor's; the CLI now sends the same forms the
-  // daemon already applies (`handoffOutAuthority`, `handoffSyncAuthority`). Only the two EFFECTS are the conductor's: `--list` and a bare
-  // `ahub task handoff` read the rows, so they keep ordinary dispatch and write no audit row (AREV 4 on PR #2286).
+  // An explicit --list is a read. Bare handoff has no effect and fails usage.
   if (command==="task" && sub==="handoff") return args.includes("--sync") ? "task handoff sync" : args.length===1 || args.includes("--list") ? undefined : "task handoff";
   if (command==="doctor" && args.includes("--orphans") && args.includes("--kill")) return "doctor orphans kill";
   if (command==="logs" || command==="export") return command;
@@ -132,12 +130,7 @@ export function operationalRefusal(peer:string,command:string):string {
   return `${peer} cannot run ahub ${command}; ${OPERATIONAL_PERSON_GUIDANCE}; this operation requires the explicit conductor role`;
 }
 /** #933: the console task ops the conductor may now run, by audit label. The daemon admits each through `admitOperational` before Tasks sees it. */
-export const CONDUCTOR_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {github_import:"board import",intake_approve:"intake approve",schedule_run:"schedule run",schedule_pause:"schedule pause",schedule_resume:"schedule resume",task_unassign:"task unassign",hub_task_handoff:"task handoff",hub_task_handoff_sync:"task handoff sync",roadmap_sync_apply:"roadmap sync",roadmap_export_apply:"roadmap export"};
-/**
- * #2252: conductor ops that keep their own broader authority. A tools caller that is not the admitted conductor falls through to the ordinary
- * dispatch (the person's or a configured planner's handoff, for example) instead of being refused at admission, and Tasks decides there.
- */
-export const CONDUCTOR_SHARED_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {hub_task_handoff:"task handoff",hub_task_handoff_sync:"task handoff sync"};
+export const CONDUCTOR_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {github_import:"board import",intake_approve:"intake approve",schedule_run:"schedule run",schedule_pause:"schedule pause",schedule_resume:"schedule resume",task_unassign:"task unassign",roadmap_sync_apply:"roadmap sync",roadmap_export_apply:"roadmap export"};
 /** Fixed labels only; refused requests never put argument text in the audit. */
 export function operationalRequestLabel(value:unknown):string|undefined {
   if(!value || typeof value!=="object" || Array.isArray(value))return undefined;
@@ -152,6 +145,9 @@ export function operationalRequestLabel(value:unknown):string|undefined {
   if(message.t==="sdlc" && (message.op==="survey-start"||message.op==="survey-show"))return message.op==="survey-start"?"sdlc survey start":"sdlc survey show";
   if(message.t==="sdlc" && (message.op==="audit-start"||message.op==="audit-show"))return message.op==="audit-start"?"sdlc audit start":"sdlc audit show";
   if(message.t==="goal_link")return "goal link";
+  // Audit labels alone never confer access. A raw task tool keeps its independent planner/console checks.
+  if(message.t==="task" && message.op==="hub_task_handoff")return "task handoff";
+  if(message.t==="task" && message.op==="hub_task_handoff_sync")return "task handoff sync";
   if(message.t==="task" && typeof message.op==="string" && Object.hasOwn(CONDUCTOR_TASK_OPS,message.op))return CONDUCTOR_TASK_OPS[message.op];
   if (typeof message.t === "string" && message.t.startsWith("guidance_probe_")) {
     const operation = message.t.slice("guidance_probe_".length);

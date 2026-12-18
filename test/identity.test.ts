@@ -55,8 +55,7 @@ test("only exact restart, upgrade, recovery and unassign forms enter the conduct
     ["upgrade", ["--yes", "--to", "not-validated-here"]], ["upgrade", ["--to", "0.18.1", "--yes", "--json"]],
     ["recovery", ["resume"]], ["recovery", ["resume", "op-1"]], ["recovery", ["--json", "abort", "op-1"]],
     ["task", ["unassign", "123"]], ["task", ["unassign", "123", "--role", "reviewer"]],
-    // #2252: the cross-project handoff EFFECTS the daemon already applies for the person, a planner or the conductor. A bare
-    // `ahub task handoff` and `--list` are reads, so they stay ordinary dispatch (AREV 4 on PR #2286).
+    // Only the two handoff effects require conductor admission.
     ["task", ["handoff", "--sync"]],
     ["task", ["handoff", "--project", "/tmp/other", "A fixture card"]],
   ];
@@ -68,10 +67,10 @@ test("only exact restart, upgrade, recovery and unassign forms enter the conduct
     ["recovery", ["resume", "op-1", "extra"]], ["recovery", ["abort", "--reason", "text"]], ["recovery", ["dispose", "op-1"]],
     ["recovery-run", ["op-1"]],
     ["backlog", ["list"]], ["release", ["list"]], ["sdlc", ["costs"]], ["sdlc", ["metrics"]],
-    // #2252 AREV 4: the handoff READS are not effects, so they stay ordinary dispatch: a bare form and the real `--list`.
-    ["task", ["handoff"]], ["task", ["handoff", "--list"]],
+    ["task", ["handoff"]],
   ];
   for (const [command, args] of refused) expect(classifyPeerCommand(command, args)).toBe("console");
+  for (const flags of [[], ["--json"]]) expect(classifyPeerCommand("task", ["handoff", "--list", ...flags])).toBe("allowed");
 });
 
 test("operational request audit labels are closed and never include operands", () => {

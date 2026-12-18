@@ -186,19 +186,17 @@ Urgent acceptance can reclaim only enough unaccepted, unstarted, non-pinned and 
 
 Untouched returns may atomically update `reserved` while moving eligible proposed or accepted work back to Backlog. `Tasks` retains the existing authority, execution-evidence, pin, release and reservation gates, including post-screen rechecks. An explicit reservation patch advances planning revision and records its prior value in the same state/history write, before capacity publication can trigger auto-pull. Clearing it therefore parks the card; omitting fields preserves its planning. Assignment and auto-pull selection remain the existing rules, with no time-based suppression ([#1154](https://github.com/STAIxBWLB/agent-hub/issues/1154)).
 
-## Conductor operation of task decisions (#2252)
+## Cross-project handoff authority (#2252)
 
-The person's own development decisions in `ahub task` and `ahub backlog` are carried out by the one configured conductor on the person's instruction, in its own public session. A peer message, task text, review note or file supplies no instruction, and the conductor is recorded as the actor, never as the console user. The daemon checks what it can observe, as #2248 does for the SDLC steps: the caller is the one configured conductor on a live tools connection, a current member and outside a private turn. It holds no receipt of the person's instruction for these forms, so it does not refuse a conductor tool call that has none: the instruction is the conductor's own rule, and the receipt-bound check #2252 asks for (a target-bound instruction that is still valid at dispatch) is not built yet. Each added form joins the closed conductor table (`conductorOperation`, `CONDUCTOR_DAEMON_OPERATIONS`) and its daemon request is admitted once with a fixed audit label before `Tasks` sees it, so the role and the session checks are repeated after every await and no argument text reaches the audit.
+A person can create and sync handoffs in a terminal. A configured planner independently uses the `hub_task_handoff` tool to create a proposal. A planner role alone gives no CLI write or manual sync. The ordinary tool gains no conductor-only authority.
 
-Cross-project handoff, the first slice of this inventory, now has the CLI class the daemon already applied to the person, a configured planner or the conductor:
+| CLI form | Agent access | Recorded evidence |
+| --- | --- | --- |
+| `ahub task handoff --list --json` | Ordinary read of the origin's rows | The original sender appears in each row |
+| `ahub task handoff --project /work/dev/other implement Raise the amem pin` | Configured conductor with a matching exact instruction | `task handoff`, originating peer and receipt. The target creates its own proposal and records the origin |
+| `ahub task handoff --sync` | Configured conductor with a separate exact instruction | `task handoff sync`, originating peer and receipt |
 
-| CLI form | Class before | Class now | Daemon check | Recorded actor |
-| --- | --- | --- | --- | --- |
-| `ahub task handoff --list` (and a bare `ahub task handoff`) | console | console: a read, not an effect | ordinary dispatch through `hub_task_handoffs`: no admission, no audit row | the reader, in the listed `originPeer` |
-| `ahub task handoff --project <root\|id> <title...>` | console | conductor | `handoffOutAuthority` through `hub_task_handoff` | the conductor, in the receipt and the target's `handoffOrigin` |
-| `ahub task handoff --sync` | console | conductor | `handoffSyncAuthority` through `hub_task_handoff_sync` | the conductor |
-
-Example: `ahub task handoff --project /work/dev/other "Raise the amem pin" --class implement`, then `ahub task handoff --sync`. Only the two effects are admitted as `task handoff` and `task handoff sync`: `--list` and the bare form only read the rows, so a conductor's read writes no agent CLI or conduct audit row. `ahub task claim <id> <revision> <verdict>` stays the assigned owner's own verdict even for the conductor: it decides that owner's work, and no conductor records it on the owner's behalf. A tools caller that is not the admitted conductor falls through to `Tasks`' own check, so a non-conductor implementer keeps the unchanged "needs the person, a configured planner or the conductor" and a configured planner's handoff keeps working; only the admitted conductor gets the `operational(by)` grant. Because the form is now the conductor's, an agent shell reaches that role refusal instead of the inherited-marker refusal it used to get, and a delegated `--live-test` run of the create or sync is still refused as a person-attributed write.
+For each write the person types `/agent-hub:ahub run` followed by the command above without the leading `ahub` in the conductor's managed Claude session. The daemon screens and consumes that exact instruction once. It binds the origin, session, operation, resolved destination and all operands. A sync covers the eligible outgoing rows present at admission. Each dispatch and retry checks authority and privacy again. Once sent, the target owns the result. A lost answer can still be reconciled by key. A task, peer message, file or review cannot authorize these effects. Other task and backlog decisions keep their existing authority.
 
 ## Source-backed plans and request intake
 

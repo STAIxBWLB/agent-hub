@@ -1,3 +1,4 @@
+import { INSTRUCTION_CONTROL_TIMEOUT_MS } from "../../hub/instructed-exact.ts";
 import { parseSynthesisManifest, synthesisManifestHash } from "../../hub/synthesis-readiness.ts";
 import { renderHandoffReceipt, renderHandoffs } from "../handoff-output.ts";
 import { parseHandoffArgs } from "../handoff-args.ts";
@@ -87,16 +88,24 @@ export async function run(context: CommandContext) {
       return console.log(`task #${id} (approved ${record!.approvedAt}) labelled ${label} in the research records`);
     }
     if (sub === "handoff") {
-      // #604: work that belongs to ANOTHER project that runs agent-hub goes onto that project's board. The person, a configured planner or the configured conductor
-      // runs it (#2252): the classifier gives every other agent `console` for the two effects, and an agent uses hub_task_handoff. The hub resolves the target, asks its
-      // daemon and records the answer. Nothing is queued: a target that is not running is named with the action.
-      const present = outputOptions(splitPresentation(rest, { valueFlags: ["--project", "--path", "--issue", "--task", "--detail", "--duplicate-ok", "--key"], edges: true }).flags);
-      const parsed = parseHandoffArgs(splitPresentation(rest, { valueFlags: ["--project", "--path", "--issue", "--task", "--detail", "--duplicate-ok", "--key"], edges: true }).operands);
+      const { flags, operands } = splitPresentation(rest, { valueFlags: ["--project", "--path", "--issue", "--task", "--detail", "--duplicate-ok", "--key"], edges: true });
+      const present = outputOptions(flags);
+      const parsed = parseHandoffArgs(operands);
       if ("usage" in parsed) return fail(parsed.usage);
-      // #734: the list (age and reachability of each target) and sync (ask the targets now); both read the same rows `ahub board --handoffs` shows. The list is a
-      // read for anyone, so it is never admitted as a conductor effect; only `--sync` is (AREV 4 on PR #2286).
-      if ("view" in parsed) return showToolText((data, _c, now, ascii) => renderHandoffs(data, present.columns, now, ascii), await taskOp(parsed.view === "sync" ? "hub_task_handoff_sync" : "hub_task_handoffs", {}), present);
-      const text = await taskOp("hub_task_handoff", { ...parsed });
+      let text: string;
+      if ("view" in parsed && parsed.view === "list") text = await taskOp("hub_task_handoffs", {});
+      else if (context.caller.role === "tools") {
+        // Never fall through to the planner tool, even for a conductor who is also a planner.
+        const session = process.env.CLAUDE_CODE_SESSION_ID;
+        if (!session || context.liveTest) return fail("handoff requires the current managed Claude session and an exact /agent-hub:ahub run task handoff instruction");
+        const hub = await connect();
+        try {
+          const result = await hub.request({ t: "instruction_execute", session, handoff: operands }, INSTRUCTION_CONTROL_TIMEOUT_MS);
+          if (result.ok !== true || typeof result.output !== "string") return fail(String(result.error ?? "handoff was not confirmed, check ahub task handoff --list before retrying"));
+          text = result.output;
+        } finally { hub.close(); }
+      } else text = "view" in parsed ? await taskOp("hub_task_handoff_sync", {}) : await taskOp("hub_task_handoff", { ...parsed });
+      if ("view" in parsed) return showToolText((data, _c, now, ascii) => renderHandoffs(data, present.columns, now, ascii), text, present);
       return showToolText((data, _c, now, ascii) => renderHandoffReceipt(data, present.columns, now, ascii), text, present);
     }
     if (sub !== "propose" || rest.length < 1) fail("usage: ahub task propose [<class>] <title...> | show <id> | assign <id> <peer> | unassign <id> | cancel <id> --reason <text> | escalate <id> | handoff --project <root|id> <title...>");

@@ -349,13 +349,15 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       return JSON.stringify({ handoffs: handoffListView(scope) });
     // #734 (AC6): the person's `ahub task handoff --sync` runs the catch-up now and reads the list again. A person or the configured conductor only: an agent's own list is the read above.
     case "hub_task_handoff_sync": {
-      scope.tasks.handoffSyncAuthority(by);
+      const current = () => scope.tasks.handoffSyncAuthority(by);
+      current();
       // The pass asks its targets one after another (3 s to connect and 5 s per chunk each), so with several slow or down targets it can outlast the caller's control timeout. Wait for it at most
       // the bound, then answer with the list as it is and say the pass is still running: it goes on in the background, and a generic "no answer from the hub" would name neither cause nor step.
-      const pass = scope.handoffCatchUp(undefined, true).then(() => true as const, (error: unknown) => { scope.log(`handoff sync failed: ${error instanceof Error ? error.name : "error"} (see this log; \`ahub task handoff --list\` shows each target)`); return "failed" as const; });
+      const pass = scope.handoffCatchUp(undefined, true, current).then(() => true as const, (error: unknown) => { scope.log(`handoff sync failed: ${error instanceof Error ? error.name : "error"} (see this log; \`ahub task handoff --list\` shows each target)`); return "failed" as const; });
       let timer: ReturnType<typeof setTimeout> | undefined;
       const done = await Promise.race([pass, new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), scope.opts.handoffSyncBoundMs ?? 20_000); })]);
       clearTimeout(timer);
+      current();
       if (done === "failed") return JSON.stringify({ handoffs: handoffListView(scope), synced: false, cause: "the catch-up pass failed: see hub.log, then run `ahub task handoff --sync` again" });
       if (done) return JSON.stringify({ handoffs: handoffListView(scope), synced: true });
       const pending = new Set(scope.board.handoffOutboundOpen().filter(row => handoffCatchUpRow(row, Date.now())).map(row => row.remoteProject)).size;

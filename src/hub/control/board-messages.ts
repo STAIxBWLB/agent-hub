@@ -10,7 +10,7 @@ import { GuidanceProbeError, probeSessionGeneration } from "../guidance-probes.t
 import type { ProbePublicReceipt, ProbePublicStatus, ProbeReceiptExport } from "../guidance-probes.ts";
 import { HandoffRefusal } from "../handoff.ts";
 import { IMPLEMENTER_HUB_TOOL_NAMES, LINEAGE_TOOL_NAMES } from "../hub-tools.ts";
-import { CONDUCTOR_DAEMON_OPERATIONS, CONDUCTOR_SHARED_TASK_OPS, CONDUCTOR_TASK_OPS, OperationalAuthorityError, conductorLocalOperation } from "../operational-authority.ts";
+import { CONDUCTOR_DAEMON_OPERATIONS, CONDUCTOR_TASK_OPS, OperationalAuthorityError, conductorLocalOperation } from "../operational-authority.ts";
 import { inspectSelectedOrphans, orphanProcessPorts, stopSelectedOrphan } from "../orphan-process.ts";
 import type { PeerAdapter } from "../peers.ts";
 import { PreEffectToolRefusal } from "../tool-refusal.ts";
@@ -354,19 +354,11 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
     if (ds.recoveryActive() && ds.recoveryPhase !== "preparing" && String(msg.op) !== "hub_checkpoint") return void reply({ t: "task", ok: false, error: msg.op === "hub_visual" || msg.op === "hub_visual_show" ? ds.visualOperational("recovery").message : "recovery is holding mutations" });
     if (c.role === "tools" && c.peer && Object.hasOwn(CONDUCTOR_TASK_OPS, String(msg.op))) {
       // #933: a console task op the conductor may run: admitted (role recheck and one audit row) before Tasks sees it; Tasks asks `operational` again.
-      // #2252: an op that also has its own broader authority keeps it. A caller that is not the admitted conductor falls through to the
-      // ordinary dispatch below (a configured planner's handoff, for example), where Tasks' own check decides and holds no conductor grant.
-      // ponytail: admission checks the conductor role and the public session only, as #2248 does; no receipt of the person's instruction is
-      // held, so a conductor call without one is not refused here. Upgrade: bind a target-bound instructed receipt at this admission (#2252).
-      let admitted: (() => void) | undefined;
-      try { admitted = ds.admitOperational(sock, CONDUCTOR_TASK_OPS[String(msg.op)]!); }
-      catch (error) { if (!Object.hasOwn(CONDUCTOR_SHARED_TASK_OPS, String(msg.op))) return void reply({ t: "task", ...ds.operationalFailure(error) }); }
-      if (admitted) {
-        const current = admitted;
-        runTaskRequest(() => ds.operationalContext.run({ actor: c.peer!, current }, () => ds.taskOp(c.peer!, String(msg.op), msg.args ?? {})), current,
-          error => ({ t: "task", ...ds.operationalFailure(error) }));
-        return;
-      }
+      let current: () => void;
+      try { current = ds.admitOperational(sock, CONDUCTOR_TASK_OPS[String(msg.op)]!); } catch (error) { return void reply({ t: "task", ...ds.operationalFailure(error) }); }
+      runTaskRequest(() => ds.operationalContext.run({ actor: c.peer!, current }, () => ds.taskOp(c.peer!, String(msg.op), msg.args ?? {})), current,
+        error => ({ t: "task", ...ds.operationalFailure(error) }));
+      return;
     }
     let invocation: AbortController | undefined;
     if (msg.op === "hub_invoke" || msg.op === "hub_ask") {
