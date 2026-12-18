@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendPacketEvent, buildPacket, gateReport, packetSettings, readLedger, recordReview, Refusal, resolveFinding } from "@staix/agent-review/core";
+import { appendPacketEvent, buildPacket, gateReport, ledgerPath, packetSettings, readLedger, recordReview, Refusal, resolveFinding } from "@staix/agent-review/core";
 import { recordHubReview, type HubReviewRecord } from "../src/hub/review-ledger.ts";
 import { reviewBriefFixture, reviewScratch } from "./helpers/review-fixture.ts";
 
@@ -82,4 +82,25 @@ test("#2315 a thread resolution before a later advisory keeps the original block
   const ledger = readLedger(f.dir);
   expect(ledger.findLast(event => event.type === "record")?.record.findings).toEqual([]);
   expect(ledger.filter(event => event.type === "resolve")).toHaveLength(1);
+});
+
+test("#2315 a resolution delegated for a prior record cannot answer the next approval", () => {
+  const f = reclassifiedThread();
+  f.report("introduced", "blocking");
+  const prior = readLedger(f.dir).findLast(event => event.type === "record")!;
+  // The installed contract-2 writer predates delegation. Seed that later event only in this isolated fixture.
+  const event = {
+    v: 1, type: "resolve", at: new Date().toISOString(), head: f.head, pr, finding: id, as: "fixed", by: "agent",
+    delegation: { instruction: "fixture", digest: "a".repeat(64), project: "fixture", revision: f.head, record: prior.id },
+  };
+  appendFileSync(ledgerPath(f.dir), JSON.stringify(event) + "\n");
+  const approval = f.approval(f.next());
+  expect(recordHubReview(approval, f.target, "4.0.0").kind).toBe("recorded");
+  const ledger = readLedger(f.dir);
+  expect(ledger.findLast(row => row.type === "record")?.record.findings).toMatchObject([
+    { id, disposition: "fixed", evidence: ["hub task 7 review by claude"] },
+  ]);
+  expect(ledger.filter(row => row.type === "resolve")).toHaveLength(1);
+  expect(recordHubReview(approval, f.target, "4.0.0").kind).toBe("unchanged");
+  expect(readLedger(f.dir)).toEqual(ledger);
 });
