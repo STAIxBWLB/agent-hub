@@ -87,12 +87,14 @@ export async function run(context: CommandContext) {
       return console.log(`task #${id} (approved ${record!.approvedAt}) labelled ${label} in the research records`);
     }
     if (sub === "handoff") {
-      // #604: work that belongs to ANOTHER project that runs agent-hub goes onto that project's board. The person's form (a console command: the classifier gives an agent `console` for it, and an
-      // agent uses hub_task_handoff); the hub resolves the target, asks its daemon and records the answer. Nothing is queued: a target that is not running is named with the action.
+      // #604: work that belongs to ANOTHER project that runs agent-hub goes onto that project's board. The person, a configured planner or the configured conductor
+      // runs it (#2252): the classifier gives every other agent `console` for the two effects, and an agent uses hub_task_handoff. The hub resolves the target, asks its
+      // daemon and records the answer. Nothing is queued: a target that is not running is named with the action.
       const present = outputOptions(splitPresentation(rest, { valueFlags: ["--project", "--path", "--issue", "--task", "--detail", "--duplicate-ok", "--key"], edges: true }).flags);
       const parsed = parseHandoffArgs(splitPresentation(rest, { valueFlags: ["--project", "--path", "--issue", "--task", "--detail", "--duplicate-ok", "--key"], edges: true }).operands);
       if ("usage" in parsed) return fail(parsed.usage);
-      // #734: the person's list (age and reachability of each target) and sync (ask the targets now); both read the same rows `ahub board --handoffs` shows.
+      // #734: the list (age and reachability of each target) and sync (ask the targets now); both read the same rows `ahub board --handoffs` shows. The list is a
+      // read for anyone, so it is never admitted as a conductor effect; only `--sync` is (AREV 4 on PR #2286).
       if ("view" in parsed) return showToolText((data, _c, now, ascii) => renderHandoffs(data, present.columns, now, ascii), await taskOp(parsed.view === "sync" ? "hub_task_handoff_sync" : "hub_task_handoffs", {}), present);
       const text = await taskOp("hub_task_handoff", { ...parsed });
       return showToolText((data, _c, now, ascii) => renderHandoffReceipt(data, present.columns, now, ascii), text, present);

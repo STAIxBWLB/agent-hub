@@ -55,8 +55,9 @@ test("only exact restart, upgrade, recovery and unassign forms enter the conduct
     ["upgrade", ["--yes", "--to", "not-validated-here"]], ["upgrade", ["--to", "0.18.1", "--yes", "--json"]],
     ["recovery", ["resume"]], ["recovery", ["resume", "op-1"]], ["recovery", ["--json", "abort", "op-1"]],
     ["task", ["unassign", "123"]], ["task", ["unassign", "123", "--role", "reviewer"]],
-    // #2252: the cross-project handoff forms the daemon already admits for the person, a planner or the conductor.
-    ["task", ["handoff"]], ["task", ["handoff", "--sync"]],
+    // #2252: the cross-project handoff EFFECTS the daemon already applies for the person, a planner or the conductor. A bare
+    // `ahub task handoff` and `--list` are reads, so they stay ordinary dispatch (AREV 4 on PR #2286).
+    ["task", ["handoff", "--sync"]],
     ["task", ["handoff", "--project", "/tmp/other", "A fixture card"]],
   ];
   for (const [command, args] of conductor) expect(classifyPeerCommand(command, args)).toBe("conductor");
@@ -67,6 +68,8 @@ test("only exact restart, upgrade, recovery and unassign forms enter the conduct
     ["recovery", ["resume", "op-1", "extra"]], ["recovery", ["abort", "--reason", "text"]], ["recovery", ["dispose", "op-1"]],
     ["recovery-run", ["op-1"]],
     ["backlog", ["list"]], ["release", ["list"]], ["sdlc", ["costs"]], ["sdlc", ["metrics"]],
+    // #2252 AREV 4: the handoff READS are not effects, so they stay ordinary dispatch: a bare form and the real `--list`.
+    ["task", ["handoff"]], ["task", ["handoff", "--list"]],
   ];
   for (const [command, args] of refused) expect(classifyPeerCommand(command, args)).toBe("console");
 });
@@ -77,8 +80,10 @@ test("operational request audit labels are closed and never include operands", (
   }
   expect(operationalRequestLabel({ t: "task", op: "task_unassign", args: { id: "PRIVATE_ID_CANARY", role: "owner" } })).toBe("task unassign");
   // #2252: the handoff labels are fixed and carry no project path, title or detail.
-  for (const [op, label] of [["hub_task_handoff", "task handoff"], ["hub_task_handoffs", "task handoffs"], ["hub_task_handoff_sync", "task handoff sync"]] as const)
+  for (const [op, label] of [["hub_task_handoff", "task handoff"], ["hub_task_handoff_sync", "task handoff sync"]] as const)
     expect(operationalRequestLabel({ t: "task", op, args: { project: "/tmp/PRIVATE_PATH_CANARY", title: "PRIVATE_TITLE_CANARY" } })).toBe(label);
+  // the read is not a conductor effect: it has no label and is never admitted, so it writes no agent_cli or conduct row (AREV 4 on PR #2286).
+  expect(operationalRequestLabel({ t: "task", op: "hub_task_handoffs", args: {} })).toBeUndefined();
   expect(operationalRequestLabel({ t: "conductor_operational", op: "authorize", command: "recovery-run", id: "PRIVATE_ID_CANARY" })).toBe("unknown");
   expect(operationalRequestLabel({ t: "task", op: "task_cancel", args: { id: "PRIVATE_ID_CANARY" } })).toBeUndefined();
 });
