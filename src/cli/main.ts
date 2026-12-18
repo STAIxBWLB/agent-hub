@@ -579,8 +579,18 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
   const hub = connection ?? await connect();
   try {
     if (cmd === "sdlc" && SDLC_STEP_TOOLS.has(op)) {
-      const reply = await hub.request(personStepRequest(op, a, hub.features), timeoutMs);
-      if (!reply.ok) { if (throwOnError) throw new Error(reply.error); fail(reply.error, false, undefined, `run ahub sdlc ${personStepQuery(op, a.id)} to see where it stands, then retry`); }
+      const request = personStepRequest(op, a, hub.features, identity.role === "console");
+      // #2279: without `sdlc_person_steps` the only wire left is the bare task op, which the hub authorizes as the task owner and never as a person
+      // step. Only the console person keeps it; a tools caller is refused before anything is sent, because that write would run with its own authority.
+      // A hub that implements `step` yet announces nothing (0.66.0) lands here too, so a conductor keeps its grant only on a hub that announces the op.
+      if (!request) fail("this hub does not announce the SDLC step op, and the older form would run with your own authority instead of the person's; ask the person to run it in a terminal, or upgrade the hub first", false, undefined, `ahub sdlc ${personStepQuery(op, a.id)}`);
+      const reply = await hub.request(request, timeoutMs);
+      if (!reply.ok) {
+        if (throwOnError) throw new Error(reply.error);
+        // #2279: `train report` is a console-only form too, so a tools caller hands this fully populated command to the person instead of running it.
+        if (identity.role !== "console") fail(`${reply.error}; ask the person to run ahub sdlc ${personStepQuery(op, a.id)} in a terminal`, false, undefined, `ahub sdlc ${personStepQuery(op, a.id)}`);
+        fail(reply.error, false, undefined, `run ahub sdlc ${personStepQuery(op, a.id)} to see where it stands, then retry`);
+      }
       return String(reply.text);
     }
     if (op === "hub_task_cancel" && !hub.features.includes("task_cancel")) fail("this daemon does not support task cancellation; upgrade it first");

@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { DAEMON_FEATURES, PROTOCOL } from "../src/hub/control-client.ts";
+import { realPath } from "../src/hub/project.ts";
 import { Registry } from "../src/hub/registry.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
@@ -70,9 +71,16 @@ const STEP_FEATURE = "sdlc_person_steps";
 
 test("#2279 the step wire exists only on a daemon that announces it, and the daemon advertises it", () => {
   expect(DAEMON_FEATURES).toContain(STEP_FEATURE);
-  expect(personStepRequest("hub_sdlc_record", { id: 7 }, [])).toEqual({ t: "task", op: "hub_sdlc_record", args: { id: 7 } });
-  expect(personStepRequest("hub_sdlc_record", { id: 7 }, ["roadmap", "questions"])).toEqual({ t: "task", op: "hub_sdlc_record", args: { id: 7 } });
-  expect(personStepRequest("hub_sdlc_record", { id: 7 }, [STEP_FEATURE])).toEqual({ t: "sdlc", op: "step", tool: "hub_sdlc_record", args: { id: 7 } });
+  expect(personStepRequest("hub_sdlc_record", { id: 7 }, [], true)).toEqual({ t: "task", op: "hub_sdlc_record", args: { id: 7 } });
+  expect(personStepRequest("hub_sdlc_record", { id: 7 }, ["roadmap", "questions"], true)).toEqual({ t: "task", op: "hub_sdlc_record", args: { id: 7 } });
+  expect(personStepRequest("hub_sdlc_record", { id: 7 }, [STEP_FEATURE], false)).toEqual({ t: "sdlc", op: "step", tool: "hub_sdlc_record", args: { id: 7 } });
+});
+
+// #2279: the bare task op is authorized as the task owner, so only the console person keeps that fallback. A tools caller, owner or conductor,
+// is given no request at all: the write would run under its own authority instead of the person's.
+test("#2279 a daemon without the feature leaves a tools caller no fallback wire", () => {
+  expect(personStepRequest("hub_sdlc_record", { id: 7 }, [], false)).toBeUndefined();
+  expect(personStepRequest("hub_sdlc_record", { id: 7 }, ["roadmap", "questions"], false)).toBeUndefined();
 });
 
 test("#2279 a refused step names the id the form took: a task's receipt, or the release's revision for a train", () => {
@@ -85,7 +93,7 @@ test("#2279 a refused step names the id the form took: a task's receipt, or the 
 
 /** The CLI against a fake hub whose welcome reply carries (or omits) the daemon's features, as `ahub sdlc record` and `ahub sdlc train` reach it. */
 function cliFixture(features?: readonly string[]) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "ahub-step-cli-2279-")));
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-step-cli-2279-")));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const stateDir = join(root, ".agenthub/state"); mkdirSync(stateDir, { recursive: true });
   const registry = new Registry(join(root, "home/registry.db"));
@@ -149,5 +157,32 @@ test("#2279 a refused train cut points at the release's revision report, not the
   const result = await f.run(["sdlc", "train", "cut", "3", "1"]);
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("ahub sdlc train report 3");
+  expect(f.sent()[0]).toMatchObject({ t: "sdlc", op: "step", tool: "hub_release_cut", args: { id: 3, revision: 1 } });
+});
+
+// #2279: `sdlc record` is conductor-class command access, so a tools peer reaches the step branch. On a daemon that does not announce the step op
+// it must be refused before anything is sent, for the task's owner as well as for the configured conductor.
+test("#2279 a featureless daemon refuses an agent's record before it sends anything", async () => {
+  for (const peer of ["codex", "claude"]) {
+    const f = cliFixture();
+    const result = await f.run(["sdlc", "record", "7", "{}"], { AGENTHUB_PEER_ID: peer });
+    expect(result.code, peer).toBe(1);
+    expect(result.stderr, peer).toContain("this hub does not announce the SDLC step op");
+    expect(result.stderr, peer).toContain("upgrade the hub first");
+    expect(result.stderr, peer).toContain("ahub sdlc status 7");
+    expect(f.sent(), peer).toHaveLength(0);
+  }
+});
+
+// #2279: a conductor told to run a step in its own session is handed the fully populated form for the person's terminal, and the refusal still
+// carries that same copyable command as its next line.
+test("#2279 an agent's refused step names the fully populated command the person should run", async () => {
+  const f = cliFixture(DAEMON_FEATURES);
+  f.answer({ ok: false, error: "only the person or the current configured conductor may cut a release train; ask the person to run ahub sdlc train cut in a terminal" });
+  const result = await f.run(["sdlc", "train", "cut", "3", "1"], { AGENTHUB_PEER_ID: "claude" });
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("ask the person to run ahub sdlc train report 3 in a terminal");
+  expect(result.stderr).toContain("ahub sdlc train report 3");
+  // the daemon still saw the step, so the refusal is the daemon's own authority rule and not a client-side guess
   expect(f.sent()[0]).toMatchObject({ t: "sdlc", op: "step", tool: "hub_release_cut", args: { id: 3, revision: 1 } });
 });
