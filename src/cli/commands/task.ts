@@ -97,11 +97,11 @@ export async function run(context: CommandContext) {
       else if (context.caller.role === "tools") {
         // Never fall through to the planner tool, even for a conductor who is also a planner.
         const session = process.env.CLAUDE_CODE_SESSION_ID;
-        if (!session || context.liveTest) return fail("handoff requires the current managed Claude session and an exact /agent-hub:ahub run task handoff instruction");
+        if (!session || context.liveTest) return fail("handoff requires the current managed Claude session and an exact instruction. Check ahub task handoff --list before requesting a new instruction");
         const hub = await connect();
         try {
           const result = await hub.request({ t: "instruction_execute", session, handoff: operands }, INSTRUCTION_CONTROL_TIMEOUT_MS);
-          if (result.ok !== true || typeof result.output !== "string") return fail(String(result.error ?? "handoff was not confirmed, check ahub task handoff --list before retrying"));
+          if (result.ok !== true || typeof result.output !== "string") return fail(`Handoff not confirmed. ${String(result.error ?? "No receipt returned.")} Check ahub task handoff --list before retrying.`);
           text = result.output;
         } finally { hub.close(); }
       } else text = "view" in parsed ? await taskOp("hub_task_handoff_sync", {}) : await taskOp("hub_task_handoff", { ...parsed });

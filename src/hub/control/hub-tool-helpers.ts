@@ -112,8 +112,8 @@ export async function handoffOut(scope: DaemonScope, by: PeerId, input: unknown)
     catch (error) { return { unreachable: error }; }
     try {
       current();
-      return { reply: await client.request({ t: "task_handoff", origin: { projectId: scope.projectId, peer: by, ...(originTask === undefined ? {} : { taskId: originTask }) }, request: key === undefined ? body : { ...body, handoffKey: key } }, requestMs) }; }
-    finally { client.close(); }
+      return { reply: await client.request({ t: "task_handoff", origin: { projectId: scope.projectId, peer: by, ...(originTask === undefined ? {} : { taskId: originTask }) }, request: key === undefined ? body : { ...body, handoffKey: key } }, requestMs) };
+    } finally { client.close(); }
   };
   const result = await attempt();
   if ("unreachable" in result) {
