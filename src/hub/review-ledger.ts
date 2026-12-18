@@ -86,18 +86,24 @@ function coverageOf(packet: PacketBundle["packet"], given: unknown): Coverage {
   for (const unit of packet.units) if (!accounted.has(unit.path)) skipped.push({ path: unit.path, reason: "not accounted for in the verdict's coverage" });
   return { reviewed, skipped };
 }
+/** Numbered PRs carry across heads. An unnumbered review belongs to its head alone. */
+function inReviewThread(subject: { head: string; pr?: number }, head: string, pr: number | undefined): boolean {
+  return subject.pr === pr && (pr !== undefined || subject.head === head);
+}
+
 /** True when `id` was settled after the newest record that reports it: a later rejection reporting it again needs a new settling. */
 const settledSince = (events: ReturnType<typeof readLedger>, packetId: string, head: string, id: string, as?: string, reportAnswers = false): boolean => {
   const lastReport = events.findLastIndex(e => e.type === "record" && e.record.packet.id === packetId && e.record.findings.some(f => f.id === id));
-  // Contract 4: a report answers a finding by stating it, so the standing record's own `fixed` or `false_positive` (with the evidence the core
-  // reads) settles it as surely as a resolve would. Resolving it again states it a second time, and a resolve without evidence would clear what
-  // the record showed.
-  const standing = events.at(lastReport);
-  if (reportAnswers && standing?.type === "record" && standing.record.packet.subject.head === head) {
-    const answered = standing.record.findings.find(f => f.id === id);
-    if (answered && answered.disposition !== "open" && (as === undefined || answered.disposition === as) && (answered.evidence?.length ?? 0) > 0) return true;
-  }
-  return events.some((e, i) => i > lastReport && e.type === "resolve" && e.head === head && e.finding === id && (as === undefined || e.as === as));
+  const standing = events[lastReport];
+  if (standing?.type !== "record") return false;
+  const pr = standing.record.packet.subject.pr;
+  // Only the newest answer in this thread counts. A later resolution supersedes even an evidenced report.
+  const later = events.findLast((event, i) => i > lastReport && event.type === "resolve" && event.finding === id
+    && inReviewThread(event, head, pr) && !delegated(event));
+  if (later?.type === "resolve") return as === undefined || later.as === as;
+  if (!reportAnswers || standing.record.packet.subject.head !== head) return false;
+  const answered = standing.record.findings.find(f => f.id === id);
+  return !!answered && answered.disposition !== "open" && (as === undefined || answered.disposition === as) && !!answered.evidence?.length;
 };
 const sameCoverage = (a: Coverage, b: Coverage): boolean => {
   // The core stores framed text; the report keeps raw trimmed paths, so both sides are compared in the stored form.
@@ -135,17 +141,16 @@ const asReport = (f: RecordFinding): ReviewFinding => ({
  */
 const delegated = (event: object): boolean => (event as { delegation?: unknown }).delegation !== undefined;
 
-/** Contract 4 judges the effective thread. An open downgrade preserves an earlier blocker until an explicit answer. */
+/** An open downgrade preserves an earlier blocker until an explicit answer, including on the resolution path. */
 function stillOpenBlockers(events: ReturnType<typeof readLedger>, head: string, pr: number | undefined, taken: ReadonlySet<string>): ReviewFinding[] {
-  if (pr === undefined) return [];
   const sets: ReviewFindingSet[] = [];
   const latest = new Map<string, ReviewFinding>();
   for (const event of events) {
-    if (event.type === "record" && event.record.packet.subject.pr === pr) {
+    if (event.type === "record" && inReviewThread(event.record.packet.subject, head, pr)) {
       const items = event.record.findings.map(asReport);
       for (const item of items) latest.set(item.id, item);
       sets.push({ head: event.record.packet.subject.head, items });
-    } else if (event.type === "resolve" && event.pr === pr && !delegated(event)) {
+    } else if (event.type === "resolve" && inReviewThread(event, head, pr) && !delegated(event)) {
       const item = latest.get(event.finding);
       if (item) sets.push({ head: event.head, items: [{ ...item, disposition: event.as }] });
     }
@@ -261,7 +266,7 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
     // are settled by resolve after the record, as before.
     const carried: string[] = [];
     const recordMajor = contractMajor;
-    if (recordVerdict === "approved" && recordMajor !== undefined && recordMajor >= 4) {
+    if (input.pr !== undefined && recordVerdict === "approved" && recordMajor !== undefined && recordMajor >= 4) {
       for (const f of stillOpenBlockers(events, packet.subject.head, input.pr, new Set(findings.map(x => x.id)))) {
         findings.push(toRecordFinding(input.task, { ...f, disposition: "fixed" }, input, target, described));
         carried.push(f.id);
@@ -290,8 +295,9 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
     // Contract 4 reads the report before it appends it, so a resolution afterwards would restate (and, without evidence, clear) what it answered.
     const answered = new Set(findings.map(f => f.id));
     const reported = contractMajor !== undefined && contractMajor >= 4 ? answered : undefined;
-    if (identical) return settleReplaced(cwd, input, packet.subject.head, packet.id, events, priorRecords, answered, target.resolve ?? resolveFinding,
-      reported === undefined ? undefined : new Set(answers.keys()), reportAnswers);
+    // A matching report can still have a newer, conflicting resolution. Recheck explicit dispositions on retry.
+    if (identical && reportAnswers) return resolveKnown(cwd, input, packet.subject.head, packet.id, events, newest, new Set(unmet.map(f => f.id)), true);
+    if (identical) return settleReplaced(cwd, input, packet.subject.head, packet.id, events, priorRecords, answered, target.resolve ?? resolveFinding);
     const done = (target.record ?? recordReview)(cwd, report, { label: `hub task ${input.task}`, ...(input.implementer ? { implementer: input.implementer } : {}) });
     // Every peer approval that follows a rejection and writes a record settles the rejection's dropped blockers, same coverage or not.
     if (settles) settleReplaced(cwd, input, packet.subject.head, packet.id, readLedger(cwd), priorRecords, answered, target.resolve ?? resolveFinding, reported, reportAnswers);
@@ -353,7 +359,6 @@ function settleReplaced(cwd: string, input: HubReviewRecord, head: string, packe
 
 function resolveKnown(cwd: string, input: HubReviewRecord, head: string, packetId: string, events: ReturnType<typeof readLedger>, record: { findings: RecordFinding[] }, generated: ReadonlySet<string>, reportAnswers = false): LedgerOutcome {
   let count = 0;
-  const settled = new Set<string>();
   for (const f of input.findings) {
     if (f.disposition === "open") continue;
     // Accepting is the person's; a peer's `accepted` is not a ledger resolution.
@@ -366,18 +371,15 @@ function resolveKnown(cwd: string, input: HubReviewRecord, head: string, packetI
       ...(f.disposition === "fixed" || f.disposition === "false_positive" ? { evidence: [`hub task ${input.task} review by ${input.reviewer}`] } : {}),
       ...(f.rationale ? { rationale: f.rationale } : f.disposition === "accepted" ? { rationale: `accepted by the person in hub task ${input.task}` } : {}),
     });
-    settled.add(f.id);
     count++;
   }
-  // An approval at a head the hub rejected before: the blocking findings of that rejection that this verdict no longer carries open are
-  // settled by it, so `arev gate` agrees with the board. The filed verdict is the evidence. Debt the change did not introduce is settled by
-  // the reviewer who reviews that debt, not by an approval (see `stillOpenBlockers`).
   if (input.verdict === "approved") {
-    // A generated unmet finding the verdict still lists is carried too: an approval never settles what it still names.
-    const carried = new Set([...input.findings.filter(f => f.disposition === "open").map(f => f.id), ...generated]);
-    for (const f of record.findings) {
-      if (!blocksApproval(asReport(f)) || carried.has(f.id) || settled.has(f.id)) continue;
-      if (settledSince(events, packetId, head, f.id, undefined, reportAnswers)) continue;
+    // A person's approval can settle dropped blockers in the standing record. Replay their effective state
+    // before deciding which still block. Explicit answers and unmet items retain the reviewer's disposition.
+    const known = new Set(record.findings.filter(f => f.disposition === "open").map(f => f.id));
+    const named = new Set([...input.findings.map(f => f.id), ...generated]);
+    for (const f of stillOpenBlockers(events, head, input.pr, named)) {
+      if (!known.has(f.id)) continue;
       resolveFinding(cwd, f.id, { as: "fixed", person: input.person, head, ...(input.pr === undefined ? {} : { pr: input.pr }),
         evidence: [`hub task ${input.task} review by ${input.reviewer}`],
         rationale: `settled by the approval of ${input.reviewer} in hub task ${input.task}` });

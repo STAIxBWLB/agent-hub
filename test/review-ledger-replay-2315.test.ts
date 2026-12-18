@@ -104,3 +104,44 @@ test("#2315 a resolution delegated for a prior record cannot answer the next app
   expect(recordHubReview(approval, f.target, "4.0.0").kind).toBe("unchanged");
   expect(readLedger(f.dir)).toEqual(ledger);
 });
+
+for (const kind of ["pre_existing", "advisory"] as const) {
+  test(`#2315 person approval settles a blocker still open after ${kind} reclassification once`, () => {
+    const f = reclassifiedThread();
+    f.report("introduced", "blocking");
+    if (kind === "advisory") f.report("introduced", "advisory");
+    else f.report("pre_existing", "blocking");
+    expect(gateReport(f.dir, { head: f.head, pr }).ok).toBe(false);
+    const approval = { ...f.approval(f.head), person: true, reviewer: "user", family: "human" };
+    const submit = () => recordHubReview(approval, f.target, "4.0.0");
+    expect(submit()).toEqual({ kind: "resolved", count: 1 });
+    const ledger = readLedger(f.dir);
+    expect(ledger.filter(e => e.type === "record")).toHaveLength(2);
+    expect(ledger.filter(e => e.type === "resolve")).toMatchObject([
+      { finding: id, pr, head: f.head, by: "person", as: "fixed", evidence: ["hub task 7 review by user"] },
+    ]);
+    expect(gateReport(f.dir, { head: f.head, pr }).ok).toBe(true);
+    expect(submit()).toEqual({ kind: "unchanged" });
+    expect(readLedger(f.dir)).toEqual(ledger);
+  });
+}
+
+for (const advance of [false, true]) {
+  test(`#2315 a later resolution overrides the standing answer on a ${advance ? "new" : "same"} head retry`, () => {
+    const f = reclassifiedThread();
+    f.report("introduced", "blocking");
+    const head = advance ? f.next() : f.head;
+    const approval = f.approval(head);
+    approval.findings = [{ id, pass: "bugs", severity: "important", disposition: "fixed" }];
+    const submit = () => recordHubReview(approval, f.target, "4.0.0");
+    expect(submit().kind).toBe("recorded");
+    for (let round = 0; round < 2; round++) {
+      resolveFinding(f.dir, id, { head, pr, as: "false_positive", person: false, evidence: ["later interpretation"] });
+      expect(submit()).toEqual({ kind: "resolved", count: 1 });
+      const ledger = readLedger(f.dir);
+      expect(ledger.at(-1)).toMatchObject({ type: "resolve", finding: id, pr, head, as: "fixed", evidence: ["hub task 7 review by claude"] });
+      expect(submit()).toEqual({ kind: "unchanged" });
+      expect(readLedger(f.dir)).toEqual(ledger);
+    }
+  });
+}
