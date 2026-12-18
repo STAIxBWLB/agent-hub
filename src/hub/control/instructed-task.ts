@@ -1,7 +1,7 @@
 import { taskClaimIdentity } from "../board-types.ts";
 import { conductorPeer } from "../conductor-peer.ts";
 import type { Sock } from "../daemon.ts";
-import { instructedExecution, type InstructedExecution, type InstructedTaskOperation } from "../instructed-exact.ts";
+import { instructedExecution, instructedTaskOperation, type InstructedExecution, type InstructedTaskOperation } from "../instructed-exact.ts";
 import type { DaemonScope } from "./scope.ts";
 
 export class TaskInstructionRefusal extends Error {}
@@ -16,6 +16,24 @@ export function taskInstructionOrigin(scope: DaemonScope) {
 
 /** A delegated task runs directly as the verified peer. It never enters the console child. */
 export function executeInstructedTask(
+  scope: DaemonScope, sock: Sock, peer: string, argv: readonly string[], origin: ReturnType<typeof taskInstructionOrigin>,
+  receipt: string, guarded: () => void, receiptRefusal: string,
+) {
+  const operation = instructedTaskOperation(argv);
+  if (!operation || (!origin.conductor && !conductorPeer(scope.config.roles))) return;
+  // A confirmed exact command is single-use even in intent mode. Retire it before
+  // checking the target so a rejected decision cannot be retried against different work.
+  if (!scope.instructionReceipts.consumeExact(receipt, Date.now())) return { ok: false, error: receiptRefusal };
+  try {
+    const output = dispatch(scope, sock, peer, operation, origin, receipt, () => {
+      guarded();
+      if (!scope.instructionReceipts.exactCurrent(receipt, Date.now())) throw new TaskInstructionRefusal(receiptRefusal);
+    });
+    return { ok: true, exitCode: 0, output };
+  } finally { scope.instructionReceipts.finishExact(receipt); }
+}
+
+function dispatch(
   scope: DaemonScope, sock: Sock, peer: string, operation: InstructedTaskOperation,
   origin: ReturnType<typeof taskInstructionOrigin>, receipt: string, guard: () => void,
 ): string {
