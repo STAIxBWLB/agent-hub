@@ -1,0 +1,72 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Board, HOST_PLAN_DEPARTURE } from "../src/hub/board.ts";
+import { Bus } from "../src/hub/bus.ts";
+import { loadRouting } from "../src/hub/routing.ts";
+import { sdlcConfig } from "../src/hub/sdlc.ts";
+import { Tasks } from "../src/hub/tasks.ts";
+import { sdlcMessage } from "../src/hub/control/sdlc-messages.ts";
+import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
+
+// #2279: the conductor's person-instructed plan departure keeps the conductor as its actor. The board's person-only rule is then proved by the
+// host symbol the step passes and the marker that step puts on the receipt, so the receipt has to be recognized wherever a person's is.
+const A = "a".repeat(40), closes: (() => void)[] = [];
+afterEach(() => { for (const close of closes.splice(0).reverse()) close(); });
+
+function rig() {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-departure-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 }), routing = loadRouting(cwd);
+  const roles: Record<string, string[]> = { claude: ["conductor"], kimi: ["implementer"] };
+  const state = { head: A, paths: ["src/a.ts", "src/extra.ts"], complete: true };
+  const tasks = new Tasks({ cwd, project: "fixture", repository: "o/r", board, bus, roles, routing: () => routing, notify: () => {},
+    sdlc: { config: () => sdlcConfig({ mode: "enforce", required_checks: ["gate"] }), gh: async args => {
+      const issueArg = args.find(arg => arg.startsWith("issue="));
+      const numbers = (arg: string) => Number(args.find(item => item.startsWith(arg))?.split("=")[1]);
+      if (args.some(arg => arg.includes("createdAt lastEditedAt")))
+        return { code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: numbers("number="), state: "OPEN", createdAt: "2026-10-18T00:00:00Z", lastEditedAt: "2026-10-18T01:00:00Z" } } } }) };
+      if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: state.head, state: "OPEN", reviewDecision: "APPROVED", reviewRequests: [], statusCheckRollup: [{ name: "gate", conclusion: "SUCCESS" }],
+        files: state.paths.map(path => ({ path, changeType: "MODIFIED" })), changedFiles: state.paths.length + (state.complete ? 0 : 1) }) };
+      return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { headRefOid: state.head, reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } },
+        ...(issueArg ? { issue: { number: Number(issueArg.split("=")[1]), labels: { nodes: [], pageInfo: { hasNextPage: false } } } } : {}) } } }) };
+    } } });
+  const row = board.propose("user", { title: "conformance", class: "implement", plan: { paths: ["src/a.ts", "src/untouched.ts"] } });
+  board.update(row.id, "user", "accepted", { state: "in_progress", owner: "codex", reviewer: "claude" });
+  board.update(row.id, "codex", "done", { state: "in_review", refs: { commit: A }, sdlc: { stage: "review", repo: "o/r", issue: 1, pr: 2, localHead: A, localResult: "passed" } });
+  /** The daemon scope the socket handler reads: the real Tasks instance, the configured conductor, no private turn and no PII context. */
+  const scope = { config: { roles }, turns: new Map(), contextPii: () => false, operationalCurrent: () => () => {}, taskOpsInFlight: 0, tasks } as unknown as DaemonScope;
+  /** One `accept-departure` control message as `c` sent it; the daemon's reply is the assertion's subject. */
+  const ask = (c: Record<string, unknown>) => new Promise<Record<string, unknown>>(resolve => {
+    const caller = c as never;
+    sdlcMessage(scope, { sock: { data: caller, readyState: 1 } as never, c: caller, msg: { op: "accept-departure", id: row.id, head: A, reason: "person asked" }, reply: resolve } as ControlMessage);
+  });
+  const departures = () => (tasks as unknown as { validPlanDepartures: (task: unknown) => unknown[] }).validPlanDepartures(board.get(row.id)!);
+  closes.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
+  return { board, tasks, ask, departures, id: row.id };
+}
+
+test("#2279 the conductor's departure through the control socket keeps the conductor as its actor and is read back as accepted", async () => {
+  const r = rig();
+  expect(await r.ask({ role: "tools", peer: "claude" })).toEqual({ ok: true });
+  const entry = r.board.get(r.id)!.history.at(-1)!;
+  expect(entry).toMatchObject({ by: "claude", event: "plan departure accepted" });
+  expect(entry.planDeparture).toMatchObject({ conductorRun: true, head: A, paths: ["src/a.ts", "src/extra.ts"] });
+  expect(entry.note).toContain("run by the conductor on the person's instruction");
+  // The read path counts it: neither the public view nor the conformance read falls back to `by === user`.
+  expect((r.tasks.publicView(r.board.get(r.id)!) as { planDepartureAccepted?: boolean }).planDepartureAccepted).toBe(true);
+  expect(r.departures()).toHaveLength(1);
+  // So does the invalidation path: a changed plan no longer matches the accepted scope, and the same receipt stops counting.
+  r.board.update(r.id, "codex", "accepted", { plan: { paths: ["src/a.ts"] } });
+  expect(r.departures()).toHaveLength(0);
+});
+
+test("#2279 only the step's own symbol and marker admit a conductor-actor receipt, and a non-conductor is refused before the board", async () => {
+  const r = rig(), before = JSON.stringify(r.board.get(r.id));
+  const receipt = { generation: "g", repo: "o/r", pr: 2, head: A, revision: 0, fingerprint: "f", paths: ["src/a.ts", "src/extra.ts"] };
+  expect(await r.ask({ role: "tools", peer: "kimi" })).toEqual({ ok: false, error: "only the console user or the configured conductor may run this SDLC step; ask the person to run it in a terminal" });
+  // A tool call that names the conductor as actor is refused without the symbol the step passes.
+  expect(() => r.board.update(r.id, "claude", "plan departure accepted", {}, "forged", { planDeparture: { ...receipt, conductorRun: true } })).toThrow("plan departure acceptance is person-only");
+  // The symbol alone is not enough: the receipt must also carry the marker the step itself sets.
+  expect(() => r.board.update(r.id, "claude", "plan departure accepted", {}, "forged", { planDeparture: receipt }, undefined, undefined, undefined, HOST_PLAN_DEPARTURE)).toThrow("plan departure acceptance is person-only");
+  expect(JSON.stringify(r.board.get(r.id))).toBe(before);
+});

@@ -549,13 +549,13 @@ export class SpecDomain {
   /** Called only at an admitted outer write; later failures keep ordinary post-effect error semantics. */
   commitSpecCarry(caller: PeerId, token: object | undefined, ...args: Parameters<Board["update"]>): Task {
     if (!token) return this.host.update(...args);
-    const [id, by, event, patch, note, extra, revision, codeSymbolsAuthority, adoptionAuthority] = args;
+    const [id, by, event, patch, note, extra, revision, codeSymbolsAuthority, adoptionAuthority, planDepartureAuthority] = args;
     const stored = this.host.need(id, false, false);
     if (by !== caller && !(by === HUB && ["integration requested", "integration unresolved", "integrated"].includes(event))) throw new Error("spec carry event actor differs from its admitted caller; inspect the current task and held deliveries before repeating this action");
     this.stagedSpec(caller, { ...stored, ...patch, refs: { ...stored.refs, ...patch.refs } }, token, false);
     const proof = this.specCarries.get(token)!;
     const next = this.host.updateWithSpecAcceptance(proof.commit, HOST_SPEC_ACCEPTANCE_CARRY,
-      id, by, event, patch, note, extra, revision ?? stored.history.length, codeSymbolsAuthority, adoptionAuthority);
+      id, by, event, patch, note, extra, revision ?? stored.history.length, codeSymbolsAuthority, adoptionAuthority, planDepartureAuthority);
     this.specCarries.delete(token);
     return next;
   }

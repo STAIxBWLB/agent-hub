@@ -101,7 +101,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import { captureSessionKey, candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
-import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
+import { HOST_MERGE_ADOPTION, HOST_PLAN_DEPARTURE, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem, ScreenRecord } from "./inference.ts";
@@ -1597,7 +1597,7 @@ export class Tasks {
       ...(plannerBinding?.plannerReason && ["rotation", "named", "kept", "none"].includes(plannerBinding.plannerReason) ? { plannerReason: plannerBinding.plannerReason } : {}),
       ...(ownerBinding?.reason && TASK_MOVE_REASONS.includes(ownerBinding.reason) ? { ownerReason: ownerBinding.reason === "manual" && ownerBinding.event === "reassigned" && ownerBinding.by !== HUB ? "named" : ownerBinding.reason } : {}),
       ...(reviewerBinding?.reviewerReason && ["rotation", "implementer skip", "unavailable skip", "same-family fallback"].includes(reviewerBinding.reviewerReason) ? { reviewerReason: reviewerBinding.reviewerReason } : reviewerBinding?.event === "reviewer changed" && reviewerBinding.reason === "manual" ? { reviewerReason: "named" } : {}),
-      ...(history.some(h => h.by === USER && h.planDeparture) ? { planDepartureAccepted: true } : {}) };
+      ...(history.some(h => this.personDeparture(h)) ? { planDepartureAccepted: true } : {}) };
     if (this.isPii(task)) return { ...rest, arevGate: PRIVATE_AREV_NOTE, actualDates: actualTaskDates(task), refs: {}, plan: {}, ...(task.sdlc ? { sdlc: { stage: stageDefinition(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.stage)?.base ?? "unknown" } } : {}), title: "[pii]", detail: "[pii]" };
     if (rest.sdlc?.redFirst && !this.publicMetadataText(JSON.stringify(rest.sdlc.redFirst))) {
       const { redFirst: _withheld, ...receipt } = rest.sdlc; rest.sdlc = receipt;
@@ -4824,6 +4824,9 @@ export class Tasks {
     requestCheck();
     const current = this.need(id, false, true);
     if (current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed while its deliverables were hashed; record them again");
+    // #2279: the grant that admitted this request can end while the hub hashes, as a conductor role removed mid-step does. The claims are stripped
+    // before the await, so the lifecycle call would otherwise admit the peer by another arm (a planner stage) and commit the passed records.
+    if (!this.isPerson(by) && by !== current.owner && by !== current.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
     return this.recordLifecycle(by, id, receipt, records, spec?.carry);
   }
 
@@ -4859,7 +4862,7 @@ export class Tasks {
     const suppliedHead = !!input && typeof input === "object" && (input as { reviewedHead?: unknown }).reviewedHead !== undefined;
     const artifactChanged = next.repo !== task.sdlc?.repo || next.pr !== task.sdlc?.pr;
     if (next.reviewedHead !== undefined && (next.reviewedHead !== task.sdlc?.reviewedHead || (suppliedHead && artifactChanged))) this.mine(task, by, "reviewer", true);
-    const departure = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
+    const departure = task.history.findLast(h => this.personDeparture(h))?.planDeparture;
     const invalidatesDeparture = !!departure && (artifactChanged || next.localHead !== task.sdlc?.localHead && next.localHead !== undefined && next.localHead !== departure.head || next.reviewedHead !== task.sdlc?.reviewedHead && next.reviewedHead !== undefined && next.reviewedHead !== departure.head);
     const recorded = this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}) });
     this.watchCi(recorded);
@@ -5467,10 +5470,14 @@ export class Tasks {
     return planFingerprint({ key: scope.key, root: scope.root ?? null, aliases: [...scope.aliases].sort(),
       repo: task.refs.repo ?? null, absoluteRefs: (task.refs.paths ?? []).filter(isAbsolute).sort(), paths: paths ?? null });
   }
+  /** #2279: the person's own receipt, or the conductor's step-marked one, which keeps the conductor as its actor. */
+  private personDeparture(entry: HistoryEntry): boolean {
+    return entry.planDeparture !== undefined && (entry.by === USER || entry.planDeparture.conductorRun === true);
+  }
   private validPlanDepartures(task: Task): NonNullable<HistoryEntry["planDeparture"]>[] {
     const invalidated = task.history.findLastIndex(h => h.planDepartureInvalidated && !h.planDeparture);
     if (this.invalidatedPlanDepartures.has(task.id)) return [];
-    const latest = task.history.findLastIndex(h => h.by === USER && h.event === "plan departure accepted" && h.planDeparture);
+    const latest = task.history.findLastIndex(h => h.event === "plan departure accepted" && this.personDeparture(h));
     return latest > invalidated && task.history[latest]!.planDeparture!.generation === this.departureGeneration
       && task.history[latest]!.planDeparture!.scope === this.planScopeIdentity(task) ? [task.history[latest]!.planDeparture!] : [];
   }
@@ -5522,14 +5529,14 @@ export class Tasks {
     if ((this.d.sdlc?.config().mode ?? "off") === "off" || !evidence || this.isPii(task) || !task.sdlc?.repo || !task.sdlc.pr) return;
     if (this.planReads.size >= 256 && !this.planReads.has(task.id)) this.planReads.delete(this.planReads.keys().next().value!);
     this.planReads.set(task.id, { identity: this.planReadIdentity(task), evidence });
-    const accepted = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
+    const accepted = task.history.findLast(h => this.personDeparture(h))?.planDeparture;
     if (accepted && evidence.pathsComplete === true && JSON.stringify([...accepted.paths].sort()) !== JSON.stringify([...evidence.paths].sort())) this.invalidatedPlanDepartures.add(task.id);
     this.capturePlanHead(task, evidence.head);
   }
   private capturePlanHead(task: Task, head: string): void {
     if ((this.d.sdlc?.config().mode ?? "off") === "off" || this.isPii(task) || !task.sdlc?.repo || !task.sdlc.pr) return;
     if (this.planReads.get(task.id)?.evidence.head !== head) this.planReads.delete(task.id);
-    const accepted = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
+    const accepted = task.history.findLast(h => this.personDeparture(h))?.planDeparture;
     if (accepted && (accepted.head !== head || accepted.repo !== task.sdlc.repo || accepted.pr !== task.sdlc.pr)) this.invalidatedPlanDepartures.add(task.id);
     if (!task.history.some(h => h.planObservation?.repo === task.sdlc?.repo && h.planObservation?.pr === task.sdlc?.pr)
       && (!this.observedPlans.has(task.id) || this.observedPlans.get(task.id)?.repo !== task.sdlc.repo || this.observedPlans.get(task.id)?.pr !== task.sdlc.pr)) {
@@ -5542,7 +5549,7 @@ export class Tasks {
   private planObservation(task: Task): Pick<HistoryEntry, "planObservation" | "planDepartureInvalidated"> {
     if ((this.d.sdlc?.config().mode ?? "off") === "off") return {};
     const observation = this.observedPlans.get(task.id);
-    const lastAcceptance = task.history.findLastIndex(h => h.by === USER && h.planDeparture);
+    const lastAcceptance = task.history.findLastIndex(h => this.personDeparture(h));
     return {
       ...(observation && observation.repo === task.sdlc?.repo && observation.pr === task.sdlc?.pr
         && !task.history.some(h => h.planObservation?.repo === observation.repo && h.planObservation.pr === observation.pr) ? { planObservation: observation } : {}),
@@ -5563,8 +5570,11 @@ export class Tasks {
     const note = sanitize(reason.replace(/\s+/g, " ").trim());
     const withheld = await this.withholds("note", note, initial); const current = valid();
     this.capturePlanRead(current, evidence);
+    // #2279: the board refuses a departure receipt whose actor is not the person, and this step is the one write that names the conductor instead.
+    // The receipt carries the marker the step itself sets and the host symbol travels beside the update, so only this path can mint one.
     const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current),
-      planDeparture: { generation: this.departureGeneration, scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] } });
+      planDeparture: { generation: this.departureGeneration, scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths], ...(actor === "conductor" ? { conductorRun: true as const } : {}) } },
+      undefined, undefined, undefined, actor === "conductor" ? HOST_PLAN_DEPARTURE : undefined);
     this.invalidatedPlanDepartures.delete(current.id);
     return next;
   }

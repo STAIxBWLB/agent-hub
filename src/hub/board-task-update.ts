@@ -12,7 +12,7 @@ import type { ReviewCheckoutEvidence } from "./review-checkout.ts";
 import { parseReviewFindings, type ReviewFindingSet } from "./review-findings.ts";
 import { storedSecurityPass, type SecurityPassRecord } from "./security-pass.ts";
 import { parseDeliverableRecords, type DeliverableRecord } from "./deliverables.ts";
-import { HOST_MERGE_ADOPTION, HOST_SPEC_ACCEPTANCE_CARRY, MOVES, SPEC_ACCEPTANCE_FIELD_BYTES, SPEC_ACCEPTANCE_SOURCE_LIMIT, SPEC_ACCEPTANCE_TOTAL_BYTES, TASK_MOVE_REASONS, criterionIdList, parse, plannerMetadata, plannerValue, reviewerHistory, taskHasStarted, taskHasWorkEvidence } from "./board-types.ts";
+import { HOST_MERGE_ADOPTION, HOST_PLAN_DEPARTURE, HOST_SPEC_ACCEPTANCE_CARRY, MOVES, SPEC_ACCEPTANCE_FIELD_BYTES, SPEC_ACCEPTANCE_SOURCE_LIMIT, SPEC_ACCEPTANCE_TOTAL_BYTES, TASK_MOVE_REASONS, criterionIdList, parse, plannerMetadata, plannerValue, reviewerHistory, taskHasStarted, taskHasWorkEvidence } from "./board-types.ts";
 import type { HistoryEntry, ReviewerHistory, SpecAcceptanceCandidate, SpecAcceptanceCommit, Task } from "./board-types.ts";
 import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
@@ -76,7 +76,7 @@ export class BoardTaskUpdate {
 
   /** Consent and the admitted outer event publish together, including observer/status-generation rollback. */
   updateWithSpecAcceptance(carry: SpecAcceptanceCommit, authority: typeof HOST_SPEC_ACCEPTANCE_CARRY, ...args: Parameters<Board["update"]>): Task {
-    const [id, by, event, patch, note, extra, revision, codeSymbolsAuthority, adoptionAuthority] = args;
+    const [id, by, event, patch, note, extra, revision, codeSymbolsAuthority, adoptionAuthority, planDepartureAuthority] = args;
     if (authority !== HOST_SPEC_ACCEPTANCE_CARRY || revision === undefined
       || !["accepted", "lifecycle", "done", "done (checking)", "integration requested", "integration unresolved", "integrated"].includes(event)) throw new Error("spec carry requires host admission authority; inspect the current task and invoke the action through Tasks");
     return this.store.atomic(() => {
@@ -87,16 +87,16 @@ export class BoardTaskUpdate {
         || task.sdlc?.repo !== acceptance.repo || task.sdlc.issue !== acceptance.issue) throw new Error("spec carry identity changed before publication; inspect the current task and held deliveries before repeating this action");
       const carried = this.host.update(id, HUB, "spec acceptance carried", { sdlc: { ...task.sdlc, acceptance } },
         `from task #${carry.source}; original person acceptance at ${acceptance.acceptedAt}; cancellation revision ${carry.cancellationRevision}`, {}, revision);
-      return this.host.update(id, by, event, { ...patch, sdlc: { ...receipt, acceptance } }, note, extra, carried.history.length, codeSymbolsAuthority, adoptionAuthority);
+      return this.host.update(id, by, event, { ...patch, sdlc: { ...receipt, acceptance } }, note, extra, carried.history.length, codeSymbolsAuthority, adoptionAuthority, planDepartureAuthority);
     });
   }
 
   /** The only way a task changes. Validates the move, records who did what, returns the new row. */
   /** A `plan` in the patch replaces the old one whole: a new plan is the owner's current intent, not an addition. */
-  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: Pick<HistoryEntry, "invocation" | "plannerReason" | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "reviewContext" | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria" | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture" | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass" | keyof ReviewerHistory> = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION): Task {
+  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: Pick<HistoryEntry, "invocation" | "plannerReason" | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "reviewContext" | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria" | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture" | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass" | keyof ReviewerHistory> = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION, planDepartureAuthority?: typeof HOST_PLAN_DEPARTURE): Task {
     const instruction = instructedExecution.getStore();
     if (instruction?.active && instruction.taskId === id) instruction.current();
-    if (extra.resolvedReviewComments?.length && !this.store.db.inTransaction) return this.store.atomic(() => this.host.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority));
+    if (extra.resolvedReviewComments?.length && !this.store.db.inTransaction) return this.store.atomic(() => this.host.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority, planDepartureAuthority));
     const task = this.host.get(id);
     if (!task) throw new Error(`no task #${id}`);
     if (expectedFlowRevision !== undefined && (!Number.isSafeInteger(expectedFlowRevision) || expectedFlowRevision < 0 || task.history.length !== expectedFlowRevision)) throw new Error("task flow revision changed");
@@ -192,7 +192,10 @@ export class BoardTaskUpdate {
       if (head !== null && !(typeof head === "string" && /^[a-f0-9]{40}$/.test(head))) throw new Error("invalid checkout head");
       checkout = { source, head, differing: differingPaths, untracked: untrackedPaths };
     }
-    if (extra.planDeparture && (by !== "user" || event !== "plan departure accepted")) throw new Error("plan departure acceptance is person-only");
+    // #2279: the conductor's person-instructed departure keeps the conductor as its actor. Only the step's own host symbol and the marker that
+    // step put on the receipt admit one, so a tool call or control message cannot mint a conductor receipt by naming the actor differently.
+    const conductorDeparture = planDepartureAuthority === HOST_PLAN_DEPARTURE && extra.planDeparture?.conductorRun === true;
+    if (extra.planDeparture && (event !== "plan departure accepted" || (by !== "user" && !conductorDeparture))) throw new Error("plan departure acceptance is person-only");
     const trackPlan = this.host.trackPlanRevisions?.() === true, hasDeparture = task.history.some(h => h.planDeparture);
     const fingerprint = patch.plan && (trackPlan || hasDeparture) ? planFingerprint(next.plan ?? {}) : undefined;
     const planChanged = fingerprint !== undefined && fingerprint !== planFingerprint(task.plan ?? {});

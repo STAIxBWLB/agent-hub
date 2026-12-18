@@ -104,6 +104,11 @@ export const GUIDANCE_VARIANT_SELECT = `SELECT CASE WHEN typeof(id)='text' AND l
 
 /** Internal host capability; never accepted from a control or tool argument. */
 export const HOST_MERGE_ADOPTION = Symbol("host merge adoption");
+/**
+ * Internal capability for the conductor's person-instructed plan departure (#2279). That write names the conductor as its actor, so the
+ * person-only rule needs a proof other than the actor id: this Symbol, plus the `conductorRun` the step itself put on the receipt.
+ */
+export const HOST_PLAN_DEPARTURE = Symbol("host plan departure");
 /** Internal publication capability, independent of the person-only acceptance API. */
 export const HOST_SPEC_ACCEPTANCE_CARRY = Symbol("host spec acceptance carry");
 /**
@@ -375,7 +380,7 @@ export interface HistoryEntry {
   planRevision?: { revision: number; fingerprint: string };
   planObservation?: { repo: string; pr: number; head: string; revision: number; fingerprint: string };
   planDepartureInvalidated?: true;
-  planDeparture?: { generation: string; scope?: string; repo: string; pr: number; head: string; revision: number; fingerprint: string; paths: string[] };
+  planDeparture?: { generation: string; scope?: string; repo: string; pr: number; head: string; revision: number; fingerprint: string; paths: string[]; conductorRun?: true };
   reviewerFamily?: string;
   reviewerReason?: ReviewerPoolReason;
   reviewBlocked?: true;
