@@ -30,6 +30,13 @@ console authorization, dashboard validation and PII redaction.
   is accepted only when no contradictory marker exists. Startup records a persistent
   project marker. Native MCP sessions stay pinned to their launcher-supplied state
   directory, while their control handshake verifies the manifest identity.
+- A caller that owns a directory tree can keep every state write out of it (#2313).
+  `AGENTHUB_STATE_TREE` plus `AGENTHUB_STATE_BASE` send each resolved root at or
+  below that tree to `<base>/<project id>`, one location per resolved root, and
+  `AGENTHUB_STATE_DIR` is not consulted for such a root. A root outside the tree
+  ignores the declaration, so the inherited-state proof above is unchanged.
+  Containment is checked on real paths, and a missing, foreign-owned or in-tree
+  pair is refused with one diagnostic naming the variable.
 - Native memory identity remains separate: preserve native claude-mem aliases,
   including parent and parent/worktree names. Show shared-alias warnings; do not
   change global hooks or historical records.
