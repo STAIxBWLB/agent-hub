@@ -202,3 +202,23 @@ test("#2304 changing the issue or edit is a fresh decision even across legacy an
     { at: 130, ...accepted, note: "issue #8, body last edited never" }]);
   expect(result.byTask?.[0]?.steps.map(step => step.repeat)).toEqual([false, false, null, true]);
 });
+
+test("#2304 a legacy departure needs the host suffix and complete PR identity, never a caller flag alone", () => {
+  const planDeparture = { repo: "Owner/Repo", pr: 8, head: "a".repeat(40) };
+  const legacy = { at: 110, by: "worker", event: "plan departure accepted", planDeparture,
+    note: "private reason (run by the conductor on the person's instruction)" };
+  const structured = { at: 120, by: "worker", event: legacy.event, planDeparture,
+    personStep: { instructed: true }, personStepSubject: { kind: "departure-accept", id: "Owner/Repo#8@" + planDeparture.head } };
+  const result = run([legacy, structured]);
+  expect(result.byKind?.["departure-accept"]).toMatchObject({ person: 0, conductor: 2, repeats: 1 });
+  expect(result.byTask?.[0]?.steps.map(s => [s.actor, s.repeat])).toEqual([["conductor", false], ["conductor", true]]);
+  expect(result.unknown).not.toContain("step actor unknown");
+  expect(JSON.stringify(result)).not.toMatch(/worker|private reason|Owner|instruction/);
+  for (const bad of [{ note: "unmarked" }, { withheld: true }, { planDeparture: undefined },
+    { planDeparture: { conductorRun: true } }, { planDeparture: { ...planDeparture, head: "short" } },
+    { planDeparture: { ...planDeparture, pr: 0 } }, { planDeparture: { ...planDeparture, repo: "no slug" } }]) {
+    const missing = run([{ ...legacy, ...bad }]);
+    expect(missing.byKind?.["departure-accept"]?.conductor).toBe(0);
+    expect(missing.unknown).toContain("step actor unknown");
+  }
+});

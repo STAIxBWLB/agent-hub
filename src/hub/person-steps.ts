@@ -45,10 +45,15 @@ function actorOf(h: Entry): Actor | "unknown" | undefined {
   if (h.by === "user") return "person";
   // The result belongs to the host. Only the initial explicit user command carries the subject.
   if (h.by === "hub" && h.event === "merge result" && field(h.personStepSubject, "kind") === "merge") return "person";
-  // Only these host-only operations have an unambiguous legacy suffix. A planner can supply its own review note.
+  // The old departure writer stored the PR identity and a fixed suffix, with no actor flag.
+  // This is report evidence only. A note alone can never establish who acted.
+  if (h.event === "plan departure accepted") {
+    return peer(h.by) && typeof h.note === "string" && h.note.endsWith(CONDUCTOR_RUN) && prKey(h.planDeparture)
+      ? "conductor" : "unknown";
+  }
+  // A planner can supply its own review note.
   if (peer(h.by) && typeof h.note === "string" && h.note.endsWith(CONDUCTOR_RUN)) {
     if (h.event === "spec accepted" && specIdentity(h)) return "conductor";
-    if (h.event === "plan departure accepted" && field(h.planDeparture,"conductorRun") === true) return "conductor";
     if (h.event === "plan reviewed") return "unknown";
   }
   return undefined;
@@ -64,7 +69,8 @@ function subject(h: Entry, kind: Kind, previousOwner: unknown): string | undefin
   if (h.personStepSubject !== undefined) {
     if (field(h.personStepSubject, "kind") !== kind || !token(id)) return;
     if (kind === "spec-accept") return /^[-a-z0-9_.]+\/[-a-z0-9_.]+#[1-9]\d*@(?:never|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z)$/i.test(id) ? "structured:" + id.toLowerCase() : undefined;
-    return kind === "merge" || kind === "departure-accept" || kind === "plan-review" ? id : h.event + ":" + id;
+    if (kind === "departure-accept") return id.toLowerCase();
+    return kind === "merge" || kind === "plan-review" ? id : h.event + ":" + id;
   }
   switch (kind) {
     case "spec-accept": return specIdentity(h);
