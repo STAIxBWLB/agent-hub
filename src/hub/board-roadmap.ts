@@ -20,11 +20,14 @@ export class BoardRoadmap {
   constructor(private readonly store: BoardStore, private readonly host: BoardRoadmapHost) {}
 
   /** Raw roadmap storage. Every external writer is admitted by Tasks. */
-  newMilestone(input: MilestoneInput, by: string, now = Date.now()): Milestone {
+  newMilestone(input: MilestoneInput, by: string, now = Date.now(), importLink = false): Milestone {
     const value = parseMilestoneInput(input), actor = milestoneActor(by), at = milestoneId(now);
     return this.store.db.transaction(() => {
       this.milestoneParent(undefined, value.parent);
-      const history = milestoneHistory([{ at, by: actor, event: "created", ...instructedHistory(by) }]);
+      const entry: MilestoneHistoryEntry = { at, by: actor, event: "created", ...instructedHistory(by) };
+      // #2254: the import's own creation carries the instruction that admitted it; no other creation may claim that provenance.
+      if (entry.instructed && !importLink) throw new PreEffectToolRefusal("instructed provenance is recorded only on a done or dropped verdict or a GitHub import; ask the person to run ahub roadmap add");
+      const history = milestoneHistory([entry]);
       const inserted = this.store.db.query("INSERT INTO milestones(title,outcome,state,horizon,milestone_order,target,parent,history,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)")
         .run(value.title, value.outcome, value.state, value.horizon, value.order, value.target, value.parent, JSON.stringify(history), at, at);
       return this.host.milestone(Number(inserted.lastInsertRowid))!;
@@ -74,12 +77,12 @@ export class BoardRoadmap {
     return this.store.db.transaction(() => this.writeMilestone(id, fields, revision, entry))();
   }
 
-  linkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now()): Milestone {
+  linkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now(), importLink = false): Milestone {
     const key = milestoneLinkRef(kind, ref), actor = milestoneActor(by), at = milestoneId(now);
     return this.store.db.transaction(() => {
       const before = this.currentMilestone(id, revision);
       if (this.store.db.query("SELECT 1 FROM milestone_links WHERE milestone=? AND kind=? AND ref=?").get(id, kind, key)) return before;
-      const updated = this.writeMilestone(id, {}, revision, { at, by: actor, event: "linked", kind, ...instructedHistory(by) }, true);
+      const updated = this.writeMilestone(id, {}, revision, { at, by: actor, event: "linked", kind, ...instructedHistory(by) }, importLink);
       this.store.db.query("INSERT INTO milestone_links(milestone,kind,ref,by,at) VALUES(?,?,?,?,?)").run(id, kind, key, actor, at);
       return updated;
     })();
@@ -239,7 +242,7 @@ export class BoardRoadmap {
       const prior = this.host.importedMilestone(key, number);
       const existing = prior === undefined ? undefined : this.host.milestone(prior);
       if (existing) return { milestone: existing, created: false };
-      const milestone = this.host.newMilestone(input, by, now);
+      const milestone = this.host.newMilestone(input, by, now, true);
       this.store.db.query("INSERT OR REPLACE INTO milestone_imports(repo,number,milestone,at) VALUES(?,?,?,?)").run(key, milestoneId(number), milestone.id, milestoneId(now));
       return { milestone, created: true };
     })();
