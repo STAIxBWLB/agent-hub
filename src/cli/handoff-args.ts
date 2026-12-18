@@ -1,4 +1,5 @@
 // Argument parsing for `ahub task handoff` (#604, agent-hub#1030). Pure: argv in, one request or a usage line out, so main.ts stays a thin dispatcher and every form is testable without a daemon.
+import { splitPresentation } from "./presentation-args.ts";
 import { CLASSES } from "../hub/board.ts";
 import { HANDOFF_KEY } from "../hub/handoff.ts";
 
@@ -7,6 +8,11 @@ const HANDOFF_USAGE = "usage: ahub task handoff --list | --sync | --project <roo
 /** `--list` and `--sync` are the person's views of the handoffs this project made (#734): the list shows each one's age and whether its target is reachable, the sync asks the targets now. */
 type HandoffCliView = { view: "list" | "sync" };
 interface HandoffCliRequest { project: string; title: string; class?: string; detail?: string; paths?: string[]; issue?: number; task?: number; duplicate_ok?: string; handoffKey?: string }
+
+/** Apply the same boundary to typed instructions and CLI requests before comparing their operands. */
+export function splitHandoffPresentation(argv: readonly string[]) {
+  return splitPresentation(argv, { valueFlags: ["--project", "--path", "--issue", "--task", "--detail", "--duplicate-ok", "--key"], edges: true });
+}
 
 /** `operands` is argv after `task handoff`, presentation flags already removed. A first word that is a class name is the class, said out loud by the caller (the documented short form). */
 export function parseHandoffArgs(operands: readonly string[]): HandoffCliRequest | HandoffCliView | { usage: string } {
