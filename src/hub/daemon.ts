@@ -5045,6 +5045,7 @@ export async function startDaemon(opts: DaemonOptions) {
     log,
     executable: () => { try { return hostExecutable("arev", opts.cwd); } catch { return undefined; } },
     outRoot: () => { const dir = join(hubHome(), "arev-runs"); mkdirSync(dir, { recursive: true, mode: 0o700 }); return dir; },
+    failedRoot: () => join(hubHome(), "arev-runs", "failed", createHash("sha256").update(opts.cwd).digest("hex").slice(0, 16)),
   }) : undefined;
   if (arevReviewer) {
     const filed = board.onChange;

@@ -4,6 +4,7 @@
 // verdict. It never writes the ledger itself: only `arev run` does, through the AREV core.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
+import { retainFailedRun } from "./arev-retention.ts";
 import { join } from "node:path";
 import {
   CORE_CONTRACT, buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
@@ -100,6 +101,8 @@ export interface ArevReviewDeps {
   executable: () => string | undefined;
   /** Scratch parent for `--out`; outside the source worktree. */
   outRoot: () => string;
+  /** Where this project keeps the output of a failed or voided run (#2299); absent keeps nothing. Must be per project: task ids repeat across projects. */
+  failedRoot?: () => string;
   /** Run the job; injectable so a test needs no real reviewer host. */
   run?: (job: ArevJob) => Promise<ArevJobResult>;
   /** The repository heavy-job slot. */
@@ -410,7 +413,7 @@ export class ArevReviewer {
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; the person may record a verdict with hub_review, or a configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
       if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have the person record a verdict with hub_review. A configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
-      let out: string | undefined;
+      let out: string | undefined, kept: string | undefined, ranFailed = false;
       let result: ArevJobResult;
       let release: (() => void) | undefined;
       try {
@@ -457,8 +460,16 @@ export class ArevReviewer {
         const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run"), ...pins];
         try { result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal }); }
         catch (error) { result = { code: null, stderr: oneLine(error) }; }
+        if (result.code !== 0) ranFailed = true;
         if (result.code !== 0) this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
-      } finally { release?.(); if (out) try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ } }
+      } finally {
+        release?.();
+        if (out) {
+          // #2299: a failed or voided run keeps its transcript under the hub's state; a clean exit removes the scratch as before.
+          if (ranFailed && this.d.failedRoot) { try { kept = retainFailedRun(this.d.failedRoot(), id, out); } catch { /* removed below */ } }
+          if (!kept) try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ }
+        }
+      }
       let gateError: string | undefined;
       try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
       catch (error) { gateError = oneLine(error); }
@@ -470,12 +481,13 @@ export class ArevReviewer {
         const reason = gateError ? `the gate could not read the result (${gateError})`
           : result.code === 0 ? "it wrote no record" : oneLine(result.stderr) || "no reason given";
         // #2109: this reaches a daemon of this release or later that a newer launcher has left behind. One from before this release runs its own old code: there the `daemonRestart` row of a newer `ahub status` names the restart.
+        const keptNote = kept ? ` The reviewer's output of this run is kept at ${kept} (the last 3 failed runs of this task stay; inspect it with the retained checkout).` : "";
         const launcher = /unknown suite launcher/i.test(result.stderr)
           ? " The hub daemon is probably an older release than the installed ahub and cannot start the suite launcher: a person runs ahub restart in the project directory (ahub status prints the exact command). A retry before that fails the same way." : "";
         if (!unavailable && failed + 1 >= limit) {
-          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}.${launcher} The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run. To record an override, the person can call hub_review; a configured conductor must first assign a reviewer with hub_task_assign (role reviewer), and that reviewer then calls hub_review.`, true);
+          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}.${launcher}${keptNote} The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run. To record an override, the person can call hub_review; a configured conductor must first assign a reviewer with hub_task_assign (role reviewer), and that reviewer then calls hub_review.`, true);
         } else {
-          this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}).${launcher} The hub retries on its next pass; no peer review is started.`);
+          this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}).${launcher}${keptNote} The hub retries on its next pass; no peer review is started.`);
         }
         return;
       }

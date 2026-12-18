@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- When an AREV run fails or is voided, the hub now keeps the reviewer's output under its state (the last 3 failed runs per task) and the "stays in_review" notice names the kept directory. Successful runs, private-path and [pii] tasks keep nothing (Refs #2299).
 - `ahub agents presets` shows fresh-session evidence for OpenCode 1.19.6 offline. Resume remains unverified. Configured ACP starts now explain when the returned session ID is missing or differs from the requested ID and how to start separate work (#2270).
 - `ahub report --dogfood` now shows accepted, submitted and still-owned approved cards by peer, including first reviews and handoffs. A separate count shows which refused attempts have later completions in the retained journal (Refs #2273).
 - When the local worker's watchdog cancels a dispatched activity profile request, the hub now records one route decision and one failed outcome. The cancelled request carries no applied model choice (#2238).
