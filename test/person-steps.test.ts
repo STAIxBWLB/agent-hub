@@ -79,6 +79,7 @@ test("#2304 structured and legacy subjects normalize safely without erasing repo
   const plan = run([legacy, structured]);
   expect(plan.byKind?.["plan-review"]).toEqual({ person: 2, conductor: 0, repeats: 1 });
 
+  expect(run([{ ...structured, at: 105 }, legacy]).byTask?.[0]?.steps.map(step => step.repeat)).toEqual([false, true]);
   const legacySpec = { at: 110, ...accepted, note: "issue #7, body last edited 2026-12-12T00:00:00Z" };
   const repoA = { at: 120, event: "spec accepted", by: "user", personStepSubject: { kind: "spec-accept", id: "org/a#7@2026-12-12T00:00:00Z" } };
   const repoB = { at: 130, event: "spec accepted", by: "user", personStepSubject: { kind: "spec-accept", id: "org/b#7@2026-12-12T00:00:00Z" } };
@@ -163,4 +164,41 @@ test("#2304 a ready readback cannot settle an earlier incarnation even at the sa
   ] });
   expect(p.ready).toMatchObject({ n: 0, open: 1, oldestOpenMs: 90 });
   expect(p.unknown).toContain("ready start unknown");
+});
+
+test("#2304 one execution spans sibling writes while separate uses of one receipt can share a timestamp", async () => {
+  const { instructedExecution, instructedHistory } = await import("../src/hub/instructed-exact.ts");
+  const shared = crypto.randomUUID();
+  const use = () => instructedExecution.run({ peer: "fixture", receipt: shared, active: true, current() {} },
+    () => {
+      expect(instructedHistory("user")).not.toHaveProperty("instructionUse");
+      return [instructedHistory("user", "task"), instructedHistory("user", "task")] as const;
+    });
+  const [first, sibling] = use(), [second] = use();
+  expect(first.instructionUse).toBeString();
+  expect(first.instructionUse).toBe(sibling.instructionUse);
+  expect(first.instructionUse).not.toBe(second.instructionUse);
+  const pair = (at: number, other: typeof first) => personSteps({ from, to, events: [], tasks: [
+    { id: 1, created: 1, history: [{ at: 110, ...accepted, ...first }] },
+    { id: 2, created: 2, history: [{ at, ...accepted, ...other }] },
+  ] }).byKind?.["spec-accept"]?.conductor;
+  expect(pair(115, sibling)).toBe(1);
+  expect(pair(110, second)).toBe(2);
+  const p = personSteps({ from, to, events: [], tasks: [
+    { id: 1, created: 1, history: [{ at: 110, ...accepted, ...first }] },
+    { id: 2, created: 2, history: [{ at: 115, ...accepted, ...sibling }] },
+    { id: 3, created: 3, history: [{ at: 110, ...accepted, ...second }] },
+  ] }, true);
+  expect(p.byKind?.["spec-accept"]?.conductor).toBe(2);
+  expect(p.byTask?.map(t => t.steps.length)).toEqual([1, 1, 1]);
+  expect(JSON.stringify(p)).not.toContain(shared);
+  expect(JSON.stringify(p)).not.toContain(first.instructionUse!);
+});
+
+test("#2304 changing the issue or edit is a fresh decision even across legacy and qualified subjects", () => {
+  const result = run([{ at: 110, ...accepted },
+    { at: 120, event: "spec accepted", by: "user", personStepSubject: { kind: "spec-accept", id: "org/a#8@never" } },
+    { at: 125, ...accepted, note: "issue #8, body last edited never" },
+    { at: 130, ...accepted, note: "issue #8, body last edited never" }]);
+  expect(result.byTask?.[0]?.steps.map(step => step.repeat)).toEqual([false, false, null, true]);
 });

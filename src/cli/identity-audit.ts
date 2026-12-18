@@ -103,8 +103,8 @@ export async function recordDelegatedCliAudit(stateDir: string, peer: string, co
   } finally { pending.close(); }
 }
 
-/** Consume ready files only; rebuild fixed fields so titles or other injected text cannot be rendered. */
-export function drainCliAudits(stateDir: string): CliAudit[] {
+/** Rebuild fixed fields only. A failing synchronous sink keeps this file and the unvisited suffix for retry. */
+export function drainCliAudits(stateDir: string, retain?: (row: CliAudit) => void): CliAudit[] {
   const dir = join(stateDir, "cli-audit");
   let files: string[];
   try { files = readdirSync(dir).filter(name => READY.test(name)).sort(); }
@@ -112,12 +112,18 @@ export function drainCliAudits(stateDir: string): CliAudit[] {
   const rows: CliAudit[] = [];
   for (const name of files) {
     const path = join(dir, name);
+    let row: CliAudit | undefined;
     try {
       if (statSync(path).size <= MAX_ROW_BYTES) {
         const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-        if (valid(parsed) && `${parsed.id}.json` === name) rows.push({ v: 1, id: parsed.id, at: parsed.at, peer: parsed.peer, command: parsed.command, outcome: parsed.outcome, ...(parsed.instructed ? { instructed: true } : {}), ...(parsed.personOp ? { personOp: parsed.personOp } : {}) });
+        if (valid(parsed) && `${parsed.id}.json` === name) row = { v: 1, id: parsed.id, at: parsed.at, peer: parsed.peer, command: parsed.command, outcome: parsed.outcome, ...(parsed.instructed ? { instructed: true } : {}), ...(parsed.personOp ? { personOp: parsed.personOp } : {}) };
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
+    // Keep the sink outside the malformed-file catch. Even a SyntaxError here is a failed append.
+    if (row) {
+      if (retain) retain(row);
+      else rows.push(row);
+    }
     try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   return rows;

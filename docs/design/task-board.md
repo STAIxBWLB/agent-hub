@@ -501,7 +501,7 @@ When the specs policy is enabled, covering design specs participate in proposal/
 
 ### Person-step evidence (#2304)
 
-History retains the subject of an admitted decision and `personStep.instructed` for conductor-run SDLC steps. These are observations with no effect on authority, transition eligibility or instruction receipt checks. Reports prefer original structured evidence and recognize only fixed host-written legacy forms. A repeat requires a matching subject still in force within the same task incarnation. A carried acceptance, refusal or ordinary agent action supplies no person decision. An incomplete history cannot establish zero effort through approval.
+For an instructed action, the host gives all rows from the same execution a local grouping id. Separate uses of one receipt remain distinct. Neither the report nor v1 event export includes the grouping id. History retains the subject of an admitted decision and `personStep.instructed` for conductor-run SDLC steps. These are observations with no effect on authority, transition eligibility or instruction receipt checks. Reports prefer original structured evidence and recognize only fixed host-written legacy forms. A repeat requires a matching subject still in force within the same task incarnation. A carried acceptance, refusal or ordinary agent action supplies no person decision. An incomplete history cannot establish zero effort through approval.
 
 ## Worktree shelf (#1057)
 

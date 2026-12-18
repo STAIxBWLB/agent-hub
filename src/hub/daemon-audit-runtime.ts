@@ -27,12 +27,12 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
   // A drained row may follow its originating turn; only timestamp proof can associate the currently open turn.
   const withoutTurn = ({ turn: _turn, ...rest }: TaskAttribution): TaskAttribution => rest;
   function drainCliAuditsNow(): void {
-    for (const audit of drainCliAudits(scope.opts.stateDir)) {
+    drainCliAudits(scope.opts.stateDir, audit => {
       if (audit.personOp) {
-        if (retainedOperations.has(audit.id)) continue;
+        if (retainedOperations.has(audit.id)) return;
         // A stopped daemon can drain the spool in a later reporting interval.
         const at = new Date(audit.at);
-        if (!Number.isFinite(at.getTime())) continue;
+        if (!Number.isFinite(at.getTime())) return;
         const operation = { type: "person_op" as const, at: at.toISOString(), op: audit.personOp.op,
           actor: audit.personOp.actor, ...(audit.personOp.target ? { target: audit.personOp.target } : {}) };
         if (!scope.event(operation)) {
@@ -40,8 +40,9 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
         }
         retainedOperations.add(audit.id);
         if (retainedOperations.size > 4096) retainedOperations.delete(retainedOperations.values().next().value!);
-        continue;
+        return;
       }
+      if (retainedCliAudits.has(audit.id)) return;
       const delegated = audit.outcome === "delegated";
       const refused = audit.outcome !== "run" && !delegated;
       // #1278: only a fresh audit can use the board or turn at drain time.
@@ -62,7 +63,7 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
           ? `${audit.peer} ran ahub ${audit.command} with delegated live-test console authority`
           : `${audit.peer} ran ahub ${audit.command} as ${audit.peer}`);
       } catch { /* The audit event is retained even if its advisory notice cannot be delivered. */ }
-    }
+    });
   }
 
   return {

@@ -304,6 +304,8 @@ export interface HistoryEntry {
   instructed?: true;
   instructedPeer?: string;
   instructionReceipt?: string;
+  /** Per-execution grouping solely for local history. Carries no authority. */
+  instructionUse?: string;
   /** Host-owned invocation metadata only, never arguments or results. */
   invocation?: InvocationHistory;
   at: number;

@@ -53,3 +53,29 @@ test("a replayed operation is emitted once and never acknowledges a delegated CL
   expect(observed).toEqual([{ at: new Date(JSON.parse(original).at).toISOString(), type: "person_op", op: "trust", target: "codex", actor: "user" }]);
   expect(runtime.retainedCliAudits.size).toBe(0);
 });
+
+test("a refused append leaves this person operation and later rows ready for the next daemon sweep", () => {
+  const stateDir = fixture(), dir = join(stateDir, "cli-audit");
+  for (const target of ["codex", "claude", "jcode"]) recordPersonOpAudit(stateDir, "trust", "user", target);
+  const files = readdirSync(dir).sort();
+  const rows = files.map(name => JSON.parse(readFileSync(join(dir, name), "utf8")));
+  let attempts = 0;
+  const observed: unknown[] = [];
+  const restart = () => createDaemonAuditRuntime({
+    event: e => {
+      if (++attempts === 2) return false;
+      observed.push(e);
+      return true;
+    },
+    notify: () => {}, openTurn: () => undefined, taskAttribution: () => ({ attribution: "unattributed" }),
+    opts: { stateDir } as import("../src/hub/daemon.ts").DaemonOptions,
+  });
+  expect(() => restart().drainCliAuditsNow()).toThrow("person operation audit event was not retained");
+  expect(readdirSync(dir).sort()).toEqual(files.slice(1));
+  const runtime = restart();
+  runtime.drainCliAuditsNow();
+  runtime.drainCliAuditsNow();
+  expect(observed).toEqual(rows.map(row => ({ type: "person_op", at: new Date(row.at).toISOString(), ...row.personOp })));
+  expect(readdirSync(dir)).toEqual([]);
+  expect(runtime.retainedCliAudits.size).toBe(0);
+});

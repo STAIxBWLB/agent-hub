@@ -195,7 +195,7 @@ export function personSteps(input: PersonStepInput, detail = false) {
       const within = h.at >= from;
       if (h.planDepartureInvalidated || h.planRevision || h.event === "done") active.delete("departure-accept");
       if (h.event === "spec acceptance carried" || h.event === "spec invalidated" || h.event === "lifecycle linked") active.delete("spec-accept");
-      if (h.event === "planned" || h.planRevision) active.delete("plan-review");
+      if (h.event === "planned" || h.planRevision && h.event !== "plan reviewed") active.delete("plan-review");
       const pending = hold(h);
       if (h.event === "ready held" && (h.withheld || typeof h.note !== "string") && within) unknown.add("hold start unknown");
       if (pending) {
@@ -226,10 +226,11 @@ export function personSteps(input: PersonStepInput, detail = false) {
         if (repeat === null && within) unknown.add(kind + " subject unknown");
         if (key === undefined) active.delete(kind);
         else active.set(kind,key);
-        // A receipt can authorize several operations. Only sibling writes of the same event, instant
-        // and subject share effort. Keep each affected task in the detail even for a shared batch.
-        const batch = actor === "conductor" && receipt(h.instructionReceipt) && key !== undefined
-          ? JSON.stringify([h.instructionReceipt,h.at,h.event,kind,key]) : undefined;
+        // The host execution identifies siblings, even if they were written in different milliseconds.
+        // Legacy rows can only be matched by a shared instant, receipt, operation and subject.
+        const use = h.instructionUse === undefined ? h.at : receipt(h.instructionUse) ? h.instructionUse : undefined;
+        const batch = actor === "conductor" && receipt(h.instructionReceipt) && use !== undefined && key !== undefined
+          ? JSON.stringify([h.instructionReceipt,use,h.event,kind,key]) : undefined;
         const incarnation = task.id + ":" + task.created;
         const first = batch && batches.get(batch);
         const count = first === undefined || first === incarnation;
