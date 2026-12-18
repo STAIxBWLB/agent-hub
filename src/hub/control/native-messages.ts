@@ -13,6 +13,7 @@ import { isClosedTaskState } from "../board.ts";
 import { personEnv } from "../child-process.ts";
 import { readClaudeLaunchProof } from "../claude-launch-proof.ts";
 import { claudeStateFile } from "../claude-state.ts";
+import { conductorMayDelegate } from "../conductor-access.ts";
 import { USER } from "../envelope.ts";
 import { SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts";
 import { isPlannerOnly } from "../instances.ts";
@@ -469,10 +470,12 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const studyHash = campaign?.hash;
       const screenedInputs = screened ? [receipt.args, JSON.stringify(argv), ...(campaign ? [JSON.stringify(campaign.contract)] : previousTitle ? [previousTitle] : [])] : [];
       let studyEffectStarted = false;
+      const conductorRefusal = `only the configured conductor may run the applying roadmap import; this peer is not that conductor, or the roles block names no single conductor. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the import reports its result in that terminal.`;
       const guarded = () => {
         current();
         conductor?.current();
         targets?.();
+        if ((form as ExactForm).importApply && !conductorMayDelegate(scope.config.roles, peer)) throw new InstructionRefusal(conductorRefusal);
         if (!instructedRuntimeReady(scope)) throw new InstructionRefusal(runtimeRefusal);
         if (screenedInputs.some(input => Buffer.byteLength(input) > SCREEN_MAX_BYTES || !scope.tasks.publicMetadataText(input))) throw new InstructionRefusal(screenRefusal);
         if (taskId !== undefined) { const task = scope.board.get(taskId); if (!task || task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) throw new InstructionRefusal("the command targets unavailable or private work; run the command in a terminal"); }

@@ -7,7 +7,9 @@ import { SCREEN_TIMEOUT_MS } from "./screen-deadline.ts";
 export const INSTRUCTION_CHILD_TIMEOUT_MS = 30_000;
 /** #2254: an applying roadmap import reads two GitHub page sets, screens each new milestone and writes them, under the op's own 60 s bound. */
 export const INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS = 55_000;
-export const INSTRUCTION_CONTROL_TIMEOUT_MS = Math.max(INSTRUCTION_CHILD_TIMEOUT_MS, INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS) + 3 * SCREEN_TIMEOUT_MS + 5_000;
+export const INSTRUCTION_CONTROL_TIMEOUT_MS = INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000;
+/** The applying import's own control round: its longer child plus the same screening and overhead allowance. */
+export const INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS = INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000;
 
 /** Parse only the explicit skill's `run` form; no shell syntax or implicit quoting is accepted. */
 export function parseExactInstruction(args: string): string[] | undefined {
