@@ -70,7 +70,7 @@ import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirr
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
 import { personOrConductor, CONDUCTOR_RUN, type PersonStepPorts } from "./sdlc-person-step.ts";
-import { AREV_REVIEWER, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
+import { AREV_REVIEWER, arevApproval, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
 import { loadRoleCatalog, taskRole, taskRoleText, type RoleCatalog } from "./roles.ts";
@@ -122,7 +122,7 @@ import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
 import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord, type OfflineEpisode } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
-import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
+import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcReceipt, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { SkillObserver } from "./skill-observer.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 import { StudyDomain, type StudyHost } from "./tasks-study.ts";
@@ -5587,7 +5587,8 @@ export class Tasks {
     if (this.planIdentity(current) !== this.planIdentity(task) || current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed during lifecycle readback");
     this.capturePlanRead(current, evidence);
     return sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
-      config.mode !== "off" ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, integrity, evalResult, this.securityView(current, evidence), this.readbackView(current, edit));
+      config.mode !== "off" ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, integrity, evalResult, this.securityView(current, evidence), this.readbackView(current, edit),
+      this.arevApproved(current, config, current.sdlc, evidence));
   }
 
   /** #481 S1: only build work starts from an accepted spec. */
@@ -5614,6 +5615,13 @@ export class Tasks {
 
   /** The eval record the last approval-time lifecycle read produced for a task; consumed by the verdict that follows it. */
   private readonly evalRecords = new Map<number, string>();
+  private arevApproved(task: Task, config: SdlcConfig, receipt?: SdlcReceipt, evidence?: PrEvidence): boolean {
+    if (config.githubReview !== "arev" || !evidence?.reviewAbsent || !receipt?.repo || !receipt.pr
+      || receipt.reviewedHead !== evidence.head || this.isPii(task) || !task.owner) return false;
+    const root = this.d.executionRoot ? this.d.executionRoot(task.owner) : this.d.cwd;
+    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr);
+  }
+
   private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<PrEvidence | undefined> {
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     if (config.mode === "off") return;
@@ -5655,15 +5663,16 @@ export class Tasks {
     if (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || current.state !== task.state || this.isPii(current) !== this.isPii(task)) return;
     this.capturePlanRead(current, evidence);
     const planReport = this.planReport(current, evidence);
-    const status = sdlcStatus(config, receipt, evidence, this.workflowView(current), undefined, this.isPii(current) ? [] : findings ?? this.reviewFindingSets(current), current.refs.commit, planReport, integrity, evalResult, this.securityView(current, evidence, transition === "approval" ? securityPass : undefined));
+    const status = sdlcStatus(config, receipt, evidence, this.workflowView(current), undefined, this.isPii(current) ? [] : findings ?? this.reviewFindingSets(current), current.refs.commit, planReport, integrity, evalResult, this.securityView(current, evidence, transition === "approval" ? securityPass : undefined),
+      undefined, transition === "approval" && this.arevApproved(current, config, receipt, evidence));
     // #481 S5: review entry keeps the eval gate's own blockers (its check, and in enforce its evidence gaps), like the premature-review rule does for the ordinary required checks.
     const evalNames = evalRequiredChecks(config, evidence).filter(name => !config.requiredChecks.includes(name));
     const evalBlocker = (blocker: string) => evalNames.some(name => blocker.startsWith(`required check ${name}:`)) || evalGapBlockers(status.evalGate).includes(blocker);
     const approvalDeferral = draftApproval?.ready === true && draftApproval.draftApprovalEligible === true && evidence?.unresolved === 0;
     const blockers = transition === "review" ? [...new Set([...status.blockers.filter(blocker => ["lifecycle stage definition unknown", "issue identity missing", "PR identity missing", "current PR evidence unknown", "PR is not open", "local gate on current head missing or failed"].includes(blocker) || blocker.startsWith("test integrity:") || evalBlocker(blocker)), ...(status.entry ?? []), ...(status.exit ?? [])])] : status.blockers.filter(blocker => !approvalDeferral || !(
       blocker === "required check check (macos-latest): not successful on current head"
-      || blocker === "GitHub review approval missing or changes requested" && evidence?.review !== "changes_requested"
-      || blocker === "review requests pending or unknown" && evidence?.pendingReviews !== null
+      || config.githubReview !== "arev" && blocker.startsWith("GitHub review ") && evidence?.review !== "changes_requested"
+      || config.githubReview !== "arev" && blocker === "review requests pending or unknown" && evidence?.pendingReviews !== null
     ));
     if (config.mode === "enforce" && blockers.length) throw new PreEffectToolRefusal(`task #${task.id}: SDLC ${transition} blocked: ${blockers.join("; ")}`);
     // #481 S5: the recorded pass rate and suite version ride the approval note; a code-only PR, an unconfigured gate or an unreported value records nothing.
