@@ -1,0 +1,94 @@
+import type { HistoryEntry, Task } from "./board-types.ts";
+import { HUB, USER, type PeerId } from "./envelope.ts";
+import type { HubRounds } from "./review-ledger.ts";
+import type { EscalationEligibility } from "./escalation.ts";
+
+interface ReviewStop {
+  task: number;
+  created: number;
+  head: string;
+  pr?: number;
+  repo?: string;
+  round: number;
+  record?: string;
+}
+
+interface EscalationWait {
+  owner: PeerId;
+  head?: string;
+  branch?: string;
+  pr?: number;
+  repo?: string;
+  round: number;
+  skipped: EscalationEligibility["skipped"];
+}
+
+export interface ReviewHistory {
+  reviewStop?: ReviewStop;
+  reviewRelease?: ReviewStop;
+  escalationWaiting?: EscalationWait;
+}
+
+export const HOST_REVIEW_CONTROL = Symbol("host review control");
+export type ReviewControl = { authority: typeof HOST_REVIEW_CONTROL } & (
+  { stop: ReviewStop } | { release: ReviewStop } | { waiting: EscalationWait }
+);
+
+function sameStop(a: ReviewStop, b: ReviewStop): boolean {
+  return a.task === b.task && a.created === b.created && a.head === b.head && a.pr === b.pr
+    && a.repo === b.repo && a.round === b.round && a.record === b.record;
+}
+
+function bound(task: Task, stop: ReviewStop): boolean {
+  return stop.task === task.id && stop.created === task.created
+    && stop.head === (task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead)
+    && stop.pr === task.sdlc?.pr && stop.repo === (task.sdlc?.repo ?? task.refs.repo);
+}
+
+/** Replay the typed pair. A new head or a later reopen is never a disposition. */
+export function activeReviewStop(task: Task): ReviewStop | undefined {
+  let active: ReviewStop | undefined;
+  for (const h of task.history) {
+    const stop = h.reviewStop;
+    if (!active && stop && stop.task === task.id && stop.created === task.created
+      && (h.event === "changes_requested" || h.event === "review stopped" && h.by === HUB)) active = stop;
+    if (active && h.event === "review released" && h.by === USER && h.reviewRelease && sameStop(active, h.reviewRelease)) active = undefined;
+  }
+  return active;
+}
+
+export function stopDecision(task: Task, rounds: HubRounds | undefined): ReviewControl | undefined {
+  if (!rounds || !(rounds.stop || rounds.latched) || activeReviewStop(task)) return;
+  const head = task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead;
+  if (!head || !/^[a-f0-9]{40}$/.test(head)) throw new Error("review stop needs the filed head");
+  return { authority: HOST_REVIEW_CONTROL, stop: { task: task.id, created: task.created, head,
+    pr: task.sdlc?.pr, repo: task.sdlc?.repo ?? task.refs.repo, round: rounds.round, record: rounds.record } };
+}
+
+export function waitingEscalation(task: Task): EscalationWait | undefined {
+  const last = task.history.findLast(h => h.escalationWaiting || h.owner !== undefined
+    || h.reviewStop || ["approved", "done", "done (checking)", "cancelled", "changes_requested"].includes(h.event));
+  const wait = last?.escalationWaiting;
+  return wait && last?.by === HUB && wait.owner === task.owner && ["proposed", "in_progress", "changes_requested"].includes(task.state) ? wait : undefined;
+}
+
+/** Board writes never accept these fields through free-form extra or a caller's event name. */
+export function reviewHistory(task: Task, by: PeerId, event: string, patch: Partial<Task>, revision: number | undefined,
+  control: ReviewControl | undefined, extra: Partial<HistoryEntry>): ReviewHistory {
+  const reserved = ["review stopped", "review released", "escalation waiting", "escalation reasons"].includes(event);
+  if (extra.reviewStop || extra.reviewRelease || extra.escalationWaiting) throw new Error("review history is host-only");
+  if (!control && !reserved) return {};
+  if (control?.authority !== HOST_REVIEW_CONTROL || revision !== task.history.length) throw new Error("review control needs host authority and the current task revision");
+  const active = activeReviewStop(task);
+  if ("stop" in control) {
+    const stop = control.stop;
+    if (!active && bound(task, stop) && Number.isSafeInteger(stop.round) && stop.round > 0 && /^[a-f0-9]{40}$/.test(stop.head)
+      && (event === "changes_requested" && patch.state === event && !extra.evidenceOnly
+        || event === "review stopped" && by === HUB && task.state === "changes_requested" && task.history.at(-1)?.event === "changes_requested")) return { reviewStop: stop };
+  } else if ("release" in control) {
+    if (event === "review released" && by === USER && active && bound(task, active) && sameStop(active, control.release)
+      && !Object.keys(patch).length) return { reviewRelease: active };
+  } else if (by === HUB && !active && (event === "escalation waiting" || event === "escalation reasons")
+    && control.waiting.owner === (patch.owner ?? task.owner)) return { escalationWaiting: control.waiting };
+  throw new Error("review control does not match the task, PR, head or round");
+}
