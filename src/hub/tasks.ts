@@ -4765,7 +4765,9 @@ export class Tasks {
     if (isClosedTaskState(task.state)) throw new PreEffectToolRefusal("closed work is final");
     const checkRevision = (row: Task) => {
       const current = row.planningRevision ?? 0;
-      if (current !== revision) throw new PreEffectToolRefusal(this.isPii(row) ? "planning revision changed" : `planning revision changed: current is ${current}`);
+      if (current === revision) return;
+      if (this.isPii(row)) throw new PreEffectToolRefusal("planning revision changed");
+      throw new PreEffectToolRefusal(`planning revision changed: current is ${current}. Read hub_planner_groom or hub_task_show before retrying hub_plan_review.`);
     };
     checkRevision(task);
     let scope: CostPlan;
