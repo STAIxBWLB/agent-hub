@@ -7,12 +7,14 @@ import { Bus } from "../src/hub/bus.ts";
 import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
+import { sdlcMessage } from "../src/hub/control/sdlc-messages.ts";
+import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 const A = "a".repeat(40), B = "b".repeat(40), closes: (() => void)[] = [];
 afterEach(() => { for (const close of closes.splice(0).reverse()) close(); });
-function rig(mode: "off" | "advise" | "enforce" = "enforce") {
+function rig(mode: "off" | "advise" | "enforce" = "enforce", roles?: TasksDeps["roles"]) {
  const cwd=mkdtempSync(join(tmpdir(),"ahub-plan-conformance-")),board=new Board(join(cwd,"hub.db")),bus=new Bus({batchMs:0}), routing=loadRouting(cwd);
  const state={mode,head:A,paths:["src/a.ts","src/extra.ts"],complete:true,changeType:"MODIFIED",queueList:false, calls:[] as string[][],gate:undefined as Promise<void>|undefined};
- const deps: TasksDeps={cwd,project:"fixture",repository:"o/r",board,bus,routing:()=>routing,notify:()=>{},sdlc:{config:()=>sdlcConfig({mode:state.mode,required_checks:["gate"]}),gh:async args=>{
+ const deps: TasksDeps={cwd,roles,project:"fixture",repository:"o/r",board,bus,routing:()=>routing,notify:()=>{},sdlc:{config:()=>sdlcConfig({mode:state.mode,required_checks:["gate"]}),gh:async args=>{
  state.calls.push(args); await state.gate;
  if(state.queueList && args[0]==="pr" && args[1]==="list")return {code:0,stdout:JSON.stringify([{number:2,headRefOid:state.head,baseRefName:"main",baseRefOid:A}])};
  const issueArg=args.find(arg=>arg.startsWith("issue="));
@@ -261,4 +263,46 @@ test("#1403 an exclusion inside a broad plan is a departure in status and queue"
  r.board.update(r.id,"codex","accepted",{plan:{paths:["src"],out_of_scope:["src/private"]}});
  expect((await r.tasks.lifecycleStatus(r.id) as any).planConformance).toMatchObject({state:"departure",outside:["src/private/a.ts"]});
  expect((await r.tasks.deliveryQueue("o/r")).rows[0]?.planConformance?.[0]).toMatchObject({state:"departure",outside:1});
+});
+
+function conductorRig() {
+  const roles: Record<string, string[]> = { claude: ["conductor"] };
+  const r = rig("enforce", roles);
+  const scope = { config: { roles }, turns: new Map(), contextPii: () => false, operationalCurrent: () => () => {}, taskOpsInFlight: 0, tasks: r.tasks } as unknown as DaemonScope;
+  const accept = () => new Promise<Record<string, unknown>>(reply => {
+    const c = { role: "tools", peer: "claude" } as const;
+    sdlcMessage(scope, { sock: { data: c, readyState: 1 }, c, reply,
+      msg: { op: "accept-departure", id: r.id, head: A, reason: "required companion" } } as unknown as ControlMessage);
+  });
+  return { ...r, accept, roles };
+}
+
+test("#2309 a dedicated conductor acceptance is consumed by status and the approval gate at the same head", async () => {
+  const r = conductorRig();
+  expect(await r.accept()).toEqual({ ok: true });
+  expect(r.board.get(r.id)!.history.at(-1)).toMatchObject({ by: "claude", event: "plan departure accepted" });
+  expect(await r.tasks.lifecycleStatus(r.id)).toMatchObject({ planConformance: { state: "departure", accepted: true } });
+  expect((await r.tasks.review("user", r.id, "approved", undefined, undefined, A)).state).toBe("approved");
+});
+
+test("#2309 unchanged filenames cannot revive a conductor acceptance after head drift or restart", async () => {
+  const r = conductorRig();
+  expect(await r.accept()).toEqual({ ok: true });
+  r.state.head = B;
+  await expect(r.tasks.review("user", r.id, "approved", undefined, undefined, A)).rejects.toThrow();
+  r.state.head = A;
+  await expect(new Tasks(r.deps).review("user", r.id, "approved", undefined, undefined, A)).rejects.toThrow(/plan conformance/i);
+});
+
+test("#2309 revocation while reading the PR cannot authorize a conductor departure", async () => {
+  const r = conductorRig(), before = r.board.get(r.id);
+  const pending = Promise.withResolvers<void>();
+  r.state.gate = pending.promise;
+  const reply = r.accept();
+  const began = r.state.calls.length;
+  r.roles.claude = [];
+  pending.resolve();
+  expect(await reply).toMatchObject({ ok: false });
+  expect(began).toBeGreaterThan(0);
+  expect(r.board.get(r.id)).toEqual(before);
 });
