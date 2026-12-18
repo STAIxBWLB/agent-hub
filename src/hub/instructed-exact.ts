@@ -22,9 +22,25 @@ export function instructedMode(value: unknown): "off" | "exact" | "intent" {
   throw new Error("instructed.mode must be off, exact or intent");
 }
 
+/** `start=YYYY-MM-DD`, `cut=...`, `ship=...` (each once, a real calendar day or `none`) to the release fields the hub validates. Undefined for anything else. */
+function releaseDates(words: readonly string[]): Record<string, number | null> | undefined {
+  const keys: Record<string, string> = { start: "plannedStart", cut: "cut", ship: "ship" }, out: Record<string, number | null> = {};
+  if (words.length < 1 || words.length > 3) return;
+  for (const word of words) {
+    const m = /^(start|cut|ship)=(\d{4}-\d{2}-\d{2}|none)$/.exec(word);
+    if (!m || Object.hasOwn(out, keys[m[1]!]!)) return;
+    if (m[2] === "none") { out[keys[m[1]!]!] = null; continue; }
+    const at = Date.parse(`${m[2]}T00:00:00Z`);
+    if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== m[2]) return;
+    out[keys[m[1]!]!] = at;
+  }
+  return out;
+}
+
 const word_ok = (w: string): boolean => /^[A-Za-z0-9][A-Za-z0-9 ._,:()\/'-]{0,199}$/.test(w);
 
-export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; study?: { id: string; revision: number } }
+/** `launch` replaces `argv` for the child only (operands normalized from the typed words); the receipt still binds `argv`. */
+export interface ExactForm { argv: string[]; launch?: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; study?: { id: string; revision: number } }
 
 /** Closed, syntax-checked forms only. New and unclassified forms never inherit authority. */
 export function exactForm(argv: readonly string[]): ExactForm | undefined {
@@ -81,26 +97,19 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
   if (command === "model") {
     try { const model = parseModelCommand(argv.slice(1)); if ((model.op === "set" || model.op === "clear") && model.peer) return { argv: [...argv], targetPeer: model.peer }; } catch { return; }
   }
-  // #2257: the person types one goal or release action, with its exact operands, in the conductor's own session. Operand shapes are closed here; no shared goal, force take or free flag.
-  if (command === "goal" && (sub === "new" || sub === "state" || sub === "done" || sub === "take")) {
-    const word = /^[A-Za-z0-9][A-Za-z0-9 ._,:()\/'-]{0,199}$/, id = /^(?:goal:)?[a-f0-9]{8,32}$/;
-    if (sub === "new") {
-      const title: string[] = [];
-      for (let i = 0; i < tail.length; i++) {
-        const word_ = tail[i]!;
-        if (word_ === "--milestone" || word_ === "--depends") { const value = tail[++i]; if (!value || value.startsWith("--") || !(word_ === "--depends" ? id.test(value) : word.test(value))) return; }
-        else if (word_.startsWith("--") || !word.test(word_)) return;
-        else title.push(word_);
-      }
-      return title.length && tail.length <= 40 ? { argv: [...argv] } : undefined;
-    }
-    if (sub === "state") return tail.length === 2 && id.test(tail[0]!) && ["open", "active", "blocked", "done", "dropped"].includes(tail[1]!) ? { argv: [...argv] } : undefined;
-    return tail.length === 1 && id.test(tail[0]!) ? { argv: [...argv] } : undefined;
-  }
+  // #2257: the person types one board release action, with its exact operands, in the conductor's own session. Operand shapes are closed here. A multiword goal and the planned dates
+  // are written without quotes (`release plan <name> <revision> start=2026-01-05 cut=2026-02-01 ship=none`) and normalized into the CLI's operands for launch only; the typed words stay the bound instruction.
   if (command === "release" && ["new", "plan", "activate", "freeze", "ship", "drop"].includes(sub ?? "")) {
     const name = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, count = /^\d{1,9}$/;
-    if (sub === "new") return tail.length >= 3 && name.test(tail[0]!) && count.test(tail[tail.length - 1]!) && tail.slice(1, -1).every(w => w && !w.startsWith("--") && word_ok(w)) ? { argv: [...argv] } : undefined;
-    if (sub === "plan") return tail.length === 3 && name.test(tail[0]!) && count.test(tail[1]!) && tail[2]!.length <= 400 && /^\{[A-Za-z0-9":,. _-]*\}$/.test(tail[2]!) ? { argv: [...argv] } : undefined;
+    if (sub === "new") {
+      const goal = tail.slice(1, -1), text = goal.join(" ");
+      return tail.length >= 3 && name.test(tail[0]!) && count.test(tail[tail.length - 1]!) && text.length <= 1000 && goal.every(w => w && !w.startsWith("--") && word_ok(w))
+        ? { argv: [...argv], launch: ["release", "new", tail[0]!, text, tail[tail.length - 1]!], screen: true } : undefined;
+    }
+    if (sub === "plan") {
+      const dates = tail.length >= 3 && name.test(tail[0]!) && count.test(tail[1]!) ? releaseDates(tail.slice(2)) : undefined;
+      return dates ? { argv: [...argv], launch: ["release", "plan", tail[0]!, tail[1]!, JSON.stringify(dates)] } : undefined;
+    }
     return tail.length === 2 && name.test(tail[0]!) && count.test(tail[1]!) ? { argv: [...argv] } : undefined;
   }
   // #2253: the person confirms the exact plan digest and the named documents in the conductor's own session; the argv is what they typed, so both are bound by the receipt.

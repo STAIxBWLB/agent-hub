@@ -1,26 +1,23 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MemoryStore, memoryProjectKey } from "@staix/agent-mem";
-import { withAgentAttribution } from "../src/cli/agent-attribution.ts";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
-import { goalCommand } from "../src/cli/memory.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
-import { conductorLocalOperation, conductorOperation } from "../src/hub/operational-authority.ts";
-import { realPath } from "../src/hub/project.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 
-// #2257: the instructed conductor carries a goal through a release plan without the planner role, as itself, and never gains a force take or a shared goal.
+// #2257: the instructed conductor manages the board release plan without the planner role, as itself. Goal writes are #2321.
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanups.splice(0).reverse()) fn(); });
 
-function rig() {
+function rig(screen?: () => Promise<void>) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-planning-2257-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   const roles = { claude: ["conductor"], kimi: ["planner"], codex: ["implementer"] };
-  const tasks = new Tasks({ cwd, board, bus, roles, project: "fixture", notify: () => {}, wipLimit: () => 1, routing: () => loadRouting(cwd) });
+  const tasks = new Tasks({ cwd, board, bus, roles, project: "fixture", notify: () => {}, wipLimit: () => 1,
+    routing: () => { const base = loadRouting(cwd); return screen ? { ...base, signals: { ...base.signals, pii_screen: "local" as const } } : base; },
+    ...(screen ? { piiScreen: async () => { await screen(); return { label: "clear" as const, ms: 0 }; } } : {}) });
   cleanups.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
   return { board, tasks };
 }
@@ -52,34 +49,58 @@ test("#2257 AC2: another peer, a stale revision and a private turn have no deleg
   expect(JSON.stringify(r.board.releases())).toBe(before);
 });
 
-test("#2257 the agent shell keeps release and goal writes as instructed exact forms, never a self-run conductor form", () => {
-  for (const sub of ["new", "plan", "activate", "freeze", "ship", "drop"]) expect(classifyPeerCommand("release", [sub, "next", "0"])).toBe("console");
-  for (const sub of ["new", "state", "done", "take"]) { expect(conductorOperation("goal", [sub, "x", "y"])).toBeUndefined(); expect(classifyPeerCommand("goal", [sub, "x", "y"])).toBe("console"); expect(conductorLocalOperation(`goal ${sub}`)).toBe(false); }
+test("#2257 the agent shell keeps release writes as instructed exact forms, never a self-run conductor form", async () => {
+  const { classifyPeerCommand } = await import("../src/cli/identity.ts");
+  const { conductorOperation } = await import("../src/hub/operational-authority.ts");
+  for (const sub of ["new", "plan", "activate", "freeze", "ship", "drop"]) { expect(classifyPeerCommand("release", [sub, "next", "0"])).toBe("console"); expect(conductorOperation("release", [sub, "next", "0"])).toBeUndefined(); }
   expect(classifyPeerCommand("release", ["list"])).toBe("allowed");
-  expect(classifyPeerCommand("goal", ["take", "x", "--force"])).toBe("console");
+  expect(classifyPeerCommand("goal", ["take", "x", "--force"])).toBe("console"); // goal forms behave as on main (#2321)
 });
 
-test("#2257 AC1: the conductor's goal write is recorded as the agent and its peer, not the person", async () => {
-  const home = realPath(mkdtempSync(join(tmpdir(), "ahub-goal-2257-"))), cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-goal-2257-cwd-")));
-  mkdirSync(join(cwd, ".agenthub")); writeFileSync(join(cwd, ".agenthub", "config.json"), "{}\n");
-  const store = new MemoryStore({ home, deferPromotions: true });
-  cleanups.push(() => { store.close(); rmSync(home, { recursive: true, force: true }); rmSync(cwd, { recursive: true, force: true }); });
-  expect(memoryProjectKey(cwd)).toBeTruthy();
-  const out = await withAgentAttribution("claude", cwd, () => goalCommand(["new", "plan the next release"], cwd, { store, person: false }));
-  expect(out).toContain("created");
-  const rows = ["log", "local"].flatMap(dir => { try { return readdirSync(join(store.dir, dir)).filter(name => name.endsWith(".jsonl")).flatMap(name => readFileSync(join(store.dir, dir, name), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { op: string; actor?: string })); } catch { return []; } });
-  const written = rows.filter(row => row.op === "goal");
-  expect(written.length).toBeGreaterThan(0);
-  expect(written.every(row => row.actor === "agent")).toBe(true);
+test("#2257 an instruction revoked while the privacy screen is pending leaves no release behind", async () => {
+  let revoked = false, leave!: () => void;
+  const held = new Promise<void>(resolve => { leave = resolve; });
+  const r = rig(async () => { await held; });
+  const current = () => { if (revoked) throw new Error("instruction authority revoked"); };
+  const creating = r.tasks.conductorStep("claude", "create a release planning row", "ahub release new", () => r.tasks.newRelease("claude", { name: "stopped", goal: "ship the plan", order: 1 }), current);
+  revoked = true; leave();
+  await expect(creating).rejects.toThrow("revoked");
+  expect(r.board.releases()).toEqual([]);
+  // The same step with a live instruction lands.
+  const live = await r.tasks.conductorStep("claude", "create a release planning row", "ahub release new", () => r.tasks.newRelease("claude", { name: "kept", goal: "ship the plan", order: 1 }), () => {});
+  expect(live.planner).toBe("claude");
 });
 
-test("#2257 exact forms close the goal and release operand shapes", async () => {
+test("#2257 a revoked instruction cannot change an existing release either", async () => {
+  const r = rig(), release = await r.tasks.newRelease("user", { name: "next", goal: "ship the plan", order: 1 });
+  await expect(r.tasks.conductorStep("claude", "change a release plan", "ahub release plan", async () => r.tasks.changeRelease("claude", { id: release.id, revision: release.revision, state: "active" }), () => { throw new Error("instruction authority revoked"); })).rejects.toThrow("revoked");
+  expect(r.board.release(release.id)?.state).toBe("planning");
+});
+
+test("#2257 the conductor reads the plan through its scoped read while hub_release_list stays planner-only", async () => {
+  const r = rig(), release = await r.tasks.newRelease("user", { name: "next", goal: "ship the plan", order: 1 });
+  expect(() => r.tasks.releaseList("claude")).toThrow("planning requires a person or configured planner role");       // the tool: same non-planner peer
+  const rows = r.tasks.releasePlan("claude");
+  expect(rows.map(row => row.name)).toEqual(["next"]);
+  for (const key of ["train", "tasks", "planner", "afterCut"]) expect(rows[0]).not.toHaveProperty(key);
+  expect(r.tasks.releaseList("kimi")[0]).toHaveProperty("tasks");                                                      // a planner keeps the full list
+  expect(r.tasks.releasePlan("kimi")[0]).toHaveProperty("tasks");
+  expect(() => r.tasks.releasePlan("codex")).toThrow("planning requires a person or configured planner role");        // another peer reads nothing
+  expect(rows[0]!.id as number).toBe(release.id);
+});
+
+test("#2257 exact forms: dates and a multiword goal are expressible, normalized for launch, screened and closed", async () => {
   const { exactForm } = await import("../src/hub/instructed-exact.ts");
-  expect(exactForm(["goal", "new", "plan", "the", "release", "--milestone", "m1"])).toBeDefined();
-  expect(exactForm(["goal", "state", "deadbeef01", "active"])).toBeDefined();
-  expect(exactForm(["goal", "take", "deadbeef01", "--force"])).toBeUndefined();
-  expect(exactForm(["goal", "new", "x", "--shared"])).toBeUndefined();
-  expect(exactForm(["goal", "state", "zz", "active"])).toBeUndefined();
+  const created = exactForm(["release", "new", "next", "ship", "the", "plan", "2"]);
+  expect(created).toMatchObject({ screen: true, launch: ["release", "new", "next", "ship the plan", "2"] });
+  const dated = exactForm(["release", "plan", "next", "3", "start=2026-12-20", "ship=none"]);
+  expect(JSON.parse(dated!.launch![4]!)).toEqual({ plannedStart: Date.UTC(2026, 11, 20), ship: null });
+  expect(dated!.argv).toEqual(["release", "plan", "next", "3", "start=2026-12-20", "ship=none"]); // the receipt binds what was typed
+  for (const bad of [["start=2026-02-30"], ["start=2026-12-20", "start=2026-12-21"], ["when=2026-12-20"], ["start=20261220"], []])
+    expect(exactForm(["release", "plan", "next", "3", ...bad])).toBeUndefined();
+  expect(exactForm(["release", "plan", "next", "3", '{"cut":1}'])).toBeUndefined();
   expect(exactForm(["release", "freeze", "next", "3"])).toBeDefined();
   expect(exactForm(["release", "ship", "next", "3", "--force"])).toBeUndefined();
+  for (const goal of [["goal"], ["--x", "y"]]) expect(exactForm(["release", "new", "next", ...goal, "2"])?.launch?.[3] ?? "").not.toContain("--x");
+  for (const form of [["goal", "new", "x"], ["goal", "take", "deadbeef01"]]) expect(exactForm(form)).toBeUndefined();   // goal forms are not instructed here (#2321)
 });

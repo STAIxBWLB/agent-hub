@@ -352,6 +352,8 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
     if (msg.op === "hub_ask_answer" && (c.toolsOwner || c.externalOwner)) return void reply({ t: "task", ok: false, error: "delegated runs cannot record person answers; use ahub console" });
     if (c.toolsOwner && !IMPLEMENTER_HUB_TOOL_NAMES.includes(String(msg.op))) return void reply({ t: "task", ok: false, error: "tool is not available to this Claude implementer child" });
     if (ds.recoveryActive() && ds.recoveryPhase !== "preparing" && String(msg.op) !== "hub_checkpoint") return void reply({ t: "task", ok: false, error: msg.op === "hub_visual" || msg.op === "hub_visual_show" ? ds.visualOperational("recovery").message : "recovery is holding mutations" });
+    // #2257: a release write exists only inside the person's instructed step (`sdlc` step message); an ordinary tools connection has no delegated effect, instructed mode on or off.
+    if (c.role === "tools" && (msg.op === "release_new" || msg.op === "release_change")) return void reply({ t: "task", ok: false, error: `${msg.op} is a console command; the person runs it in a terminal, or types it to the configured conductor in its own session` });
     if (c.role === "tools" && c.peer && Object.hasOwn(CONDUCTOR_TASK_OPS, String(msg.op))) {
       // #933: a console task op the conductor may run: admitted (role recheck and one audit row) before Tasks sees it; Tasks asks `operational` again.
       let current: () => void;

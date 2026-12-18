@@ -579,7 +579,7 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
   try {
     if ((cmd === "sdlc" || cmd === "release" && process.env.AGENTHUB_INSTRUCTED_IPC === "1") && SDLC_STEP_TOOLS.has(op)) {
       const reply = await hub.request({ t: "sdlc", op: "step", tool: op, args: a }, timeoutMs);
-      if (!reply.ok) { if (throwOnError) throw new Error(reply.error); fail(`${reply.error}; run ahub sdlc status <task> to see where it stands`); }
+      if (!reply.ok) { if (throwOnError) throw new Error(reply.error); fail(`${reply.error}; ${op.startsWith("release_") ? "run ahub release show <name> or ahub release list to see where it stands" : "run ahub sdlc status <task> to see where it stands"}`); }
       return String(reply.text);
     }
     if (op === "hub_task_cancel" && !hub.features.includes("task_cancel")) fail("this daemon does not support task cancellation; upgrade it first");

@@ -876,6 +876,7 @@ export class Tasks {
       plan: (...args) => host.d.board.plan(...args),
       isPerson: by => host.isPerson(by),
       isConductorRead: by => host.configuredManualConductor(by),
+      stepCurrent: by => host.stepCurrent(by),
       plannerWriteAuthority: (...args) => host.plannerWriteAuthority(...args),
       planningAuthority: (...args) => host.planningAuthority(...args),
       planningRecorded: change => host.planningRecorded(change),
@@ -2038,13 +2039,16 @@ export class Tasks {
   }
 
   /** #2248: the one conductor whose person-instructed `ahub sdlc` step is running in this async chain. Nothing else (a tool call, another request) sees it. */
-  private readonly instructedStep = new AsyncLocalStorage<PeerId>();
+  private readonly instructedStep = new AsyncLocalStorage<{ by: PeerId; current?: () => void }>();
   /** The person, or the configured conductor inside its own person-instructed step. */
-  isPerson(by: PeerId): boolean { return by === USER || this.instructedStep.getStore() === by; }
-  /** #2248: runs one person-instructed step. The person runs it as is. The conductor gets the person's authority for this call chain only, and its own id stays the actor. */
-  async conductorStep<T>(by: PeerId, step: string, command: string, run: () => Promise<T>): Promise<T> {
-    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(by, run);
+  isPerson(by: PeerId): boolean { return by === USER || this.instructedStep.getStore()?.by === by; }
+  /** #2248: runs one person-instructed step. The person runs it as is. The conductor gets the person's authority for this call chain only, and its own id stays the actor.
+   *  #2257: `current` rechecks the live instruction; a write calls `stepCurrent` right before it lands, so an instruction revoked while a check was pending has no effect. */
+  async conductorStep<T>(by: PeerId, step: string, command: string, run: () => Promise<T>, current?: () => void): Promise<T> {
+    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run({ by, ...(current ? { current } : {}) }, run);
   }
+  /** Throws when the instruction this step runs under is no longer current. A no-op for the person and for a step without a live instruction. */
+  stepCurrent(by: PeerId): void { const step = this.instructedStep.getStore(); if (step?.by === by) step.current?.(); }
 
   private planningAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
     requireLocalTaskPeer(by);
@@ -2441,6 +2445,8 @@ export class Tasks {
   roadmapReject(by: PeerId, rawId: unknown): MilestoneSuggestion { return this.roadmapPlan.roadmapReject(by, rawId); }
   async roadmapImportGitHub(by: PeerId, input: { repo?: unknown; apply?: unknown } = {}, run?: SdlcGh): Promise<{ repo: string; apply: boolean; partial: boolean; milestones: { number: number; title: string; milestone: number | null; action: "create" | "exists"; issues: string[]; newLinks: number }[]; created: number; linked: number; withheld: number; }> { return this.roadmapPlan.roadmapImportGitHub(by, input, run); }
   releaseList(by: PeerId): Record<string, unknown>[] { return this.release.releaseList(by); }
+  /** #2257: `ahub release list`; the conductor without the planner role reads the public fields only. */
+  releasePlan(by: PeerId): Record<string, unknown>[] { return this.release.releasePlan(by); }
 
   async planBacklog(by: PeerId, input: { id: number; revision: number; fields?: unknown; reason: string }): Promise<Task> { return this.backlog.planBacklog(by, input); }
 

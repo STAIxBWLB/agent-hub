@@ -8,7 +8,6 @@ import { requestCancelMessage, permissionFailureProbeMessage, permissionRequestM
 import { boardRevision, conductorOperational, goalLink, guidanceMessage, guidanceProbeMessage, lineageMessage, reviewBlob, reviewCommentWrite, reviewCommentsRead, taskCatalogRole, taskHandoff, taskHandoffByKey, taskHandoffEvent, taskHandoffStates, taskMessage } from "./board-messages.ts";
 import { piReceiptsMessage } from "./pi-receipts.ts";
 import { sdlcMessage } from "./sdlc-messages.ts";
-import { goalMessage } from "./goal-messages.ts";
 import { specsStampMessage } from "./specs-stamp-messages.ts";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
 
@@ -40,7 +39,6 @@ const handlers = Object.freeze({
   tail: tailMessage,
   ui: uiMessage,
   sdlc: sdlcMessage,
-  goal: goalMessage,
   specs: specsStampMessage,
   room: roomMessage,
   status: statusMessage,

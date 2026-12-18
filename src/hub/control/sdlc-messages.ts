@@ -309,8 +309,11 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
     // #2248: spec and plan-departure acceptance are the person's steps, also run by the one configured conductor on the person's instruction.
     const personStep = msg.op === "accept" || msg.op === "accept-departure" || msg.op === "step";
     // #2257: a release write the person typed to the conductor (the instructed exact form) arrives on the daemon-spawned child's console connection; the actor is the conductor named by that live instruction, never the console user.
-    const instructedRelease = personStep && msg.op === "step" && (msg.tool === "release_new" || msg.tool === "release_change") && c.role === "console" && c.instructed && instructedExecution.getStore() === c.instructed && c.instructed.active
+    const releaseTool = msg.op === "step" && (msg.tool === "release_new" || msg.tool === "release_change");
+    const instructedRelease = personStep && releaseTool && c.role === "console" && c.instructed && instructedExecution.getStore() === c.instructed && c.instructed.active
       && conductorPeer(scope.config.roles) === c.instructed.peer && !scope.turns.get(c.instructed.peer)?.private && !scope.contextPii(c.instructed.peer) ? c.instructed : undefined;
+    // A release write runs only under a live exact instruction in the conductor's own session. A tools connection, or an instructed child whose conductor check failed, is refused here and never becomes the console user.
+    if (releaseTool && !instructedRelease && (c.role !== "console" || c.instructed)) return void reply({ ok: false, error: "a release change needs the person's instruction to the configured conductor in its own session; ask the person to type the exact ahub release command there, or run it in a terminal" });
     const stepAsker = instructedRelease ? instructedRelease.peer : c.role === "console" ? USER : personStep && c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
     const stepCurrent = () => {
       if (instructedRelease) { instructedRelease.current(); if (sock.data !== c || sock.readyState !== WebSocket.OPEN) throw new Error("instructed session changed"); return; }
@@ -334,7 +337,9 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       if (!step || !msg.args || typeof msg.args !== "object" || Array.isArray(msg.args)) return void reply({ ok: false, error: "unknown SDLC step" });
       try { stepCurrent(); } catch { return void reply({ ok: false, error: "the conductor session changed; retry the step" }); }
       scope.taskOpsInFlight++;
-      void scope.tasks.conductorStep(stepAsker, step.what, step.command, () => scope.taskOp(stepAsker, msg.tool, msg.args)).then(
+      // #2257: the release writes pass the conductor task-operation gate under this step's own context, and recheck the receipt right before the board write.
+      const run = () => instructedRelease ? scope.operationalContext.run({ actor: stepAsker, current: stepCurrent }, () => scope.taskOp(stepAsker, msg.tool, msg.args)) : scope.taskOp(stepAsker, msg.tool, msg.args);
+      void scope.tasks.conductorStep(stepAsker, step.what, step.command, run, instructedRelease ? stepCurrent : undefined).then(
         text => reply({ ok: true, text }),
         (error: Error) => reply({ ok: false, error: sanitize(error.message) }),
       ).finally(() => { scope.taskOpsInFlight--; });

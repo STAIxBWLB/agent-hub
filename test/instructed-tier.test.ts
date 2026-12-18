@@ -191,7 +191,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "release" | "release-plain"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -222,7 +222,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp"): Promi
   const reviewFile = fileURLToPath(import.meta.resolve("@staix/agent-review/core"));
   cpSync(dirname(dirname(reviewFile)), join(install, "node_modules", "@staix", "agent-review"), { recursive: true });
   mkdirSync(join(cwd, ".agenthub"));
-  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ ...(mode === "stamp" ? { roles: { claude: ["conductor"] } } : {}), memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
+  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ ...(mode === "stamp" ? { roles: { claude: ["conductor"] } } : mode === "release" ? { roles: { claude: ["conductor"], codex: ["planner"] } } : {}), memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
   writeFileSync(join(cwd, ".agenthub/routing.toml"), readFileSync(join(repo, "templates/routing.toml"), "utf8").replace('pii = "local_only"', 'pii = "off"').replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"'));
   const keys = ["HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"] as const, previous = keys.map(key => process.env[key]);
   Object.assign(process.env, { HOME: home, CLAUDE_CONFIG_DIR: config, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem") });
@@ -337,6 +337,71 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp"): Promi
         expect(granted.output).toContain("run by claude");
         expect(readFileSync(doc, "utf8")).toContain("verified-against: " + head);
         expect((await execute()).ok).toBe(false);
+        return;
+      }
+      // #2257: the board release forms run only under the person's live exact instruction to the configured conductor, as that conductor.
+      if (mode === "release" || mode === "release-plain") {
+        const execute = async (command: string) => { await typed(command); return tools.request({ t: "instruction_execute", session }, 35_000); };
+        const releases = () => { const current = new Board(join(stateDir, "hub.db")); try { return current.releases(); } finally { current.close(); } };
+        const done = (reply: { ok?: unknown; exitCode?: unknown }) => reply.ok === true && reply.exitCode === 0;
+        if (mode === "release-plain") {
+          // A person typing the release form in a managed session that is not the configured conductor: refused, never written as the console user.
+          const refused = await execute("run release new plain goal here 1");
+          expect(done(refused)).toBe(false);
+          expect(releases()).toEqual([]);
+          return;
+        }
+        const created = await execute("run release new next ship the plan 1");
+        expect(created).toMatchObject({ ok: true, exitCode: 0 });
+        const first = releases().find(row => row.name === "next")!;
+        expect(first.goal).toBe("ship the plan");           // a multiword goal reaches the CLI as one operand
+        expect(first.planner).toBe("claude");               // the actual conductor, never the console user
+        const planned = await execute(`run release plan next ${first.revision} start=2026-12-20 cut=2026-12-27 ship=2027-01-03`);
+        expect(planned).toMatchObject({ ok: true, exitCode: 0 });
+        const dated = releases().find(row => row.name === "next")!;
+        expect([dated.plannedStart, dated.cut, dated.ship]).toEqual([Date.UTC(2026, 11, 20), Date.UTC(2026, 11, 27), Date.UTC(2027, 0, 3)]);
+        expect(done(await execute(`run release plan next ${dated.revision} start=2026-02-30`))).toBe(false); // not a calendar day: not proven for exact mode
+        expect(done(await execute(`run release activate next ${dated.revision + 9}`))).toBe(false);          // a stale revision changes nothing
+        expect(releases().find(row => row.name === "next")!.state).toBe("planning");
+        for (const step of ["activate", "freeze", "ship"] as const) {
+          const current = releases().find(row => row.name === "next")!;
+          expect(await execute(`run release ${step} next ${current.revision}`)).toMatchObject({ ok: true, exitCode: 0 });
+        }
+        expect(releases().find(row => row.name === "next")!.state).toBe("shipped");
+        const audit = readFileSync(join(stateDir, "events.jsonl"), "utf8");
+        expect(audit).toContain('"instructed":true');
+        // An ordinary tools connection has no delegated effect, with instructed mode on or off.
+        for (const modeNow of ["exact", "off"] as const) {
+          captured!.setMode(modeNow);
+          const direct = await tools.request({ t: "task", op: "release_new", args: { name: "direct", goal: "no instruction", order: 2 } });
+          const step = await tools.request({ t: "sdlc", op: "step", tool: "release_new", args: { name: "viastep", goal: "no instruction", order: 2 } });
+          expect(direct.ok).toBe(false); expect(step.ok).toBe(false);
+          const changeStep = await tools.request({ t: "sdlc", op: "step", tool: "release_change", args: { name: "next", revision: releases().find(row => row.name === "next")!.revision, fields: { plannedStart: 1 } } });
+          expect(changeStep.ok).toBe(false);
+        }
+        captured!.setMode("exact");
+        expect(releases().map(row => row.name)).toEqual(["next"]);
+        // The conductor reads the ordered plan through its scoped read; the planner-only tool refuses it.
+        const plan = await tools.request({ t: "task", op: "release_plan", args: {} });
+        expect(plan.ok).toBe(true);
+        const rows = JSON.parse(plan.text) as Record<string, unknown>[];
+        expect(rows.map(row => row.name)).toEqual(["next"]);
+        for (const key of ["train", "tasks", "planner", "afterCut"]) expect(rows[0]).not.toHaveProperty(key);
+        expect((await tools.request({ t: "task", op: "hub_release_list", args: {} })).ok).toBe(false);
+        // Free text goes through the instructed privacy screen before any write.
+        screenInput = async text => ({ label: text.includes("confidential") ? "pii" : "clear", ms: 0 });
+        expect(done(await execute("run release new secretrel confidential goal 3"))).toBe(false);
+        expect(releases().some(row => row.name === "secretrel")).toBe(false);
+        screenInput = async () => ({ label: "clear", ms: 0 });
+        // A Stop while the screen is pending leaves no release behind.
+        let entered!: () => void, unblock!: () => void;
+        const inScreen = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { unblock = resolve; });
+        screenInput = async () => { entered(); await held; return { label: "clear", ms: 0 }; };
+        await typed("run release new stopped goal words 4");
+        const pending = tools.request({ t: "instruction_execute", session }, 35_000);
+        try { await inScreen; expect((await tools.request({ t: "instruction_hook", op: "stop", session })).ok).toBe(true); } finally { unblock(); }
+        expect(done(await pending)).toBe(false);
+        expect(releases().some(row => row.name === "stopped")).toBe(false);
         return;
       }
       const countTasks = () => { const current = new Board(join(stateDir, "hub.db")); try { return current.list().length; } finally { current.close(); } };
@@ -731,6 +796,8 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp"): Promi
 }
 
 test("#2253 the daemon revokes and commits distinct stamp receipts over inherited IPC", () => instructedE2E("stamp"), 20000);
+test("#2257 release forms run only under a live instruction to the configured conductor, as that conductor", () => instructedE2E("release"), 60_000);
+test("#2257 a managed session that is not the configured conductor cannot write a release as the console user", () => instructedE2E("release-plain"), 30_000);
 test("the daemon executes confirmed exact and intent commands through its inherited installed CLI socket", () => instructedE2E("main"), 30_000);
 test("the daemon admits a slow but clear privacy screen through its inherited installed CLI socket", () => instructedE2E("slow"), 30_000);
 test("the daemon bounds a hung privacy screen through its inherited installed CLI socket", () => instructedE2E("bounded"), 30_000);

@@ -354,20 +354,6 @@ async function memoryCommandBody(args: string[], cwd: string, opts: { store?: Me
   } finally { if (context.owned) context.store.close(); }
 }
 
-/** #2257: what an instructed conductor may not touch: a goal of another project (a shared one included), one the current policy withholds, or any goal while native memory is off. Names the cause, never goal text. */
-export async function goalTargetProblem(cwd: string, ids: readonly string[]): Promise<string | undefined> {
-  let native: boolean | undefined;
-  try { native = loadConfig(cwd).memory.native; } catch { return "the project's config does not load; fix it before changing goals"; }
-  if (native === false) return "native memory is off for this project; goals are unavailable";
-  const project = memoryProjectFor(cwd);
-  for (const id of ids) {
-    let goal: { project?: unknown; id?: unknown };
-    try { goal = JSON.parse(await goalCommand(["show", id, "--json"], cwd, { person: false })); } catch { return `goal ${id.replace(/^goal:/, "").slice(0, 8)} is not a visible goal of this project`; }
-    if (goal.project !== project) return `goal ${id.replace(/^goal:/, "").slice(0, 8)} belongs to another project; only this project's goals can be changed`;
-  }
-  return undefined;
-}
-
 export async function goalCommand(args: string[], cwd: string, opts: { store?: MemoryStore; link?: (goal: string, task: string) => Promise<string>; person?: boolean } = {}): Promise<string> {
   const person = opts.person ?? detectCliIdentity(process.env).role === "console";
   const policy = (): string[] => { try { return loadConfig(cwd).pii?.paths ?? []; } catch (e) { return fail(`the project's config does not load (${(e as Error).message}); fix it before using long-term tasks`); } };
