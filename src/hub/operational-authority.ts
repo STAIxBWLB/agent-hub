@@ -45,11 +45,10 @@ export const CONDUCTOR_DAEMON_OPERATIONS = ["roster add","roster remove","stop",
  * #933: forms whose effect runs in the CLI process itself (local files). The daemon admits and audits them once at the handshake (`admit`),
  * after the CLI has validated their arguments. Recovery-bearing restart/upgrade forms use the separate source-issued continuation proof.
  * ponytail: `memory promote|demote|forget|supersede|rebuild|machine --label` and the local `goal` changes stay the person's because the pinned
- * amem (0.12.0) recorded their actor as "user"; #2257 moved the project-local `goal new|state|done|take` here through agent-mem's CLI attribution. `goal link` is a daemon form: the hub records the peer as its actor.
+ * amem (0.12.0) recorded their actor as "user"; #2257 admits the project-local `goal new|state|done|take` only as instructed exact forms (`src/hub/control/goal-messages.ts`). `goal link` is a daemon form: the hub records the peer as its actor.
  */
 // used-by: test/console-class-933.test.ts
-// #2257: `goal new|state|done|take` run in this process as the agent (amem attribution); `--shared` and `--force` stay the person's.
-export const CONDUCTOR_LOCAL_OPERATIONS = ["research backfill","bench run","source add","goal new","goal state","goal done","goal take"] as const;
+export const CONDUCTOR_LOCAL_OPERATIONS = ["research backfill","bench run","source add"] as const;
 type ConductorOperation = typeof CONDUCTOR_DAEMON_OPERATIONS[number] | typeof CONDUCTOR_LOCAL_OPERATIONS[number];
 export const conductorLocalOperation = (value:unknown): boolean => typeof value==="string" && (CONDUCTOR_LOCAL_OPERATIONS as readonly string[]).includes(value);
 
@@ -104,8 +103,6 @@ export function conductorOperation(command:string,args:readonly string[]): Condu
   if (command==="intake" && sub==="approve" && words.length===2) return "intake approve";
   if (command==="schedule" && (sub==="run" || sub==="pause" || sub==="resume")) return `schedule ${sub}`;
   if (command==="goal" && args.find(arg=>arg!=="--json")==="link") return "goal link";
-  // #2257: a project-local goal write by the conductor; sharing a goal across machines and forced takeover stay out.
-  if (command==="goal" && ["new","state","done","take"].includes(sub ?? "") && !args.includes("--shared") && !args.includes("--force")) return `goal ${sub}` as ConductorOperation;
   if (command === "guidance" && args[0] === "probe") {
     switch (args[1]) {
       case "register": return "guidance probe register";

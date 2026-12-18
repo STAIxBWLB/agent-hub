@@ -141,7 +141,7 @@ const peerReadForms: Readonly<Record<string, Readonly<Record<string, PeerReadFor
   settings: { "": { displayFlags: ["--json"] }, list: { displayFlags: ["--json"] }, get: { positional: 1, minimum: 1, displayFlags: ["--json"] } },
   // #814 renders these reads for people and keeps JSON as an explicit data format.
   sdlc: { status: { positional: 1, displayFlags: sdlcReadDisplayFlags }, explain: { positional: 1, displayFlags: sdlcReadDisplayFlags }, queue: { positional: 1, minimum: 1, displayFlags: sdlcReadDisplayFlags }, release: { positional: 33, minimum: 1, displayFlags: sdlcReadDisplayFlags } },
-  release: { show: { positional: 1, minimum: 1, displayFlags: [] } },
+  release: { show: { positional: 1, minimum: 1, displayFlags: [] }, list: { displayFlags: ["--json", "--color=auto", "--color=always", "--color=never"] } },
   // #601: reading a campaign is harmless for any agent (the hub stubs a private one); draft, revise, approve and close fall to `console`.
   study: { evidence: { positional: 1, minimum: 1, valueFlags: ["--revision"], displayFlags: sdlcReadDisplayFlags }, show: { positional: 1, valueFlags: ["--after"], displayFlags: sdlcReadDisplayFlags }, experiments: { valueFlags: ["--campaign", "--attempt", "--after", "--events-after", "--plan", "--baseline", "--variant"], displayFlags: sdlcReadDisplayFlags } },
   projects: { "": {} },
@@ -315,8 +315,6 @@ export function classifyPeerCommand(command: string, args: readonly string[], ca
   // #1522 (hub task 969): an agent shell runs the memory family as itself. The CLI wraps the writers in amem's agent attribution (`memoryCommand`), so the recorded and displayed actor is the agent, never the person.
   // Left to the person: `graph` (its labels are unscreened note text), `confirm`/`reject` (judgments of suggested links), `profile-check` and every command outside `memory`; hub verdicts are not memory commands.
   if (command === "memory") { const sub = args.find((arg) => arg !== "--json"); return sub === undefined || sub.startsWith("--") || AGENT_MEMORY_SUBS.includes(sub) ? "allowed" : "console"; }
-  // #2257: the board release plan is the person's or the instructed conductor's; the daemon's step message checks the role. Read forms are in peerReadForms.
-  if (command === "release" && ["new", "plan", "activate", "freeze", "ship", "drop"].includes(args[0] ?? "")) return "conductor";
   if (command === "goal") { const sub = args.find((arg) => arg !== "--json"); return sub === undefined || sub.startsWith("--") || ["list", "show"].includes(sub) ? "allowed" : "console"; }
   // #251: a run resets the bench project's tree and proposes work (#933: a conductor operation, above); reading results is harmless.
   // The subcommand is the first argument that is not --json, which the command accepts anywhere.

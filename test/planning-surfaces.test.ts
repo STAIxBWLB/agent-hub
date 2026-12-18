@@ -64,7 +64,7 @@ test("planning tools and human CLI enforce actor revisions frozen scope and publ
     const events = readEvents(join(stateDir, "events.jsonl"));
     expect(events.filter(event => event.type === "planning").length).toBeGreaterThanOrEqual(5);
     expect(JSON.stringify(events.filter(event => event.type === "planning"))).not.toContain("person hold");
-    expect(classifyPeerCommand("release", ["ship", "next", "2"])).toBe("conductor"); // #2257: only the daemon step message decides who may run it
+    expect(classifyPeerCommand("release", ["ship", "next", "2"])).toBe("console");
     expect(classifyPeerCommand("backlog", ["pin", "1", "0", "true"])).toBe("console");
   } finally { for (const client of clients) client.close(); await daemon.stop(); rmSync(root, { recursive: true, force: true }); }
 }, 20_000);

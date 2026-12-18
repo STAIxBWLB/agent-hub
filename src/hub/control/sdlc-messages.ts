@@ -4,6 +4,7 @@ import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../../cli/sdlc-r
 import { VERSION } from "../../version.ts";
 import type { Task } from "../board.ts";
 import { conductorPeer } from "../conductor.ts";
+import { instructedExecution } from "../instructed-exact.ts";
 import { USER, sanitize } from "../envelope.ts";
 import { hubGitSync } from "../git.ts";
 import { runSdlcCheck } from "../sdlc-check.ts";
@@ -307,8 +308,12 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
     }
     // #2248: spec and plan-departure acceptance are the person's steps, also run by the one configured conductor on the person's instruction.
     const personStep = msg.op === "accept" || msg.op === "accept-departure" || msg.op === "step";
-    const stepAsker = c.role === "console" ? USER : personStep && c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
+    // #2257: a release write the person typed to the conductor (the instructed exact form) arrives on the daemon-spawned child's console connection; the actor is the conductor named by that live instruction, never the console user.
+    const instructedRelease = personStep && msg.op === "step" && (msg.tool === "release_new" || msg.tool === "release_change") && c.role === "console" && c.instructed && instructedExecution.getStore() === c.instructed && c.instructed.active
+      && conductorPeer(scope.config.roles) === c.instructed.peer && !scope.turns.get(c.instructed.peer)?.private && !scope.contextPii(c.instructed.peer) ? c.instructed : undefined;
+    const stepAsker = instructedRelease ? instructedRelease.peer : c.role === "console" ? USER : personStep && c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
     const stepCurrent = () => {
+      if (instructedRelease) { instructedRelease.current(); if (sock.data !== c || sock.readyState !== WebSocket.OPEN) throw new Error("instructed session changed"); return; }
       if (stepAsker === USER) { if (sock.data !== c || sock.readyState !== WebSocket.OPEN || c.role !== "console") throw new Error("person session changed"); return; }
       if (!stepAsker || c.peer !== stepAsker || conductorPeer(scope.config.roles) !== stepAsker) throw new Error("conductor session changed");
       scope.operationalCurrent(sock)();

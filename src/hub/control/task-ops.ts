@@ -584,6 +584,6 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["repo", "apply"].includes(key))) throw new PreEffectToolRefusal("roadmap import preview accepts only a repository; run ahub roadmap import-github --repo <owner/repo>");
     return JSON.stringify(await scope.tasks.roadmapImportGitHub(by, a));
   }
-  if (by !== USER && !(Object.hasOwn(CONDUCTOR_TASK_OPS, op) && scope.operationalContext.getStore()?.actor === by)) throw new Error(`${op} is a console command`);
+  if (by !== USER && !(scope.tasks.isPerson(by) && (op === "release_new" || op === "release_change")) && !(Object.hasOwn(CONDUCTOR_TASK_OPS, op) && scope.operationalContext.getStore()?.actor === by)) throw new Error(`${op} is a console command`);
   return taskOpPart2(scope, by, op, a, inProcess, piiTurn, toolSocket, onPrem, line, need);
 }

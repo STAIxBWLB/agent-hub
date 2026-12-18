@@ -21,6 +21,8 @@ export function instructedMode(value: unknown): "off" | "exact" | "intent" {
   throw new Error("instructed.mode must be off, exact or intent");
 }
 
+const word_ok = (w: string): boolean => /^[A-Za-z0-9][A-Za-z0-9 ._,:()\/'-]{0,199}$/.test(w);
+
 export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; study?: { id: string; revision: number } }
 
 /** Closed, syntax-checked forms only. New and unclassified forms never inherit authority. */
@@ -77,6 +79,28 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
   if (command === "title" && sub && /^[a-z][a-z0-9-]*$/.test(sub) && tail.length && tail.every(word => word && !word.startsWith("--"))) return { argv: [...argv], targetPeer: sub, screen: true, titleTarget: true };
   if (command === "model") {
     try { const model = parseModelCommand(argv.slice(1)); if ((model.op === "set" || model.op === "clear") && model.peer) return { argv: [...argv], targetPeer: model.peer }; } catch { return; }
+  }
+  // #2257: the person types one goal or release action, with its exact operands, in the conductor's own session. Operand shapes are closed here; no shared goal, force take or free flag.
+  if (command === "goal" && (sub === "new" || sub === "state" || sub === "done" || sub === "take")) {
+    const word = /^[A-Za-z0-9][A-Za-z0-9 ._,:()\/'-]{0,199}$/, id = /^(?:goal:)?[a-f0-9]{8,32}$/;
+    if (sub === "new") {
+      const title: string[] = [];
+      for (let i = 0; i < tail.length; i++) {
+        const word_ = tail[i]!;
+        if (word_ === "--milestone" || word_ === "--depends") { const value = tail[++i]; if (!value || value.startsWith("--") || !(word_ === "--depends" ? id.test(value) : word.test(value))) return; }
+        else if (word_.startsWith("--") || !word.test(word_)) return;
+        else title.push(word_);
+      }
+      return title.length && tail.length <= 40 ? { argv: [...argv] } : undefined;
+    }
+    if (sub === "state") return tail.length === 2 && id.test(tail[0]!) && ["open", "active", "blocked", "done", "dropped"].includes(tail[1]!) ? { argv: [...argv] } : undefined;
+    return tail.length === 1 && id.test(tail[0]!) ? { argv: [...argv] } : undefined;
+  }
+  if (command === "release" && ["new", "plan", "activate", "freeze", "ship", "drop"].includes(sub ?? "")) {
+    const name = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, count = /^\d{1,9}$/;
+    if (sub === "new") return tail.length >= 3 && name.test(tail[0]!) && count.test(tail[tail.length - 1]!) && tail.slice(1, -1).every(w => w && !w.startsWith("--") && word_ok(w)) ? { argv: [...argv] } : undefined;
+    if (sub === "plan") return tail.length === 3 && name.test(tail[0]!) && count.test(tail[1]!) && tail[2]!.length <= 400 && /^\{[A-Za-z0-9":,. _-]*\}$/.test(tail[2]!) ? { argv: [...argv] } : undefined;
+    return tail.length === 2 && name.test(tail[0]!) && count.test(tail[1]!) ? { argv: [...argv] } : undefined;
   }
   if (["stop", "pause", "resume"].includes(command ?? "") && argv.length === 2 && sub && /^[a-z][a-z0-9-]*$/.test(sub)) return { argv: [...argv], targetPeer: sub };
   if (command === "settings" && sub === "set" && tail.length >= 2 && tail.length <= 3) {

@@ -17,6 +17,8 @@ interface ReleaseHost {
   newRelease: Board["newRelease"];
   plan: Board["plan"];
   isPerson: (by: PeerId) => boolean;
+  /** The one configured conductor may read the release plan without the planner role (#2257); no write follows from it. */
+  isConductorRead: (by: PeerId) => boolean;
   plannerWriteAuthority: (by: PeerId, row?: Pick<Task, "planner">) => void;
   planningAuthority: (by: PeerId, row?: Pick<Task, "planner">) => void;
   planningRecorded: (change: { by: string; task?: number; release?: number; fields: string[]; revision: number }) => void;
@@ -30,7 +32,7 @@ export class ReleaseDomain {
   constructor(private readonly d: TasksDeps, private readonly host: ReleaseHost) {}
 
   releaseList(by: PeerId): Record<string, unknown>[] {
-    this.host.planningAuthority(by);
+    if (!this.host.isConductorRead(by)) this.host.planningAuthority(by);
     const scopes = new Map<number, { id: number; state: Task["state"]; deps: number[] }[]>();
     type Approval = { id: number; release: Task["release"]; doneAt: number | null };
     const approved: Approval[] = [], owned = new Map<number, Approval[]>();

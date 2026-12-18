@@ -52,14 +52,11 @@ test("#2257 AC2: another peer, a stale revision and a private turn have no deleg
   expect(JSON.stringify(r.board.releases())).toBe(before);
 });
 
-test("#2257 the agent-shell classes admit the conductor to the release writes and keep reads and forced forms closed", () => {
-  for (const sub of ["new", "plan", "activate", "freeze", "ship", "drop"]) expect(classifyPeerCommand("release", [sub, "next", "0"])).toBe("conductor");
-  for (const sub of ["list", "show"]) expect(classifyPeerCommand("release", [sub, "next"])).not.toBe("conductor");
-  for (const sub of ["new", "state", "done", "take"]) { expect(conductorOperation("goal", [sub, "x", "y"]) as string | undefined).toBe(`goal ${sub}`); expect(classifyPeerCommand("goal", [sub, "x", "y"])).toBe("conductor"); expect(conductorLocalOperation(`goal ${sub}`)).toBe(true); }
-  expect(conductorOperation("goal", ["take", "x", "--force"])).toBeUndefined();
-  expect(conductorOperation("goal", ["new", "x", "--shared"])).toBeUndefined();
+test("#2257 the agent shell keeps release and goal writes as instructed exact forms, never a self-run conductor form", () => {
+  for (const sub of ["new", "plan", "activate", "freeze", "ship", "drop"]) expect(classifyPeerCommand("release", [sub, "next", "0"])).toBe("console");
+  for (const sub of ["new", "state", "done", "take"]) { expect(conductorOperation("goal", [sub, "x", "y"])).toBeUndefined(); expect(classifyPeerCommand("goal", [sub, "x", "y"])).toBe("console"); expect(conductorLocalOperation(`goal ${sub}`)).toBe(false); }
+  expect(classifyPeerCommand("release", ["list"])).toBe("allowed");
   expect(classifyPeerCommand("goal", ["take", "x", "--force"])).toBe("console");
-  expect(classifyPeerCommand("goal", ["new", "x", "--shared"])).toBe("console");
 });
 
 test("#2257 AC1: the conductor's goal write is recorded as the agent and its peer, not the person", async () => {
@@ -74,4 +71,15 @@ test("#2257 AC1: the conductor's goal write is recorded as the agent and its pee
   const written = rows.filter(row => row.op === "goal");
   expect(written.length).toBeGreaterThan(0);
   expect(written.every(row => row.actor === "agent")).toBe(true);
+});
+
+test("#2257 exact forms close the goal and release operand shapes", async () => {
+  const { exactForm } = await import("../src/hub/instructed-exact.ts");
+  expect(exactForm(["goal", "new", "plan", "the", "release", "--milestone", "m1"])).toBeDefined();
+  expect(exactForm(["goal", "state", "deadbeef01", "active"])).toBeDefined();
+  expect(exactForm(["goal", "take", "deadbeef01", "--force"])).toBeUndefined();
+  expect(exactForm(["goal", "new", "x", "--shared"])).toBeUndefined();
+  expect(exactForm(["goal", "state", "zz", "active"])).toBeUndefined();
+  expect(exactForm(["release", "freeze", "next", "3"])).toBeDefined();
+  expect(exactForm(["release", "ship", "next", "3", "--force"])).toBeUndefined();
 });

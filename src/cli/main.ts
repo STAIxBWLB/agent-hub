@@ -577,7 +577,7 @@ const SDLC_STEP_TOOLS = new Set(["release_new", "release_change", "hub_sdlc_reco
 async function taskOp(op: string, a: Record<string, unknown>, throwOnError = false, connection?: ControlClient, timeoutMs?: number): Promise<string> {
   const hub = connection ?? await connect();
   try {
-    if ((cmd === "sdlc" || cmd === "release" && caller.role === "tools") && SDLC_STEP_TOOLS.has(op)) {
+    if ((cmd === "sdlc" || cmd === "release" && process.env.AGENTHUB_INSTRUCTED_IPC === "1") && SDLC_STEP_TOOLS.has(op)) {
       const reply = await hub.request({ t: "sdlc", op: "step", tool: op, args: a }, timeoutMs);
       if (!reply.ok) { if (throwOnError) throw new Error(reply.error); fail(`${reply.error}; run ahub sdlc status <task> to see where it stands`); }
       return String(reply.text);
@@ -931,13 +931,11 @@ function researchArgs(): void {
   const at = args.indexOf("--dataset");
   if (at >= 0 && (args[at + 1] === undefined || args[at + 1]!.startsWith("--"))) fail("ahub research: --dataset takes a directory");
 }
-const goalWriteArgs = (sub: string): void => { const operands = args.filter(arg => arg !== "--json"); if (operands[0] !== sub || operands.length < 2) fail("usage: ahub goal new <title> [--milestone <text>] [--depends <id>] | state <id> <state> | done <id> | take <id>"); };
 const SOURCE_USAGE = "usage: ahub source add <path|url> [--json] [--color=auto|always|never] | list [--json] [--color=auto|always|never]";
 /** #933: a local conductor form's argument check, run before the `admit` handshake so a usage error leaves no admitted row. */
 const LOCAL_OPERATION_ARGS: Record<string, () => void> = {
   "bench run": () => { benchRunArgs(args.filter(arg => arg !== "--json").slice(1)); },
   "research backfill": researchArgs,
-  "goal new": () => goalWriteArgs("new"), "goal state": () => goalWriteArgs("state"), "goal done": () => goalWriteArgs("done"), "goal take": () => goalWriteArgs("take"),
   "source add": () => { const operands = args.filter(arg => arg !== "--json" && arg !== "--full" && !arg.startsWith("--color=")); if (operands[0] !== "add" || operands.length !== 2 || !operands[1]) fail(SOURCE_USAGE); },
 };
 
@@ -1198,7 +1196,6 @@ async function runConductorCommand(): Promise<void> {
   let op: string;
   let input: Record<string, unknown>;
   if (cmd === "answer") return dispatchCommand("answer"); // The daemon checks instructed answer authority.
-  if (cmd === "release") return dispatchCommand("release"); // #2257: the daemon's person-step message checks the conductor.
   if (cmd === "sdlc") return runSdlcCommand(); // SDLC operational subcommands are role-checked by the daemon.
   if (cmd === "task") {
     op = args[0] === "assign" ? "hub_task_assign" : "hub_task_escalate";

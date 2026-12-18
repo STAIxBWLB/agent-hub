@@ -875,6 +875,7 @@ export class Tasks {
       newRelease: (...args) => host.d.board.newRelease(...args),
       plan: (...args) => host.d.board.plan(...args),
       isPerson: by => host.isPerson(by),
+      isConductorRead: by => host.configuredManualConductor(by),
       plannerWriteAuthority: (...args) => host.plannerWriteAuthority(...args),
       planningAuthority: (...args) => host.planningAuthority(...args),
       planningRecorded: change => host.planningRecorded(change),
