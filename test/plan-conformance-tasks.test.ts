@@ -7,6 +7,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
+import { DepartureGrantEnded } from "../src/hub/plan-departure.ts";
 import { sdlcMessage } from "../src/hub/control/sdlc-messages.ts";
 import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 const A = "a".repeat(40), B = "b".repeat(40), closes: (() => void)[] = [];
@@ -267,13 +268,14 @@ test("#1403 an exclusion inside a broad plan is a departure in status and queue"
 
 function conductorRig() {
   const roles: Record<string, string[]> = { claude: ["conductor"] };
-  const live = { roster: true, session: true, pii: false }, turns = new Map<string, { private: boolean }>();
+  const live = { roster: true, session: true, pii: false, socket: { readyState: 1 } }, turns = new Map<string, { private: boolean }>();
   const r = rig("enforce", roles, () => live.roster);
   const scope = { config: { roles }, turns, contextPii: () => live.pii,
     operationalCurrent: () => () => { if (!live.session) throw new Error("session expired"); },
     taskOpsInFlight: 0, tasks: r.tasks } as unknown as DaemonScope;
   const accept = (c: { role: string; peer?: string; toolsOwner?: string } = { role: "tools", peer: "claude" }) => new Promise<Record<string, unknown>>(reply => {
-    sdlcMessage(scope, { sock: { data: c, readyState: 1 }, c, reply,
+    const sock = Object.assign(live.socket, { data: c });
+    sdlcMessage(scope, { sock, c, reply,
       msg: { op: "accept-departure", id: r.id, head: A, reason: "required companion" } } as unknown as ControlMessage);
   });
   return { ...r, accept, roles, live, turns };
@@ -386,4 +388,43 @@ test("#2309 observing head drift or a revoked conductor invalidates consent even
     r.roles.claude = ["conductor"];
     expect((await r.tasks.lifecycleStatus(r.id)).planConformance?.accepted).toBe(false);
   }
+});
+
+test("#2309 closing the original tools socket during PR readback ends the grant at the board", async () => {
+  const r = conductorRig(), before = r.board.get(r.id), pending = Promise.withResolvers<void>();
+  r.state.gate = pending.promise;
+  const reply = r.accept();
+  expect(r.state.calls).toHaveLength(1);
+  r.live.socket.readyState = WebSocket.CLOSED;
+  pending.resolve();
+  expect(await reply).toMatchObject({ ok: false, error: "Plan departure not accepted. The conductor session or authority ended. Ask the person to run the command in a terminal." });
+  expect(r.board.get(r.id)).toEqual(before);
+});
+
+test("#2309 roster loss is explained without blaming valid evidence or disclosing session errors", async () => {
+  for (const cause of ["roster", "session", "evidence"]) {
+    const r = conductorRig(), before = r.board.get(r.id), pending = Promise.withResolvers<void>();
+    r.state.gate = pending.promise;
+    const reply = r.accept();
+    expect(r.state.calls).toHaveLength(1);
+    if (cause === "roster") r.live.roster = false;
+    if (cause === "session") r.live.session = false;
+    if (cause === "evidence") r.state.complete = false;
+    pending.resolve();
+    expect(await reply).toEqual({ ok: false, error: cause === "evidence"
+      ? "plan departure not accepted: task changed, current complete file evidence unavailable, or arguments invalid"
+      : "Plan departure not accepted. The conductor session or authority ended. Ask the person to run the command in a terminal." });
+    expect(r.board.get(r.id)).toEqual(before);
+  }
+});
+
+test("#2309 Tasks reports a lost roster grant even when the PR reader caught it", async () => {
+  const r = conductorRig(), before = r.board.get(r.id), pending = Promise.withResolvers<void>();
+  r.state.gate = pending.promise;
+  const reply = r.tasks.acceptPlanDeparture("claude", r.id, A, "required companion", () => {});
+  expect(r.state.calls).toHaveLength(1);
+  r.live.roster = false;
+  pending.resolve();
+  await expect(reply).rejects.toBeInstanceOf(DepartureGrantEnded);
+  expect(r.board.get(r.id)).toEqual(before);
 });

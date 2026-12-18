@@ -2,7 +2,30 @@
 // authorizes a write. Only the receipt object issued for this board transition does.
 import { createHmac } from "node:crypto";
 import type { HistoryEntry, Task } from "./board-types.ts";
-import type { PeerId } from "./envelope.ts";
+import { USER, type PeerId } from "./envelope.ts";
+import { personOrConductor, type PersonStepPorts } from "./sdlc-person-step.ts";
+
+export class DepartureGrantEnded extends Error {
+  static readonly explanation = "Plan departure not accepted. The conductor session or authority ended. Ask the person to run the command in a terminal.";
+  constructor() { super(DepartureGrantEnded.explanation); }
+}
+
+/** PR readers turn a failed callback into missing evidence. Remember the first
+ * grant failure across that boundary so it cannot be mistaken for a bad PR. */
+export function departureAuthority(by: PeerId, ports: PersonStepPorts, currentSession?: () => void) {
+  let ended = false;
+  return () => {
+    if (ended) throw new DepartureGrantEnded();
+    try {
+      currentSession?.();
+      return personOrConductor(by, ports, "accept a plan departure", "ahub sdlc accept-departure <task> <head> <reason...>");
+    } catch (error) {
+      if (by === USER || !currentSession) throw error;
+      ended = true;
+      throw new DepartureGrantEnded();
+    }
+  };
+}
 
 type Departure = NonNullable<HistoryEntry["planDeparture"]>;
 type Evidence = Omit<Departure, "generation">;

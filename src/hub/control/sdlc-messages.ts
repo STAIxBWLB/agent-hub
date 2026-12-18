@@ -5,6 +5,7 @@ import { VERSION } from "../../version.ts";
 import type { Task } from "../board.ts";
 import { conductorPeer } from "../conductor.ts";
 import { USER, sanitize } from "../envelope.ts";
+import { DepartureGrantEnded } from "../plan-departure.ts";
 import { hubGitSync } from "../git.ts";
 import { runSdlcCheck } from "../sdlc-check.ts";
 import { requiredChecksFor } from "../sdlc-merge.ts";
@@ -341,10 +342,13 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
           throw new Error("conductor session changed");
         session();
       };
-      try { current(); } catch { return void reply({ ok: false, error: "plan departure not accepted: the conductor session changed" }); }
+      try { current(); } catch {
+        return void reply({ ok: false, error: stepAsker === USER ? "plan departure not accepted: the person session changed" : DepartureGrantEnded.explanation });
+      }
       void scope.tasks.acceptPlanDeparture(stepAsker, msg.id, msg.head, msg.reason, current).then(
         () => reply({ ok: true }),
-        () => reply({ ok: false, error: "plan departure not accepted: task changed, current complete file evidence unavailable, or arguments invalid" }),
+        (error: unknown) => reply({ ok: false, error: error instanceof DepartureGrantEnded ? DepartureGrantEnded.explanation
+          : "plan departure not accepted: task changed, current complete file evidence unavailable, or arguments invalid" }),
       );
       return;
     }

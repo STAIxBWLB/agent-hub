@@ -49,7 +49,7 @@ import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
-import { PlanDepartures } from "./plan-departure.ts";
+import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
 import { completePlanInventory, planDrift, planConformance, planConformanceBlockers, planFingerprint, type PlanConformance } from "./plan-conformance.ts";
 import { cleanCostPlan, costMetrics, CostScopeError, type CostPlan, type ReviewCost } from "./cost-governance.ts";
 import { qualifiedTitleRepos, siblingTitleRefs, specRefs } from "./spec-read.ts";
@@ -5564,10 +5564,7 @@ export class Tasks {
     };
   }
   async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown, currentSession?: () => void): Promise<Task> {
-    const authority = () => {
-      currentSession?.();
-      return personOrConductor(by, this.personStepPorts, "accept a plan departure", "ahub sdlc accept-departure <task> <head> <reason...>");
-    };
+    const authority = departureAuthority(by, this.personStepPorts, currentSession);
     const actor = authority();
     // refusal:by-design human-authority: only the dedicated control operation holds a live session.
     if (actor === "conductor" && !currentSession) throw new PreEffectToolRefusal("departure acceptance requires the conductor session, use ahub sdlc accept-departure in that session");
@@ -5592,8 +5589,9 @@ export class Tasks {
     const note = sanitize(reason.replace(/\s+/g, " ").trim());
     const withheld = await this.withholds("note", note, initial);
     // Screening can await a model. Check the remote head again after that wait.
-    if (actor === "conductor") checkHead(await readSdlcPrHead(initial.sdlc!, read));
+    const observed = actor === "conductor" ? await readSdlcPrHead(initial.sdlc!, read) : evidence.head;
     const current = valid();
+    checkHead(observed);
     this.capturePlanRead(current, evidence);
     const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current),
       planDeparture: this.departures.issue(current, by, { scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] }) }, history);
