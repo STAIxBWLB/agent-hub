@@ -19,7 +19,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanups.splice(0)) fn(); });
 const gh: SdlcGh = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, state: "OPEN", createdAt: "2026-10-18T00:00:00Z", lastEditedAt: "2026-10-18T01:00:00Z" } } } }) });
 
-function rig(opts: { onGh?: () => void } = {}) {
+function rig(opts: { onGh?: () => void; onSpec?: () => void; onHash?: () => void } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-step-2279-")), board = new Board(join(cwd, "hub.db"));
   const roster = new Set(["claude", "kimi", "codex"]), bus = new Bus({ batchMs: 0, rostered: peer => roster.has(peer) });
   const roles: Record<string, string[]> = { claude: ["conductor", "planner"], kimi: ["planner"], codex: ["implementer"] };
@@ -28,11 +28,17 @@ function rig(opts: { onGh?: () => void } = {}) {
   // `onGh` runs inside the plan-review issue read, the last await before the reviewing authority is asked again.
   const read: SdlcGh = async (...args) => { opts.onGh?.(); return gh(...args); };
   const tasks = new Tasks({ cwd, board, bus, roles, project: "fixture", notify: () => {}, wipLimit: () => 1, routing: () => loadRouting(cwd), sdlc: { config: () => sdlcConfig({ mode: "advise" }), gh: read } });
+  // `onSpec` and `onHash` run inside the two reads `recordSdlc` awaits, the spec gate and the deliverable hashing.
+  const gate = tasks.specStageGate.bind(tasks);
+  (tasks as unknown as { specStageGate: typeof gate }).specStageGate = async (...args) => { opts.onSpec?.(); return gate(...args); };
+  const hashing = tasks as unknown as { hashClaims: (...args: unknown[]) => Promise<unknown[]> };
+  const hash = hashing.hashClaims.bind(tasks);
+  hashing.hashClaims = async (...args) => { opts.onHash?.(); return hash(...args); };
   const task = board.propose("user", { title: "ordinary implementation", class: "implement", backlog: true });
   board.update(task.id, "user", "lifecycle", { sdlc: { stage: "build", repo: "owner/repo", issue: 7 } });
   board.update(task.id, "claude", "planned", { plan: { steps: [{ description: "author the change" }] } });
   cleanups.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
-  return { board, tasks, task, roles, roster };
+  return { cwd, board, tasks, task, roles, roster };
 }
 
 test("#2279 a conductor role removed during the step ends the grant at the next recheck", async () => {
@@ -49,11 +55,13 @@ test("#2279 a conductor role removed during the step ends the grant at the next 
 test("#2279 a conductor dropped from the roster during the step ends the grant at the next recheck", async () => {
   const r = rig(), task = r.board.propose("user", { title: "owned elsewhere", class: "implement" });
   r.board.update(task.id, "user", "assigned", { owner: "codex", reviewer: "user" });
+  const before = JSON.stringify(r.board.get(task.id));
   await expect(r.tasks.conductorStep("claude", "record lifecycle evidence", "ahub sdlc record", async () => {
     r.roster.delete("claude");
     expect(r.tasks.isPerson("claude")).toBe(false);
     return r.tasks.recordSdlc("claude", task.id, { repo: "owner/repo", issue: 7 });
-  })).rejects.toThrow("only the task owner, reviewer or console user may record lifecycle evidence");
+  })).rejects.toThrow("the conductor's grant to record lifecycle evidence ended while it ran");
+  expect(JSON.stringify(r.board.get(task.id))).toBe(before);
 });
 
 test("#2279 a turn that turns private during the step ends the grant at the next recheck", async () => {
@@ -77,6 +85,35 @@ test("#2279 a conductor dropped from the roster while the issue metadata is read
     r.tasks.recordPlanReview("claude", task.id, { revision, reason: "person asked" })))
     .rejects.toThrow("the conductor's grant to record a plan review as the person ended while it ran");
   expect(r.board.get(task.id)!.sdlc?.planReview).toBeUndefined();
+  expect(JSON.stringify(r.board.get(task.id))).toBe(before);
+});
+
+// #2279 review: `record` awaits the spec gate before a stage-only receipt returns, and a conductor that also holds the planner role the stage arm
+// admits would record without it. The recheck sits on both sides of every await, so a grant lost during the read commits nothing.
+test("#2279 a conductor role removed during the spec gate records no stage receipt", async () => {
+  const r = rig({ onSpec: () => { r.roles.claude = ["planner"]; } });
+  const task = r.board.propose("user", { title: "staged by the conductor", class: "implement" });
+  r.board.update(task.id, "user", "assigned", { owner: "claude", reviewer: "kimi" });
+  r.board.update(task.id, "claude", "planned", { plan: { steps: [{ description: "author the change" }] } });
+  const before = JSON.stringify(r.board.get(task.id));
+  await expect(r.tasks.conductorStep("claude", "record lifecycle evidence", "ahub sdlc record", () =>
+    r.tasks.recordSdlc("claude", task.id, { stage: "implement" })))
+    .rejects.toThrow("the conductor's grant to record lifecycle evidence ended while it ran");
+  expect(JSON.stringify(r.board.get(task.id))).toBe(before);
+});
+
+// #2279 review: the second await is the hub's own hashing, and the claims are stripped off before it. A grant lost there must not let the receipt
+// through by the owner arm or by a planner stage, and the hashed records are never committed.
+test("#2279 a conductor role removed while deliverables are hashed records no receipt", async () => {
+  const r = rig({ onHash: () => { r.roles.claude = ["planner"]; } });
+  const task = r.board.propose("user", { title: "delivered by the conductor", class: "implement" });
+  r.board.update(task.id, "user", "assigned", { owner: "claude", reviewer: "kimi" });
+  mkdirSync(join(r.cwd, "deliverables"), { recursive: true });
+  writeFileSync(join(r.cwd, "deliverables/a.md"), "delivered\n");
+  const before = JSON.stringify(r.board.get(task.id));
+  await expect(r.tasks.conductorStep("claude", "record lifecycle evidence", "ahub sdlc record", () =>
+    r.tasks.recordSdlc("claude", task.id, { deliverables: [{ path: "deliverables/a.md", format: "md" }] })))
+    .rejects.toThrow("the conductor's grant to record lifecycle evidence ended while it ran");
   expect(JSON.stringify(r.board.get(task.id))).toBe(before);
 });
 

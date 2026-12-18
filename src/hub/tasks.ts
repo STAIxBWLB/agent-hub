@@ -4824,6 +4824,9 @@ export class Tasks {
     const requestCheck = this.requestCheck(by);
     const spec = await this.specStageGate(by, id, input);
     requestCheck();
+    // #2279: the spec gate awaits, and a stage-only receipt returns below without hashing. A grant that ended during the gate must not fall through
+    // to a role the caller still holds (task owner or reviewer here, a planner stage in recordLifecycle).
+    this.recheckStepGrant(by);
     if (!input || typeof input !== "object" || Array.isArray(input) || !("deliverables" in input)) return this.recordLifecycle(by, id, input, undefined, spec?.carry);
     const { deliverables, ...receipt } = input as Record<string, unknown>;
     const task = this.need(id, false, true);
@@ -4835,6 +4838,7 @@ export class Tasks {
     if (current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed while its deliverables were hashed; record them again");
     // #2279: the grant that admitted this request can end while the hub hashes, as a conductor role removed mid-step does. The claims are stripped
     // before the await, so the lifecycle call would otherwise admit the peer by another arm (a planner stage) and commit the passed records.
+    this.recheckStepGrant(by);
     if (!this.isPerson(by) && by !== current.owner && by !== current.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
     return this.recordLifecycle(by, id, receipt, records, spec?.carry);
   }
