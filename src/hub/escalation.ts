@@ -1,8 +1,8 @@
 import type { RoutingRefusalCode } from "./routing.ts";
-import type { PeerId } from "./envelope.ts";
+import type { PeerId, PeerState } from "./envelope.ts";
 import type { Task } from "./board-types.ts";
 
-export type EscalationSkipReason =
+type EscalationSkipReason =
   | RoutingRefusalCode
   | "budget-paused"
   | "wip"
@@ -20,7 +20,7 @@ export type EscalationSkipReason =
   | "checkout_unsafe"
   | "checkout_mismatch";
 
-export type EscalationCheckoutEvidence =
+type EscalationCheckoutEvidence =
   | {
       state: "safe";
       taskId: number;
@@ -35,7 +35,7 @@ export type EscalationCheckoutEvidence =
 export interface EscalationCandidateEvidence {
   rostered: boolean;
   attached: boolean;
-  state: "idle" | "busy" | "paused" | "offline" | string;
+  state: PeerState;
   excluded: boolean;
   full: boolean;
   pending: boolean;
