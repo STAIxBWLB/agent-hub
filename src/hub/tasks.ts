@@ -13,7 +13,7 @@ import { type ReadyToClose, type TreeRollup, type UnplacedResult } from "./roadm
 import { type PublishPlanPart } from "./roadmap-decompose.ts";
 import { type GuidanceProbeStore } from "./guidance-probe-store.ts";
 import { type ProbeStoredState, type ProbeSlot, type GuidanceProbeFakePorts, type ProbeWorkerFramePreparer } from "./guidance-probes.ts";
-import { buildEntryDiagnostic } from "./build-entry.ts";
+import { buildEntryDiagnostic, planRevisionChanged } from "./build-entry.ts";
 import type { JournalDelivery } from "./delivery-journal.ts";
 import { inventoryBinding, parseSynthesisManifest, synthesisManifestHash, type SynthesisManifestV1, type SynthesisCurrent, type SynthesisReadiness } from "./synthesis-readiness.ts";
 import { parseEvidenceRecord, parseEvidenceLink, evidenceLinkId, evidenceLinkCanonical, type EvidenceRecordInput, type EvidenceReceipt, type EvidenceLinkV1 } from "./research-evidence.ts";
@@ -4738,11 +4738,7 @@ export class Tasks {
     const receipt = task.sdlc?.planReview;
     if (!receipt) return "plan not reviewed since proposal";
     if (!receipt.planner || !Number.isFinite(receipt.recordedAt)) return "plan not reviewed since planning revision change";
-    const revision = task.planningRevision ?? 0;
-    if (receipt.planningRevision !== revision) {
-      const changes = task.history.filter(entry => entry.planning && entry.planning.revision > receipt.planningRevision);
-      if (receipt.planningRevision > revision || changes.length !== revision - receipt.planningRevision || changes.some((entry, index) => entry.event !== "planned" || entry.planning!.revision !== receipt.planningRevision + index + 1 || entry.planning!.fields.length !== 1 || entry.planning!.fields[0] !== "release")) return "plan not reviewed since planning revision change";
-    }
+    if (planRevisionChanged(task, receipt.planningRevision)) return "plan not reviewed since planning revision change";
     if (receipt.scope && JSON.stringify(receipt.scope) !== JSON.stringify(cleanCostPlan(task.plan ?? {}))) return "plan not reviewed since cost scope change";
     const identity = this.planIssueIdentity(task);
     if (identity?.issue && this.isPii(task)) return "private issue plan review evidence unavailable";
