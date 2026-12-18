@@ -334,8 +334,15 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       return;
     }
     if (msg.op === "accept-departure") {
-      try { stepCurrent(); } catch { return void reply({ ok: false, error: "plan departure not accepted: the conductor session changed" }); }
-      void scope.tasks.acceptPlanDeparture(stepAsker, msg.id, msg.head, msg.reason).then(
+      const session = stepAsker === USER ? stepCurrent : scope.operationalCurrent(sock);
+      const current = () => {
+        if (stepAsker !== USER && (sock.data !== c || sock.readyState !== WebSocket.OPEN || c.role !== "tools" || c.toolsOwner
+          || c.peer !== stepAsker || conductorPeer(scope.config.roles) !== stepAsker || scope.turns.get(stepAsker)?.private || scope.contextPii(stepAsker)))
+          throw new Error("conductor session changed");
+        session();
+      };
+      try { current(); } catch { return void reply({ ok: false, error: "plan departure not accepted: the conductor session changed" }); }
+      void scope.tasks.acceptPlanDeparture(stepAsker, msg.id, msg.head, msg.reason, current).then(
         () => reply({ ok: true }),
         () => reply({ ok: false, error: "plan departure not accepted: task changed, current complete file evidence unavailable, or arguments invalid" }),
       );

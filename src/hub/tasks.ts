@@ -49,6 +49,7 @@ import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
+import { PlanDepartures } from "./plan-departure.ts";
 import { completePlanInventory, planDrift, planConformance, planConformanceBlockers, planFingerprint, type PlanConformance } from "./plan-conformance.ts";
 import { cleanCostPlan, costMetrics, CostScopeError, type CostPlan, type ReviewCost } from "./cost-governance.ts";
 import { qualifiedTitleRepos, siblingTitleRefs, specRefs } from "./spec-read.ts";
@@ -1597,7 +1598,7 @@ export class Tasks {
       ...(plannerBinding?.plannerReason && ["rotation", "named", "kept", "none"].includes(plannerBinding.plannerReason) ? { plannerReason: plannerBinding.plannerReason } : {}),
       ...(ownerBinding?.reason && TASK_MOVE_REASONS.includes(ownerBinding.reason) ? { ownerReason: ownerBinding.reason === "manual" && ownerBinding.event === "reassigned" && ownerBinding.by !== HUB ? "named" : ownerBinding.reason } : {}),
       ...(reviewerBinding?.reviewerReason && ["rotation", "implementer skip", "unavailable skip", "same-family fallback"].includes(reviewerBinding.reviewerReason) ? { reviewerReason: reviewerBinding.reviewerReason } : reviewerBinding?.event === "reviewer changed" && reviewerBinding.reason === "manual" ? { reviewerReason: "named" } : {}),
-      ...(history.some(h => h.by === USER && h.planDeparture) ? { planDepartureAccepted: true } : {}) };
+      ...(history.some((_, index) => this.departures.valid(task, index)) ? { planDepartureAccepted: true } : {}) };
     if (this.isPii(task)) return { ...rest, arevGate: PRIVATE_AREV_NOTE, actualDates: actualTaskDates(task), refs: {}, plan: {}, ...(task.sdlc ? { sdlc: { stage: stageDefinition(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.stage)?.base ?? "unknown" } } : {}), title: "[pii]", detail: "[pii]" };
     if (rest.sdlc?.redFirst && !this.publicMetadataText(JSON.stringify(rest.sdlc.redFirst))) {
       const { redFirst: _withheld, ...receipt } = rest.sdlc; rest.sdlc = receipt;
@@ -4867,7 +4868,7 @@ export class Tasks {
     const suppliedHead = !!input && typeof input === "object" && (input as { reviewedHead?: unknown }).reviewedHead !== undefined;
     const artifactChanged = next.repo !== task.sdlc?.repo || next.pr !== task.sdlc?.pr;
     if (next.reviewedHead !== undefined && (next.reviewedHead !== task.sdlc?.reviewedHead || (suppliedHead && artifactChanged))) this.mine(task, by, "reviewer", true);
-    const departure = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
+    const departure = task.history.findLast((_, index) => this.departures.valid(task, index))?.planDeparture;
     const invalidatesDeparture = !!departure && (artifactChanged || next.localHead !== task.sdlc?.localHead && next.localHead !== undefined && next.localHead !== departure.head || next.reviewedHead !== task.sdlc?.reviewedHead && next.reviewedHead !== undefined && next.reviewedHead !== departure.head);
     const recorded = this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}) });
     this.watchCi(recorded);
@@ -5454,7 +5455,7 @@ export class Tasks {
   private readonly planReads = new Map<number, { identity: string; evidence: PrEvidence }>();
   // ponytail: consent expires on restart because a refused readback cannot first mutate the task's history.
   // A durable host observation journal can retain safe consent across lifetimes without reviving pending invalidations.
-  private readonly departureGeneration = crypto.randomUUID();
+  private readonly departures = new PlanDepartures();
   private readonly invalidatedPlanDepartures = new Set<number>();
   private readonly observedPlans = new Map<number, NonNullable<HistoryEntry["planObservation"]>>();
   private planIdentity(task: Task): string {
@@ -5478,9 +5479,14 @@ export class Tasks {
   private validPlanDepartures(task: Task): NonNullable<HistoryEntry["planDeparture"]>[] {
     const invalidated = task.history.findLastIndex(h => h.planDepartureInvalidated && !h.planDeparture);
     if (this.invalidatedPlanDepartures.has(task.id)) return [];
-    const latest = task.history.findLastIndex(h => h.by === USER && h.event === "plan departure accepted" && h.planDeparture);
-    return latest > invalidated && task.history[latest]!.planDeparture!.generation === this.departureGeneration
-      && task.history[latest]!.planDeparture!.scope === this.planScopeIdentity(task) ? [task.history[latest]!.planDeparture!] : [];
+    const latest = task.history.findLastIndex(h => h.planDeparture !== undefined);
+    if (latest <= invalidated || !this.departures.valid(task, latest)) return [];
+    const { by, planDeparture } = task.history[latest]!;
+    if (by !== USER && (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by))) {
+      this.invalidatedPlanDepartures.add(task.id);
+      return [];
+    }
+    return planDeparture && planDeparture.scope === this.planScopeIdentity(task) ? [planDeparture] : [];
   }
   /**
    * #1403 A2: whether this PR needs a recorded security pass, from the same complete file inventory plan conformance reads. The record is the latest one on a verdict of this task, bound to the head it
@@ -5530,14 +5536,14 @@ export class Tasks {
     if ((this.d.sdlc?.config().mode ?? "off") === "off" || !evidence || this.isPii(task) || !task.sdlc?.repo || !task.sdlc.pr) return;
     if (this.planReads.size >= 256 && !this.planReads.has(task.id)) this.planReads.delete(this.planReads.keys().next().value!);
     this.planReads.set(task.id, { identity: this.planReadIdentity(task), evidence });
-    const accepted = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
+    const accepted = task.history.findLast((_, index) => this.departures.valid(task, index))?.planDeparture;
     if (accepted && evidence.pathsComplete === true && JSON.stringify([...accepted.paths].sort()) !== JSON.stringify([...evidence.paths].sort())) this.invalidatedPlanDepartures.add(task.id);
     this.capturePlanHead(task, evidence.head);
   }
   private capturePlanHead(task: Task, head: string): void {
     if ((this.d.sdlc?.config().mode ?? "off") === "off" || this.isPii(task) || !task.sdlc?.repo || !task.sdlc.pr) return;
     if (this.planReads.get(task.id)?.evidence.head !== head) this.planReads.delete(task.id);
-    const accepted = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
+    const accepted = task.history.findLast((_, index) => this.departures.valid(task, index))?.planDeparture;
     if (accepted && (accepted.head !== head || accepted.repo !== task.sdlc.repo || accepted.pr !== task.sdlc.pr)) this.invalidatedPlanDepartures.add(task.id);
     if (!task.history.some(h => h.planObservation?.repo === task.sdlc?.repo && h.planObservation?.pr === task.sdlc?.pr)
       && (!this.observedPlans.has(task.id) || this.observedPlans.get(task.id)?.repo !== task.sdlc.repo || this.observedPlans.get(task.id)?.pr !== task.sdlc.pr)) {
@@ -5550,29 +5556,47 @@ export class Tasks {
   private planObservation(task: Task): Pick<HistoryEntry, "planObservation" | "planDepartureInvalidated"> {
     if ((this.d.sdlc?.config().mode ?? "off") === "off") return {};
     const observation = this.observedPlans.get(task.id);
-    const lastAcceptance = task.history.findLastIndex(h => h.by === USER && h.planDeparture);
+    const lastAcceptance = task.history.findLastIndex((_, index) => this.departures.valid(task, index));
     return {
       ...(observation && observation.repo === task.sdlc?.repo && observation.pr === task.sdlc?.pr
         && !task.history.some(h => h.planObservation?.repo === observation.repo && h.planObservation.pr === observation.pr) ? { planObservation: observation } : {}),
       ...(this.invalidatedPlanDepartures.has(task.id) && !task.history.slice(lastAcceptance + 1).some(h => h.planDepartureInvalidated) ? { planDepartureInvalidated: true as const } : {}),
     };
   }
-  async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown): Promise<Task> {
-    const actor = personOrConductor(by, this.personStepPorts, "accept a plan departure", "ahub sdlc accept-departure <task> <head> <reason...>");
+  async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown, currentSession?: () => void): Promise<Task> {
+    const authority = () => {
+      currentSession?.();
+      return personOrConductor(by, this.personStepPorts, "accept a plan departure", "ahub sdlc accept-departure <task> <head> <reason...>");
+    };
+    const actor = authority();
+    // refusal:by-design human-authority: only the dedicated control operation holds a live session.
+    if (actor === "conductor" && !currentSession) throw new PreEffectToolRefusal("departure acceptance requires the conductor session, use ahub sdlc accept-departure in that session");
     if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head) || typeof reason !== "string" || !reason.trim() || reason.length > 2048) throw new PreEffectToolRefusal("departure acceptance requires a full head and a bounded reason");
     const initial = this.need(id, false, true), identity = this.planIdentity(initial), scope = this.planScopeIdentity(initial), history = initial.history.length;
-    const valid = () => { const now = this.need(id, false, true); if (isClosedTaskState(now.state) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length) throw new PreEffectToolRefusal("task changed during departure readback"); return now; };
+    const valid = () => {
+      authority();
+      const now = this.need(id, false, true);
+      if (isClosedTaskState(now.state) || this.isPii(now) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length)
+        throw new PreEffectToolRefusal("task changed during departure readback");
+      return now;
+    };
     if (this.isPii(initial)) throw new PreEffectToolRefusal("private PR file evidence is unavailable; amend the private plan instead");
     const read: SdlcGh = (args, timeout, cwd, cap) => { valid(); return (this.d.sdlc?.gh ?? sdlcGh)(args, timeout, cwd, cap); };
     const evidence = initial.sdlc && await readSdlcPr(initial.sdlc, read); valid();
     if (!evidence || completePlanInventory(evidence) === undefined) throw new PreEffectToolRefusal("complete PR file inventory unknown");
-    if (evidence.head !== head) throw new PreEffectToolRefusal("departure acceptance head is not the current PR head");
+    const checkHead = (observed?: string) => {
+      if (observed !== head) throw new PreEffectToolRefusal("departure acceptance head is not the current PR head");
+    };
+    checkHead(evidence.head);
     if (this.planReport(initial, evidence).state !== "departure") throw new PreEffectToolRefusal("current plan conformance is not a known departure; amend unknown scope or coverage first");
     const note = sanitize(reason.replace(/\s+/g, " ").trim());
-    const withheld = await this.withholds("note", note, initial); const current = valid();
+    const withheld = await this.withholds("note", note, initial);
+    // Screening can await a model. Check the remote head again after that wait.
+    if (actor === "conductor") checkHead(await readSdlcPrHead(initial.sdlc!, read));
+    const current = valid();
     this.capturePlanRead(current, evidence);
     const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current),
-      planDeparture: { generation: this.departureGeneration, scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] } });
+      planDeparture: this.departures.issue(current, by, { scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] }) }, history);
     this.invalidatedPlanDepartures.delete(current.id);
     return next;
   }
