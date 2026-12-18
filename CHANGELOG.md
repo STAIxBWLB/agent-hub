@@ -7,10 +7,11 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - `ahub agents presets` shows fresh-session evidence for OpenCode 1.19.6 offline. Resume remains unverified. Configured ACP starts now explain when the returned session ID is missing or differs from the requested ID and how to start separate work (#2270).
 - `ahub report --dogfood` now shows accepted, submitted and still-owned approved cards by peer, including first reviews and handoffs. A separate count shows which refused attempts have later completions in the retained journal (Refs #2273).
 - When the local worker's watchdog cancels a dispatched activity profile request, the hub now records one route decision and one failed outcome. The cancelled request carries no applied model choice (#2238).
+- A configured conductor can create or sync a cross-project handoff with a one-use exact instruction in its managed Claude session. Each dispatch rechecks authority and privacy. Agent shells can read `ahub task handoff --list` (hub task 1604, Refs #2252).
 - Single-maintainer projects can set `github_review = "arev"` in `.agenthub/sdlc.toml` to let an approved AREV record and passing gate for the current PR head satisfy a missing GitHub approval. The default remains `"required"` (Refs #2260).
 - Automatic memory sync pauses when a failure needs a person and retries temporary failures at increasing intervals up to 24 hours. Check `ahub status`, `ahub doctor` or the dashboard for the next step or retry time. A successful `ahub memory sync` clears the pause for the running project (hub task 1616, Refs #2275).
 - Preview a document review with `ahub specs stamp-plan`. The person can confirm the digest and documents in the configured conductor's managed Claude session. The hub checks the worktree, review inputs and current instruction before stamping. The ordinary terminal flow is unchanged (Refs #2253).
-- A configured conductor can create or sync a cross-project handoff with a one-use exact instruction in its managed Claude session. Each dispatch rechecks authority and privacy. Agent shells can read `ahub task handoff --list` (hub task 1604, Refs #2252).
+- Planners can copy `planningRevision` from open task details or grooming items, including zero. Notices label the board revision and stale plan reviews report the current task value (hub task 1638, Refs #2300).
 
 ## 0.66.0
 
