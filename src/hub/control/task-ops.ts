@@ -299,7 +299,7 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     case "hub_release_list":
       return JSON.stringify(scope.tasks.releaseList(by));
     case "hub_planner_groom":
-      return JSON.stringify(await scope.tasks.groomingDigest(by));
+      return JSON.stringify(await scope.tasks.groomingDigest(by, "public"));
     case "hub_sdlc_costs":
       return JSON.stringify(await scope.tasks.costReport(by, a.repo));
     case "hub_sdlc_metrics":
