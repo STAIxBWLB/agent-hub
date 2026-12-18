@@ -30,12 +30,12 @@ export async function run(context: CommandContext) {
         const operands = args.filter(arg => arg !== "--json").slice(1);
         const targets = sub === "new" ? operands.flatMap((word, index) => operands[index - 1] === "--depends" ? [word] : []) : operands.slice(0, 1);
         const problem = await goalTargetProblem(cwd, targets);
-        if (problem) return fail(`${problem}; nothing was changed`);
+        if (problem) return fail(`${problem}; nothing was changed; run ahub goal list to see this project's goals`);
         const reply = await hub.request({ t: "goal", op: "authorize", sub, ...(targets[0] ? { goal: targets[0].replace(/^goal:/, "") } : {}) }, 30_000);
-        if (reply.ok !== true || typeof reply.peer !== "string") return fail(`${String(reply.error ?? "the hub did not authorize the goal change")}; nothing was changed`);
+        if (reply.ok !== true || typeof reply.peer !== "string") return fail(`${String(reply.error ?? "the hub did not authorize the goal change")}; nothing was changed; ask the person to confirm the exact goal command in the conductor session, or run ahub goal list`);
         process.stdout.write(`${await withAgentAttribution(reply.peer, cwd, () => goalCommand(args, cwd, { link, person: false }))}\n`);
         process.stdout.write(`goal ${sub}: run by ${reply.peer} on the person's instruction (receipt ${String(reply.receipt)})\n`);
-      } catch (e) { fail((e as Error).message); }
+      } catch (e) { fail(`goal ${sub} was not applied: ${(e as Error).message}; run ahub goal list to see where it stands`); }
       finally { hub.close(); }
       return;
     }
