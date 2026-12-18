@@ -303,6 +303,8 @@ export interface DeclineRecord {
   order?: string;
   /** Accepted task identities held by this peer at the decline, not a count. */
   accepted: string[];
+  /** Host-written only for empty snapshots, after the declining task's own departure. */
+  departures?: number;
   waitsFor?: number[];
 }
 export type InvocationHistory = Pick<InvocationRow, "id" | "caller" | "target" | "capability" | "digest" | "class" | "approval" | "argsSha256" | "outcome">;

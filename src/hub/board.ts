@@ -121,6 +121,11 @@ export class Board {
     })());
   }
 
+  acceptedDepartures(peer: PeerId): number {
+    const row = this.db.query("SELECT generation FROM accepted_departures WHERE peer=?").get(peer) as { generation: number } | null;
+    return row?.generation ?? 0;
+  }
+
   statusRevision(): number {
     return (this.db.query("SELECT revision FROM board_status_revision WHERE id=1").get() as { revision: number }).revision;
   }

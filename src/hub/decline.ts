@@ -1,6 +1,10 @@
 import { DECLINE_CLASSES, type DeclineClass, type DeclineRecord, type Task } from "./board-types.ts";
 import { planFingerprint } from "./plan-conformance.ts";
 
+export function countsAsAccepted(task: Task, peer: string): boolean {
+  return task.owner === peer && ["in_progress", "in_review", "changes_requested"].includes(task.state);
+}
+
 export function isDeclineClass(value: unknown): value is DeclineClass {
   return typeof value === "string" && (DECLINE_CLASSES as readonly string[]).includes(value);
 }
@@ -23,7 +27,7 @@ export function declineOrderIdentity(task: Pick<Task, "priority" | "rank" | "dep
 export function validDeclineRecord(value: unknown): value is DeclineRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const row = value as Partial<DeclineRecord>;
-  return isDeclineClass(row.class) && typeof row.incarnation === "string" && /^[1-9][0-9]*:[0-9]+$/.test(row.incarnation) && row.incarnation.length <= 64
+  return row.departures === undefined && isDeclineClass(row.class) && typeof row.incarnation === "string" && /^[1-9][0-9]*:[0-9]+$/.test(row.incarnation) && row.incarnation.length <= 64
     && typeof row.plan === "string" && /^[a-f0-9]{64}$/.test(row.plan)
     && (row.order === undefined || typeof row.order === "string" && /^[a-f0-9]{64}$/.test(row.order))
     && Array.isArray(row.accepted) && row.accepted.length <= 1000 && row.accepted.every(id => typeof id === "string" && /^[1-9][0-9]*:[0-9]+$/.test(id))

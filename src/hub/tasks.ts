@@ -50,7 +50,7 @@ import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, t
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { completePlanInventory, planDrift, planConformance, planConformanceBlockers, planFingerprint, type PlanConformance } from "./plan-conformance.ts";
-import { declineIncarnation, declineOrderIdentity, declinePlanIdentity, isDeclineClass } from "./decline.ts";
+import { countsAsAccepted, declineIncarnation, declineOrderIdentity, declinePlanIdentity, isDeclineClass } from "./decline.ts";
 import { cleanCostPlan, costMetrics, CostScopeError, type CostPlan, type ReviewCost } from "./cost-governance.ts";
 import { qualifiedTitleRepos, siblingTitleRefs, specRefs } from "./spec-read.ts";
 import { folderDetail, MAX_NEW_PER_POLL, scheduleNext, SOURCE_ID, scheduledDetail, scheduleKeyOf, type FolderEntry, type FolderRunResult, type FolderScan, type FolderStorePort, type ScannedFile, type ScheduleEntry, type ScheduleRunResult, type ScheduleStore } from "./schedules.ts";
@@ -817,6 +817,7 @@ export class Tasks {
       plannerBinding: (...args) => this.plannerBinding(...args),
       plannerPullRecord: (...args) => this.plannerPullRecord(...args),
       plannerRefusal: (...args) => this.plannerRefusal(...args),
+      reservationRefusal: (...args) => this.reservationRefusal(...args),
       planningAuthority: (...args) => this.planningAuthority(...args),
       planningRecorded: (...args) => this.planningRecorded(...args),
       prerequisiteOf: (...args) => this.prerequisiteOf(...args),
@@ -2870,7 +2871,8 @@ export class Tasks {
         const reserved = patch.reserved, definitionOf = this.d.adapterCatalog?.definitionOf ?? builtinDefinitionOf;
         if (reserved && !definitionOf(reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(reserved) && !classPolicy(this.d.routing(), task.class)?.peers.includes(reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer; choose a peer from ahub status");
         if (reserved && !this.d.bus.isRostered(reserved)) throw new PreEffectToolRefusal("reserved owner is off roster; choose a rostered peer from ahub status or ask the person to update the roster");
-        if (reserved && this.excluded(task).includes(reserved)) throw new PreEffectToolRefusal(`${reserved} is excluded from this task (it declined it or was escalated away from it for good); a reservation for it can never be honoured. Only a person's ahub task assign lifts the exclusion`);
+        const refusal = reserved && this.reservationRefusal(task, reserved);
+        if (refusal) throw new PreEffectToolRefusal(`${refusal} Check the reservation with hub_task_show.`);
         if (reserved) this.requireCapabilities(task, reserved);
       }
       return task;
@@ -3306,8 +3308,11 @@ export class Tasks {
     return [...trace, ...holds].map(line => this.nameable(line) ? line : "[routing explanation withheld: it matches a PII pattern]");
   }
 
-  private acceptedLoad(task: Task, peer: PeerId): boolean {
-    return task.owner === peer && ["in_progress", "in_review", "changes_requested"].includes(task.state);
+  private reservationRefusal(task: Task, peer: PeerId): string | undefined {
+    const hold = this.declineHolds(task).get(peer);
+    if (hold === "order") return `${peer} is temporarily excluded by an order decline. Wait for the named prerequisites to settle or revise the order with hub_backlog_plan.`;
+    if (hold === "lasting") return `${peer} is excluded from this task (it declined it or was escalated away from it for good). Only a person's ahub task assign lifts the exclusion.`;
+    return undefined;
   }
 
   /** Replay each peer independently. A later capacity refusal cannot erase an earlier order or lasting refusal. */
@@ -3329,10 +3334,12 @@ export class Tasks {
       if (decline.incarnation !== declineIncarnation(task)) continue;
       if (decline.class === "capacity") {
         if (holds.get(peer) === "order" || decline.plan !== (plan ??= declinePlanIdentity(task))) continue;
-        const left = decline.accepted.some(key => {
-          const row = this.d.board.get(Number(key.split(":")[0]));
-          return row && (declineIncarnation(row) !== key || !this.acceptedLoad(row, peer));
-        });
+        const left = !decline.accepted.length
+          ? decline.departures !== undefined && this.d.board.acceptedDepartures(peer) > decline.departures
+          : decline.accepted.some(key => {
+            const row = this.d.board.get(Number(key.split(":")[0]));
+            return row && (declineIncarnation(row) !== key || !countsAsAccepted(row, peer));
+          });
         if (!left) holds.set(peer, "capacity");
       } else if (decline.class === "order") {
         if (decline.order && decline.order !== declineOrderIdentity(task)) continue;
@@ -6175,7 +6182,7 @@ export class Tasks {
     this.mine(task, by, "owner", true);
     if (capacity !== undefined && typeof capacity !== "boolean") throw new PreEffectToolRefusal("capacity must be a boolean. Correct the request and retry hub_task_decline");
     if (requestedClass !== undefined && !isDeclineClass(requestedClass)) throw new PreEffectToolRefusal("class must be capacity, capability, order or stale. Correct the request and retry hub_task_decline");
-    const declineClass = requestedClass ?? (capacity === true ? "capacity" : "capability");
+    const declineClass = requestedClass ?? (capacity === true ? "capacity" : undefined);
     if (capacity === true && declineClass !== "capacity") throw new PreEffectToolRefusal("capacity:true conflicts with the decline class. Correct the request and retry hub_task_decline");
     if (waitsForValue !== undefined && (!Array.isArray(waitsForValue) || waitsForValue.length > 64 || waitsForValue.some(value => !Number.isSafeInteger(value) || (value as number) < 1 || value === task.id))) throw new PreEffectToolRefusal("waits_for must contain up to 64 other task ids. Correct the request and retry hub_task_decline");
     if (declineClass === "order" && (!Array.isArray(waitsForValue) || waitsForValue.length === 0)) throw new PreEffectToolRefusal("order declines require waits_for task ids. Correct the request and retry hub_task_decline");
@@ -6186,7 +6193,7 @@ export class Tasks {
     const planned = this.plannerPullRecord(task)?.pull === true;
     const record = this.plannerPullRecord(task);
     const decliner = task.owner ?? by;
-    const decline = { class: declineClass, incarnation: declineIncarnation(task), plan: declinePlanIdentity(task), ...(declineClass === "order" ? { order: declineOrderIdentity(task) } : {}), accepted: declineClass === "capacity" ? this.d.board.list().filter(row => row.id !== task.id && this.acceptedLoad(row, decliner)).map(declineIncarnation).sort() : [], ...(waitsFor ? { waitsFor } : {}) };
+    const decline = declineClass && { class: declineClass, incarnation: declineIncarnation(task), plan: declinePlanIdentity(task), ...(declineClass === "order" ? { order: declineOrderIdentity(task) } : {}), accepted: declineClass === "capacity" ? this.d.board.list().filter(row => row.id !== task.id && countsAsAccepted(row, decliner)).map(declineIncarnation).sort() : [], ...(waitsFor ? { waitsFor } : {}) };
     // #1626 A3: a capacity decline of a pulled card keeps the planner's reservation and returns the card to backlog; any other decline clears it as before.
     const keep = planned && declineClass === "capacity" && !!task.owner && ["proposed", "in_progress"].includes(task.state) && !taskHasWorkEvidence(task);
     if (declineClass === "capacity" && task.owner && this.d.bus.stateOf(task.owner) !== "idle") this.capacityBackoff.add(task.owner);
@@ -6205,7 +6212,7 @@ export class Tasks {
         this.writePlannerNotices(this.d.board.get(task.id) ?? back, capacityBefore);
       }
     }
-    this.d.notify(`task ${this.publicTitle(back)} declined${capacity === true ? " (capacity only)" : ""} by ${by}${reason && !this.isPii(back) ? `: ${reason}` : ""}`);
+    this.d.notify(`task ${this.publicTitle(back)} declined${declineClass === "capacity" ? " (capacity only)" : declineClass ? ` (${declineClass})` : ""} by ${by}${reason && !this.isPii(back) ? `: ${reason}` : ""}`);
     this.releaseHubWorktree(task, task.owner ?? by);
     // Exclude the decliner on this move even if an order condition has already cleared.
     try {
