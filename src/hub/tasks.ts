@@ -112,7 +112,7 @@ import { Cohorts, MAX_REQUESTS, type Cohort, type Completion } from "./cohorts.t
 import { realPath } from "./project.ts";
 import { TaskRepositories, githubOriginRepository } from "./task-repository.ts";
 import { mainCheckoutWarning } from "./main-checkout.ts";
-import { PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
+import { HubGuardRefusal, PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
 import type { TaskWorktreePort } from "./task-worktree.ts";
 import { coverageGap, renderReviewBrief, renderSpecTaskReport, type BriefFile, type ReviewBrief } from "./review-brief.ts";
 import type { ReviewCheckoutEvidence } from "./review-checkout.ts";
@@ -6280,18 +6280,18 @@ export class Tasks {
     const task = this.need(id, false, preEffect);
     this.mine(task, by, "owner", preEffect);
     if (refresh && (task.state !== refresh.state || task.history.length !== refresh.revision))
-      throw new (preEffect ? PreEffectToolRefusal : Error)(`task #${task.id}: review changed during re-file; retry on current work`);
+      throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(`task #${task.id}: review changed during re-file; retry on current work`);
     if (preEffect) {
       if (task.state === "in_review" && !refresh || isClosedTaskState(task.state) && !(task.state === "approved" && refresh)) throw new PreEffectToolRefusal(`task #${task.id} is already ${task.state}`);
     } else {
       if (task.state === "in_review" && !refresh || isClosedTaskState(task.state) && !(task.state === "approved" && refresh)) throw new Error(`task #${task.id} is already ${task.state}`);
     }
-    if (task.sdlc?.merge?.state === "merged") throw new (preEffect ? PreEffectToolRefusal : Error)(`task #${task.id}: PR is merged`);
+    if (task.sdlc?.merge?.state === "merged") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(`task #${task.id}: PR is merged`);
     this.ready(task, preEffect);
     if (task.state === "proposed" || task.state === "changes_requested") this.acceptanceCapacity(task);
     if (this.checking.has(task.id)) {
       // The result goes only to the owner the check was started for: anyone who took the task since hears nothing.
-      throw new (preEffect ? PreEffectToolRefusal : Error)(this.checking.get(task.id) === task.owner ? `task #${task.id}: its check is still running; its result comes as a task message` : `task #${task.id}: a check from before it changed hands is still running; call hub_task_done again in a few minutes`);
+      throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(this.checking.get(task.id) === task.owner ? `task #${task.id}: its check is still running; its result comes as a task message` : `task #${task.id}: a check from before it changed hands is still running; call hub_task_done again in a few minutes`);
     }
     return this.completionDraft(task, refresh);
   }
@@ -6321,10 +6321,13 @@ export class Tasks {
     try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
       const handoff = (refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
-      if (handoff && error instanceof PreEffectToolRefusal) {
+      // #2295: a hub guard that refused after the managed commit is a completion refusal with a cause, not an anonymous failure. Only the hub's
+      // own guard type qualifies: an arbitrary Error on the same path stays withheld in both sinks.
+      if (handoff && (error instanceof PreEffectToolRefusal || error instanceof HubGuardRefusal)) {
         const row = this.d.board.get(handoff.task);
         if (row?.owner === by && !this.isPii(row) && !this.d.privateTurn?.(by) && row.sdlc?.pr && row.sdlc.localHead === handoff.commit) {
-          throw PostEffectFailure.completionRefused(new PreEffectToolRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`));
+          const text = `PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`;
+          throw PostEffectFailure.completionRefused(error instanceof HubGuardRefusal ? new HubGuardRefusal(text) : new PreEffectToolRefusal(text));
         }
         throw PostEffectFailure.completionRefused(error);
       }
@@ -6829,7 +6832,7 @@ export class Tasks {
     const guard = () => {
       if (actor !== USER && actor !== task.owner) {
         const holders = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([peer]) => peer);
-        if (holders.length !== 1 || holders[0] !== actor) throw new (preEffect ? PreEffectToolRefusal : Error)("review admission authority changed");
+        if (holders.length !== 1 || holders[0] !== actor) throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)("review admission authority changed");
       }
       // #694: the board copy seen through the same staged identity link the caller's task carries.
       const current = stage(this.need(task.id, false, preEffect));
@@ -6839,7 +6842,7 @@ export class Tasks {
       if ((this.d.sdlc?.config().mode ?? "off") !== mode || !sameHistory || current.owner !== task.owner || mode !== "advise" && current.reviewer !== task.reviewer
         || this.isPii(current) !== this.isPii(task) || JSON.stringify(current.sdlc ?? null) !== JSON.stringify(task.sdlc ?? null)
         || mode === "advise" && (current.state !== task.state || current.refs.commit !== task.refs.commit)
-        || actor !== USER && this.d.privateTurn?.(actor) && !this.isPii(current)) throw new (preEffect ? PreEffectToolRefusal : Error)("task or authority changed during review admission");
+        || actor !== USER && this.d.privateTurn?.(actor) && !this.isPii(current)) throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)("task or authority changed during review admission");
       quietDrift ||= mode === "advise" && changed && quiet;
       return current;
     };
@@ -6875,7 +6878,7 @@ export class Tasks {
     }
     if (!admitted.ready) {
       const message = `task ${this.publicTitle(current)}: premature review: ${admitted.blockers.join("; ")}`;
-      if (mode === "enforce") throw new (preEffect ? PreEffectToolRefusal : Error)(message);
+      if (mode === "enforce") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(message);
       this.releaseNotice(message);
     }
     if (anchored) {

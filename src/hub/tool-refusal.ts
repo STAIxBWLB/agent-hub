@@ -9,6 +9,18 @@ export class PreEffectToolRefusal extends Error {
 }
 
 /**
+ * #2295: a hub guard refused this request on a path where the effect may already exist (the done path, after the managed commit). Its text is
+ * the hub's own explanation, so a receipt may show it as completion-refused detail, sanitized and capped. Never wrap arbitrary failures in this
+ * type and never throw it before an effect: use PreEffectToolRefusal there.
+ */
+export class HubGuardRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "HubGuardRefusal";
+  }
+}
+
+/**
  * #2002 S1a: a throw that runs after its effect may already exist carries one of these codes. The optional completion refusal detail is private to the calling receipt.
  * One code per site (file:line on main a8f004b47): commit-push-failed (tasks.ts:5873), authority-changed (tasks.ts:5876, 5913, 5915),
  * origin-changed (tasks.ts:5883, 5889), pr-identity-unavailable (tasks.ts:5885-5887), completion-refused (tasks.ts:6146),
@@ -46,7 +58,7 @@ export class PostEffectFailure extends Error {
   readonly cause: PostEffectCause;
   #receiptDetail?: string;
 
-  static completionRefused(refusal: PreEffectToolRefusal): PostEffectFailure {
+  static completionRefused(refusal: PreEffectToolRefusal | HubGuardRefusal): PostEffectFailure {
     const failure = new PostEffectFailure("completion-refused");
     const text = sanitize(refusal.message).toWellFormed();
     const marker = " [...truncated...] ";
