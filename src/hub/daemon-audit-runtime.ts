@@ -22,6 +22,7 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
    * periods old at the drain: an ordinary row is drained within one period, so fifteen leaves room for a slow sweep, while a row left by a stalled hub or an unreadable outbox is not matched to
    * whatever task is open when it is finally read. The bound is derived from the period, so the two cannot drift apart.
    */
+  const CLI_AUDIT_RETAINED = 4096;
   const CLI_AUDIT_SWEEP_MS = 1000;
   const CLI_AUDIT_FRESH_MS = 15 * CLI_AUDIT_SWEEP_MS;
   // A drained row may follow its originating turn; only timestamp proof can associate the currently open turn.
@@ -39,7 +40,7 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
           throw new Error("person operation audit event was not retained");
         }
         retainedOperations.add(audit.id);
-        if (retainedOperations.size > 4096) retainedOperations.delete(retainedOperations.values().next().value!);
+        if (retainedOperations.size > CLI_AUDIT_RETAINED) retainedOperations.delete(retainedOperations.values().next().value!);
         return;
       }
       if (retainedCliAudits.has(audit.id)) return;
@@ -57,7 +58,7 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
       }
       retainedCliAudits.add(audit.id); // Only after the event append succeeded.
       // ponytail: 4096 live-instance acknowledgements; eviction or restart fails closed. Durable keyed receipts can extend this window.
-      if (retainedCliAudits.size > 4096) retainedCliAudits.delete(retainedCliAudits.values().next().value!);
+      if (retainedCliAudits.size > CLI_AUDIT_RETAINED) retainedCliAudits.delete(retainedCliAudits.values().next().value!);
       try {
         scope.notify(refused ? `${audit.peer} refused ahub ${audit.command}` : delegated
           ? `${audit.peer} ran ahub ${audit.command} with delegated live-test console authority`
