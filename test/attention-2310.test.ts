@@ -29,7 +29,7 @@ test("#2310 status keeps legacy needs.first approval and expiry beside judgment,
   const finish = createDaemonStatus(statusScope(10_000));
   const status = finish({ peers: {} }, [], [], [], false, false, []);
   expect(status.needs).toMatchObject({ act: 10_001, first: { kind: "approval", level: "act", peer: "codex" } });
-  expect(status.needs.first.until).toBeGreaterThan(Date.now());
+  expect(status.needs.first!.until).toBeGreaterThan(Date.now());
   expect(status.needs.first).not.toHaveProperty("class");
   expect(status).not.toHaveProperty("attentionItems");
   expect(status).not.toHaveProperty("attentionInput");
@@ -41,7 +41,7 @@ test("#2310 the full console-only list remains untruncated and old inbox group v
   const home = mkdtempSync(join(tmpdir(), "ahub-attention-2310-")); dirs.push(home);
   const project: ProjectRecord = { id: "p1", root: "/tmp/attention-project", stateDir: join(home, "state"), basePort: 4700, instanceId: "i1", pid: 42 };
   const registry = { get: (id: string) => id === project.id ? project : undefined, list: () => [project], close() {} } as any;
-  const lifecycle: Lifecycle = { inspectProject: async () => ({ state: "running", status: { instanceId: "i1", peers: {} } }), startProject: async () => ({}), stopProject: async () => ({}) };
+  const lifecycle: Lifecycle = { inspectProject: async () => ({ state: "running", status: { instanceId: "i1", peers: {} } }), startProject: async () => ({}), stopProject: async () => {} };
   const permissions = Array.from({ length: 160 }, (_, index) => ({ id: `perm-${index}`, peer: "codex", title: `permission ${index}`, createdAt: 100 + index,
     options: [{ optionId: "yes", kind: "allow_once", name: "Allow" }] }));
   const hub = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req, server) { if (server.upgrade(req)) return; return new Response("no", { status: 400 }); }, websocket: {
