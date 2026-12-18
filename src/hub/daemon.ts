@@ -157,7 +157,7 @@ import { eventLog, turnModelFields, type RoleIdentity, type TurnEdits } from "./
 import { type KimiUsageScheduler } from "./kimi-usage.ts";
 import { claudeReportedTokens } from "./usage.ts";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import { isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError } from "../adapters/acp.ts";
+import { AcpSessionIdentityError, isAcpPeer, managedAcpLaunch, verifyManagedAcpLaunch, type AcpOptions, type AcpPeer, QwenIdentityError } from "../adapters/acp.ts";
 import { isCodexPeer, type CodexPeer } from "../adapters/codex-appserver.ts";
 import { PI_ROUTE_SUCCESS_MS, createPiRouteAdmission, createPiOwnerRouteAdmissionPort, resolvePiLaunchAlias } from "./pi-route-admission.ts";
 import { isPiPeer, PiVersionRefusal, type PiPeer } from "../adapters/pi.ts";
@@ -5980,7 +5980,10 @@ export async function startDaemon(opts: DaemonOptions) {
       catch (error) {
         await owner.stop().catch(() => log(`${peer}: ACP stop after failed startup was not confirmed`));
         if (configuredIds.includes(adapter.kind) && (isExternalInstance(peer) ? owner.pendingOwnedProcess !== false : owner.pendingOwnedProcess)) bus.add(owner); // Retain the failed owner for explicit stop retry; never replace its live child.
-        if (configuredIds.includes(adapter.kind)) throw new Error(`${peer}: ACP startup identity, session, permission or owned-group verification failed (details withheld)`);
+        if (configuredIds.includes(adapter.kind)) {
+          if (error instanceof AcpSessionIdentityError) throw new AcpSessionIdentityError(error.missing);
+          throw new Error(`${peer}: ACP startup identity, session, permission or owned-group verification failed (details withheld)`);
+        }
         if (error instanceof QwenIdentityError) throw error;
         throw new Error(`${adapter.displayName} could not reach its provider or complete its startup handshake; verify the provider connection and native CLI${isCompatId(adapter.kind) ? ` (${describe(adapter.kind)})` : ""}; see ahub agents (details withheld)`);
       }

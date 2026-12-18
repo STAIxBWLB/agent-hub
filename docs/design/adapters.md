@@ -575,6 +575,8 @@ and private stubs still apply to authorized label viewers.
 
 ## Evidence boundary
 
+A configured ACP adapter can open a fresh session without proving that it can resume one. A fresh-only preset receipt applies only to the tested version, leaves the preset `untested` and grants no authority. To resume, the native `session/load` response must contain a `sessionId` equal to the requested ID. A missing, empty or different ID ends startup before a prompt, a replacement session or a restored claim. The daemon can explain this failure using fixed text while keeping both IDs and native diagnostics private ([OpenCode receipt](../verification/2026-12-18-opencode-acp-2270.md), #2270).
+
 Compatibility probes and fake transports verify source contracts, not an account login, live model turn, native permission prompt, or operating-system isolation. Those receipts remain separate because protocol inventory alone cannot prove runtime behavior ([#625](https://github.com/STAIxBWLB/agent-hub/issues/625), [#754](https://github.com/STAIxBWLB/agent-hub/issues/754)).
 
 ## Owned print input admission (#1056)

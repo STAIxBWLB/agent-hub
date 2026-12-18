@@ -25,9 +25,10 @@
         "add": null,
         "check": { "file": "~/.config/opencode/opencode.json", "key": "mcp" }
       },
-      "recorded": "opencode 1.19.5, 2026-12-01: launch line from `opencode acp --help`, ACP identity from `initialize`; `opencode mcp add` is interactive, so the registration is made in that menu or by editing the file",
+      "recorded": "OpenCode 1.19.6 opened a fresh ACP session offline. Resume is unverified because session/load omitted sessionId. Use the interactive opencode mcp add menu or edit the file for registration.",
       "status": "untested",
-      "receipt": null
+      "freshOnlyVersion": "1.19.6",
+      "receipt": "docs/verification/2026-12-18-opencode-acp-2270.md"
     },
     {
       "id": "kiro",

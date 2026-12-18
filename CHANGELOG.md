@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub agents presets` shows fresh-session evidence for OpenCode 1.19.6 offline. Resume remains unverified. Configured ACP starts now explain when the returned session ID is missing or differs from the requested ID and how to start separate work (#2270).
 - When the local worker's watchdog cancels a dispatched activity profile request, the hub now records one route decision and one failed outcome. The cancelled request carries no applied model choice (#2238).
 - Automatic memory sync pauses when a failure needs a person and retries temporary failures at increasing intervals up to 24 hours. Check `ahub status`, `ahub doctor` or the dashboard for the next step or retry time. A successful `ahub memory sync` clears the pause for the running project (hub task 1616, Refs #2275).
 

@@ -24,6 +24,14 @@ import type { ModelObservation } from "../hub/events.ts";
 import type { CapabilityManifest } from "../hub/capabilities.ts";
 import { acpManifest } from "./native-capabilities.ts";
 
+/** Safe to reconstruct at the daemon boundary without copying native fields or messages. */
+export class AcpSessionIdentityError extends Error {
+  constructor(readonly missing: boolean) {
+    const reason = missing ? "returned no usable ID" : "returned a different ID";
+    super(`Native ACP load did not confirm the requested conversation. session/load ${reason}. Resume requires the exact requested sessionId. Preserve prior work before starting a separate session without --session-id.`);
+  }
+}
+
 export interface PermissionOption {
   optionId: string;
   name: string;
@@ -433,7 +441,10 @@ export class AcpPeer extends BasePeer {
       // them is taken for an answer.
       if (!init?.agentCapabilities?.loadSession) throw new Error(`${this.id} cannot load an earlier session (the agent offers no loadSession)`);
       const loaded = await this.request("session/load", { sessionId: resume, cwd: this.opts.cwd, mcpServers: this.opts.mcpServers ?? [] });
-      if ((loaded?.sessionId !== undefined && loaded.sessionId !== resume) || (this.opts.requireLoadSessionEcho && loaded?.sessionId !== resume)) throw new Error("native ACP load did not confirm the requested conversation; no restored session is claimed");
+      if ((loaded?.sessionId !== undefined && loaded.sessionId !== resume) || (this.opts.requireLoadSessionEcho && loaded?.sessionId !== resume)) {
+        if (this.nativePolicy === undefined) throw new Error("native ACP load did not confirm the requested conversation; no restored session is claimed");
+        throw new AcpSessionIdentityError(typeof loaded?.sessionId !== "string" || !loaded.sessionId);
+      }
       return { ...loaded, sessionId: resume };
     };
     try {
