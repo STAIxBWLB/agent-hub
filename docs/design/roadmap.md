@@ -168,11 +168,16 @@ person-only, and live-test delegation cannot write milestone content.
 Rows are preserved in the same hub database through restart. Retained milestone
 state requires the roadmap capability on a controlled recovery target and adds
 its ordered row/link digest to integrity. A daemon that predates the instructed
-keys throws when it parses a history row holding them, so a recovery target must
-advertise `roadmap_instructed` while any milestone history holds one
-(`Board.hasInstructedMilestoneHistory`); with none, the floor is unchanged and a
-target without the feature is accepted. There is no rewrite on downgrade:
-dropping the keys would erase the only record that the verdict was instructed. Empty databases retain the existing
+keys throws when it parses a history row holding them, so each shape carries its
+own floor: a recovery target must advertise `roadmap_instructed` while any
+`state` row holds a done or dropped verdict, and `roadmap_import_instructed`
+while any `created` or `linked` row from a GitHub import holds its provenance
+(`Board.hasInstructedMilestoneHistory` and `Board.hasInstructedImportHistory`).
+The verdict feature covers `state` rows only, so a daemon that advertises it
+still throws on an instructed import row. A feature holds a floor only while such
+an entry exists; with none, the floor is unchanged and a target without it is
+accepted. There is no rewrite on downgrade: dropping the keys would erase the
+only record that the verdict or the import was instructed. Empty databases retain the existing
 format floor and integrity shape; the additive tables do not advance the database
 format marker.
 
