@@ -5,7 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Upgrade staging uses a hoisted Bun install so it can verify runtime dependencies even when the user's Bun configuration selects the isolated linker (Refs #2354).
-- A person can now instruct their agent to apply a GitHub milestone import: `ahub roadmap import-github --apply` with its literal `--repo` is admitted in exact instructed mode alone, and the milestone it creates and the issue links it adds record the peer that ran the instruction. The listing form still writes nothing and needs no instruction, intent mode refuses the applying form, a repeat import adds neither a link nor a history entry, and neither a milestone's completion nor its roll-up marks a linked task approved (hub task 1606, Refs #2254).
+- A person can now instruct their agent to apply a GitHub milestone import: `ahub roadmap import-github --apply` with its literal `--repo` is admitted in exact instructed mode alone, only for the configured conductor and only while it still holds the role, and the milestone it creates and the issue links it adds record the peer that ran the instruction. The listing form still writes nothing and needs no instruction, intent mode refuses the applying form, a repeat import adds neither a link nor a history entry, and neither a milestone's completion nor its roll-up marks a linked task approved (hub task 1606, Refs #2254).
 
 ## 0.67.0
 

@@ -293,6 +293,9 @@ roadmap read fence (`roadmapReadAuthority`) and writes nothing, while `--apply` 
 refusal names that preview. Since #2254 an instructed session may run the person's own exact command, `roadmap import-github
 --apply` with an optional `--json` and a literal `--repo <owner>/<name>`: that child arrives as the person's console, so the
 refusal above sees a person's command, and the executing peer and receipt are what the created and linked entries then record.
+That form runs only as the one configured conductor (`conductorMayDelegate` in `conductor-access.ts`), re-checked before every
+step of the run: a peer that does not hold the role, or a roles block that names no single conductor, is refused with the
+person's terminal command, and moving the role mid-run refuses the next step with nothing written.
 Beside a done or dropped verdict it is the only instructed write to milestone history. The applying child gets its own 55 s
 bound rather than the shared 30 s, because it reads two GitHub page sets and screens each new milestone before writing.
 
