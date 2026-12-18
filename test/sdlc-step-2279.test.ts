@@ -19,13 +19,15 @@ const cleanups: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanups.splice(0)) fn(); });
 const gh: SdlcGh = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, state: "OPEN", createdAt: "2026-10-18T00:00:00Z", lastEditedAt: "2026-10-18T01:00:00Z" } } } }) });
 
-function rig() {
+function rig(opts: { onGh?: () => void } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-step-2279-")), board = new Board(join(cwd, "hub.db"));
   const roster = new Set(["claude", "kimi", "codex"]), bus = new Bus({ batchMs: 0, rostered: peer => roster.has(peer) });
   const roles: Record<string, string[]> = { claude: ["conductor", "planner"], kimi: ["planner"], codex: ["implementer"] };
   // A second planner is online, so the tool's independence rule applies to the conductor as plan author.
   (bus as unknown as { stateOf: (peer: string) => string }).stateOf = () => "idle";
-  const tasks = new Tasks({ cwd, board, bus, roles, project: "fixture", notify: () => {}, wipLimit: () => 1, routing: () => loadRouting(cwd), sdlc: { config: () => sdlcConfig({ mode: "advise" }), gh } });
+  // `onGh` runs inside the plan-review issue read, the last await before the reviewing authority is asked again.
+  const read: SdlcGh = async (...args) => { opts.onGh?.(); return gh(...args); };
+  const tasks = new Tasks({ cwd, board, bus, roles, project: "fixture", notify: () => {}, wipLimit: () => 1, routing: () => loadRouting(cwd), sdlc: { config: () => sdlcConfig({ mode: "advise" }), gh: read } });
   const task = board.propose("user", { title: "ordinary implementation", class: "implement", backlog: true });
   board.update(task.id, "user", "lifecycle", { sdlc: { stage: "build", repo: "owner/repo", issue: 7 } });
   board.update(task.id, "claude", "planned", { plan: { steps: [{ description: "author the change" }] } });
@@ -40,7 +42,7 @@ test("#2279 a conductor role removed during the step ends the grant at the next 
     r.roles.claude = ["planner"];
     expect(r.tasks.isPerson("claude")).toBe(false);
     return r.tasks.recordPlanReview("claude", r.task.id, { revision, reason: "person asked" });
-  })).rejects.toThrow("an independent planner reviews this plan");
+  })).rejects.toThrow("the conductor's grant to record a plan review ended while it ran");
   expect(r.board.get(r.task.id)!.sdlc?.planReview).toBeUndefined();
 });
 
@@ -63,6 +65,21 @@ test("#2279 a turn that turns private during the step ends the grant at the next
   })).rejects.toThrow("planner writes are unavailable during a private turn");
 });
 
+// #2279: the plan-review recheck sits after the issue read. A conductor reviewing another author's plan passes the independence rule, so without the
+// recheck it would fall through to the planner role it still holds and save an ordinary planner review.
+test("#2279 a conductor dropped from the roster while the issue metadata is read records no review", async () => {
+  const r = rig({ onGh: () => { r.roster.delete("claude"); } });
+  const task = r.board.propose("user", { title: "planned by another", class: "implement", backlog: true });
+  r.board.update(task.id, "user", "lifecycle", { sdlc: { stage: "build", repo: "owner/repo", issue: 7 } });
+  r.board.update(task.id, "kimi", "planned", { plan: { steps: [{ description: "someone else's plan" }] } });
+  const revision = r.board.get(task.id)!.planningRevision ?? 0, before = JSON.stringify(r.board.get(task.id));
+  await expect(r.tasks.conductorStep("claude", "record a plan review as the person", "ahub sdlc plan-review <task> <revision> <reason...>", () =>
+    r.tasks.recordPlanReview("claude", task.id, { revision, reason: "person asked" })))
+    .rejects.toThrow("the conductor's grant to record a plan review as the person ended while it ran");
+  expect(r.board.get(task.id)!.sdlc?.planReview).toBeUndefined();
+  expect(JSON.stringify(r.board.get(task.id))).toBe(before);
+});
+
 // #2279 item 2: the CLI sends the step op only to a daemon that announces it, keeps the bare task op it sent before #2269 otherwise, and a
 // refusal carries the form's own follow-up command instead of a `<task>` placeholder.
 const CLI = join(import.meta.dir, "../src/cli/main.ts");
@@ -83,12 +100,12 @@ test("#2279 a daemon without the feature leaves a tools caller no fallback wire"
   expect(personStepRequest("hub_sdlc_record", { id: 7 }, ["roadmap", "questions"], false)).toBeUndefined();
 });
 
-test("#2279 a refused step names the id the form took: a task's receipt, or the release's revision for a train", () => {
-  expect(personStepQuery("hub_sdlc_record", 7)).toBe("status 7");
-  expect(personStepQuery("hub_plan_review", 7)).toBe("status 7");
-  expect(personStepQuery("hub_release_assign", 7)).toBe("status 7");
-  expect(personStepQuery("hub_release_cut", 3)).toBe("train report 3");
-  expect(personStepQuery("hub_release_configure", 3)).toBe("train report 3");
+test("#2279 a refused step names the id the form took: a task's receipt, its planning revision, or the release's revision for a train", () => {
+  expect(personStepQuery("hub_sdlc_record", 7)).toBe("ahub sdlc status 7");
+  expect(personStepQuery("hub_plan_review", 7)).toBe("ahub task show 7");
+  expect(personStepQuery("hub_release_assign", 7)).toBe("ahub task show 7");
+  expect(personStepQuery("hub_release_cut", 3)).toBe("ahub sdlc train report 3");
+  expect(personStepQuery("hub_release_configure", 3)).toBe("ahub sdlc train report 3");
 });
 
 /** The CLI against a fake hub whose welcome reply carries (or omits) the daemon's features, as `ahub sdlc record` and `ahub sdlc train` reach it. */
@@ -149,6 +166,19 @@ test("#2279 a refused record prints the task's own follow-up, never a placeholde
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("ahub sdlc status 7");
   expect(result.stderr).not.toContain("<task>");
+});
+
+// #2279 review: a console retrying `plan-review` after a stale revision needs the revision the task actually stands at, and the next line must be that
+// one command. The explanation belongs on the message line, because a copied `next` starting with prose runs nothing.
+test("#2279 a refused plan-review points at the task's own revision and keeps the next line copyable", async () => {
+  const f = cliFixture(DAEMON_FEATURES);
+  f.answer({ ok: false, error: "task #7 is at planning revision 2; retry with that revision" });
+  const result = await f.run(["sdlc", "plan-review", "7", "1", "person asked"]);
+  expect(result.code).toBe(1);
+  const lines = result.stderr.trimEnd().split("\n");
+  expect(lines[0]).toContain("task #7 is at planning revision 2; retry with that revision; run ahub task show 7 to see where it stands, then retry");
+  expect(lines.at(-1)).toMatch(/^\s+(?:->|→) ahub task show 7$/);
+  expect(f.sent()[0]).toMatchObject({ t: "sdlc", op: "step", tool: "hub_plan_review", args: { id: 7, revision: 1 } });
 });
 
 test("#2279 a refused train cut points at the release's revision report, not the task's receipt", async () => {

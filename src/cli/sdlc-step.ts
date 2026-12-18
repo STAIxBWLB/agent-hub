@@ -17,7 +17,14 @@ export function personStepRequest(op: string, args: Record<string, unknown>, fea
   return consolePerson ? { t: "task", op, args } : undefined;
 }
 
-/** #2279: the `ahub sdlc` form that shows where this step stands. `train cut` and `train configure` name a release, so the task's lifecycle receipt is not where they stand, and `train report` is a console-only form. */
+/**
+ * #2279: the command that shows where this step stands, spelled whole because a refusal prints it as its next line. `train cut` and
+ * `train configure` name a release rather than a task, so `train report` stands there. `plan-review` and `release-assign` are retried at a planning
+ * revision that the `sdlc status` block does not print, so they point at `ahub task show`, which renders the revision and the release assignment.
+ * `record` writes lifecycle evidence, which `sdlc status` still reads back as the receipt.
+ */
 export function personStepQuery(op: string, id: unknown): string {
-  return op === "hub_release_cut" || op === "hub_release_configure" ? `train report ${String(id)}` : `status ${String(id)}`;
+  if (op === "hub_plan_review" || op === "hub_release_assign") return `ahub task show ${String(id)}`;
+  if (op === "hub_release_cut" || op === "hub_release_configure") return `ahub sdlc train report ${String(id)}`;
+  return `ahub sdlc status ${String(id)}`;
 }

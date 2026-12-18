@@ -15,8 +15,9 @@ import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 const A = "a".repeat(40), closes: (() => void)[] = [];
 afterEach(() => { for (const close of closes.splice(0).reverse()) close(); });
 
-function rig() {
-  const cwd = mkdtempSync(join(tmpdir(), "ahub-departure-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 }), routing = loadRouting(cwd);
+function rig(opts: { onRead?: () => void } = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-departure-")), board = new Board(join(cwd, "hub.db"));
+  const roster = new Set(["claude", "kimi", "codex"]), bus = new Bus({ batchMs: 0, rostered: peer => roster.has(peer) }), routing = loadRouting(cwd);
   const roles: Record<string, string[]> = { claude: ["conductor"], kimi: ["implementer"] };
   const state = { head: A, paths: ["src/a.ts", "src/extra.ts"], complete: true };
   const tasks = new Tasks({ cwd, project: "fixture", repository: "o/r", board, bus, roles, routing: () => routing, notify: () => {},
@@ -25,8 +26,9 @@ function rig() {
       const numbers = (arg: string) => Number(args.find(item => item.startsWith(arg))?.split("=")[1]);
       if (args.some(arg => arg.includes("createdAt lastEditedAt")))
         return { code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: numbers("number="), state: "OPEN", createdAt: "2026-10-18T00:00:00Z", lastEditedAt: "2026-10-18T01:00:00Z" } } } }) };
-      if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: state.head, state: "OPEN", reviewDecision: "APPROVED", reviewRequests: [], statusCheckRollup: [{ name: "gate", conclusion: "SUCCESS" }],
-        files: state.paths.map(path => ({ path, changeType: "MODIFIED" })), changedFiles: state.paths.length + (state.complete ? 0 : 1) }) };
+      // `onRead` runs inside the departure's PR read, the last await before the step's own authority is asked again.
+      if (args[0] === "pr") { opts.onRead?.(); return { code: 0, stdout: JSON.stringify({ headRefOid: state.head, state: "OPEN", reviewDecision: "APPROVED", reviewRequests: [], statusCheckRollup: [{ name: "gate", conclusion: "SUCCESS" }],
+        files: state.paths.map(path => ({ path, changeType: "MODIFIED" })), changedFiles: state.paths.length + (state.complete ? 0 : 1) }) }; }
       return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { headRefOid: state.head, reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } },
         ...(issueArg ? { issue: { number: Number(issueArg.split("=")[1]), labels: { nodes: [], pageInfo: { hasNextPage: false } } } } : {}) } } }) };
     } } });
@@ -42,7 +44,7 @@ function rig() {
   });
   const departures = () => (tasks as unknown as { validPlanDepartures: (task: unknown) => unknown[] }).validPlanDepartures(board.get(row.id)!);
   closes.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
-  return { board, tasks, ask, departures, id: row.id };
+  return { board, tasks, ask, departures, roster, id: row.id };
 }
 
 test("#2279 the conductor's departure through the control socket keeps the conductor as its actor and is read back as accepted", async () => {
@@ -58,6 +60,16 @@ test("#2279 the conductor's departure through the control socket keeps the condu
   // So does the invalidation path: a changed plan no longer matches the accepted scope, and the same receipt stops counting.
   r.board.update(r.id, "codex", "accepted", { plan: { paths: ["src/a.ts"] } });
   expect(r.departures()).toHaveLength(0);
+});
+
+// #2279: the departure's PR read and reason screen both await, so the step asks its own authority again before minting the receipt. A roster drop
+// during the read leaves the conductor nothing to record, and the receipt that would have named it is never written.
+test("#2279 a conductor dropped from the roster while the PR is read writes no departure receipt", async () => {
+  const r = rig({ onRead: () => { r.roster.delete("claude"); } }), before = JSON.stringify(r.board.get(r.id));
+  await expect(r.tasks.acceptPlanDeparture("claude", r.id, A, "person asked"))
+    .rejects.toThrow("only the person or the current configured conductor may accept a plan departure");
+  expect(r.departures()).toHaveLength(0);
+  expect(JSON.stringify(r.board.get(r.id))).toBe(before);
 });
 
 test("#2279 only the step's own symbol and marker admit a conductor-actor receipt, and a non-conductor is refused before the board", async () => {

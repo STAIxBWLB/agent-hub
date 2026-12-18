@@ -2045,8 +2045,17 @@ export class Tasks {
     return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(personStepGrant(by, this.personStepPorts, step, command), run);
   }
 
+  /** #2279: a recheck inside a running step. When the grant that admitted this chain ended, a role the caller still holds cannot stand in for it. */
+  private recheckStepGrant(by: PeerId): void {
+    const grant = this.instructedStep.getStore();
+    if (grant === undefined || grant.by !== by || grant.current()) return;
+    // refusal:by-design human-authority: the person's grant ended during the step and only the person can start it again in a terminal.
+    throw new PreEffectToolRefusal(`the conductor's grant to ${grant.step} ended while it ran; ask the person to run ${grant.command} in a terminal`);
+  }
+
   private planningAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
     requireLocalTaskPeer(by);
+    this.recheckStepGrant(by);
     if (!this.isPerson(by) && (!this.d.roles?.[by]?.includes("planner") || task !== undefined && !this.taskPlanner(task).includes(by))) throw new PreEffectToolRefusal(`planning requires a person or configured planner role${task ? "; only the task's effective planner may act" : ""}`);
   }
 
@@ -5557,7 +5566,8 @@ export class Tasks {
     };
   }
   async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown): Promise<Task> {
-    const actor = personOrConductor(by, this.personStepPorts, "accept a plan departure", "ahub sdlc accept-departure <task> <head> <reason...>");
+    const step = "accept a plan departure", command = "ahub sdlc accept-departure <task> <head> <reason...>";
+    const actor = personOrConductor(by, this.personStepPorts, step, command);
     if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head) || typeof reason !== "string" || !reason.trim() || reason.length > 2048) throw new PreEffectToolRefusal("departure acceptance requires a full head and a bounded reason");
     const initial = this.need(id, false, true), identity = this.planIdentity(initial), scope = this.planScopeIdentity(initial), history = initial.history.length;
     const valid = () => { const now = this.need(id, false, true); if (isClosedTaskState(now.state) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length) throw new PreEffectToolRefusal("task changed during departure readback"); return now; };
@@ -5569,6 +5579,9 @@ export class Tasks {
     if (this.planReport(initial, evidence).state !== "departure") throw new PreEffectToolRefusal("current plan conformance is not a known departure; amend unknown scope or coverage first");
     const note = sanitize(reason.replace(/\s+/g, " ").trim());
     const withheld = await this.withholds("note", note, initial); const current = valid();
+    // #2279: the PR read and the reason screen both await, so the step's own authority is asked again here. A conductor role, roster membership or
+    // public turn that changed during them ends the grant, and nothing below this line mints the receipt's marker or its host symbol.
+    personOrConductor(by, this.personStepPorts, step, command);
     this.capturePlanRead(current, evidence);
     // #2279: the board refuses a departure receipt whose actor is not the person, and this step is the one write that names the conductor instead.
     // The receipt carries the marker the step itself sets and the host symbol travels beside the update, so only this path can mint one.

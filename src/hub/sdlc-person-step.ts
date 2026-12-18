@@ -25,11 +25,14 @@ export function personOrConductor(by: PeerId, ports: PersonStepPorts, step: stri
  */
 export interface PersonStepGrant {
   readonly by: PeerId;
+  /** The question the step's entry asked, so a recheck can refuse in the same words and name the same runnable command. */
+  readonly step: string;
+  readonly command: string;
   current: () => boolean;
 }
 
 export function personStepGrant(by: PeerId, ports: PersonStepPorts, step: string, command: string): PersonStepGrant {
-  return { by, current: () => { try { return personOrConductor(by, ports, step, command) === "conductor"; } catch (error) { if (error instanceof PreEffectToolRefusal) return false; throw error; } } };
+  return { by, step, command, current: () => { try { return personOrConductor(by, ports, step, command) === "conductor"; } catch (error) { if (error instanceof PreEffectToolRefusal) return false; throw error; } } };
 }
 
 /** The suffix a conductor-run step adds to its history note: the actor is the conductor, never the person. */
