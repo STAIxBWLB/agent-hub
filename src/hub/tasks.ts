@@ -355,6 +355,9 @@ function hasReviewAnchorInput(raw: unknown): boolean {
 /** #1874 V4: shown on a private task's view, which has no AREV record by design. */
 const PRIVATE_AREV_NOTE = "no AREV record: a private task writes nothing under the review home, so arev gate will not pass its head";
 
+// #2284: the departure step's own words, asked by the step at entry and at its write, and by the control handler that names an ended grant.
+const DEPARTURE_STEP = "accept a plan departure", DEPARTURE_COMMAND = "ahub sdlc accept-departure <task> <head> <reason...>";
+
 export class Tasks {
   private readonly findingPlacements = new WeakMap<ReviewReadiness, { binding: string; placements: Map<string, ReviewAnchorStatus>; placementOnly: boolean }>();
   private findingPlacementBinding(task: Task): string {
@@ -5569,12 +5572,23 @@ export class Tasks {
       ...(this.invalidatedPlanDepartures.has(task.id) && !task.history.slice(lastAcceptance + 1).some(h => h.planDepartureInvalidated) ? { planDepartureInvalidated: true as const } : {}),
     };
   }
-  async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown): Promise<Task> {
-    const step = "accept a plan departure", command = "ahub sdlc accept-departure <task> <head> <reason...>";
-    const actor = personOrConductor(by, this.personStepPorts, step, command);
+  /**
+   * #2284: whether the departure step's grant still stands for `by`. The control handler asks this beside the session, because a roster drop or a
+   * private turn ends the grant without changing the socket, and the receipt's refusal must name that authority instead of the task evidence.
+   */
+  planDepartureAllowed(by: PeerId): boolean {
+    try { personOrConductor(by, this.personStepPorts, DEPARTURE_STEP, DEPARTURE_COMMAND); return true; }
+    catch (error) { if (error instanceof PreEffectToolRefusal) return false; throw error; }
+  }
+  async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown, fence?: () => boolean): Promise<Task> {
+    const actor = personOrConductor(by, this.personStepPorts, DEPARTURE_STEP, DEPARTURE_COMMAND);
     if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head) || typeof reason !== "string" || !reason.trim() || reason.length > 2048) throw new PreEffectToolRefusal("departure acceptance requires a full head and a bounded reason");
     const initial = this.need(id, false, true), identity = this.planIdentity(initial), scope = this.planScopeIdentity(initial), history = initial.history.length;
-    const valid = () => { const now = this.need(id, false, true); if (isClosedTaskState(now.state) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length) throw new PreEffectToolRefusal("task changed during departure readback"); return now; };
+    // #2284: the session that started this step, asked again at every readback boundary and beside the receipt write. A conductor connection that
+    // closes during the PR read must not leave a departure receipt minted for an authority that no longer stands. The fence is a predicate: the
+    // sentence that names the ended grant is the control handler's, which answers every case of it, so the refusal here only has to stop the write.
+    const session = () => { if (fence && !fence()) throw new PreEffectToolRefusal("the departure step's grant ended during its readback and no receipt was written; the person runs ahub sdlc accept-departure <task> <head> <reason...> in a terminal to start it again"); };
+    const valid = () => { session(); const now = this.need(id, false, true); if (isClosedTaskState(now.state) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length) throw new PreEffectToolRefusal("task changed during departure readback"); return now; };
     if (this.isPii(initial)) throw new PreEffectToolRefusal("private PR file evidence is unavailable; amend the private plan instead");
     const read: SdlcGh = (args, timeout, cwd, cap) => { valid(); return (this.d.sdlc?.gh ?? sdlcGh)(args, timeout, cwd, cap); };
     const evidence = initial.sdlc && await readSdlcPr(initial.sdlc, read); valid();
@@ -5585,7 +5599,8 @@ export class Tasks {
     const withheld = await this.withholds("note", note, initial); const current = valid();
     // #2279: the PR read and the reason screen both await, so the step's own authority is asked again here. A conductor role, roster membership or
     // public turn that changed during them ends the grant, and nothing below this line mints the receipt's marker or its host symbol.
-    personOrConductor(by, this.personStepPorts, step, command);
+    personOrConductor(by, this.personStepPorts, DEPARTURE_STEP, DEPARTURE_COMMAND);
+    session();
     this.capturePlanRead(current, evidence);
     // #2279: the board refuses a departure receipt whose actor is not the person, and this step is the one write that names the conductor instead.
     // The receipt carries the marker the step itself sets and the host symbol travels beside the update, so only this path can mint one.

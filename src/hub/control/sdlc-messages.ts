@@ -334,10 +334,18 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       return;
     }
     if (msg.op === "accept-departure") {
-      try { stepCurrent(); } catch { return void reply({ ok: false, error: "plan departure not accepted: the conductor session changed" }); }
-      void scope.tasks.acceptPlanDeparture(stepAsker, msg.id, msg.head, msg.reason).then(
+      const ended = "plan departure not accepted: only the person, or the configured conductor on the person's instruction in a public session, may accept it, and that grant has ended; ask the person to run ahub sdlc accept-departure <task> <head> <reason...> in a terminal";
+      // #2284: the readback and the reason screen await inside Tasks, so the authority that started this step travels with them and is asked again
+      // beside the receipt write. The session and the step's own grant are both asked here, because a roster drop or a private turn ends the grant
+      // without changing the socket. A refusal this causes is answered with this sentence; every other cause keeps the task-evidence wording.
+      const fence = () => { try { stepCurrent(); } catch { return false; } return scope.tasks.planDepartureAllowed(stepAsker); };
+      if (!fence()) return void reply({ ok: false, error: ended });
+      void scope.tasks.acceptPlanDeparture(stepAsker, msg.id, msg.head, msg.reason, fence).then(
         () => reply({ ok: true }),
-        () => reply({ ok: false, error: "plan departure not accepted: task changed, current complete file evidence unavailable, or arguments invalid" }),
+        () => {
+          if (!fence()) return void reply({ ok: false, error: ended });
+          reply({ ok: false, error: "plan departure not accepted: task changed, current complete file evidence unavailable, or arguments invalid" });
+        },
       );
       return;
     }
