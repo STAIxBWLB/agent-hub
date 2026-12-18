@@ -15,6 +15,8 @@ import { launcherPreview } from "../src/cli/preview.ts";
 import { roleContract, DEFAULT_ROLES } from "../src/hub/hub-tools.ts";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
 import { peerRosterConfig, rosterAllows } from "../src/hub/roster.ts";
+import { BasePeer } from "../src/hub/peers.ts";
+import { renderStatus, renderStatusDefault } from "../src/cli/output.ts";
 import { untilExpectDiagnosticTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 const FAKE = [process.execPath, join(import.meta.dir, "fakes/acp-server.ts"), "--agent-name", "qwen-code", "--agent-version", "0.25.0", "--modes", "default,auto-edit,yolo"];
@@ -142,4 +144,69 @@ test("Qwen help, preview and startup failure name every receipt-verified version
   for (const version of COMPAT.qwen.verified) {
     expect(help).toContain(version); expect(identity).toContain(version); expect(result.error).toContain(version);
   }
+});
+
+
+const statusText = (resources: Parameters<typeof renderStatus>[0]) => [renderStatusDefault, renderStatus]
+  .map(render => render(resources).flat().map(span => span.text).join("\n").replace(/\s+/g, " "));
+class UnmappedPeer extends BasePeer {
+  constructor(id: string, readonly permissionModeState: "unmanaged" = "unmanaged") { super(id); }
+  async start() { this.setState("idle"); }
+  async stop() { this.setState("offline"); }
+  async deliver() { this.setState("busy"); }
+}
+
+// #2274 AC3: what a mode lets Qwen do without asking, read beside the boundary the hub cannot see past, before a long turn is left unattended.
+test("Qwen status names each mode's native grant and the missing hub sandbox without approving or changing anything (#2274)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "qwen-permission-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, "state"), record = join(root, "modes"); mkdirSync(join(root, ".agenthub")); mkdirSync(stateDir);
+  writeFileSync(join(root, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: false } }));
+  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    config: { ...DEFAULT_CONFIG, qwen_cmd: [...FAKE, "--mode-ack-record", record],
+      memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
+  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
+  expect((await client.request({ t: "settings_set", key: "roster.qwen", value: true })).ok).toBe(true);
+  expect((await client.request({ t: "start", peer: "qwen" })).ok).toBe(true);
+  await until(() => daemon.bus.peers.get("qwen")?.state === "idle", () => readFileSync(join(stateDir, "hub.log"), "utf8"));
+  const acked = () => existsSync(record) ? readFileSync(record, "utf8") : "";
+  const modes = [["ask", "every write, edit and shell command asks"], ["ask-when-needed", "Qwen auto-edit approves file edits; shell commands ask"],
+    ["never-ask", "Qwen yolo approves every tool"]] as const;
+  for (const [mode, grant] of modes) {
+    // never-ask is the one mode the console applies only on the person's confirmation.
+    expect((await client.request({ t: "permission", peer: "qwen", mode, confirmed: true })).permissionMode).toBe(mode);
+    const before = acked(), queued = daemon.bus.queued("qwen");
+    const status = (await client.request({ t: "status" })).status, row = status.peers.qwen;
+    // Inspection alone: no native mode change, no delivery, no process change.
+    expect(acked()).toBe(before); expect(daemon.bus.queued("qwen")).toBe(queued);
+    expect(daemon.bus.peers.get("qwen")!.state).toBe("idle");
+    expect(row.permissionMode ?? "ask").toBe(mode);
+    expect(row.permissionContext).toStartWith(`${mode}: ${grant}`);
+    expect(row.permissionContext).toContain("qwen: runs its own tools; NO hub sandbox");
+    for (const text of statusText(status)) {
+      expect(text).toContain("permission boundary");
+      expect(text).toContain(`${mode}: ${grant}`);
+      expect(text).toContain("NO hub sandbox");
+    }
+  }
+  expect((await client.request({ t: "peer_stop", peer: "qwen" })).ok).toBe(true);
+});
+
+// #2274 AC3: a mode the hub cannot map claims no grant, and a peer outside Qwen is the control.
+test("an unmapped native mode and a non-Qwen unmanaged policy claim no grant, and an undeclared peer gets no line (#2274)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "qwen-unmapped-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, "state");
+  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+      inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
+  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
+  const peers = ["qwen", "jcode", "fixture-stranger"].map(id => { const peer = new UnmappedPeer(id); daemon.bus.add(peer); cleanups.push(() => peer.stop()); return peer; });
+  for (const peer of peers) await peer.start();
+  const status = (await client.request({ t: "status" })).status, rows = status.peers;
+  expect(rows.qwen.permissionContext).toBe("native mode unmanaged; qwen: runs its own tools; NO hub sandbox");
+  expect(rows.jcode.permissionContext).toBe(permissionBoundary("jcode", undefined, builtinProjectCatalog()));
+  expect(rows.jcode.permissionContext).toContain("native policy unmanaged");
+  // An id no declaration covers gets no line, never a guess.
+  expect("permissionContext" in rows["fixture-stranger"]).toBe(false);
+  for (const id of ["qwen", "jcode", "fixture-stranger"]) expect(rows[id].permissionContext ?? "").not.toMatch(/approves|every tool|without asking/);
+  expect(daemon.bus.peers.get("qwen")!.state).toBe("idle"); expect(daemon.bus.queued("qwen")).toBe(0);
 });

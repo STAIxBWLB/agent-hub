@@ -60,6 +60,34 @@ test("watch renderer wraps Korean text at 80/120 columns and refuses terminal/he
   expect(renderActivity("kimi", { ...item, kind: "thought" }, 80, true, true)).toEqual([]);
 });
 
+test("watch separates an active turn, a silent turn, queued work and a confirmed approval wait, and names the permission boundary (#2274)", async () => {
+  const now = Date.now();
+  const rows: Record<string, unknown>[] = [
+    { state: "busy", turnStartedAt: now - 3_650_000, activity: { kind: "shell", since: now - 61_000 }, oldestQueuedAt: now - 900_000, permissionContext: "never-ask: every tool without asking; qwen: runs its own tools; NO hub sandbox" },
+    { state: "busy", turnStartedAt: now - 3_650_000, oldestQueuedAt: now - 900_000 },
+    { state: "busy", turnStartedAt: now - 3_650_000, approvalWaitingSince: now - 300_000 },
+  ];
+  const printed: string[] = [];
+  for (const row of rows) {
+    const requests: Record<string, unknown>[] = []; const text: string[] = [];
+    const client: WatchClient = { onPush: () => {}, onClose: () => {}, close: () => {}, request: async msg => { requests.push(msg); return { ok: true, status: { peers: { qwen: row } } }; } };
+    await attachWatch(client, "qwen", line => text.push(line), { columns: () => 200, color: false, noThoughts: false });
+    expect(requests.map(r => r.t)).toEqual(["watch", "status"]);
+    printed.push(text.join("\n"));
+  }
+  // A turn's clock sits beside its last observed activity, and a queued wait keeps its own row, so queue age never reads as a turn's age.
+  expect(printed[0]).toContain("active turn 1h00m ago; last observed shell 1m ago");
+  expect(printed[0]).toContain("work queued 15m ago");
+  expect(printed[0]).toContain("NO hub sandbox");
+  // A silent turn is unknown, not a proved stall: no activity row is inherited from anything, and no stall verdict is printed.
+  expect(printed[1]).toContain("active turn 1h00m ago; last activity unknown");
+  expect(printed[1]).not.toMatch(/stall|stuck|hung/i);
+  // A confirmed approval wait is its own timestamp rather than a count or a turn age.
+  expect(printed[2]).toContain("approval waiting 5m ago");
+  expect(printed[2]).not.toContain("last observed");
+  expect(printed[2]).not.toContain("NO hub sandbox");
+});
+
 test("watch is console only and its client sends watch/status only, including old-hub refusal (#286)", async () => {
   expect(classifyPeerCommand("watch", ["kimi"])).toBe("console");
   const requests: Record<string, unknown>[] = []; const text: string[] = [];

@@ -112,39 +112,52 @@ test("local worker publishes a kind from tool names only on a scripted turn", as
 });
 
 test("bus clears activity at idle, reset and replacement and ignores old-owner emissions", async () => {
-  const tracker = new PeerActivityTracker(), bus = new Bus({ batchMs: 0, activity: (id, kind) => tracker.observe(id, kind, () => false, 42) });
+  const tracker = new PeerActivityTracker(), bus = new Bus({ batchMs: 0, activity: (id, kind) => tracker.observe(id, kind, () => false, "turn-1") });
   const peer = new FixturePeer("fixture");
+  const seen = () => tracker.view(peer.id, () => false, "turn-1");
   bus.add(peer); await peer.deliver();
   peer.onActivity?.("shell");
-  expect(tracker.view(peer.id, () => false)).toEqual({ kind: "shell", since: 42 });
+  expect(seen()).toEqual({ kind: "shell", since: expect.any(Number), turn: "turn-1" });
   peer.idle();
-  expect(tracker.view(peer.id, () => false)).toBeUndefined();
+  expect(seen()).toBeUndefined();
   await peer.deliver(); peer.onActivity?.("files");
   peer.onDoing?.("reset");
-  expect(tracker.view(peer.id, () => false)).toBeUndefined();
+  expect(seen()).toBeUndefined();
   peer.onActivity?.("model");
   bus.resetLastDelivery(peer.id);
-  expect(tracker.view(peer.id, () => false)).toBeUndefined();
+  expect(seen()).toBeUndefined();
   peer.onActivity?.("memory");
   const replacement = new FixturePeer(peer.id);
   bus.add(replacement);
   peer.onActivity?.("network");
-  expect(tracker.view(peer.id, () => false)).toBeUndefined();
+  expect(seen()).toBeUndefined();
   await peer.stop(); await replacement.stop(); bus.closeJournal();
+});
+
+test("a new turn, a reconnect or a late event cannot inherit the previous turn's row", () => {
+  const tracker = new PeerActivityTracker();
+  tracker.observe("peer", "files", () => false, "turn-1");
+  expect(tracker.view("peer", () => false, "turn-2")).toBeUndefined();
+  expect(tracker.view("peer", () => false, null)).toBeUndefined();
+  expect(tracker.view("peer", () => false, "turn-1")?.kind).toBe("files");
+  tracker.observe("peer", "shell", () => false, "turn-2");
+  expect(tracker.view("peer", () => false, "turn-1")).toBeUndefined();
+  expect(tracker.view("peer", () => false, "turn-2")?.kind).toBe("shell");
 });
 
 test("activity privacy suppression is sticky until clear", () => {
   const tracker = new PeerActivityTracker();
-  tracker.observe("peer", "files", () => false);
-  expect(tracker.view("peer", () => true)).toBeUndefined();
-  tracker.observe("peer", "shell", () => false);
-  expect(tracker.view("peer", () => false)).toBeUndefined();
-  tracker.observe("peer", undefined, () => false);
-  tracker.observe("peer", "model", () => true);
-  expect(tracker.view("peer", () => false)).toBeUndefined();
-  tracker.observe("peer", undefined, () => false);
-  tracker.observe("peer", "network", () => false);
-  expect(tracker.view("peer", () => false)?.kind).toBe("network");
+  const turn = "turn-1";
+  tracker.observe("peer", "files", () => false, turn);
+  expect(tracker.view("peer", () => true, turn)).toBeUndefined();
+  tracker.observe("peer", "shell", () => false, turn);
+  expect(tracker.view("peer", () => false, turn)).toBeUndefined();
+  tracker.observe("peer", undefined, () => false, turn);
+  tracker.observe("peer", "model", () => true, turn);
+  expect(tracker.view("peer", () => false, turn)).toBeUndefined();
+  tracker.observe("peer", undefined, () => false, turn);
+  tracker.observe("peer", "network", () => false, turn);
+  expect(tracker.view("peer", () => false, turn)?.kind).toBe("network");
 });
 
 test("daemon exposes activity only on live console status and never records it in state", async () => {
