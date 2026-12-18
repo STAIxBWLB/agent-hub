@@ -112,7 +112,7 @@ import { Cohorts, MAX_REQUESTS, type Cohort, type Completion } from "./cohorts.t
 import { realPath } from "./project.ts";
 import { TaskRepositories, githubOriginRepository } from "./task-repository.ts";
 import { mainCheckoutWarning } from "./main-checkout.ts";
-import { HubGuardRefusal, PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
+import { HubGuardRefusal, POST_EFFECT_CAUSE_TEXT, PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
 import type { TaskWorktreePort } from "./task-worktree.ts";
 import { coverageGap, renderReviewBrief, renderSpecTaskReport, type BriefFile, type ReviewBrief } from "./review-brief.ts";
 import type { ReviewCheckoutEvidence } from "./review-checkout.ts";
@@ -6330,25 +6330,27 @@ export class Tasks {
     try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
       const handoff = (refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
-      // #2295: a hub guard that refused after the managed commit is a completion refusal with a cause, not an anonymous failure. Only the hub's
-      // own guard type qualifies: an arbitrary Error on the same path stays withheld in both sinks.
-      if (handoff && (error instanceof PreEffectToolRefusal || error instanceof HubGuardRefusal)) {
-        const row = this.d.board.get(handoff.task);
-        const open = row?.owner === by && !this.isPii(row) && !this.d.privateTurn?.(by);
-        if (open && row.sdlc?.pr && row.sdlc.localHead === handoff.commit) {
-          // #2295: each refusal keeps its own static fragment, so the refusal inventory can read the site (a shared `text` variable made it dynamic).
-          throw PostEffectFailure.completionRefused(error instanceof HubGuardRefusal
-            ? new HubGuardRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`)
-            : new PreEffectToolRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`), true);
-        }
-        // #2295 AC5: the guard text names the task and its checks. A row or turn that is private by now shows what it showed before the guard
-        // type existed: the bare error, which a Pi receipt withholds.
-        if (error instanceof HubGuardRefusal && !open) throw error;
-        // A refusal raised before the guard type existed keeps its receipt detail as before; only a row and turn verified public here may
-        // also show it to a handler that feeds model input (the local worker read a privacy flag from before this call).
-        throw PostEffectFailure.completionRefused(error, open);
+      if (!handoff) throw error;
+      // #2295: this is the only release point for managed completion detail. No unverified guard
+      // message, including one raised by a future guard, may leave it for the local model or Pi.
+      if (!(error instanceof PreEffectToolRefusal || error instanceof HubGuardRefusal)) {
+        if (error instanceof PostEffectFailure) throw new PostEffectFailure(error.cause);
+        throw new Error("managed completion outcome is uncertain. Check hub_task_show before re-filing");
       }
-      throw error;
+      let visible: Task | undefined;
+      try {
+        const row = this.d.board.get(handoff.task);
+        if (row && row.owner === by && handoff.owner === by && (id === row.id || typeof id === "string" && /^\s*\d+\s*$/.test(id) && row.id === Number(id))
+          && !this.isPii(row) && !this.d.privateTurn?.(by)) visible = row;
+      } catch { /* No current proof of public ownership. */ }
+      // A bare, fixed error stays withheld in Pi. Neither sink can retrieve a discarded detail.
+      if (!visible) throw new Error(POST_EFFECT_CAUSE_TEXT["completion-refused"]);
+      if (visible.sdlc?.pr && visible.sdlc.localHead === handoff.commit) {
+        throw PostEffectFailure.completionRefused(error instanceof HubGuardRefusal
+          ? new HubGuardRefusal(`PR #${visible.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`)
+          : new PreEffectToolRefusal(`PR #${visible.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`), true);
+      }
+      throw PostEffectFailure.completionRefused(error, true);
     }
   }
 

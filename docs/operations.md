@@ -6412,27 +6412,27 @@ post-effect or storage failure remains pending: inspect it before repeating an
 action. Old pending receipts carry no proof of a past refusal and stay pending
 across startup. Conductor assignment and escalation entry checks explicitly opt
 into refusal typing; internal escalation after a saved review remains generic.
-A coded post-effect failure leaves the Pi receipt unsettled and shows the
-cause's fixed wording. For `completion-refused` after a managed commit, the
-calling Pi session also receives the hub's sanitized refusal, capped at 512
-UTF-16 code units. Longer explanations keep the start and end around a
-`[...truncated...]` marker so the caller can see the corrective action at the
-end. The local worker's answer becomes model input, so it adds the same
-refusal after the fixed wording only when the board, read at the refusal,
-shows the caller owning a task that is not private on a turn that is not
-private. A task or turn that turned private while the call ran gets the fixed
-wording alone, as does every other cause. For either short
-or long refusals, Pi writes only the registered tool name (`unknown` for an
-unregistered name) and cause code to `hub.log`. The receipt detail stays out
-of the log.
-In a Pi receipt everything else renders and logs as `withheld`. The local
-worker has no receipt: an error without a cause code reaches its model as the
-error's own message, as before. The codes are `commit-push-failed`,
+After a managed commit, `Tasks.done` checks the task, owner and current privacy
+before releasing a hub guard's explanation. The caller must still own the
+same public task on a public turn. If that check fails or cannot be completed,
+the guard leaves only a fixed message. Pi reports `withheld`. The local worker
+retains only the fixed completion wording, even when policy changed during
+the last readiness read.
+
+For a verified public owner, a coded `completion-refused` leaves the Pi receipt
+unsettled and includes the sanitized guard text after the fixed wording. The
+limit is 512 UTF-16 code units. Longer explanations retain both ends around
+`[...truncated...]`. The local worker reads the fixed cause and only adds
+`ownerDetail` outside a private turn. It does not copy an exception's raw
+message for these refusals. Pi logs only the registered tool name
+(`unknown` for an unregistered name) and the cause code.
+
+An arbitrary failure in managed completion supplies no guard text. Pi reports
+`withheld` and the local worker gets a fixed uncertainty notice. Other tools
+keep their existing error handling. The codes are `commit-push-failed`,
 `authority-changed`, `origin-changed`, `pr-identity-unavailable`,
 `completion-refused`, `check-commit-failed`, `check-unavailable`,
-`check-runner-busy` and `check-runner-refused`. A catch that wraps an error
-rethrows an existing `PostEffectFailure` unchanged and wraps anything else as
-a plain `Error`, as before.
+`check-runner-busy` and `check-runner-refused`. A coded failure retains its fixed cause. Only the managed completion check can release owner detail.
 
 Pi exit records show code or signal, turn/tool activity, whether teardown was
 expected, startup status, and the last tool's name without arguments. An

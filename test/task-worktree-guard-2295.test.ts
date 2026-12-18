@@ -38,7 +38,7 @@ const FIXED = POST_EFFECT_CAUSE_TEXT["completion-refused"];
  * One real local-worker turn. The model calls hub_task_done once, the worker answers through its own handler, and the answer is read from the
  * next model request: what the local model is actually shown. The task tool makes the two calls src/hub/control/task-ops.ts makes for it.
  */
-async function localAnswer(f: Awaited<ReturnType<typeof guardRig>>, id: number): Promise<string> {
+async function localAnswer(f: Awaited<ReturnType<typeof guardRig>>, id: number, retained?: string[]): Promise<string> {
   const model = startFakeModelServer({ key: "sk-fake-secret", script: body => body.messages.some(message => message.role === "tool") ? { content: "stopped" } : { tool_calls: [toolCall("hub_task_done", { id, summary: "finished" })] } });
   process.env.OMNIROUTE_API_KEY = "sk-fake-secret";
   const bus = new Bus({ batchMs: 0 });
@@ -48,6 +48,11 @@ async function localAnswer(f: Awaited<ReturnType<typeof guardRig>>, id: number):
   cleanup.push(model.stop, () => worker.stop(), () => bus.closeJournal());
   await worker.deliver([newEnvelope("user", "file the task", { to: ["local"] })], `local-${model.url}`);
   await until(() => model.requests.length >= 2 && worker.state === "idle", "local turn");
+  if (retained) {
+    await worker.deliver([newEnvelope("user", "read the previous outcome", { to: ["local"] })], `history-${model.url}`);
+    await until(() => model.requests.length >= 3 && worker.state === "idle", "next local turn");
+    for (const message of model.requests[2]!.body.messages) if (message.role === "tool") retained.push(String(message.content));
+  }
   return String(model.requests[1]!.body.messages.findLast((message: { role: string }) => message.role === "tool")?.content);
 }
 
@@ -213,4 +218,68 @@ test("#2295: a task that turns private during the first lifecycle read shows the
   expect(tightened).toBe(1);
   expect(f.git("rev-parse", f.branch)).not.toBe(base);   // the managed commit happened: this is the post-effect path
   expect(f.board.get(row.id)?.state).toBe("in_progress");
+});
+
+test("#2295: the final readiness read turns private before pending checks reach local input or later history", async () => {
+  const f = await guardRig(`${OPEN_ROUTING}[constraints]\npii="off"\n`, "local");
+  const row = f.offer(["needs_worktree", "pii"]);
+  f.board.update(row.id, "user", "link issue", { sdlc: { stage: "build", issue: 7, repo: "example/repo" } });
+  f.tasks.accept("local", row.id);
+  f.enforce();
+  writeFileSync(join(f.worktree, "a.txt"), "edited\n");
+  expect(await localAnswer(f, row.id)).toContain("local gate on current head missing or failed");
+  f.board.update(row.id, "user", "local gate", { sdlc: { ...f.board.get(row.id)!.sdlc!, localResult: "passed" } });
+  let reads = 0;
+  f.world.read = () => { if (++reads === 2) writeFileSync(join(f.cwd, ".agenthub", "routing.toml"), OPEN_ROUTING); };
+  const retained: string[] = [];
+  const answer = await localAnswer(f, row.id, retained);
+  expect(reads).toBe(2);
+  expect([answer, ...retained]).toEqual([`error: ${FIXED}`, `error: ${FIXED}`]);
+  expect(f.board.get(row.id)?.state).toBe("in_progress");
+});
+
+test("#2295: the managed catch strips row text before either renderer for both guard classes", async () => {
+  const f = await guardRig(`${OPEN_ROUTING}[constraints]\npii="off"\n`);
+  const row = f.offer(["needs_worktree", "pii"]);
+  f.board.update(row.id, "user", "link issue", { sdlc: { stage: "build", issue: 7, repo: "example/repo" } });
+  f.tasks.accept("pi", row.id);
+  f.enforce();
+  writeFileSync(join(f.worktree, "a.txt"), "edited\n");
+  const tighten = () => writeFileSync(join(f.cwd, ".agenthub", "routing.toml"), OPEN_ROUTING);
+  const submit = async () => {
+    const refs = await f.tasks.worktreeHandoff("pi", row.id, undefined);
+    const refusal: unknown = await f.tasks.done("pi", row.id, "finished", refs).catch(error => error);
+    expect(refusal).toBeInstanceOf(Error);
+    return refusal as Error;
+  };
+  f.world.lifecycle = tighten;
+  const early = await submit();
+  f.world.lifecycle = () => {};
+  writeFileSync(join(f.cwd, ".agenthub", "routing.toml"), `${OPEN_ROUTING}[constraints]\npii="off"\n`);
+  f.board.update(row.id, "user", "local gate", { sdlc: { ...f.board.get(row.id)!.sdlc!, localResult: "passed" } });
+  let reads = 0;
+  f.world.read = () => { if (++reads === 2) tighten(); };
+  const late = await submit();
+  expect(reads).toBe(2);
+  for (const error of [early, late]) {
+    expect(error.constructor).toBe(Error);
+    expect(error.message).toBe(FIXED);
+    expect(error).not.toHaveProperty("ownerDetail");
+    expect(error).not.toHaveProperty("receiptDetail");
+  }
+});
+
+test("#2295: the previous owner cannot receive detail after a managed commit changes hands", async () => {
+  const f = await guardRig();
+  const row = f.offer();
+  f.tasks.accept("pi", row.id);
+  writeFileSync(join(f.worktree, "a.txt"), "edited\n");
+  const refs = await f.tasks.worktreeHandoff("pi", row.id, undefined);
+  expect(refs?.commit).toBe(f.git("rev-parse", f.branch));
+  f.board.update(row.id, "user", "assigned", { owner: "codex" });
+  const error = await f.tasks.done("pi", row.id, "finished", refs).catch(error => error);
+  expect(error.constructor).toBe(Error);
+  expect(error.message).toBe(FIXED);
+  expect(taskToolError(false)(error)).toBe(`error: ${FIXED}`);
+  expect(error).not.toHaveProperty("ownerDetail");
 });

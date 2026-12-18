@@ -12,7 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { MAX_HOP, remoteEnvelope, renderDigest, replyAudience, replyParent, STANDING_INSTRUCTION, USER, type Envelope, type EnvelopeOpts, type PeerId } from "../hub/envelope.ts";
 import { CONDUCTOR_TOOL_NAMES, CONDUCTOR_TOOLS, TASK_TOOL_NAMES, TASK_TOOLS, profileTaskTools, SESSION_TITLE_TOOL } from "../hub/hub-tools.ts";
 import { BasePeer, type SessionTitleResult } from "../hub/peers.ts";
-import { PostEffectFailure } from "../hub/tool-refusal.ts";
+import { HubGuardRefusal, POST_EFFECT_CAUSE_TEXT, PostEffectFailure } from "../hub/tool-refusal.ts";
 import type { PublishResult } from "../hub/bus.ts";
 import { profile, proxyEnv, type SandboxNetwork } from "../local/sandbox.ts";
 import type { DocReadPort } from "../local/doc-read.ts";
@@ -862,7 +862,11 @@ export class LocalPeer extends BasePeer {
  * cause is added only when Tasks verified at the refusal that the caller owns a public task on a public turn (`ownerDetail`): `pii` was read
  * before the call and cannot see a policy that tightened while it ran. A private turn shows the fixed wording only.
  */
-export const taskToolError = (pii: boolean) => (e: Error): string => `error: ${e.message}${!pii && e instanceof PostEffectFailure && e.ownerDetail ? `. ${e.ownerDetail}` : ""}`;
+export const taskToolError = (pii: boolean) => (e: Error): string => {
+  if (e instanceof PostEffectFailure) return `error: ${POST_EFFECT_CAUSE_TEXT[e.cause]}${!pii && e.ownerDetail ? `. ${e.ownerDetail}` : ""}`;
+  if (e instanceof HubGuardRefusal) return `error: ${POST_EFFECT_CAUSE_TEXT["completion-refused"]}`;
+  return `error: ${e.message}`;
+};
 
 function safeParse(json: string): Record<string, unknown> {
   try {

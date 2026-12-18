@@ -71,3 +71,16 @@ describe("#2295 a hub guard that refused after the managed commit", () => {
     expect(lines).toEqual(["pi tool hub_task_done stayed unsettled: withheld"]);
   });
 });
+
+test("#2295 local rendering never reads the raw completion error or unverified detail", async () => {
+  const { taskToolError } = await import("../src/adapters/local-worker.ts");
+  const guard = new HubGuardRefusal("task #1411: pending checks");
+  const unverified = PostEffectFailure.completionRefused(guard);
+  const verified = PostEffectFailure.completionRefused(guard, true);
+  for (const failure of [unverified, verified]) failure.message = TOKEN;
+  const fixed = `error: ${POST_EFFECT_CAUSE_TEXT["completion-refused"]}`;
+  expect(taskToolError(false)(guard)).toBe(fixed);
+  expect(taskToolError(false)(unverified)).toBe(fixed);
+  expect(taskToolError(true)(verified)).toBe(fixed);
+  expect(taskToolError(false)(verified)).toBe(fixed + ". task #1411: pending checks");
+});
