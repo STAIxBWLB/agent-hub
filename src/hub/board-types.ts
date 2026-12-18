@@ -292,6 +292,19 @@ export const OUTCOMES_KEPT_MS = 7 * 24 * 3_600_000;
 
 export const TASK_MOVE_REASONS = ["manual", "budget", "offline", "idle", "rejections", "declined", "inference_failed", "delivery_failed", "step_limit"] as const;
 export type TaskMoveReason = (typeof TASK_MOVE_REASONS)[number];
+export const DECLINE_CLASSES = ["capacity", "capability", "order", "stale"] as const;
+export type DeclineClass = (typeof DECLINE_CLASSES)[number];
+export interface DeclineRecord {
+  class: DeclineClass;
+  /** Task-row incarnation and substantive plan snapshot at the decline. */
+  incarnation: string;
+  plan: string;
+  /** Order-relevant planning snapshot, used only by order declines. */
+  order?: string;
+  /** Accepted task identities held by this peer at the decline, not a count. */
+  accepted: string[];
+  waitsFor?: number[];
+}
 export type InvocationHistory = Pick<InvocationRow, "id" | "caller" | "target" | "capability" | "digest" | "class" | "approval" | "argsSha256" | "outcome">;
 
 export interface HistoryEntry {
@@ -317,6 +330,8 @@ export interface HistoryEntry {
   from?: PeerId;
   /** On a decline: the owner had no capacity right now (#531). Absent on older rows and on a plain refusal, which read as lasting. */
   capacity?: true;
+  /** Bounded decline decision and the task/peer state it was made against. */
+  decline?: DeclineRecord;
   /** Host-observed explicit conductor assignment/removal, retained independently of later role changes. */
   conductorManual?: true;
   /** On a hand-over: the new owner's split profile then (#109); absent when it was unknown. */

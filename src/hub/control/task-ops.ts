@@ -412,7 +412,7 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       return JSON.stringify(scope.tasks.publicView(await scope.tasks.cancel(a.id, by, { reason: a.reason, supersededBy: a.superseded_by, expectedFlowRevision: a.revision })));
     }
     case "hub_task_decline":
-      return line(await scope.tasks.decline(by, a.id, a.reason, a.capacity === true));
+      return line(await scope.tasks.decline(by, a.id, a.reason, a.capacity, a.class, a.waits_for));
     case "hub_task_wait":
       // #1454: the reason is public text the owner wrote; a private or PII turn never records one (it would reach every board view and the planner).
       if (piiTurn || scope.turns.get(by)?.private || scope.contextPii(by)) throw new PreEffectToolRefusal("a wait is unavailable in a private or PII turn; record it from a public turn on the task");

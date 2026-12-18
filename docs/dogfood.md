@@ -12,6 +12,7 @@ For a planner notice, compare `planningRevision` on a public grooming item with 
 
 | Feature | State here | Measured by |
 | --- | --- | --- |
+| Decline classes (#2308) | Fixture coverage pending release | Count declines per 100 assignments and repeat offers for the same peer and card before any eligible change in the task history. |
 | Suite launch governor (#1970) | Offline fixtures. Available after release with agent-suite v0.1.20 or later and governor settings enabled. | Compare native launch settings and the active account in `ahub status --json`. Count launch fallback and protected-setting notices. |
 | Managed draft PR, PR reads and thread replies (#2002 S4/S4b) | Fixture coverage. A sandboxed owner uses the host path after release and restart. | Compare the draft PR head and the recorded local head. Count exact-head thread and check reads through `hub_task_pr`, plus refusals for stale or unauthorized reads. Verify that an owner reply appears on the recorded thread and its id is in task history. |
 | Shadow rotation triggers (#1972) | Off here by default. Pi call admissions and idle crossings have fixture coverage. | Count `after_calls` and `after_idle_min` shadow notices in `hub.log` after enabling shadow. Expect one per eligible crossing and no session change. |

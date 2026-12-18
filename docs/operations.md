@@ -2050,11 +2050,16 @@ reservation was passed over and why, and the assignment's history note keeps
 it, unless it is no news (the reserved peer is the owner the task moves away
 from, or it already refused the task). A peer the task was declined for (by
 itself or by the console) or escalated away from after repeated
-changes_requested or by hand stays excluded on every later reroute. A decline
-with `capacity: true` (`hub_task_decline`, "no room right now") is the
-exception: it skips that owner, and the hub offers that peer no task of its own
-choosing until the peer next reports idle; a capacity decline of a planner-pulled
-card returns it to backlog with its reservation kept (#531, #1626). An owner
+changes_requested or by hand stays excluded on every later reroute. A decline with `class: capacity` (`hub_task_decline`, "no room right now")
+skips that peer for automatic offers across idle and restart until its substantive plan
+changes or one of the accepted task identities captured at decline leaves the
+peer's active load. The legacy `capacity: true` maps to this class. The unrelated
+busy-turn backoff still ends at the peer's next idle state. `capability` and
+`stale` declines remain lasting; `order` declines wait for every named task to
+be approved or cancelled, or for an explicit priority, rank, dependency or planned-start
+revision. Missing blocker rows remain unsettled. A capacity
+decline of a planner-pulled card returns it to backlog with its reservation kept
+(#2308; #531, #1626). An owner
 released as gone, or moved by the hub after a failed delivery or inference, is
 excluded only from that move and may get the task again from its reservation
 later. Your own `ahub task assign` is not blocked by those exclusions, and it
