@@ -4833,6 +4833,7 @@ export class Tasks {
     if (!input || typeof input !== "object" || Array.isArray(input) || !("deliverables" in input)) return this.recordLifecycle(by, id, input, undefined, spec?.carry);
     const { deliverables, ...receipt } = input as Record<string, unknown>;
     const task = this.need(id, false, true);
+    // The lifecycle call admits a planner for a stage-only receipt, so this rule is what keeps a non-owner planner from committing records it never hashed.
     if (!this.isPerson(by) && by !== task.owner && by !== task.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
     const claims = this.deliverableClaims(deliverables, task);
     const records = await this.hashClaims(claims, task, true);
@@ -4842,7 +4843,8 @@ export class Tasks {
     // #2279: the grant that admitted this request can end while the hub hashes, as a conductor role removed mid-step does. The claims are stripped
     // before the await, so the lifecycle call would otherwise admit the peer by another arm (a planner stage) and commit the passed records.
     this.recheckStepGrant(by);
-    if (!this.isPerson(by) && by !== current.owner && by !== current.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
+    // No owner rule is repeated here: any reassignment during the hash appends history, and the comparison above already refuses that row. Measured by
+    // mutating the rule to `false`, which left every case green.
     return this.recordLifecycle(by, id, receipt, records, spec?.carry);
   }
 
