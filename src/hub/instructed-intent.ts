@@ -59,7 +59,7 @@ export function intentRefusal(argv: readonly string[]): string {
   if (command === "study" && sub === "approve") return "study approval requires instruction-bound privacy screening";
   if (command === "roadmap" && sub === "state") return "only roadmap state done or dropped for one milestone id is admitted; other states stay with the person";
   // #2254: an applying import's operand is a repository the instruction need not name, so only the person's own exact command carries it.
-  if (command === "roadmap" && sub === "import-github") return "a GitHub import apply needs the person's exact command; type it as run ahub roadmap import-github --apply";
+  if (command === "roadmap" && sub === "import-github") return "a GitHub import apply needs the person's exact command; type it as run roadmap import-github --apply";
   if (command === "title") return "titles contain free text, and an unnamed title cannot be restored";
   if (command === "backlog" && ["plan", "pin", "pull-ready"].includes(sub ?? "") || command === "review") return "this form contains free text or unclassified options";
   return "this form is not proven for instructed intent mode";
