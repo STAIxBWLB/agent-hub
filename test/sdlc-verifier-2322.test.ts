@@ -109,3 +109,28 @@ test("#2322 a reviewed verifier still shows one review and never authorizes a co
   expect(result.refused?.join(" ")).toContain("verification card only");
   expect(r.merges()).toEqual([]);
 });
+
+test("#2322 an outstanding second verifier can finish after the original change receives approval", async () => {
+  const r = await rig();
+  const first = await r.file("test"), second = await r.file("test", { owner: "kimi" });
+  expect((await r.approve(first)).state).toBe("approved");
+  expect((await r.approve(r.id)).state).toBe("approved");
+  expect(r.board.get(second)?.state).toBe("in_review");
+  expect((await r.approve(second)).state).toBe("approved");
+  expect(r.line(second)).not.toContain("plus a verifier card");
+  expect((await r.tasks.lifecycleStatus(second)).planConformance?.state).toBe("covered");
+  expect(r.merges()).toEqual([]);
+});
+
+test("#2322 an approved change cannot exempt a test first filed afterwards", async () => {
+  const r = await rig(), first = await r.file("test");
+  await r.approve(first);
+  const approval = await r.approve(r.id);
+  const now = Date.now;
+  try {
+    Date.now = () => approval.history.at(-1)!.at + 1;
+    const late = await r.file("test", { owner: "kimi" });
+    await expect(r.approve(late)).rejects.toThrow(/plan conformance|verifier card/);
+    expect(r.board.get(late)?.state).toBe("in_review");
+  } finally { Date.now = now; }
+});

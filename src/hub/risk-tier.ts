@@ -99,16 +99,22 @@ export function isVerifierFiling(card: Task): boolean {
 /** #2322: infer a verification from two actual filings. Evidence paths in refs are fine,
  * but a separate change plan, a different base or another empty verifier cannot qualify. */
 export function verifiesHighChange(card: Task, subject: Task, head: string): boolean {
-  const settled = card.state === "approved";
-  if (!isVerifierFiling(card) || card.id === subject.id || (!settled && card.state !== "in_review")
+  if (!isVerifierFiling(card) || card.id === subject.id || (card.state !== "approved" && card.state !== "in_review")
     || !card.reviewer || !card.owner || card.owner === card.reviewer
     || card.plan?.out_of_scope?.length || card.plan?.base && card.plan.base !== head
     || !card.sdlc?.repo || !card.sdlc.pr || !card.refs.commit || card.refs.commit !== head
     || card.refs.repo && card.refs.repo.toLowerCase() !== card.sdlc.repo.toLowerCase()
-    || (subject.state !== "in_review" && !(settled && subject.state === "approved"))
+    || (subject.state !== "in_review" && subject.state !== "approved")
     || !subject.owner || !subject.sdlc?.repo || !subject.sdlc.pr
     || subject.refs.commit !== head || subject.sdlc.risk?.head !== head || !riskMinimum(subject.sdlc.risk.tier).verifier
     || subject.class === "test" && !subject.plan?.paths?.length) return false;
+  // Approval of the change may race a second verifier already filed against it.
+  // An unrelated test filed after approval cannot claim the earlier review window.
+  if (subject.state === "approved") {
+    const approval = subject.history.findLast(h => h.event === "approved");
+    const filing = card.history.findLast(h => h.event === "done");
+    if (!approval || !filing || filing.at > approval.at || (approval.reviewedHead ?? subject.sdlc.reviewedHead) !== head) return false;
+  }
   return matchesChange({ id: card.id, class: card.class, owner: card.owner, state: card.state,
     repo: card.sdlc.repo, pr: card.sdlc.pr, branch: card.refs.branch, commit: card.refs.commit },
     { repo: subject.sdlc.repo, pr: subject.sdlc.pr, branch: subject.refs.branch, head, implementer: subject.owner });
