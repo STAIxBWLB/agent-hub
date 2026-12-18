@@ -389,3 +389,48 @@ test("#2253 the daemon-child run claims the inherited channel once, and a no-op 
     expect(process.exitCode).toBe(1);
   } finally { if (saved === undefined) delete process.env.AGENTHUB_INSTRUCTED_IPC; else process.env.AGENTHUB_INSTRUCTED_IPC = saved; process.exitCode = savedCode ?? 0; }
 });
+for (const phase of ["grant", "recheck"] as const) {
+  test("#2253 reviewed bytes are fenced across the " + phase + " for the whole batch", async () => {
+    for (const edit of ["README.md", "docs/core.md", "docs/current.md", "src/core.ts"]) {
+      const { root, git, old, head } = await staleSpec();
+      const manifest = JSON.stringify({ schemaVersion: 1, documents: { "README.md": { verifiedAgainst: old, paths: ["src/core.ts"] } } });
+      writeFileSync(join(root, "README.md"), "Reviewed body.\n");
+      writeFileSync(join(root, "stamps.json"), manifest);
+      writeFileSync(join(root, "docs/current.md"), specText(head).replace("id: core", "id: current").replace("src/core.ts", "src/other.ts"));
+      const config = parseSpecsConfig({ stamps_file: "stamps.json" }), targets = ["core", "current", "README.md"];
+      const plan = planOf(root, targets, config);
+      expect(plan.code, plan.err.join("\n")).toBe(0);
+      const files = ["docs/core.md", "docs/current.md", "README.md", "stamps.json", "src/core.ts"];
+      const before = files.map(name => readFileSync(join(root, name), "utf8"));
+      const term: SpecsStampTerminal = { isTTY: false, ask: async () => false, authorize: async request => {
+        if (!!request.recheck === (phase === "recheck")) writeFileSync(join(root, edit), before[files.indexOf(edit)] + "Concurrent edit.\n");
+        return { ok: true, peer: "claude", receipt: "fixture" };
+      } };
+      const result = await stamp(root, ["--apply", plan.digest!, ...targets], config, { term, asked: [] });
+      expect(result.code, edit).toBe(1);
+      expect(files.map(name => readFileSync(join(root, name), "utf8"))).toEqual(
+        before.map((bytes, i) => files[i] === edit ? bytes + "Concurrent edit.\n" : bytes));
+      expect(git("rev-parse", "HEAD")).toBe(head);
+    }
+  }, 20000);
+}
+
+test("#2253 a retry binds the resulting bytes, reviewed targets and exact checkout", async () => {
+  const { root, git, head } = await staleSpec();
+  const other = join(root, "..", "stamp-checkout-" + crypto.randomUUID());
+  git("worktree", "add", "--detach", other, head);
+  roots.push(other);
+  const plan = planOf(root, ["core"]);
+  expect(plan.out.join("\n")).toContain("src/core.ts");
+  expect(planOf(other, ["core"]).digest).not.toBe(plan.digest);
+  const apply = (digest: string) => stamp(root, ["--apply", digest, "core"], parseSpecsConfig(undefined), { term: grantingTerminal().term, asked: [] });
+  const first = await apply(plan.digest!);
+  expect(first.code).toBe(0);
+  const retry = await apply(plan.digest!);
+  expect(retry.code).toBe(0);
+  for (const result of [first, retry]) for (const value of [head, "claude", "rcpt-1"]) expect(result.out.join("\n")).toContain(value);
+  expect((await apply("e".repeat(64))).code).toBe(1);
+  writeFileSync(join(root, "docs/core.md"), specText(head) + "new body\n");
+  expect((await apply(plan.digest!)).code).toBe(1);
+  expect(planOf(root, ["docs/가이드.md"]).err.join("\n")).toContain("own terminal");
+});

@@ -12,7 +12,7 @@ For an exact prompt, run `ahub instructed run` once in this Claude session witho
 
 Only text the person typed in an exact command can be published through the screened creation and planning forms. For a successful exact local title change, use the returned previous title as the person-run undo. Never author public text from an intent prompt; ask the person to run the command in a terminal when the requested creation form is not admitted.
 
-The exact-only form `specs stamp --apply <64-hex digest> <document...>` applies a stamp plan the person reviewed (`ahub specs stamp-plan` prints it) and is never admitted in intent mode.
+For a document review, preview with `ahub specs stamp-plan`. Only the person types `/agent-hub:ahub run specs stamp --apply <digest> <documents...>` in the configured conductor's managed Claude session. Run `ahub instructed run` with no arguments. Never select stamp operands from intent or reuse an instruction. Keep the repository's release-only rule.
 
 The admitted intent forms are `task assign`, `backlog pull` and `return`, `stop`, `model set` and `clear`, `results`, `capabilities`, `learn list`, `learn accept` and `reject`, a user-reviewer `review`, `roadmap state <id> done` or `dropped` (a final verdict: the milestone id literally in the prompt, no undo), and `task claim` without a manifest. A claim verdict requires both the task id and claim slot literally in the person's prompt. Ask the daemon rather than guessing whether an operation is admitted; retain its refusal as the person's next step.
 

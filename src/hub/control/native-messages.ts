@@ -437,6 +437,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         if (!raw || /[\p{Cc}\p{Cf}]/u.test(raw) || raw.includes("~~~")) return { ok: false, error: "instruction syntax is not supported for exact mode; the original command cannot be rendered safely" };
         return { ok: false, error: `this syntax is not proven for instructed exact mode. The person runs the original command in a terminal:\n\n~~~sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${raw}\n~~~\n\nSuccess: the command reports its result in that terminal.` };
       }
+      if (!form && argv[0] === "specs" && argv[1] === "stamp") return { ok: false, error: "unsupported stamp instruction. Review the documents and use ordinary ahub specs stamp in your own terminal" };
       if (!form || (typedExact || initialMode === "exact") && !["console", "conductor"].includes(classifyPeerCommand(argv[0]!, argv.slice(1), scope.adapterCatalog))) return { ok: false, error: `${typedExact || initialMode === "exact" ? "this form is not proven for instructed exact mode" : intentRefusal(argv)}. The person runs the same command in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.` };
       if ("verdictIds" in form && Array.isArray(form.verdictIds) && !literalInstructionIds(receipt.args, form.verdictIds)) return { ok: false, error: "the verdict's item id or slot is not written in the person's instruction; type it in a new instruction" };
       if (initialMode === "intent" && !typedExact && !scope.tasks.publicMetadataText(JSON.stringify(argv))) return { ok: false, error: "the selected command may contain private information; run the command in a terminal" };
@@ -485,7 +486,9 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const turn = eventTurnId(originStamp, currentTurn ? { id: currentTurn.id, startedAt: currentTurn.start } : undefined, Date.now());
       if (!scope.event({ type: "agent_cli", peer, command: cliCommandLabel(argv[0]!, argv.slice(1), scope.adapterCatalog), refused: false, instructed: true, instructionReceipt: receipt.id, ...(turn ? { turn } : {}) })) { scope.instructionReceipts.finishExact(receipt.id); return { ok: false, error: "instruction audit is unavailable; check hub status and run the command in a terminal" }; }
       let revoked = false;
-      const binding: InstructedExecution = { peer, receipt: receipt.id, active: true, ...(taskId === undefined ? {} : { taskId }), ...(study ? { beginStudy: () => { guarded(); studyEffectStarted = true; } } : {}), current: () => {
+      const binding: InstructedExecution = { peer, receipt: receipt.id, active: true,
+        stamp: typedExact && argv[0] === "specs" && argv[1] === "stamp" ? { digest: argv[3]!, targets: argv.slice(4) } : null,
+        ...(taskId === undefined ? {} : { taskId }), ...(study ? { beginStudy: () => { guarded(); studyEffectStarted = true; } } : {}), current: () => {
         if (revoked) throw new Error("instruction authority revoked");
         try { guarded(); if (!scope.instructionReceipts.exactCurrent(receipt.id, Date.now())) throw new InstructionRefusal(receiptRefusal); }
         catch (error) { revoked = true; throw error; }

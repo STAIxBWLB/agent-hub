@@ -3,7 +3,7 @@ import { specsStampMessage } from "../src/hub/control/specs-stamp-messages.ts";
 import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 import { exactForm, instructedExecution, type InstructedExecution } from "../src/hub/instructed-exact.ts";
 
-// #2253: the hub's grant for `ahub specs stamp --apply`. The stamp is a local write by the instructed child; the hub decides only whether the person's instruction to the conductor is current.
+// #2253: the instructed child requests a grant and the hub commits the reviewed files.
 const DIGEST = "a".repeat(64), HEAD = "b".repeat(40);
 function rig(opts: { roles?: Record<string, string[]>; privateTurn?: boolean; pii?: boolean } = {}) {
   const logs: string[] = [];
@@ -55,4 +55,21 @@ test("the exact instructed form admits only a literal digest and plain document 
   expect(exactForm(["specs", "stamp", "--apply", DIGEST, "core", "docs/design/roadmap.md"])).toEqual({ argv: ["specs", "stamp", "--apply", DIGEST, "core", "docs/design/roadmap.md"] });
   for (const argv of [["specs", "stamp", "core"], ["specs", "stamp", "core", "--yes"], ["specs", "stamp", "--apply", "short", "core"], ["specs", "stamp", "--apply", DIGEST],
     ["specs", "stamp", "--apply", DIGEST, "../outside.md"], ["specs", "stamp", "--apply", DIGEST, "--yes", "core"], ["specs", "stamp", "--apply", DIGEST, "a b"], ["specs", "stamp-plan", "core"]]) expect(exactForm(argv), argv.join(" ")).toBeUndefined();
+});
+test("#2253 the receipt, digest and admission bind a single commit attempt", () => {
+  const r = rig(), grant = r.grant(), c = { role: "console", instructed: grant };
+  grant.stamp = null;
+  expect(r.ask({}, c, grant).ok).toBe(false);
+  grant.stamp = { digest: DIGEST, targets: ["core"] };
+  expect(r.ask({ recheck: true }, c, grant).ok).toBe(false);
+  expect(r.ask({ digest: "d".repeat(64) }, c, grant).ok).toBe(false);
+  expect(r.ask({ documents: 2 }, c, grant).ok).toBe(false);
+  expect(r.ask({}, c, grant).ok).toBe(true);
+  expect(r.ask({}, c, grant).ok).toBe(false);
+  expect(r.ask({ recheck: true, head: "e".repeat(40) }, c, grant).ok).toBe(false);
+  // No repository in the rig. Even a failed final validation spends this admission.
+  expect(r.ask({ recheck: true }, c, grant).ok).toBe(false);
+  expect(grant.stamp.spent).toBe(true);
+  expect(r.ask({ recheck: true }, c, grant).ok).toBe(false);
+  expect(r.logs).toHaveLength(1);
 });

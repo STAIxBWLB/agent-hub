@@ -177,8 +177,9 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   agents read them with `hub_specs`. The hub records the ids it announces and
   the spec digests returned by attributed `covers` calls. The [research export](docs/research.md#covering-spec-reads)
   distinguishes unread guidance from missing observations and withholds private ids.
-  Only a person stamps a spec as reviewed
-  (`ahub specs stamp`). Fixture-tested only so far: this repository's own specs in
+  A person can stamp a review offline with `ahub specs stamp` or confirm one
+  [previewed plan](docs/operations.md#design-spec-inspection) to the configured conductor
+  in its managed Claude session. Fixture-tested only so far: this repository's own specs in
   `docs/design/` are unstamped drafts ([dogfood](docs/dogfood.md#operations)).
   The [guidance variant contract](docs/design/guidance-experiments.md) defines
   immutable advisory role proposals and private task-local lifecycle storage.

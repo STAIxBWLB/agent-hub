@@ -7,7 +7,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - `ahub agents presets` shows fresh-session evidence for OpenCode 1.19.6 offline. Resume remains unverified. Configured ACP starts now explain when the returned session ID is missing or differs from the requested ID and how to start separate work (#2270).
 - When the local worker's watchdog cancels a dispatched activity profile request, the hub now records one route decision and one failed outcome. The cancelled request carries no applied model choice (#2238).
 - Automatic memory sync pauses when a failure needs a person and retries temporary failures at increasing intervals up to 24 hours. Check `ahub status`, `ahub doctor` or the dashboard for the next step or retry time. A successful `ahub memory sync` clears the pause for the running project (hub task 1616, Refs #2275).
-- The person can confirm one reviewed spec or document stamp to the configured conductor: `ahub specs stamp-plan <documents...>` prints the plan and its digest without writing, and the instructed exact form `specs stamp --apply <digest> <documents...>` applies it once. The hub grants it only to the unique configured conductor while the instruction is current, and the CLI voids the digest if HEAD, the targets, the documents or their covered paths changed. The result names the conductor and receipt. The person's own terminal stamp is unchanged (#2253).
+- Preview a document review with `ahub specs stamp-plan`. The person can confirm the digest and documents in the configured conductor's managed Claude session. The hub checks the worktree, review inputs and current instruction before stamping. The ordinary terminal flow is unchanged (Refs #2253).
 
 ## 0.66.0
 

@@ -89,7 +89,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | setup | commands/setup.ts | 80 | Projects / install the plugin and hooks, choose default agents (51) | Yes | --yes --agents --research --no-research --undo --action-policy-enabled | Repeated forms |
 | smoke | commands/smoke.ts | 80 | Tasks and review / live smoke test in a temporary project (38) | Yes | --project-id --receipt --timeout-ms --json | Repeated forms |
 | source | commands/source.ts | 79 | Tasks and review / register inputs as content-hashed sources (41) | Yes | --json --color | Repeated forms |
-| specs | commands/specs.ts | 80 | Projects / read design specs and check their freshness (43) | Yes | --json --require-fresh --base --yes | Repeated forms |
+| specs | commands/specs.ts | 80 | Projects / read design specs and check their freshness (43) | Yes | --json --require-fresh --base --yes --apply | Repeated forms |
 | status | commands/status.ts | 80 | Daemon and runtime / is the hub OK, and what to do next (34) | Yes | --json --full --verbose --ascii --color --all | Repeated forms |
 | stop | commands/stop.ts | 80 | Agents / stop a hub-owned headless peer (30) | Yes | - | Repeated forms |
 | structure | commands/structure.ts | 74 | Tasks and review / check file budgets and shared names (35) | Yes | --json --write | Repeated forms |
@@ -143,7 +143,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | goal | fail (2), console.log (1) |
 | research | console.log (4), fail (3), process.stdout.write (1), formatAddons (1), formatResearch (1) |
 | report | fail (2), console.log (2), formatDogfood (1), printOutput (1), renderReport (1) |
-| specs | Delegated / no direct output call |
+| specs | console.log (1), fail (1), console.error (1) |
 | worktrees | fail (3), console.log (3), printOutput (3), renderWorktrees (1), renderTidyPreview (1), renderTidyResult (1) |
 | usage | fail (5), process.stderr.write (1), console.log (1), printOutput (1), renderLimits (1), renderTotal (1), renderUsage (1) |
 | instructed | fail (3), process.stdout.write (1) |

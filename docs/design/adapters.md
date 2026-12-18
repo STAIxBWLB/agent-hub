@@ -55,6 +55,14 @@ Adapters translate different interaction surfaces without changing the peer's ta
 
 A managed Claude session may request one exact command from a confirmed instruction receipt. The daemon derives the command from the session transcript, never from the tools client's request. It admits only explicitly classified console or conductor forms outside the closed trust, permission, machine-local path, irreversible deletion, release, identity and PII classes. Unknown forms stay closed. Exact mode consumes the receipt before execution; Stop, expiry, a session replacement, privacy changes or loss of managed-launch proof revoke an in-flight operation.
 
+For a reviewed stamp (#2253), the unique configured conductor's exact receipt
+binds the digest and ordered targets. The installed child uses one inherited
+channel for admission and commit. The daemon uses only the receipt's targets in
+its own worktree. It checks the current plan, the still-live session and role,
+and all reviewed bytes in one synchronous operation before writing. A retry
+needs a fresh instruction and a matching result. Neither a terminal flag nor an
+agent-selected intent can authorize this operation.
+
 The exact list includes a no-manifest task claim verdict with a task id, slot and closed verdict value. The confirmed command supplies all three; the child cannot substitute any of them. File-backed claim verdicts and extra model metadata remain closed.
 
 Exact backlog creation accepts only the title typed by the person in the confirmed command. Exact study approval names an existing campaign and revision; its created content comes from the public board contract. The daemon screens the instruction, operands and any study contract before the effect and rechecks the receipt and referenced state. The screen is not declassification: agent-authored public text remains closed.
