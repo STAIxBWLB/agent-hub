@@ -154,6 +154,13 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   conductor must run interactively, and a project without one is conducted by
   the person from `ahub console`
   ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).
+  On the person's instruction that conductor may also run the person's SDLC steps
+  in its own session (`ahub sdlc accept`, `accept-departure`, `record`,
+  `release-assign`, `train`, `plan-review`), recorded under the conductor's name.
+  The grant needs a hub which announces `sdlc_person_steps`; on an older one
+  (0.66.0 included) the person runs those steps from a terminal and a conductor
+  on the newer CLI is refused before sending, so upgrade the hub first
+  ([person steps](docs/sdlc.md#spec-acceptance-481-s1)).
   With the lifecycle on, changes under `[security]` paths need a recorded security
   pass, and `ahub sdlc audit start|show` runs a read-only security audit with a
   coverage ledger ([security pass and audit](docs/sdlc.md#security-pass-for-sensitive-paths-hub-task-895-1403-a2)).
