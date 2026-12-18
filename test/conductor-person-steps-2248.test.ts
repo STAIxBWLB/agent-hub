@@ -75,7 +75,8 @@ test("#2248 the agent-shell classes admit the conductor for the five forms and k
 });
 
 // #2279: the grant that admitted the step is rechecked on the fresh task after the hash. Keeping only the planner role would otherwise admit the peer
-// through the lifecycle call's planner-stage arm, which commits the records the step hashed.
+// through the lifecycle call's planner-stage arm, which commits the records the step hashed. The recheck runs before the lifecycle call's own rules, so
+// the refusal names the authority that ended rather than the owner rule the peer would have been judged by next.
 test("#2248 a conductor whose role ends while its deliverables are hashed records none of them", async () => {
   const r = rig({ onHash: roles => { roles.claude = ["planner"]; } });
   writeFileSync(join(r.cwd, "deck.pptx"), "slides");
@@ -84,6 +85,27 @@ test("#2248 a conductor whose role ends while its deliverables are hashed record
   const before = JSON.stringify(r.board.get(task.id));
   const receipt = { stage: "build", repo: "owner/repo", issue: 7, deliverables: [{ path: "deck.pptx", format: "pptx" }] };
   await expect(r.tasks.conductorStep("claude", "record lifecycle evidence", "ahub sdlc record", () => r.tasks.recordSdlc("claude", task.id, receipt)))
-    .rejects.toThrow("only the task owner, reviewer or console user may record lifecycle evidence");
+    .rejects.toThrow("the conductor's grant to record lifecycle evidence ended while it ran");
   expect(JSON.stringify(r.board.get(task.id))).toBe(before);
+});
+
+// #2279: the records a deliverable receipt hashes are committed by the lifecycle call, which admits a planner for a stage-only receipt. A planner that
+// does not own the task must not ride that arm with deliverables it never hashed.
+test("#2279 a planner that is not the owner records no deliverable receipt, while a stage-only one is its to record", async () => {
+  const r = rig();
+  writeFileSync(join(r.cwd, "deck.pptx"), "slides");
+  const task = r.board.propose("user", { title: "owned elsewhere", class: "implement" });
+  r.board.update(task.id, "user", "assigned", { owner: "codex", reviewer: "user", planner: "kimi" });
+  const before = JSON.stringify(r.board.get(task.id));
+  // kimi is this task's planner and not its owner: the stage-only receipt is the arm recordLifecycle grants a planner.
+  const stageOnly = await r.tasks.recordSdlc("kimi", task.id, { stage: "build", repo: "owner/repo", issue: 7 });
+  expect(stageOnly.sdlc).toMatchObject({ repo: "owner/repo", issue: 7 });
+  const recorded = JSON.stringify(r.board.get(task.id));
+  await expect(r.tasks.recordSdlc("kimi", task.id, { stage: "build", repo: "owner/repo", issue: 7, deliverables: [{ path: "deck.pptx", format: "pptx" }] }))
+    .rejects.toThrow("only the task owner, reviewer or console user may record lifecycle evidence");
+  expect(JSON.stringify(r.board.get(task.id))).toBe(recorded);
+  expect(before).not.toBe(recorded);
+  // The rule answers before the hub reads any named file: an absent path is refused as authority, never as a missing deliverable.
+  await expect(r.tasks.recordSdlc("kimi", task.id, { stage: "build", repo: "owner/repo", issue: 7, deliverables: [{ path: "absent.pptx", format: "pptx" }] }))
+    .rejects.toThrow("only the task owner, reviewer or console user may record lifecycle evidence");
 });
