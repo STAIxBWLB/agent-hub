@@ -110,17 +110,19 @@ Check that only the intended managed ranges changed. Text you keep inside the ma
 
 ## Upgrading to 0.66.0
 
-Upgrade the hub (`ahub upgrade --to 0.66.0`) before the global CLI. A 0.66.0 CLI sends `ahub sdlc record`, `release-assign`, `train configure`, `train cut` and `plan-review` to the daemon as a new `step` message, so against a hub still on 0.65.0 those commands fail as an unknown SDLC operation; there the person runs them from a 0.65.0 CLI. A 0.65.0 CLI keeps working against a 0.66.0 hub. The configured conductor may now run `ahub sdlc accept`, `accept-departure`, `record`, `release-assign`, `train` (not `report`) and `plan-review` on the person's instruction in its own ordinary session, never as a live-test delegation, and the board history names the conductor.
-
-An AREV review now approves a task only when the gate passes and the record's verdict is `approved`. A passing gate on a `changes_requested` record returns the task to its owner with the open Important finding IDs, pre-existing ones included.
-
 Public `spec_read` rows in `ahub export --format jsonl --read-only` gain the optional hashed `specsCovering` field. Before upgrading, check that a collector that refuses unknown fields accepts it.
 
-The shipped Hub and design-spec blocks changed wording and may use 4,608 B. Preview the refresh with `ahub init --dry-run` and apply it with `ahub init --yes`, as described under [Refresh project instructions](#refresh-project-instructions).
+1. In the project, run `ahub upgrade --to 0.66.0` and let the hub upgrade finish. This leaves the global CLI and shared Claude plugin unchanged. The 0.65.0 CLI still works with a 0.66.0 hub.
+2. Update the global CLI. For a standalone Bun install, run `bun add -g @staix/agent-hub@0.66.0`. For Suite or dotfiles, use the [matching installer](#choose-the-matching-upgrade-command). Check that `ahub version` prints `0.66.0`, then run `ahub setup` to update the shared Claude plugin. `ahub doctor` warns if the CLI or plugin is older than the running daemon.
+3. Refresh the project instructions from the project root. `ahub init` reads templates from the CLI you run. The shipped Hub and design-spec blocks changed wording and may use 4,608 B. Preview with `ahub init --dry-run`, review the changes, then apply with `ahub init --yes`. See [Refresh project instructions](#refresh-project-instructions).
+
+On a 0.66.0 hub, the configured conductor may run `ahub sdlc accept`, `accept-departure`, `record`, `release-assign`, `train` (except `report`) and `plan-review` when the person instructs it in the conductor's own ordinary session. Live-test delegation is refused. Board history names the conductor.
+
+If the project hub still runs 0.65.0, the 0.66.0 CLI sends `record`, `release-assign`, `train configure`, `train cut` and `plan-review` as a new `step` message. The console gets `unknown SDLC operation`. The conductor gets `SDLC readback is console only`, including for `accept` and `accept-departure`. Ask the person to run the command with a 0.65.0 CLI in that project.
+
+AREV approves a task only when the gate passes and the record's verdict is `approved`. A `changes_requested` verdict requires rework even if the gate passes and no Important findings are open. The owner notice lists any open Important finding IDs, including pre-existing ones. If a privacy pattern or the review screen withholds the note, the owner sees a stub without IDs.
 
 Before rolling back to 0.65.0, note Pi tool calls you abandoned with `ahub pi --abandon-receipts`: 0.65.0 counts them as unsettled and cannot settle them, so offline Pi replacement stays blocked on that `hub.db`. To replace Pi offline, stay on or return to 0.66.0. The added `hub.db` column and audit table are ignored by 0.65.0.
-
-`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.66.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.65.0
 
@@ -132,6 +134,7 @@ Before rolling back to 0.64.0:
 
 - Remove the whole `[lean]` table from `.agenthub/sdlc.toml`. 0.64.0 refuses `sdlc.lean` as an unknown field and its daemon does not start, even with `mode = "off"`. Its `ahub bench` also refuses `--addon lean=on` and `lean=off`.
 - Replace a route that has a `profile` with a reviewed route without one, and check its candidates and tier defaults. 0.64.0 ignores `profile.targets` and its `available = false` marks, so it can select a model you held out.
+- Check the Antigravity version. The 0.64.0 CLI verifies 1.5.x releases only through 1.5.27. Its `ahub agy` refuses to start 1.5.30 unless you have trusted that exact version on this machine.
 - Recovery to a 0.64.0 daemon is refused once a peer recorded an observed turn on a lineage link, whether or not the client asked for turn fields, because 0.64.0 does not advertise `execution_lineage_turn`. Projects with only declared links can still be recovered.
 
 To shorten an existing project's managed instructions, preview with `ahub init --dry-run` and apply with `ahub init --yes`, as described under [Refresh project instructions](#refresh-project-instructions).

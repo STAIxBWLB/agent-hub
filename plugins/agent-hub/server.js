@@ -481,9 +481,10 @@ var init_agents = __esm(() => {
           add: null,
           check: { file: "~/.config/opencode/opencode.json", key: "mcp" }
         },
-        recorded: "opencode 1.19.5, 2026-12-01: launch line from `opencode acp --help`, ACP identity from `initialize`; `opencode mcp add` is interactive, so the registration is made in that menu or by editing the file",
+        recorded: "OpenCode 1.19.6 opened a fresh ACP session offline. Resume is unverified because session/load omitted sessionId. Use the interactive opencode mcp add menu or edit the file for registration.",
         status: "untested",
-        receipt: null
+        freshOnlyVersion: "1.19.6",
+        receipt: "docs/verification/2026-12-18-opencode-acp-2270.md"
       },
       {
         id: "kiro",
@@ -536,7 +537,7 @@ function loadPresets(raw = agents_default) {
   const seen = new Set;
   return Object.freeze(file.presets.map((entry, index) => {
     const at = `presets[${index}]`;
-    const unknown = Object.keys(entry).filter((key) => !["id", "displayName", "executable", "acp", "versionArgs", "mcp", "recorded", "status", "receipt"].includes(key));
+    const unknown = Object.keys(entry).filter((key) => !["id", "displayName", "executable", "acp", "versionArgs", "mcp", "recorded", "status", "receipt", "freshOnlyVersion"].includes(key));
     if (unknown.length)
       throw new Error(`presets: ${at} has unknown field ${unknown[0]}`);
     const id = text2(entry.id, `${at}.id`);
@@ -549,7 +550,11 @@ function loadPresets(raw = agents_default) {
       throw new Error(`presets: ${at}.status must be verified or untested`);
     if (entry.receipt !== null && typeof entry.receipt !== "string")
       throw new Error(`presets: ${at}.receipt must be a path or null`);
+    const freshOnlyVersion = entry.freshOnlyVersion === undefined ? undefined : text2(entry.freshOnlyVersion, `${at}.freshOnlyVersion`);
+    if (freshOnlyVersion && (!acp || entry.status !== "untested" || !entry.receipt || parseProbeVersion(freshOnlyVersion) !== freshOnlyVersion))
+      throw new Error(`presets: ${at}.freshOnlyVersion requires an exact version and an untested ACP preset with a receipt`);
     return {
+      ...freshOnlyVersion ? { freshOnlyVersion } : {},
       id,
       displayName: text2(entry.displayName, `${at}.displayName`),
       executable: text2(entry.executable, `${at}.executable`),
@@ -562,12 +567,18 @@ function loadPresets(raw = agents_default) {
     };
   }));
 }
-function presetStatus(preset, root = REPOSITORY_ROOT) {
-  return preset.status === "verified" && preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync3(new URL(preset.receipt, root)) ? "verified" : "untested";
+function hasReceipt(preset, root = REPOSITORY_ROOT) {
+  return preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync3(new URL(preset.receipt, root));
+}
+function presetStatus(preset, root) {
+  return !preset.freshOnlyVersion && preset.status === "verified" && hasReceipt(preset, root) ? "verified" : "untested";
 }
 function presetStatusById(id, presets = loadPresets()) {
   const row = presets.find((preset) => preset.id === id);
   return row ? presetStatus(row) : "untested";
+}
+function parseProbeVersion(output) {
+  return /\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/.exec(output)?.[0];
 }
 var REPOSITORY_ROOT, KIND, BRIDGE_BUNDLE;
 var init_presets = __esm(() => {

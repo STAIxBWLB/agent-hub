@@ -7,7 +7,7 @@ import { readConfiguredAdapters } from "../src/adapters/configured-adapter-polic
 import { KNOWN_PEERS } from "../src/adapters/registry.ts";
 import { ADAPTER_API } from "../src/adapters/adapter-api.ts";
 import { validateExternalDefinition } from "../src/adapters/external-modules.ts";
-import { runAgentsAdd } from "../src/cli/agents-presets.ts";
+import { runAgentsAdd, runAgentsPresets } from "../src/cli/agents-presets.ts";
 import { DEFAULT_CONFIG, startDaemon, type HubConfig } from "../src/hub/daemon.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { hubGitSync } from "../src/hub/git.ts";
@@ -175,4 +175,33 @@ test("#1809 AC7 every forbidden combination is refused by the loader and the tab
   expect(() => validateExternalDefinition(external({ roles: ["conductor"] }))).toThrow(); expect(moduleRow.Roles).toContain("no conductor");
   expect(() => validateExternalDefinition(external({ budget: { reader: {} } }))).toThrow(); expect(moduleRow.Quota).toContain("quota unknown");
   expect(() => validateExternalDefinition(external({ transport: "own-protocol" }))).toThrow(); expect(moduleRow.Transport).toContain("headless ACP host port only");
+});
+
+test("#2270 fresh-only evidence needs the receipt and exactly the tested version, and never verifies resume", () => {
+  const f = fixture();
+  const preset = loadPresets().find(row => row.id === "opencode")!;
+  expect(presetRows([preset])[0]).toMatchObject({ freshOnlyVersion: "1.19.6", status: "untested" });
+  expect(presetRows([preset], new URL("file://" + f.root + "/"))[0]).not.toHaveProperty("freshOnlyVersion");
+  for (const invalid of [{ status: "verified" }, { receipt: null }, { freshOnlyVersion: "1.19.x" }, { acp: undefined }]) {
+    expect(() => loadPresets({ schemaVersion: 1, presets: [{ ...preset, ...invalid }] })).toThrow("freshOnlyVersion");
+  }
+  process.env.PATH = f.bin;
+  const list = (version: string, args: string[]) => {
+    const cli = join(f.bin, preset.executable);
+    writeFileSync(cli, "#!/bin/sh\necho " + version + "\n", { mode: 0o700 });
+    const output: string[] = [], log = console.log;
+    console.log = line => { output.push(String(line)); };
+    try { runAgentsPresets(args, message => { throw new Error(message); }); }
+    finally { console.log = log; }
+    return output.join("\n");
+  };
+  const row = (version: string) => JSON.parse(list(version, ["--json"])).find((entry: { id: string }) => entry.id === preset.id);
+  expect(row("1.19.6")).toMatchObject({ status: "untested", receipt: preset.receipt, evidence: { version: "1.19.6", fresh: "tested-offline", resume: "unverified" } });
+  expect(list("1.19.6", [])).toMatch(/fresh session offline.*Resume is unverified/s);
+  for (const version of ["1.19.5", "1.19.7", "1.19.6-beta", "unknown"]) {
+    const other = row(version);
+    expect(other.status).toBe("untested");
+    expect(other.evidence).toBeUndefined();
+  }
+  expect(list("1.19.7", [])).not.toContain("fresh session offline");
 });

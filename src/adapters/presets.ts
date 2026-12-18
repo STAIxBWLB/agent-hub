@@ -15,8 +15,10 @@ export interface AgentPreset {
   recorded: string;
   status: "verified" | "untested";
   receipt: string | null;
+  /** A narrower, offline ACP receipt never confers general or resume verification. */
+  freshOnlyVersion?: string;
 }
-interface PresetRow { id: string; displayName: string; executable: string; acp: boolean; status: "verified" | "untested"; receipt: string | null; recorded: string }
+interface PresetRow { id: string; displayName: string; executable: string; acp: boolean; status: "verified" | "untested"; receipt: string | null; recorded: string; freshOnlyVersion?: string }
 
 const REPOSITORY_ROOT = new URL("../../", import.meta.url);
 const KIND = /^[a-z][a-z0-9-]{0,31}$/;
@@ -37,7 +39,7 @@ export function loadPresets(raw: unknown = presetsJson): readonly AgentPreset[] 
   const seen = new Set<string>();
   return Object.freeze(file.presets.map((entry: Record<string, unknown>, index): AgentPreset => {
     const at = `presets[${index}]`;
-    const unknown = Object.keys(entry).filter(key => !["id", "displayName", "executable", "acp", "versionArgs", "mcp", "recorded", "status", "receipt"].includes(key));
+    const unknown = Object.keys(entry).filter(key => !["id", "displayName", "executable", "acp", "versionArgs", "mcp", "recorded", "status", "receipt", "freshOnlyVersion"].includes(key));
     if (unknown.length) throw new Error(`presets: ${at} has unknown field ${unknown[0]}`);
     const id = text(entry.id, `${at}.id`);
     if (!KIND.test(id) || seen.has(id)) throw new Error(`presets: ${at}.id is invalid or repeated`);
@@ -46,7 +48,11 @@ export function loadPresets(raw: unknown = presetsJson): readonly AgentPreset[] 
     const mcp = entry.mcp as { add?: unknown; check?: { file?: unknown; key?: unknown } };
     if (entry.status !== "verified" && entry.status !== "untested") throw new Error(`presets: ${at}.status must be verified or untested`);
     if (entry.receipt !== null && typeof entry.receipt !== "string") throw new Error(`presets: ${at}.receipt must be a path or null`);
+    const freshOnlyVersion = entry.freshOnlyVersion === undefined ? undefined : text(entry.freshOnlyVersion, `${at}.freshOnlyVersion`);
+    if (freshOnlyVersion && (!acp || entry.status !== "untested" || !entry.receipt || parseProbeVersion(freshOnlyVersion) !== freshOnlyVersion))
+      throw new Error(`presets: ${at}.freshOnlyVersion requires an exact version and an untested ACP preset with a receipt`);
     return {
+      ...(freshOnlyVersion ? { freshOnlyVersion } : {}),
       id, displayName: text(entry.displayName, `${at}.displayName`), executable: text(entry.executable, `${at}.executable`),
       ...(acp ? { acp: { args: words(acp.args, `${at}.acp.args`), identity: { name: text(acp.identity?.name, `${at}.acp.identity.name`) } } } : {}),
       versionArgs: words(entry.versionArgs, `${at}.versionArgs`),
@@ -56,9 +62,12 @@ export function loadPresets(raw: unknown = presetsJson): readonly AgentPreset[] 
   }));
 }
 
-/** `verified` only when the row says so and its receipt file is there; every other preset is `untested`, whatever the row claims. */
-function presetStatus(preset: AgentPreset, root: URL = REPOSITORY_ROOT): "verified" | "untested" {
-  return preset.status === "verified" && preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync(new URL(preset.receipt, root)) ? "verified" : "untested";
+function hasReceipt(preset: AgentPreset, root: URL = REPOSITORY_ROOT): boolean {
+  return preset.receipt !== null && preset.receipt.startsWith("docs/verification/") && !preset.receipt.includes("..") && existsSync(new URL(preset.receipt, root));
+}
+
+function presetStatus(preset: AgentPreset, root?: URL): "verified" | "untested" {
+  return !preset.freshOnlyVersion && preset.status === "verified" && hasReceipt(preset, root) ? "verified" : "untested";
 }
 
 /** The status word of a preset id; an id the presets file does not know is `untested`, never an error. */
@@ -68,7 +77,11 @@ export function presetStatusById(id: string, presets: readonly AgentPreset[] = l
 }
 
 export function presetRows(presets: readonly AgentPreset[] = loadPresets(), root?: URL): PresetRow[] {
-  return presets.map(preset => ({ id: preset.id, displayName: preset.displayName, executable: preset.executable, acp: preset.acp !== undefined, status: presetStatus(preset, root), receipt: preset.receipt, recorded: preset.recorded }));
+  return presets.map(preset => ({
+    id: preset.id, displayName: preset.displayName, executable: preset.executable, acp: preset.acp !== undefined,
+    status: presetStatus(preset, root), receipt: preset.receipt, recorded: preset.recorded,
+    ...(preset.freshOnlyVersion && hasReceipt(preset, root) ? { freshOnlyVersion: preset.freshOnlyVersion } : {}),
+  }));
 }
 
 /** The first dotted-number token of a version probe's output, or undefined: the pin a start checks `initialize` against. */

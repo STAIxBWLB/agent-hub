@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { realPath } from "../src/hub/project.ts";
 import { Board } from "../src/hub/board.ts";
+import { appendPacketEvent, buildPacket, gateReport, packetSettings, recordReview } from "@staix/agent-review/core";
+import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { USER } from "../src/hub/envelope.ts";
@@ -268,4 +270,134 @@ test("PR head-only read treats invalid, unavailable and oversized replies as unk
   expect(await readSdlcPrHead({ ...receipt, repo: "--bad/repo" }, read)).toBeUndefined();
   expect(await readSdlcPrHead({ ...receipt, pr: 0 }, read)).toBeUndefined();
   expect(calls).toBe(0);
+});
+test("#2260 github_review is a closed opt-in and not a receipt field", () => {
+  for (const key of ["required", "arev"]) expect(sdlcConfig({ github_review: key })).toHaveProperty("githubReview", key);
+  for (const key of ["", "AREV", "off", true, null, 1]) expect(() => sdlcConfig({ github_review: key })).toThrow("github_review");
+  expect(() => sdlcReceipt({ github_review: "arev" })).toThrow();
+});
+
+async function approvalFixture() {
+  const scratch = reviewScratch(cleanups), saved = process.env.AGENTHUB_HOME;
+  cleanups.push(() => { if (saved === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = saved; });
+  process.env.AGENTHUB_HOME = scratch("ahub-sdlc-ledger-");
+  const dir = scratch("ahub-sdlc-owner-"), git = reviewGit(dir, "throw");
+  git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", "https://github.com/owner/repo.git");
+  writeFileSync(join(dir, "REVIEW.md"), "# Review\nRules\n");
+  git("add", "."); git("commit", "-qm", "base");
+  git("update-ref", "refs/remotes/origin/main", "main");
+  writeFileSync(join(dir, "code.ts"), "export const a = 2;\n");
+  git("add", "."); git("commit", "-qm", "change");
+  const head = git("rev-parse", "HEAD");
+  const record = (pr: number, kind: "approved" | "changes_requested" | "skipped") => {
+    const bundle = buildPacket(dir, { kind: "range", base: "origin/main", head, pr });
+    appendPacketEvent(dir, bundle, packetSettings(dir, bundle));
+    const units = bundle.packet.units.map(u => u.path);
+    expect(units).toContain("code.ts");
+    recordReview(dir, {
+      v: 1, packet: { id: bundle.packet.id, subject: { head, pr } },
+      reviewer: { id: "kimi", modelFamily: "kimi", model: "fixture", started: "self", sameFamilyFallback: false, implementer: "codex" },
+      coverage: kind === "skipped" ? { reviewed: [], skipped: units.map(path => ({ path, reason: "not read" })) } : { reviewed: units, skipped: [] },
+      verdict: kind === "changes_requested" ? kind : "approved", call: { ok: true },
+      findings: kind === "changes_requested" ? [{ id: "bugs:existing", term: "bugs", severity: "blocking", path: "code.ts", text: "Prior defect", disposition: "open", origin: "pre_existing" }] : [],
+    }, { label: "arev run", implementer: "codex" });
+    expect(gateReport(dir, { head, pr }).ok).toBe(kind !== "skipped");
+  };
+  const root = scratch("ahub-sdlc-host-"), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 });
+  const state = {
+    policy: undefined as string | undefined, decision: null as string | null | undefined, requests: [] as unknown[] | undefined,
+    thread: false, check: "SUCCESS", head, root: dir as string | undefined, graphDecision: undefined as string | null | undefined,
+  };
+  const gh: SdlcGh = async args => ({ code: 0, stdout: JSON.stringify(args[0] === "pr"
+    ? { ...raw(state.head, state.check), reviewDecision: state.decision, reviewRequests: state.requests, isDraft: false }
+    : { data: { repository: { pullRequest: { headRefOid: state.head, reviewDecision: state.graphDecision,
+      reviewThreads: { nodes: state.thread ? [{ isResolved: false }] : [], pageInfo: { hasNextPage: false } } },
+      issue: { number: 2, labels: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) });
+  const tasks = new Tasks({ board, bus, cwd: root, project: "fixture", repository: "owner/repo",
+    executionRoot: peer => peer === "codex" ? state.root : undefined, routing: () => loadRouting(root), notify: () => {},
+    sdlc: { gh, config: () => sdlcConfig({ mode: "enforce", required_checks: ["gate"], github_review: state.policy }) } });
+  cleanups.push(() => { tasks.stopCiWatchers(); bus.closeJournal(); board.close(); });
+  const { id } = board.propose(USER, { title: "work", class: "implement", plan: { paths: ["src/file.ts"] }, refs: { commit: head } });
+  board.update(id, USER, "accepted", { owner: "codex", reviewer: USER, state: "in_progress" });
+  tasks.recordLifecycle(USER, id, { repo: "owner/repo", issue: 2, pr: 1, localHead: head, localResult: "passed", stage: "implement" });
+  await tasks.done("codex", id, "checked");
+  return { state, head, dir, git, record, approve: () => tasks.review(USER, id, "approved", undefined, undefined, head),
+    status: () => tasks.lifecycleStatus(id), task: () => board.get(id)! };
+}
+
+for (const decision of [null, "REVIEW_REQUIRED"]) test("#2260 exact-head approval is opt-in for " + decision, async () => {
+  const f = await approvalFixture();
+  f.state.decision = decision;
+  f.record(1, "approved");
+  for (const policy of [undefined, "required"]) {
+    f.state.policy = policy;
+    await expect(f.approve()).rejects.toThrow("non-author");
+  }
+  f.state.policy = "arev";
+  expect((await f.approve()).state).toBe("approved");
+  expect((await f.status()).ready).toBe(true);
+});
+
+test("#2260 real approval and a passing gate are both required in the same repository and PR", async () => {
+  const f = await approvalFixture();
+  f.state.policy = "arev";
+  f.record(2, "approved");
+  await expect(f.approve()).rejects.toThrow("AREV");
+  f.record(1, "approved");
+  f.state.root = undefined;
+  await expect(f.approve()).rejects.toThrow("AREV");
+  f.state.root = f.dir;
+  f.git("remote", "set-url", "origin", "https://github.com/owner/other.git");
+  await expect(f.approve()).rejects.toThrow("AREV");
+  f.git("remote", "set-url", "origin", "https://github.com/owner/repo.git");
+  f.record(1, "changes_requested");
+  await expect(f.approve()).rejects.toThrow("AREV");
+  expect(f.task().state).toBe("in_review");
+});
+
+test("#2260 skipped coverage refuses the AREV substitute but ordinary GitHub approval works", async () => {
+  const f = await approvalFixture();
+  f.state.policy = "arev";
+  f.record(1, "skipped");
+  await expect(f.approve()).rejects.toThrow("passing gate");
+  f.state.decision = "APPROVED";
+  expect((await f.approve()).state).toBe("approved");
+});
+
+test("#2260 both policies keep all independent blockers and refuse uncertain review evidence", async () => {
+  const f = await approvalFixture();
+  f.record(1, "approved");
+  for (const policy of ["required", "arev"]) {
+    f.state.policy = policy;
+    f.state.decision = "CHANGES_REQUESTED";
+    await expect(f.approve()).rejects.toThrow("CHANGES_REQUESTED");
+    for (const decision of [undefined, "UNRECOGNIZED", ""]) {
+      f.state.decision = decision;
+      await expect(f.approve()).rejects.toThrow("GitHub review");
+    }
+    f.state.decision = null;
+    f.state.graphDecision = "CHANGES_REQUESTED";
+    await expect(f.approve()).rejects.toThrow("CHANGES_REQUESTED");
+    f.state.graphDecision = undefined;
+    for (const requests of [undefined, [{ login: "someone" }]]) {
+      f.state.requests = requests;
+      await expect(f.approve()).rejects.toThrow("review requests");
+    }
+    f.state.requests = [];
+    f.state.thread = true;
+    await expect(f.approve()).rejects.toThrow("review threads");
+    f.state.thread = false;
+    f.state.check = "FAILURE";
+    await expect(f.approve()).rejects.toThrow("required check");
+    f.state.check = "SUCCESS";
+    f.state.head = B;
+    await expect(f.approve()).rejects.toThrow("current head");
+    f.state.head = f.head;
+  }
+  expect(f.task().state).toBe("in_review");
+  // gh pr view can return an empty string. Only a matching explicit GraphQL null can confirm it.
+  f.state.decision = "";
+  f.state.graphDecision = null;
+  expect((await f.approve()).state).toBe("approved");
 });

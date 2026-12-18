@@ -1,4 +1,5 @@
 import { profileScorecard, type ProfileTaskMetadata } from "./dogfood-profile.ts";
+import { dogfoodOutcomes, validPeer, type CardOutcome, type OutcomeInput } from "./dogfood-outcomes.ts";
 import type { ProfileName } from "./profiles.ts";
 import { costMetrics, type CostPr, type CostTask } from "./cost-governance.ts";
 import type { HistoryEntry } from "./board.ts";
@@ -24,7 +25,7 @@ export function dogfoodSince(args: string[], now = Date.now()): number {
 export interface Source<T> { data: T; complete: boolean; available: boolean }
 export const source = <T>(data: T, complete = true): Source<T> => ({ data, complete, available: true });
 export const missing = <T>(data: T): Source<T> => ({ data, complete: false, available: false });
-export interface DogfoodTask { id: number; repo?: string; pr?: number; pii: boolean; history: HistoryEntry[]; profileMetadata?: ProfileTaskMetadata }
+export interface DogfoodTask { id: number; repo?: string; pr?: number; pii: boolean; history: HistoryEntry[]; outcome?: CardOutcome | null; profileMetadata?: ProfileTaskMetadata }
 export interface DogfoodPr extends CostPr {
   firstPassCi?: boolean;
   sameHeadReruns?: number;
@@ -35,6 +36,7 @@ export interface FeatureEvidence { id: number; types: string[] | null; taskEvent
 export interface DogfoodInput {
   since: number; until: number;
   projectProfile?: Source<ProfileName | null>;
+  outcomes?: OutcomeInput;
   events: Source<StampedEvent[]>; tasks: Source<DogfoodTask[]>; prs: Source<DogfoodPr[]>;
   journal?: Source<{ digests: number; held: number; rows: number }>;
   log: Source<string[]>; features: Source<FeatureEvidence[]>;
@@ -45,7 +47,6 @@ const known = (s: Source<unknown>) => s.available && s.complete;
 const positive = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) > 0;
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 const identity = (repo: string, pr: number) => `${repo.toLowerCase()}#${pr}`;
-const validPeer = (peer: string) => /^[a-z][a-z0-9-]{0,63}$/.test(peer) && !Object.hasOwn(Object.prototype, peer);
 function peers(input: Record<string, TaskPeerReport>) {
   return Object.fromEntries(Object.entries(input).filter(([id]) => validPeer(id)).map(([id, p]) => [id, {
     tokens: p.tokens, input: p.usage.inputTokens, output: p.usage.outputTokens,
@@ -158,6 +159,7 @@ export function dogfoodScorecard(input: DogfoodInput) {
     journalSource: input.journal ? {available:input.journal.available,complete:input.journal.complete,rows:input.journal.data.rows} : {available:false,complete:false,rows:0},
     piiTasks: known(input.tasks) ? tasks.filter(t => t.pii).length : null,
     ...profileScorecard(input),
+    ...(input.outcomes && { outcomes: dogfoodOutcomes(input.outcomes) }),
   };
 }
 type DogfoodScorecard = ReturnType<typeof dogfoodScorecard>;

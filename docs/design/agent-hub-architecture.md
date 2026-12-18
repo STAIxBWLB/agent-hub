@@ -199,6 +199,8 @@ The hub's portable memory storage, sync, indexing, and project helpers come from
 
 Long-term hub writes and core promotion callbacks use the configured standalone sync policy plus hub narrowing. Profile readiness is independent of the current daemon's last automatic sync result. Public status exposes safe cause/count/action metadata; person-only declined inspection exposes IDs and rule categories, with explicit incomplete state when the portable core cannot supply a bounded physical view. Portable row placement and physical sync inspection remain agent-mem responsibilities.
 
+The daemon owns [periodic sync admission](../memory.md#automatic-sync-integration) (#2275). After a person-actionable failure it blocks further automatic passes. Transient failures delay the next pass by one interval, then double the delay to a maximum of 24 hours. Only `blocked` or `retryAt` reaches public status alongside the existing receipt. The policy version and retry delay stay local. A policy version change or a successful sync clears the pause. The authenticated console reports a successful manual pass via `memory_sync_succeeded` for the current project and matching home. The daemon keeps its automatic history separate. No retry state persists across a restart or propagates to another hub.
+
 
 The adec backend (#554) is default-off and shadow-first. A shadow pick changes
 neither the heuristic model/effort nor the forwarded conversation. The service

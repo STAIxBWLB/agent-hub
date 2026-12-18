@@ -9,6 +9,7 @@ import { boardRevision, conductorOperational, goalLink, guidanceMessage, guidanc
 import { piReceiptsMessage } from "./pi-receipts.ts";
 import { sdlcMessage } from "./sdlc-messages.ts";
 import { goalMessage } from "./goal-messages.ts";
+import { specsStampMessage } from "./specs-stamp-messages.ts";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
 
 const handlers = Object.freeze({
@@ -40,6 +41,7 @@ const handlers = Object.freeze({
   ui: uiMessage,
   sdlc: sdlcMessage,
   goal: goalMessage,
+  specs: specsStampMessage,
   room: roomMessage,
   status: statusMessage,
   peer_takeover: peerTakeoverMessage,

@@ -105,7 +105,15 @@ type MemorySyncOutcome =
   | { state: "failed"; at: number; cause: MemorySyncCause; category?: MemorySyncFailureCategory; phase?: MemorySyncPhase; origin?: MemorySyncFailureOrigin;
     bound?: MemorySyncBoundView; progress?: MemorySyncProgressView; declinedCount?: number; declinedIdsKnown?: false; placementActive?: false } & MemorySyncWriterRefusal;
 
+interface SyncSchedule { policyVersion: string; intervalMs: number }
+type SyncBackoff = { policyVersion: string } & (
+  | { blocked: true; retryAt?: never }
+  | { blocked?: never; retryAt?: number; delayMs: number }
+);
+
 interface MemorySyncState {
+  /** Local to this daemon. Only the pause or the next deadline is public. */
+  backoff?: SyncBackoff;
   outcome: MemorySyncOutcome;
   /** The last completed success stays distinct from the current failure or activity. */
   lastSuccess?: MemorySyncLastSuccess;
@@ -262,10 +270,30 @@ export function memorySyncPlacementCounts(value: unknown): MemorySyncPlacementCo
   return read && (outcome === "committed" || outcome === "not-needed") ? placementCounts(read("withheld"), read("exported")) : undefined;
 }
 
+const MAX_SYNC_RETRY_MS = 86_400_000;
+
+function syncBackoff(previous: SyncBackoff | undefined, cause: MemorySyncCause | "not-configured", at: number, schedule?: SyncSchedule): SyncBackoff | undefined {
+  if (!schedule || schedule.intervalMs <= 0) return;
+  const { policyVersion, intervalMs } = schedule;
+  switch (cause) {
+    case "bound": case "checkpoint-refused": case "checkpoint-pending": case "writer": case "policy": case "declined":
+      return { policyVersion, blocked: true };
+    case "lock": case "remote": case "unavailable": case "unknown-outcome": case "stopped": {
+      const repeat = previous?.policyVersion === policyVersion && !previous.blocked;
+      const delayMs = Math.min(MAX_SYNC_RETRY_MS, repeat ? previous.delayMs * 2 : intervalMs);
+      return { policyVersion, retryAt: at + delayMs, delayMs };
+    }
+  }
+}
+
 /** Reduces sync activity and terminal events. The boolean says whether this failure is a new loggable episode. */
-export function reduceMemorySync(state: MemorySyncState, event: MemorySyncEvent): { state: MemorySyncState; logFailure: boolean } {
+export function reduceMemorySync(state: MemorySyncState, event: MemorySyncEvent, schedule?: SyncSchedule): { state: MemorySyncState; logFailure: boolean } {
   if (event.type === "started") {
-    return { state: { ...state, activity: { state: "running", startedAt: event.at }, lastAttempt: undefined }, logFailure: false };
+    // A due attempt consumes the deadline. A busy skip keeps the delay for the next failure.
+    const backoff = state.backoff;
+    const due = backoff?.retryAt !== undefined && event.at >= backoff.retryAt;
+    return { state: { ...state, ...(due ? { backoff: { ...backoff, retryAt: undefined } } : {}),
+      activity: { state: "running", startedAt: event.at }, lastAttempt: undefined }, logFailure: false };
   }
   if (event.type === "success") {
     const counts = placementCounts(event.withheldCount, event.exportedCount);
@@ -276,9 +304,10 @@ export function reduceMemorySync(state: MemorySyncState, event: MemorySyncEvent)
     return { state: { ...completed, lastAttempt: { state: "skipped", at: event.at, reason: event.reason },
       ...(event.reason === "busy" && (event.progress?.pushed || event.progress?.entries) ? { partialProgress: event.progress } : {}) }, logFailure: false };
   }
+  const backoff = syncBackoff(state.backoff, event.type === "quiet" ? event.state : event.cause, event.at, schedule);
   if (event.type === "quiet") {
     const { activity: _activity, lastAttempt: _lastAttempt, failureSignature: _failureSignature, ...completed } = state;
-    return { state: { ...completed, outcome: { state: event.state, at: event.at } }, logFailure: false };
+    return { state: { ...completed, backoff, outcome: { state: event.state, at: event.at } }, logFailure: false };
   }
   const signature = [event.cause, event.category ?? "", event.phase ?? "", event.cause === "writer" ? "" : event.origin ?? "", event.bound?.kind ?? "", event.bound?.limit ?? "", event.bound?.observed ?? "",
     JSON.stringify(event.progress ?? null), event.declinedCount ?? "", event.declinedIdsFingerprint ?? (event.declinedIdsKnown === false ? "ids-unknown" : ""), event.failureDetailHash ?? "",
@@ -286,7 +315,7 @@ export function reduceMemorySync(state: MemorySyncState, event: MemorySyncEvent)
   const changed = state.failureSignature !== signature;
   const { activity: _activity, lastAttempt: _lastAttempt, ...completed } = state;
   return {
-    state: { ...completed, outcome: { state: "failed", at: event.at, cause: event.cause, ...(event.category ? { category: event.category } : {}), ...(event.phase ? { phase: event.phase } : {}),
+    state: { ...completed, backoff, outcome: { state: "failed", at: event.at, cause: event.cause, ...(event.category ? { category: event.category } : {}), ...(event.phase ? { phase: event.phase } : {}),
       ...(event.origin ? { origin: event.origin } : {}), ...(event.bound ? { bound: event.bound } : {}), ...(event.progress ? { progress: event.progress } : {}),
       ...(event.declinedCount === undefined ? {} : { declinedCount: event.declinedCount }), ...(event.declinedIdsKnown === false ? { declinedIdsKnown: false as const } : {}),
       ...(event.cause === "declined" && event.placementActive === false ? { placementActive: false as const } : {}), ...writerFields(event) },
@@ -302,6 +331,8 @@ function writerFields(value: { cause?: string } & MemorySyncWriterRefusal): Memo
 }
 
 interface MemorySyncView {
+  blocked?: true;
+  retryAt?: number;
   state: "disabled" | "unavailable" | "notrun" | "not-configured" | "stopped" | "ok" | "failed" | "unknown";
   at?: number;
   cause?: MemorySyncCause;
@@ -384,6 +415,7 @@ export function memorySyncView(state: MemorySyncState, availability: "enabled" |
   const lastAttempt = state.lastAttempt;
   const withHistory = <T extends MemorySyncView>(view: T): T => ({
     ...view,
+    ...(state.backoff?.blocked ? { blocked: true as const } : state.backoff?.retryAt !== undefined ? { retryAt: state.backoff.retryAt } : {}),
     ...(state.activity ? { activity: state.activity } : {}),
     ...(state.partialProgress ? { partialProgress: state.partialProgress } : {}),
     ...(state.lastSuccess && outcome.state !== "ok" ? { lastSuccess: state.lastSuccess } : {}),

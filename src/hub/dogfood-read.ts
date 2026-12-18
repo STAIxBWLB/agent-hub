@@ -1,3 +1,4 @@
+import { cardOutcome, validPeer, type DeliveryAttempt } from "./dogfood-outcomes.ts";
 import { claimListId } from "./board.ts";
 import { segmentsOf } from "./log-rotation.ts";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
@@ -117,9 +118,11 @@ export function dogfoodTasks(file: string, window?: { since: number; until: numb
     const state = columns.has("state") ? "CASE WHEN length(state) <= 32 THEN state END" : "NULL";
     const metadataCut = [columns.has("class") ? "(class IS NOT NULL AND length(class) > 48)" : "0", columns.has("state") ? "(state IS NOT NULL AND length(state) > 32)" : "0"].join(" OR ");
     const profileCut = columns.has("project_profile") ? "(project_profile IS NOT NULL AND length(project_profile) > 65536)" : "0";
-    const rows = db.query(`SELECT (${planCut}) AS plan_cut, ${plan} AS plan, (${metadataCut}) AS metadata_cut, ${state} AS current_state, ${metadata} AS base_class, ${profileCut} AS profile_cut, ${profile} AS project_profile, id, (sdlc IS NOT NULL AND length(sdlc) > 65536) AS receipt_cut, CASE WHEN length(sdlc) <= 65536 THEN sdlc END AS sdlc,
+    const dates = windowed ? "created, updated" : "NULL AS created, NULL AS updated";
+    const owner = columns.has("owner") ? "CASE WHEN length(owner) <= 64 THEN owner END" : "NULL";
+    const rows = db.query(`SELECT ${dates}, ${owner} AS current_owner, (${planCut}) AS plan_cut, ${plan} AS plan, (${metadataCut}) AS metadata_cut, ${state} AS current_state, ${metadata} AS base_class, ${profileCut} AS profile_cut, ${profile} AS project_profile, id, (sdlc IS NOT NULL AND length(sdlc) > 65536) AS receipt_cut, CASE WHEN length(sdlc) <= 65536 THEN sdlc END AS sdlc,
       CASE WHEN length(signals) <= 65536 THEN signals END AS signals,
-      CASE WHEN length(history) <= 131072 THEN history END AS history FROM tasks ${where} ORDER BY id DESC LIMIT ?`).all(...(windowed ? [window!.since, window!.until, ...linked] : []), MAX_TASKS + 1) as { plan_cut: number; plan: string | null; metadata_cut: number; current_state: string | null; profile_cut: number; base_class: string | null; project_profile: string | null; id: number; receipt_cut: number; sdlc: string | null; signals: string | null; history: string | null }[];
+      CASE WHEN length(history) <= 131072 THEN history END AS history FROM tasks ${where} ORDER BY id DESC LIMIT ?`).all(...(windowed ? [window!.since, window!.until, ...linked] : []), MAX_TASKS + 1) as { created: number | null; updated: number | null; current_owner: string | null; plan_cut: number; plan: string | null; metadata_cut: number; current_state: string | null; profile_cut: number; base_class: string | null; project_profile: string | null; id: number; receipt_cut: number; sdlc: string | null; signals: string | null; history: string | null }[];
     let complete = rows.length <= MAX_TASKS, bytes = 0;
     const tasks: DogfoodTask[] = [];
     for (const row of rows.slice(0,MAX_TASKS)) {
@@ -174,7 +177,14 @@ export function dogfoodTasks(file: string, window?: { since: number; until: numb
             }
           }
         } catch { complete=false; }
-        tasks.push({ id: row.id, pii, ...(profileMetadata ? {profileMetadata} : {}), ...(repoName(receipt?.repo) ? { repo: receipt.repo } : {}), ...(id(receipt?.pr) ? { pr: receipt.pr } : {}), history: clean });
+        // A null outcome is outside the new-card cohort. Undefined means the cohort could not be established.
+        const snapshot = window && row.updated !== null && row.updated <= window.until && columns.has("owner") && row.current_state
+          ? { owner: row.current_owner, state: row.current_state } : undefined;
+        const outcome = !pii && clean.length === history.length && window && row.created !== null && Number.isSafeInteger(row.created)
+          ? row.created < window.since || row.created > window.until ? null
+            : cardOutcome(history, window.until, row.base_class === "implement", snapshot)
+          : undefined;
+        tasks.push({ id: row.id, pii, ...(outcome !== undefined ? { outcome } : {}), ...(profileMetadata ? {profileMetadata} : {}), ...(repoName(receipt?.repo) ? { repo: receipt.repo } : {}), ...(id(receipt?.pr) ? { pr: receipt.pr } : {}), history: clean });
       } catch { complete = false; }
     }
     return source(tasks, complete);
@@ -194,6 +204,51 @@ export function dogfoodJournal(file: string, since: number, until: number): Sour
     return source({rows:Math.min(rows.length,10000),digests:rows.slice(0,10000).reduce((n,r)=>n+(r.digests??0),0),held:rows.slice(0,10000).filter(r=>r.state === "needs_review").length},rows.length<=10000 && rows.every(r=>r.digests!==null));
   } catch { return missing({digests:0,held:0,rows:0}); }
   finally {db?.close();}
+}
+/** Project envelope ids and privacy flags inside SQLite. No original, reason or output text leaves the query. */
+function readAttempts(file: string, since: number, until: number): Source<DeliveryAttempt[]> {
+  let db: Database | undefined;
+  const attempts: DeliveryAttempt[] = [];
+  try {
+    db = new Database(file, { readonly: true });
+    db.run(`PRAGMA busy_timeout = ${HUB_DB_BUSY_TIMEOUT_MS}`);
+    // Bound the candidate list before expanding groups. Only retained terminal states observed by the cutoff qualify.
+    const rows = db.query(`WITH recent AS MATERIALIZED (
+        SELECT rowid AS seq
+        FROM deliveries WHERE created_at BETWEEN ? AND ? AND updated_at <= ?
+          AND (state = 'completed' OR (state IN ('discarded','failed') AND failure_cause = 'adapter refused'))
+        ORDER BY created_at DESC, rowid DESC LIMIT 10001
+      )
+      SELECT octet_length(d.originals) AS bytes, d.created_at AS created, d.updated_at AS updated, d.state,
+        CASE WHEN length(d.peer) <= 64 THEN d.peer END AS peer,
+        CASE
+          WHEN octet_length(d.originals) > 262144 THEN NULL
+          WHEN NOT json_valid(d.originals) THEN NULL
+          WHEN json_type(d.originals) = 'array' AND json_array_length(d.originals) BETWEEN 1 AND 2048 THEN
+            (SELECT json_group_array(CASE
+              WHEN e.type <> 'object' THEN NULL
+              WHEN json_type(e.value,'$.private') = 'true' THEN 1
+              WHEN coalesce(json_type(e.value,'$.private'),'false') <> 'false' THEN NULL
+              WHEN json_type(e.value,'$.id') = 'text' AND length(json_extract(e.value,'$.id')) BETWEEN 1 AND 256
+                THEN json_extract(e.value,'$.id') END)
+             FROM json_each(d.originals) e)
+        END AS ids
+        FROM recent JOIN deliveries d ON d.rowid = recent.seq`);
+    let bytes = 0, count = 0;
+    for (const row of rows.iterate(since, until, until) as Iterable<{
+      bytes: number; created: number; updated: number; peer: string; state: string; ids: string | null;
+    }>) {
+      bytes += row.bytes;
+      if (++count > 10000 || bytes > DOGFOOD_BYTE_CAP || row.ids === null) return source(attempts, false);
+      const ids: unknown[] = JSON.parse(row.ids);
+      if (ids.includes(1)) continue; // Withhold the entire group, including its peer.
+      if (!ids.every((v): v is string => typeof v === "string") || !validPeer(row.peer)
+        || !Number.isSafeInteger(row.created) || !Number.isSafeInteger(row.updated) || row.updated < row.created) return source(attempts, false);
+      attempts.push({ peer: row.peer, created: row.created, updated: row.updated, completed: row.state === "completed", originals: ids });
+    }
+    return source(attempts);
+  } catch { return missing([]); }
+  finally { db?.close(); }
 }
 const connection = (value: any): any[] | undefined => value?.pageInfo?.hasNextPage === false && Array.isArray(value.nodes) && value.nodes.length <= 100 ? value.nodes : undefined;
 /** Reuse S10 cost readback; supplementary reads carry timestamps/ids only, never comment or issue bodies. */
@@ -324,5 +379,6 @@ export async function readDogfood(root: string, stateDir: string, since: number,
   });
   const merged = prs.available ? prs.data.map(p => p.pr) : [];
   const board = merged.length ? dogfoodTasks(join(stateDir,"hub.db"),{since,until},merged) : tasks;
-  return dogfoodScorecard({since,until,tasks:board,events,log,projectProfile:dogfoodProjectProfile(root),journal:dogfoodJournal(join(stateDir,"hub.db"),since,until),prs,features:dogfoodFeatures(join(root,"docs/dogfood.md"))});
+  const outcomes = { tasks, attempts: readAttempts(join(stateDir, "hub.db"), since, until) };
+  return dogfoodScorecard({since,until,tasks:board,events,log,outcomes,projectProfile:dogfoodProjectProfile(root),journal:dogfoodJournal(join(stateDir,"hub.db"),since,until),prs,features:dogfoodFeatures(join(root,"docs/dogfood.md"))});
 }
