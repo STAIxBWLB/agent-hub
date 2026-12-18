@@ -9,6 +9,8 @@ import { MAX_SPECS, parseSpecTelemetry, type SpecTelemetry } from "./specs-telem
 /** Required event fields are checked for presence. Only the export fields below can leave the log. */
 const REQUIRED_FIELDS = {
   reviewer_accounting: ["peer", "attempt", "outcome"],
+  // Presence only: actor, target and count remain local to the event log.
+  person_op: ["op", "actor"],
   model_change: ["peer", "previousModel", "model", "by", "source", "appliesFrom"],
   release_authorization: ["by", "authorization", "commit", "version"],
   permission_mode: ["peer", "from", "to"],
@@ -197,6 +199,12 @@ export function projectEventRow(line: string): EventExportFields | undefined {
   if (kind === "spec_read" && !specs) return undefined;
   if (kind === "release_authorization" && raw.docs !== "none"
     && (typeof raw.docsDigest !== "string" || !nonnegative(raw.documents))) return undefined;
+  if (kind === "person_op" && (typeof raw.op !== "string" || !["restart", "trust", "queue-discard", "queue-resolve", "takeover", "peer-release"].includes(raw.op)
+    || raw.actor !== "user" && raw.actor !== "conductor"
+    || raw.target !== undefined && (typeof raw.target !== "string" || !/^[a-z][a-z0-9@._-]{0,95}$/.test(raw.target))
+    || raw.count !== undefined && !nonnegative(raw.count))) return undefined;
+
+  if (kind === "person_op") return { at: new Date(at).toISOString(), kind, pii: raw.pii === true, private: raw.private === true };
 
   const task = kind === "task" ? raw.id : (kind === "envelope" || kind === "stale") && typeof raw.task === "string" && /^[1-9][0-9]*$/.test(raw.task) ? Number(raw.task) : raw.task;
   if (kind === "task" && (!nonnegative(task) || task === 0)) return undefined;

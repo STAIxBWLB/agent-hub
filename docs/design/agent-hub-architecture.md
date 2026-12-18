@@ -136,6 +136,10 @@ history prevents withdrawal/reclassification from silently erasing a contradicti
 its current manifest still needs the person's explicit disposition. See
 [explicit synthesis readiness](task-board.md#explicit-synthesis-readiness-931-t3).
 
+### Person-step reporting (#2304)
+
+The opt-in report joins a bounded, read-only board projection with the event stream. It excludes private task histories and exposes only counts, step kinds, actor categories, task identities and times. CLI restart and trust operations use the existing audit outbox. Daemon operations emit one local `person_op` per admission. Operation receipts cannot acknowledge delegated access. The v1 export retains only envelope fields for these events.
+
 ## Bounded visual attachments (#1058)
 
 Bounded visual attachments (#1058) are local project records in `hub.db`, separate

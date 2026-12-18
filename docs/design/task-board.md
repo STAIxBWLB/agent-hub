@@ -499,6 +499,10 @@ Enabled lifecycle plans may retain a full base commit, excluded literal paths, s
 
 When the specs policy is enabled, covering design specs participate in proposal/accept notices and completion/review reports. Report mode informs; require mode needs an updated spec or a recorded acknowledgement for each applicable unchanged spec. Commitless and verified no-change work remains quiet, and private evidence is withheld rather than exposed to satisfy a report. These modes preserve owner choice while making design drift visible ([#1064](https://github.com/STAIxBWLB/agent-hub/issues/1064)). The owner or configured conductor can add missing acknowledgements with `hub_spec_ack` at the filed head of an in-review or approved task, including after merge. It uses the same public-reason screening as completion, appends an ids-only history entry and preserves the current review and approval bindings.
 
+### Person-step evidence (#2304)
+
+History retains the subject of an admitted decision and `personStep.instructed` for conductor-run SDLC steps. These are observations with no effect on authority, transition eligibility or instruction receipt checks. Reports prefer original structured evidence and recognize only fixed host-written legacy forms. A repeat requires a matching subject still in force within the same task incarnation. A carried acceptance, refusal or ordinary agent action supplies no person decision. An incomplete history cannot establish zero effort through approval.
+
 ## Worktree shelf (#1057)
 
 The board stores facts about worktrees and never a verdict. `worktree_override` holds only a person's Park (`settled`) or Pin (`active`) per absolute path and its time; whether a worktree is settled is derived on every read by the pure `partition` from the git facts, the bound task (the open or latest task whose `refs.branch` is the worktree branch, never a PII task), the PR state and those overrides. An override counts only while no newer activity exists, and a later write removes an inert one.

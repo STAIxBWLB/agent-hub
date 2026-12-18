@@ -15,6 +15,8 @@ interface DaemonAuditRuntimeScope {
 
 export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
   const retainedCliAudits = new Set<string>();
+  // These IDs must never acknowledge a live-test delegation.
+  const retainedOperations = new Set<string>();
   /**
    * The period of the sweep that drains the CLI audit outbox (the interval below runs `drainCliAuditsNow` on it). A row is attributed to the peer's task only when it is at most this many
    * periods old at the drain: an ordinary row is drained within one period, so fifteen leaves room for a slow sweep, while a row left by a stalled hub or an unreadable outbox is not matched to
@@ -26,6 +28,15 @@ export function createDaemonAuditRuntime(scope: DaemonAuditRuntimeScope) {
   const withoutTurn = ({ turn: _turn, ...rest }: TaskAttribution): TaskAttribution => rest;
   function drainCliAuditsNow(): void {
     for (const audit of drainCliAudits(scope.opts.stateDir)) {
+      if (audit.personOp) {
+        if (retainedOperations.has(audit.id)) continue;
+        if (!scope.event({ type: "person_op", op: audit.personOp.op, actor: audit.personOp.actor, ...(audit.personOp.target ? { target: audit.personOp.target } : {}) })) {
+          throw new Error("person operation audit event was not retained");
+        }
+        retainedOperations.add(audit.id);
+        if (retainedOperations.size > 4096) retainedOperations.delete(retainedOperations.values().next().value!);
+        continue;
+      }
       const delegated = audit.outcome === "delegated";
       const refused = audit.outcome !== "run" && !delegated;
       // #1278: only a fresh audit can use the board or turn at drain time.

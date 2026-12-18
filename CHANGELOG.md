@@ -10,6 +10,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Single-maintainer projects can set `github_review = "arev"` in `.agenthub/sdlc.toml` to let an approved AREV record and passing gate for the current PR head satisfy a missing GitHub approval. The default remains `"required"` (Refs #2260).
 - Automatic memory sync pauses when a failure needs a person and retries temporary failures at increasing intervals up to 24 hours. Check `ahub status`, `ahub doctor` or the dashboard for the next step or retry time. A successful `ahub memory sync` clears the pause for the running project (hub task 1616, Refs #2275).
 - Preview a document review with `ahub specs stamp-plan`. The person can confirm the digest and documents in the configured conductor's managed Claude session. The hub checks the worktree, review inputs and current instruction before stamping. The ordinary terminal flow is unchanged (Refs #2253).
+- `ahub report --person-steps` shows person and instructed decisions, repeats and time spent waiting. The dogfood scorecard can measure a PR even when unrelated tasks fill the reporting window (hub task 1639, Refs #2304).
 
 ## 0.66.0
 

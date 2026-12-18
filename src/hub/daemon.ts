@@ -840,7 +840,7 @@ export async function startDaemon(opts: DaemonOptions) {
   }), opts.controlPort === 0 ? [opts.codexAppPort, opts.codexProxyPort] : []);
   // Written once this run owns the port, before any connection can attach a peer: a daemon that fails to bind (another
   // is running) never marks a run boundary in the live one's events.
-  event({ type: "hub_start", instance: instanceId, personAttribution: true });
+  event({ type: "hub_start", instance: instanceId, personAttribution: true, personOperations: true });
   startupCleanup.push(() => server.stop(true));
   startupTimings.mark("control");
 
@@ -2421,7 +2421,7 @@ export async function startDaemon(opts: DaemonOptions) {
       for (const m of tasks.cohorts.of(t.id)?.members.values() ?? []) if (m.task !== t.id) log(`turn-free: task #${t.id} waits on ${stopEvidence(m.owner)}`);
     }
     if ((h.event === "proposed" || h.event === "backlog pulled" || h.event === "catalog role changed") && (t.role ? catalog.roles.has(t.role) : h.event === "catalog role changed")) event({ type: "role", task: t.id, actor: h.by, stage: "assigned", roles: t.role ? [roleIdentity(catalog.roles.get(t.role)!)] : [] });
-    event({ type: "task", id: t.id, event: h.event, by: h.by, state: t.state, owner: t.owner, reviewer: t.reviewer, class: t.class, ...(t.profile ? { profile: t.profile, profileClass: t.profileClass } : {}), ...(t.role ? { role: t.role, ...(catalog.roles.has(t.role) ? { roleIdentity: roleIdentity(catalog.roles.get(t.role)!) } : {}) } : {}), pii: tasks.isPii(t), ...(t.planningRevision ? { release: t.release ?? null, priority: t.priority ?? null, plannedStart: t.plannedStart ?? null, due: t.due ?? null } : {}), ...(h.reason ? { reason: h.reason } : {}) });
+    event({ type: "task", id: t.id, event: h.event, by: h.by, state: t.state, owner: t.owner, reviewer: t.reviewer, class: t.class, ...(t.profile ? { profile: t.profile, profileClass: t.profileClass } : {}), ...(t.role ? { role: t.role, ...(catalog.roles.has(t.role) ? { roleIdentity: roleIdentity(catalog.roles.get(t.role)!) } : {}) } : {}), pii: tasks.isPii(t), ...(t.planningRevision ? { release: t.release ?? null, priority: t.priority ?? null, plannedStart: t.plannedStart ?? null, due: t.due ?? null } : {}), ...(h.reason ? { reason: h.reason } : {}), ...(h.personStep?.instructed || h.instructed ? { instructed: true as const } : {}) });
     // #1277 AC6: a cancelled task is a terminal task too, and the guarded merge writes its receipt after the approval, so its result completes the record's merge block.
     if (config.research.enabled && ((t.state === "approved" && (h.event === "approved" || h.event === "done" || h.event === "merged outside the hub" || h.event === "merge result")) || (t.state === "cancelled" && h.event === "cancelled"))) recordResearch(t.id);
     if (memoryStore && (t.state === "in_progress" || h.event === "done") && !tasks.isPii(t)) renewLeases(t);
@@ -6684,6 +6684,7 @@ export async function startDaemon(opts: DaemonOptions) {
       const conductorHold = conductorHolds.releaseByOperator(id);
       if (conductorHold) {
         event({ type: "conduct", peer: USER, action: "peer_release", target: id });
+        event({ type: "person_op", op: "peer-release", actor: "user", target: id });
         notify(`conductor hold ${id} by ${conductorHold.actor} released by user`);
       }
       bus.resume(id);
@@ -6733,7 +6734,11 @@ export async function startDaemon(opts: DaemonOptions) {
       await validateLocalChoice(launch.route, launch.model);
       if (generation !== pauseGeneration.get(peer) || bus.peers.get(peer) !== owner) throw new Error("local hold changed during validation; inspect status before retrying");
     },
-    release: peer => { if (!manualPaused.has(peer) && !budget.record(peer) && !conductorHolds.has(peer) && !recoveryActive()) bus.resume(peer); writeStatus(); },
+    release: peer => {
+      event({ type: "person_op", op: "peer-release", actor: "conductor", target: peer });
+      if (!manualPaused.has(peer) && !budget.record(peer) && !conductorHolds.has(peer) && !recoveryActive()) bus.resume(peer);
+      writeStatus();
+    },
     audit: auditConduct,
   });
 
