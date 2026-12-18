@@ -7182,13 +7182,18 @@ edit is stale. A person's order, pins and frozen scopes protect planner changes.
 Create a phase with `ahub release new <name> <goal> <order>`, inspect `list` or
 `show`, and set planned start/cut/ship with `plan <name> <revision> <dates-json>`.
 `activate`, `freeze`, `ship` and `drop` need its current revision. Only a person
-freezes, ships, drops or edits frozen scope; the configured conductor may run
-`new`, `plan`, `activate`, `freeze`, `ship` and `drop` itself on the person's
-instruction in its own session (#2257), as itself and not as the console user,
-with the same revision, date, train and cut checks. A release state never grants
-a tag or a publication. The conductor's `ahub goal new|state|done|take <id>`
-runs the same way and is recorded under its peer id; `--shared` and `--force`
-stay the person's. Ship records the first ship time
+freezes, ships, drops or edits frozen scope. The configured conductor, without the
+planner role, may do the board release forms (#2257) only when the person types the
+exact command to it in its own managed Claude session, for example
+`/agent-hub:ahub run release new next ship the plan 1` (the goal is every word between the name and the order; no
+quotes) or `run release plan next 3 start=2026-12-20 cut=2026-12-27 ship=none` (each of `start`, `cut` and `ship` once, as a
+calendar day or `none`). The hub runs the form as that conductor, never as the console user, screens the typed
+text for private content before any write, and checks the instruction again right before the board write, so a Stop
+while a check is pending has no effect. A conductor shell, a tools connection and a session that is not the
+configured conductor change nothing, with `instructed.mode` on or off. `ahub release list` gives the conductor the public
+fields of the ordered plan (no train, tasks or planner); `hub_release_list` stays planner-only. The revision,
+date, train and cut checks are unchanged, and a release state never grants a tag or a publication. Goal
+writes stay as they were (#2321). Ship records the first ship time
 only after every member is approved, cancelled or moved out; it runs no tag or publish.
 The dashboard shows phase progress, blocking dependencies, dates and remaining
 work. Actual task dates come from execution/review/approval history, never input.
