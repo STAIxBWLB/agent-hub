@@ -18,7 +18,7 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, re
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { replaceProcess } from "./replace-process.ts";
-import { personStepQuery, personStepRequest } from "./sdlc-step.ts";
+import { personStepForm, personStepRequest } from "./sdlc-step.ts";
 import { retryLaunchConnect, ControlClient, readControl } from "../hub/control-client.ts";
 import { loadConfig } from "../hub/config.ts";
 import { hubHome, projectContext, projectRoot, realPath } from "../hub/project.ts";
@@ -575,6 +575,21 @@ function operationalIncomplete(result: {complete?:boolean;incompleteReason?:unkn
 /** #2248: the hub tools behind `ahub sdlc record`, `release-assign`, `train` and `plan-review`. From `ahub sdlc` they go to the daemon as one person-step message, so the configured conductor can run them on the person's instruction. Never as the bare tool call, which keeps every planner's own rules. */
 const SDLC_STEP_TOOLS = new Set(["hub_sdlc_record", "hub_release_assign", "hub_release_configure", "hub_release_cut", "hub_plan_review"]);
 
+/**
+ * #2279: the follow-up a refused step prints. `personStepForm` decides which view the form needs, and each view's command is spelled here, in the
+ * refusal's own sentence and on its second line alike, so the sentence names a runnable command and the person pastes the same one. `upgrade`
+ * refuses a caller whose hub predates the step op, `person` hands a tools caller what the person must run in a terminal, and `run` is the console
+ * person's own retry after a stale revision.
+ */
+function stepFollowUp(op: string, id: unknown, error: string, how: "run" | "person" | "upgrade"): never {
+  const ask = how === "run" ? "run " : "ask the person to run ";
+  const tail = how === "run" ? " to see where it stands, then retry" : how === "upgrade" ? " in a terminal, or upgrade the hub first" : " in a terminal";
+  const form = personStepForm(op);
+  if (form === "task") fail(`${error}; ${ask}ahub task show ${String(id)}${tail}`, false, undefined, `ahub task show ${String(id)}`);
+  if (form === "release") fail(`${error}; ${ask}ahub sdlc train report ${String(id)}${tail}`, false, undefined, `ahub sdlc train report ${String(id)}`);
+  fail(`${error}; ${ask}ahub sdlc status ${String(id)}${tail}`, false, undefined, `ahub sdlc status ${String(id)}`);
+}
+
 async function taskOp(op: string, a: Record<string, unknown>, throwOnError = false, connection?: ControlClient, timeoutMs?: number): Promise<string> {
   const hub = connection ?? await connect();
   try {
@@ -583,14 +598,14 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
       // #2279: without `sdlc_person_steps` the only wire left is the bare task op, which the hub authorizes as the task owner and never as a person
       // step. Only the console person keeps it; a tools caller is refused before anything is sent, because that write would run with its own authority.
       // A hub that implements `step` yet announces nothing (0.66.0) lands here too, so a conductor keeps its grant only on a hub that announces the op.
-      if (!request) fail("this hub does not announce the SDLC step op, and the older form would run with your own authority instead of the person's; ask the person to run it in a terminal, or upgrade the hub first", false, undefined, personStepQuery(op, a.id));
+      if (!request) stepFollowUp(op, a.id, "this hub does not announce the SDLC step op, and the older form would run with your own authority instead of the person's", "upgrade");
       const reply = await hub.request(request, timeoutMs);
       if (!reply.ok) {
         if (throwOnError) throw new Error(reply.error);
         // #2279: `train report` is a console-only form too, so a tools caller hands this fully populated command to the person instead of running it.
-        if (identity.role !== "console") fail(`${reply.error}; ask the person to run ${personStepQuery(op, a.id)} in a terminal`, false, undefined, personStepQuery(op, a.id));
+        if (identity.role !== "console") stepFollowUp(op, a.id, reply.error, "person");
         // #2279 review: the explanation stays in the message, so the next line is the one command the person can paste.
-        fail(`${reply.error}; run ${personStepQuery(op, a.id)} to see where it stands, then retry`, false, undefined, personStepQuery(op, a.id));
+        stepFollowUp(op, a.id, reply.error, "run");
       }
       return String(reply.text);
     }

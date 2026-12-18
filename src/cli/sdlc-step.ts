@@ -1,5 +1,5 @@
-// #2279: the wire an `ahub sdlc` person step travels on, and the hint a refusal carries. Both depend only on the form, the daemon's
-// advertised features and the caller, so they live here instead of inside the command shim.
+// #2279: the wire an `ahub sdlc` person step travels on, and the form that decides which view a refusal points at. Both depend only on the form,
+// the daemon's advertised features and the caller, so they live here instead of inside the command shim.
 
 /**
  * The daemon feature that names the `step` op of the `sdlc` message (#2269). Support is read from this announcement and not from the handler's
@@ -18,13 +18,13 @@ export function personStepRequest(op: string, args: Record<string, unknown>, fea
 }
 
 /**
- * #2279: the command that shows where this step stands, spelled whole because a refusal prints it as its next line. `train cut` and
- * `train configure` name a release rather than a task, so `train report` stands there. `plan-review` and `release-assign` are retried at a planning
- * revision that the `sdlc status` block does not print, so they point at `ahub task show`, which renders the revision and the release assignment.
- * `record` writes lifecycle evidence, which `sdlc status` still reads back as the receipt.
+ * #2279: which view shows where a refused step stands. `train cut` and `train configure` name a release rather than a task, so the release's own
+ * report answers them. `plan-review` and `release-assign` are retried at a planning revision that the `sdlc status` block does not print, so they
+ * need the task view, which renders the revision and the release assignment. `record` writes lifecycle evidence, which `sdlc status` reads back as
+ * the receipt. The commands themselves are spelled at each refusal, because a refusal's continuation is read from its own sentence.
  */
-export function personStepQuery(op: string, id: unknown): string {
-  if (op === "hub_plan_review" || op === "hub_release_assign") return `ahub task show ${String(id)}`;
-  if (op === "hub_release_cut" || op === "hub_release_configure") return `ahub sdlc train report ${String(id)}`;
-  return `ahub sdlc status ${String(id)}`;
+export function personStepForm(op: string): "task" | "release" | "lifecycle" {
+  if (op === "hub_plan_review" || op === "hub_release_assign") return "task";
+  if (op === "hub_release_cut" || op === "hub_release_configure") return "release";
+  return "lifecycle";
 }

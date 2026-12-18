@@ -10,7 +10,7 @@ import { Registry } from "../src/hub/registry.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
-import { personStepQuery, personStepRequest } from "../src/cli/sdlc-step.ts";
+import { personStepForm, personStepRequest } from "../src/cli/sdlc-step.ts";
 import { outputCliRunner } from "./helpers/output-cli-runner.ts";
 
 // #2279 item 1: the conductor grant is one check at the step's entry, and every recheck after an await asks again. A conductor role,
@@ -100,12 +100,12 @@ test("#2279 a daemon without the feature leaves a tools caller no fallback wire"
   expect(personStepRequest("hub_sdlc_record", { id: 7 }, ["roadmap", "questions"], false)).toBeUndefined();
 });
 
-test("#2279 a refused step names the id the form took: a task's receipt, its planning revision, or the release's revision for a train", () => {
-  expect(personStepQuery("hub_sdlc_record", 7)).toBe("ahub sdlc status 7");
-  expect(personStepQuery("hub_plan_review", 7)).toBe("ahub task show 7");
-  expect(personStepQuery("hub_release_assign", 7)).toBe("ahub task show 7");
-  expect(personStepQuery("hub_release_cut", 3)).toBe("ahub sdlc train report 3");
-  expect(personStepQuery("hub_release_configure", 3)).toBe("ahub sdlc train report 3");
+test("#2279 a refused step is pointed at the view that shows where it stands: the task, the release train, or the lifecycle receipt", () => {
+  expect(personStepForm("hub_sdlc_record")).toBe("lifecycle");
+  expect(personStepForm("hub_plan_review")).toBe("task");
+  expect(personStepForm("hub_release_assign")).toBe("task");
+  expect(personStepForm("hub_release_cut")).toBe("release");
+  expect(personStepForm("hub_release_configure")).toBe("release");
 });
 
 /** The CLI against a fake hub whose welcome reply carries (or omits) the daemon's features, as `ahub sdlc record` and `ahub sdlc train` reach it. */
