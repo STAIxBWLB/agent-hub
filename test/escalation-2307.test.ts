@@ -9,7 +9,7 @@ import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { needs } from "../src/ui/needs.ts";
 import { attentionFacts } from "../src/cli/attention.ts";
-import type { TaskWorktreePort } from "../src/hub/task-worktree.ts";
+import { TaskWorktrees, type TaskWorktreePort } from "../src/hub/task-worktree.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 
 class EscalationPeer extends BasePeer {
@@ -160,4 +160,23 @@ test("#2307 a successful escalation records the skipped peers and never falls ba
   expect(moved.owner).toBe("kimi");
   expect(moved.history.findLast(h => h.event === "escalated")?.note).toContain("codex (budget-paused)");
   expect(f.tasks.escalationNeeds()).toEqual([]);
+});
+
+test("#2307 a missing registration is distinct from an unreadable or unrelated holder registration", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ahub-registration-2307-"));
+  clean.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateFile = join(root, "worktrees.json");
+  const port = new TaskWorktrees({ root, stateFile, applies: peer => peer === "claude", deny: () => [], protectInstructions: () => true });
+  const f = await fixture({ escalation: ["codex"], taskWorktree: port });
+  const row = f.task();
+  expect(port.registration(row.id)).toBe("absent");
+  writeFileSync(stateFile, "{");
+  expect(port.registration(row.id)).toBe("unknown");
+  expect((await f.tasks.escalate(HUB, row.id)).owner).toBe("claude");
+  const holder = { peer: "kimi", task: row.id, path: join(root, "elsewhere"), branch: "work", base: "f".repeat(40) };
+  writeFileSync(stateFile, JSON.stringify({ [`kimi-${row.id}`]: holder }));
+  expect(port.registration(row.id)).toBe("held");
+  expect((await f.tasks.escalate(HUB, row.id)).owner).toBe("claude");
+  expect(port.registration(row.id + 1)).toBe("absent");
+  expect(f.tasks.escalationNeeds()).toEqual([{ id: row.id }]);
 });
