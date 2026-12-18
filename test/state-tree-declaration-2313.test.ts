@@ -101,7 +101,7 @@ test("#2313 without the declaration behaviour is unchanged, including the linked
   // The main checkout's own state is not the worktree's: the marker names the main root, so the pair is not inherited here.
   const parent = mkdtempSync(join(tmpdir(), "ahub-state-tree-parent-"));
   expect(Bun.spawnSync(["git", "init", "-q", parent]).exitCode).toBe(0);
-  for (const [key, value] of [["user.email", "test@example.com"], ["user.name", "Test"]]) expect(Bun.spawnSync(["git", "-C", parent, "config", key, value]).exitCode).toBe(0);
+  for (const [key, value] of [["user.email", "test@example.com"], ["user.name", "Test"]] as const) expect(Bun.spawnSync(["git", "-C", parent, "config", key, value]).exitCode).toBe(0);
   writeFileSync(join(parent, "README"), "root\n");
   expect(Bun.spawnSync(["git", "-C", parent, "add", "README"]).exitCode).toBe(0);
   expect(Bun.spawnSync(["git", "-C", parent, "commit", "-qm", "init"]).exitCode).toBe(0);
