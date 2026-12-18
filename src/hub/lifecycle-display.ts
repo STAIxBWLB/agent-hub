@@ -14,9 +14,10 @@ export function lifecycleDisplay(task: DisplayTask, receipt: SdlcReceipt | undef
   const merged = records.filter(row => row.state === "merged");
   const identity = receipt && repoName(receipt.repo) && typeof receipt.pr === "number" && Number.isSafeInteger(receipt.pr) && receipt.pr > 0
     && (receipt.head === undefined || receipt.head === approvedHead)
+    // Adoption preserves earlier local and reviewer observations as history. Only its observed head and readback bind the merge.
     && (task.adopted ? receipt.mergeReadback?.state === "merged" && receipt.head === approvedHead
-      : receipt.reviewedHead === undefined || receipt.reviewedHead === approvedHead)
-    && (receipt.localHead === undefined || receipt.localHead === approvedHead)
+      : (receipt.reviewedHead === undefined || receipt.reviewedHead === approvedHead)
+        && (receipt.localHead === undefined || receipt.localHead === approvedHead))
     && (!live || live.state === "MERGED" && live.head === approvedHead && (!live.mergeCommit || fullHead(live.mergeCommit)
       && merged.every(row => !row.mergeCommit || row.mergeCommit === live.mergeCommit)))
     && fullHead(approvedHead) && (task.latestHead === undefined || task.latestHead === approvedHead)
