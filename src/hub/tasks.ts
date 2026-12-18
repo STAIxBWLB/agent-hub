@@ -4804,7 +4804,7 @@ export class Tasks {
     checkRevision(current);
     if (current.history.length !== flow) throw new PreEffectToolRefusal("plan review changed during readback");
     let updated = this.d.board.update(current.id, by, "plan reviewed", { ...(Object.keys(scope).length ? { plan: { ...current.plan, ...scope } } : {}), sdlc: { ...current.sdlc, stage: current.sdlc?.stage ?? lifecycleStage(config, "plan"),
-      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}) }, flow);
+      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}), ...(conductorRun ? { personStep: { instructed: true as const } } : {}), personStepSubject: { kind: "plan-review", id: planFingerprint(current.plan ?? {}) } }, flow);
     this.planReviewRequests.delete(updated.id);
     if (config.mode !== "off") updated = this.linkIssue(updated); // #694
     if (updated.state === "proposed" && !updated.owner) {
@@ -4870,7 +4870,8 @@ export class Tasks {
     if (next.reviewedHead !== undefined && (next.reviewedHead !== task.sdlc?.reviewedHead || (suppliedHead && artifactChanged))) this.mine(task, by, "reviewer", true);
     const departure = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
     const invalidatesDeparture = !!departure && (artifactChanged || next.localHead !== task.sdlc?.localHead && next.localHead !== undefined && next.localHead !== departure.head || next.reviewedHead !== task.sdlc?.reviewedHead && next.reviewedHead !== undefined && next.reviewedHead !== departure.head);
-    const recorded = this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}) });
+    const conductorRun = by !== USER && this.isPerson(by);
+    const recorded = this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}), ...(conductorRun ? { personStep: { instructed: true as const } } : {}), ...(this.isPerson(by) && next.stage ? { personStepSubject: { kind: "record", id: next.stage } } : {}) });
     this.watchCi(recorded);
     return recorded;
   }
@@ -5379,7 +5380,9 @@ export class Tasks {
     // A bounded old-attempt fact remains history even after a relink or privacy/authority change. No remote prose or branch name is retained.
     const note=JSON.stringify(record);
     if(allowed) {
-      if(JSON.stringify(now.sdlc!.merge)!==note)this.d.board.update(id,HUB,"merge result",{sdlc:{...now.sdlc!,merge:record}},note);
+      if(JSON.stringify(now.sdlc!.merge)!==note)this.d.board.update(id,HUB,"merge result",{sdlc:{...now.sdlc!,merge:record}},note,
+        by === USER && record.cleanup === "not_started" && record.ownerNotice === "not_started"
+          ? { personStepSubject: { kind: "merge", id: record.repo.toLowerCase() + "#" + record.pr + "@" + record.head } } : {});
     } else if(!now.history.some(h=>h.by===HUB && h.event==="merge result (detached)" && h.note===note)) {
       this.d.board.update(id,HUB,"merge result (detached)",{},note,{...(this.isPii(now)||this.d.privateTurn?.(by)?{withheld:true}:{})});
     }
@@ -5581,7 +5584,7 @@ export class Tasks {
     const note = sanitize(reason.replace(/\s+/g, " ").trim());
     const withheld = await this.withholds("note", note, initial); const current = valid();
     this.capturePlanRead(current, evidence);
-    const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current),
+    const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current), ...(actor === "conductor" ? { personStep: { instructed: true as const } } : {}), personStepSubject: { kind: "departure-accept", id: `${current.sdlc!.repo}#${current.sdlc!.pr}@${head}` },
       planDeparture: { generation: this.departureGeneration, scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] } });
     this.invalidatedPlanDepartures.delete(current.id);
     return next;
