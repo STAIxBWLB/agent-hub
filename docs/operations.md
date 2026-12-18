@@ -80,6 +80,8 @@ The transport probe found an inherited Unix socket on macOS. On Linux with Yama 
 
 ## Command output
 
+In `ahub sdlc status`, a dash in the actor column means the displayed step has nobody waiting. A task with matching merge evidence shows the short merge commit when available. JSON keeps the original gate status alongside `display`. A list reads stored receipts only. A single-task request can report a failed PR read separately (#2310).
+
 `ahub status` defaults to an attention-first summary with next-step commands; `--verbose` or `--full` prints the detailed view, `--full` also keeps long identifiers whole, and `--ascii` uses ASCII markers. `board`, `budget`, `doctor`, `projects`, `queue list`, `turns`, `report` and `usage` print shared console tables and labelled details.
 `status --all` uses the projects table. `queue show`, `models status` and `budget execution status` show labelled fields; add `--json` for the raw fetched document.
 `report --by task` keeps the attribution and coverage sentences with section headings and aligned counters.
@@ -2149,6 +2151,12 @@ ahub report --by task           # tokens, turns and wall time per task and class
 ahub export --since 24h         # the raw events as JSON lines, for your own analysis
 ahub report --dogfood [--since 7d|<iso>] [--json]   # read-only scorecard: flow, quality, cost, delivery, performance, adoption
 ```
+
+Use `ahub report --person-steps --since 7d` to see counts by kind and actor, wait distributions in milliseconds and steps through approval. Add `--json` for assignment, off-board and draft handoff evidence. With `--by task`, `personSteps.byTask` keys each list of decisions by task id and creation time. Each decision exposes only kind, actor category, time and repeat status. An instructed batch counts once in the operation totals and once per affected task in the detail.
+
+The requested interval includes both endpoints. A wait starts at the first matching build hold, even before the interval. Later notices leave that start intact. Completed waits use the end time. Open waits have a separate count and oldest age. Percentiles interpolate at `q * (n - 1)` on sorted raw values. Steps through approval include earlier decisions and exclude approvals whose history is incomplete.
+
+The read-only snapshot accepts up to 4,096 tasks, 512 release trains, 1 MiB per history, 64 MiB of board input and 250,000 history entries. The reader streams at most 512 MiB of retained event logs and keeps up to 128 MiB and 500,000 in-window events. Inspect `unknown` for incomplete evidence. Missing sources produce null values. An unverified cancellation, missing draft status or zero assignment denominator cannot establish a rate or completed handoff. Older events lack off-board coverage. The report does not inspect terminal history.
 
 `ahub report --dogfood` (#687) reads the event log, `hub.log`, the board and the delivery journal in `hub.db`, up to 16 recently merged
 PRs through `gh`, and the feature table in `docs/dogfood.md`. It covers the last seven days by default, takes no `--by`, and prints the same

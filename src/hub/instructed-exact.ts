@@ -99,7 +99,17 @@ export interface InstructedExecution {
   peer: string; receipt: string; taskId?: number; active: boolean; current(): void; beginStudy?(): void }
 /** Host-only provenance follows the actual control request into board writes. */
 export const instructedExecution = new AsyncLocalStorage<InstructedExecution>();
-export function instructedHistory(by: string): { instructed: true; instructedPeer: string; instructionReceipt: string } | Record<string, never> {
+// Each execution can write several board rows. A receipt may authorize more than one execution.
+// Keep this grouping id local to history, outside the instruction and its authority checks.
+const instructionUses = new WeakMap<InstructedExecution, string>();
+export function instructedHistory(by: string, target?: "task"): { instructed: true; instructedPeer: string; instructionReceipt: string; instructionUse?: string } | Record<string, never> {
   const context = instructedExecution.getStore();
-  return by === "user" && context?.active ? { instructed: true, instructedPeer: context.peer, instructionReceipt: context.receipt } : {};
+  if (by !== "user" || !context?.active) return {};
+  if (target !== "task") return { instructed: true, instructedPeer: context.peer, instructionReceipt: context.receipt };
+  let instructionUse = instructionUses.get(context);
+  if (!instructionUse) {
+    instructionUse = crypto.randomUUID();
+    instructionUses.set(context, instructionUse);
+  }
+  return { instructed: true, instructedPeer: context.peer, instructionReceipt: context.receipt, instructionUse };
 }

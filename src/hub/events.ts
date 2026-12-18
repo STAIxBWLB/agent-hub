@@ -59,6 +59,8 @@ export const EVENTS_SCHEMA = 1;
 export type HubEvent =
   /** Owned reviewer accounting, never a native session/home or model text. Unmatched starts remain unknown after restart. */
   | { type: "reviewer_accounting"; peer: string; attempt: string; outcome: "started" | "complete" | "unknown" }
+  /** Bounded identity-only record of a successful person or conductor operation outside task history. */
+  | { type: "person_op"; op: "restart" | "trust" | "queue-discard" | "queue-resolve" | "takeover" | "peer-release"; actor: "user" | "conductor"; target?: string; count?: number; pii?: boolean; private?: boolean }
   | { type: "model_change"; peer: string; previousModel: string | null; model: string | null; by: "person"; source: "cli" | "dashboard"; appliesFrom: "next_turn"; afterTurn?: string }
   | { type: "release_authorization"; by: PeerId; authorization: string; commit: string; version: string; docsDigest: string; documents: number }
   | { type: "release_authorization"; by: PeerId; authorization: string; commit: string; version: string; docs: "none" }
@@ -91,7 +93,7 @@ export type HubEvent =
   | { type: "capability"; peer: string; state: "verified" | "lost"; via?: string }
   /** A hub run began: every peer is detached until its next state event (#248: attachments never span a crash). */
   /** `personAttribution`: this run writes `task` and `attribution` on permission, question, completion and agent_cli events (#1278). A log with no such start says nothing about which task a person interaction belonged to. */
-  | { type: "hub_start"; instance: string; personAttribution?: true }
+  | { type: "hub_start"; instance: string; personAttribution?: true; personOperations?: true }
   /** #248: the add-ons a peer works with, names and versions from a closed list, at each attach. */
   | { type: "tooling"; peer: string; addons: import("./tooling.ts").Addon[] }
   /** #258: a task brief handed to its owner: how many hub-memory items (and fails among them) and supplemental items (legacy claudeMem field), never their text. New local-library records identify source amem. */
@@ -122,7 +124,7 @@ export type HubEvent =
   | ({ type: "tokens"; peer: string; n: number; source?: "kimi_wire"; id?: string } & Partial<TaskAttribution>)
   | ({ type: "usage"; peer: string; source: "omniroute" | "claude_transcript" | "claude_result" | "codex_appserver" | "kimi_wire" | "jcode_acp" | "agy_transcript"; id: string; reasoningTokens?: number; measuredAt?: string; requestedModel?: string; servedModel?: string; provider?: string; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; totalTokens?: number } & Partial<TaskAttribution>)
   | { type: "planning"; by: string; task?: number; release?: number; fields: string[]; revision: number }
-  | { type: "task"; id: number; event: string; by: string; state: string; owner: string | null; reviewer: string | null; class: string; profile?: string; profileClass?: string; role?: string; roleIdentity?: { id: string; layer: "shipped" | "project"; hash: string }; pii: boolean; reason?: string; release?: number | null; priority?: number | null; plannedStart?: number | null; due?: number | null }
+  | { type: "task"; id: number; event: string; by: string; state: string; owner: string | null; reviewer: string | null; class: string; profile?: string; profileClass?: string; role?: string; roleIdentity?: { id: string; layer: "shipped" | "project"; hash: string }; pii: boolean; instructed?: true; reason?: string; release?: number | null; priority?: number | null; plannedStart?: number | null; due?: number | null }
   | ({ type: "skill_read"; peer: string; task: number; turn?: string; pii: boolean; private?: boolean } & SkillObservation)
   | { type: "spec_read"; peer: string; task: number; turn?: string; batchSize?: number; specsCoveringCount: number; specsCovering: string[]; specsReadCount: number; specsRead: { id: string; sha256: string }[]; pii: boolean; private?: boolean }
   | { type: "overlap"; task: number; owner: string; others: { task: number; owner: string; paths: string[]; symbols?: string[] }[] }

@@ -1,8 +1,10 @@
+import { personSteps, formatPersonSteps, type PersonSteps, type PersonStepInput } from "./person-steps.ts";
 import { builtinDeclarationOf as definitionOf } from "../adapters/declaration-catalog.ts";
 import type { StampedEvent } from "./events.ts";
 import { addPersonEvent, emptyPersonCounts, isPersonEvent, personCoverage, personFigures, personTask, startsAttribution, UNKNOWN_PERSON_FIGURES, type PersonCounts, type PersonFigures } from "./person-figures.ts";
 
 export interface Report {
+  personSteps?: PersonSteps;
   from?: string;
   to?: string;
   peers: Record<string, { turns: number | null; busyMinutes: number; tokens: number; turnSource?: "native-stop" | "logical-state" | "unknown" }>;
@@ -101,7 +103,7 @@ function formatUsage(usage: Report["usage"]): string[] {
 }
 
 /** The numbers `ahub report` prints, from `events.jsonl` alone (issue #40). */
-export function summarize(events: StampedEvent[]): Report {
+export function summarize(events: StampedEvent[], steps?: PersonStepInput): Report {
   const r: Report = { peers: {}, conduct: {}, supervision: {}, routes: {}, usage: { peers: {}, totals: { inputTokens: 0, inputRecords: 0, outputTokens: 0, outputRecords: 0, cacheReadTokens: 0, cacheReadRecords: 0, cacheWriteTokens: 0, cacheWriteRecords: 0, totalTokens: 0, totalRecords: 0 }, unknownPeers: [], completeCoverage: true }, messages: { total: 0, dropped: {}, overflow: 0, undeliverable: 0, perTask: 0 }, overlaps: { warnings: 0, pairs: 0 }, conflicts: 0, tasks: {}, quota: { readings: 0, hard: 0 } };
   const supervisor = (id: string) => (r.supervision[id] ??= { turns: null, tokens: null, measuredTokens: null, knownTokenTurns: 0, unknownTokenTurns: 0 });
   const peer = (id: string) => (r.peers[id] ??= { turns: 0, busyMinutes: 0, tokens: 0 });
@@ -219,6 +221,7 @@ export function summarize(events: StampedEvent[]): Report {
     summary.turnSource = nativeStops ? "native-stop" : logical ? "logical-state" : "unknown";
     if (!nativeStops && !logical) summary.turns = null;
   }
+  if (steps) r.personSteps = personSteps(steps);
   return r;
 }
 
@@ -250,6 +253,7 @@ export function formatReport(r: Report): string[] {
     const planner = s.modes.length ? `; planner (${s.modes.join(", ")}): ${s.planned} switches, ${s.plannedInToolLoops} inside tool loops` : "";
     lines.push(`route ${key}: ${s.decisions} decisions, ${sessions}; ${s.switches} model change${s.switches === 1 ? "" : "s"}, ${s.toolLoopSwitches} inside tool loops${planner}`);
   }
+  if (r.personSteps) lines.push(...formatPersonSteps(r.personSteps));
   return lines;
 }
 
@@ -262,6 +266,7 @@ interface TaskSummary extends TaskTotals { class: string | null; outcome: string
   /** #1278: the person's interactions with the task (`src/hub/person-figures.ts`), null parts when the log does not cover it. A PII task counts here without any text, as everywhere. */
   person: PersonFigures }
 export interface TaskReport {
+  personSteps?: PersonSteps;
   from?: string;
   to?: string;
   tasks: Record<string, TaskSummary>;
@@ -291,7 +296,7 @@ function addTaskUsage(peer: TaskPeerReport, e: Extract<StampedEvent, { type: "us
 }
 
 /** Task identities and history come only from telemetry. Historical usage is never reassigned. */
-export function summarizeByTask(events: StampedEvent[]): TaskReport {
+export function summarizeByTask(events: StampedEvent[], steps?: PersonStepInput): TaskReport {
   const r: TaskReport = { tasks: {}, classes: {}, totals: { tokens: 0, usageRecords: 0 },
     unattributed: { ...taskTotals(), tokens: 0, usageRecords: 0, tokenShare: null, usageShare: null },
     beforeAttribution: { ...taskTotals(), tokens: 0, usageRecords: 0 },
@@ -366,6 +371,7 @@ export function summarizeByTask(events: StampedEvent[]): TaskReport {
   for (const [id, t] of Object.entries(r.tasks)) t.person = personFigures(counts.get(Number(id)), personCoverage(reportingSince, proposedAt.get(Number(id)) ?? starts.get(Number(id))));
   r.unattributed.tokenShare = r.totals.tokens ? r.unattributed.tokens / r.totals.tokens : null;
   r.unattributed.usageShare = r.totals.usageRecords ? r.unattributed.usageRecords / r.totals.usageRecords : null;
+  if (steps) r.personSteps = personSteps(steps, true);
   return r;
 }
 
@@ -393,5 +399,6 @@ export function formatTaskReport(r: TaskReport): string[] {
   lines.push(`person unattributed: ${total.permissions.asked} permissions asked, ${total.questions.asked} questions asked, ${total.completions} completions, ${total.cliRefusals} CLI refusals, never counted for a task`);
   for (const [id, p] of Object.entries(r.person.byPeer).sort(([a], [b]) => a.localeCompare(b))) lines.push(`person peer ${id}: ${p.permissions.asked} permissions asked, ${p.questions.asked} questions asked, ${p.completions} completions, ${p.cliRefusals} CLI refusals`);
   lines.push(`before attribution: tokens ${r.beforeAttribution.tokens}, usage records ${r.beforeAttribution.usageRecords}, turns ${r.beforeAttribution.turns}`, ...peers(r.beforeAttribution));
+  if (r.personSteps) lines.push(...formatPersonSteps(r.personSteps));
   return lines;
 }

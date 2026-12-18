@@ -297,9 +297,17 @@ export type TaskMoveReason = (typeof TASK_MOVE_REASONS)[number];
 export type InvocationHistory = Pick<InvocationRow, "id" | "caller" | "target" | "capability" | "digest" | "class" | "approval" | "argsSha256" | "outcome">;
 
 export interface HistoryEntry {
+  /** Reviewer-less submission that also completed the task. */
+  approvedOnDone?: true;
+  /** Host-owned attribution for person-only SDLC steps. */
+  personStep?: { instructed: true };
+  /** Bounded host-generated identity only, never caller text. */
+  personStepSubject?: { kind: string; id: string };
   instructed?: true;
   instructedPeer?: string;
   instructionReceipt?: string;
+  /** Per-execution grouping solely for local history. Carries no authority. */
+  instructionUse?: string;
   /** Host-owned invocation metadata only, never arguments or results. */
   invocation?: InvocationHistory;
   at: number;

@@ -1,3 +1,4 @@
+import type { Task } from "./board-types.ts";
 import { configPathList, matchConfigPath } from "./eval-gate.ts";
 import { completePlanInventory } from "./plan-conformance.ts";
 
@@ -68,8 +69,8 @@ const RISK_REVIEW_FLOOR = 1;
  * the implementer. That is the person's table of 2026-11-25 and nothing else.
  */
 interface RiskMinimum { reviewers: number; verifier: boolean }
-export function riskMinimum(tier: RiskTier): RiskMinimum {
-  return { reviewers: RISK_REVIEW_FLOOR, verifier: tier === "high" };
+export function riskMinimum(tier: RiskTier, verificationOnly = false): RiskMinimum {
+  return { reviewers: RISK_REVIEW_FLOOR, verifier: tier === "high" && !verificationOnly };
 }
 
 /**
@@ -77,9 +78,47 @@ export function riskMinimum(tier: RiskTier): RiskMinimum {
  * the board already records and never by a new field - class `test`, the subject's repository and branch, the filed head in `refs.commit`, an
  * approved state and another peer's owner - so #1645 T3 invents no card shape and no board column.
  */
-export interface RiskCard { id: number; class: string; state: string; owner: string | null; repo?: string; branch?: string; commit?: string }
+export interface RiskCard { id: number; class: string; state: string; owner: string | null; repo?: string; branch?: string; commit?: string; pr?: number }
 /** The filed change a verifier answers to: its repository, branch and head, and whoever implemented it. */
-interface RiskSubject { repo?: string; branch?: string; head?: string; implementer: string | null }
+interface RiskSubject { repo?: string; branch?: string; head?: string; implementer: string | null; pr?: number; verificationOnly?: boolean }
+
+function matchesChange(card: RiskCard, subject: RiskSubject): boolean {
+  return !!subject.head && card.class === "test" && card.owner !== null && card.owner !== subject.implementer
+    && card.commit === subject.head && (subject.branch === undefined || card.branch === subject.branch)
+    && (subject.repo === undefined || card.repo === undefined || card.repo.toLowerCase() === subject.repo.toLowerCase())
+    && (subject.pr === undefined || card.pr === undefined || card.pr === subject.pr);
+}
+
+/** A high-risk test filing with no change plan is evidence only. Never let it
+ * initiate a merge, even if the change is withdrawn while a review is mirrored. */
+export function isVerifierFiling(card: Task): boolean {
+  return card.class === "test" && !card.plan?.paths?.length && !!card.sdlc?.risk
+    && riskMinimum(card.sdlc.risk.tier).verifier;
+}
+
+/** #2322: infer a verification from two actual filings. Evidence paths in refs are fine,
+ * but a separate change plan, a different base or another empty verifier cannot qualify. */
+export function verifiesHighChange(card: Task, subject: Task, head: string): boolean {
+  if (!isVerifierFiling(card) || card.id === subject.id || (card.state !== "approved" && card.state !== "in_review")
+    || !card.reviewer || !card.owner || card.owner === card.reviewer
+    || card.plan?.out_of_scope?.length || card.plan?.base && card.plan.base !== head
+    || !card.sdlc?.repo || !card.sdlc.pr || !card.refs.commit || card.refs.commit !== head
+    || card.refs.repo && card.refs.repo.toLowerCase() !== card.sdlc.repo.toLowerCase()
+    || (subject.state !== "in_review" && subject.state !== "approved")
+    || !subject.owner || !subject.sdlc?.repo || !subject.sdlc.pr
+    || subject.refs.commit !== head || subject.sdlc.risk?.head !== head || !riskMinimum(subject.sdlc.risk.tier).verifier
+    || subject.class === "test" && !subject.plan?.paths?.length) return false;
+  // Approval of the change may race a second verifier already filed against it.
+  // An unrelated test filed after approval cannot claim the earlier review window.
+  if (subject.state === "approved") {
+    const approval = subject.history.findLast(h => h.event === "approved");
+    const filing = card.history.findLast(h => h.event === "done");
+    if (!approval || !filing || filing.at > approval.at || (approval.reviewedHead ?? subject.sdlc.reviewedHead) !== head) return false;
+  }
+  return matchesChange({ id: card.id, class: card.class, owner: card.owner, state: card.state,
+    repo: card.sdlc.repo, pr: card.sdlc.pr, branch: card.refs.branch, commit: card.refs.commit },
+    { repo: subject.sdlc.repo, pr: subject.sdlc.pr, branch: subject.refs.branch, head, implementer: subject.owner });
+}
 
 /**
  * The approved verifier card of this exact change, or `undefined`. What identifies a card is the head it verified: `refs.commit` must be the filed
@@ -88,18 +127,15 @@ interface RiskSubject { repo?: string; branch?: string; head?: string; implement
  * that way would otherwise owe a card no proposal could satisfy).
  */
 function riskVerifier(cards: readonly RiskCard[], subject: RiskSubject): RiskCard | undefined {
-  if (!subject.head) return undefined;
-  const repo = subject.repo?.toLowerCase();
-  return cards.find(card => card.class === "test" && card.state === "approved" && card.owner !== null && card.owner !== subject.implementer
-    && card.commit === subject.head && (subject.branch === undefined || card.branch === subject.branch)
-    && (repo === undefined || card.repo === undefined || card.repo.toLowerCase() === repo));
+  return cards.find(card => card.state === "approved" && matchesChange(card, subject));
 }
 
 /** What the receipt's tier says about the head being judged, with the verifier the board holds for it. `undefined` for another head, never a carried tier. */
 export interface RiskView { tier: RiskTier; head: string; matched: number; repo?: string; branch?: string; minimum: RiskMinimum; verifier?: { id: number; owner: string | null } }
 export function riskView(risk: RiskRecord | undefined, cards: readonly RiskCard[], subject: RiskSubject): RiskView | undefined {
   if (!risk || risk.head !== subject.head) return undefined;
-  const minimum = riskMinimum(risk.tier), verifier = minimum.verifier ? riskVerifier(cards, subject) : undefined;
+  const minimum = riskMinimum(risk.tier, subject.verificationOnly);
+  const verifier = minimum.verifier ? riskVerifier(cards, subject) : undefined;
   return { tier: risk.tier, head: risk.head, matched: risk.matched, ...(subject.repo ? { repo: subject.repo } : {}), ...(subject.branch ? { branch: subject.branch } : {}), minimum, ...(verifier ? { verifier: { id: verifier.id, owner: verifier.owner } } : {}) };
 }
 

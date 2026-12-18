@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { warnLine } from "./warn-line.ts";
 import { cliCommandLabel } from "./identity.ts";
 import { inheritedStateDir, type ProjectContext } from "../hub/project.ts";
 
@@ -12,6 +13,7 @@ export function hasHookAuditProject({ root, stateDir }: ProjectContext): boolean
 
 interface CliAudit {
   v: 1; id: string; at: number; peer: string; command: string; outcome: "run" | "refused" | "invalid" | "delegated"; instructed?: true;
+  personOp?: { op: "restart" | "trust"; actor: "user" | "conductor"; target?: string };
 }
 const MAX_FILES = 256;
 const MAX_BYTES = 64 * 1024;
@@ -23,7 +25,12 @@ const valid = (row: any): row is CliAudit => row?.v === 1 && typeof row.id === "
   && typeof row.peer === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(row.peer) && !/\s/.test(row.peer)
   && typeof row.command === "string" && row.command.length <= 64 && row.command === cliCommandLabel(...splitLabel(row.command))
   && ["run", "refused", "invalid", "delegated"].includes(row.outcome)
-  && (row.instructed === undefined || row.instructed === true && row.command === "answer");
+  && (row.instructed === undefined || row.instructed === true && row.command === "answer")
+  && (row.personOp === undefined || row.personOp && row.peer === "user" && row.outcome === "run"
+    && (row.personOp.op === "restart" && row.command === "restart" && row.personOp.target === undefined
+      || row.personOp.op === "trust" && row.command === "agents trust" && row.personOp.target !== undefined)
+    && (row.personOp.actor === "user" || row.personOp.actor === "conductor")
+    && (row.personOp.target === undefined || typeof row.personOp.target === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(row.personOp.target)));
 const splitLabel = (label: string): [string, string[]] => { const [command = "unknown", ...args] = label.split(" "); return [command, args]; };
 
 /**
@@ -31,8 +38,8 @@ const splitLabel = (label: string): [string, string[]] => { const [command = "un
  * the checked 256-file / 64 KiB ceiling by at most one bounded row per concurrent writer.
  * Unpublished temp files count against the ceiling, so a crashed writer cannot grow the spool forever.
  */
-function reserveCliAudit(stateDir: string, peer: string, command: string, outcome: CliAudit["outcome"], instructed = false) {
-  const row: CliAudit = { v: 1, id: crypto.randomUUID(), at: Date.now(), peer, command, outcome, ...(instructed ? { instructed: true } : {}) };
+function reserveCliAudit(stateDir: string, peer: string, command: string, outcome: CliAudit["outcome"], instructed = false, personOp?: CliAudit["personOp"]) {
+  const row: CliAudit = { v: 1, id: crypto.randomUUID(), at: Date.now(), peer, command, outcome, ...(instructed ? { instructed: true } : {}), ...(personOp ? { personOp } : {}) };
   if (!valid(row)) throw new Error("invalid CLI audit identifiers");
   const dir = join(stateDir, "cli-audit");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -64,6 +71,22 @@ export function recordCliAudit(stateDir: string, peer: string, command: string, 
   finally { pending.close(); }
 }
 
+/** Separate successful-operation receipt. The base CLI audit is intentionally not reused because it is reserved before command effects. */
+export function recordPersonOpAudit(stateDir: string, op: "restart" | "trust", actor: "user" | "conductor", target?: string): void {
+  try {
+    const pending = reserveCliAudit(stateDir, "user", op === "trust" ? "agents trust" : "restart", "run", false, { op, actor, ...(target ? { target } : {}) });
+    try { pending.commit("run"); } finally { pending.close(); }
+  } catch (error) {
+    // The operation already succeeded. Report a bounded cause without echoing private filesystem paths.
+    const code = (error as NodeJS.ErrnoException)?.code;
+    const cause = error instanceof Error && error.message === "CLI audit outbox is full" ? "outbox full"
+      : error instanceof Error && error.message === "invalid CLI audit identifiers" ? "invalid audit identifiers"
+      : code && /^E[A-Z0-9]{1,24}$/.test(code) ? code : "outbox write failed";
+    warnLine(`operation accepted but its person-step audit could not be saved (${cause})`,
+      "Check the cli-audit directory in the project state for space and write access, then check ahub status. The operation succeeded, do not repeat it.");
+  }
+}
+
 /** Reserve the bounded audit before connecting; old drains never see an unsupported ready row. */
 export async function recordDelegatedCliAudit(stateDir: string, peer: string, command: string, features: () => Promise<readonly string[]>): Promise<string> {
   let pending: ReturnType<typeof reserveCliAudit>;
@@ -80,8 +103,8 @@ export async function recordDelegatedCliAudit(stateDir: string, peer: string, co
   } finally { pending.close(); }
 }
 
-/** Consume ready files only; rebuild fixed fields so titles or other injected text cannot be rendered. */
-export function drainCliAudits(stateDir: string): CliAudit[] {
+/** Rebuild fixed fields only. A failing synchronous sink keeps this file and the unvisited suffix for retry. */
+export function drainCliAudits(stateDir: string, retain?: (row: CliAudit) => void): CliAudit[] {
   const dir = join(stateDir, "cli-audit");
   let files: string[];
   try { files = readdirSync(dir).filter(name => READY.test(name)).sort(); }
@@ -89,12 +112,18 @@ export function drainCliAudits(stateDir: string): CliAudit[] {
   const rows: CliAudit[] = [];
   for (const name of files) {
     const path = join(dir, name);
+    let row: CliAudit | undefined;
     try {
       if (statSync(path).size <= MAX_ROW_BYTES) {
         const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-        if (valid(parsed) && `${parsed.id}.json` === name) rows.push({ v: 1, id: parsed.id, at: parsed.at, peer: parsed.peer, command: parsed.command, outcome: parsed.outcome, ...(parsed.instructed ? { instructed: true } : {}) });
+        if (valid(parsed) && `${parsed.id}.json` === name) row = { v: 1, id: parsed.id, at: parsed.at, peer: parsed.peer, command: parsed.command, outcome: parsed.outcome, ...(parsed.instructed ? { instructed: true } : {}), ...(parsed.personOp ? { personOp: parsed.personOp } : {}) };
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
+    // Keep the sink outside the malformed-file catch. Even a SyntaxError here is a failed append.
+    if (row) {
+      if (retain) retain(row);
+      else rows.push(row);
+    }
     try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   return rows;
