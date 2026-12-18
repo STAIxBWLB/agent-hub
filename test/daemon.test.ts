@@ -27,6 +27,9 @@ import { untilThrowTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const cleanup: (() => unknown)[] = [];
+// #2274: every declared peer's row names its mode's grant and the boundary the hub does not enforce, so a whole-row
+// equality below still proves the row holds nothing else.
+const KIMI_ASK = { permissionContext: "ask: Kimi asks as it does on its own; kimi: runs its own tools; NO hub sandbox" };
 afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();
 });
@@ -858,9 +861,9 @@ test("withdrawing an expired queued request updates status.json immediately", as
   const ask = newEnvelope(HUB, "checkpoint?", { to: ["kimi"], kind: "budget", priority: "important" });
   daemon.bus.publish(ask);
   const peer = () => JSON.parse(readFileSync(join(stateDir, "status.json"), "utf8")).peers.kimi;
-  expect(peer()).toEqual({ state: "paused", queued: 1, queuedImportant: 1, oldestQueuedAt: expect.any(Number) });
+  expect(peer()).toEqual({ state: "paused", queued: 1, queuedImportant: 1, oldestQueuedAt: expect.any(Number), ...KIMI_ASK });
   expect(daemon.bus.withdraw(ask.id)).toBe(true);
-  expect(peer()).toEqual({ state: "paused", queued: 0 });
+  expect(peer()).toEqual({ state: "paused", queued: 0, ...KIMI_ASK });
 });
 
 test("pause and resume from the console", async () => {
@@ -872,11 +875,11 @@ test("pause and resume from the console", async () => {
   await console_.request({ t: "send", body: "held two", to: ["kimi"] });
   await Bun.sleep(80);
   const status = (await console_.request({ t: "status" })).status.peers.kimi;
-  expect(status).toEqual({ state: "paused", queued: 2, queuedImportant: 2, oldestQueuedAt: expect.any(Number) });
+  expect(status).toEqual({ state: "paused", queued: 2, queuedImportant: 2, oldestQueuedAt: expect.any(Number), ...KIMI_ASK });
   // status.json is what a client parses on connect, and a queue change is not a bus event: `publish` emits its
   // envelope event before it enqueues, so the file used to report the queue as it was one message ago.
   const peers = () => JSON.parse(readFileSync(join(stateDir, "status.json"), "utf8")).peers.kimi;
-  expect(peers()).toEqual({ state: "paused", queued: 2, queuedImportant: 2, oldestQueuedAt: expect.any(Number) });
+  expect(peers()).toEqual({ state: "paused", queued: 2, queuedImportant: 2, oldestQueuedAt: expect.any(Number), ...KIMI_ASK });
   await console_.request({ t: "resume", peer: "kimi" });
   await until(() => events.some((e) => e.t === "envelope" && e.env.from === "kimi"), "digest reply");
   expect(events.find((e) => e.t === "envelope" && e.env.from === "kimi").env.body).toBe("echo: held two (2 items)");

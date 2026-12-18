@@ -18,7 +18,9 @@ test("slice1 status never claims adapter enforcement before its pre-tool gate is
     client = await ControlClient.connect(stateDir, { role: "console" });
     const { status } = await client.request({ t: "status" });
     expect(Object.keys(status.peers).length).toBeGreaterThan(0);
-    expect(status.peers.claude).toEqual({ state: "idle", queued: 0 });
+    // #2274 adds the mode's grant and the boundary the hub does not enforce; the row still claims no adapter enforcement.
+    expect(status.peers.claude).toEqual({ state: "idle", queued: 0,
+      permissionContext: "ask: Claude's own permission rules decide; claude: native vendor bounds; no hub sandbox" });
     expect(Object.keys(status.actionPolicyInfo)).toEqual(Object.keys(status.peers));
     for (const row of Object.values(status.actionPolicyInfo) as any[]) {
       expect(row).toMatchObject({ enabled: true, enforceable: false, sessionBound: false, limits: { publish: 1, destroy: 3, "external-write": 5, install: 2 } });
