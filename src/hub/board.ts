@@ -214,9 +214,9 @@ export class Board {
     return (rows as Record<string, unknown>[]).map(parse);
   }
 
-  /** Only live siblings at the same filed head can make a test card verification-only. */
+  /** Review needs a live sibling. Settled cards can still display the approved change. */
   riskSubjects(head: string): Task[] {
-    const rows = this.db.query(`${TASK_SELECT} WHERE state='in_review' AND json_extract(refs, '$.commit')=? ORDER BY id`).all(head);
+    const rows = this.db.query(`${TASK_SELECT} WHERE state IN ('in_review','approved') AND json_extract(refs, '$.commit')=? ORDER BY id`).all(head);
     return (rows as Record<string, unknown>[]).map(parse);
   }
 

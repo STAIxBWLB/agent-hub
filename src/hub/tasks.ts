@@ -43,7 +43,7 @@ import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type TestIntegrity } from "./test-integrity.ts";
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
-import { deriveRiskTier, riskLine, riskMinimum, riskPlanFloor, riskView, verifiesHighChange, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
+import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor, riskView, verifiesHighChange, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
@@ -5250,6 +5250,7 @@ export class Tasks {
     };
     if (this.isPii(task)) return refuse("private task: a person merges");
     if (mode === "off") return refuse("auto_merge is off for this repository");
+    if (isVerifierFiling(task)) return refuse("verification card only: request the merge on the approved change task");
     if (this.mergesInFlight.has(task.id)) return refuse("a merge check for this task is already running");
     const previous=task.sdlc?.merge;
     if(previous && !(opts.trigger==="command" && previous.state==="not_merged") && previous.repo===task.sdlc?.repo && previous.pr===task.sdlc.pr && previous.head===task.sdlc.reviewedHead)
@@ -5430,7 +5431,7 @@ export class Tasks {
   /** After an approving verdict, never blocking or failing it: the check runs on a later tick and reports through a notice. `after` (the verdict mirror) settles first, so the review lands before the PR can merge. */
   private autoMerge(task: Task, after?: Promise<void>): void {
     try {
-      if (!task.sdlc?.repo || !task.sdlc.pr || mergeModeFor(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.repo) === "off") return;
+      if (isVerifierFiling(task) || !task.sdlc?.repo || !task.sdlc.pr || mergeModeFor(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.repo) === "off") return;
       const label = `#${task.id}`;
       // Promise.resolve().then also catches a synchronous throw, which would otherwise escape a microtask.
       void Promise.resolve(after).then(() => this.guardedMerge(HUB, task.id, { trigger: "review" })).catch(() => this.releaseNotice(`task ${label}: auto-merge check unavailable`));
@@ -5517,7 +5518,7 @@ export class Tasks {
   }
   // Keep the tier on the filing. A withdrawn or superseded subject restores ordinary gates.
   private verificationOnly(task: Task, head?: string): boolean {
-    if (task.class !== "test" || !head || task.sdlc?.risk?.head !== head || !riskMinimum(task.sdlc.risk.tier).verifier || this.isPii(task)) return false;
+    if (!isVerifierFiling(task) || !head || task.sdlc?.risk?.head !== head || this.isPii(task)) return false;
     return this.d.board.riskSubjects(head).some(subject => !this.isPii(subject) && verifiesHighChange(task, subject, head));
   }
   private planReport(task: Task, evidence?: PrEvidence) {

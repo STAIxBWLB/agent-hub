@@ -89,14 +89,24 @@ function matchesChange(card: RiskCard, subject: RiskSubject): boolean {
     && (subject.pr === undefined || card.pr === undefined || card.pr === subject.pr);
 }
 
+/** A high-risk test filing with no change plan is evidence only. Never let it
+ * initiate a merge, even if the change is withdrawn while a review is mirrored. */
+export function isVerifierFiling(card: Task): boolean {
+  return card.class === "test" && !card.plan?.paths?.length && !!card.sdlc?.risk
+    && riskMinimum(card.sdlc.risk.tier).verifier;
+}
+
 /** #2322: infer a verification from two actual filings. Evidence paths in refs are fine,
  * but a separate change plan, a different base or another empty verifier cannot qualify. */
 export function verifiesHighChange(card: Task, subject: Task, head: string): boolean {
-  if (card.id === subject.id || card.state !== "in_review" || !card.reviewer || !card.owner || card.owner === card.reviewer
-    || card.plan?.paths?.length || card.plan?.out_of_scope?.length || card.plan?.base && card.plan.base !== head
+  const settled = card.state === "approved";
+  if (!isVerifierFiling(card) || card.id === subject.id || (!settled && card.state !== "in_review")
+    || !card.reviewer || !card.owner || card.owner === card.reviewer
+    || card.plan?.out_of_scope?.length || card.plan?.base && card.plan.base !== head
     || !card.sdlc?.repo || !card.sdlc.pr || !card.refs.commit || card.refs.commit !== head
     || card.refs.repo && card.refs.repo.toLowerCase() !== card.sdlc.repo.toLowerCase()
-    || subject.state !== "in_review" || !subject.owner || !subject.sdlc?.repo || !subject.sdlc.pr
+    || (subject.state !== "in_review" && !(settled && subject.state === "approved"))
+    || !subject.owner || !subject.sdlc?.repo || !subject.sdlc.pr
     || subject.refs.commit !== head || subject.sdlc.risk?.head !== head || !riskMinimum(subject.sdlc.risk.tier).verifier
     || subject.class === "test" && !subject.plan?.paths?.length) return false;
   return matchesChange({ id: card.id, class: card.class, owner: card.owner, state: card.state,
