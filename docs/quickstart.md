@@ -863,12 +863,13 @@ resolved project root is the tree root or lies inside it writes its state under
 `cli-audit` outbox, and `AGENTHUB_STATE_DIR` is not consulted for that root. The
 declaration also outranks a registered location, so `--project <path|id>` writes
 there too, and a `launch-line` resolved inside the tree hands the companion that
-same directory; the per-root directory must be a real path, and a symbolic link
-left at that path is refused. A root outside the tree ignores the declaration and
-keeps its own project state. The declaration never joins a process to another
-project's hub, audits stay on, and the ownership proof for an inherited state
-directory is the same as without it. Containment is checked on canonical paths,
-after symlinks are resolved. Supported from 0.67.0.
+same directory. The read-only event export reads `events.jsonl` from that
+directory instead of the tree. The per-root directory must be a real path, and a
+symbolic link left at that path is refused. A root outside the tree ignores the
+declaration and keeps its own project state. The declaration never joins a
+process to another project's hub, audits stay on, and the ownership proof for an
+inherited state directory is the same as without it. Containment is checked on
+canonical paths, after symlinks are resolved. Supported from 0.67.0.
 
 For dashboard-started model workers, put gateway URLs and credential-file
 references in that project's config. The manager never copies another project's

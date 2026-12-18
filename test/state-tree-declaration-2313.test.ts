@@ -5,6 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchLineProject } from "../src/cli/launch-line-project.ts";
+import { readOnlyExportProject } from "../src/cli/events-export-project.ts";
+import { eventLog } from "../src/hub/events.ts";
 import { channelProjectBase } from "../src/hub/channel-project-base.ts";
 import { declaredStateDir, projectContext, realPath, STATE_BASE, STATE_TREE } from "../src/hub/project.ts";
 import { idFor } from "../src/hub/project-id.ts";
@@ -21,6 +23,13 @@ function cliEnv(home: string, declared: Record<string, string> = {}): NodeJS.Pro
     if (value !== undefined) inherited[key] = value;
   }
   return { ...inherited, HOME: home, AGENTHUB_HOME: home, AGENTHUB_PEER_ID: "codex", ...declared };
+}
+
+/** The read-only export is person-only, so its runs carry no peer marker. */
+function personEnv(home: string, declared: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env = cliEnv(home, declared);
+  delete env.AGENTHUB_PEER_ID;
+  return env;
 }
 
 async function runCli(cwd: string, env: NodeJS.ProcessEnv, args: string[]) {
@@ -153,6 +162,24 @@ test("#2313 an explicit --project path with no declaration keeps the legacy pair
   expect(auditRows(custom)).toEqual([]);
 });
 
+test("#2313 the read-only export reads the declared state directory and writes nothing into the tree", async () => {
+  const { tree, base, home, declared } = fixture();
+  const root = realPath(join(tree, "inner")), stateDir = join(realPath(base), idFor(root)), cwd = join(tree, "inner", "deep");
+  mkdirSync(stateDir, { recursive: true });
+  expect(eventLog(join(stateDir, "events.jsonl"))({ type: "tokens", peer: "claude", n: 1 })).toBe(true);
+  // The export resolves the same per-root directory its audit row lands in, and the root's own state without the declaration.
+  expect(readOnlyExportProject(cwd, declared).file).toBe(join(stateDir, "events.jsonl"));
+  expect(readOnlyExportProject(cwd, {}).file).toBe(join(root, ".agenthub", "state", "events.jsonl"));
+  const before = listing(tree);
+  const run = await runCli(cwd, personEnv(home, declared), ["export", "--format", "jsonl", "--read-only"]);
+  expect(run.stderr).toBe("");
+  expect(run.code).toBe(0);
+  const lines = run.stdout.trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toMatchObject({ schema: "agent-hub.events-export/v1", exported: 1, complete: true });
+  expect(listing(tree)).toEqual(before);
+});
+
 test("#2313 a launch line resolved inside the tree takes the declared state, and the registered row's without it", () => {
   const { tree, base, home, declared } = fixture();
   const root = realPath(tree);
@@ -210,6 +237,11 @@ test("#2313 a malformed declaration is refused with a diagnostic naming the vari
   const relative = await runVersion(tree, cliEnv(home, { [STATE_TREE]: ".", [STATE_BASE]: "../base" }));
   expect(relative.stderr).toContain("ahub: AGENTHUB_STATE_TREE . is not an absolute path");
   expect(relative.code).not.toBe(0);
+  // The read-only export resolves state too, so it refuses the same pair with the same line instead of the checkout diagnostic.
+  const exporting = await runCli(tree, personEnv(home, { [STATE_TREE]: tree, [STATE_BASE]: join(tree, "plain") }), ["export", "--format", "jsonl", "--read-only"]);
+  expect(exporting.stdout).toBe("");
+  expect(exporting.stderr).toContain("ahub: AGENTHUB_STATE_BASE");
+  expect(exporting.code).not.toBe(0);
   expect(listing(tree)).toEqual(before);
 });
 

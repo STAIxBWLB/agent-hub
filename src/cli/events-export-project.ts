@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { idFor } from "../hub/project-id.ts";
-import { realPath } from "../hub/project.ts";
+import { declaredStateDir, realPath } from "../hub/project.ts";
 
 function readOptional(file: string): string | undefined {
   try { return readFileSync(file, "utf8"); }
@@ -86,7 +86,7 @@ export function exportProjectId(config: string | undefined, localProjectId: stri
   return origin ? createHash("sha256").update(canonicalOrigin(origin)).digest("hex") : "local:" + localProjectId;
 }
 
-export function readOnlyExportProject(cwd: string): { file: string; projectId: string } {
+export function readOnlyExportProject(cwd: string, env: NodeJS.ProcessEnv = process.env): { file: string; projectId: string } {
   const start = realPath(cwd);
   let root: string | undefined, gitRoot: string | undefined;
   for (let dir = start; ; dir = dirname(dir)) {
@@ -95,8 +95,10 @@ export function readOnlyExportProject(cwd: string): { file: string; projectId: s
     if (dirname(dir) === dir) break;
   }
   root ??= gitRoot ?? start;
+  // #2313: a root inside a declared tree keeps every state write under the base, so its events live there and not in the tree.
+  const stateDir = declaredStateDir(root, env) ?? join(root, ".agenthub", "state");
   return {
-    file: join(root, ".agenthub", "state", "events.jsonl"),
+    file: join(stateDir, "events.jsonl"),
     projectId: exportProjectId(gitRoot && gitConfig(gitRoot), idFor(root)),
   };
 }
