@@ -854,17 +854,20 @@ subsequent explicit project selection reads the registered location.
 
 To keep every state write out of a directory tree you own, set
 `AGENTHUB_STATE_TREE` to that tree and `AGENTHUB_STATE_BASE` to a directory
-outside it. Both are required and both must be existing directories owned by
-this user, and the base must not be the tree or lie inside it; a missing,
-foreign-owned or nested pair is refused with a diagnostic naming the variable
-and nothing else is written. A command whose resolved project root is the tree
-root or lies inside it writes its state under `<base>/<project id>`, a separate
-location for each resolved root, including the `cli-audit` outbox, and
-`AGENTHUB_STATE_DIR` is not consulted for that root. A root outside the tree
-ignores the declaration and keeps its own project state. The declaration never
-joins a process to another project's hub, audits stay on, and the ownership
-proof for an inherited state directory is the same as without it. Containment is
-checked on canonical paths, after symlinks are resolved. Supported from 0.67.0.
+outside it. Both are required, both absolute, and both must be existing
+directories owned by this user, and the base must not be the tree or lie inside
+it; a missing, relative, foreign-owned or nested pair is refused with a
+diagnostic naming the variable and nothing else is written. A command whose
+resolved project root is the tree root or lies inside it writes its state under
+`<base>/<project id>`, a separate location for each resolved root, including the
+`cli-audit` outbox, and `AGENTHUB_STATE_DIR` is not consulted for that root. The
+declaration also outranks a registered location, so `--project <path|id>` writes
+there too; the per-root directory must be a real path, and a symbolic link left
+at that path is refused. A root outside the tree ignores the declaration and
+keeps its own project state. The declaration never joins a process to another
+project's hub, audits stay on, and the ownership proof for an inherited state
+directory is the same as without it. Containment is checked on canonical paths,
+after symlinks are resolved. Supported from 0.67.0.
 
 For dashboard-started model workers, put gateway URLs and credential-file
 references in that project's config. The manager never copies another project's

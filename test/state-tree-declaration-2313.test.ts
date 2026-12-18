@@ -1,12 +1,13 @@
 // #2313: a caller declares the tree it owns and a state base outside it, so no command resolved inside that tree writes state there. One case per acceptance item; each spawned run asserts the
 // directory its own `cli-audit` row actually landed in.
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { channelProjectBase } from "../src/hub/channel-project-base.ts";
 import { declaredStateDir, projectContext, realPath, STATE_BASE, STATE_TREE } from "../src/hub/project.ts";
 import { idFor } from "../src/hub/project-id.ts";
+import { Registry } from "../src/hub/registry.ts";
 
 const CLI = join(import.meta.dir, "../src/cli/main.ts");
 const BUN = process.execPath;
@@ -21,10 +22,14 @@ function cliEnv(home: string, declared: Record<string, string> = {}): NodeJS.Pro
   return { ...inherited, HOME: home, AGENTHUB_HOME: home, AGENTHUB_PEER_ID: "codex", ...declared };
 }
 
-async function runVersion(cwd: string, env: NodeJS.ProcessEnv) {
-  const child = Bun.spawn([BUN, CLI, "--version"], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+async function runCli(cwd: string, env: NodeJS.ProcessEnv, args: string[]) {
+  const child = Bun.spawn([BUN, CLI, ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, stdout, stderr };
+}
+
+async function runVersion(cwd: string, env: NodeJS.ProcessEnv) {
+  return runCli(cwd, env, ["--version"]);
 }
 
 /** The rows one run left in `stateDir`, or none. */
@@ -117,6 +122,36 @@ test("#2313 without the declaration behaviour is unchanged, including the linked
   expect(projectContext(worktree, { ...pair, [STATE_TREE]: join(parent, ".agenthub"), [STATE_BASE]: mkdtempSync(join(tmpdir(), "ahub-state-tree-base-")) }).stateDir).toBe(own);
 });
 
+test("#2313 both --project selector forms honour the declaration, including an already registered root", async () => {
+  const { tree, base, home, declared } = fixture();
+  const root = realPath(tree);
+  // The registry row names this root's own state directory; the declaration outranks it for either selector form.
+  const registeredState = new Registry(join(home, "registry.db")).register(root).stateDir;
+  const stateDir = join(realPath(base), idFor(root));
+  for (const selector of [idFor(root), root]) {
+    const run = await runCli(tree, cliEnv(home, declared), ["--project", selector, "--version"]);
+    expect(run.code).toBe(0);
+    expect(run.stderr).toBe("");
+  }
+  expect(auditRows(stateDir)).toHaveLength(2);
+  expect(auditRows(registeredState)).toEqual([]);
+});
+
+test("#2313 an explicit --project path with no declaration keeps the legacy pair out of the answer", async () => {
+  const { root: fixtureRoot, home } = fixture();
+  const project = join(fixtureRoot, "project");
+  // A pair that is valid for this very root (`ahub init` with a custom runtime directory), which is the one this arm
+  // never consulted: the merge base passed `{}`, so the explicit path used the root's own state.
+  const custom = join(fixtureRoot, "custom-state");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(custom, { recursive: true });
+  writeFileSync(join(custom, "project.json"), JSON.stringify({ root: realPath(project) }));
+  const run = await runCli(fixtureRoot, cliEnv(home, { AGENTHUB_STATE_DIR: custom, AGENTHUB_PROJECT_DIR: realPath(project) }), ["--project", project, "--version"]);
+  expect(run.code).toBe(0);
+  expect(auditRows(join(realPath(project), ".agenthub", "state"))).toHaveLength(1);
+  expect(auditRows(custom)).toEqual([]);
+});
+
 test("#2313 a channel process inside the tree keeps its own hub and never joins the caller's", () => {
   const { root: fixtureRoot, tree, base, home } = fixture();
   const caller = join(home, "elsewhere");
@@ -146,6 +181,8 @@ test("#2313 a malformed declaration is refused with a diagnostic naming the vari
     [{ [STATE_TREE]: file, [STATE_BASE]: base }, /AGENTHUB_STATE_TREE .* is not a directory/],
     [{ [STATE_TREE]: tree, [STATE_BASE]: join(tree, "plain") }, /AGENTHUB_STATE_BASE .* lies inside it/],
     [{ [STATE_TREE]: tree, [STATE_BASE]: tree }, /AGENTHUB_STATE_BASE .* is the tree AGENTHUB_STATE_TREE/],
+    [{ [STATE_TREE]: "tree", [STATE_BASE]: base }, /AGENTHUB_STATE_TREE tree is not an absolute path/],
+    [{ [STATE_TREE]: tree, [STATE_BASE]: "base" }, /AGENTHUB_STATE_BASE base is not an absolute path/],
   ];
   for (const [declared, diagnostic] of cases) expect(() => declaredStateDir(tree, declared)).toThrow(diagnostic);
 
@@ -154,7 +191,26 @@ test("#2313 a malformed declaration is refused with a diagnostic naming the vari
   expect(run.stdout).toBe("");
   expect(run.stderr).toContain("ahub: AGENTHUB_STATE_BASE");
   expect(run.code).not.toBe(0);
+  // A relative pair would answer differently in the daemon `ahub up` respawns with the project root as its cwd.
+  const relative = await runVersion(tree, cliEnv(home, { [STATE_TREE]: ".", [STATE_BASE]: "../base" }));
+  expect(relative.stderr).toContain("ahub: AGENTHUB_STATE_TREE . is not an absolute path");
+  expect(relative.code).not.toBe(0);
   expect(listing(tree)).toEqual(before);
+});
+
+test("#2313 a symbolic link left at the derived per-root directory is refused instead of followed", async () => {
+  const { tree, base, home, declared } = fixture();
+  const root = realPath(join(tree, "inner"));
+  const stateDir = join(realPath(base), idFor(root));
+  mkdirSync(join(tree, "elsewhere"), { recursive: true });
+  symlinkSync(join(tree, "elsewhere"), stateDir);
+  expect(() => declaredStateDir(root, declared)).toThrow(/is a symbolic link/);
+  const before = listing(tree);
+  const run = await runVersion(join(tree, "inner"), cliEnv(home, declared));
+  expect(run.stderr).toContain("ahub: AGENTHUB_STATE_BASE");
+  expect(run.code).not.toBe(0);
+  expect(listing(tree)).toEqual(before);
+  expect(auditRows(join(tree, "elsewhere"))).toEqual([]);
 });
 
 test.skipIf(typeof process.getuid !== "function" || process.getuid() === 0)("#2313 a tree or base owned by another user is refused", () => {
@@ -169,4 +225,6 @@ test("#2313 docs name the interface and the first version that supports it", () 
   expect(doc).toContain("AGENTHUB_STATE_TREE");
   expect(doc).toContain("AGENTHUB_STATE_BASE");
   expect(doc).toMatch(/0\.67\.0/);
+  // Every user-facing feature records whether it runs here and what measures it.
+  expect(readFileSync(join(import.meta.dir, "../docs/dogfood.md"), "utf8")).toContain("State tree declaration (`AGENTHUB_STATE_TREE`, `AGENTHUB_STATE_BASE`; #2313)");
 });

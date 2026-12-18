@@ -20,7 +20,7 @@ import { dirname, join, resolve } from "node:path";
 import { replaceProcess } from "./replace-process.ts";
 import { retryLaunchConnect, ControlClient, readControl } from "../hub/control-client.ts";
 import { loadConfig } from "../hub/config.ts";
-import { hubHome, projectContext, projectRoot, realPath } from "../hub/project.ts";
+import { declaredStateDir, hubHome, projectContext, projectRoot, realPath } from "../hub/project.ts";
 import { Registry, registeredProjects, type Project } from "../hub/registry.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 import { launcherPreview } from "./preview.ts";
@@ -128,9 +128,12 @@ try {
     const projects = registeredProjects();
     {
       const known = projects.find((p) => p.id === selector);
-      const context = known ?? projectContext(selector, process.env);
+      const context = known ?? projectContext(selector, {});
       const registered = known ?? projects.find((p) => p.root === context.root);
-      selected = registered ?? context;
+      // #2313: the declaration outranks a registered row's state directory for either selector form, and `{}` keeps this
+      // arm's own answer when no declaration is made (reading `process.env` here would let the legacy pair through).
+      const found = registered ?? context, declared = declaredStateDir(found.root);
+      selected = declared === undefined ? found : { root: found.root, stateDir: declared };
     }
   } else {
     const markedPeer = process.env.AGENTHUB_PEER_ID, markedRoot = process.env.AGENTHUB_PROJECT_DIR;
