@@ -32,7 +32,8 @@ test("malformed person_op row is rejected and reported as an unparsed gap", () =
   const file = fixture(), append = eventLog(file);
   append({ type: "person_op", op: "takeover", actor: "user" });
   appendFileSync(file, JSON.stringify({ v: 1, type: "person_op", at: new Date().toISOString(), op: "invented", actor: "user" }) + "\n");
+  appendFileSync(file, JSON.stringify({ v: 1, type: "person_op", at: new Date().toISOString(), op: "takeover", actor: "user", pii: "false" }) + "\n");
   const page = exportEvents(file, { projectId: "synthetic", limit: 10 });
   expect(page.rows).toHaveLength(1);
-  expect(page.trailer).toMatchObject({ complete: false, reason: "unparsed", unparsed: { count: 1 } });
+  expect(page.trailer).toMatchObject({ complete: false, reason: "unparsed", unparsed: { count: 2 } });
 });

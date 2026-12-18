@@ -33,7 +33,7 @@ const receipt = (v: unknown): v is string => token(v) && /^[0-9a-f]{8}-[0-9a-f]{
 const specIdentity = (h: Entry) => {
   const note = typeof h.note === "string" ? h.note : "";
   const m = fixedSpec.exec(note.endsWith(CONDUCTOR_RUN) ? note.slice(0, -CONDUCTOR_RUN.length) : note);
-  return m && (m[2] === "never" || Number.isFinite(Date.parse(m[2]!))) ? m[1] + "@" + m[2] : undefined;
+  return m && (m[2] === "never" || Number.isFinite(Date.parse(m[2]!))) ? "legacy:" + m[1] + "@" + m[2] : undefined;
 };
 
 function actorOf(h: Entry): Actor | "unknown" | undefined {
@@ -63,7 +63,8 @@ function subject(h: Entry, kind: Kind, previousOwner: unknown): string | undefin
   const id = field(h.personStepSubject, "id");
   if (h.personStepSubject !== undefined) {
     if (field(h.personStepSubject, "kind") !== kind || !token(id)) return;
-    return kind === "merge" || kind === "departure-accept" ? id : h.event + ":" + id;
+    if (kind === "spec-accept") return /^[-a-z0-9_.]+\/[-a-z0-9_.]+#[1-9]\d*@(?:never|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z)$/i.test(id) ? "structured:" + id.toLowerCase() : undefined;
+    return kind === "merge" || kind === "departure-accept" || kind === "plan-review" ? id : h.event + ":" + id;
   }
   switch (kind) {
     case "spec-accept": return specIdentity(h);
@@ -178,7 +179,7 @@ export function personSteps(input: PersonStepInput, detail = false) {
   const { from, to } = input, unknown = new Set(input.unknown);
   const { assignments, offBoard } = companions(input, unknown);
   const byKind = byKindMap(() => ({ ...counts(), repeats: 0 }));
-  const waits = byKindMap(bucket), perTask: TaskSteps[] = [], batches = new Set<string>(), approved: number[] = [];
+  const waits = byKindMap(bucket), perTask: TaskSteps[] = [], batches = new Map<string, string>(), approved: number[] = [];
   const readyWaits: number[] = [], openDrafts: number[] = [];
   let cancellations = 0, readyEvidence = false;
   const answered = new Set<string>();
@@ -217,16 +218,27 @@ export function personSteps(input: PersonStepInput, detail = false) {
       } else if (actor === "unknown") {
         unknown.add("step actor unknown"); incomplete = true; active.delete(kind);
       } else {
-        const repeat = key === undefined ? null : active.get(kind) === key;
-        if (key === undefined) { active.delete(kind); if (within) unknown.add(kind + " subject unknown"); }
+        const previous = active.get(kind);
+        // A legacy issue/edit can disprove a match, but lacks the repository needed to prove one.
+        const ambiguous = kind === "spec-accept" && previous && key && previous.startsWith("legacy:") !== key.startsWith("legacy:")
+          && previous.split("#").at(-1)!.replace(/^legacy:/, "").toLowerCase() === key.split("#").at(-1)!.replace(/^legacy:/, "").toLowerCase();
+        const repeat = key === undefined || ambiguous ? null : previous === key;
+        if (repeat === null && within) unknown.add(kind + " subject unknown");
+        if (key === undefined) active.delete(kind);
         else active.set(kind,key);
-        n++;
+        // A receipt can authorize several operations. Only sibling writes of the same event, instant
+        // and subject share effort. Keep each affected task in the detail even for a shared batch.
+        const batch = actor === "conductor" && receipt(h.instructionReceipt) && key !== undefined
+          ? JSON.stringify([h.instructionReceipt,h.at,h.event,kind,key]) : undefined;
+        const incarnation = task.id + ":" + task.created;
+        const first = batch && batches.get(batch);
+        const count = first === undefined || first === incarnation;
+        if (batch && first === undefined) batches.set(batch,incarnation);
+        if (count) n++;
         if (within) {
-          const batch = token(h.instructionReceipt) ? h.instructionReceipt : undefined;
-          if (!batch || !batches.has(batch)) {
+          if (count) {
             byKind[kind][actor]++;
             if (repeat) byKind[kind].repeats++;
-            if (batch) batches.add(batch);
           }
           steps.push({ kind, actor, at: h.at, repeat });
           if (kind === "cancel" && actor === "person") cancellations++;

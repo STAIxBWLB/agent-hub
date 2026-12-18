@@ -76,9 +76,14 @@ export function recordPersonOpAudit(stateDir: string, op: "restart" | "trust", a
   try {
     const pending = reserveCliAudit(stateDir, "user", op === "trust" ? "agents trust" : "restart", "run", false, { op, actor, ...(target ? { target } : {}) });
     try { pending.commit("run"); } finally { pending.close(); }
-  } catch {
-    // The action already took effect. A spool failure must never prompt an automatic retry.
-    warnLine("operation accepted but its person-step audit could not be saved");
+  } catch (error) {
+    // The operation already succeeded. Report a bounded cause without echoing private filesystem paths.
+    const code = (error as NodeJS.ErrnoException)?.code;
+    const cause = error instanceof Error && error.message === "CLI audit outbox is full" ? "outbox full"
+      : error instanceof Error && error.message === "invalid CLI audit identifiers" ? "invalid audit identifiers"
+      : code && /^E[A-Z0-9]{1,24}$/.test(code) ? code : "outbox write failed";
+    warnLine(`operation accepted but its person-step audit could not be saved (${cause})`,
+      "Check the cli-audit directory in the project state for space and write access, then check ahub status. The operation succeeded, do not repeat it.");
   }
 }
 

@@ -235,7 +235,7 @@ Token usage by adapter:
 
 ## Person-step evidence (#2304)
 
-A local `task` row may carry `instructed: true` when the host recorded a person instruction. The v1 task export allowlist stays unchanged. History supplies the task step and subject. Matching telemetry adds no second step. The report never publishes an instruction receipt, target, note or title.
+A local `task` row may carry `instructed: true` when the host recorded a person instruction. The v1 task export allowlist stays unchanged. History supplies the task step and subject. Matching telemetry adds no second step. A shared instruction receipt can cover several operations. The reader counts sibling task entries once only when the receipt, event, time, kind and subject match. Each affected task retains its detail. When a legacy issue and edit match a repository-qualified acceptance, the missing legacy repository leaves that repeat unknown. The report never publishes an instruction receipt, target, note or title.
 
 Restart scheduling and trust changes pass through the CLI audit outbox. Their timestamps record when the operation was admitted, including when the daemon drains the outbox later. The daemon records a queue disposition once per operation, a requested takeover after admission, and a conductor hold release when the hold is removed. A queue operation affecting multiple deliveries still counts once. The separate `settings` event supplies its own source. A local `hub_start` marks support with `personOperations: true`. Without coverage across the interval, the report marks unobserved operations unknown.
 

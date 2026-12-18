@@ -52,6 +52,42 @@ test("#2304 no cross-incarnation repeats or double counting of instructed batche
   expect(JSON.stringify(r)).not.toContain(receipt.instructionReceipt);
 });
 
+test("#2304 one instruction receipt can authorize independent steps; only same-subject multi-task batches deduplicate", () => {
+  const receipt = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const instructed = { instructed: true, instructedPeer: "fixture", instructionReceipt: receipt };
+  const p = personSteps({ from, to, events: [], tasks: [
+    { id: 1, created: 1, history: [
+      { at: 110, event: "spec accepted", by: "user", note: spec, ...instructed },
+      { at: 120, event: "plan reviewed", by: "user", ...instructed, personStep: { instructed: true }, personStepSubject: { kind: "plan-review", id: "fp-a" } },
+      { at: 140, event: "approved", by: "reviewer" },
+    ] },
+    { id: 2, created: 2, history: [
+      { at: 110, event: "spec accepted", by: "user", note: spec, ...instructed },
+      { at: 130, event: "spec accepted", by: "user", note: spec, ...instructed },
+      { at: 150, event: "approved", by: "reviewer" },
+    ] },
+  ] }, true);
+  expect(p.byKind?.["spec-accept"]).toEqual({ person: 0, conductor: 2, repeats: 1 });
+  expect(p.byKind?.["plan-review"]?.conductor).toBe(1);
+  expect(p.byTask?.map(t => t.steps.length)).toEqual([2, 2]);
+  expect(p.perApprovedTask?.steps).toBe(3);
+});
+
+test("#2304 structured and legacy subjects normalize safely without erasing repository identity", () => {
+  const legacy = { at: 110, event: "plan reviewed", by: "user", planRevision: { revision: 1, fingerprint: "fp-a" } };
+  const structured = { at: 120, event: "plan reviewed", by: "user", personStepSubject: { kind: "plan-review", id: "fp-a" } };
+  const plan = run([legacy, structured]);
+  expect(plan.byKind?.["plan-review"]).toEqual({ person: 2, conductor: 0, repeats: 1 });
+
+  const legacySpec = { at: 110, ...accepted, note: "issue #7, body last edited 2026-12-12T00:00:00Z" };
+  const repoA = { at: 120, event: "spec accepted", by: "user", personStepSubject: { kind: "spec-accept", id: "org/a#7@2026-12-12T00:00:00Z" } };
+  const repoB = { at: 130, event: "spec accepted", by: "user", personStepSubject: { kind: "spec-accept", id: "org/b#7@2026-12-12T00:00:00Z" } };
+  const specResult = run([legacySpec, repoA, { ...repoA, at: 125 }, repoB]);
+  expect(specResult.byTask?.[0]?.steps.map(step => step.repeat)).toEqual([false, null, true, false]);
+  expect(specResult.byKind?.["spec-accept"]?.repeats).toBe(1);
+  expect(specResult.unknown).toContain("spec-accept subject unknown");
+});
+
 test("#2304 no untrusted text, stale approval, anonymous receipt or peer suffix becomes proof", () => {
   const r = run([{ at: 110, event: "plan reviewed", by: "worker", note: "secret (run by the conductor on the person's instruction)" },
     { at: 120, ...accepted, note: "secret" }, { at: 130, ...accepted, withheld: true },

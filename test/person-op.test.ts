@@ -27,6 +27,11 @@ test("restart person operation outbox does not infer actor from a peer name", ()
 test("v1 event export accepts person_op while withholding its identity fields", () => {
   const row = projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, type: "person_op", at: "2026-12-18T00:00:00.000Z", op: "takeover", actor: "user", target: "codex", task: 42, turn: "forged" }));
   expect(projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, type: "person_op", at: "2026-12-18T00:00:00.000Z", op: ["takeover"], actor: "user" }))).toBeUndefined();
+  for (const privacy of [{ pii: "false" }, { private: 1 }, { pii: null }, { private: {} }]) {
+    expect(projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, type: "person_op", at: "2026-12-18T00:00:00.000Z", op: "takeover", actor: "user", ...privacy }))).toBeUndefined();
+  }
+  expect(projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, type: "person_op", at: "2026-12-18T00:00:00.000Z", op: "takeover", actor: "user" }))).toMatchObject({ pii: false, private: false });
+  expect(projectEventRow(JSON.stringify({ v: EVENTS_SCHEMA, type: "person_op", at: "2026-12-18T00:00:00.000Z", op: "takeover", actor: "user", pii: true, private: false }))).toMatchObject({ pii: true, private: false });
   expect(row).toMatchObject({ kind: "person_op", pii: false, private: false });
   expect(Object.keys(row ?? {}).sort()).toEqual(["at", "kind", "pii", "private"]);
 });

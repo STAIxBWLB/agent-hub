@@ -67,6 +67,7 @@ function periodEvents(file: string, from: number, to: number) {
   const events: StampedEvent[] = [];
   let bytes = 0, coverage = false;
   let covered = start === 0;
+  let firstRow = true;
   const stopped = scanEventLines(file, start, line => {
     const row = parseEventLine(line);
     if (!row || row.v !== 1 || typeof row.type !== "string" || !Number.isFinite(Date.parse(row.at))) throw new Error();
@@ -77,13 +78,15 @@ function periodEvents(file: string, from: number, to: number) {
       covered = true;
     }
     if (row.type === "hub_start") {
-      if (at <= from) coverage = row.personOperations === true;
+      // A complete stream may start with the first capable launch inside the requested window.
+      if (at <= from || firstRow && start === 0 && at <= to) coverage = row.personOperations === true;
       else if (at <= to && !row.personOperations) coverage = false;
     }
     if (at >= from && at <= to) {
       if (events.length >= MAX_EVENT_ROWS || (bytes += Buffer.byteLength(line)) > MAX_EVENT_BYTES) throw new Error();
       events.push(row);
     }
+    firstRow = false;
   }, end);
   const after = segmentsOf(file);
   if (!covered || stopped !== end || after.length !== segments.length || after.some((s,i) => s.start !== segments[i]!.start || s.path !== segments[i]!.path || s.size < segments[i]!.size)) throw new Error();

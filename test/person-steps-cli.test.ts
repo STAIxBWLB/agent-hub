@@ -79,3 +79,36 @@ test("#2304 a retained segment covers a recent interval but not one that begins 
     expect(personSteps(readPersonSteps(f.root, 50, 150)).offBoard).toBeNull();
   } finally { f.close(); }
 });
+
+test("#2304 first byte-zero reporting start establishes operation coverage from its timestamp only", () => {
+  const f = fixture();
+  try {
+    const rows = [
+      { at: new Date(120).toISOString(), v: 1, type: "hub_start", instance: "first", personOperations: true },
+      { at: new Date(130).toISOString(), v: 1, type: "person_op", op: "trust", actor: "user" },
+    ];
+    writeFileSync(join(f.root, "events.jsonl"), rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+    const input = readPersonSteps(f.root, 100, 200);
+    expect(input.operationCoverage).toBe(true);
+    expect(personSteps(input).offBoard?.trust).toEqual({ person: 1, conductor: 0 });
+  } finally { f.close(); }
+});
+
+test("#2304 an in-window reporting start cannot claim coverage over older or truncated history", () => {
+  const f = fixture();
+  try {
+    const firstRow = { at: new Date(90).toISOString(), v: 1, type: "state", peer: "codex", state: "offline" };
+    const start = { at: new Date(120).toISOString(), v: 1, type: "hub_start", instance: "later", personOperations: true };
+    const op = { at: new Date(130).toISOString(), v: 1, type: "person_op", op: "trust", actor: "user" };
+    writeFileSync(join(f.root, "events.jsonl"), [firstRow, start, op].map(row => JSON.stringify(row)).join("\n") + "\n");
+    let input = readPersonSteps(f.root, 100, 200);
+    expect(input.operationCoverage).toBe(false);
+    expect(personSteps(input).unknown).toContain("off-board operation coverage incomplete");
+
+    writeFileSync(join(f.root, "events.jsonl.4096"), JSON.stringify(start) + "\n");
+    writeFileSync(join(f.root, "events.jsonl"), JSON.stringify(op) + "\n");
+    input = readPersonSteps(f.root, 100, 200);
+    expect(input.operationCoverage).toBeUndefined();
+    expect(personSteps(input).unknown).toContain("events unavailable");
+  } finally { f.close(); }
+});

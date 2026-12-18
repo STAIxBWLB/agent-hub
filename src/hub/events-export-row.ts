@@ -201,6 +201,8 @@ export function projectEventRow(line: string): EventExportFields | undefined {
     && (typeof raw.docsDigest !== "string" || !nonnegative(raw.documents))) return undefined;
   if (kind === "person_op" && (typeof raw.op !== "string" || !["restart", "trust", "queue-discard", "queue-resolve", "takeover", "peer-release"].includes(raw.op)
     || raw.actor !== "user" && raw.actor !== "conductor"
+    || raw.pii !== undefined && typeof raw.pii !== "boolean"
+    || raw.private !== undefined && typeof raw.private !== "boolean"
     || raw.target !== undefined && (typeof raw.target !== "string" || !/^[a-z][a-z0-9@._-]{0,95}$/.test(raw.target))
     || raw.count !== undefined && !nonnegative(raw.count))) return undefined;
 
