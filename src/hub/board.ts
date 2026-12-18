@@ -214,13 +214,20 @@ export class Board {
     return (rows as Record<string, unknown>[]).map(parse);
   }
 
+  /** Only live siblings at the same filed head can make a test card verification-only. */
+  riskSubjects(head: string): Task[] {
+    const rows = this.db.query(`${TASK_SELECT} WHERE state='in_review' AND json_extract(refs, '$.commit')=? ORDER BY id`).all(head);
+    return (rows as Record<string, unknown>[]).map(parse);
+  }
+
   /** Keep verifier order across pages. Do not deserialize bodies or histories to match a head. */
   riskCards(): RiskCard[] {
-    const rows = this.db.query("SELECT id, class, state, owner, refs FROM tasks WHERE class='test' AND state='approved' AND owner IS NOT NULL ORDER BY id")
-      .all() as (RiskCard & { refs: string })[];
-    return rows.map(({ refs, ...card }) => {
-      const { repo, branch, commit } = JSON.parse(refs) as TaskRefs;
-      return { ...card, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}), ...(commit ? { commit } : {}) };
+    const rows = this.db.query("SELECT id, class, state, owner, refs, json_extract(sdlc, '$.repo') AS linkedRepo, json_extract(sdlc, '$.pr') AS pr FROM tasks WHERE class='test' AND state='approved' AND owner IS NOT NULL ORDER BY id")
+      .all() as (RiskCard & { refs: string; linkedRepo: string | null })[];
+    return rows.map(({ refs, linkedRepo, pr, ...card }) => {
+      const { repo: namedRepo, branch, commit } = JSON.parse(refs) as TaskRefs;
+      const repo = namedRepo ?? linkedRepo;
+      return { ...card, ...(pr ? { pr } : {}), ...(repo ? { repo } : {}), ...(branch ? { branch } : {}), ...(commit ? { commit } : {}) };
     });
   }
 

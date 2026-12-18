@@ -43,7 +43,7 @@ import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type TestIntegrity } from "./test-integrity.ts";
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
-import { deriveRiskTier, riskLine, riskMinimum, riskPlanFloor, riskView, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
+import { deriveRiskTier, riskLine, riskMinimum, riskPlanFloor, riskView, verifiesHighChange, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
@@ -5511,11 +5511,19 @@ export class Tasks {
     // #1741: riskView answers undefined without a receipt for this head, so skip the whole-board card read. A task list renders one view per row.
     if (!task.sdlc?.risk || task.sdlc.risk.head !== head) return undefined;
     const repo = task.sdlc?.repo ?? task.refs.repo;
-    const cards = riskMinimum(task.sdlc.risk.tier).verifier ? (readRiskCards?.() ?? this.d.board.riskCards()) : [];
-    return riskView(task.sdlc.risk, cards, { ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
+    const verificationOnly = this.verificationOnly(task, head);
+    const cards = !verificationOnly && riskMinimum(task.sdlc.risk.tier).verifier ? (readRiskCards?.() ?? this.d.board.riskCards()) : [];
+    return riskView(task.sdlc.risk, cards, { verificationOnly, pr: task.sdlc.pr, ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
+  }
+  // Keep the tier on the filing. A withdrawn or superseded subject restores ordinary gates.
+  private verificationOnly(task: Task, head?: string): boolean {
+    if (task.class !== "test" || !head || task.sdlc?.risk?.head !== head || !riskMinimum(task.sdlc.risk.tier).verifier || this.isPii(task)) return false;
+    return this.d.board.riskSubjects(head).some(subject => !this.isPii(subject) && verifiesHighChange(task, subject, head));
   }
   private planReport(task: Task, evidence?: PrEvidence) {
-    const rawReport = planConformance(this.isPii(task) ? undefined : this.planPaths(task), this.isPii(task) ? undefined : evidence, this.planPaths(task, "out_of_scope") ?? task.plan?.out_of_scope);
+    const rawReport: PlanConformance = this.verificationOnly(task, evidence?.head) && completePlanInventory(evidence)
+      ? { state: "covered", head: evidence?.head, outside: [], untouched: [] }
+      : planConformance(this.isPii(task) ? undefined : this.planPaths(task), this.isPii(task) ? undefined : evidence, this.planPaths(task, "out_of_scope") ?? task.plan?.out_of_scope);
     const safe = [...rawReport.outside, ...rawReport.untouched].every(path => this.publicMetadataText(path));
     const report: PlanConformance = safe ? rawReport : { state: "unknown", head: rawReport.head, outside: [], untouched: [] };
     const fingerprint = planFingerprint(task.plan ?? {});
