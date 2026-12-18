@@ -30,8 +30,13 @@ export async function recoveryOp(scope: DaemonScope, msg: any, checkCurrent: () 
     }
     // #1622 family 4: a milestone history row that carries instructed provenance throws in a daemon that predates it, so the floor holds only while such a row exists.
     if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("roadmap_instructed")) {
-      try { if (scope.board.hasInstructedMilestoneHistory()) return "target lacks roadmap_instructed; retained instructed milestone verdicts require a supporting daemon; choose a target advertising roadmap_instructed"; }
+      try { if (scope.board.hasInstructedMilestoneHistory()) return "target lacks roadmap_instructed; a retained instructed done or dropped verdict requires a supporting daemon; choose a target advertising roadmap_instructed"; }
       catch { return "roadmap instructed compatibility is unknown; inspect retained milestone history or choose a supporting target"; }
+    }
+    // #2254: every daemon that advertises roadmap_instructed for the verdict shape still throws on a created or linked instructed row, so those shapes carry their own floor.
+    if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("roadmap_import_instructed")) {
+      try { if (scope.board.hasInstructedImportHistory()) return "target lacks roadmap_import_instructed; a retained instructed milestone creation or link requires a supporting daemon; choose a target advertising roadmap_import_instructed"; }
+      catch { return "roadmap instructed import compatibility is unknown; inspect retained milestone history or choose a supporting target"; }
     }
     if (!Array.isArray(msg.targetFeatures) || !msg.targetFeatures.includes("reviewer_quota")) {
       const proof = reviewerQuotaIntegrity(scope);

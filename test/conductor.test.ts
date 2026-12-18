@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Conductor, ConductorHolds, conductorPeer, conductorProgressSink, conductorStart, publicConductorStatus, publicConductorTask, publicPeerBudget, requireConductor, type ConductEvent, type ConductorHooks } from "../src/hub/conductor.ts";
+import { conductorMayDelegate } from "../src/hub/conductor-access.ts";
 import { ProgressObserver } from "../src/hub/progress.ts";
 import { SupervisionFeed, type SupervisionNotice } from "../src/hub/supervision.ts";
 import type { HubEvent } from "../src/hub/events.ts";
@@ -25,6 +26,17 @@ describe("conductor authority", () => {
     expect(() => requireConductor("claude", { claude: [] })).toThrow();
     expect(TASK_TOOL_NAMES.has("hub_status")).toBe(false);
     expect(CONDUCTOR_TOOL_NAMES.has("hub_status")).toBe(true);
+  });
+
+  test("#2254 AC2 admits a delegated form to the one configured conductor and to nobody else", () => {
+    const roles = { claude: ["conductor"], codex: ["implementer"] };
+    expect(conductorMayDelegate(roles, "claude")).toBe(true);
+    expect(conductorMayDelegate(roles, "codex")).toBe(false);
+    expect(conductorMayDelegate(undefined, "claude")).toBe(false);
+    expect(conductorMayDelegate({ claude: ["implementer"], codex: ["conductor"] }, "claude")).toBe(false);
+    // The loader refuses two holders at startup and on every config apply, so the ambiguous map is pinned here: it admits neither.
+    for (const peer of ["claude", "pi"]) expect(conductorMayDelegate({ claude: ["conductor"], pi: ["conductor"] }, peer)).toBe(false);
+    expect(conductorMayDelegate({ claude: "conductor" }, "claude")).toBe(false);
   });
 
   test("starts have a closed allowlist and take the peer's own start mode; a caller cannot choose one (#269)", () => {

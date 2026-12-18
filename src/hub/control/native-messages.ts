@@ -13,10 +13,11 @@ import { isClosedTaskState } from "../board.ts";
 import { personEnv } from "../child-process.ts";
 import { readClaudeLaunchProof } from "../claude-launch-proof.ts";
 import { claudeStateFile } from "../claude-state.ts";
+import { conductorMayDelegate } from "../conductor-access.ts";
 import { USER } from "../envelope.ts";
 import { SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts";
 import { isPlannerOnly } from "../instances.ts";
-import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, parseExactInstruction } from "../instructed-exact.ts";
+import { INSTRUCTION_CHILD_TIMEOUT_MS, INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS, exactForm, parseExactInstruction } from "../instructed-exact.ts";
 import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-intent.ts";
 import { instructedRuntimeAllowed } from "../instructed-runtime.ts";
 import { MAX_PROMPT_BYTES } from "../instruction-receipt.ts";
@@ -53,7 +54,7 @@ const emitHookStats = (scope: DaemonScope, peer: PeerId) => {
 
 const effectiveInstructionMode = (scope: DaemonScope) => scope.instructionReceipts.mode();
 
-async function launchInstructed(scope: DaemonScope, argv: string[], binding: InstructedExecution): Promise<Record<string, unknown>> {
+async function launchInstructed(scope: DaemonScope, argv: string[], binding: InstructedExecution, boundMs: number): Promise<Record<string, unknown>> {
   binding.current();
   if (!scope.instructedRuntime || !instructedRuntimeReady(scope)) return { ok: false, error: "instructed execution requires an installed hub outside project and peer write roots; install the hub package and restart this session with ahub claude" };
   const client: Sock["data"] = { authed: false, instructed: binding };
@@ -83,7 +84,7 @@ async function launchInstructed(scope: DaemonScope, argv: string[], binding: Ins
       }
     } finally { reader.releaseLock(); }
   };
-  const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); cancel(); }, INSTRUCTION_CHILD_TIMEOUT_MS);
+  const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); cancel(); }, boundMs);
   let code: number;
   try { [code] = await Promise.all([child.exited, ...readers.map(drain)]); }
   finally { clearTimeout(timer); open = false; client.closed = true; child.disconnect(); }
@@ -457,8 +458,10 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const studyHash = campaign?.hash;
       const screenedInputs = screened ? [receipt.args, JSON.stringify(argv), ...(campaign ? [JSON.stringify(campaign.contract)] : previousTitle ? [previousTitle] : [])] : [];
       let studyEffectStarted = false;
+      const conductorRefusal = `only the configured conductor may run the applying roadmap import; this peer is not that conductor, or the roles block names no single conductor. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the import reports its result in that terminal.`;
       const guarded = () => {
         current();
+        if ((form as ExactForm).importApply && !conductorMayDelegate(scope.config.roles, peer)) throw new InstructionRefusal(conductorRefusal);
         if (!instructedRuntimeReady(scope)) throw new InstructionRefusal(runtimeRefusal);
         if (screenedInputs.some(input => Buffer.byteLength(input) > SCREEN_MAX_BYTES || !scope.tasks.publicMetadataText(input))) throw new InstructionRefusal(screenRefusal);
         if (taskId !== undefined) { const task = scope.board.get(taskId); if (!task || task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) throw new InstructionRefusal("the command targets unavailable or private work; run the command in a terminal"); }
@@ -490,7 +493,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         try { guarded(); if (!scope.instructionReceipts.exactCurrent(receipt.id, Date.now())) throw new InstructionRefusal(receiptRefusal); }
         catch (error) { revoked = true; throw error; }
       } };
-      try { return await launchInstructed(scope, argv, binding); }
+      // #2254: an applying import reads two GitHub page sets and writes the board, so its child gets the longer bound the form declares.
+      try { return await launchInstructed(scope, argv, binding, (form as ExactForm).importApply ? INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS : INSTRUCTION_CHILD_TIMEOUT_MS); }
       catch (error) {
         if (error instanceof InstructionRefusal) throw error;
         throw new InstructionRefusal("the hub could not complete instructed execution; inspect the target before running the command in a terminal because an effect may have occurred");
