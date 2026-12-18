@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { warnLine } from "./warn-line.ts";
 import { cliCommandLabel } from "./identity.ts";
 import { inheritedStateDir, type ProjectContext } from "../hub/project.ts";
 
@@ -77,7 +78,7 @@ export function recordPersonOpAudit(stateDir: string, op: "restart" | "trust", a
     try { pending.commit("run"); } finally { pending.close(); }
   } catch {
     // The action already took effect. A spool failure must never prompt an automatic retry.
-    console.error("ahub: operation accepted but its person-step audit could not be saved");
+    warnLine("operation accepted but its person-step audit could not be saved");
   }
 }
 
