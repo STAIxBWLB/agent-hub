@@ -188,6 +188,18 @@ Urgent acceptance can reclaim only enough unaccepted, unstarted, non-pinned and 
 
 Untouched returns may atomically update `reserved` while moving eligible proposed or accepted work back to Backlog. `Tasks` retains the existing authority, execution-evidence, pin, release and reservation gates, including post-screen rechecks. An explicit reservation patch advances planning revision and records its prior value in the same state/history write, before capacity publication can trigger auto-pull. Clearing it therefore parks the card; omitting fields preserves its planning. Assignment and auto-pull selection remain the existing rules, with no time-based suppression ([#1154](https://github.com/STAIxBWLB/agent-hub/issues/1154)).
 
+## Cross-project handoff authority (#2252)
+
+A person can create and sync handoffs in a terminal. A configured planner independently uses the `hub_task_handoff` tool to create a proposal. A planner role alone gives no CLI write or manual sync. The ordinary tool gains no conductor-only authority.
+
+| CLI form | Agent access | Recorded evidence |
+| --- | --- | --- |
+| `ahub task handoff --list --json` | Ordinary read of the origin's rows | The original sender appears in each row |
+| `ahub task handoff --project /work/dev/other implement Raise the amem pin` | Configured conductor with a matching exact instruction | `task handoff`, originating peer and receipt. The target creates its own proposal and records the origin |
+| `ahub task handoff --sync` | Configured conductor with a separate exact instruction | `task handoff sync`, originating peer and receipt |
+
+For each write the person types `/agent-hub:ahub run` followed by the command above without the leading `ahub` in the conductor's managed Claude session. The daemon screens and consumes that exact instruction once. It binds the origin, session, operation, resolved destination and all operands. A sync covers the eligible outgoing rows present at admission. Each dispatch and retry checks authority and privacy again. Once sent, the target owns the result. A lost answer can still be reconciled by key. A task, peer message, file or review cannot authorize these effects. Other task and backlog decisions keep their existing authority.
+
 ## Source-backed plans and request intake
 
 For a profile that supports `plan.sources`, `Tasks` validates every retained source ID against the source registry at proposal and acceptance, before board writes, admission effects or peer notices. Unknown IDs are refused with the ID and `ahub source list` guidance. Overlap notices compare the registry IDs; private task plans remain withheld by the shared public view.

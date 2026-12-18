@@ -70,19 +70,27 @@ export function createDaemonHandoffRuntime(scope: DaemonHandoffRuntimeScope) {
   const handoffQueued = new Set<string>();
   /** The pass that is running, so an awaited sync (`ahub task handoff --sync`, #734) can wait for it and then run its own: a sync answers with the state AFTER a pass that began when it was asked. */
   let handoffRunning: Promise<void> | undefined;
-  const handoffCatchUp = async (only?: ReadonlySet<string>, wait = false): Promise<void> => {
+  const handoffCatchUp = async (only?: ReadonlySet<string>, wait = false, guard?: () => void): Promise<void> => {
+    guard?.();
     if (scope.stopping) return;
     if (handoffCatchUpRunning) {
-      if (wait) { await handoffRunning?.catch(() => {}); return handoffCatchUp(only, wait); }
+      if (wait) { await handoffRunning?.catch(() => {}); return handoffCatchUp(only, wait, guard); }
       if (only === undefined) handoffQueuedAll = true; else for (const remote of only) handoffQueued.add(remote);
       return;
     }
     handoffCatchUpRunning = true;
     let targets = only;
     const run = (async () => {
+      // Only the first pass belongs to this caller. Drain independently queued watcher work even on revocation.
+      let failed = false, failure: unknown;
       for (;;) {
-        await handoffCatchUpPass(targets);
-        if (scope.stopping || !handoffQueuedAll && !handoffQueued.size) return;
+        try { await handoffCatchUpPass(targets, guard); }
+        catch (error) { failed = true; failure = error; }
+        guard = undefined;
+        if (scope.stopping || !handoffQueuedAll && !handoffQueued.size) {
+          if (failed) throw failure;
+          return;
+        }
         targets = handoffQueuedAll ? undefined : new Set(handoffQueued);
         handoffQueuedAll = false; handoffQueued.clear();
       }
@@ -90,7 +98,7 @@ export function createDaemonHandoffRuntime(scope: DaemonHandoffRuntimeScope) {
     handoffRunning = run;
     try { await run; } finally { handoffCatchUpRunning = false; handoffRunning = undefined; }
   };
-  const handoffCatchUpPass = async (only?: ReadonlySet<string>): Promise<void> => {
+  const handoffCatchUpPass = async (only?: ReadonlySet<string>, guard?: () => void): Promise<void> => {
     const now = Date.now();
     const byProject = new Map<string, number[]>();
     for (const row of scope.board.handoffOutboundOpen()) {
@@ -98,7 +106,9 @@ export function createDaemonHandoffRuntime(scope: DaemonHandoffRuntimeScope) {
       byProject.set(row.remoteProject, [...(byProject.get(row.remoteProject) ?? []), row.remoteTask]);
     }
     await scope.opts.handoffCatchUpHold?.();   // after the pass chose its targets, so a test can hold a pass that has committed to a set
+    guard?.();
     for (const [remote, ids] of byProject) {
+      guard?.();
       if (scope.stopping) return;
       try {
         const project = registeredProjects(hubHome()).find(candidate => candidate.id === remote);
@@ -123,11 +133,13 @@ export function createDaemonHandoffRuntime(scope: DaemonHandoffRuntimeScope) {
         handoffStateGate(scope.handoffCatchUpState, remote, "available");
         if (!descriptor) continue; // handoffTargetStopped handles absence above
         if (!descriptor.features?.includes("task_handoff")) { scope.handoffLog(remote, "too old for handoffs", `handoff catch-up of ${remote} skipped: its hub is too old for handoffs`); continue; }
+        guard?.();
         const client = await ControlClient.connect(project.stateDir, { role: "console", projectRoot: descriptor.cwd ?? project.root }, 3000);
         let answered = true;
         try {
           for (const chunk of handoffChunks(ids)) {
             if (scope.stopping) return;
+            guard?.();
             const reply = await client.request({ t: "task_handoff_states", projectId: scope.projectId, tasks: chunk }, 5000);
             // `request` resolves {ok: false} on a timeout or a dropped connection, and a target may refuse: neither throws, and neither is an answer. Name it (fixed phrase, never the target's text) and stop this target's chunks.
             if (!reply.ok || !Array.isArray(reply.states)) { answered = false; break; }
@@ -136,7 +148,7 @@ export function createDaemonHandoffRuntime(scope: DaemonHandoffRuntimeScope) {
         } finally { client.close(); }
         if (!answered) { scope.handoffLog(remote, "no answer to the state request: check `ahub status` in that project", `handoff catch-up of ${remote} failed: no answer to the state request (asked again at the next pass; check \`ahub status\` in that project)`); continue; }
         scope.handoffFailures.delete(remote);   // this target answered: whatever failed before is over
-      } catch (error) { const failure = handoffConnectFailure(error, { id: remote, root: remote }); scope.handoffLog(remote, failure.cause, `handoff catch-up of ${remote} failed: ${failure.cause} (asked again at the next pass)`); }
+      } catch (error) { guard?.(); const failure = handoffConnectFailure(error, { id: remote, root: remote }); scope.handoffLog(remote, failure.cause, `handoff catch-up of ${remote} failed: ${failure.cause} (asked again at the next pass)`); }
     }
   };
   /** #733: a target that restarted, or moved to a new control port, is caught up at once instead of at the next period. The first reading of a target only records it (the start-up pass covers it). */
