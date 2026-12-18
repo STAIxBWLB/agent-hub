@@ -128,7 +128,7 @@ try {
     const projects = registeredProjects();
     {
       const known = projects.find((p) => p.id === selector);
-      const context = known ?? projectContext(selector, {});
+      const context = known ?? projectContext(selector, process.env);
       const registered = known ?? projects.find((p) => p.root === context.root);
       selected = registered ?? context;
     }

@@ -1,0 +1,172 @@
+// #2313: a caller declares the tree it owns and a state base outside it, so no command resolved inside that tree writes state there. One case per acceptance item; each spawned run asserts the
+// directory its own `cli-audit` row actually landed in.
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { channelProjectBase } from "../src/hub/channel-project-base.ts";
+import { declaredStateDir, projectContext, realPath, STATE_BASE, STATE_TREE } from "../src/hub/project.ts";
+import { idFor } from "../src/hub/project-id.ts";
+
+const CLI = join(import.meta.dir, "../src/cli/main.ts");
+const BUN = process.execPath;
+
+/** Only the host's own plumbing: the person's agent markers and AGENTHUB_* variables must not answer for the fixture. */
+function cliEnv(home: string, declared: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const inherited: NodeJS.ProcessEnv = {};
+  for (const key of ["PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL"]) {
+    const value = process.env[key];
+    if (value !== undefined) inherited[key] = value;
+  }
+  return { ...inherited, HOME: home, AGENTHUB_HOME: home, AGENTHUB_PEER_ID: "codex", ...declared };
+}
+
+async function runVersion(cwd: string, env: NodeJS.ProcessEnv) {
+  const child = Bun.spawn([BUN, CLI, "--version"], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { code, stdout, stderr };
+}
+
+/** The rows one run left in `stateDir`, or none. */
+function auditRows(stateDir: string): string[] {
+  try { return readdirSync(join(stateDir, "cli-audit")); } catch { return []; }
+}
+
+/** Every path under `dir`, so a run that writes anywhere inside the tree changes this list. */
+function listing(dir: string, prefix = ""): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
+    const path = join(prefix, entry.name);
+    out.push(entry.isDirectory() ? `${path}/` : path);
+    if (entry.isDirectory()) out.push(...listing(dir, path));
+  }
+  return out.sort();
+}
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "ahub-state-tree-"));
+  const tree = join(root, "tree"), base = join(root, "base"), home = join(root, "home");
+  mkdirSync(join(tree, "plain", "deep"), { recursive: true });
+  mkdirSync(join(tree, "inner", ".agenthub"), { recursive: true });
+  mkdirSync(join(tree, "inner", "deep"), { recursive: true });
+  mkdirSync(join(tree, "subrepo"), { recursive: true });
+  mkdirSync(base);
+  mkdirSync(home);
+  writeFileSync(join(tree, "inner", ".agenthub", "config.json"), "{}\n");
+  expect(Bun.spawnSync(["git", "init", "-q", join(tree, "subrepo")]).exitCode).toBe(0);
+  return { root, tree, base, home, declared: { [STATE_TREE]: tree, [STATE_BASE]: base } };
+}
+
+test("#2313 the tree root, an ordinary descendant and both nested roots keep their audit rows outside the tree", async () => {
+  const { tree, base, home, declared } = fixture();
+  const before = listing(tree);
+  // Each cwd and the root `projectRoot` resolves for it: the tree itself, the descendant, the nested config and the nested Git root.
+  const cases = [
+    { cwd: tree, root: tree },
+    { cwd: join(tree, "plain", "deep"), root: join(tree, "plain", "deep") },
+    { cwd: join(tree, "inner", "deep"), root: join(tree, "inner") },
+    { cwd: join(tree, "subrepo"), root: join(tree, "subrepo") },
+  ];
+  const landed: string[] = [];
+  for (const { cwd, root } of cases) {
+    const run = await runVersion(cwd, cliEnv(home, declared));
+    expect(run.stderr).toBe("");
+    expect(run.code).toBe(0);
+    const stateDir = join(realPath(base), idFor(realPath(root)));
+    expect(auditRows(stateDir)).toHaveLength(1);
+    landed.push(stateDir);
+  }
+  // One directory per resolved root: no two roots share state, and nothing was written inside the tree.
+  expect(new Set(landed).size).toBe(cases.length);
+  expect(listing(tree)).toEqual(before);
+});
+
+test("#2313 a root outside the declared tree ignores the declaration and keeps its own project state", async () => {
+  const { root: fixtureRoot, base, home, declared } = fixture();
+  const outside = join(fixtureRoot, "outside", "deep");
+  mkdirSync(outside, { recursive: true });
+  const run = await runVersion(outside, cliEnv(home, declared));
+  expect(run.stderr).toBe("");
+  expect(run.code).toBe(0);
+  expect(auditRows(join(realPath(outside), ".agenthub", "state"))).toHaveLength(1);
+  expect(readdirSync(realPath(base))).toEqual([]);
+});
+
+test("#2313 without the declaration behaviour is unchanged, including the linked-worktree ownership proof", async () => {
+  const { tree, home } = fixture();
+  const run = await runVersion(join(tree, "inner", "deep"), cliEnv(home));
+  expect(run.stderr).toBe("");
+  expect(auditRows(join(realPath(join(tree, "inner")), ".agenthub", "state"))).toHaveLength(1);
+
+  // The main checkout's own state is not the worktree's: the marker names the main root, so the pair is not inherited here.
+  const parent = mkdtempSync(join(tmpdir(), "ahub-state-tree-parent-"));
+  expect(Bun.spawnSync(["git", "init", "-q", parent]).exitCode).toBe(0);
+  for (const [key, value] of [["user.email", "test@example.com"], ["user.name", "Test"]]) expect(Bun.spawnSync(["git", "-C", parent, "config", key, value]).exitCode).toBe(0);
+  writeFileSync(join(parent, "README"), "root\n");
+  expect(Bun.spawnSync(["git", "-C", parent, "add", "README"]).exitCode).toBe(0);
+  expect(Bun.spawnSync(["git", "-C", parent, "commit", "-qm", "init"]).exitCode).toBe(0);
+  const mainState = join(parent, ".agenthub", "state");
+  mkdirSync(mainState, { recursive: true });
+  writeFileSync(join(mainState, "project.json"), JSON.stringify({ root: realPath(parent) }));
+  const worktree = join(mkdtempSync(join(tmpdir(), "ahub-state-tree-worktree-")), "branch");
+  expect(Bun.spawnSync(["git", "-C", parent, "worktree", "add", "-q", "-b", "branch", worktree]).exitCode).toBe(0);
+  const own = join(realPath(worktree), ".agenthub", "state");
+  const pair = { AGENTHUB_STATE_DIR: mainState, AGENTHUB_PROJECT_DIR: realPath(parent) };
+  expect(projectContext(worktree, pair).stateDir).toBe(own);
+  // A valid declaration elsewhere changes neither the proof nor the answer for a root outside its tree.
+  expect(projectContext(worktree, { ...pair, [STATE_TREE]: join(parent, ".agenthub"), [STATE_BASE]: mkdtempSync(join(tmpdir(), "ahub-state-tree-base-")) }).stateDir).toBe(own);
+});
+
+test("#2313 a channel process inside the tree keeps its own hub and never joins the caller's", () => {
+  const { root: fixtureRoot, tree, base, home } = fixture();
+  const caller = join(home, "elsewhere");
+  mkdirSync(caller, { recursive: true });
+  const callerState = join(home, "caller-state");
+  mkdirSync(callerState, { recursive: true });
+  writeFileSync(join(callerState, "project.json"), JSON.stringify({ root: realPath(caller) }));
+  const env = { AGENTHUB_STATE_DIR: callerState, AGENTHUB_PROJECT_DIR: realPath(caller), [STATE_TREE]: tree, [STATE_BASE]: base };
+  const inner = realPath(join(tree, "inner"));
+  expect(channelProjectBase(join(tree, "inner", "deep"), env)).toEqual({ root: inner, stateDir: join(realPath(base), idFor(inner)), inherited: false });
+  // Outside the tree the declaration does not apply, so the caller's pair is judged as it always was: a session of the caller's hub.
+  mkdirSync(join(fixtureRoot, "outside"), { recursive: true });
+  const outside = channelProjectBase(join(fixtureRoot, "outside"), env);
+  expect(outside?.stateDir).toBe(realPath(callerState));
+  expect(outside?.session).toBeDefined();
+});
+
+test("#2313 a malformed declaration is refused with a diagnostic naming the variable", async () => {
+  const { root: fixtureRoot, tree, base, home } = fixture();
+  const file = join(fixtureRoot, "not-a-directory");
+  writeFileSync(file, "x\n");
+  const cases: [Record<string, string>, RegExp][] = [
+    [{ [STATE_TREE]: tree }, /AGENTHUB_STATE_BASE is unset or empty/],
+    [{ [STATE_BASE]: base }, /AGENTHUB_STATE_TREE is unset or empty/],
+    [{ [STATE_TREE]: tree, [STATE_BASE]: "" }, /AGENTHUB_STATE_BASE is unset or empty/],
+    [{ [STATE_TREE]: tree, [STATE_BASE]: join(fixtureRoot, "missing") }, /AGENTHUB_STATE_BASE .* cannot be resolved/],
+    [{ [STATE_TREE]: file, [STATE_BASE]: base }, /AGENTHUB_STATE_TREE .* is not a directory/],
+    [{ [STATE_TREE]: tree, [STATE_BASE]: join(tree, "plain") }, /AGENTHUB_STATE_BASE .* lies inside it/],
+    [{ [STATE_TREE]: tree, [STATE_BASE]: tree }, /AGENTHUB_STATE_BASE .* is the tree AGENTHUB_STATE_TREE/],
+  ];
+  for (const [declared, diagnostic] of cases) expect(() => declaredStateDir(tree, declared)).toThrow(diagnostic);
+
+  const before = listing(tree);
+  const run = await runVersion(tree, cliEnv(home, { [STATE_TREE]: tree, [STATE_BASE]: join(tree, "plain") }));
+  expect(run.stdout).toBe("");
+  expect(run.stderr).toContain("ahub: AGENTHUB_STATE_BASE");
+  expect(run.code).not.toBe(0);
+  expect(listing(tree)).toEqual(before);
+});
+
+test.skipIf(typeof process.getuid !== "function" || process.getuid() === 0)("#2313 a tree or base owned by another user is refused", () => {
+  const { base } = fixture();
+  // `/usr` is root-owned and a directory on both platforms the gate runs on; a non-root caller never owns it.
+  expect(() => declaredStateDir("/usr", { [STATE_TREE]: "/usr", [STATE_BASE]: base })).toThrow(/AGENTHUB_STATE_TREE \/usr is not owned by this user/);
+  expect(() => declaredStateDir("/usr", { [STATE_TREE]: base, [STATE_BASE]: "/usr" })).toThrow(/AGENTHUB_STATE_BASE \/usr is not owned by this user/);
+});
+
+test("#2313 docs name the interface and the first version that supports it", () => {
+  const doc = readFileSync(join(import.meta.dir, "../docs/quickstart.md"), "utf8");
+  expect(doc).toContain("AGENTHUB_STATE_TREE");
+  expect(doc).toContain("AGENTHUB_STATE_BASE");
+  expect(doc).toMatch(/0\.67\.0/);
+});
