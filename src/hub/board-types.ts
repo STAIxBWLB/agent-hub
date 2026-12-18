@@ -295,6 +295,8 @@ export type TaskMoveReason = (typeof TASK_MOVE_REASONS)[number];
 export type InvocationHistory = Pick<InvocationRow, "id" | "caller" | "target" | "capability" | "digest" | "class" | "approval" | "argsSha256" | "outcome">;
 
 export interface HistoryEntry {
+  /** First observation of a build-entry hold, with no issue or caller text. */
+  hold?: Pick<import("./build-entry.ts").EntryHold, "code">;
   instructed?: true;
   instructedPeer?: string;
   instructionReceipt?: string;

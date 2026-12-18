@@ -348,22 +348,27 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       const repo = msg.repo ?? task?.sdlc?.repo;
       if (!task || typeof repo !== "string") return void reply({ ok: false, error: task ? "spec acceptance needs --repo owner/repository (the task's receipt names none)" : "invalid lifecycle task id" });
       const linked = `${task.sdlc?.repo ?? ""}#${task.sdlc?.issue ?? ""}`;
+      const expected = { created: task.created, flowRevision: task.history.length, repo: task.sdlc?.repo, issue: task.sdlc?.issue,
+        ...(task.sdlc?.acceptance ? { acceptance: { ...task.sdlc.acceptance } } : {}) };
       void readSpecEdit(repo, msg.issue, scope.opts.boundedTools?.specEdit ?? ((args, timeout, _cwd, bound) => sdlcGh(args, timeout, scope.opts.cwd, bound))).then(edit => {
         if (!edit) return reply({ ok: false, error: "issue edit time unavailable; nothing was recorded" });
         // The readback is for the receipt read before it; a relink meanwhile makes it someone else's evidence.
-        const now = scope.board.get(msg.id)?.sdlc;
-        if (`${now?.repo ?? ""}#${now?.issue ?? ""}` !== linked) return reply({ ok: false, error: "the task's spec link changed during the readback; nothing was recorded, run ahub sdlc accept again" });
+        const current = scope.board.get(msg.id), now = current?.sdlc;
+        const concurrent = current?.history[expected.flowRevision]?.event === "spec accepted"
+          && now?.repo?.toLowerCase() === repo.toLowerCase() && now?.issue === msg.issue;
+        if (!current || current.created !== expected.created || (!concurrent && `${now?.repo ?? ""}#${now?.issue ?? ""}` !== linked)) return reply({ ok: false, error: "the task's spec link changed during the readback; nothing was recorded, run ahub sdlc accept again" });
         try {
           // #1658 AC6: the read-back line prints before the acceptance is recorded, and the acceptance proceeds in every state.
-          const accepted = scope.board.get(msg.id)!;
+          const accepted = current;
           // A read-back row whose bytes fail their hash is a storage defect, not a reason to refuse the person's
           // acceptance: the line then says the state is unknown, and the acceptance is recorded as in any other state.
           let readback: string | undefined;
           try { readback = readbackAcceptField(scope.tasks.readbackView({ ...accepted, sdlc: { ...(accepted.sdlc ?? { stage: "spec" as const }), repo, issue: msg.issue } }, edit), msg.id).readback; }
           catch { readback = "spec read-back: storage unreadable (the acceptance is recorded and no state is known; restore a trusted hub.db backup to read it)"; }
           stepCurrent();
-          const next = scope.tasks.acceptSpec(stepAsker, msg.id, { repo, issue: msg.issue, edit });
-          reply({ ok: true, acceptance: next.sdlc?.acceptance, ...(readback ? { readback } : {}) });
+          const next = scope.tasks.acceptSpec(stepAsker, msg.id, { repo, issue: msg.issue, edit, expected });
+          const originalActor = next.acceptedBy;
+          reply({ ok: true, acceptance: next.sdlc?.acceptance, ...(next.unchanged ? { unchanged: true, acceptedAt: next.acceptedAt, ...(originalActor ? { acceptedBy: originalActor } : {}) } : {}), ...(readback ? { readback } : {}) });
         } catch (error) { reply({ ok: false, error: (error as Error).message }); }
       }, () => reply({ ok: false, error: "issue edit time unavailable; nothing was recorded" }));
       return;

@@ -589,9 +589,13 @@ offer path.
 Build-entry guidance is pure snapshot data, ordered as missing issue identity,
 person spec acceptance, then planner review, each with the actor and command.
 Routing/explain may display it but never read GitHub or change candidate eligibility
-because of it. Existing plan-review holds use the ready-held path, preserving the
-plan-only offer gate; live acceptance still checks spec then plan and rechecks its
-original authority/snapshot. Workflow holds are not peer-ineligibility stalls.
+because of it. In enforce, automatic selection reads the stored build prerequisites
+before pulling a card or writing an offer. A waiting card retains its reservation and
+one `ready held` entry per reason (`hold.code`). A person hold pauses the idle
+ladder. A new receipt wakes normal admission, which still checks dependencies,
+reservations, exclusions and capacity. An explicit person assignment and a
+self-claim keep their existing authority. Live acceptance checks spec then plan
+and rechecks the original authority and snapshot (#2305). Workflow holds are not peer-ineligibility stalls.
 Private projections withhold issue-specific guidance. Fresh and complete cached
 CI diagnostics share named missing/pending/failed/duplicate/unknown check states,
 without relaxing required checks, inventory completeness or identical-tree reuse.
