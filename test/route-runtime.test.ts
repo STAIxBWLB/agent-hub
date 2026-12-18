@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { HubRouteRuntime } from "../src/models/route/runtime.ts";
+import { HubRouteRuntime, type RouteEvent } from "../src/models/route/runtime.ts";
+import type { HubRoute } from "../src/models/route/config.ts";
+import { DecisionPolicyChangedError } from "../src/models/route/decision.ts";
+import type { RouteLabelEvent } from "../src/models/route/labels.ts";
 import type { ChatMessage } from "../src/omniroute/client.ts";
 
 const messages: ChatMessage[] = [{ role: "user", content: "finish" }, { role: "assistant", content: "held answer" }];
@@ -112,3 +115,68 @@ test("a privacy change during a failing profile executor call publishes no profi
   expect(routes).toHaveLength(0);
   for (const o of outcomes) expect(o.profile).toBeUndefined();
 });
+
+const watchdogProfile: HubRoute = {
+  type: "decision", decision_backend: "adec", policy_id: "watchdog", decision_mode: "off", efficient: "fast", capable: "coding",
+  candidates: [{ alias: "fast", efforts: ["low"] }, { alias: "coding", efforts: ["high"] }],
+  profile: { output_tokens: 256, table: [], targets: [{ alias: "fast", tier: "efficient", context_tokens: 100_000 }, { alias: "coding", tier: "capable", context_tokens: 100_000 }] },
+};
+
+test("#2238 a late executor rejection cannot settle a new turn or duplicate the cancelled profile", async () => {
+  const routes: RouteEvent[] = [], outcomes: RouteLabelEvent[] = [];
+  const runtime = new HubRouteRuntime({
+    onCampus: async () => true,
+    execute: async (_model, _messages, _judge, signal) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+    }),
+    onRoute: event => routes.push(event), onRouteOutcome: event => outcomes.push(event),
+  });
+  const first = new AbortController(), second = new AbortController();
+  runtime.beginTurn({ turn: "first", pii: false });
+  const one = runtime.call("hub/profile", watchdogProfile, messages, "scope", false, first.signal);
+  runtime.endTurn("first", "failed");
+  first.abort();
+  runtime.beginTurn({ turn: "second", pii: false });
+  const two = runtime.call("hub/profile", watchdogProfile, messages, "scope", false, second.signal);
+  await expect(one).rejects.toThrow("cancelled");
+  runtime.endTurn("first", "failed");
+  expect(outcomes.map(event => event.turnId)).toEqual(["first"]);
+  runtime.endTurn("second", "failed");
+  second.abort();
+  await expect(two).rejects.toThrow("cancelled");
+  expect(routes.map(event => event.turn)).toEqual(["first", "second"]);
+  for (const event of routes) expect(event.decision).toBeTruthy();
+  expect(routes.map(event => event.decision)).toEqual(outcomes.map(event => event.decision));
+  expect(outcomes.map(event => event.turn)).toEqual(["failed", "failed"]);
+});
+
+for (const change of ["private", "pii", "excluded", "stale", "policy"] as const) {
+  test("#2238 profile settlement stays silent on " + change, async () => {
+    const events: unknown[] = [];
+    let changed = false;
+    const abort = new AbortController();
+    const runtime = new HubRouteRuntime({
+      onCampus: async () => true,
+      decisionContext: () => ({ private: changed && change === "private", pii: changed && change === "pii", excluded: changed && change === "excluded" }),
+      profileCurrent: () => !changed || change !== "stale",
+      execute: async (_model, _messages, _judge, signal) => {
+        changed = true;
+        if (change === "policy") throw new DecisionPolicyChangedError();
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+      },
+      onRoute: event => events.push(event), onRouteOutcome: event => events.push(event),
+    });
+    runtime.beginTurn({ turn: "held", pii: false });
+    const pending = runtime.call("hub/profile", watchdogProfile, messages, "scope", false, abort.signal);
+    expect(changed).toBe(true);
+    if (change === "policy") {
+      await expect(pending).rejects.toBeInstanceOf(DecisionPolicyChangedError);
+      runtime.endTurn("held", "failed");
+    } else {
+      runtime.endTurn("held", "failed");
+      abort.abort();
+      await expect(pending).rejects.toThrow("aborted");
+    }
+    expect(events).toEqual([]);
+  });
+}

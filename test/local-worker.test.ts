@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalPeer, type LocalOptions } from "../src/adapters/local-worker.ts";
+import type { RouteEvent } from "../src/models/route/runtime.ts";
+import type { RouteLabelEvent } from "../src/models/route/labels.ts";
 import { Board } from "../src/hub/board.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { postTaskPullRequestReply } from "../src/hub/task-pr.ts";
@@ -185,6 +187,84 @@ test("watchdog aborts a silent model call; its late answer neither publishes nor
   expect(peer.state).toBe("idle");
   // the aborted turn joined nothing to the history: the next request holds only the system prompt and its own user turn
   expect(model.requests.at(-1)!.body.messages.map((m: any) => m.role)).toEqual(["system", "user"]);
+});
+
+const profileRoute: NonNullable<LocalOptions["hubRoutes"]> = () => ({
+  "hub/profile": {
+    type: "decision", decision_backend: "adec", policy_id: "watchdog", decision_mode: "off", efficient: "fast", capable: "coding",
+    candidates: [{ alias: "fast", efforts: ["low"] }, { alias: "coding", efforts: ["high"] }],
+    profile: { output_tokens: 256, table: [], targets: [{ alias: "fast", tier: "efficient", context_tokens: 100_000 }, { alias: "coding", tier: "capable", context_tokens: 100_000 }] },
+  },
+});
+
+for (const mode of ["off", "shadow", "enforce"] as const) test("#2238 the watchdog settles a dispatched profile exactly once before aborting the gateway (" + mode + ")", async () => {
+  const choices = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({
+    id: "0123456789abcdef0123456789abcdef", policyId: "watchdog", alias: "coding", effort: "high",
+    margin: 0.9, abstain: false, reason: "ok", fallbackApplied: false, pinned: false, rules: [], decider: null,
+  }) });
+  cleanup.push(() => choices.stop(true));
+  const config = { ...profileRoute()["hub/profile"]!, decision_mode: mode, adec_endpoint: "http://127.0.0.1:" + choices.port + "/v1/route" };
+  const events: string[] = [], routes: RouteEvent[] = [], outcomes: RouteLabelEvent[] = [];
+  let release!: () => void, received = false, settled = false;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { peer, bus, omni, model, cwd } = await setup(async () => {
+    received = true;
+    await held;
+    return { content: "late" };
+  }, {
+    route: "hub/profile", hubRoutes: () => ({ "hub/profile": config }), routeEvidencePublic: () => true,
+    onRoute: event => { routes.push(event); events.push("route"); },
+    onRouteOutcome: event => { outcomes.push(event); events.push("outcome"); },
+  });
+  cleanup.unshift(() => rmSync(cwd, { recursive: true, force: true }));
+  const chat = omni.chat.bind(omni);
+  omni.chat = async (body, options) => {
+    options?.signal?.addEventListener("abort", () => events.push("abort"), { once: true });
+    try { return await chat(body, options); }
+    finally { settled = true; }
+  };
+  cleanup.push(release);
+  bus.publish(newEnvelope("user", "synthetic watchdog input", { priority: "important" }));
+  await until(() => received, "profile dispatched to the loopback gateway");
+  expect(events).toEqual([]);
+  peer.expireWatchdog();
+  expect(events).toEqual(["route", "outcome", "abort"]);
+  release();
+  await until(() => settled, "cancelled request settled");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(events).toEqual(["route", "outcome", "abort"]);
+  expect(model.requests).toHaveLength(1);
+  const route = routes[0]!;
+  expect(route.source).not.toBe("decision");
+  expect(route.adecApplied).not.toBe(true);
+  expect(route.decision).toBeTruthy();
+  expect(route.profile?.attempted).toBe(model.requests[0]!.body.model);
+  expect(model.requests[0]!.body.reasoning_effort).toBe(mode === "enforce" ? "high" : undefined);
+  expect(route.chosenAlias).toBeUndefined();
+  expect(route.chosenEffort).toBeUndefined();
+  expect(route.profile?.served).toBeUndefined();
+  expect(outcomes[0]).toMatchObject({ decision: route.decision, turnId: route.turn, turn: "failed", profile: route.profile });
+  expect(JSON.stringify([routes, outcomes])).not.toContain("synthetic watchdog input");
+});
+
+test("#2238 the watchdog during gateway discovery has no dispatched profile to settle", async () => {
+  const events: unknown[] = [];
+  const { peer, bus, model, omni, cwd } = await setup(() => ({ content: "unexpected" }), {
+    route: "hub/profile", hubRoutes: profileRoute,
+    onRoute: event => { events.push(event); }, onRouteOutcome: event => { events.push(event); },
+  });
+  cleanup.unshift(() => rmSync(cwd, { recursive: true, force: true }));
+  let release!: () => void, discovering = false;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  cleanup.push(release);
+  omni.base = async () => { discovering = true; await held; return model.url; };
+  bus.publish(newEnvelope("user", "hold discovery", { priority: "important" }));
+  await until(() => discovering, "gateway discovery pending");
+  peer.expireWatchdog();
+  release();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(model.requests).toHaveLength(0);
+  expect(events).toEqual([]);
 });
 
 test("a model failure after tools with side effects is reported, not redelivered; history stays valid for the next turn", async () => {
