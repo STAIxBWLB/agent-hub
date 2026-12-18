@@ -526,7 +526,10 @@ export class SpecDomain {
     const next = sdlcReceipt({ repo, issue: spec.issue }, task.sdlc, config);
     if (!next.repo || !next.issue) throw new PreEffectToolRefusal("spec acceptance needs the repository (owner/repository) and the issue number");
     next.acceptance = { repo: next.repo, issue: next.issue, lastEditedAt: spec.edit.lastEditedAt, updatedAt: spec.edit.updatedAt, acceptedAt: Date.now() };
-    return this.host.update(task.id, by, "spec accepted", { sdlc: next }, `issue #${next.issue}, body last edited ${spec.edit.lastEditedAt ?? "never"}${actor === "conductor" ? CONDUCTOR_RUN : ""}`);
+    return this.host.update(task.id, by, "spec accepted", { sdlc: next }, `issue #${next.issue}, body last edited ${spec.edit.lastEditedAt ?? "never"}${actor === "conductor" ? CONDUCTOR_RUN : ""}`, {
+      ...(actor === "conductor" ? { personStep: { instructed: true as const } } : {}),
+      personStepSubject: { kind: "spec-accept", id: `${next.repo}#${next.issue}@${spec.edit.lastEditedAt ?? "never"}` },
+    });
   }
 
   private readonly specCarries = new WeakMap<object, SpecCarryProof>();

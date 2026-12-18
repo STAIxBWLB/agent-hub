@@ -43,7 +43,7 @@ import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type TestIntegrity } from "./test-integrity.ts";
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
-import { deriveRiskTier, riskLine, riskMinimum, riskPlanFloor, riskView, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
+import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor, riskView, verifiesHighChange, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
@@ -68,7 +68,7 @@ import { readMergeQueue, type DeliveryTask, type MergeQueue } from "./sdlc-queue
 import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMergeGates, guardedMerge, mergeModeFor, mergeView, readAdoptMergeEvidence, requiredChecksFor, type MergeView } from "./sdlc-merge.ts";
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
-import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
+import { LedgerRefusal, type HubReviewRecord, type HubRounds } from "./review-ledger.ts";
 import { personOrConductor, personStepGrant, CONDUCTOR_RUN, type PersonStepGrant, type PersonStepPorts } from "./sdlc-person-step.ts";
 import { AREV_REVIEWER, arevApproval, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
@@ -123,6 +123,7 @@ import { ADAPTERS, definitionOf, familyOf, type ProjectAdapterCatalog } from "..
 import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord, type OfflineEpisode } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcReceipt, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
+import { lifecycleDisplay } from "./lifecycle-display.ts";
 import { SkillObserver } from "./skill-observer.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 import { StudyDomain, type StudyHost } from "./tasks-study.ts";
@@ -1643,7 +1644,7 @@ export class Tasks {
     const publicSymbols = codeSymbols && symbolRepository ? publicTaskCodeSymbols(codeSymbols, this.reviewHead(task), symbolRepository.key, this.publicMetadataText) : undefined;
     const handedOff = this.d.board.handoffOrigin(task.id);   // #604: where another project's handoff came from; two ids, never text
     const wait = taskWait(task), waitEntry = wait ? history.findLast(h => h.wait) : undefined;
-    return { ...rest, ...(!isClosedTaskState(task.state) ? { planningRevision: task.planningRevision ?? 0 } : {}), ...(wait && waitEntry ? { wait: { until: wait.until, by: wait.by, at: wait.at, passed: wait.until <= (this.d.now?.() ?? Date.now()), ...(waitEntry.note ? { reason: screenHistoryText(waitEntry.note, "wait reason", waitEntry.withheld) } : {}) } } : {}), ...(claimBindings ? { claims: claimBindings } : {}), ...(currentSpecReport ? { specReport: currentSpecReport } : {}), ...(approvalBinding(task) ? { approval: approvalBinding(task) } : {}), ...(handedOff ? { handoffOrigin: { projectId: handedOff.projectId, peer: handedOff.peer, ...(handedOff.originTask === null ? {} : { task: handedOff.originTask }) } } : {}), ...(publicSymbols ? { codeSymbols: publicSymbols } : {}), ...(current.length ? { findings: findingTally(current) } : {}), ...(cancelled ? { cancelled: { ...cancelled, reason: screenHistoryText(cancelled.reason, "cancellation", cancelled.withheld), ...(cancelled.supersededBy ? { supersededBy: screenHistoryText(cancelled.supersededBy, "supersession", cancelled.withheld) } : {}) } } : {}), ...(external && this.nameable(external.url) ? { external } : {}), actualDates: actualTaskDates(task), ...(((this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.sdlc?.config().workflow === "gsd-lite") ? { lifecycle: sdlcStatus(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc, undefined, this.workflowView(task), undefined, sets, task.refs.commit) } : {}), title, detail, history: publicHistory };
+    return { ...rest, ...(!isClosedTaskState(task.state) ? { planningRevision: task.planningRevision ?? 0 } : {}), ...(wait && waitEntry ? { wait: { until: wait.until, by: wait.by, at: wait.at, passed: wait.until <= (this.d.now?.() ?? Date.now()), ...(waitEntry.note ? { reason: screenHistoryText(waitEntry.note, "wait reason", waitEntry.withheld) } : {}) } } : {}), ...(claimBindings ? { claims: claimBindings } : {}), ...(currentSpecReport ? { specReport: currentSpecReport } : {}), ...(approvalBinding(task) ? { approval: approvalBinding(task) } : {}), ...(handedOff ? { handoffOrigin: { projectId: handedOff.projectId, peer: handedOff.peer, ...(handedOff.originTask === null ? {} : { task: handedOff.originTask }) } } : {}), ...(publicSymbols ? { codeSymbols: publicSymbols } : {}), ...(current.length ? { findings: findingTally(current) } : {}), ...(cancelled ? { cancelled: { ...cancelled, reason: screenHistoryText(cancelled.reason, "cancellation", cancelled.withheld), ...(cancelled.supersededBy ? { supersededBy: screenHistoryText(cancelled.supersededBy, "supersession", cancelled.withheld) } : {}) } } : {}), ...(external && this.nameable(external.url) ? { external } : {}), actualDates: actualTaskDates(task), ...(((this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.sdlc?.config().workflow === "gsd-lite") ? { lifecycle: this.displayLifecycle(task, sdlcStatus(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc, undefined, this.workflowView(task), undefined, sets, task.refs.commit)) } : {}), title, detail, history: publicHistory };
   }
 
   /** Console results expose direct approval and delivery holds, not just the chosen peer ids. */
@@ -4812,7 +4813,7 @@ export class Tasks {
     checkRevision(current);
     if (current.history.length !== flow) throw new PreEffectToolRefusal("plan review changed during readback");
     let updated = this.d.board.update(current.id, by, "plan reviewed", { ...(Object.keys(scope).length ? { plan: { ...current.plan, ...scope } } : {}), sdlc: { ...current.sdlc, stage: current.sdlc?.stage ?? lifecycleStage(config, "plan"),
-      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}) }, flow);
+      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}), ...(conductorRun ? { personStep: { instructed: true as const } } : {}), personStepSubject: { kind: "plan-review", id: planFingerprint(current.plan ?? {}) } }, flow);
     this.planReviewRequests.delete(updated.id);
     if (config.mode !== "off") updated = this.linkIssue(updated); // #694
     if (updated.state === "proposed" && !updated.owner) {
@@ -4887,7 +4888,8 @@ export class Tasks {
     if (next.reviewedHead !== undefined && (next.reviewedHead !== task.sdlc?.reviewedHead || (suppliedHead && artifactChanged))) this.mine(task, by, "reviewer", true);
     const departure = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
     const invalidatesDeparture = !!departure && (artifactChanged || next.localHead !== task.sdlc?.localHead && next.localHead !== undefined && next.localHead !== departure.head || next.reviewedHead !== task.sdlc?.reviewedHead && next.reviewedHead !== undefined && next.reviewedHead !== departure.head);
-    const recorded = this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}) });
+    const conductorRun = by !== USER && this.isPerson(by);
+    const recorded = this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}), ...(conductorRun ? { personStep: { instructed: true as const } } : {}), ...(this.isPerson(by) && next.stage ? { personStepSubject: { kind: "record", id: next.stage } } : {}) });
     this.watchCi(recorded);
     return recorded;
   }
@@ -5268,6 +5270,7 @@ export class Tasks {
     };
     if (this.isPii(task)) return refuse("private task: a person merges");
     if (mode === "off") return refuse("auto_merge is off for this repository");
+    if (isVerifierFiling(task)) return refuse("verification card only: request the merge on the approved change task");
     if (this.mergesInFlight.has(task.id)) return refuse("a merge check for this task is already running");
     const previous=task.sdlc?.merge;
     if(previous && !(opts.trigger==="command" && previous.state==="not_merged") && previous.repo===task.sdlc?.repo && previous.pr===task.sdlc.pr && previous.head===task.sdlc.reviewedHead)
@@ -5395,7 +5398,9 @@ export class Tasks {
     // A bounded old-attempt fact remains history even after a relink or privacy/authority change. No remote prose or branch name is retained.
     const note=JSON.stringify(record);
     if(allowed) {
-      if(JSON.stringify(now.sdlc!.merge)!==note)this.d.board.update(id,HUB,"merge result",{sdlc:{...now.sdlc!,merge:record}},note);
+      if(JSON.stringify(now.sdlc!.merge)!==note)this.d.board.update(id,HUB,"merge result",{sdlc:{...now.sdlc!,merge:record}},note,
+        by === USER && record.cleanup === "not_started" && record.ownerNotice === "not_started"
+          ? { personStepSubject: { kind: "merge", id: record.repo.toLowerCase() + "#" + record.pr + "@" + record.head } } : {});
     } else if(!now.history.some(h=>h.by===HUB && h.event==="merge result (detached)" && h.note===note)) {
       this.d.board.update(id,HUB,"merge result (detached)",{},note,{...(this.isPii(now)||this.d.privateTurn?.(by)?{withheld:true}:{})});
     }
@@ -5448,7 +5453,7 @@ export class Tasks {
   /** After an approving verdict, never blocking or failing it: the check runs on a later tick and reports through a notice. `after` (the verdict mirror) settles first, so the review lands before the PR can merge. */
   private autoMerge(task: Task, after?: Promise<void>): void {
     try {
-      if (!task.sdlc?.repo || !task.sdlc.pr || mergeModeFor(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.repo) === "off") return;
+      if (isVerifierFiling(task) || !task.sdlc?.repo || !task.sdlc.pr || mergeModeFor(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.repo) === "off") return;
       const label = `#${task.id}`;
       // Promise.resolve().then also catches a synchronous throw, which would otherwise escape a microtask.
       void Promise.resolve(after).then(() => this.guardedMerge(HUB, task.id, { trigger: "review" })).catch(() => this.releaseNotice(`task ${label}: auto-merge check unavailable`));
@@ -5529,11 +5534,19 @@ export class Tasks {
     // #1741: riskView answers undefined without a receipt for this head, so skip the whole-board card read. A task list renders one view per row.
     if (!task.sdlc?.risk || task.sdlc.risk.head !== head) return undefined;
     const repo = task.sdlc?.repo ?? task.refs.repo;
-    const cards = riskMinimum(task.sdlc.risk.tier).verifier ? (readRiskCards?.() ?? this.d.board.riskCards()) : [];
-    return riskView(task.sdlc.risk, cards, { ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
+    const verificationOnly = this.verificationOnly(task, head);
+    const cards = !verificationOnly && riskMinimum(task.sdlc.risk.tier).verifier ? (readRiskCards?.() ?? this.d.board.riskCards()) : [];
+    return riskView(task.sdlc.risk, cards, { verificationOnly, pr: task.sdlc.pr, ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
+  }
+  // Keep the tier on the filing. A withdrawn or superseded subject restores ordinary gates.
+  private verificationOnly(task: Task, head?: string): boolean {
+    if (!isVerifierFiling(task) || !head || task.sdlc?.risk?.head !== head || this.isPii(task)) return false;
+    return this.d.board.riskSubjects(head).some(subject => !this.isPii(subject) && verifiesHighChange(task, subject, head));
   }
   private planReport(task: Task, evidence?: PrEvidence) {
-    const rawReport = planConformance(this.isPii(task) ? undefined : this.planPaths(task), this.isPii(task) ? undefined : evidence, this.planPaths(task, "out_of_scope") ?? task.plan?.out_of_scope);
+    const rawReport: PlanConformance = this.verificationOnly(task, evidence?.head) && completePlanInventory(evidence)
+      ? { state: "covered", head: evidence?.head, outside: [], untouched: [] }
+      : planConformance(this.isPii(task) ? undefined : this.planPaths(task), this.isPii(task) ? undefined : evidence, this.planPaths(task, "out_of_scope") ?? task.plan?.out_of_scope);
     const safe = [...rawReport.outside, ...rawReport.untouched].every(path => this.publicMetadataText(path));
     const report: PlanConformance = safe ? rawReport : { state: "unknown", head: rawReport.head, outside: [], untouched: [] };
     const fingerprint = planFingerprint(task.plan ?? {});
@@ -5589,11 +5602,24 @@ export class Tasks {
     const note = sanitize(reason.replace(/\s+/g, " ").trim());
     const withheld = await this.withholds("note", note, initial); const current = valid();
     this.capturePlanRead(current, evidence);
-    const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current),
+    const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current), ...(actor === "conductor" ? { personStep: { instructed: true as const } } : {}), personStepSubject: { kind: "departure-accept", id: `${current.sdlc!.repo}#${current.sdlc!.pr}@${head}` },
       planDeparture: { generation: this.departureGeneration, scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] } });
     this.invalidatedPlanDepartures.delete(current.id);
     return next;
   }
+  private displayLifecycle(task: Task, status: SdlcStatus, attempted = false, live?: PrEvidence): SdlcStatus {
+    if (this.isPii(task)) return status;
+    const decision = task.history.findLast(h => h.event === "approved" || h.event === "merged outside the hub" || h.event === "done");
+    const direct = decision?.event === "done" && !task.reviewer;
+    // Adoption is a host-observed settlement, and can follow a withdrawn approval for a different head.
+    const adopted = decision?.event === "merged outside the hub";
+    const evidenceOnly = !this.isBuildTask(task) && !task.refs.branch && !task.sdlc?.pr && !task.sdlc?.localHead
+      && !task.plan?.paths?.length && ["test", "review", "summarize", "triage", "plan"].includes(task.class);
+    return lifecycleDisplay({ state: task.state, adopted, reviewRequired: !direct,
+      approvedHead: adopted ? task.sdlc?.head : direct ? decision.requestHead : decision?.reviewedHead ?? task.sdlc?.reviewedHead,
+      latestHead: direct ? this.reviewHead(task) : task.refs.commit, evidenceOnly }, task.sdlc, status, live ? "observed" : attempted ? "unavailable" : "not_read", live);
+  }
+
   async lifecycleStatus(id: unknown, refresh = true): Promise<SdlcStatus> {
     const task = this.need(id), config = this.d.sdlc?.config() ?? sdlcConfig(undefined), identity = this.planIdentity(task);
     const valid = () => { const now = this.need(id, false, true); if (this.planIdentity(now) !== identity || now.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed during lifecycle readback"); return now; };
@@ -5612,9 +5638,9 @@ export class Tasks {
     const current = valid();
     if (this.planIdentity(current) !== this.planIdentity(task) || current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed during lifecycle readback");
     this.capturePlanRead(current, evidence);
-    return sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
+    return this.displayLifecycle(current, sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
       config.mode !== "off" ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, integrity, evalResult, this.securityView(current, evidence), this.readbackView(current, edit),
-      this.arevApproved(current, config, current.sdlc, evidence));
+      this.arevApproved(current, config, current.sdlc, evidence)), !!task.sdlc?.pr && !!task.sdlc.repo && refresh && config.mode !== "off", evidence);
   }
 
   /** #481 S1: only build work starts from an accepted spec. */
@@ -7579,6 +7605,14 @@ export class Tasks {
       ? { ...saved, reopenedWithoutReason } : saved;
     if (verdict === "approved") {
       checkLedgerCoverage(task);
+      // #2315: the record is written before the board says approved, so a contract-4 core refusing it refuses the verdict: the reviewer is told
+      // what to file and the task stays in review, never approved with no record behind it.
+      try {
+        this.recordInLedger(task, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
+      } catch (error) {
+        if (!(error instanceof LedgerRefusal)) throw error;
+        throw new PreEffectToolRefusal(`the approval is not on the board: ${error.message}; answer the ids it names, then file the verdict again with hub_review`);
+      }
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);
       this.roundsHeld.delete(task.id);
@@ -7586,7 +7620,6 @@ export class Tasks {
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
       this.settleTriage(next);
       // #554 H4a: the first verdict is the task-model observation's outcome label; the count stays on the board.
       void this.d.taskModelSettled?.(next.id, { accepted: true, rejections: task.rejections });
@@ -7711,6 +7744,8 @@ export class Tasks {
    * #1874 V4: record a head-bound verdict in the AREV ledger through `TasksDeps.reviewLedger`. The verdict on the board stands whatever
    * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
    * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
+   * #2315: this verdict's own record is the exception: a contract-4 core refusing it is rethrown, so an approval is never left on the board
+   * without the record the gate reads.
    */
   private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean, coverageUnknown: boolean): HubRounds | undefined {
     // #2004: an AREV verdict is read from the ledger, where `arev run` already wrote it; the hub never writes the same record twice.
@@ -7726,17 +7761,29 @@ export class Tasks {
     if (!coverageUnknown) queue.push(input);
     this.ledgerPending.delete(task.id);
     const failed: HubReviewRecord[] = [];
-    for (const item of queue) {
-      this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
-        try {
-          const outcome = hook(task, item);
-          if (outcome.kind === "recorded" && outcome.rounds && item === input) rounds = outcome.rounds;
-          // A skip is not a failure: it can never be recorded, so it is not queued; the reader is told once why.
-          if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
-        } catch (error) { failed.push(item); throw error; }
-      });
-    }
-    if (failed.length) this.ledgerPending.set(task.id, failed);
+    const write = (item: HubReviewRecord): void => {
+      const outcome = hook(task, item);
+      if (outcome.kind === "recorded" && outcome.rounds && item === input) rounds = outcome.rounds;
+      // A skip is not a failure: it can never be recorded, so it is not queued; the reader is told once why.
+      if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
+    };
+    // An earlier verdict's record whose write failed is retried first, behind today's notice: its verdict is already on the board.
+    // #2315: a contract-4 refusal of today's verdict propagates, so the retry entries already collected are restored in a `finally`, never
+    // lost with the throw.
+    try {
+      for (const item of queue) if (item !== input) {
+        this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
+          try { write(item); } catch (error) { failed.push(item); throw error; }
+        });
+      }
+      if (!coverageUnknown) {
+        try { write(input); } catch (error) {
+          if (error instanceof LedgerRefusal) throw error;
+          failed.push(input);
+          this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${input.head} was not written (the next verdict of this task retries it; arev record writes it by hand): ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    } finally { if (failed.length) this.ledgerPending.set(task.id, failed); }
     return rounds;
   }
 

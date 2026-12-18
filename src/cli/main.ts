@@ -53,7 +53,7 @@ import { publicSourceView } from "../hub/sources.ts";
 import { commandLoader, selectCommand } from "./command-table.ts";
 import { LIGHT_NATIVE_CLI_ENTRIES } from "../adapters/definitions/native-light-cli.ts";
 import { refuseMissingFlagValue, refuseMissingProjectSelector, refuseRepeatedProjectSelector } from "./commands/shared-refusals.ts";
-import { hasHookAuditProject, recordCliAudit, recordDelegatedCliAudit } from "./identity-audit.ts";
+import { hasHookAuditProject, recordCliAudit, recordDelegatedCliAudit, recordPersonOpAudit } from "./identity-audit.ts";
 import { installedVersions } from "./console-versions.ts";
 import { errorLines, failureExitCode } from "./error-format.ts";
 import { warnLine } from "./warn-line.ts";
@@ -700,6 +700,8 @@ function spawnRecovery(operation: RecoveryOperation, quiet = false, presentation
   });
   child.on("error", () => warn("runner launch failed", recoveryCommand(operation, "resume")));
   child.unref();
+  // Count the scheduling decision once, whether it came from the plan screen or --yes.
+  if (operation.plan.kind === "restart" && !liveTest && !delegatedPeer) recordPersonOpAudit(stateDir, "restart", conductorPeer ? "conductor" : "user");
   // #215: the operation's own coordinator, which has every recovery command; the global ahub may be older mid-upgrade.
   if (!quiet) {
     if (presentation) {

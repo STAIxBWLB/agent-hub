@@ -16,6 +16,8 @@ import { claudeStateFile } from "../claude-state.ts";
 import { USER } from "../envelope.ts";
 import { SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts";
 import { isPlannerOnly } from "../instances.ts";
+import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
+import { HandoffRefusal } from "../handoff.ts";
 import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, parseExactInstruction } from "../instructed-exact.ts";
 import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-intent.ts";
 import { instructedRuntimeAllowed } from "../instructed-runtime.ts";
@@ -395,7 +397,9 @@ export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void 
 
 export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
-  if (c.role !== "tools" || !c.peer || c.toolsOwner || c.externalOwner || Object.keys(msg).some(key => !["t", "rid", "session", "argv"].includes(key)) || typeof msg.session !== "string" || msg.argv !== undefined && (!Array.isArray(msg.argv) || msg.argv.some((word: unknown) => typeof word !== "string") || Buffer.byteLength(JSON.stringify(msg.argv)) > MAX_PROMPT_BYTES)) return void reply({ ok: false, error: "instruction unavailable" });
+  const words = (value: unknown) => Array.isArray(value) && value.every(word => typeof word === "string") && Buffer.byteLength(JSON.stringify(value)) <= MAX_PROMPT_BYTES;
+  if (c.role !== "tools" || !c.peer || c.toolsOwner || c.externalOwner || Object.keys(msg).some(key => !["t", "rid", "session", "argv", "handoff"].includes(key)) || typeof msg.session !== "string"
+    || msg.argv !== undefined && !words(msg.argv) || msg.handoff !== undefined && (msg.argv !== undefined || !words(msg.handoff))) return void reply({ ok: false, error: "instruction unavailable" });
   const peer = c.peer, session = msg.session, socket = sock;
   const originatingTurn = scope.turns.get(peer);
   const originStamp = originatingTurn ? { id: originatingTurn.id, startedAt: originatingTurn.start } : undefined;
@@ -431,7 +435,9 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const typedExact = /^run(?:\s|$)/u.test(receipt.args);
       if (typedExact && msg.argv !== undefined) return { ok: false, error: "the person typed an exact command; run it without an agent-selected command" };
       const argv: string[] | undefined = typedExact || initialMode === "exact" ? parseExactInstruction(receipt.args) : msg.argv;
-      const form = argv && (typedExact || initialMode === "exact" ? exactForm(argv) : intentForm(argv));
+      const handoff = typedExact && argv ? exactHandoff(argv, msg.handoff) : undefined;
+      if (msg.handoff !== undefined && !handoff) return { ok: false, error: "handoff does not match an exact instruction, type /agent-hub:ahub run task handoff again with the intended target and operands" };
+      const form = argv && (handoff ? { argv, screen: true, taskId: handoff.taskId } as ExactForm : typedExact || initialMode === "exact" ? exactForm(argv) : intentForm(argv));
       if (!argv) {
         const raw = receipt.args.startsWith("run ") ? receipt.args.slice("run ".length).trim() : "";
         if (!raw || /[\p{Cc}\p{Cf}]/u.test(raw) || raw.includes("~~~")) return { ok: false, error: "instruction syntax is not supported for exact mode; the original command cannot be rendered safely" };
@@ -441,6 +447,9 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       if (!form || (typedExact || initialMode === "exact") && !["console", "conductor"].includes(classifyPeerCommand(argv[0]!, argv.slice(1), scope.adapterCatalog))) return { ok: false, error: `${typedExact || initialMode === "exact" ? "this form is not proven for instructed exact mode" : intentRefusal(argv)}. The person runs the same command in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.` };
       if ("verdictIds" in form && Array.isArray(form.verdictIds) && !literalInstructionIds(receipt.args, form.verdictIds)) return { ok: false, error: "the verdict's item id or slot is not written in the person's instruction; type it in a new instruction" };
       if (initialMode === "intent" && !typedExact && !scope.tasks.publicMetadataText(JSON.stringify(argv))) return { ok: false, error: "the selected command may contain private information; run the command in a terminal" };
+      const conductor = handoff ? handoffAuthority(scope, sock, handoff, argv) : undefined;
+      conductor?.current();
+      const targets = handoff ? bindHandoff(scope, handoff) : undefined;
       const screened = "screen" in form && form.screen === true;
       const screenRefusal = `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
       const titleOwner = (form as ExactForm).titleTarget && form.targetPeer ? scope.bus.peers.get(form.targetPeer) : undefined;
@@ -460,6 +469,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       let studyEffectStarted = false;
       const guarded = () => {
         current();
+        conductor?.current();
+        targets?.();
         if (!instructedRuntimeReady(scope)) throw new InstructionRefusal(runtimeRefusal);
         if (screenedInputs.some(input => Buffer.byteLength(input) > SCREEN_MAX_BYTES || !scope.tasks.publicMetadataText(input))) throw new InstructionRefusal(screenRefusal);
         if (taskId !== undefined) { const task = scope.board.get(taskId); if (!task || task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) throw new InstructionRefusal("the command targets unavailable or private work; run the command in a terminal"); }
@@ -484,6 +495,17 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       if (!(initialMode === "intent" && !typedExact ? scope.instructionReceipts.consumeIntent(receipt.id, Date.now()) : scope.instructionReceipts.consumeExact(receipt.id, Date.now()))) return { ok: false, error: receiptRefusal };
       const currentTurn = scope.turns.get(peer);
       const turn = eventTurnId(originStamp, currentTurn ? { id: currentTurn.id, startedAt: currentTurn.start } : undefined, Date.now());
+      if (handoff) {
+        try {
+          const admitted = conductor!.admit(receipt.id);
+          const output = await instructedHandoff(scope, peer, handoff, () => {
+            guarded();
+            admitted();
+            if (!scope.instructionReceipts.exactCurrent(receipt.id, Date.now())) throw new InstructionRefusal(receiptRefusal);
+          });
+          return { ok: true, exitCode: 0, output };
+        } finally { scope.instructionReceipts.finishExact(receipt.id); }
+      }
       if (!scope.event({ type: "agent_cli", peer, command: cliCommandLabel(argv[0]!, argv.slice(1), scope.adapterCatalog), refused: false, instructed: true, instructionReceipt: receipt.id, ...(turn ? { turn } : {}) })) { scope.instructionReceipts.finishExact(receipt.id); return { ok: false, error: "instruction audit is unavailable; check hub status and run the command in a terminal" }; }
       let revoked = false;
       const binding: InstructedExecution = { peer, receipt: receipt.id, active: true,
@@ -499,7 +521,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         throw new InstructionRefusal("the hub could not complete instructed execution; inspect the target before running the command in a terminal because an effect may have occurred");
       }
       finally { binding.active = false; scope.instructionReceipts.finishExact(receipt.id); }
-    } catch (error) { return { ok: false, error: error instanceof InstructionRefusal ? error.message : "instruction execution failed unexpectedly; inspect hub status and run the command in a terminal" }; }
+    } catch (error) { return { ok: false, error: error instanceof InstructionRefusal || error instanceof HandoffRefusal ? error.message : "instruction execution failed unexpectedly; inspect hub status and run the command in a terminal" }; }
   })().then(reply, () => reply({ ok: false, error: "instruction unavailable" }));
   return;
 }

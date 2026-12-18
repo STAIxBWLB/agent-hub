@@ -6,6 +6,7 @@ import { PublishRefusal, listedCapabilities, readShare, type CapabilityManifest,
 import { CHECKPOINT_FIELDS, parseCheckpointFields, renderCheckpoint } from "../checkpoint-fields.ts";
 import { publicConductorTask, taskShowAllowed } from "../conductor.ts";
 import { HUB, USER, newEnvelope, type PeerId } from "../envelope.ts";
+import { shellQuote } from "../../primitives.ts";
 import { handoffCatchUpRow } from "../handoff.ts";
 import { CAPABILITY_TOOLS } from "../hub-tools.ts";
 import { unavailableMemoryCodeOverlay } from "../memory-code-overlay.ts";
@@ -349,15 +350,29 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       return JSON.stringify({ handoffs: handoffListView(scope) });
     // #734 (AC6): the person's `ahub task handoff --sync` runs the catch-up now and reads the list again. A person or the configured conductor only: an agent's own list is the read above.
     case "hub_task_handoff_sync": {
-      scope.tasks.handoffSyncAuthority(by);
-      // The pass asks its targets one after another (3 s to connect and 5 s per chunk each), so with several slow or down targets it can outlast the caller's control timeout. Wait for it at most
-      // the bound, then answer with the list as it is and say the pass is still running: it goes on in the background, and a generic "no answer from the hub" would name neither cause nor step.
-      const pass = scope.handoffCatchUp(undefined, true).then(() => true as const, (error: unknown) => { scope.log(`handoff sync failed: ${error instanceof Error ? error.name : "error"} (see this log; \`ahub task handoff --list\` shows each target)`); return "failed" as const; });
+      // The console pass can continue after the bounded reply. An instructed pass loses
+      // its receipt and socket at reply time, including while queued behind a watcher.
+      let stopped = false;
+      const current = () => {
+        if (stopped) throw new Error("instructed handoff sync ended at the time limit");
+        scope.tasks.handoffSyncAuthority(by);
+      };
+      current();
+      const pass = scope.handoffCatchUp(undefined, true, current).then(() => true as const, (error: unknown) => {
+        if (!stopped) scope.log(`handoff sync failed: ${error instanceof Error ? error.name : "error"} (see this log; \`ahub task handoff --list\` shows each target)`);
+        return "failed" as const;
+      });
       let timer: ReturnType<typeof setTimeout> | undefined;
       const done = await Promise.race([pass, new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), scope.opts.handoffSyncBoundMs ?? 20_000); })]);
       clearTimeout(timer);
+      current();
       if (done === "failed") return JSON.stringify({ handoffs: handoffListView(scope), synced: false, cause: "the catch-up pass failed: see hub.log, then run `ahub task handoff --sync` again" });
       if (done) return JSON.stringify({ handoffs: handoffListView(scope), synced: true });
+      if (by !== USER) {
+        stopped = true;
+        const cause = `Instructed sync reached its time limit. No further targets will be queried by this pass. Check ahub task handoff --list. To refresh all targets, the person runs cd ${shellQuote(scope.opts.cwd)} && ahub task handoff --sync in a terminal.`;
+        return JSON.stringify({ handoffs: handoffListView(scope), synced: false, syncing: false, cause });
+      }
       const pending = new Set(scope.board.handoffOutboundOpen().filter(row => handoffCatchUpRow(row, Date.now())).map(row => row.remoteProject)).size;
       return JSON.stringify({ handoffs: handoffListView(scope), synced: false, syncing: true, pending });
     }
