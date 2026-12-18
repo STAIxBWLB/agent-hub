@@ -120,3 +120,43 @@ test("#2310 board and status agree, preserve gate blockers, and keep private dat
     expect(reads).toBeGreaterThan(0);
   } finally { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); }
 });
+
+test("#2310 a host-adopted merge settles the observed head without a reviewer verdict", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "display-adopted-2310-"));
+  const board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
+  const empty = { nodes: [], pageInfo: { hasNextPage: false } };
+  const contexts = { ...empty, nodes: [{ name: "gate", __typename: "CheckRun", conclusion: "SUCCESS", status: "COMPLETED" }] };
+  try {
+    const tasks = new Tasks({ cwd, board, bus, project: "fixture", repository: "owner/repo",
+      routing: () => loadRouting(cwd), notify() {}, sdlc: { config: () => sdlcConfig({ mode: "enforce", required_checks: ["gate"] }),
+        gh: async args => {
+          expect(args.slice(0, 2)).toEqual(["api", "graphql"]);
+          return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: {
+            headRefOid: head, state: "MERGED", reviewDecision: "APPROVED", isDraft: false, mergeCommit: { oid: commit },
+            commits: { nodes: [{ commit: { oid: head, statusCheckRollup: { contexts } } }] },
+            reviewRequests: empty, reviewThreads: empty,
+          } } } }) };
+        } } });
+    const row = board.propose("user", { title: "outside merge", class: "implement", refs: { commit: head } });
+    board.update(row.id, "user", "accepted", { state: "in_progress" });
+    await tasks.adoptMerge("user", row.id, 7);
+    const adopted = board.get(row.id)!;
+    expect(adopted.history.at(-1)?.event).toBe("merged outside the hub");
+    expect(adopted.sdlc?.reviewedHead).toBeUndefined();
+    expect(adopted.history.some(h => h.event === "approved")).toBe(false);
+    const display = { stage: "merged", next: "none", blockers: [], mergeCommit: commit.slice(0, 12) };
+    const listed = await tasks.lifecycleStatus(row.id, false);
+    expect(listed.display).toEqual(display);
+    expect(listed.ready).toBe(false);
+    expect(tasks.publicView(adopted).lifecycle).toMatchObject({ display });
+    const oldVerdict = { at: 1, event: "approved", by: "user", reviewedHead: mergedHead };
+    const reopened = { ...adopted, history: [oldVerdict, ...adopted.history] };
+    expect(tasks.publicView(reopened).lifecycle).toMatchObject({ display });
+    for (const invalid of [
+      { ...reopened, refs: { commit: mergedHead } },
+      { ...reopened, sdlc: { ...adopted.sdlc!, head: mergedHead } },
+      { ...reopened, sdlc: { ...adopted.sdlc!, mergeReadback: undefined } },
+      { ...reopened, history: adopted.history.slice(0, -1) },
+    ]) expect((tasks.publicView(invalid).lifecycle as SdlcStatus).display?.stage).not.toBe("merged");
+  } finally { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); }
+});
