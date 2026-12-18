@@ -70,7 +70,7 @@ import { readMergeQueue, type DeliveryTask, type MergeQueue } from "./sdlc-queue
 import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMergeGates, guardedMerge, mergeModeFor, mergeView, readAdoptMergeEvidence, requiredChecksFor, type MergeView } from "./sdlc-merge.ts";
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
-import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
+import { LedgerRefusal, type HubReviewRecord, type HubRounds } from "./review-ledger.ts";
 import { personOrConductor, CONDUCTOR_RUN, type PersonStepPorts } from "./sdlc-person-step.ts";
 import { AREV_REVIEWER, arevApproval, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
@@ -7627,13 +7627,20 @@ export class Tasks {
       ? { ...saved, reopenedWithoutReason } : saved;
     if (verdict === "approved") {
       checkLedgerCoverage(task);
+      // #2315: the record is written before the board says approved, so a contract-4 core refusing it refuses the verdict: the reviewer is told
+      // what to file and the task stays in review, never approved with no record behind it.
+      try {
+        this.recordInLedger(task, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
+      } catch (error) {
+        if (!(error instanceof LedgerRefusal)) throw error;
+        throw new PreEffectToolRefusal(`the approval is not on the board: ${error.message}; answer the ids it names, then file the verdict again with hub_review`);
+      }
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);
       const next = commit(() => this.d.board.update(task.id, by, "approved", { state: "approved", ...(arevVerdict ? { reviewer: by } : {}), rejections: 0, ...(reviewedHead && task.sdlc ? { sdlc: { ...task.sdlc, reviewedHead, stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), "merge") } } : {}) }, note, flag));
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
       this.settleTriage(next);
       // #554 H4a: the first verdict is the task-model observation's outcome label; the count stays on the board.
       void this.d.taskModelSettled?.(next.id, { accepted: true, rejections: task.rejections });
@@ -7762,6 +7769,8 @@ export class Tasks {
    * #1874 V4: record a head-bound verdict in the AREV ledger through `TasksDeps.reviewLedger`. The verdict on the board stands whatever
    * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
    * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
+   * #2315: this verdict's own record is the exception: a contract-4 core refusing it is rethrown, so an approval is never left on the board
+   * without the record the gate reads.
    */
   private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean, coverageUnknown: boolean): HubRounds | undefined {
     // #2004: an AREV verdict is read from the ledger, where `arev run` already wrote it; the hub never writes the same record twice.
@@ -7777,17 +7786,29 @@ export class Tasks {
     if (!coverageUnknown) queue.push(input);
     this.ledgerPending.delete(task.id);
     const failed: HubReviewRecord[] = [];
-    for (const item of queue) {
-      this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
-        try {
-          const outcome = hook(task, item);
-          if (outcome.kind === "recorded" && outcome.rounds && item === input) rounds = { ...outcome.rounds, record: outcome.rounds.record ?? outcome.id };
-          // A skip is not a failure: it can never be recorded, so it is not queued; the reader is told once why.
-          if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
-        } catch (error) { failed.push(item); throw error; }
-      });
-    }
-    if (failed.length) this.ledgerPending.set(task.id, failed);
+    const write = (item: HubReviewRecord): void => {
+      const outcome = hook(task, item);
+      if (outcome.kind === "recorded" && outcome.rounds && item === input) rounds = { ...outcome.rounds, record: outcome.rounds.record ?? outcome.id };
+      // A skip is not a failure: it can never be recorded, so it is not queued; the reader is told once why.
+      if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
+    };
+    // An earlier verdict's record whose write failed is retried first, behind today's notice: its verdict is already on the board.
+    // #2315: a contract-4 refusal of today's verdict propagates, so the retry entries already collected are restored in a `finally`, never
+    // lost with the throw.
+    try {
+      for (const item of queue) if (item !== input) {
+        this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
+          try { write(item); } catch (error) { failed.push(item); throw error; }
+        });
+      }
+      if (!coverageUnknown) {
+        try { write(input); } catch (error) {
+          if (error instanceof LedgerRefusal) throw error;
+          failed.push(input);
+          this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${input.head} was not written (the next verdict of this task retries it; arev record writes it by hand): ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    } finally { if (failed.length) this.ledgerPending.set(task.id, failed); }
     return rounds;
   }
 
