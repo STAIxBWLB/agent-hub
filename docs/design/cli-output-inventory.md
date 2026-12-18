@@ -69,7 +69,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | release | commands/release.ts | 80 | Tasks and review / plan and ship releases (22) | Yes | --json --color | Repeated forms |
 | releases | commands/releases.ts | 80 | Tasks and review / list and prune hub runtime copies (33) | Yes | --json --kind --older-than --apply | Repeated forms |
 | remember | commands/remember.ts | 44 | Tasks and review / save a note to shared memory (28) | Yes | - | Repeated forms |
-| report | commands/report.ts | 79 | History and reports / turns, tokens, messages and task events (39) | Yes | --since --by --json --color --dogfood | Repeated forms |
+| report | commands/report.ts | 79 | History and reports / turns, tokens, messages and task events (39) | Yes | --since --by --json --color --person-steps --dogfood | Repeated forms |
 | research | commands/research.ts | 80 | History and reports / success and rework rates per approved task (42) | Yes | --since --all --json --format --dataset | Repeated forms |
 | reset | commands/reset.ts | 78 | Daemon and runtime / discard queued deliveries and clear holds (41) | Yes | --all --yes | Repeated forms |
 | restart | commands/restart.ts | 80 | Daemon and runtime / recover this project's runtime (30) | Yes | --dry-run --yes --json --verbose --color | Repeated forms |
@@ -125,7 +125,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | roadmap | fail (2), console.log (3), renderRoadmap (1) |
 | structure | fail (4), printOutput (1) |
 | study | fail (1), showToolText (6), renderStudyEvidence (2), renderSynthesisReadiness (1), renderExperiments (1), renderStudyShow (1), renderStudyList (1), renderStudyReceipt (1) |
-| task | showToolText (3), fail (14), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
+| task | showToolText (3), fail (16), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
 | permission | fail (2), console.log (3) |
 | autonomy | console.log (4), fail (1) |
 | settings | printOutput (1), fail (17), process.stdout.write (1), console.log (2) |
@@ -367,6 +367,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/hub/lean-quality-delta.ts:renderLeanDelta | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/memory-profile-check.ts:formatMemoryProfileCheck | Hub | - | Inline / indirect | 27 |
 | src/hub/memory-stale-anchors.ts:formatMemoryStaleAnchors | Hub | - | Inline / indirect | 59 |
+| src/hub/person-steps.ts:formatPersonSteps | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/report.ts:formatUsage | Hub | - | Inline / indirect | Internal report section, no separate view |
 | src/hub/report.ts:formatReport | Hub | - | Inline / indirect | 81 |
 | src/hub/report.ts:formatPerson | Hub | - | Inline / indirect | 14 |

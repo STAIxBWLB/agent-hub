@@ -52,6 +52,8 @@ Exact task claim verdicts admit only the no-manifest task id, slot and verdict f
 
 Exact backlog creation and study approval screen the confirmed instruction and the command operands before any effect. Only text the person typed in the exact command is declassified; screening does not declassify agent-authored text. Study approval is limited to an existing public campaign and its screened, unchanged board content. Unknown or private screening results fail closed.
 
+For an exact conductor handoff (#2252), the origin daemon invokes the task operation as the originating peer after screening and consuming the one-use session receipt. The handoff bypasses the installed child. The origin rechecks eligibility through dispatch, and the target applies its normal admission to work already sent.
+
 Exact backlog pinning and planned pulls screen the person-typed reason and recheck receipt authority after asynchronous admission, immediately before the board write. A named hub-local session title can be changed only after screening the old and new title and fencing the old title and receipt at the synchronous local write; the previous title is returned for a person-run undo. Unnamed and native Pi sessions remain closed for instructed title writes. JSON-backed backlog planning remains closed under the exact tokenizer.
 
 Intent mode accepts a command selected by the tools client only from its explicit list and revalidates the confirmed session evidence for each use. Reversible forms are limited to ids, peer names and enums; explicitly listed person verdicts are the exception and have no undo. A verdict requires the literal item id in the confirmed prompt; a task claim requires both the task id and slot. Ten operations, Stop or expiry close the receipt. Spending settings, other closed classes, PII and private turns do not gain authority. The agent must perform only the person's requested work. User-origin history and audit retain the instructed peer and receipt, never the prompt text.
@@ -135,6 +137,10 @@ structural provenance only; #901 retains person judgment. Append-only relation
 history prevents withdrawal/reclassification from silently erasing a contradiction;
 its current manifest still needs the person's explicit disposition. See
 [explicit synthesis readiness](task-board.md#explicit-synthesis-readiness-931-t3).
+
+### Person-step reporting (#2304)
+
+The opt-in report joins a bounded, read-only board projection with the event stream. It excludes private task histories and exposes only counts, step kinds, actor categories, task identities and times. CLI restart and trust operations use the existing audit outbox. Daemon operations emit one local `person_op` per admission. Operation receipts cannot acknowledge delegated access. The v1 export retains only envelope fields for these events.
 
 ## Bounded visual attachments (#1058)
 

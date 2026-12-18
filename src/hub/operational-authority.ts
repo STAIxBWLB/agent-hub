@@ -40,7 +40,7 @@ const conductorLocalAction = (value:unknown): value is ConductorLocalAction => t
 /** Daemon-authorized labels. Recovery labels pass the initial role check, then require their separate per-operation proof. */
 export const CONDUCTOR_DAEMON_OPERATIONS = ["roster add","roster remove","stop","queue show","queue resolve","queue discard","settings set","doctor orphans kill","logs","export",
   "sdlc configure",
-  "board import","intake approve","schedule run","schedule pause","schedule resume","goal link","task unassign","roadmap sync","roadmap export","guidance probe register","guidance probe start","guidance probe show","guidance probe receipts","guidance probe cancel","restart","upgrade","recovery resume","recovery abort","sdlc survey start","sdlc survey show","sdlc audit start","sdlc audit show"] as const;
+  "board import","intake approve","schedule run","schedule pause","schedule resume","goal link","task unassign","task handoff","task handoff sync","roadmap sync","roadmap export","guidance probe register","guidance probe start","guidance probe show","guidance probe receipts","guidance probe cancel","restart","upgrade","recovery resume","recovery abort","sdlc survey start","sdlc survey show","sdlc audit start","sdlc audit show"] as const;
 /**
  * #933: forms whose effect runs in the CLI process itself (local files). The daemon admits and audits them once at the handshake (`admit`),
  * after the CLI has validated their arguments. Recovery-bearing restart/upgrade forms use the separate source-issued continuation proof.
@@ -93,6 +93,8 @@ export function conductorOperation(command:string,args:readonly string[]): Condu
   if (command==="stop" && args.length===1 && /^[a-z][a-z0-9-]{0,31}$/.test(args[0]!)) return "stop";
   if (command==="queue" && (sub==="show" || sub==="resolve" || sub==="discard")) return `queue ${sub}`;
   if (command==="task" && sub==="unassign") return "task unassign";
+  // An explicit --list is a read. Bare handoff has no effect and fails usage.
+  if (command==="task" && sub==="handoff") return args.includes("--sync") ? "task handoff sync" : args.length===1 || args.includes("--list") ? undefined : "task handoff";
   if (command==="doctor" && args.includes("--orphans") && args.includes("--kill")) return "doctor orphans kill";
   if (command==="logs" || command==="export") return command;
   if (command==="settings" && sub==="set" && operationalSettingKey(words[1])) return "settings set";
@@ -143,6 +145,9 @@ export function operationalRequestLabel(value:unknown):string|undefined {
   if(message.t==="sdlc" && (message.op==="survey-start"||message.op==="survey-show"))return message.op==="survey-start"?"sdlc survey start":"sdlc survey show";
   if(message.t==="sdlc" && (message.op==="audit-start"||message.op==="audit-show"))return message.op==="audit-start"?"sdlc audit start":"sdlc audit show";
   if(message.t==="goal_link")return "goal link";
+  // Audit labels alone never confer access. A raw task tool keeps its independent planner/console checks.
+  if(message.t==="task" && message.op==="hub_task_handoff")return "task handoff";
+  if(message.t==="task" && message.op==="hub_task_handoff_sync")return "task handoff sync";
   if(message.t==="task" && typeof message.op==="string" && Object.hasOwn(CONDUCTOR_TASK_OPS,message.op))return CONDUCTOR_TASK_OPS[message.op];
   if (typeof message.t === "string" && message.t.startsWith("guidance_probe_")) {
     const operation = message.t.slice("guidance_probe_".length);

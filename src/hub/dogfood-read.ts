@@ -16,6 +16,7 @@ import type { StampedEvent } from "./events.ts";
 const DOGFOOD_BYTE_CAP = 16 * 1024 * 1024;
 /** MAX_PII bounds the PII inventory (ids and PR refs only), separately from the windowed task rows (#1147). */
 const MAX_TASKS = 500, MAX_PII = 2000, MAX_PRS = 16, MAX_CI_HEADS = 8, MAX_CI_READS = 32;
+
 const date = (value: unknown): number | undefined => typeof value === "string" && Number.isFinite(Date.parse(value)) ? Date.parse(value) : undefined;
 const id = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const repoName = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) && !value.startsWith("-");
@@ -95,22 +96,25 @@ export function dogfoodPiiInventory(file: string): Source<PiiRef[]> {
  * With a window (#1147) only tasks that overlap [since, until] are read (updated >= since and created <= until), so a board over
  * MAX_TASKS rows still reads completely when the window holds few of them. A board without those columns reads its newest MAX_TASKS rows.
  * `linkedPrs` adds every task whose receipt links one of those PR numbers, window or not: a PR's lead time, review rounds and findings
- * need all its tasks, so a sibling last updated before `since` must not be dropped. Their overflow shares the MAX_TASKS bound and
- * makes the source incomplete, which turns every board-derived PR metric unknown.
+ * need every sibling. A single linked repo/PR query has its own row bound and shares a byte budget with other PR reads.
+ * Window metrics keep the original bound independently of the per-PR reads.
  */
 // used-by: test/dogfood.test.ts
-export function dogfoodTasks(file: string, window?: { since: number; until: number }, linkedPrs: number[] = []): Source<DogfoodTask[]> {
+export function dogfoodTasks(file: string, window?: { since: number; until: number }, linkedPrs: number[] = [], linked?: { repo: string; pr: number }, budget?: { remaining: number }): Source<DogfoodTask[]> {
   let db: Database | undefined;
   try {
     db = new Database(file, { readonly: true });
     db.run(`PRAGMA busy_timeout = ${HUB_DB_BUSY_TIMEOUT_MS}`);
     const columns = new Set((db.query("PRAGMA table_info(tasks)").all() as {name:string}[]).map(c=>c.name));
     const windowed = window !== undefined && Number.isFinite(window.since) && Number.isFinite(window.until) && columns.has("created") && columns.has("updated");
-    const linked = windowed && columns.has("sdlc") ? [...new Set(linkedPrs.filter(n => Number.isSafeInteger(n) && n > 0))].slice(0, MAX_PRS) : [];
+    const linkedNumbers = windowed && columns.has("sdlc") ? [...new Set(linkedPrs.filter(n => Number.isSafeInteger(n) && n > 0))].slice(0, MAX_PRS) : [];
     // json_extract raises on malformed JSON, so a row is only asked when its receipt is valid JSON.
-    const where = !windowed ? "" : linked.length
-      ? `WHERE (updated >= ? AND created <= ?) OR (CASE WHEN json_valid(sdlc) THEN json_extract(sdlc,'$.pr') END) IN (${linked.map(() => "?").join(",")})`
-      : "WHERE updated >= ? AND created <= ?";
+    const linkedRepo = windowed && linked !== undefined && repoName(linked.repo) && id(linked.pr) && columns.has("sdlc");
+    const where = !windowed ? "" : linkedRepo
+      ? "WHERE CASE WHEN json_valid(sdlc) THEN json_extract(sdlc,'$.pr') END = ? AND lower(CASE WHEN json_valid(sdlc) THEN json_extract(sdlc,'$.repo') END) = ?"
+      : linkedNumbers.length
+        ? `WHERE (updated >= ? AND created <= ?) OR (CASE WHEN json_valid(sdlc) THEN json_extract(sdlc,'$.pr') END) IN (${linkedNumbers.map(() => "?").join(",")})`
+        : "WHERE updated >= ? AND created <= ?";
     const metadata = columns.has("class") ? "CASE WHEN length(class) <= 48 THEN class END" : "NULL";
     const profile = columns.has("project_profile") ? "CASE WHEN length(project_profile) <= 65536 THEN project_profile END" : "NULL";
     const plan = columns.has("plan") ? "CASE WHEN length(plan) <= 65536 THEN plan END" : "NULL";
@@ -120,20 +124,23 @@ export function dogfoodTasks(file: string, window?: { since: number; until: numb
     const profileCut = columns.has("project_profile") ? "(project_profile IS NOT NULL AND length(project_profile) > 65536)" : "0";
     const dates = windowed ? "created, updated" : "NULL AS created, NULL AS updated";
     const owner = columns.has("owner") ? "CASE WHEN length(owner) <= 64 THEN owner END" : "NULL";
+    const rowCap = MAX_TASKS;
     const rows = db.query(`SELECT ${dates}, ${owner} AS current_owner, (${planCut}) AS plan_cut, ${plan} AS plan, (${metadataCut}) AS metadata_cut, ${state} AS current_state, ${metadata} AS base_class, ${profileCut} AS profile_cut, ${profile} AS project_profile, id, (sdlc IS NOT NULL AND length(sdlc) > 65536) AS receipt_cut, CASE WHEN length(sdlc) <= 65536 THEN sdlc END AS sdlc,
       CASE WHEN length(signals) <= 65536 THEN signals END AS signals,
-      CASE WHEN length(history) <= 131072 THEN history END AS history FROM tasks ${where} ORDER BY id DESC LIMIT ?`).all(...(windowed ? [window!.since, window!.until, ...linked] : []), MAX_TASKS + 1) as { created: number | null; updated: number | null; current_owner: string | null; plan_cut: number; plan: string | null; metadata_cut: number; current_state: string | null; profile_cut: number; base_class: string | null; project_profile: string | null; id: number; receipt_cut: number; sdlc: string | null; signals: string | null; history: string | null }[];
-    let complete = rows.length <= MAX_TASKS, bytes = 0;
+      CASE WHEN length(history) <= 131072 THEN history END AS history FROM tasks ${where} ORDER BY id DESC LIMIT ?`).all(...(windowed ? (linkedRepo ? [linked!.pr, linked!.repo.toLowerCase()] : [window!.since, window!.until, ...linkedNumbers]) : []), rowCap + 1) as { created: number | null; updated: number | null; current_owner: string | null; plan_cut: number; plan: string | null; metadata_cut: number; current_state: string | null; profile_cut: number; base_class: string | null; project_profile: string | null; id: number; receipt_cut: number; sdlc: string | null; signals: string | null; history: string | null }[];
+    let complete = rows.length <= rowCap, bytes = 0;
     const tasks: DogfoodTask[] = [];
-    for (const row of rows.slice(0,MAX_TASKS)) {
+    for (const row of rows.slice(0,rowCap)) {
       // A cut plan nulls only that task's declarations and stays out of the byte cap: the dev scorecard never reads the plan column, so a plan nobody consumes cannot blank every PR row.
       if (row.receipt_cut || row.profile_cut || row.metadata_cut) complete = false;
-      bytes += Buffer.byteLength(row.base_class ?? "") + Buffer.byteLength(row.current_state ?? "") + (row.project_profile?.length ?? 0) + (row.sdlc?.length ?? 0) + (row.signals?.length ?? 0) + (row.history?.length ?? 0);
-      if (bytes > DOGFOOD_BYTE_CAP) { complete = false; break; }
+      const rowBytes = Buffer.byteLength(row.base_class ?? "") + Buffer.byteLength(row.current_state ?? "") + Buffer.byteLength(row.project_profile ?? "") + Buffer.byteLength(row.sdlc ?? "") + Buffer.byteLength(row.signals ?? "") + Buffer.byteLength(row.history ?? "");
+      bytes += rowBytes;
+      if (bytes > DOGFOOD_BYTE_CAP || (budget && rowBytes > budget.remaining)) { complete = false; break; }
+      if (budget) budget.remaining -= rowBytes;
       try {
         const signals = JSON.parse(row.signals ?? "null"), history = JSON.parse(row.history ?? "null"), receipt = JSON.parse(row.sdlc ?? "{}");
         if (!id(row.id) || !Array.isArray(signals) || !Array.isArray(history)) { complete = false; continue; }
-        if (history.length > 4096) { complete = false; continue; }
+        if ((linkedRepo && !history.length) || history.length > 4096) { complete = false; continue; }
         const clean: HistoryEntry[] = [];
         for (const h of history) {
           if (!h || !Number.isFinite(h.at) || typeof h.event !== "string") { complete = false; continue; }
@@ -379,6 +386,12 @@ export async function readDogfood(root: string, stateDir: string, since: number,
   });
   const merged = prs.available ? prs.data.map(p => p.pr) : [];
   const board = merged.length ? dogfoodTasks(join(stateDir,"hub.db"),{since,until},merged) : tasks;
+  const prTasks: Record<string, Source<DogfoodTask[]>> = {};
+  const siblingBudget = { remaining: DOGFOOD_BYTE_CAP };
+  for (const pr of prs.data) {
+    const key = `${pr.repo.toLowerCase()}#${pr.pr}`;
+    if (!Object.hasOwn(prTasks, key)) prTasks[key] = dogfoodTasks(join(stateDir,"hub.db"), {since,until}, [], {repo:pr.repo,pr:pr.pr}, siblingBudget);
+  }
   const outcomes = { tasks, attempts: readAttempts(join(stateDir, "hub.db"), since, until) };
-  return dogfoodScorecard({since,until,tasks:board,events,log,outcomes,projectProfile:dogfoodProjectProfile(root),journal:dogfoodJournal(join(stateDir,"hub.db"),since,until),prs,features:dogfoodFeatures(join(root,"docs/dogfood.md"))});
+  return dogfoodScorecard({since,until,tasks:board,prTasks,events,log,outcomes,projectProfile:dogfoodProjectProfile(root),journal:dogfoodJournal(join(stateDir,"hub.db"),since,until),prs,features:dogfoodFeatures(join(root,"docs/dogfood.md"))});
 }

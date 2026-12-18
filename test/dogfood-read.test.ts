@@ -320,3 +320,34 @@ test("a grouped refusal can match several completions, but none that preceded th
     } finally { db.close(); }
   } finally { f.close(); }
 });
+
+for (const overlap of [true, false]) test("#2304 isolated PR siblings on a 501-task board, window overflow " + overlap, async () => {
+  const f = fixture();
+  try {
+    const noise = Array.from({ length: 499 }, (_, i) => ({
+      id: i + 3, created: 100, updated: overlap ? 3000 : 300,
+      sdlc: JSON.stringify({ repo: "other/repo", pr: 12 }), history: "[]",
+    }));
+    const rows = siblings();
+    const older = JSON.parse(rows[0]!.history!);
+    older.splice(1, 0, { at: 400, event: "done", by: "x" });
+    rows[0]!.history = JSON.stringify(older);
+    if (overlap) rows[0]!.updated = 3000;
+    rows[0]!.sdlc = JSON.stringify({ repo: "O/R", pr: 12 });
+    const file = join(f.root, "hub.db");
+    board(file, [...rows, ...noise]);
+    const card = await readDogfood(f.root, f.root, 1000, 10000, siblingGh(5000));
+    const row = card.flow.prs.find(p => p.pr === 12)!;
+    expect(row.tasks).toEqual([1, 2]);
+    expect(row.proposeToApproveMs).toBe(3900);
+    expect(row.firstPassApproval).toBe(0);
+    expect(row.reviewRounds).toBeGreaterThan(0);
+    expect(row.importantFindings).toBe(0);
+    const db = new Database(file);
+    db.run("UPDATE tasks SET history='[]' WHERE id=1");
+    db.close();
+    const missing = await readDogfood(f.root, f.root, 1000, 10000, siblingGh(5000));
+    expect(missing.flow.prs.find(p => p.pr === 12)?.reviewRounds).toBeNull();
+    expect(dogfoodTasks(file, {since: 1000, until: 10000}, [], {repo:"o/r",pr:12}, {remaining: 1}).complete).toBe(false);
+  } finally { f.close(); }
+});

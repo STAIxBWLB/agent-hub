@@ -246,7 +246,7 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
           if (scope.tasks.isPii(now)) return { id: now.id, title: scope.tasks.publicTitle(now), private: true };
           if (task.history.length !== now.history.length || !statuses.has(task.id)) throw new Error("task changed");
           const status = statuses.get(task.id)!;
-          const safeStatus = Object.fromEntries(["mode", "stage", "blockers", "ready", "actor", "next", "spec", "playbook", "criteria", "definition", "entry", "exit", "planConformance", "testIntegrity", "evalGate", "securityPass", "findings"].filter(key => key in status).map(key => [key, scope.publicReadValue(status[key as keyof typeof status])]));
+          const safeStatus = Object.fromEntries(["mode", "stage", "blockers", "ready", "actor", "next", "display", "spec", "playbook", "criteria", "definition", "entry", "exit", "planConformance", "testIntegrity", "evalGate", "securityPass", "findings"].filter(key => key in status).map(key => [key, scope.publicReadValue(status[key as keyof typeof status])]));
           return { id: now.id, title: scope.tasks.publicTitle(now), receipt: scope.publicReadValue(scope.tasks.publicView(now).sdlc), ...safeStatus };
         });
         current(); reply({ ok: true, public: true, mode: scope.lifecycleConfig.mode, rows, truncated: selected.length > 100 });
