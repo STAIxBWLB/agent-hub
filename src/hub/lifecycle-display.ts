@@ -1,6 +1,6 @@
 import type { PrEvidence, MergeRecord, ReadbackMergeRecord, SdlcReceipt, SdlcStatus } from "./sdlc.ts";
 
-type DisplayTask = { state: string; adopted?: boolean; evidenceOnly?: boolean; approvedHead?: string; latestHead?: string };
+type DisplayTask = { state: string; adopted?: boolean; reviewRequired?: boolean; evidenceOnly?: boolean; approvedHead?: string; latestHead?: string };
 const fullHead = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const repoName = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
 
@@ -9,7 +9,9 @@ export function lifecycleDisplay(task: DisplayTask, receipt: SdlcReceipt | undef
   if (task.state === "cancelled") return { ...status, display: { stage: "cancelled", next: "none", blockers: [] } };
   if (task.state === "approved" && task.evidenceOnly && !receipt?.pr) return { ...status, display: { stage: "evidence-only", next: "none", blockers: [] } };
 
-  const approvedHead = task.adopted ? task.approvedHead : task.approvedHead ?? receipt?.reviewedHead;
+  // Reviewerless completion approves the filed commit. Older done entries may lack a separate request head.
+  const approvedHead = task.adopted ? task.approvedHead : task.approvedHead ?? receipt?.reviewedHead
+    ?? (task.reviewRequired ? undefined : task.latestHead);
   const records = [receipt?.merge, receipt?.mergeReadback].filter((row): row is MergeRecord | ReadbackMergeRecord => row !== undefined);
   const merged = records.filter(row => row.state === "merged");
   const identity = receipt && repoName(receipt.repo) && typeof receipt.pr === "number" && Number.isSafeInteger(receipt.pr) && receipt.pr > 0

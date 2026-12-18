@@ -5579,12 +5579,14 @@ export class Tasks {
   }
   private displayLifecycle(task: Task, status: SdlcStatus, attempted = false, live?: PrEvidence): SdlcStatus {
     if (this.isPii(task)) return status;
-    const decision = task.history.findLast(h => h.event === "approved" || h.event === "merged outside the hub");
+    const decision = task.history.findLast(h => h.event === "approved" || h.event === "merged outside the hub" || h.event === "done");
+    const direct = decision?.event === "done" && !task.reviewer;
     // Adoption is a host-observed settlement, and can follow a withdrawn approval for a different head.
     const adopted = decision?.event === "merged outside the hub";
     const evidenceOnly = !this.isBuildTask(task) && !task.refs.branch && !task.sdlc?.pr && !task.sdlc?.localHead
       && !task.plan?.paths?.length && ["test", "review", "summarize", "triage", "plan"].includes(task.class);
-    return lifecycleDisplay({ state: task.state, adopted, approvedHead: adopted ? task.sdlc?.head : decision?.reviewedHead ?? task.sdlc?.reviewedHead,
+    return lifecycleDisplay({ state: task.state, adopted, reviewRequired: !direct,
+      approvedHead: adopted ? task.sdlc?.head : direct ? decision.requestHead : decision?.reviewedHead ?? task.sdlc?.reviewedHead,
       latestHead: task.refs.commit, evidenceOnly }, task.sdlc, status, live ? "observed" : attempted ? "unavailable" : "not_read", live);
   }
 
