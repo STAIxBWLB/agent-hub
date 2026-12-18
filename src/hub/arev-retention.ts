@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 /** How many failed runs of one task stay on disk. */
+// used-by: test/arev-output-2299.test.ts
 export const KEEP_FAILED_RUNS = 3;
 
 const name = (taskId: number) => new RegExp(`^${taskId}-(\\d{13})-[a-f0-9]{8}$`);
@@ -30,6 +31,7 @@ export function retainFailedRun(failedRoot: string, taskId: number, out: string,
   } catch { return undefined; }
 }
 
+// used-by: test/arev-output-2299.test.ts
 export function pruneFailedRuns(failedRoot: string, taskId: number, keep = KEEP_FAILED_RUNS): void {
   if (!existsSync(failedRoot)) return;
   const pattern = name(taskId);
