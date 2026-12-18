@@ -857,8 +857,12 @@ export class LocalPeer extends BasePeer {
   }
 }
 
-/** #2295: a completion refused after the managed commit keeps its cause apart from the fixed message, and this caller is the one it is for. A private turn shows the fixed wording only. */
-export const taskToolError = (pii: boolean) => (e: Error): string => `error: ${e.message}${!pii && e instanceof PostEffectFailure && e.receiptDetail ? `. ${e.receiptDetail}` : ""}`;
+/**
+ * #2295: a completion refused after the managed commit keeps its cause apart from the fixed message. This answer becomes model input, so the
+ * cause is added only when Tasks verified at the refusal that the caller owns a public task on a public turn (`ownerDetail`): `pii` was read
+ * before the call and cannot see a policy that tightened while it ran. A private turn shows the fixed wording only.
+ */
+export const taskToolError = (pii: boolean) => (e: Error): string => `error: ${e.message}${!pii && e instanceof PostEffectFailure && e.ownerDetail ? `. ${e.ownerDetail}` : ""}`;
 
 function safeParse(json: string): Record<string, unknown> {
   try {

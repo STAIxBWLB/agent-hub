@@ -57,9 +57,12 @@ const RECEIPT_DETAIL_CAP = 512;
 export class PostEffectFailure extends Error {
   readonly cause: PostEffectCause;
   #receiptDetail?: string;
+  #ownerVerified = false;
 
-  static completionRefused(refusal: PreEffectToolRefusal | HubGuardRefusal): PostEffectFailure {
+  /** `ownerVerified`: Tasks read the board at this refusal and found the caller still owning a task that is not private, on a turn that is not private. */
+  static completionRefused(refusal: PreEffectToolRefusal | HubGuardRefusal, ownerVerified = false): PostEffectFailure {
     const failure = new PostEffectFailure("completion-refused");
+    failure.#ownerVerified = ownerVerified;
     const text = sanitize(refusal.message).toWellFormed();
     const marker = " [...truncated...] ";
     const available = RECEIPT_DETAIL_CAP - marker.length;
@@ -70,6 +73,12 @@ export class PostEffectFailure extends Error {
   }
 
   get receiptDetail(): string | undefined { return this.#receiptDetail; }
+
+  /**
+   * The same detail, only when Tasks verified owner and privacy at the refusal. A handler that puts its answer into model input (the local
+   * worker) reads this one: a privacy flag it captured before the call cannot see a policy that tightened while the call ran.
+   */
+  get ownerDetail(): string | undefined { return this.#ownerVerified ? this.#receiptDetail : undefined; }
 
   constructor(cause: PostEffectCause) {
     super(POST_EFFECT_CAUSE_TEXT[cause]);

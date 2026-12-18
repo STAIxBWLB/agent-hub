@@ -9,7 +9,9 @@ import { HubGuardRefusal, POST_EFFECT_CAUSE_TEXT, PostEffectFailure } from "../s
 import { PiToolReceipts } from "../src/pi/tool-receipts.ts";
 
 const dirs: string[] = [];
-afterEach(() => { while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true }); });
+const ledgers: PiToolReceipts[] = [];
+// Each ledger closes before its directory goes: close() waits for the receipt writes still in flight.
+afterEach(async () => { for (const ledger of ledgers.splice(0)) await ledger.close(); while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true }); });
 const TOKEN = "ghp_2295secretvalue";
 
 function rig(): { lines: string[]; call: (error: unknown) => Promise<string> } {
@@ -17,6 +19,7 @@ function rig(): { lines: string[]; call: (error: unknown) => Promise<string> } {
   dirs.push(dir);
   const lines: string[] = [];
   const receipts = new PiToolReceipts(join(dir, "hub.db"), { warn: line => lines.push(line) });
+  ledgers.push(receipts);
   receipts.setRegistered(name => name === "hub_task_done");
   let n = 0;
   const call = (error: unknown) => receipts.execute("session-1", `call-${++n}`, "hub_task_done", { task: 1411 }, () => Promise.reject(error));
@@ -39,7 +42,9 @@ describe("#2295 a hub guard that refused after the managed commit", () => {
     expect(JSON.stringify(failure)).not.toContain("premature review");
   });
 
-  test("two further guards from the same path carry their own text, each bounded and sanitized", async () => {
+  // The receipt's own rendering, guard by guard. That the production guards arrive here through Tasks.done is shown in
+  // test/task-worktree-guard-2295.test.ts, which files a real managed handoff for each.
+  test("the receipt renders any guard's text, bounds a long one, and keeps the detail from a handler that did not verify the owner", async () => {
     const { call } = rig();
     for (const text of ["task #1411: its check is still running; its result comes as a task message", "task #1411: review changed during re-file; retry on current work"]) {
       const receipt = await call(PostEffectFailure.completionRefused(new HubGuardRefusal(text)));
@@ -51,6 +56,9 @@ describe("#2295 a hub guard that refused after the managed commit", () => {
     const detail = receipt.split(`${POST_EFFECT_CAUSE_TEXT["completion-refused"]}. `)[1]?.slice(0, -1);
     expect(detail?.length).toBe(512);
     expect(detail).toContain(" [...truncated...] ");
+    // Only Tasks can say that the caller still owns a public task on a public turn; without that the detail is for the receipt alone.
+    expect(PostEffectFailure.completionRefused(new HubGuardRefusal("task #1411: refused")).ownerDetail).toBeUndefined();
+    expect(PostEffectFailure.completionRefused(new HubGuardRefusal("task #1411: refused"), true).ownerDetail).toBe("task #1411: refused");
   });
 
   test("an arbitrary failure on the same path stays withheld and names no cause", async () => {

@@ -6330,12 +6330,14 @@ export class Tasks {
           // #2295: each refusal keeps its own static fragment, so the refusal inventory can read the site (a shared `text` variable made it dynamic).
           throw PostEffectFailure.completionRefused(error instanceof HubGuardRefusal
             ? new HubGuardRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`)
-            : new PreEffectToolRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`));
+            : new PreEffectToolRefusal(`PR #${row.sdlc.pr} at ${handoff.commit}. Read hub_task_pr for the recorded head. ${error.message}`), true);
         }
         // #2295 AC5: the guard text names the task and its checks. A row or turn that is private by now shows what it showed before the guard
         // type existed: the bare error, which a Pi receipt withholds.
         if (error instanceof HubGuardRefusal && !open) throw error;
-        throw PostEffectFailure.completionRefused(error);
+        // A refusal raised before the guard type existed keeps its receipt detail as before; only a row and turn verified public here may
+        // also show it to a handler that feeds model input (the local worker read a privacy flag from before this call).
+        throw PostEffectFailure.completionRefused(error, open);
       }
       throw error;
     }

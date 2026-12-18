@@ -6417,11 +6417,17 @@ cause's fixed wording. For `completion-refused` after a managed commit, the
 calling Pi session also receives the hub's sanitized refusal, capped at 512
 UTF-16 code units. Longer explanations keep the start and end around a
 `[...truncated...]` marker so the caller can see the corrective action at the
-end. The local worker continues to show the fixed wording. For either short
+end. The local worker's answer becomes model input, so it adds the same
+refusal after the fixed wording only when the board, read at the refusal,
+shows the caller owning a task that is not private on a turn that is not
+private. A task or turn that turned private while the call ran gets the fixed
+wording alone, as does every other cause. For either short
 or long refusals, Pi writes only the registered tool name (`unknown` for an
 unregistered name) and cause code to `hub.log`. The receipt detail stays out
 of the log.
-Everything else renders and logs as `withheld`. The codes are `commit-push-failed`,
+In a Pi receipt everything else renders and logs as `withheld`. The local
+worker has no receipt: an error without a cause code reaches its model as the
+error's own message, as before. The codes are `commit-push-failed`,
 `authority-changed`, `origin-changed`, `pr-identity-unavailable`,
 `completion-refused`, `check-commit-failed`, `check-unavailable`,
 `check-runner-busy` and `check-runner-refused`. A catch that wraps an error
