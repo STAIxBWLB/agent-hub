@@ -185,7 +185,12 @@ For `STAIxBWLB/agent-hub`, a per-project `.agenthub/sdlc.toml` may set `mode = "
 
 A person records ids and a claimed local receipt with `ahub sdlc record 12 '{"repo":"owner/repo","issue":109,"pr":325,"localHead":"<full SHA>","localResult":"passed","stage":"build"}'`. The task owner, current reviewer and person have the bounded `hub_sdlc_record` tool; it accepts no remote bodies or external-check results. AREV is not a peer and has no hub tools: the hub applies AREV's verdict and reviewed head from the ledger. `ahub review 12 approved --head <full SHA>` rechecks current evidence before approval. Changes requested does not require green CI.
 
-`ahub sdlc status` lists bounded local projections without polling every remote PR. With no task it lists the unsettled tasks (`proposed`, `in_progress`, `in_review`, `changes_requested`) and the tasks of a release train that is neither shipped nor dropped, at most 100, and names how many settled tasks it hides (#1856); `ahub sdlc status --all` keeps the earlier view, the first 100 tasks by id. `ahub sdlc explain 12` or `status 12` performs a fresh structured readback, open to any agent as a public view (private tasks stay stubs), with no remote body retention. Shared console/dashboard projections explicitly show unknown external evidence; they do not certify freshness from cached data. Default task rows and contracts remain unchanged when off.
+`ahub sdlc status` without a task ID lists up to 100 local results in task ID order, without polling each remote PR. Both views exclude backlog tasks.
+
+- In the console, the default list includes unsettled tasks (`proposed`, `in_progress`, `in_review`, `changes_requested`) and tasks on release trains that have neither shipped nor been dropped (#1856). The JSON field `hiddenSettled` counts settled tasks excluded by this filter. Use `ahub sdlc status --all` for the first 100 eligible tasks, including settled ones.
+- An agent's public view already includes settled tasks in the first 100 and omits `hiddenSettled`. Private tasks appear as stubs.
+
+`ahub sdlc status <task>` and `ahub sdlc explain <task>` look up that task directly, even beyond the first 100. They request a fresh structured readback without retaining remote bodies. Public privacy rules still apply. Shared console and dashboard views mark unknown external evidence explicitly. Cached data cannot certify freshness. Default task rows and contracts remain unchanged when off.
 
 # Spec acceptance (#481 S1)
 
