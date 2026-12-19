@@ -65,6 +65,16 @@ export function activeReviewStop(task: Task): ReviewStop | undefined {
   return active;
 }
 
+/** The board disposition and the review checkout's decision are independent. */
+export function roundsAction(task: Task, board: boolean): string {
+  const pr = board ? activeReviewStop(task)?.pr : task.sdlc?.pr;
+  const release = board ? `The person releases the board hold with ahub task escalate ${task.id}.` : "";
+  if (pr === undefined) return release;
+  // The supported core 2 entry point exports roundSignal but not its decisionCommand formatter.
+  const action = `In the review checkout the person runs arev decide --pr ${pr} with --as set to redesign, narrow, split or continue and --rationale set to the reason.`;
+  return board ? `${release} If AREV also holds the PR, a separate decision is required. ${action}` : action;
+}
+
 export function stopDecision(task: Task, rounds: HubRounds | undefined): ReviewControl | undefined {
   if (!rounds || !(rounds.stop || rounds.latched) || activeReviewStop(task)) return;
   const head = task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead;

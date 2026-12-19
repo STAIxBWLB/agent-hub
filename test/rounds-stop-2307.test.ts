@@ -7,7 +7,7 @@ import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { HUB, USER } from "../src/hub/envelope.ts";
 import { BasePeer } from "../src/hub/peers.ts";
-import { activeReviewStop } from "../src/hub/review-stop.ts";
+import { activeReviewStop, roundsAction } from "../src/hub/review-stop.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import type { HubRounds, LedgerOutcome } from "../src/hub/review-ledger.ts";
@@ -95,10 +95,13 @@ test("#2307 a latched round stop survives restart and releases only on explicit 
     headOf: () => HEAD,
     baseOf: async () => HEAD,
   });
+  expect(() => reviewer.retry(board.get(1)!)).toThrow("ahub task escalate 1");
   reviewer.pass();
   await reviewer.stop();
   expect(runs).toBe(0);
   expect(notices.some(line => line.includes("rounds stop is latched"))).toBe(true);
+  expect(notices.find(line => line.includes("rounds stop is latched"))).toContain("ahub task escalate 1");
+  expect(notices.find(line => line.includes("reason: rounds"))).toContain("arev decide --pr 7");
 
   // A generic person review reopen does not dispose of the stop either.
   await tasks.review(USER, 1, "changes_requested", "person reopened the review", undefined, HEAD);
@@ -187,4 +190,21 @@ test("#2307 a filing made for another PR cannot authorize release after relinkin
   await expect(tasks.escalate(USER, 1)).rejects.toThrow("file the current head");
   expect(activeReviewStop(board.get(1)!)).toEqual(stop);
   expect(board.get(1)!.history.some(h => h.reviewRelease)).toBe(false);
+});
+
+test("#2307 a conductor cannot report success for a person-held escalation", async () => {
+  const { tasks, board, notices } = await rig({ round: 4, changesRequested: 4, stop: true, blockingIds: 2, paths: [] });
+  const held = await reject(tasks, 1);
+  await expect(tasks.escalate("codex", 1, undefined, undefined, true)).rejects.toThrow("ahub task escalate 1");
+  expect(board.get(1)!.history).toEqual(held.history);
+  expect(notices.find(line => line.includes("reason: rounds"))).toContain("ahub task escalate 1");
+});
+
+test("#2307 a ledger-only stop names the PR decision without asking to release a board hold", async () => {
+  const { board } = await rig({ round: 4, changesRequested: 4, stop: false, latched: true, blockingIds: 2, paths: [] });
+  const action = roundsAction(board.get(1)!, false);
+  expect(action).toContain("arev decide --pr 7");
+  expect(action).toContain("--as");
+  expect(action).toContain("--rationale");
+  expect(action).not.toContain("ahub task escalate");
 });
