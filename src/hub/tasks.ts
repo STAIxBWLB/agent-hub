@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
@@ -43,12 +44,13 @@ import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type TestIntegrity } from "./test-integrity.ts";
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
-import { deriveRiskTier, riskLine, riskMinimum, riskPlanFloor, riskView, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
+import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor, riskView, verifiesHighChange, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
+import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
 import { completePlanInventory, planDrift, planConformance, planConformanceBlockers, planFingerprint, type PlanConformance } from "./plan-conformance.ts";
 import { cleanCostPlan, costMetrics, CostScopeError, type CostPlan, type ReviewCost } from "./cost-governance.ts";
 import { qualifiedTitleRepos, siblingTitleRefs, specRefs } from "./spec-read.ts";
@@ -68,8 +70,8 @@ import { readMergeQueue, type DeliveryTask, type MergeQueue } from "./sdlc-queue
 import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMergeGates, guardedMerge, mergeModeFor, mergeView, readAdoptMergeEvidence, requiredChecksFor, type MergeView } from "./sdlc-merge.ts";
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
-import type { HubReviewRecord, HubRounds } from "./review-ledger.ts";
-import { personOrConductor, CONDUCTOR_RUN, type PersonStepPorts } from "./sdlc-person-step.ts";
+import { LedgerRefusal, type HubReviewRecord, type HubRounds } from "./review-ledger.ts";
+import { personOrConductor, personStepGrant, CONDUCTOR_RUN, type PersonStepGrant, type PersonStepPorts } from "./sdlc-person-step.ts";
 import { AREV_REVIEWER, arevApproval, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
@@ -123,6 +125,7 @@ import { ADAPTERS, definitionOf, familyOf, type ProjectAdapterCatalog } from "..
 import { nextSweep, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord, type OfflineEpisode } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
 import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcReceipt, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
+import { lifecycleDisplay } from "./lifecycle-display.ts";
 import { SkillObserver } from "./skill-observer.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
 import { StudyDomain, type StudyHost } from "./tasks-study.ts";
@@ -1597,7 +1600,7 @@ export class Tasks {
       ...(plannerBinding?.plannerReason && ["rotation", "named", "kept", "none"].includes(plannerBinding.plannerReason) ? { plannerReason: plannerBinding.plannerReason } : {}),
       ...(ownerBinding?.reason && TASK_MOVE_REASONS.includes(ownerBinding.reason) ? { ownerReason: ownerBinding.reason === "manual" && ownerBinding.event === "reassigned" && ownerBinding.by !== HUB ? "named" : ownerBinding.reason } : {}),
       ...(reviewerBinding?.reviewerReason && ["rotation", "implementer skip", "unavailable skip", "same-family fallback"].includes(reviewerBinding.reviewerReason) ? { reviewerReason: reviewerBinding.reviewerReason } : reviewerBinding?.event === "reviewer changed" && reviewerBinding.reason === "manual" ? { reviewerReason: "named" } : {}),
-      ...(history.some(h => h.by === USER && h.planDeparture) ? { planDepartureAccepted: true } : {}) };
+      ...(history.some((_, index) => this.departures.valid(task, index)) ? { planDepartureAccepted: true } : {}) };
     if (this.isPii(task)) return { ...rest, arevGate: PRIVATE_AREV_NOTE, actualDates: actualTaskDates(task), refs: {}, plan: {}, ...(task.sdlc ? { sdlc: { stage: stageDefinition(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.stage)?.base ?? "unknown" } } : {}), title: "[pii]", detail: "[pii]" };
     if (rest.sdlc?.redFirst && !this.publicMetadataText(JSON.stringify(rest.sdlc.redFirst))) {
       const { redFirst: _withheld, ...receipt } = rest.sdlc; rest.sdlc = receipt;
@@ -1643,7 +1646,7 @@ export class Tasks {
     const publicSymbols = codeSymbols && symbolRepository ? publicTaskCodeSymbols(codeSymbols, this.reviewHead(task), symbolRepository.key, this.publicMetadataText) : undefined;
     const handedOff = this.d.board.handoffOrigin(task.id);   // #604: where another project's handoff came from; two ids, never text
     const wait = taskWait(task), waitEntry = wait ? history.findLast(h => h.wait) : undefined;
-    return { ...rest, ...(wait && waitEntry ? { wait: { until: wait.until, by: wait.by, at: wait.at, passed: wait.until <= (this.d.now?.() ?? Date.now()), ...(waitEntry.note ? { reason: screenHistoryText(waitEntry.note, "wait reason", waitEntry.withheld) } : {}) } } : {}), ...(claimBindings ? { claims: claimBindings } : {}), ...(currentSpecReport ? { specReport: currentSpecReport } : {}), ...(approvalBinding(task) ? { approval: approvalBinding(task) } : {}), ...(handedOff ? { handoffOrigin: { projectId: handedOff.projectId, peer: handedOff.peer, ...(handedOff.originTask === null ? {} : { task: handedOff.originTask }) } } : {}), ...(publicSymbols ? { codeSymbols: publicSymbols } : {}), ...(current.length ? { findings: findingTally(current) } : {}), ...(cancelled ? { cancelled: { ...cancelled, reason: screenHistoryText(cancelled.reason, "cancellation", cancelled.withheld), ...(cancelled.supersededBy ? { supersededBy: screenHistoryText(cancelled.supersededBy, "supersession", cancelled.withheld) } : {}) } } : {}), ...(external && this.nameable(external.url) ? { external } : {}), actualDates: actualTaskDates(task), ...(((this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.sdlc?.config().workflow === "gsd-lite") ? { lifecycle: sdlcStatus(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc, undefined, this.workflowView(task), undefined, sets, task.refs.commit) } : {}), title, detail, history: publicHistory };
+    return { ...rest, ...(!isClosedTaskState(task.state) ? { planningRevision: task.planningRevision ?? 0 } : {}), ...(wait && waitEntry ? { wait: { until: wait.until, by: wait.by, at: wait.at, passed: wait.until <= (this.d.now?.() ?? Date.now()), ...(waitEntry.note ? { reason: screenHistoryText(waitEntry.note, "wait reason", waitEntry.withheld) } : {}) } } : {}), ...(claimBindings ? { claims: claimBindings } : {}), ...(currentSpecReport ? { specReport: currentSpecReport } : {}), ...(approvalBinding(task) ? { approval: approvalBinding(task) } : {}), ...(handedOff ? { handoffOrigin: { projectId: handedOff.projectId, peer: handedOff.peer, ...(handedOff.originTask === null ? {} : { task: handedOff.originTask }) } } : {}), ...(publicSymbols ? { codeSymbols: publicSymbols } : {}), ...(current.length ? { findings: findingTally(current) } : {}), ...(cancelled ? { cancelled: { ...cancelled, reason: screenHistoryText(cancelled.reason, "cancellation", cancelled.withheld), ...(cancelled.supersededBy ? { supersededBy: screenHistoryText(cancelled.supersededBy, "supersession", cancelled.withheld) } : {}) } } : {}), ...(external && this.nameable(external.url) ? { external } : {}), actualDates: actualTaskDates(task), ...(((this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.sdlc?.config().workflow === "gsd-lite") ? { lifecycle: this.displayLifecycle(task, sdlcStatus(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc, undefined, this.workflowView(task), undefined, sets, task.refs.commit)) } : {}), title, detail, history: publicHistory };
   }
 
   /** Console results expose direct approval and delivery holds, not just the chosen peer ids. */
@@ -2037,16 +2040,25 @@ export class Tasks {
   }
 
   /** #2248: the one conductor whose person-instructed `ahub sdlc` step is running in this async chain. Nothing else (a tool call, another request) sees it. */
-  private readonly instructedStep = new AsyncLocalStorage<PeerId>();
-  /** The person, or the configured conductor inside its own person-instructed step. */
-  isPerson(by: PeerId): boolean { return by === USER || this.instructedStep.getStore() === by; }
+  private readonly instructedStep = new AsyncLocalStorage<PersonStepGrant>();
+  /** The person, or the configured conductor inside its own person-instructed step, while that step's grounds still hold (#2279). */
+  isPerson(by: PeerId): boolean { if (by === USER) return true; const grant = this.instructedStep.getStore(); return grant !== undefined && grant.by === by && grant.current(); }
   /** #2248: runs one person-instructed step. The person runs it as is. The conductor gets the person's authority for this call chain only, and its own id stays the actor. */
   async conductorStep<T>(by: PeerId, step: string, command: string, run: () => Promise<T>): Promise<T> {
-    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(by, run);
+    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(personStepGrant(by, this.personStepPorts, step, command), run);
+  }
+
+  /** #2279: a recheck inside a running step. When the grant that admitted this chain ended, a role the caller still holds cannot stand in for it. */
+  private recheckStepGrant(by: PeerId): void {
+    const grant = this.instructedStep.getStore();
+    if (grant === undefined || grant.by !== by || grant.current()) return;
+    // refusal:by-design human-authority: the person's grant ended during the step and only the person can start it again in a terminal.
+    throw new PreEffectToolRefusal(`the conductor's grant to ${grant.step} ended while it ran; ask the person to run ${grant.command} in a terminal`);
   }
 
   private planningAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
     requireLocalTaskPeer(by);
+    this.recheckStepGrant(by);
     if (!this.isPerson(by) && (!this.d.roles?.[by]?.includes("planner") || task !== undefined && !this.taskPlanner(task).includes(by))) throw new PreEffectToolRefusal(`planning requires a person or configured planner role${task ? "; only the task's effective planner may act" : ""}`);
   }
 
@@ -3975,9 +3987,9 @@ export class Tasks {
   evidenceRecord(...args: Parameters<AuditDomain["evidenceRecord"]>): ReturnType<AuditDomain["evidenceRecord"]> { return this.audit.evidenceRecord(...args); }
 
   /**
-   * #901: the person's verdict on one declared claim of a document plan, with the model label they say produced it. Person only (an agent's word on its own claim is no verdict, and task
-   * approval never supplies one). The claim is named by its 1-based slot in the task's current plan; its text is not stored, sent or echoed, so a PII task records the same counters and
-   * its history entry stays a stub. The entry is not a transition and moves nothing; a later verdict for the same slot supersedes the earlier one (the scorecard reads the last).
+   * #901: the person's verdict on a declared plan claim. A person can delegate a literal verdict once to the conductor (#2252).
+   * The conductor cannot judge its own work. Task approval never supplies a verdict. Store the 1-based slot without claim text.
+   * PII tasks keep the counters and a history stub. This quiet entry supersedes the previous verdict for the same slot.
    */
   recordClaimVerdict(by: PeerId, id: unknown, input: unknown): Task {
     return this.writeClaimVerdict(by, id, input);
@@ -4035,18 +4047,25 @@ export class Tasks {
   }
 
   private writeClaimVerdict(by: PeerId, id: unknown, input: unknown, verifiedSynthesis?: { boardRevision: number; taskCreated: number; taskFlowRevision: number; claimRevision: string }): Task {
-    if (by !== USER) throw new Error("only the console user may record a claim verdict");
+    const instruction = instructedExecution.getStore(), bound = instruction?.taskOperation;
+    if (bound || by !== USER) {
+      if (!instruction?.active || !bound || bound.op !== "claim_verdict" || by !== instruction.peer || by === USER
+        || id !== bound.taskId || bound.board !== this.d.board || verifiedSynthesis || conductorPeer(this.d.roles) !== by) throw new Error("only the console user or an exactly instructed conductor may record a claim verdict");
+      instruction.current();
+    }
     if (this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) throw new Error("recovery or shutdown is holding task writes");
     const task = this.need(id);
     const claims = task.plan?.claims?.length ?? 0;
     if (!claims) throw new Error(`task #${task.id} declares no plan claims: add them to its plan first`);
     const claim = parseClaimVerdict(input, claims);
+    if (bound && (claim.slot !== bound.slot || claim.verdict !== bound.verdict || claim.model !== undefined
+      || claim.modelVerdict !== undefined || claim.synthesis || task.owner === by)) throw new Error("claim does not match the instruction");
     if (claim.synthesis && !verifiedSynthesis) throw new PreEffectToolRefusal("a synthesis disposition needs current manifest validation; use ahub task claim with --manifest <manifest.json> and --disposition");
     if (claim.synthesis && (this.d.profile !== "research" || task.profile !== "research")) throw new Error("synthesis dispositions require a research task and profile");
     // Bound to the claim list it evaluated: a hash of the plan's claims (never their text), so a later replacement or reorder of the list leaves this verdict naming no claim of the new list.
     const identity = taskClaimIdentity(task, claim.slot);
     if (verifiedSynthesis) return this.d.board.recordSynthesisClaimVerdict(task.id, { ...claim, list: identity.claimRevision }, verifiedSynthesis);
-    return this.d.board.update(task.id, USER, "claim verdict", {}, undefined, { claim: { ...claim, list: identity.claimRevision } });  // no note: nothing a person typed beyond the closed fields is kept
+    return this.d.board.update(task.id, by, "claim verdict", {}, undefined, { claim: { ...claim, list: identity.claimRevision } }, bound?.revision);  // no note: nothing a person typed beyond the closed fields is kept
   }
 
   async cancel(id: unknown, by: PeerId, input: { reason: string; supersededBy?: string; expectedFlowRevision?: number }): Promise<Task> {
@@ -4295,7 +4314,7 @@ export class Tasks {
     return issues[0] ? { repo: repository, issue: issues[0] } : undefined;
   }
 
-  async groomingDigest(by: PeerId): Promise<Record<string, unknown>> { return this.backlog.groomingDigest(by); }
+  async groomingDigest(by: PeerId, projection?: "public"): Promise<Record<string, unknown>> { return this.backlog.groomingDigest(by, projection); }
 
   /**
    * #694, #723: backfill lifecycle issue links with their own bounds, run first and apart from the slow metadata reads and
@@ -4763,7 +4782,13 @@ export class Tasks {
     const task = this.need(id, false, true, true), revision = raw.revision as number;
     this.planReviewAuthority(by, task);
     if (isClosedTaskState(task.state)) throw new PreEffectToolRefusal("closed work is final");
-    if ((task.planningRevision ?? 0) !== revision) throw new PreEffectToolRefusal("planning revision changed");
+    const checkRevision = (row: Task) => {
+      const current = row.planningRevision ?? 0;
+      if (current === revision) return;
+      if (this.isPii(row)) throw new PreEffectToolRefusal("planning revision changed");
+      throw new PreEffectToolRefusal(`planning revision changed: current is ${current}. Read hub_planner_groom or hub_task_show before retrying hub_plan_review.`);
+    };
+    checkRevision(task);
     let scope: CostPlan;
     try { scope = cleanCostPlan({ ...task.plan, ...("review" in raw ? { review: raw.review } : {}), ...("ci" in raw ? { ci: raw.ci } : {}) }, { review: "review" in raw ? "" : "plan", ci: "ci" in raw ? "" : "plan" }); }
     catch (error) { throw new PreEffectToolRefusal(error instanceof CostScopeError ? error.message : "invalid review or CI cost scope"); }
@@ -4784,7 +4809,8 @@ export class Tasks {
     this.plannerWriteAuthority(by);
     const observed = this.need(task.id, false, true, true);
     this.planReviewAuthority(by, observed);
-    if (observed.history.length !== flow || (observed.planningRevision ?? 0) !== revision) throw new PreEffectToolRefusal("plan review changed during readback");
+    checkRevision(observed);
+    if (observed.history.length !== flow) throw new PreEffectToolRefusal("plan review changed during readback");
     const identity = this.planIssueIdentity(observed);
     if (identity?.issue && this.isPii(observed)) throw new PreEffectToolRefusal("private issue plan review readback unavailable");
     const issue = identity?.repo && identity.issue ? await readPlanIssueMetadata(identity.repo, identity.issue, this.d.sdlc?.gh ?? sdlcGh) : undefined;
@@ -4793,9 +4819,10 @@ export class Tasks {
     this.plannerWriteAuthority(by);
     const current = this.need(task.id, false, true, true);
     const authorship = this.planReviewAuthority(by, current), conductorRun = by !== USER && this.isPerson(by);
-    if (current.history.length !== flow || (current.planningRevision ?? 0) !== revision) throw new PreEffectToolRefusal("plan review changed during readback");
+    checkRevision(current);
+    if (current.history.length !== flow) throw new PreEffectToolRefusal("plan review changed during readback");
     let updated = this.d.board.update(current.id, by, "plan reviewed", { ...(Object.keys(scope).length ? { plan: { ...current.plan, ...scope } } : {}), sdlc: { ...current.sdlc, stage: current.sdlc?.stage ?? lifecycleStage(config, "plan"),
-      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}) }, flow);
+      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}), ...(conductorRun ? { personStep: { instructed: true as const } } : {}), personStepSubject: { kind: "plan-review", id: planFingerprint(current.plan ?? {}) } }, flow);
     this.planReviewRequests.delete(updated.id);
     if (config.mode !== "off") updated = this.linkIssue(updated); // #694
     if (updated.state === "proposed" && !updated.owner) {
@@ -4815,15 +4842,24 @@ export class Tasks {
     const requestCheck = this.requestCheck(by);
     const spec = await this.specStageGate(by, id, input);
     requestCheck();
+    // #2279: the spec gate awaits, and a stage-only receipt returns below without hashing. A grant that ended during the gate must not fall through
+    // to a role the caller still holds (task owner or reviewer here, a planner stage in recordLifecycle).
+    this.recheckStepGrant(by);
     if (!input || typeof input !== "object" || Array.isArray(input) || !("deliverables" in input)) return this.recordLifecycle(by, id, input, undefined, spec?.carry);
     const { deliverables, ...receipt } = input as Record<string, unknown>;
     const task = this.need(id, false, true);
+    // The lifecycle call admits a planner for a stage-only receipt, so this rule is what keeps a non-owner planner from committing records it never hashed.
     if (!this.isPerson(by) && by !== task.owner && by !== task.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
     const claims = this.deliverableClaims(deliverables, task);
     const records = await this.hashClaims(claims, task, true);
     requestCheck();
     const current = this.need(id, false, true);
     if (current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed while its deliverables were hashed; record them again");
+    // #2279: the grant that admitted this request can end while the hub hashes, as a conductor role removed mid-step does. The claims are stripped
+    // before the await, so the lifecycle call would otherwise admit the peer by another arm (a planner stage) and commit the passed records.
+    this.recheckStepGrant(by);
+    // No owner rule is repeated here: any reassignment during the hash appends history, and the comparison above already refuses that row. Measured by
+    // mutating the rule to `false`, which left every case green.
     return this.recordLifecycle(by, id, receipt, records, spec?.carry);
   }
 
@@ -4859,9 +4895,10 @@ export class Tasks {
     const suppliedHead = !!input && typeof input === "object" && (input as { reviewedHead?: unknown }).reviewedHead !== undefined;
     const artifactChanged = next.repo !== task.sdlc?.repo || next.pr !== task.sdlc?.pr;
     if (next.reviewedHead !== undefined && (next.reviewedHead !== task.sdlc?.reviewedHead || (suppliedHead && artifactChanged))) this.mine(task, by, "reviewer", true);
-    const departure = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
+    const departure = task.history.findLast((_, index) => this.departures.valid(task, index))?.planDeparture;
     const invalidatesDeparture = !!departure && (artifactChanged || next.localHead !== task.sdlc?.localHead && next.localHead !== undefined && next.localHead !== departure.head || next.reviewedHead !== task.sdlc?.reviewedHead && next.reviewedHead !== undefined && next.reviewedHead !== departure.head);
-    const recorded = this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}) });
+    const conductorRun = by !== USER && this.isPerson(by);
+    const recorded = this.commitSpecCarry(by, specCarry, task.id, by, "lifecycle", { sdlc: next }, undefined, { ...this.planObservation({ ...task, sdlc: next }), ...(invalidatesDeparture ? { planDepartureInvalidated: true } : {}), ...(deliverables ? { deliverables } : {}), ...(conductorRun ? { personStep: { instructed: true as const } } : {}), ...(this.isPerson(by) && next.stage ? { personStepSubject: { kind: "record", id: next.stage } } : {}) });
     this.watchCi(recorded);
     return recorded;
   }
@@ -5242,6 +5279,7 @@ export class Tasks {
     };
     if (this.isPii(task)) return refuse("private task: a person merges");
     if (mode === "off") return refuse("auto_merge is off for this repository");
+    if (isVerifierFiling(task)) return refuse("verification card only: request the merge on the approved change task");
     if (this.mergesInFlight.has(task.id)) return refuse("a merge check for this task is already running");
     const previous=task.sdlc?.merge;
     if(previous && !(opts.trigger==="command" && previous.state==="not_merged") && previous.repo===task.sdlc?.repo && previous.pr===task.sdlc.pr && previous.head===task.sdlc.reviewedHead)
@@ -5369,7 +5407,9 @@ export class Tasks {
     // A bounded old-attempt fact remains history even after a relink or privacy/authority change. No remote prose or branch name is retained.
     const note=JSON.stringify(record);
     if(allowed) {
-      if(JSON.stringify(now.sdlc!.merge)!==note)this.d.board.update(id,HUB,"merge result",{sdlc:{...now.sdlc!,merge:record}},note);
+      if(JSON.stringify(now.sdlc!.merge)!==note)this.d.board.update(id,HUB,"merge result",{sdlc:{...now.sdlc!,merge:record}},note,
+        by === USER && record.cleanup === "not_started" && record.ownerNotice === "not_started"
+          ? { personStepSubject: { kind: "merge", id: record.repo.toLowerCase() + "#" + record.pr + "@" + record.head } } : {});
     } else if(!now.history.some(h=>h.by===HUB && h.event==="merge result (detached)" && h.note===note)) {
       this.d.board.update(id,HUB,"merge result (detached)",{},note,{...(this.isPii(now)||this.d.privateTurn?.(by)?{withheld:true}:{})});
     }
@@ -5422,7 +5462,7 @@ export class Tasks {
   /** After an approving verdict, never blocking or failing it: the check runs on a later tick and reports through a notice. `after` (the verdict mirror) settles first, so the review lands before the PR can merge. */
   private autoMerge(task: Task, after?: Promise<void>): void {
     try {
-      if (!task.sdlc?.repo || !task.sdlc.pr || mergeModeFor(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.repo) === "off") return;
+      if (isVerifierFiling(task) || !task.sdlc?.repo || !task.sdlc.pr || mergeModeFor(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.repo) === "off") return;
       const label = `#${task.id}`;
       // Promise.resolve().then also catches a synchronous throw, which would otherwise escape a microtask.
       void Promise.resolve(after).then(() => this.guardedMerge(HUB, task.id, { trigger: "review" })).catch(() => this.releaseNotice(`task ${label}: auto-merge check unavailable`));
@@ -5446,7 +5486,7 @@ export class Tasks {
   private readonly planReads = new Map<number, { identity: string; evidence: PrEvidence }>();
   // ponytail: consent expires on restart because a refused readback cannot first mutate the task's history.
   // A durable host observation journal can retain safe consent across lifetimes without reviving pending invalidations.
-  private readonly departureGeneration = crypto.randomUUID();
+  private readonly departures = new PlanDepartures();
   private readonly invalidatedPlanDepartures = new Set<number>();
   private readonly observedPlans = new Map<number, NonNullable<HistoryEntry["planObservation"]>>();
   private planIdentity(task: Task): string {
@@ -5470,9 +5510,14 @@ export class Tasks {
   private validPlanDepartures(task: Task): NonNullable<HistoryEntry["planDeparture"]>[] {
     const invalidated = task.history.findLastIndex(h => h.planDepartureInvalidated && !h.planDeparture);
     if (this.invalidatedPlanDepartures.has(task.id)) return [];
-    const latest = task.history.findLastIndex(h => h.by === USER && h.event === "plan departure accepted" && h.planDeparture);
-    return latest > invalidated && task.history[latest]!.planDeparture!.generation === this.departureGeneration
-      && task.history[latest]!.planDeparture!.scope === this.planScopeIdentity(task) ? [task.history[latest]!.planDeparture!] : [];
+    const latest = task.history.findLastIndex(h => h.planDeparture !== undefined);
+    if (latest <= invalidated || !this.departures.valid(task, latest)) return [];
+    const { by, planDeparture } = task.history[latest]!;
+    if (by !== USER && (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by))) {
+      this.invalidatedPlanDepartures.add(task.id);
+      return [];
+    }
+    return planDeparture && planDeparture.scope === this.planScopeIdentity(task) ? [planDeparture] : [];
   }
   /**
    * #1403 A2: whether this PR needs a recorded security pass, from the same complete file inventory plan conformance reads. The record is the latest one on a verdict of this task, bound to the head it
@@ -5503,11 +5548,19 @@ export class Tasks {
     // #1741: riskView answers undefined without a receipt for this head, so skip the whole-board card read. A task list renders one view per row.
     if (!task.sdlc?.risk || task.sdlc.risk.head !== head) return undefined;
     const repo = task.sdlc?.repo ?? task.refs.repo;
-    const cards = riskMinimum(task.sdlc.risk.tier).verifier ? (readRiskCards?.() ?? this.d.board.riskCards()) : [];
-    return riskView(task.sdlc.risk, cards, { ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
+    const verificationOnly = this.verificationOnly(task, head);
+    const cards = !verificationOnly && riskMinimum(task.sdlc.risk.tier).verifier ? (readRiskCards?.() ?? this.d.board.riskCards()) : [];
+    return riskView(task.sdlc.risk, cards, { verificationOnly, pr: task.sdlc.pr, ...(repo ? { repo } : {}), ...(task.refs.branch ? { branch: task.refs.branch } : {}), head, implementer: task.owner });
+  }
+  // Keep the tier on the filing. A withdrawn or superseded subject restores ordinary gates.
+  private verificationOnly(task: Task, head?: string): boolean {
+    if (!isVerifierFiling(task) || !head || task.sdlc?.risk?.head !== head || this.isPii(task)) return false;
+    return this.d.board.riskSubjects(head).some(subject => !this.isPii(subject) && verifiesHighChange(task, subject, head));
   }
   private planReport(task: Task, evidence?: PrEvidence) {
-    const rawReport = planConformance(this.isPii(task) ? undefined : this.planPaths(task), this.isPii(task) ? undefined : evidence, this.planPaths(task, "out_of_scope") ?? task.plan?.out_of_scope);
+    const rawReport: PlanConformance = this.verificationOnly(task, evidence?.head) && completePlanInventory(evidence)
+      ? { state: "covered", head: evidence?.head, outside: [], untouched: [] }
+      : planConformance(this.isPii(task) ? undefined : this.planPaths(task), this.isPii(task) ? undefined : evidence, this.planPaths(task, "out_of_scope") ?? task.plan?.out_of_scope);
     const safe = [...rawReport.outside, ...rawReport.untouched].every(path => this.publicMetadataText(path));
     const report: PlanConformance = safe ? rawReport : { state: "unknown", head: rawReport.head, outside: [], untouched: [] };
     const fingerprint = planFingerprint(task.plan ?? {});
@@ -5522,14 +5575,14 @@ export class Tasks {
     if ((this.d.sdlc?.config().mode ?? "off") === "off" || !evidence || this.isPii(task) || !task.sdlc?.repo || !task.sdlc.pr) return;
     if (this.planReads.size >= 256 && !this.planReads.has(task.id)) this.planReads.delete(this.planReads.keys().next().value!);
     this.planReads.set(task.id, { identity: this.planReadIdentity(task), evidence });
-    const accepted = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
+    const accepted = task.history.findLast((_, index) => this.departures.valid(task, index))?.planDeparture;
     if (accepted && evidence.pathsComplete === true && JSON.stringify([...accepted.paths].sort()) !== JSON.stringify([...evidence.paths].sort())) this.invalidatedPlanDepartures.add(task.id);
     this.capturePlanHead(task, evidence.head);
   }
   private capturePlanHead(task: Task, head: string): void {
     if ((this.d.sdlc?.config().mode ?? "off") === "off" || this.isPii(task) || !task.sdlc?.repo || !task.sdlc.pr) return;
     if (this.planReads.get(task.id)?.evidence.head !== head) this.planReads.delete(task.id);
-    const accepted = task.history.findLast(h => h.by === USER && h.planDeparture)?.planDeparture;
+    const accepted = task.history.findLast((_, index) => this.departures.valid(task, index))?.planDeparture;
     if (accepted && (accepted.head !== head || accepted.repo !== task.sdlc.repo || accepted.pr !== task.sdlc.pr)) this.invalidatedPlanDepartures.add(task.id);
     if (!task.history.some(h => h.planObservation?.repo === task.sdlc?.repo && h.planObservation?.pr === task.sdlc?.pr)
       && (!this.observedPlans.has(task.id) || this.observedPlans.get(task.id)?.repo !== task.sdlc.repo || this.observedPlans.get(task.id)?.pr !== task.sdlc.pr)) {
@@ -5542,32 +5595,61 @@ export class Tasks {
   private planObservation(task: Task): Pick<HistoryEntry, "planObservation" | "planDepartureInvalidated"> {
     if ((this.d.sdlc?.config().mode ?? "off") === "off") return {};
     const observation = this.observedPlans.get(task.id);
-    const lastAcceptance = task.history.findLastIndex(h => h.by === USER && h.planDeparture);
+    const lastAcceptance = task.history.findLastIndex((_, index) => this.departures.valid(task, index));
     return {
       ...(observation && observation.repo === task.sdlc?.repo && observation.pr === task.sdlc?.pr
         && !task.history.some(h => h.planObservation?.repo === observation.repo && h.planObservation.pr === observation.pr) ? { planObservation: observation } : {}),
       ...(this.invalidatedPlanDepartures.has(task.id) && !task.history.slice(lastAcceptance + 1).some(h => h.planDepartureInvalidated) ? { planDepartureInvalidated: true as const } : {}),
     };
   }
-  async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown): Promise<Task> {
-    const actor = personOrConductor(by, this.personStepPorts, "accept a plan departure", "ahub sdlc accept-departure <task> <head> <reason...>");
+  async acceptPlanDeparture(by: PeerId, id: unknown, head: unknown, reason: unknown, currentSession?: () => void): Promise<Task> {
+    const authority = departureAuthority(by, this.personStepPorts, currentSession);
+    const actor = authority();
+    // refusal:by-design human-authority: only the dedicated control operation holds a live session.
+    if (actor === "conductor" && !currentSession) throw new PreEffectToolRefusal("departure acceptance requires the conductor session, use ahub sdlc accept-departure in that session");
     if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head) || typeof reason !== "string" || !reason.trim() || reason.length > 2048) throw new PreEffectToolRefusal("departure acceptance requires a full head and a bounded reason");
     const initial = this.need(id, false, true), identity = this.planIdentity(initial), scope = this.planScopeIdentity(initial), history = initial.history.length;
-    const valid = () => { const now = this.need(id, false, true); if (isClosedTaskState(now.state) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length) throw new PreEffectToolRefusal("task changed during departure readback"); return now; };
+    const valid = () => {
+      authority();
+      const now = this.need(id, false, true);
+      if (isClosedTaskState(now.state) || this.isPii(now) || identity !== this.planIdentity(now) || scope !== this.planScopeIdentity(now) || history !== now.history.length)
+        throw new PreEffectToolRefusal("task changed during departure readback");
+      return now;
+    };
     if (this.isPii(initial)) throw new PreEffectToolRefusal("private PR file evidence is unavailable; amend the private plan instead");
     const read: SdlcGh = (args, timeout, cwd, cap) => { valid(); return (this.d.sdlc?.gh ?? sdlcGh)(args, timeout, cwd, cap); };
     const evidence = initial.sdlc && await readSdlcPr(initial.sdlc, read); valid();
     if (!evidence || completePlanInventory(evidence) === undefined) throw new PreEffectToolRefusal("complete PR file inventory unknown");
-    if (evidence.head !== head) throw new PreEffectToolRefusal("departure acceptance head is not the current PR head");
+    const checkHead = (observed?: string) => {
+      if (observed !== head) throw new PreEffectToolRefusal("departure acceptance head is not the current PR head");
+    };
+    checkHead(evidence.head);
     if (this.planReport(initial, evidence).state !== "departure") throw new PreEffectToolRefusal("current plan conformance is not a known departure; amend unknown scope or coverage first");
     const note = sanitize(reason.replace(/\s+/g, " ").trim());
-    const withheld = await this.withholds("note", note, initial); const current = valid();
+    const withheld = await this.withholds("note", note, initial);
+    // Screening can await a model. Check the remote head again after that wait.
+    const observed = actor === "conductor" ? await readSdlcPrHead(initial.sdlc!, read) : evidence.head;
+    const current = valid();
+    checkHead(observed);
     this.capturePlanRead(current, evidence);
-    const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current),
-      planDeparture: { generation: this.departureGeneration, scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] } });
+    const next = this.d.board.update(current.id, by, "plan departure accepted", {}, actor === "conductor" ? note + CONDUCTOR_RUN : note, { withheld: withheld || undefined, ...this.planObservation(current), ...(actor === "conductor" ? { personStep: { instructed: true as const } } : {}), personStepSubject: { kind: "departure-accept", id: `${current.sdlc!.repo}#${current.sdlc!.pr}@${head}` },
+      planDeparture: this.departures.issue(current, by, { scope, repo: current.sdlc!.repo!, pr: current.sdlc!.pr!, head, revision: current.history.findLast(h => h.planRevision)?.planRevision?.revision ?? 0, fingerprint: planFingerprint(current.plan ?? {}), paths: [...evidence.paths] }) }, history);
     this.invalidatedPlanDepartures.delete(current.id);
     return next;
   }
+  private displayLifecycle(task: Task, status: SdlcStatus, attempted = false, live?: PrEvidence): SdlcStatus {
+    if (this.isPii(task)) return status;
+    const decision = task.history.findLast(h => h.event === "approved" || h.event === "merged outside the hub" || h.event === "done");
+    const direct = decision?.event === "done" && !task.reviewer;
+    // Adoption is a host-observed settlement, and can follow a withdrawn approval for a different head.
+    const adopted = decision?.event === "merged outside the hub";
+    const evidenceOnly = !this.isBuildTask(task) && !task.refs.branch && !task.sdlc?.pr && !task.sdlc?.localHead
+      && !task.plan?.paths?.length && ["test", "review", "summarize", "triage", "plan"].includes(task.class);
+    return lifecycleDisplay({ state: task.state, adopted, reviewRequired: !direct,
+      approvedHead: adopted ? task.sdlc?.head : direct ? decision.requestHead : decision?.reviewedHead ?? task.sdlc?.reviewedHead,
+      latestHead: direct ? this.reviewHead(task) : task.refs.commit, evidenceOnly }, task.sdlc, status, live ? "observed" : attempted ? "unavailable" : "not_read", live);
+  }
+
   async lifecycleStatus(id: unknown, refresh = true): Promise<SdlcStatus> {
     const task = this.need(id), config = this.d.sdlc?.config() ?? sdlcConfig(undefined), identity = this.planIdentity(task);
     const valid = () => { const now = this.need(id, false, true); if (this.planIdentity(now) !== identity || now.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed during lifecycle readback"); return now; };
@@ -5586,9 +5668,9 @@ export class Tasks {
     const current = valid();
     if (this.planIdentity(current) !== this.planIdentity(task) || current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed during lifecycle readback");
     this.capturePlanRead(current, evidence);
-    return sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
+    return this.displayLifecycle(current, sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
       config.mode !== "off" ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, integrity, evalResult, this.securityView(current, evidence), this.readbackView(current, edit),
-      this.arevApproved(current, config, current.sdlc, evidence));
+      this.arevApproved(current, config, current.sdlc, evidence)), !!task.sdlc?.pr && !!task.sdlc.repo && refresh && config.mode !== "off", evidence);
   }
 
   /** #481 S1: only build work starts from an accepted spec. */
@@ -7553,6 +7635,14 @@ export class Tasks {
       ? { ...saved, reopenedWithoutReason } : saved;
     if (verdict === "approved") {
       checkLedgerCoverage(task);
+      // #2315: the record is written before the board says approved, so a contract-4 core refusing it refuses the verdict: the reviewer is told
+      // what to file and the task stays in review, never approved with no record behind it.
+      try {
+        this.recordInLedger(task, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
+      } catch (error) {
+        if (!(error instanceof LedgerRefusal)) throw error;
+        throw new PreEffectToolRefusal(`the approval is not on the board: ${error.message}; answer the ids it names, then file the verdict again with hub_review`);
+      }
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);
       this.roundsHeld.delete(task.id);
@@ -7560,7 +7650,6 @@ export class Tasks {
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
-      this.recordInLedger(next, by, "approved", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
       this.settleTriage(next);
       // #554 H4a: the first verdict is the task-model observation's outcome label; the count stays on the board.
       void this.d.taskModelSettled?.(next.id, { accepted: true, rejections: task.rejections });
@@ -7685,6 +7774,8 @@ export class Tasks {
    * #1874 V4: record a head-bound verdict in the AREV ledger through `TasksDeps.reviewLedger`. The verdict on the board stands whatever
    * happens here: a failed write is one console notice naming the cause and the next step, never a throw. A PII task, a private turn and a
    * withheld verdict write nothing, so such a head has no record and `arev gate` will not pass it.
+   * #2315: this verdict's own record is the exception: a contract-4 core refusing it is rethrown, so an approval is never left on the board
+   * without the record the gate reads.
    */
   private recordInLedger(task: Task, by: PeerId, verdict: "approved" | "changes_requested", head: string | undefined, findings: ReviewFinding[], unmet: string[], coverage: unknown, withheld: boolean, coverageUnknown: boolean): HubRounds | undefined {
     // #2004: an AREV verdict is read from the ledger, where `arev run` already wrote it; the hub never writes the same record twice.
@@ -7700,17 +7791,29 @@ export class Tasks {
     if (!coverageUnknown) queue.push(input);
     this.ledgerPending.delete(task.id);
     const failed: HubReviewRecord[] = [];
-    for (const item of queue) {
-      this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
-        try {
-          const outcome = hook(task, item);
-          if (outcome.kind === "recorded" && outcome.rounds && item === input) rounds = outcome.rounds;
-          // A skip is not a failure: it can never be recorded, so it is not queued; the reader is told once why.
-          if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
-        } catch (error) { failed.push(item); throw error; }
-      });
-    }
-    if (failed.length) this.ledgerPending.set(task.id, failed);
+    const write = (item: HubReviewRecord): void => {
+      const outcome = hook(task, item);
+      if (outcome.kind === "recorded" && outcome.rounds && item === input) rounds = outcome.rounds;
+      // A skip is not a failure: it can never be recorded, so it is not queued; the reader is told once why.
+      if (outcome.kind === "skipped") this.releaseNotice(`task #${task.id}: no AREV record for ${item.head}: ${outcome.why}`);
+    };
+    // An earlier verdict's record whose write failed is retried first, behind today's notice: its verdict is already on the board.
+    // #2315: a contract-4 refusal of today's verdict propagates, so the retry entries already collected are restored in a `finally`, never
+    // lost with the throw.
+    try {
+      for (const item of queue) if (item !== input) {
+        this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${item.head} was not written (the next verdict of this task retries it; arev record writes it by hand)`, () => {
+          try { write(item); } catch (error) { failed.push(item); throw error; }
+        });
+      }
+      if (!coverageUnknown) {
+        try { write(input); } catch (error) {
+          if (error instanceof LedgerRefusal) throw error;
+          failed.push(input);
+          this.releaseNotice(`task #${task.id}: review saved but the AREV record for ${input.head} was not written (the next verdict of this task retries it; arev record writes it by hand): ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    } finally { if (failed.length) this.ledgerPending.set(task.id, failed); }
     return rounds;
   }
 

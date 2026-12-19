@@ -128,6 +128,8 @@ Glyphs are semantic; each pairs with one role. Code uses named constants, never 
 - **Blank lines**: exactly one before each section, none after; never two in a row; no trailing blank line.
 - **Width**: on a TTY, wrap to the real terminal width. On a pipe, wrap only when `COLUMNS` is set; column caps still apply. Human output never truncates without `...` and a way to see the full value (`--json`, `--verbose` or a `show` subcommand).
 
+The opt-in `report --person-steps` view appends count and wait tables and an approval summary. JSON adds `personSteps`, with `byTask` detail only under `--by task`. A missing source is identified in `unknown` and its result is null. Existing report forms retain their output.
+
 ## Messages
 
 - Error line (stderr): `<tool>: <what failed>: <why>`. When stderr is a TTY it is prefixed with the `fail` marker (`✗ ahub: ...`); piped stderr keeps the plain form, so scripts and agents that match `<tool>: ` keep working.

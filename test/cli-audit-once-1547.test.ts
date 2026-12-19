@@ -70,3 +70,16 @@ test("an agent_cli outbox row carries the open turn only when it began by the au
     }
   }
 });
+
+test("a lost person-step receipt names the failure and recovery without leaking paths or inviting a retry", () => {
+  const { stateDir } = fixture({});
+  writeFileSync(join(stateDir, "cli-audit"), "blocked");
+  const child = Bun.spawnSync([process.execPath, "-e", 'import { recordPersonOpAudit } from "./src/cli/identity-audit.ts"; recordPersonOpAudit(process.env.AUDIT_FIXTURE, "restart", "user");'],
+    { cwd: join(import.meta.dir, ".."), env: { ...process.env, AUDIT_FIXTURE: stateDir } });
+  const warning = child.stderr.toString();
+  expect(child.exitCode).toBe(0);
+  expect(warning).toContain("EEXIST");
+  expect(warning).toContain("cli-audit");
+  expect(warning).toContain("do not repeat");
+  expect(warning).not.toContain(stateDir);
+});

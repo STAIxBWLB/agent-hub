@@ -34,6 +34,8 @@ test("agent command classification refuses all human authority and keeps ordinar
   expect(classifyPeerCommand("queue", ["list"])).toBe("allowed");
   for (const sub of ["show", "resolve", "discard"]) expect(classifyPeerCommand("queue", [sub])).toBe("conductor");
   for (const command of ["say", "status", "board", "report", "turns", "review", "remember", "help", "version", "facts", "check-path"]) expect(classifyPeerCommand(command, [])).toBe("allowed");
+  // #2336: compiling the hook writes only a cache of this install's own code under the hub home, so an agent shell (the conductor after an upgrade) may run it.
+  expect(classifyPeerCommand("check-path", ["--compile"])).toBe("allowed");
   expect(classifyPeerCommand("task", ["propose"])).toBe("allowed");
   expect(classifyPeerCommand("task", ["show"])).toBe("allowed");
   expect(classifyPeerCommand("task", ["unassign", "123"])).toBe("conductor");
@@ -55,6 +57,9 @@ test("only exact restart, upgrade, recovery and unassign forms enter the conduct
     ["upgrade", ["--yes", "--to", "not-validated-here"]], ["upgrade", ["--to", "0.18.1", "--yes", "--json"]],
     ["recovery", ["resume"]], ["recovery", ["resume", "op-1"]], ["recovery", ["--json", "abort", "op-1"]],
     ["task", ["unassign", "123"]], ["task", ["unassign", "123", "--role", "reviewer"]],
+    // Only the two handoff effects require conductor admission.
+    ["task", ["handoff", "--sync"]],
+    ["task", ["handoff", "--project", "/tmp/other", "A fixture card"]],
   ];
   for (const [command, args] of conductor) expect(classifyPeerCommand(command, args)).toBe("conductor");
 
@@ -64,8 +69,10 @@ test("only exact restart, upgrade, recovery and unassign forms enter the conduct
     ["recovery", ["resume", "op-1", "extra"]], ["recovery", ["abort", "--reason", "text"]], ["recovery", ["dispose", "op-1"]],
     ["recovery-run", ["op-1"]],
     ["backlog", ["list"]], ["release", ["list"]], ["sdlc", ["costs"]], ["sdlc", ["metrics"]],
+    ["task", ["handoff"]],
   ];
   for (const [command, args] of refused) expect(classifyPeerCommand(command, args)).toBe("console");
+  for (const flags of [[], ["--json"]]) expect(classifyPeerCommand("task", ["handoff", "--list", ...flags])).toBe("allowed");
 });
 
 test("operational request audit labels are closed and never include operands", () => {
@@ -73,6 +80,11 @@ test("operational request audit labels are closed and never include operands", (
     expect(operationalRequestLabel({ t: "conductor_operational", op: "authorize", command, id: "PRIVATE_ID_CANARY", reason: "PRIVATE_REASON_CANARY" })).toBe(command);
   }
   expect(operationalRequestLabel({ t: "task", op: "task_unassign", args: { id: "PRIVATE_ID_CANARY", role: "owner" } })).toBe("task unassign");
+  // #2252: the handoff labels are fixed and carry no project path, title or detail.
+  for (const [op, label] of [["hub_task_handoff", "task handoff"], ["hub_task_handoff_sync", "task handoff sync"]] as const)
+    expect(operationalRequestLabel({ t: "task", op, args: { project: "/tmp/PRIVATE_PATH_CANARY", title: "PRIVATE_TITLE_CANARY" } })).toBe(label);
+  // the read is not a conductor effect: it has no label and is never admitted, so it writes no agent_cli or conduct row (AREV 4 on PR #2286).
+  expect(operationalRequestLabel({ t: "task", op: "hub_task_handoffs", args: {} })).toBeUndefined();
   expect(operationalRequestLabel({ t: "conductor_operational", op: "authorize", command: "recovery-run", id: "PRIVATE_ID_CANARY" })).toBe("unknown");
   expect(operationalRequestLabel({ t: "task", op: "task_cancel", args: { id: "PRIVATE_ID_CANARY" } })).toBeUndefined();
 });

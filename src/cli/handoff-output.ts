@@ -19,6 +19,8 @@ export function renderHandoffReceipt(receipt: unknown, columns?: number, _now = 
 /** What this project handed to others, with the last state each target reported. */
 export function renderHandoffs(data: unknown, columns?: number, _now = Date.now(), ascii = false): Span[][] {
   const rows: any[] = Array.isArray((data as any)?.handoffs) ? (data as any).handoffs : [];
+  const cause = (data as any)?.synced === false ? (data as any).cause : undefined;
+  if (!rows.length && typeof cause === "string") return [[s(cause, "attention")]];
   if (!rows.length) return [[s("no handoffs: hand work that belongs to another project with `ahub task handoff --project <root|id> <title...>`", "muted")]];
   const out = new Report(columns, ascii).titled("ahub", `Handoffs (${rows.length})`);
   // #734: a row from a hub that has no age or reach (an older daemon) shows "-" for both, never a guess.
@@ -34,8 +36,7 @@ export function renderHandoffs(data: unknown, columns?: number, _now = Date.now(
     s(typeof row.pr === "number" ? `#${row.pr}` : "-"), s(String(row.originPeer ?? "?")), s(String(row.title ?? ""))]), columns));
   // The cause of each unreachable or moved target, once per target and with its next step, so the column stays narrow and the person still learns what to run.
   for (const [project, cause] of new Map(down.map(row => [String(row.remoteProject), String(row.cause)])).entries()) out.bullet("warn", `${String(project).slice(0, 24)}: ${cause.slice(0, 200)}`);
-  // A sync that did not finish in time: the pass keeps running, so the list above is the state so far and the person is told what to run to read the rest.
-  if (typeof (data as any)?.cause === "string" && (data as any)?.synced === false) out.bullet("warn", String((data as any).cause));
+  if (typeof cause === "string") out.bullet("warn", cause);
   if ((data as any)?.syncing === true) out.bullet("warn", `catch-up still running for ${num((data as any).pending)} target${(data as any).pending === 1 ? "" : "s"}: run \`ahub task handoff --list\` in a minute`);
   return out.lines();
 }

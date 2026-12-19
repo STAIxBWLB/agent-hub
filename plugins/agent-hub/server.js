@@ -113,9 +113,14 @@ var init_git = __esm(() => {
   init_platform();
 });
 
+// src/hub/project-id.ts
+import { createHash } from "crypto";
+var idFor = (root) => `p_${createHash("sha256").update(root).digest("hex").slice(0, 24)}`;
+var init_project_id = () => {};
+
 // src/hub/project.ts
-import { existsSync, lstatSync as lstatSync2, readFileSync } from "fs";
-import { dirname as dirname2, isAbsolute, join as join2, resolve as resolve2 } from "path";
+import { existsSync, lstatSync as lstatSync2, readFileSync, statSync } from "fs";
+import { dirname as dirname2, isAbsolute, join as join2, resolve as resolve2, sep as sep2 } from "path";
 function gitRoot(dir) {
   const result = memoryGitSync(["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
   if (result.status !== 0)
@@ -163,8 +168,48 @@ function stateMarker(stateDir) {
   }
   return;
 }
+function declaredDirectory(name, named) {
+  let real;
+  try {
+    real = realPath(named);
+  } catch (error) {
+    throw new Error(`${name} ${named} cannot be resolved: ${error.message}`);
+  }
+  const stats = statSync(real);
+  if (!stats.isDirectory())
+    throw new Error(`${name} ${named} is not a directory`);
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  if (uid !== undefined && stats.uid !== uid)
+    throw new Error(`${name} ${named} is not owned by this user`);
+  return real;
+}
+function declaredStateDir(root, env = process.env) {
+  const tree = env[STATE_TREE]?.trim(), base = env[STATE_BASE]?.trim();
+  if (tree === undefined && base === undefined)
+    return;
+  if (!tree)
+    throw new Error(`${STATE_TREE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
+  if (!base)
+    throw new Error(`${STATE_BASE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
+  if (!isAbsolute(tree))
+    throw new Error(`${STATE_TREE} ${tree} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
+  if (!isAbsolute(base))
+    throw new Error(`${STATE_BASE} ${base} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
+  const declaredTree = declaredDirectory(STATE_TREE, tree), declaredBase = declaredDirectory(STATE_BASE, base);
+  if (inside(declaredBase, declaredTree))
+    throw new Error(`${STATE_BASE} ${declaredBase} is the tree ${STATE_TREE} ${declaredTree} or lies inside it; the state base must be outside that tree`);
+  if (!inside(root, declaredTree))
+    return;
+  const stateDir = join2(declaredBase, idFor(root));
+  if (lstatSync2(stateDir, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new Error(`${STATE_BASE} ${declaredBase} derives ${stateDir} for this root, but that path is a symbolic link; the state directory must be a real path under the base`);
+  return stateDir;
+}
 function projectContext(cwd, env = process.env) {
   const root = projectRoot(cwd);
+  const declaredState = declaredStateDir(root, env);
+  if (declaredState)
+    return { root, stateDir: declaredState };
   const override = env.AGENTHUB_STATE_DIR?.trim();
   if (!override)
     return { root, stateDir: canonicalPath(join2(root, ".agenthub", "state")) };
@@ -184,8 +229,10 @@ function inheritedStateDir(root, env = process.env) {
     return stateDir;
   return;
 }
+var STATE_TREE = "AGENTHUB_STATE_TREE", STATE_BASE = "AGENTHUB_STATE_BASE", inside = (path, tree) => path === tree || path.startsWith(`${tree}${sep2}`);
 var init_project = __esm(() => {
   init_git();
+  init_project_id();
   init_platform();
   init_platform();
 });
@@ -204,6 +251,9 @@ function channelProjectBase(cwd, env, proveExtra) {
   } catch {
     return asSession();
   }
+  const declaredState = declaredStateDir(own.root, env);
+  if (declaredState)
+    return { root: own.root, stateDir: declaredState, inherited: false };
   const peer = env.AGENTHUB_PEER_ID;
   if (peer && declared && proveExtra) {
     try {
@@ -1395,7 +1445,7 @@ var init_child_process = __esm(() => {
 });
 
 // src/hub/config-trust.ts
-import { lstatSync as lstatSync3, statSync } from "fs";
+import { lstatSync as lstatSync3, statSync as statSync2 } from "fs";
 import { dirname as dirname3, join as join4 } from "path";
 function configRefusal(cwd, name) {
   const tracked = configTracked(cwd, name);
@@ -1407,7 +1457,7 @@ function configTracked(cwd, name) {
     return;
   let opened;
   try {
-    opened = statSync(join4(cwd, ".agenthub", name));
+    opened = statSync2(join4(cwd, ".agenthub", name));
   } catch {}
   return r.stdout.split("\x00").filter(Boolean).some((row) => {
     const path = row.slice(row.indexOf("\t") + 1);
@@ -1416,7 +1466,7 @@ function configTracked(cwd, name) {
     if (!opened)
       return path === `.agenthub/${name}`;
     try {
-      const s = statSync(join4(cwd, path));
+      const s = statSync2(join4(cwd, path));
       return !!opened && s.dev === opened.dev && s.ino === opened.ino;
     } catch {
       return false;
@@ -1583,7 +1633,7 @@ var init_capabilities = __esm(() => {
 });
 
 // src/hub/tool-request.ts
-import { createHash, randomUUID } from "crypto";
+import { createHash as createHash2, randomUUID } from "crypto";
 function toolWriteOperation(msg) {
   if (msg.t === "delivery_complete")
     return "hub_delivery_done";
@@ -2199,7 +2249,8 @@ var init_package = __esm(() => {
       "@staix/agent-console": "0.2.0",
       "@staix/repo-tools": "0.1.3",
       "@types/bun": "^1.3.0",
-      typescript: "^5.8.0"
+      typescript: "^5.8.0",
+      zod: "4.6.5"
     },
     files: [
       ".claude-plugin",
@@ -2618,8 +2669,8 @@ var init_model_token = __esm(() => {
 
 // src/hub/instances.ts
 import { types as types3 } from "util";
-import { statSync as statSync2 } from "fs";
-import { dirname as dirname4, isAbsolute as isAbsolute2, sep as sep2 } from "path";
+import { statSync as statSync3 } from "fs";
+import { dirname as dirname4, isAbsolute as isAbsolute2, sep as sep3 } from "path";
 function fields2(value, field) {
   if (!value || typeof value !== "object" || types3.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
     return fail3(field, "must be a plain own-data object");
@@ -2678,7 +2729,7 @@ function canonicalHome(home) {
   }
   const stat = (target) => {
     try {
-      return statSync2(target);
+      return statSync3(target);
     } catch {
       return;
     }
@@ -2901,8 +2952,8 @@ var init_home_tag = __esm(() => {
 
 // src/hub/accounts.ts
 import { types as types4 } from "util";
-import { statSync as statSync3 } from "fs";
-import { isAbsolute as isAbsolute3, sep as sep3 } from "path";
+import { statSync as statSync4 } from "fs";
+import { isAbsolute as isAbsolute3, sep as sep4 } from "path";
 function plain2(value, field) {
   if (!value || typeof value !== "object" || types4.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
     return fail4(field, "must be a plain own-data object");
@@ -2932,7 +2983,7 @@ function readAccounts(raw) {
       return fail4(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
     let info;
     try {
-      info = statSync3(home);
+      info = statSync4(home);
     } catch {}
     if (!info?.isDirectory())
       return fail4(`${at}.home`, "is not an existing directory; the person creates it and signs in there first");
@@ -2942,7 +2993,7 @@ function readAccounts(raw) {
     for (const other of seen) {
       if (canonical.key === other.key || canonical.identity !== undefined && canonical.identity === other.identity)
         return fail4(`${at}.home`, `is the same directory as accounts.${other.label}`);
-      if (canonical.key.startsWith(`${other.key}${sep3}`) || other.key.startsWith(`${canonical.key}${sep3}`))
+      if (canonical.key.startsWith(`${other.key}${sep4}`) || other.key.startsWith(`${canonical.key}${sep4}`))
         return fail4(`${at}.home`, `is nested inside or around accounts.${other.label}`);
     }
     seen.push({ label, ...canonical });
@@ -4524,7 +4575,7 @@ var init_shipped_roles = __esm(() => {
 });
 
 // src/hub/roles.ts
-import { createHash as createHash2 } from "crypto";
+import { createHash as createHash3 } from "crypto";
 import { constants, closeSync, fstatSync, lstatSync as lstatSync6, openSync, readSync, readdirSync } from "fs";
 import { join as join9 } from "path";
 function parseRole(text, stem, layer) {
@@ -4570,7 +4621,7 @@ function parseRole(text, stem, layer) {
   }
   const reviewStart = sections[4].index + sections[4][0].length;
   const review = body.slice(reviewStart, sections[5].index).trim();
-  return { id: stem, name: header.name, group: header.group, summary: header.summary, source: header.source, base: list("base", BASES), classes: list("classes", CLASSES), body, review, layer, hash: createHash2("sha256").update(text).digest("hex") };
+  return { id: stem, name: header.name, group: header.group, summary: header.summary, source: header.source, base: list("base", BASES), classes: list("classes", CLASSES), body, review, layer, hash: createHash3("sha256").update(text).digest("hex") };
 }
 function projectRole(file) {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -5747,7 +5798,7 @@ var init_hub_tools = __esm(() => {
     tool("hub_task_pr_reply", "Reply to a review thread on the recorded PR of an active public task you own. Obtain the PR and thread ids from hub_task_pr.", { id, pr: { type: "integer" }, thread: str, body: { type: "string", maxLength: 2000 } }, ["id", "pr", "thread", "body"]),
     tool("hub_task_done", "Mark your task finished. It goes to its reviewer with your summary and refs; no duplicate hub_send chat is needed. When re-filing work after review, set refs.commit to the new full SHA; summary text does not change the review head. If a covering spec is unchanged, update it or provide spec_ack with a public reason for each unchanged spec. When the project configures a check for its class, the hub runs it first and the result comes as a task message: a failed check keeps the task with you.", { id, summary: { type: "string", description: "what changed, why, and the check you ran with its result" }, refs, deliverables: deliverablesSchema, spec_ack: specAck, resolved: { type: "array", maxItems: 64, uniqueItems: true, items: str, description: "Sent person comment ids addressed by this admitted completion; this is an owner claim, not check or verdict proof" } }, ["id", "summary"]),
     tool("hub_sdlc_record", "Record artifact ids or claimed local checks on your task. This grants no authority or external-check evidence. Only its owner/reviewer or the person may record; only its reviewer/person may name a reviewed head or phase checklist. Phase evidence refs are content hashes, not external verification.", { id, receipt: { type: "object", properties: { deliverables: deliverablesSchema, stage: { type: "string", enum: ["spec", "plan", "implement", "review", "verify", "merge", "release"] }, repo: str, issue: id, pr: id, localHead: str, localResult: { type: "string", enum: ["passed", "failed", "unknown"] }, reviewedHead: str, phase: { type: "object", properties: { id: str, head: str, tasks: { type: "array", maxItems: 64, items: { type: "object", properties: { id, after: { type: "array", maxItems: 16, items: id } }, required: ["id", "after"], additionalProperties: false } }, criteria: { type: "array", maxItems: 32, items: { type: "object", properties: { id: str, required: { type: "boolean" }, result: { type: "string", enum: ["verified", "failed", "unverified"] }, refs: { type: "array", maxItems: 8, items: str } }, required: ["id", "required", "result", "refs"], additionalProperties: false } } }, required: ["id", "tasks", "criteria"], additionalProperties: false } }, additionalProperties: false } }, ["id", "receipt"]),
-    tool("hub_task_list", "The task board, newest updated first, 50 compact rows (id, state, owner, reviewer, title) per call. The reply is {tasks, total, next?}: pass next as cursor for the following page. Use ids for full rows of specific tasks, or detail: true for full rows of a page. PII tasks show as [pii].", { state: { type: "string", enum: ["proposed", "in_progress", "in_review", "approved", "changes_requested", "cancelled"] }, ready: { type: "boolean", description: "only proposed tasks with nothing left to wait for" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "rows per page, default 50" }, cursor: { type: "string", description: "the next value from the previous reply, unchanged" }, ids: { type: "array", minItems: 1, maxItems: 200, items: { type: "integer", minimum: 1 }, description: "full rows for exactly these task numbers; no paging" }, detail: { type: "boolean", description: "full rows instead of compact rows" } }),
+    tool("hub_task_list", "The task board, newest updated first, 50 compact rows (id, state, owner, reviewer, title) per call. The reply is {tasks, total, next?}: pass next as cursor for the following page. Use ids for full rows of specific tasks, or detail: true for full rows of a page. Full public rows include planningRevision for open tasks. PII tasks show as [pii].", { state: { type: "string", enum: ["proposed", "in_progress", "in_review", "approved", "changes_requested", "cancelled"] }, ready: { type: "boolean", description: "only proposed tasks with nothing left to wait for" }, limit: { type: "integer", minimum: 1, maximum: 200, description: "rows per page, default 50" }, cursor: { type: "string", description: "the next value from the previous reply, unchanged" }, ids: { type: "array", minItems: 1, maxItems: 200, items: { type: "integer", minimum: 1 }, description: "full rows for exactly these task numbers; no paging" }, detail: { type: "boolean", description: "full rows instead of compact rows" } }),
     tool("hub_specs", "Read the project's design-spec checks or find specs covering repository-relative paths. Read-only; at most 20 result items are returned. Does not reveal private task data.", { action: { type: "string", enum: ["check", "covers"] }, paths: { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["action"]),
     tool("hub_review", "Record a task verdict directly as the person or as the task's current reviewer. For an explicit human override, the person can call this after `arev resolve` or when the AREV run is unavailable. A configured conductor starts its override by naming a reviewer with `hub_task_assign` (role reviewer); that task's current reviewer then calls `hub_review`. The conductor role alone does not authorize a verdict. To review the task, map the changed signatures and call sites to the task's plan or detail, read the check result (hub_task_show has it, with the done summary), and list what is unmet. The verdict notifies the task owner; no duplicate hub_send chat is needed. Consecutive changes_requested verdicts (three by default, `tasks.escalate_after`) move the task to another peer, unless the review rounds of its PR stop converging (arev's `stop_after`, default five changes_requested heads and the last two each naming a new blocking id): then the task stays and the person is asked to choose a redesign, a narrower spec or a split.", { id, head: { type: "string", description: "full SHA actually reviewed; enforce binds approval to the current PR head" }, findings: reviewFindings, verdict: { type: "string", enum: ["approved", "changes_requested"] }, note: str, unmet: { type: "array", items: str, description: 'each requirement of the plan or detail that the change does not meet; when the review request lists acceptance criteria, start an item with its id ("AC1: what is missing") so the verdict names it' }, coverage: { type: "object", description: "the review brief's reviewable paths you read (reviewed) and any you did not (skipped, each with a reason); in enforce an approval must account for every one; in advise and enforce a verdict that accounts for none is refused", properties: { reviewed: { type: "array", items: str }, skipped: { type: "array", items: { type: "object", properties: { path: str, reason: str }, required: ["path", "reason"] } } } } }, ["id", "verdict"]),
     tool("hub_review_file", "Read one file of your task's review brief at the reviewed head, from the repository's own Git objects, so what you read is the commit you approve even when your checkout stands elsewhere. The task's owner or reviewer only; the path must be one the brief lists; the hub's material caps bound each answer. Excluded from capture.", { id, path: { type: "string", minLength: 1, maxLength: 1024, description: "one reviewable path as the brief names it" } }, ["id", "path"]),
@@ -5778,8 +5829,8 @@ var init_hub_tools = __esm(() => {
     }, ["capabilities"])
   ];
   PLANNER_REVIEW_TOOLS = [
-    tool("hub_planner_groom", "Read a bounded planner grooming digest of dependencies, repository-scoped overlaps, WIP and blockers. No board change; unavailable evidence stays unknown.", {}),
-    tool("hub_plan_review", "Record a planner review against the task planning revision and host-read issue edit time. Configured planner or person only; never accepts caller issue timestamps.", { id, revision: { type: "integer", minimum: 0 }, reason: { ...str, maxLength: 1000 }, ...costPlanProperties }, ["id", "revision", "reason"]),
+    tool("hub_planner_groom", "Read dependencies, repository-scoped overlaps, WIP and blockers. Open task items include planningRevision for hub_plan_review. Unavailable evidence stays unknown.", {}),
+    tool("hub_plan_review", "Record a planner review with revision set to planningRevision from hub_task_show, hub_task_list (ids or detail) or hub_planner_groom, including 0. Only a configured planner or person may review. The host reads issue edit time.", { id, revision: { type: "integer", minimum: 0 }, reason: { ...str, maxLength: 1000 }, ...costPlanProperties }, ["id", "revision", "reason"]),
     tool("hub_sdlc_costs", "Read bounded review and CI cost metrics for linked merged PRs. Planner/person only; metadata only, no board writes.", { repo: str }),
     tool("hub_sdlc_metrics", "Read SDLC metrics from board history: time from acceptance to plan, first review and merge, first-pass approval and rework rounds, first-pass CI and same-head reruns, stale-head re-reviews, stalls, and the control band tiers when sdlc.toml sets [bands]. Planner/person only; read-only, no model and no GitHub issue.", { since: str }),
     tool("hub_backlog_return_untouched", "Return accepted but untouched work to the backlog with its history and planning retained. Optional fields.reserved changes the reservation atomically before capacity is released; null clears it. Refuses execution/branch/commit evidence; planner or person only, and a person's reservation requires the person.", { id, revision: { type: "integer", minimum: 0 }, reason: { ...str, maxLength: 1000 }, fields: { type: "object", properties: { reserved: { type: ["string", "null"], minLength: 1, maxLength: 32 } }, additionalProperties: false } }, ["id", "revision", "reason"])
@@ -5808,7 +5859,7 @@ var init_hub_tools = __esm(() => {
   CONDUCTOR_TOOLS = [
     ASK_ANSWER_TOOL,
     tool("hub_status", "Inspect public team state, holds, quota windows, task counts and pending approval peer/tool/age. Only the configured conductor may use this tool.", {}),
-    tool("hub_task_show", "Read a task's public view and history, its done summary and check result included. PII tasks remain stubs. Only the conductor, the configured planner and the task's current owner and reviewer may use this tool.", { id }, ["id"]),
+    tool("hub_task_show", "Read a task's public view and history, including planningRevision for open tasks, done summary and check result. PII tasks remain stubs. Only the conductor, the configured planner and the task's current owner and reviewer may use this tool.", { id }, ["id"]),
     tool("hub_task_assign", "Name an owner (default role) or reviewer. No peer reviewer is assigned automatically: AREV reviews submitted task heads. A configured conductor may explicitly name a task reviewer with this tool; that task's current reviewer can then record a verdict with `hub_review`. The `reviewer` flow role is audit-only and verifies or settles hub_audit_report findings. Peer arev with role reviewer starts one more AREV run for a filed head AREV stopped on. A proposer may redirect an unaccepted proposed task's owner; a task that still waits reserves that owner. Pull-only peers receive work when named while attached or when they claim it; a peer that cannot take the task is refused with the reason, and the task is unchanged. With an explicit capabilities list, the conductor needs assign capability for either role, the proposer only to give ownership to another peer.", { id, peer: str, role: { type: "string", enum: ["owner", "reviewer"] } }, ["id", "peer"]),
     tool("hub_task_escalate", "Escalate a task through the normal task flow, as the conductor. Requires assign capability when explicitly listed.", { id }, ["id"]),
     tool("hub_peer_start", `Start ${conductorStartText().peers} in the start mode a person set for it; you cannot choose the mode. A headless peer starts at once. A TUI peer (${conductorStartText().tuiPeers} by default) opens in a terminal with a fixed command; when the hub cannot open a terminal the call fails with the command for the person to run.`, { peer: { type: "string", enum: CONDUCTOR_START_PEERS } }, ["peer"]),
@@ -22197,7 +22248,7 @@ init_claude_connection_policy();
 import { lstatSync as lstatSync7, readFileSync as readFileSync7 } from "fs";
 import { createConnection } from "net";
 import { homedir as homedir2 } from "os";
-import { dirname as dirname5, isAbsolute as isAbsolute5, join as join12, sep as sep4 } from "path";
+import { dirname as dirname5, isAbsolute as isAbsolute5, join as join12, sep as sep5 } from "path";
 var LINE_LIMIT = 1024 * 1024;
 var REPLY_LIMIT = 8 * LINE_LIMIT;
 var CONNECT_TIMEOUT_MS = 3000;
@@ -22213,7 +22264,7 @@ function readDescriptor(project) {
   }
 }
 function endpointPath(status) {
-  if (status.mcpServing !== true || typeof status.mcpSocket !== "string" || !isAbsolute5(status.mcpSocket) || !/^[a-zA-Z0-9_-]+$/.test(status.projectId) || !status.mcpSocket.endsWith(`${sep4}run${sep4}${status.projectId}${sep4}mcp.sock`))
+  if (status.mcpServing !== true || typeof status.mcpSocket !== "string" || !isAbsolute5(status.mcpSocket) || !/^[a-zA-Z0-9_-]+$/.test(status.projectId) || !status.mcpSocket.endsWith(`${sep5}run${sep5}${status.projectId}${sep5}mcp.sock`))
     return;
   try {
     const file = lstatSync7(status.mcpSocket), parent = lstatSync7(dirname5(status.mcpSocket)), uid = process.getuid?.();

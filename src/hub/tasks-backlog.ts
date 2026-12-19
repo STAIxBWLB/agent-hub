@@ -400,7 +400,7 @@ export class BacklogDomain {
       if (!review && now - told!.fyiAt < fyiWindowMs) { scan.pending.delete(peer); continue; }
       this.host.releaseNotice(`could not notify planner ${peer} about grooming`, () => {
         if (review) this.sendGroomNotice(peer, revision);
-        else this.d.bus.publish(newEnvelope(HUB, `${GROOM_NOTICE_PREFIX} (revision ${revision}): state moves, reviews or assignments only. No plan review is needed.`, { to: [peer], kind: "task", priority: "fyi" }));
+        else this.d.bus.publish(newEnvelope(HUB, `${GROOM_NOTICE_PREFIX} (board revision ${revision}): state moves, reviews or assignments only. No plan review is needed.`, { to: [peer], kind: "task", priority: "fyi" }));
         scan.pending.delete(peer);
         scan.sent.set(peer, { fyiAt: review ? told?.fyiAt ?? 0 : now });
       });
@@ -409,7 +409,7 @@ export class BacklogDomain {
 
   /** The task-weight notice: an unsettled earlier copy for this planner is withdrawn and replaced, never a second one queued. */
   private sendGroomNotice(peer: PeerId, revision: number): void {
-    const body = `${GROOM_NOTICE_PREFIX} (revision ${revision}). Before offering or accepting build work, read hub_planner_groom, consolidate dependencies and priorities, and record hub_plan_review against the current planning revision.`;
+    const body = `${GROOM_NOTICE_PREFIX} (board revision ${revision}). Before offering or accepting build work, read hub_planner_groom and consolidate dependencies and priorities. Use planningRevision from the grooming item for that task or hub_task_show for hub_plan_review, including 0.`;
     for (const old of this.d.bus.pendingEnvelopes(peer)) if (old.from === HUB && old.kind === "task" && old.body.startsWith(GROOM_NOTICE_PREFIX)) this.d.bus.withdraw(old.id);
     const recipients = this.d.bus.publish(newEnvelope(HUB, body, { to: [peer], kind: "task" }));
     if (!recipients.includes(peer)) throw new Error("the notice was not queued");
@@ -541,7 +541,7 @@ export class BacklogDomain {
     return updated; // persistence/readback failures must never claim no effect
   }
 
-  async groomingDigest(by: PeerId): Promise<Record<string, unknown>> {
+  async groomingDigest(by: PeerId, projection?: "public"): Promise<Record<string, unknown>> {
     this.host.planningAuthority(by);
     this.host.backfillIssueLinks(by); // #723: first, bounded, before the slow reads
     const included = (task: Task) => !isClosedTaskState(task.state) || task.state === "cancelled" && task.history.some(entry => !!entry.supersededBy);
@@ -592,7 +592,12 @@ export class BacklogDomain {
     const digest = plannerGrooming(visible, { dependencies, dependencyTruncated, repository: this.d.repository ?? `path:${realPath(this.d.cwd)}`, now: this.d.now?.() ?? Date.now(),
       limits: Object.fromEntries(peers.map(peer => [peer, this.host.wipLimit(peer)])), wip: Object.fromEntries(peers.map(peer => [peer, this.host.wip(peer)])),
       states, issues, reviewedIssues, acceptedIssues, blockers });
-    return { ...digest, truncated: digest.truncated || incomplete, ...(current.some(task => this.host.isPii(task)) ? { privateTasks: "withheld" } : {}) };
+    // Public rows use the same post-readback snapshot and visibility filter as the findings.
+    const items = projection === "public" ? digest.items.map(item => {
+      const task = indexed.get(item.task);
+      return task && !isClosedTaskState(task.state) ? { ...item, planningRevision: task.planningRevision ?? 0 } : item;
+    }) : digest.items;
+    return { ...digest, items, truncated: digest.truncated || incomplete, ...(current.some(task => this.host.isPii(task)) ? { privateTasks: "withheld" } : {}) };
   }
 
   /**

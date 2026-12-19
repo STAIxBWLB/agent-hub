@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { personEnv } from "../src/hub/child-process.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient, DAEMON_FEATURES } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -284,10 +285,11 @@ test("the real ahub process hands a task to another project, shows it in the tar
   expect(listed.code, listed.stderr).toBe(0); expect(listed.stdout).toContain("Handoffs (1)"); expect(listed.stdout).toContain(b.id.slice(0, 24)); expect(listed.stdout).toContain("proposed");
   const json = await cli(a, "board", "--handoffs", "--json");
   expect(JSON.parse(json.stdout).handoffs).toHaveLength(1);                                                    // --json prints the hub's own text
-  // an agent shell is refused: the form is the person's, and --live-test does not delegate it
+  // an agent shell is refused. #2252 makes the handoff a conductor form, so the agent shell now reaches the daemon's conductor-role
+  // refusal, which is the deliberate class change; a delegated `--live-test` run stays refused as a person-attributed write.
   const agentEnv = { AGENTHUB_PEER_ID: "codex" };
   const refused = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "--project", a.root, "task", "handoff", "--project", b.id, "A chore"], { cwd: a.root, env: { ...process.env, ...agentEnv, AGENTHUB_STATE_DIR: a.stateDir, AGENTHUB_PROJECT_DIR: a.root } as Record<string, string>, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const refusedErr = await new Response(refused.stderr).text(); expect(await refused.exited).toBe(1); expect(refusedErr).toContain("codex cannot run ahub task"); expect(refusedErr).toContain("inherited agent markers");
+  const refusedErr = await new Response(refused.stderr).text(); expect(await refused.exited).toBe(1); expect(refusedErr).toContain("codex cannot run ahub task handoff"); expect(refusedErr).toContain("requires the explicit conductor role");
   const live = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "--live-test", "--project", a.root, "task", "handoff", "--project", b.id, "A chore"], { cwd: a.root, env: { ...process.env, ...agentEnv, AGENTHUB_STATE_DIR: a.stateDir, AGENTHUB_PROJECT_DIR: a.root } as Record<string, string>, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const liveErr = await new Response(live.stderr).text(); expect(await live.exited).toBe(1); expect(liveErr).toContain("live-test cannot write person-attributed content");
   const after = boardOf(b);
@@ -966,11 +968,14 @@ test("#734 AC6: a sync whose pass outlasts the bound answers within it with the 
 }, 60_000);
 
 // A target that accepts the connection and then answers the state request with ok: false (a refusal, or what `request` resolves to on a timeout) is not an answer: the list must not read it as reachable.
-const refusingTarget = (b: Project, answer: (msg: any) => Record<string, unknown>) => {
+const refusingTarget = (b: Project, answer: (msg: any) => Record<string, unknown>, connected?: () => void) => {
   const server = Bun.serve<undefined>({ port: 0, hostname: "127.0.0.1", fetch(req, srv) { return srv.upgrade(req) ? undefined : new Response("no", { status: 400 }); },
     websocket: { message(ws, raw) {
       const msg = JSON.parse(String(raw));
-      if (msg.t === "hello") ws.send(JSON.stringify({ t: "welcome", ok: true, rid: msg.rid, projectId: msg.projectId, instanceId: msg.instanceId, cwd: msg.projectRoot, features: ["task_handoff"] }));
+      if (msg.t === "hello") {
+        connected?.();
+        ws.send(JSON.stringify({ t: "welcome", ok: true, rid: msg.rid, projectId: msg.projectId, instanceId: msg.instanceId, cwd: msg.projectRoot, features: ["task_handoff"] }));
+      }
       else ws.send(JSON.stringify({ rid: msg.rid, t: msg.t, ...answer(msg) }));
     } } });
   cleanup.push(() => server.stop(true));
@@ -990,4 +995,57 @@ test("#734 AC6: a catch-up reply with ok: false is a recorded failure with its c
   const lines = logOf(a).split("\n").filter(line => line.includes(`handoff catch-up of ${b.id} failed: no answer to the state request`));
   expect(lines).toHaveLength(1);
   expect(lines[0]).not.toContain("refused");                                                                // the target's own words never reach the log
+}, 60_000);
+
+test("#2252: conductor role alone cannot send or sync, and marked shells can read --list", async () => {
+  const { a, b } = await pair({ a: { roles: { claude: ["conductor"], codex: ["planner"] } } });
+  const conductor = await a.connect({ role: "tools", peer: "claude" });
+  expect((await task(conductor, "hub_task_handoff", { project: b.id, title: "Forged handoff", class: "implement" })).ok).toBe(false);
+  expect((await task(conductor, "hub_task_handoff_sync")).ok).toBe(false);
+  expect(body(await task(conductor, "hub_task_handoffs")).handoffs).toEqual([]);
+  const read = boardOf(b);
+  try { expect(read.board.list()).toHaveLength(0); } finally { read.close(); }
+  const cli = async (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "--project", a.root, "task", "handoff", ...args],
+      { cwd: a.root, env: { ...personEnv(), AGENTHUB_PEER_ID: "claude", AGENTHUB_STATE_DIR: a.stateDir, AGENTHUB_PROJECT_DIR: a.root }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    return { code: await child.exited, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
+  };
+  for (const flags of [[], ["--json"]]) {
+    const list = await cli("--list", ...flags);
+    expect(list.code, list.err).toBe(0);
+    if (flags.length) expect(JSON.parse(list.out)).toMatchObject({ handoffs: [] });
+  }
+  for (const args of [["--sync"], ["--project", b.id, "implement", "Raise the amem pin"]]) {
+    const failure = await cli(...args);
+    expect(failure.code).toBe(1);
+    expect(failure.err).toContain("managed Claude session");
+  }
+}, 60_000);
+
+test("#2252 a revoked grant or newly private task stops dispatch after connect, and a lost reply can still reconcile", async () => {
+  const { handoffOut } = await import("../src/hub/control/hub-tool-helpers.ts");
+  const { a, b } = await pair();
+  let allowed = true, privateTask = false, connects = 0, sends = 0, reconciled = 0, saved = 0;
+  const scope = {
+    projectId: a.id, opts: { cwd: a.root }, board: { get: () => ({ privateTask }) },
+    operationalContext: { getStore: () => ({ current: () => { if (!allowed) throw new Error("revoked"); } }) },
+    tasks: {
+      handoffOutAuthority: (_by: string, own: { privateTask: boolean }) => { if (own.privateTask) throw new Error("private"); },
+      handoffSent: () => { saved++; },
+    },
+    handoffStateByKey: async () => { reconciled++; return { task: 2, state: "proposed" }; },
+  } as unknown as Parameters<typeof handoffOut>[0];
+  refusingTarget(b, () => { sends++; return { ok: false, error: "hub connection closed" }; }, () => {
+    connects++;
+    if (connects === 1 || connects === 4) allowed = false;
+    if (connects === 2) privateTask = true;
+  });
+  const send = () => handoffOut(scope, "claude", { project: b.id, title: "fixture", task: 1 });
+  await expect(send()).rejects.toThrow("revoked");
+  allowed = true;
+  await expect(send()).rejects.toThrow("private");
+  expect(sends).toBe(0);
+  privateTask = false;
+  expect(await send()).toMatchObject({ project: b.id, task: 2 });
+  expect({ connects, sends, reconciled, saved }).toEqual({ connects: 4, sends: 1, reconciled: 1, saved: 1 });
 }, 60_000);

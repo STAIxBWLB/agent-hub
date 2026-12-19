@@ -128,7 +128,7 @@ export async function agentVersionsAsync(commands: Partial<Record<CompatId, read
   }));
 }
 
-export function runAgents(args: string[], commands: Partial<Record<CompatId, readonly string[]>>, fail: (message: string) => never): void {
+export function runAgents(args: string[], commands: Partial<Record<CompatId, readonly string[]>>, fail: (message: string) => never, auditPersonOp?: (target: string) => void): void {
   const isTTY = !!process.stdout.isTTY;
   const columns = outputWidth({ isTTY, columns: process.stdout.columns, COLUMNS: process.env.COLUMNS });
   const ascii = asciiMarkers(process.env);
@@ -143,6 +143,7 @@ export function runAgents(args: string[], commands: Partial<Record<CompatId, rea
       .section("Scope").note(`${COMPAT[id].label} ${version}: ${COMPAT[id].trustNote}`, "value"));
     let rows;
     try { rows = writeTrust(id, version, revoke); } catch (error) { fail((error as Error).message); }
+    auditPersonOp?.(id);
     const receipt = new Report(columns, ascii).titled("ahub", "Agent trust")
       .section("Result").bullet("ok", revoke ? `revoked: ${id} ${version}` : `trusted on this machine: ${COMPAT[id].label} ${version}`)
       .note(`${rows.length} trusted on this machine`).kv([["trust file", trustFile()]]);
