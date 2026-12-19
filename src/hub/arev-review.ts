@@ -13,7 +13,7 @@ import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
 import { assertArevContract } from "./arev-range.ts";
 import { stopOwnedProcess } from "./child-process.ts";
 import { changedPathGroups, resolveReviewRange } from "./review-brief.ts";
-import { activeReviewStop } from "./review-stop.ts";
+import { activeReviewStop, roundsAction } from "./review-stop.ts";
 import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 import { githubOriginRepository } from "./task-repository.ts";
 import { hubRoundsFor, type HubRounds } from "./review-ledger.ts";
@@ -364,9 +364,9 @@ export class ArevReviewer {
     if (task.state !== "in_review" || !head || !FULL.test(head)) throw new Error(`task #${task.id} is ${task.state}${task.state === "in_review" ? " without a full head" : ""}: AREV starts by itself when hub_task_done files a full head, so there is no run to retry`);
     if (this.d.isPrivate(task)) throw new Error(`task #${task.id} is private, so AREV does not review it; a person gives the verdict through hub_review`);
     const stop = activeReviewStop(task);
-    if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}); an authorized person disposition must release it before another run`);
+    if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true)}`);
     const localStop = task.sdlc?.pr === undefined ? undefined : localLatchedRounds(this.d.root(task), head, task.sdlc.pr);
-    if (localStop?.latched) throw new Error(`task #${task.id} has an AREV rounds stop latched in its execution root for PR #${task.sdlc!.pr} (record ${localStop.record?.slice(0, 8) ?? "unavailable"}); an authorized person disposition must release it before another run`);
+    if (localStop?.latched) throw new Error(`task #${task.id} has an AREV rounds stop latched in its execution root for PR #${task.sdlc!.pr} (record ${localStop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, false)}`);
     const key = `${task.id}:${head}`;
     if (this.inflight.has(key)) throw new Error(`task #${task.id}: an AREV run is in flight for ${head}; wait for its result`);
     let read: ReturnType<typeof readArevRecord>;
@@ -411,7 +411,7 @@ export class ArevReviewer {
     const pr = task.sdlc?.pr, root = this.d.root(task);
     const held = activeReviewStop(task);
     if (held) {
-      this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. A person must decide this round before another run.`);
+      this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. ${roundsAction(task, true)}`);
       return;
     }
     let read: ReturnType<typeof readArevRecord>;
@@ -424,7 +424,7 @@ export class ArevReviewer {
     if (!read) {
       const rounds = pr === undefined ? undefined : localLatchedRounds(root, head, pr);
       if (rounds?.latched) {
-        this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched for PR #${pr}. No new review run starts until the person records a decision.`);
+        this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched for PR #${pr}. ${roundsAction(task, false)}`);
         return;
       }
       try { assertArevContract(CORE_CONTRACT); }
@@ -482,8 +482,9 @@ export class ArevReviewer {
         // The stop may have landed while git, GitHub or the path screen was awaited. Recheck at the last point before the paid child starts.
         task = this.current(id, head);
         if (!task || task.sdlc?.pr !== pr || this.d.root(task) !== root || this.stopped) return;
-        if (activeReviewStop(task) || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
-          this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. A person must decide this round before another run.`);
+        const boardHeld = !!activeReviewStop(task);
+        if (boardHeld || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
+          this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld)}`);
           return;
         }
         out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));

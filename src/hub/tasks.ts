@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
-import { activeReviewStop, HOST_REVIEW_CONTROL, stopDecision, waitingEscalation } from "./review-stop.ts";
+import { activeReviewStop, HOST_REVIEW_CONTROL, roundsAction, stopDecision, waitingEscalation } from "./review-stop.ts";
 import { escalationEligibility, type EscalationCandidateEvidence, type EscalationEligibility } from "./escalation.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
@@ -6225,7 +6225,7 @@ export class Tasks {
     this.mine(task, by, "owner", true);
     // The owner it is declined for goes on the entry, also when the console declines for it: `excluded()` keeps it out (#207).
     const capacityBefore = this.capacityBefore(task);
-    if (activeReviewStop(task)) throw new PreEffectToolRefusal("Review rounds are held for a person. Read hub_task_show before declining.");
+    if (activeReviewStop(task)) throw new PreEffectToolRefusal(`Review rounds are held for a person. ${roundsAction(task, true)}`);
     const priorMove = task.history.findLastIndex(h => h.event === "escalated" || h.event === "assigned" || h.event === "unassigned"
       || h.event === "reassigned" && h.reason !== "declined");
     const escalation = task.history[priorMove];
@@ -7868,7 +7868,7 @@ export class Tasks {
   /** The person's decision request: reason rounds, counts and paths only, never finding text. The conductor is told too when one is configured. */
   private askPersonForRounds(task: Task, rounds: HubRounds): void {
     const paths = rounds.paths.length ? rounds.paths.map(path => JSON.stringify(path)).join(", ") : "(none recorded)";
-    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act.`;
+    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act. ${roundsAction(task, true)}`;
     this.releaseNotice(text);
     const conductors = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([actor]) => actor);
     if (conductors.length) this.releaseNotice(`task #${task.id}: could not tell the conductor the review rounds stopped`, () => {
@@ -7919,7 +7919,8 @@ export class Tasks {
         }
         continue;
       }
-      if (!wait.skipped.some(s => s.peer === peer)) continue;
+      // Idle edges retry a possible transfer. Transient refusals must not reset the owner's idle clock.
+      if (!wait.skipped.some(s => s.peer === peer) || !this.escalationChoices(row).eligible.length) continue;
       this.retryingEscalations.add(id);
       void this.escalate(HUB, id, "previous escalation waiting", "rejections")
         .catch(() => { /* The durable episode or the committed handoff survives a failed notification. */ })
@@ -7994,6 +7995,11 @@ export class Tasks {
     const saved = this.d.board.update(task.id, HUB, prior ? "escalation reasons" : "escalation waiting",
       restore ? { owner, state: "in_progress", ...(current.reviewer === owner ? { reviewer: USER } : {}) } : {},
       note, { reason }, current.history.length, undefined, undefined, { authority: HOST_REVIEW_CONTROL, waiting });
+    if (restore && restore !== current.owner) {
+      this.releaseNotice(`task ${this.publicTitle(saved)} declined by ${current.owner}, returned to ${restore}`);
+      this.releaseNotice(`task ${this.publicTitle(saved)}: could not notify the restored owner`, () =>
+        this.tell(saved, `Task #${saved.id} returned to you after a decline. Run ahub task show ${saved.id} before resuming work.`, this.isPii(saved)));
+    }
     if (!prior) this.releaseNotice(`task ${this.publicTitle(saved)}: escalation waiting; ${this.isPii(saved) ? "review the private task locally" : note}`);
     return saved;
   }
@@ -8005,6 +8011,7 @@ export class Tasks {
     const held = activeReviewStop(task);
     if (!OPEN.includes(task.state) && !(held && task.state === "in_review")) return this.need(id, true, preEffect);
     if (held) {
+      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. ${roundsAction(task, true)}`);
       if (by !== USER || reason !== "manual") return task;
       task = this.d.board.update(task.id, USER, "review released", {}, undefined, {}, task.history.length,
         undefined, undefined, { authority: HOST_REVIEW_CONTROL, release: held });

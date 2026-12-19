@@ -1934,12 +1934,15 @@ A review stop takes priority. When AREV reports a stop or an outstanding
 latch, the hub records the round, task incarnation, PR and full head before
 asking the person to choose a redesign, narrower scope or split. The board
 hold survives a restart, generic assignment and reopening. The person's
-explicit `ahub task escalate` for the matching task records the disposition.
+explicit `ahub task escalate` followed by the task number records the disposition.
 Filing a new head keeps the stop in place. After a new submission on the
 same task and PR, the person can still release the original stop. The
 current head must match the original head or the latest verified filing.
 Changing only a commit field or switching PRs does not qualify. A separate
 AREV latch continues to prevent new runs until its own decision is recorded.
+In the review checkout, the person runs `arev decide` with the PR number in
+`--pr`, chooses `redesign`, `narrow`, `split` or `continue` with `--as`, and
+gives the reason with `--rationale`.
 Legacy history without a typed stop cannot establish a prior decision.
 
 A review request carries a checklist: map the changed signatures and call sites

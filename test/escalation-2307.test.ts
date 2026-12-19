@@ -11,6 +11,7 @@ import { needs } from "../src/ui/needs.ts";
 import { attentionFacts } from "../src/cli/attention.ts";
 import { TaskWorktrees, type TaskWorktreePort } from "../src/hub/task-worktree.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { untilExpectTries500Sleep10P1 as until } from "./helpers/until.ts";
 import { DEFAULT_TASK_SWEEP } from "../src/hub/task-sweep.ts";
 
 class EscalationPeer extends BasePeer {
@@ -112,6 +113,9 @@ test("#2307 the last decline after escalation restores the former owner instead 
   const result = await f.tasks.decline("codex", task.id, "cannot continue safely");
   expect(result.owner).toBe("claude");
   expect(result.state).not.toBe("unassigned");
+  await until(() => f.peers.claude.got.some(e => e.kind === "task" && e.refs?.task === String(task.id)
+    && e.body.includes("returned to you") && e.body.includes("ahub task show " + task.id)), "restored owner notification");
+  expect(f.notices.some(line => line.includes("declined by codex"))).toBe(true);
   expect(result.history.filter(entry => entry.event === "escalation waiting")).toHaveLength(1);
 });
 
@@ -234,4 +238,19 @@ test("#2307 a held checkout refuses the escalated owner's decline before any ass
   await expect(f.tasks.decline("codex", task.id, "cannot continue")).rejects.toThrow("checkout");
   expect(f.board.get(task.id)).toEqual(accepted);
   expect(registered).toBe(true);
+});
+
+test("#2307 idle retries with an exclusive checkout do not rewrite the wait or restart the sweep", async () => {
+  const f = await fixture();
+  f.tasks.configureSweep({ ...DEFAULT_TASK_SWEEP, enabled: true, idle_min: 1, ladder_min: 1 });
+  const row = f.task({ branch: "work", repo: "example/repo", commit: "a".repeat(40) });
+  f.peers.codex.set("busy");
+  const first = await f.tasks.escalate(HUB, row.id, "review", "rejections");
+  const start = first.history.at(-1)!.at;
+  expect((await f.tasks.sweep(start + 120_000)).map(x => x.finding.step)).toEqual([1]);
+  const before = f.board.get(row.id)!.history;
+  f.peers.codex.set("idle");
+  await Bun.sleep(0);
+  expect(f.board.get(row.id)!.history).toEqual(before);
+  expect((await f.tasks.sweep(start + 240_000)).map(x => x.finding.step)).toEqual([2]);
 });
