@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { instructedExecution } from "./instructed-exact.ts";
+import { assignmentInstruction, instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
@@ -3367,12 +3367,14 @@ export class Tasks {
   /** `override`: a person's explicit assign, which past refusals do not block and which drops an agent's reservation (#207). */
   private async assignOwner(task: Task, by: PeerId, opts: { current?: () => void; withdrawPreviousOffer?: true; conductorManual?: true; queueOverride?: "owner"; candidates?: PeerId[]; namedOwner?: PeerId; event?: string; note?: string; reason?: TaskMoveReason; clearOnFail?: boolean; exclude?: PeerId[]; context?: string; contextWithheld?: boolean; claim?: boolean; override?: boolean; roster?: boolean; planner?: boolean; expectedFlowRevision?: number; refuseNamed?: "pre" | "plain"; plannerPull?: { revision: number; note: string; withheld: boolean; guard: () => void } } = {}): Promise<Task> {
     if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
+    const instruction = instructedExecution.getStore();
+    const delegated = instruction?.taskOperation && instruction.taskId === task.id ? instruction : undefined;
     opts.current?.();
     if (by === HUB && !task.owner && ["backlog", "proposed"].includes(task.state) && plannedStartPending(task, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
     if (task.state === "backlog" && !opts.plannerPull) throw new PreEffectToolRefusal(`task #${task.id}: pull backlog work before assigning it`);
     const studyReason = this.studyDispatchReason(task, opts.namedOwner);
     if (studyReason) {
-      if (opts.refuseNamed || opts.plannerPull || opts.claim) throw new PreEffectToolRefusal(studyReason);
+      if (delegated || opts.refuseNamed || opts.plannerPull || opts.claim) throw new PreEffectToolRefusal(studyReason);
       if (task.state === "proposed" && !task.owner) this.holdReady(task, "study dispatch", studyReason);
       return task;
     }
@@ -3380,6 +3382,7 @@ export class Tasks {
     let stagedClaimGap: string | undefined;
     if (mode !== "off" && this.isBuildTask(task)) {
       const gap = task.sdlc?.planReview ? await this.planReviewGap(task) : "plan not reviewed since proposal";
+      delegated?.current();
       opts.current?.();
       const current = this.d.board.get(task.id);
       if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current ?? task;
@@ -3390,6 +3393,7 @@ export class Tasks {
       if (by === HUB && !current.owner && ["backlog", "proposed"].includes(current.state) && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
       task = current; // Reviewer-only and quiet bookkeeping updates do not supersede ownership authority.
       if (gap) {
+        if (delegated && mode === "enforce") throw new PreEffectToolRefusal("task plan review is required before assignment");
         this.requestIndependentPlanReview(current);
         const entry = mode === "enforce" ? this.entryDiagnostic(current, gap) ?? `${gap}; planner: hub_plan_review` : `${gap}; planner: call hub_planner_groom then hub_plan_review`;
         this.releaseNotice(`task ${this.publicTitle(current)}: ${entry}`);
@@ -3413,12 +3417,14 @@ export class Tasks {
       ...(opts.queueOverride || opts.claim ? { queueOverride: opts.queueOverride ?? "owner" as const } : {}) });
 
     if (waits.length) {
+      if (delegated) throw new PreEffectToolRefusal("task waits for dependency approval");
       if (opts.plannerPull) throw new PreEffectToolRefusal("planner pull waits for dependency approval");
       this.releaseNotice(`task ${this.publicTitle(task)} waits for ${waits.map((id) => `#${id}`).join(", ")}; it is offered once they are approved`);
       return task;
     }
     const passed = this.passedOver(task, a);
     if (!a.owner) {
+      if (delegated && opts.event === "escalated") throw new PreEffectToolRefusal("no eligible escalation target");
       // An explicit assignment says why the named peer cannot take it, before any write (#601).
       if (opts.refuseNamed && opts.namedOwner) {
         const why = a.refusals?.find(row => row.role === "owner" && row.peer === opts.namedOwner)?.reason ?? "not eligible";
@@ -3455,7 +3461,7 @@ export class Tasks {
     const reviewer = a.reviewer ?? (current.reviewer === a.owner ? USER : current.reviewer);
     const next = opts.plannerPull
       ? this.d.board.pullAssigned(task.id, by, a.owner, opts.plannerPull.revision, opts.plannerPull.note, opts.plannerPull.withheld, reviewer ?? null, assignmentNote, assignmentExtra, task.history.length, binding)
-      : this.d.board.update(task.id, by, opts.event ?? "assigned", { owner: a.owner, reviewer: reviewer ?? null, ...(binding ? { planner: binding.planner } : {}), ...(opts.roster && task.state === "in_progress" ? { state: "proposed" as const } : {}), ...(opts.event === "escalated" ? { rejections: 0 } : {}), ...(opts.override && task.reserved ? { reserved: null } : {}) }, assignmentNote, assignmentExtra, opts.expectedFlowRevision);
+      : this.d.board.update(task.id, by, opts.event ?? "assigned", { owner: a.owner, reviewer: reviewer ?? null, ...(binding ? { planner: binding.planner } : {}), ...(opts.roster && task.state === "in_progress" ? { state: "proposed" as const } : {}), ...(opts.event === "escalated" ? { rejections: 0 } : {}), ...(delegated && opts.event === "escalated" && task.state === "changes_requested" ? { state: "in_progress" as const } : {}), ...(opts.override && task.reserved ? { reserved: null } : {}) }, assignmentNote, assignmentExtra, opts.expectedFlowRevision);
     this.reviewQuotaTaskChanged(next);
     if (opts.plannerPull) this.planningRecorded({ by, task: next.id, fields: ["pull", "reserved"], revision: next.planningRevision! });
     // What calibration reads (issue #109): routing chose the first owner (no single named candidate, no claim; not an
@@ -7847,16 +7853,22 @@ export class Tasks {
   /** Task-level escalation: the next attached peer in the class's escalate_to takes over, with the history. */
   async escalate(by: PeerId, id: unknown, why = "by hand", reason: TaskMoveReason | undefined = by === HUB ? undefined : "manual", preEffect = false): Promise<Task> {
     requireLocalTaskPeer(by);
+    const instruction = assignmentInstruction(this.d.board, by, id, "escalate");
+    if (instruction && (why !== "by hand" || reason !== "manual")) throw new PreEffectToolRefusal("escalation does not match the instruction");
     let task = this.need(id, true, preEffect);
     if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
     const list = classPolicy(this.d.routing(), task.class)?.escalate_to ?? [];
-    if (task.state === "changes_requested") task = this.d.board.update(task.id, HUB, "reopened", { state: "in_progress" });
+    // A delegated move must survive asynchronous admission before reopening or counting a failure.
+    if (!instruction && task.state === "changes_requested") task = this.d.board.update(task.id, HUB, "reopened", { state: "in_progress" });
     const from = task.owner;
     // The hub's own escalations are not counted: after repeated changes_requested each one already was, and after a
     // Pi inference failure the backend failed, not the work. An escalation by hand counts on its own.
-    if (from && by !== HUB) this.d.board.recordOutcome(from, task.class, false);
-    // Only a reviewer that asked for changes on this work saw it fail: not an escalation of unreviewed work (a Pi failure).
-    if (from && task.reviewer && task.reviewer !== USER && this.requestedChanges(task).has(task.reviewer)) this.d.board.recordReview({ implementer: from, reviewer: task.reviewer, class: task.class, kind: "escalated", task: task.id });
+    const countOutcome = () => {
+      if (from && by !== HUB) this.d.board.recordOutcome(from, task.class, false);
+      // Only a reviewer that asked for changes on this work saw it fail.
+      if (from && task.reviewer && task.reviewer !== USER && this.requestedChanges(task).has(task.reviewer)) this.d.board.recordReview({ implementer: from, reviewer: task.reviewer, class: task.class, kind: "escalated", task: task.id });
+    };
+    if (!instruction) countOutcome();
     const stopFormerOwner = (moved: Task) => {
       if (from && moved.owner && moved.owner !== from) this.releaseNotice(`task ${this.publicTitle(moved)}: could not tell ${from} it moved to ${moved.owner}`, () =>
         this.tell({ ...moved, owner: from }, `Task #${moved.id} moved to ${moved.owner} (${why}). Stop working on it.`, this.isPii(moved), "withdrawal"));
@@ -7864,13 +7876,14 @@ export class Tasks {
     // Only our landed move authorizes a success notice and decision note. The former owner's stop
     // message still names the current owner when a later assignment superseded this move.
     const tail = (moved: Task) => {
+      if (instruction) countOutcome();
       this.releaseNotice(`task ${this.publicTitle(moved)} escalated from ${from} to ${moved.owner} (${why})`);
       this.note(moved, by, "decision", `Task #${moved.id} escalated from ${from} to ${moved.owner}: ${why}`);
       stopFormerOwner(moved);
     };
     let next: Task;
     try {
-      next = await this.assignOwner(task, by, { candidates: list, event: "escalated", reason, note: `${why}; from ${from ?? "none"}`, context: why });
+      next = await this.assignOwner(task, by, { candidates: list, event: "escalated", reason, note: `${why}; from ${from ?? "none"}`, context: why, expectedFlowRevision: instruction?.taskOperation?.revision });
     } catch (e) {
       // A saved move whose delivery failed arrives as AssignmentUndeliveredError carrying the saved task (#297);
       // the tail still runs on it (its parts are guarded), and the caller still gets the throw. Anything before
@@ -7945,11 +7958,12 @@ export class Tasks {
   /** Caller authority is checked by the daemon; keep the real actor in task history. */
   async assignTo(id: unknown, peer: PeerId, by: PeerId = USER, preEffect = false, role: TaskAssignmentRole = "owner", expectedFlowRevision?: number): Promise<Task> {
     requireLocalTaskPeer(by); requireLocalTaskPeer(peer);
+    const instruction = assignmentInstruction(this.d.board, by, id, "assign", role, peer, expectedFlowRevision);
     const conductorManual = this.configuredManualConductor(by), manualCurrent = conductorManual ? this.conductorManualCheck(by, preEffect) : undefined;
     manualCurrent?.();
     if (role !== "owner" && role !== "reviewer" && role !== "planner") throw new (preEffect ? PreEffectToolRefusal : Error)("role must be owner, reviewer or planner");
     if (role === "planner") {
-      if (by !== USER) throw new PreEffectToolRefusal("only the person may name a task planner");
+      if (by !== USER && !(instruction && conductorManual)) throw new PreEffectToolRefusal("only the person may name a task planner");
       const task = this.need(id, false, preEffect);
       this.checkFlowRevision(task, expectedFlowRevision, preEffect);
       if (isClosedTaskState(task.state) || this.isPii(task)) throw new PreEffectToolRefusal("closed or private work cannot name a planner");
@@ -7979,6 +7993,7 @@ export class Tasks {
       if (a.reviewer !== peer) throw new (preEffect ? PreEffectToolRefusal : Error)(`cannot name ${peer} as reviewer: ${a.trace.filter(line => line.includes("reviewer") || line.includes("pii")).join("; ")}`);
       const admission = task.state === "in_review" ? await this.reviewRequestAdmission(task, undefined, preEffect, by) : undefined;
       // Every runtime authority check precedes the final write, including revocations during the metadata await.
+      instruction?.current();
       manualCurrent?.();
       queueAssignment?.current();
       const current = this.need(task.id, false, preEffect);
@@ -8010,6 +8025,7 @@ export class Tasks {
 
   /** Explicit removal without routing a replacement; host history preserves manual intent across role changes. */
   async unassign(id: unknown, by: PeerId = USER, preEffect = false, role: TaskAssignmentRole = "owner", expectedFlowRevision?: number): Promise<Task> {
+    assignmentInstruction(this.d.board, by, id, "unassign", role, undefined, expectedFlowRevision);
     const authority = by === USER ? undefined : this.conductorManualCheck(by, preEffect);
     const current = authority && (() => {
       authority();

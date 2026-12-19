@@ -199,15 +199,15 @@ export async function taskOpPart2(scope: DaemonScope, by: PeerId, op: string, a:
       if (!peer) throw new Error("peer is required");
       if (a.role !== undefined && a.role !== "owner" && a.role !== "reviewer" && a.role !== "planner") throw new Error("role must be owner, reviewer or planner");
       if (op === "task_assign_checked" && (typeof a.revision !== "number" || !Number.isSafeInteger(a.revision) || a.revision < 0)) throw new Error("revision must be a nonnegative integer");
-      return line(await scope.tasks.assignTo(a.id, peer, USER, true, a.role, op === "task_assign_checked" ? a.revision : undefined));
+      return line(await scope.tasks.assignTo(a.id, peer, by, true, a.role, op === "task_assign_checked" ? a.revision : undefined));
     }
     case "task_unassign": {
       if (a.role !== undefined && a.role !== "owner" && a.role !== "reviewer") throw new Error("role must be owner or reviewer");
       if (a.revision !== undefined && (typeof a.revision !== "number" || !Number.isSafeInteger(a.revision) || a.revision < 0)) throw new Error("revision must be a nonnegative integer");
-      return line(await scope.tasks.unassign(a.id, USER, true, a.role, a.revision));
+      return line(await scope.tasks.unassign(a.id, by, true, a.role, a.revision));
     }
     case "task_escalate":
-      return line(await scope.tasks.escalate(USER, a.id, undefined, undefined, true));
+      return line(await scope.tasks.escalate(by, a.id, undefined, undefined, true));
     case "route_explain": {
       const trace = scope.tasks.explain(a.id !== undefined ? Number(a.id) : { title: String(a.title ?? ""), class: a.class as TaskClass });
       return [...trace, ...scope.bus.knownPeers().flatMap(peer => {

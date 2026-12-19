@@ -27,12 +27,36 @@ export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: strin
 /** Typed operands shared by classification and the host-only dispatch. No free text or file inputs. */
 export function instructedTaskOperation(argv: readonly string[]) {
   const [command, sub, id, slot, verdict] = argv;
-  if (command !== "task" || sub !== "claim" || argv.length !== 5 || !id || !slot
+  if (command !== "task") return;
+  if (sub === "assign" || sub === "unassign") return assignmentOperation(sub, argv.slice(2));
+  if (sub === "escalate" && argv.length === 3 && id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)))
+    return { op: "escalate", taskId: Number(id) } as const;
+  if (sub !== "claim" || argv.length !== 5 || !id || !slot
     || !/^[1-9]\d*$/.test(id) || !/^[1-9]\d*$/.test(slot) || !Number.isSafeInteger(Number(id)) || !Number.isSafeInteger(Number(slot))
     || (verdict !== "supported" && verdict !== "unsupported" && verdict !== "unclear")) return;
   return { op: "claim_verdict", taskId: Number(id), slot: Number(slot), verdict } as const;
 }
 export type InstructedTaskOperation = NonNullable<ReturnType<typeof instructedTaskOperation>>;
+
+function assignmentOperation(sub: "assign" | "unassign", tail: readonly string[]) {
+  const positional: string[] = [], flags = new Map<string, string>();
+  for (let i = 0; i < tail.length; i++) {
+    const word = tail[i]!;
+    if (word.startsWith("--")) {
+      if (!["--role", "--revision"].includes(word) || flags.has(word) || !tail[i + 1]) return;
+      flags.set(word, tail[++i]!);
+    } else positional.push(word);
+  }
+  if (positional.length !== (sub === "assign" ? 2 : 1) || !/^[1-9]\d*$/.test(positional[0]!) || !Number.isSafeInteger(Number(positional[0]))) return;
+  if (sub === "assign" && !/^[a-z][a-z0-9-]*$/.test(positional[1]!)) return;
+  const role = flags.get("--role") ?? "owner";
+  if (role !== "owner" && role !== "reviewer" && role !== "planner") return;
+  const revision = flags.get("--revision");
+  if (revision !== undefined && (!/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision)))) return;
+  const taskId = Number(positional[0]), expected = revision === undefined ? undefined : Number(revision);
+  if (sub === "assign") return { op: sub, taskId, role, target: positional[1]!, expected } as const;
+  if (role !== "planner") return { op: sub, taskId, role, expected } as const;
+}
 
 /** Closed, syntax-checked forms only. New and unclassified forms never inherit authority. */
 export function exactForm(argv: readonly string[]): ExactForm | undefined {
@@ -40,23 +64,6 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
   const [command, sub, ...tail] = argv;
   const operation = instructedTaskOperation(argv);
   if (operation) return { argv: [...argv], taskId: operation.taskId };
-  if (command === "task" && (sub === "assign" || sub === "unassign")) {
-    const positional: string[] = [], flags = new Map<string, string>();
-    for (let i = 0; i < tail.length; i++) {
-      const word = tail[i]!;
-      if (word.startsWith("--")) {
-        if (!["--role", "--revision"].includes(word) || flags.has(word) || !tail[i + 1]) return;
-        flags.set(word, tail[++i]!);
-      } else positional.push(word);
-    }
-    if (positional.length !== (sub === "assign" ? 2 : 1) || !/^[1-9]\d*$/.test(positional[0]!) || !Number.isSafeInteger(Number(positional[0]))) return;
-    if (sub === "assign" && !/^[a-z][a-z0-9-]*$/.test(positional[1]!)) return;
-    const role = flags.get("--role");
-    if (role && !(sub === "assign" ? ["owner", "reviewer", "planner"] : ["owner", "reviewer"]).includes(role)) return;
-    const revision = flags.get("--revision");
-    if (revision !== undefined && (!/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision)))) return;
-    return { argv: [...argv], taskId: Number(positional[0]) };
-  }
   if (command === "backlog" && (sub === "pull" || sub === "return") && tail.length === 1 && /^[1-9]\d*$/.test(tail[0]!) && Number.isSafeInteger(Number(tail[0]))) return { argv: [...argv], taskId: Number(tail[0]) };
   if (command === "backlog" && (sub === "pin" || sub === "pull-ready")) {
     const [id, revision, ...rest] = tail;
@@ -107,6 +114,18 @@ export interface InstructedExecution {
   peer: string; receipt: string; taskId?: number; active: boolean; current(): void; beginStudy?(): void }
 /** Host-only provenance follows the actual control request into board writes. */
 export const instructedExecution = new AsyncLocalStorage<InstructedExecution>();
+
+/** A task-specific receipt cannot be used for a second task, a different role or a substituted peer. */
+export function assignmentInstruction(board: import("./board.ts").Board, by: string, id: unknown,
+  op: "assign" | "unassign" | "escalate", role?: string, target?: string, revision?: number): InstructedExecution | undefined {
+  const instruction = instructedExecution.getStore(), bound = instruction?.taskOperation;
+  if (!bound) return;
+  if (!instruction.active || bound.board !== board || instruction.peer !== by || bound.taskId !== id || bound.op !== op
+    || (bound.op !== "escalate" && (bound.role !== role || bound.revision !== revision))
+    || (bound.op === "assign" && bound.target !== target)) throw new Error("assignment does not match the instruction");
+  instruction.current();
+  return instruction;
+}
 // Each execution can write several board rows. A receipt may authorize more than one execution.
 // Keep this grouping id local to history, outside the instruction and its authority checks.
 const instructionUses = new WeakMap<InstructedExecution, string>();

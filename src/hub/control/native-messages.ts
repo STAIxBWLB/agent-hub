@@ -481,7 +481,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         if ("review" in form && form.review && (taskId === undefined || scope.board.get(taskId)?.reviewer !== USER)) throw new InstructionRefusal("only a task assigned to the person as reviewer can receive this verdict; run the command in a terminal");
         if (form.targetPeer && scope.board.list().some(task => (task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) && (task.owner === form.targetPeer || task.reviewer === form.targetPeer || task.reserved === form.targetPeer))) throw new InstructionRefusal("the command targets private work; run the command in a terminal");
       };
-      const decision = typedExact && executeInstructedTask(scope, sock, peer, argv, taskOrigin, receipt.id, guarded, receiptRefusal);
+      const decision = await executeInstructedTask(scope, sock, peer, argv, taskOrigin, receipt.id, guarded, receiptRefusal, typedExact);
       if (decision) return decision;
       guarded();
       if (screened) {
