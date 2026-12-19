@@ -274,6 +274,15 @@ function contextText(p: any, now: number): string {
   if (!c) return "unknown";
   return `${c.used === null || c.used === undefined ? "unknown" : `${Math.round(c.used * 100)}%`}${c.freshness === "stale" ? " stale" : ""}${typeof c.measuredAt === "number" ? ` ${relative(c.measuredAt, now)}` : ""}${c.source ? ` ${c.source}` : ""}`;
 }
+/**
+ * #2274 AC1/AC2: an active turn's own clock beside its last observed activity. The hub's timers say how long a turn has run and what it was
+ * last seen doing; neither is progress, so a silent turn reads as unknown instead of as a proved stall, and a queued wait keeps its own row.
+ */
+function turnProgressText(row: Record<string, any>, now: number): string {
+  const { kind, since } = row.activity ?? {};
+  const last = typeof kind === "string" && typeof since === "number" ? `last observed ${kind} ${relative(since, now)}` : "last activity unknown";
+  return `${relative(row.turnStartedAt, now)}; ${last}`;
+}
 function bridgeProtocolStatus(data: StatusOutput): string | undefined {
   const { bridgeProtocolFloorLimited, protocolMin, protocolMax } = data;
   if (typeof bridgeProtocolFloorLimited !== "boolean" || !Number.isSafeInteger(protocolMin) || !Number.isSafeInteger(protocolMax)) return;
@@ -417,6 +426,9 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     if (typeof p.modelSource === "string" && p.modelSource) out.push(...detail("model source", flat(p.modelSource), columns, "muted")); // an extra Jcode instance (#685): names only, never a URL or token
     if (typeof p.importantWaitingSince === "number" && p.importantWaitingNote) out.push(...detail("important waiting", `${p.importantWaitingNote.replace(/^\d+ important messages? waiting/, "important messages waiting")}`, columns, "attention"));
     if (typeof p.oldestQueuedAt === "number") out.push(...detail(`${id} oldest queued`, relative(p.oldestQueuedAt, now), columns, "muted"));
+    // #2274 AC1/AC2: an active turn's own clock beside its last observed activity, and a queued wait on its own row, so neither is read as the other and a silent turn is not a proved stall.
+    if (typeof p.turnStartedAt === "number") out.push(...detail(`${id} active turn`, turnProgressText(p, now), columns, "muted"));
+    if (typeof p.approvalWaitingSince === "number") out.push(...detail(`${id} approval waiting`, relative(p.approvalWaitingSince, now), columns, "attention"));
     return out;
   });
   if (out.length > hubStart) out.splice(hubStart, 0, [], ...new LayoutReport(columns, ascii).section("Hub").lines());
@@ -555,6 +567,9 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
     if (Array.isArray(p.capableRoles)) facts.push(["capable roles", p.capableRoles.join(", ") || "none"]);
     if (p.catalogRoles && Array.isArray(p.catalogRoles.value) && p.catalogRoles.value.length) facts.push(["catalog roles", p.catalogRoles.value.join(", ")]);
     if (typeof p.oldestQueuedAt === "number") facts.push(["oldest queued", relative(p.oldestQueuedAt, now)]);
+    // #2274 AC1: the turn's clock beside its last observed activity, and its approval wait, so an operator reads a long active turn apart from a silent one.
+    if (typeof p.turnStartedAt === "number") facts.push(["active turn", turnProgressText(p, now)]);
+    if (typeof p.approvalWaitingSince === "number") facts.push(["approval waiting", relative(p.approvalWaitingSince, now)]);
     if (!facts.length) continue;
     report.append([[{ text: `  ${id}`, tone: peerTone(id) }]]).kv(facts, 4);
   }

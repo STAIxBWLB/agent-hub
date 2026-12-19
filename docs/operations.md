@@ -6984,6 +6984,14 @@ A bundled adapter module is authorized by the person with `adapter_modules` (at 
 - Protocol stays 16; a same-protocol older daemon answers the new request as unknown, which the CLI reports. Since 0.12.44 a headless start that the hub itself makes for Kimi or Qwen opens this view automatically through the terminal provider (see Start modes; #286).
 - Native T0 limits: [ACP watch verification](verification/2026-10-11-acp-watch-t0.md).
 
+# Long turns and missing evidence (#2274)
+
+- A long turn is not evidence that a turn stalled. `ahub status` and each watch line separate four clocks: `active turn` since the turn started, the last observed activity beside it, the oldest message the peer has not taken (`oldest queued` in `ahub status`, `work queued` in `ahub watch`), and `approval waiting` since the oldest unexpired approval request. Read them apart; queue age is never reported as a turn's age or as model latency.
+- `last activity unknown` means this daemon observed nothing for the current turn. A new turn, a reconnect or a late event starts a fresh row instead of inheriting the previous turn's activity, so a missing or private observation proves neither progress nor a stall. An observation names the peer's own busy stretch, so a frame belonging to a stretch other than the open turn's is dropped rather than credited to whichever turn is open when it arrives. Elapsed time alone never cancels, replays, reassigns or changes a mode.
+- A turn is not its settlement: a completed delivery row alone does not certify that an answer was produced, so read the peer's answer or the turn's own evidence before treating long age as a problem.
+- `ahub status --json` carries the same facts without payload. Reading status or watch approves no tool, starts no process and changes no delivery, so it is the inspection path while a turn is quiet and no view is open.
+- Qwen's own terminal (`ahub qwen --mode tui`) has no watch view and no hub-derived turn clocks; only that terminal observes a TUI turn.
+
 # Acceptance-criteria checklist (#481)
 
 - The task reviewer/person records a head-bound `criteria` receipt with criterion ids matching the issue's AC ids, required/result fields and hashed evidence refs. This checklist belongs to the Compliance review pass. Use `ahub sdlc record <id> '<receipt JSON>'`; [schema and example](sdlc.md#acceptance-criteria-checklist).
