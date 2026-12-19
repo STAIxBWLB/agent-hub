@@ -14,6 +14,13 @@ if (process.env.AGENTHUB_INSTRUCTED_IPC !== undefined) {
   };
 }
 
+// #2336: the PreToolUse hook runs before every file edit. An install that compiled it (`ahub check-path --compile`) runs
+// that program; without one, or inside the compiled program itself, the call goes on below.
+if (process.argv.length === 4 && process.argv[2] === "check-path" && process.argv[3] === "--hook" && !import.meta.dir.startsWith("/$bunfs/")) {
+  const code = (await import("./hook-program.ts")).runCompiledHook();
+  if (code !== undefined) process.exit(code);
+}
+
 // Shell completion asks on every Tab: answer from the help entries without loading the CLI (#603).
 if (process.argv[2] === "__complete") {
   const { completeWords } = await import("./completion.ts");

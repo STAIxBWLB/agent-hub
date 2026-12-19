@@ -238,6 +238,7 @@ const SECTIONS: [string, [usage: string, description: string][]][] = [
   ]],
   ["Hooks", [
     ["ahub check-path --hook", "check-path as a Claude Code PreToolUse hook (templates/claude-hooks.json); never blocks"],
+    ["ahub check-path --compile", "compile the hook ahead of time for this install (Bun 1.5.0 or later); the hook then starts faster"],
     ["ahub facts --hook", "turn-free facts as a Claude Code PreToolUse, PostToolUse and Stop hook (issue #108); never blocks"],
   ]],
   ["Dashboard", [
@@ -474,6 +475,7 @@ export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "worktrees --confirm": "fingerprint of the preview to run", "board --label": "only issues with this label", "board --milestone": "only issues of this milestone", "board --repo": "repository to import from", "goal --milestone": "milestone of the goal (repeatable)",
   "broker --owner": "owner fingerprint allowed (repeatable)", "releases --kind": "capture, source or registry install", "study --after": "continue after this id", "--live-test --project": "project to run the command in", "task --project": "project to hand the work to",
   "task --revision": "refuse if the task has moved on", "agents --as": "kind name to write instead of the preset id", "study --revision": "revision of the evidence to read", "usage --by": "peer, task, issue, pr, release, day or model", "report --person-steps": "show person steps, repeats and waits", "report --by": "group by task", "check-path --peer": "the peer asking (default: this one)",
+  "check-path --compile": "build the hook ahead of time (Bun 1.5.0+)",
 };
 /** The widest a flag's line may be, except the standard's two flags: it sits beside the longest label (30 cells and a gap) within 80 columns. */
 // used-by: test/help.test.ts
