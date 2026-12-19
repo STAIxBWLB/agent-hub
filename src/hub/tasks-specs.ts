@@ -8,7 +8,7 @@ import { HUB, USER, newEnvelope, sanitize, type PeerId, type PeerState } from ".
 import type { PiiVerdict, ScreenItem } from "./inference.ts";
 import { renderSpecTaskReport, type BriefFile } from "./review-brief.ts";
 import { assign, isRemotePeerId, ownerRoleOfClass } from "./routing.ts";
-import { canonicalStage, carriedSpecAcceptance, localSupersedingTask, readSpecEdit, sdlcConfig, sdlcGh, sdlcReceipt, specState, SPEC_STATE_TEXT, stageDefinition, storedSpecAcceptance, type SdlcGh, type SpecEdit, type SpecState } from "./sdlc.ts";
+import { canonicalStage, carriedSpecAcceptance, localSupersedingTask, readSpecEdit, sdlcConfig, sdlcGh, sdlcReceipt, specState, SPEC_STATE_TEXT, stageDefinition, storedSpecAcceptance, type SdlcGh, type SpecAcceptance, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { missingReadbackRefs, type SpecReadbackReport } from "./spec-readback.ts";
 import { DEFAULT_SPECS_CONFIG } from "./specs-config.ts";
 import { publicSpecReadRows } from "./specs-telemetry.ts";
@@ -517,19 +517,42 @@ export class SpecDomain {
     return `task #${task.id}: SDLC build entry ${verb}: ${why}`;
   }
 
-  /** The person's acceptance of the task's spec issue at its current body (#481 S1); identity and edit times only. */
-  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }, actor: "person" | "conductor" = "person"): Task {
+  /** Snapshot read before the live issue read; the board flow revision is the atomic write fence. */
+  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit; expected?: { created: number; flowRevision: number; repo: string | undefined; issue: number | undefined; acceptance?: SpecAcceptance } }, actor: "person" | "conductor" = "person"): Task & { unchanged?: true; acceptedAt?: number; acceptedBy?: PeerId } {
     if (by !== USER && actor !== "conductor") throw new PreEffectToolRefusal("spec acceptance is the person's or the configured conductor's: run ahub sdlc accept in a terminal");
     const task = this.host.need(id, false, true, true), config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     const repo = spec.repo ?? task.sdlc?.repo;
     if (task.sdlc?.issue !== undefined && task.sdlc.issue !== spec.issue) throw new PreEffectToolRefusal(`task #${task.id} links issue #${task.sdlc.issue}; relink it with hub_sdlc_record before accepting another`);
     const next = sdlcReceipt({ repo, issue: spec.issue }, task.sdlc, config);
     if (!next.repo || !next.issue) throw new PreEffectToolRefusal("spec acceptance needs the repository (owner/repository) and the issue number");
-    next.acceptance = { repo: next.repo, issue: next.issue, lastEditedAt: spec.edit.lastEditedAt, updatedAt: spec.edit.updatedAt, acceptedAt: Date.now() };
+    const expected = spec.expected;
+    if (expected && task.created !== expected.created) throw new PreEffectToolRefusal("task incarnation changed during the issue read; nothing was recorded, run ahub sdlc accept again");
+    const fresh = storedSpecAcceptance({ repo: next.repo, issue: next.issue, lastEditedAt: spec.edit?.lastEditedAt, updatedAt: spec.edit?.updatedAt, acceptedAt: Date.now() });
+    // refusal:by-design world-action: the issue metadata must be readable before another acceptance can be recorded
+    if (!fresh) throw new PreEffectToolRefusal("issue edit time unavailable; nothing was recorded");
+    const prior = storedSpecAcceptance(task.sdlc?.acceptance);
+    const sameVersion = prior && prior.repo.toLowerCase() === fresh.repo.toLowerCase() && prior.issue === fresh.issue
+      && prior.lastEditedAt === fresh.lastEditedAt;
+    if (expected && task.history.length !== expected.flowRevision) {
+      // The only benign race is another acceptance of this exact version, possibly followed by its own automatic wake.
+      const later = task.history.slice(expected.flowRevision);
+      if (!sameVersion || later[0]?.event !== "spec accepted" || task.sdlc?.repo?.toLowerCase() !== fresh.repo.toLowerCase()
+        || task.sdlc.issue !== fresh.issue || later.slice(1).some(h => h.by !== HUB || !["ready", "ready held", "assigned", "backlog pulled"].includes(h.event)))
+        throw new PreEffectToolRefusal("task flow or spec receipt changed during the issue read; nothing was recorded, run ahub sdlc accept again");
+    } else if (expected && (task.sdlc?.repo !== expected.repo || task.sdlc?.issue !== expected.issue
+      || JSON.stringify(task.sdlc?.acceptance) !== JSON.stringify(expected.acceptance))) {
+      throw new PreEffectToolRefusal("task spec receipt changed during the issue read; nothing was recorded, run ahub sdlc accept again");
+    }
+    if (prior && sameVersion) {
+      const event = task.history.findLast(h => h.event === "spec accepted" || h.event === "spec acceptance carried");
+      const acceptedBy = event?.event === "spec accepted" && !event.withheld && !this.host.isPii(task) ? event.by : undefined;
+      return { ...task, unchanged: true, acceptedAt: prior.acceptedAt, ...(acceptedBy ? { acceptedBy } : {}) };
+    }
+    next.acceptance = fresh;
     return this.host.update(task.id, by, "spec accepted", { sdlc: next }, `issue #${next.issue}, body last edited ${spec.edit.lastEditedAt ?? "never"}${actor === "conductor" ? CONDUCTOR_RUN : ""}`, {
       ...(actor === "conductor" ? { personStep: { instructed: true as const } } : {}),
       personStepSubject: { kind: "spec-accept", id: `${next.repo}#${next.issue}@${spec.edit.lastEditedAt ?? "never"}` },
-    });
+    }, expected?.flowRevision);
   }
 
   private readonly specCarries = new WeakMap<object, SpecCarryProof>();
