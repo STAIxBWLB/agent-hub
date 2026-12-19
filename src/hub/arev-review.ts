@@ -6,16 +6,17 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CORE_CONTRACT, buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
+  CORE_CONTRACT, buildPacket, gateReport, packetSettings, readLedger, Refusal,
   findingsForHead, type ReviewFinding, type ReviewFindingSet, type ReviewRecordV1,
 } from "@staix/agent-review/core";
 import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
 import { assertArevContract } from "./arev-range.ts";
 import { stopOwnedProcess } from "./child-process.ts";
 import { changedPathGroups, resolveReviewRange } from "./review-brief.ts";
+import { activeReviewStop, roundsAction } from "./review-stop.ts";
 import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 import { githubOriginRepository } from "./task-repository.ts";
-import type { HubRounds } from "./review-ledger.ts";
+import { hubRoundsFor, type HubRounds } from "./review-ledger.ts";
 import type { HistoryEntry, Task } from "./board.ts";
 
 /** The reviewer a task shows once AREV owns its review; the host and model the record names go in the verdict note. */
@@ -188,6 +189,21 @@ function openImportantIds(events: ReturnType<typeof readLedger>, head: string, p
   return findingsForHead(sets, head).filter(f => f.severity === "important" && f.disposition === "open").map(f => f.id);
 }
 
+/** Read the same-root PR stop before starting a run on a head that has no AREV record yet. */
+function localLatchedRounds(cwd: string, head: string, pr: number): HubRounds | undefined {
+  try {
+    const events = readLedger(cwd);
+    const anchor = events.findLast(event => event.type === "record" && event.record.packet.subject.pr === pr);
+    if (anchor?.type !== "record") return undefined;
+    const subject = anchor.record.packet.subject, base = subject.mergeBase ?? subject.base;
+    if (!base) return undefined;
+    assertArevContract(CORE_CONTRACT);
+    const settings = packetSettings(cwd, buildPacket(cwd, { kind: "range", base, head, pr }));
+    const rounds = hubRoundsFor(events, pr, settings.stopAfter, anchor.id);
+    return rounds.latched ? rounds : undefined;
+  } catch { return undefined; }
+}
+
 /** A resolve can change the gate without changing the newest record id. Read across
  * the gate only while the append-only ledger stays at the same length. */
 function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
@@ -227,8 +243,7 @@ function readArevRecord(cwd: string, head: string, pr?: number, owner?: string):
       if (base) {
         assertArevContract(CORE_CONTRACT);
         const settings = packetSettings(cwd, buildPacket(cwd, { kind: "range", base, head, pr }));
-        const signal = roundSignal(events, pr, settings.stopAfter);
-        rounds = { round: signal.round, changesRequested: signal.changesRequested, stop: signal.stop, blockingIds: signal.blockingIds, paths: signal.paths };
+        rounds = hubRoundsFor(events, pr, settings.stopAfter, event.id);
       }
     } catch { /* an unreadable round signal leaves escalate_after as it was */ }
   }
@@ -348,6 +363,10 @@ export class ArevReviewer {
     if (this.stopped) throw new Error("the hub is stopping; request the AREV retry again once it is up");
     if (task.state !== "in_review" || !head || !FULL.test(head)) throw new Error(`task #${task.id} is ${task.state}${task.state === "in_review" ? " without a full head" : ""}: AREV starts by itself when hub_task_done files a full head, so there is no run to retry`);
     if (this.d.isPrivate(task)) throw new Error(`task #${task.id} is private, so AREV does not review it; a person gives the verdict through hub_review`);
+    const stop = activeReviewStop(task);
+    if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true)}`);
+    const localStop = task.sdlc?.pr === undefined ? undefined : localLatchedRounds(this.d.root(task), head, task.sdlc.pr);
+    if (localStop?.latched) throw new Error(`task #${task.id} has an AREV rounds stop latched in its execution root for PR #${task.sdlc!.pr} (record ${localStop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, false)}`);
     const key = `${task.id}:${head}`;
     if (this.inflight.has(key)) throw new Error(`task #${task.id}: an AREV run is in flight for ${head}; wait for its result`);
     let read: ReturnType<typeof readArevRecord>;
@@ -390,6 +409,11 @@ export class ArevReviewer {
     let task = this.current(id, head);
     if (!task) return;
     const pr = task.sdlc?.pr, root = this.d.root(task);
+    const held = activeReviewStop(task);
+    if (held) {
+      this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. ${roundsAction(task, true)}`);
+      return;
+    }
     let read: ReturnType<typeof readArevRecord>;
     try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
     catch (error) {
@@ -398,6 +422,11 @@ export class ArevReviewer {
       return;
     }
     if (!read) {
+      const rounds = pr === undefined ? undefined : localLatchedRounds(root, head, pr);
+      if (rounds?.latched) {
+        this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched for PR #${pr}. ${roundsAction(task, false)}`);
+        return;
+      }
       try { assertArevContract(CORE_CONTRACT); }
       catch (error) {
         this.tell(task, head, "core-contract", (error as Error).message);
@@ -448,6 +477,14 @@ export class ArevReviewer {
         }
         if (privateDiff) {
           this.d.log(`arev-private-diff ${head}`);
+          return;
+        }
+        // The stop may have landed while git, GitHub or the path screen was awaited. Recheck at the last point before the paid child starts.
+        task = this.current(id, head);
+        if (!task || task.sdlc?.pr !== pr || this.d.root(task) !== root || this.stopped) return;
+        const boardHeld = !!activeReviewStop(task);
+        if (boardHeld || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
+          this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld)}`);
           return;
         }
         out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));

@@ -224,6 +224,36 @@ For a profile that supports `plan.sources`, `Tasks` validates every retained sou
 
 Natural-language intake from the CLI or dashboard enters the same `Tasks.intake` path and creates held draft Backlog cards, not offers. Dashboard task replies use the public view, and a ticket-bound live-test session cannot create these person-attributed drafts. A roadmap decomposition part accepted through `Tasks.roadmapDecomposePart` enters that same hold: a backlog draft attributed to the configured planner or the unique conductor that accepted it and linked to its milestone, offered to nobody until the person's `ahub intake approve` releases it ([#1480](https://github.com/STAIxBWLB/agent-hub/issues/1480)). Approval and discard retain their existing authority. Read-only source snapshots carry only ID, kind, byte size, hash prefix and registration time, with no content or origin paths ([#1144](https://github.com/STAIxBWLB/agent-hub/issues/1144)).
 
+## Review stops and escalation (#2307)
+
+The board persists a host-authored `reviewStop` with the rejection. The
+identity includes the task id, creation time, repository, PR, head, round
+and observed record when available. Only an explicit person escalation
+can write the matching `reviewRelease`. A later `done` on the same task and PR
+records `refiledUnderStop` with its submitted head. This allows the person
+to release the original stop while that filing is current. The filing itself
+leaves the stop intact. Replay ignores unrelated entries.
+A held task cannot move automatically or start another automated review.
+
+Escalation checks attachment, roster, idle state, budget, exclusions,
+pending claims, in-flight offers, limits, delivery and checkout authority.
+Routing still chooses among admitted peers. Recheck the binding and the
+selected peer at the owner write. Never move a branch or replace a checkout.
+If nobody qualifies, preserve ownership and record one `escalation waiting`
+episode. Further reason changes update that item without another notice.
+The last declined offer restores the earlier owner when the artifact is safe.
+If checkout authority blocks the return, refuse the decline before writing.
+A held owner keeps the first two sweep reminders. A budget wait ends when
+that owner resumes idle, with a durable `escalation resumed` entry.
+Idle or resume retries consult current facts and a successful move ends the
+episode. Status exposes only a public task id as a judgment item.
+
+An owner named by the person or a verified instructed assignment keeps
+the first two sweep reminders. The sweep can suggest a replacement for an
+unaccepted offer, but any owner move waits for `person_owner_min`
+minutes from assignment (default 1440). A new owner has its own window.
+A review escalation still checks eligibility during the pin.
+
 ## Task split reasons (#1647)
 
 A task may carry one `reason` for why a planner split or handed it off, from the closed set `explore`, `parallel`, `context`, `verify`, `capability` and `person`. It is optional (a task without one is `unset`), stored in the `task_reason` column, and shown wherever the task is: `hub_task_show`, `hub_task_list`, `ahub task show` and the board. `Tasks.propose` validates it before any effect and refuses an unknown value naming the allowed ones. For `parallel`, siblings proposed by one planner for the same dependencies and repository must have disjoint `refs.paths` (prefix overlap); an overlap is a pre-effect refusal naming both tasks and the paths. Size, file count and token budget are never reasons and never gates. `sdlcMetrics` groups task count, review rounds and tokens by reason, with `unset` as its own group; tokens are the hub's own increments and stay unknown, never 0.
