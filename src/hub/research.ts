@@ -112,7 +112,10 @@ export function latestTaskRecords(records: readonly ResearchRecord[]): TaskRecor
 }
 
 /** A person's later verdict on one task record: `createdAt` binds it to that task, not a later one with the same id. `by`: the agent that labelled its own task (#933); absent for the person. */
-export interface LabelRecord { schema: ResearchSchema; kind: "label"; project: string; task: number; createdAt: string; label: Label; at: string; by?: string }
+export interface LabelRecord {
+  schema: ResearchSchema; kind: "label"; project: string; task: number; createdAt: string; label: Label; at: string; by?: string;
+  instructed?: true; instructedPeer?: string; instructionReceipt?: string; instructionUse?: string;
+}
 export type ResearchRecord = TaskRecord | LabelRecord;
 
 /** The store name for a project: a hash of its id, never its path. */
@@ -463,7 +466,7 @@ export function readStores(projectId: string | undefined, home = hubHome()): Res
 }
 
 /** Append task records the store does not hold yet (same task, by `recordKey`), and labels; returns how many were written. */
-export function appendRecords(projectId: string, records: ResearchRecord[], home = hubHome()): number {
+export function appendRecords(projectId: string, records: ResearchRecord[], home = hubHome(), current?: () => void): number {
   if (!records.length) return 0;
   const file = researchFile(projectId, home);
   mkdirSync(researchDir(home), { recursive: true, mode: 0o700 });
@@ -473,6 +476,7 @@ export function appendRecords(projectId: string, records: ResearchRecord[], home
   const held = new Map(readStore(file).flatMap((r) => r.kind === "task" && r.schema === RESEARCH_SCHEMA ? [[recordKey(r), r] as const] : []));
   const added = records.filter((r) => r.kind === "label" || r.schema !== RESEARCH_SCHEMA || !held.has(recordKey(r)) || fillsMerge(held.get(recordKey(r))!, r) || fillsOwnerModels(held.get(recordKey(r))!, r));
   if (!added.length) return 0;
+  current?.();
   appendFileSync(file, added.map((r) => JSON.stringify(r)).join("\n") + "\n", { mode: 0o600 });
   chmodSync(file, 0o600);
   return added.length;

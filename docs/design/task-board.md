@@ -202,9 +202,13 @@ Untouched returns may atomically update `reserved` while moving eligible propose
 | --- | --- | --- |
 | `ahub task claim 7 1 supported` in a terminal | Person using the ordinary console command | Person |
 | `/agent-hub:ahub run task claim 7 1 supported` in a project with a conductor | Person typing the exact command in the configured conductor's managed session | Conductor, with receipt and local execution ID |
+| `/agent-hub:ahub run task cancel 7 --reason duplicate --revision 2` | One exact instruction for another owner's unheld task without recorded work or a PR | Conductor, reason and receipt in task history |
+| `/agent-hub:ahub run task label 8 regressed` | One exact instruction for another owner's current public approval, with research enabled | Conductor and receipt on the research label |
 | Direct peer call to `claim_verdict` | Refused even for the conductor | No write |
 
 The daemon binds the confirmed operands to the current project and session. A board change during the transcript read requires a fresh instruction because the target is still unknown during that read. The conductor cannot judge its own task or private work. The writer checks the task incarnation, flow revision, filed commit, ordered claim list, slot, verdict and live authority. The decision is a quiet history entry. It confers no review, planning, assignment or cancellation authority. The existing instructed path without a configured conductor and ordinary intent commands retain their prior checks.
+
+Cancellation checks the flow revision, optional supersession reference, person reservations, release state, peer holds and budget pauses again after screening. A proposal, handoff receipt or shared issue cannot authorize it. The planner and unaccepted handoff rules still apply to native cancellation. A native peer can label its own work. Only the person can select a historical record with `--created`.
 
 ## Cross-project handoff authority (#2252)
 

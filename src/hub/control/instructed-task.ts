@@ -1,7 +1,9 @@
 import { taskClaimIdentity } from "../board-types.ts";
 import { conductorPeer } from "../conductor-peer.ts";
 import type { Sock } from "../daemon.ts";
-import { instructedExecution, instructedTaskOperation, type InstructedExecution, type InstructedTaskOperation } from "../instructed-exact.ts";
+import { instructedExecution, type InstructedExecution, type InstructedTaskOperation } from "../instructed-exact.ts";
+import { appendInstructedLabel, canCancelInstructed } from "./instructed-task-change.ts";
+import { PreEffectToolRefusal } from "../tool-refusal.ts";
 import type { DaemonScope } from "./scope.ts";
 
 export class TaskInstructionRefusal extends Error {}
@@ -10,52 +12,66 @@ export class TaskInstructionRefusal extends Error {}
  * over that read, then use the named row's own revision through the synchronous write. */
 export function taskInstructionOrigin(scope: DaemonScope) {
   const conductor = conductorPeer(scope.config.roles);
-  return { conductor, project: scope.projectId, root: scope.opts.cwd, board: scope.board,
+  return { conductor, project: scope.projectId, root: scope.opts.cwd, stateDir: scope.opts.stateDir, board: scope.board,
     revision: conductor ? scope.board.statusRevision?.() : undefined };
 }
 
 /** A delegated task runs directly as the verified peer. It never enters the console child. */
-export function executeInstructedTask(
-  scope: DaemonScope, sock: Sock, peer: string, argv: readonly string[], origin: ReturnType<typeof taskInstructionOrigin>,
+export async function executeInstructedTask(
+  scope: DaemonScope, sock: Sock, peer: string, operation: InstructedTaskOperation, origin: ReturnType<typeof taskInstructionOrigin>,
   receipt: string, guarded: () => void, receiptRefusal: string,
 ) {
-  const operation = instructedTaskOperation(argv);
-  if (!operation || (!origin.conductor && !conductorPeer(scope.config.roles))) return;
+  if (operation.op === "claim_verdict" && !origin.conductor && !conductorPeer(scope.config.roles)) return;
   // A confirmed exact command is single-use even in intent mode. Retire it before
   // checking the target so a rejected decision cannot be retried against different work.
-  if (!scope.instructionReceipts.consumeExact(receipt, Date.now())) return { ok: false, error: receiptRefusal };
+  const receipts = scope.instructionReceipts;
+  if (!receipts.consumeExact(receipt, Date.now()))
+    return { ok: false, error: receiptRefusal };
   try {
-    const output = dispatch(scope, sock, peer, operation, origin, receipt, () => {
+    const output = await dispatch(scope, sock, peer, operation, origin, receipt, () => {
       guarded();
-      if (!scope.instructionReceipts.exactCurrent(receipt, Date.now())) throw new TaskInstructionRefusal(receiptRefusal);
+      if (receipts !== scope.instructionReceipts || !receipts.exactCurrent(receipt, Date.now())) throw new TaskInstructionRefusal(receiptRefusal);
     });
     return { ok: true, exitCode: 0, output };
-  } finally { scope.instructionReceipts.finishExact(receipt); }
+  } catch (error) {
+    if (error instanceof PreEffectToolRefusal)
+      throw new TaskInstructionRefusal(scope.tasks.publicMetadataText(error.message) ? error.message
+        : `task change refused before writing. Check ahub task show ${operation.taskId} before issuing a fresh instruction`);
+    throw error;
+  } finally { receipts.finishExact(receipt); }
 }
 
-function dispatch(
+async function dispatch(
   scope: DaemonScope, sock: Sock, peer: string, operation: InstructedTaskOperation,
   origin: ReturnType<typeof taskInstructionOrigin>, receipt: string, guard: () => void,
-): string {
-  const { taskId, slot, verdict } = operation;
+): Promise<string> {
+  const { taskId } = operation;
+  const claim = operation.op === "claim_verdict" ? operation : undefined;
   const changed = () => new TaskInstructionRefusal("the task or its project changed or is unavailable. Inspect the task in a terminal and type a fresh instruction");
   const authority = () => {
     if (origin.conductor !== peer || conductorPeer(scope.config.roles) !== peer)
-      throw new TaskInstructionRefusal("this exact task command requires the configured conductor in its own session");
-    if (scope.board !== origin.board || scope.projectId !== origin.project || scope.opts.cwd !== origin.root) throw changed();
+      throw new TaskInstructionRefusal("this task command requires the configured conductor in its own session");
+    if (scope.board !== origin.board || scope.projectId !== origin.project || scope.opts.cwd !== origin.root || scope.opts.stateDir !== origin.stateDir) throw changed();
   };
   guard();
   authority();
   if (origin.revision !== scope.board.statusRevision()) throw changed();
   const read = () => {
     const row = scope.board.get(taskId);
-    if (!row || row.owner === peer || row.signals.includes("pii") || row.signals.includes("pii_path") || scope.tasks.isPii(row)
-      || slot > (row.plan?.claims?.length ?? 0)) throw changed();
+    if (!row || row.signals.includes("pii") || row.signals.includes("pii_path") || scope.tasks.isPii(row)
+      || row.owner === peer || claim && claim.slot > (row.plan?.claims?.length ?? 0)) throw changed();
+    if (!claim && (!row.owner || scope.bus.storageError)) throw changed();
+    if (operation.op === "cancel" && !canCancelInstructed(scope, row, peer))
+      throw new TaskInstructionRefusal("cancellation requires unheld work without execution evidence or a PR. Check ahub task show " + taskId + " and ahub budget");
+    if (operation.op === "label" && (row.state !== "approved" || !scope.config.research.enabled))
+      throw new TaskInstructionRefusal("a label requires an approved task and enabled research records. Check ahub task show " + taskId);
     return row;
   };
-  const task = read(), revision = task.history.length, identity = taskClaimIdentity(task, slot);
+  const task = read(), revision = task.history.length, identity = claim && taskClaimIdentity(task, claim.slot);
+  if ("expected" in operation && operation.expected !== undefined && operation.expected !== revision) throw changed();
+  const command = claim ? "task claim" : "task " + operation.op;
   let admitted: () => void;
-  try { admitted = scope.admitOperational(sock, "task claim", receipt); }
+  try { admitted = scope.admitOperational(sock, command, receipt); }
   catch { throw new TaskInstructionRefusal("conductor authority or the audit log is unavailable. Check hub status and type a fresh instruction"); }
   const binding: InstructedExecution = {
     peer, receipt, taskId, active: true, taskOperation: { ...operation, revision, board: origin.board },
@@ -64,12 +80,24 @@ function dispatch(
       admitted();
       authority();
       const row = read();
-      if (row.created !== task.created || row.history.length !== revision || row.refs.commit !== task.refs.commit
-        || taskClaimIdentity(row, slot).claimRevision !== identity.claimRevision) throw changed();
+      if (row.created !== task.created || row.owner !== task.owner || row.history.length !== revision || row.refs.commit !== task.refs.commit
+        || claim && identity && taskClaimIdentity(row, claim.slot).claimRevision !== identity.claimRevision) throw changed();
     },
   };
   try {
-    instructedExecution.run(binding, () => scope.tasks.recordClaimVerdict(peer, taskId, { slot, verdict }));
-    return `task #${taskId}: claim ${slot} recorded as ${verdict} by ${peer} (instructed)`;
+    return await instructedExecution.run(binding, async () => {
+      if (operation.op === "claim_verdict") {
+        const { slot, verdict } = operation;
+        scope.tasks.recordClaimVerdict(peer, taskId, { slot, verdict });
+        return `task #${taskId}: claim ${slot} recorded as ${verdict} by ${peer} (instructed)`;
+      }
+      if (operation.op === "cancel") {
+        await scope.tasks.cancel(taskId, peer, { reason: operation.reason, supersededBy: operation.supersededBy, expectedFlowRevision: revision });
+        return `task #${taskId}: cancelled by ${peer} (instructed)`;
+      }
+      if (!appendInstructedLabel(scope, task))
+        throw new TaskInstructionRefusal("no matching public approval record for this task. Check ahub research export before issuing a fresh instruction");
+      return `task #${taskId}: labelled ${operation.label} by ${peer} (instructed)`;
+    });
   } finally { binding.active = false; }
 }
