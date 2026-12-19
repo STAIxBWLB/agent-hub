@@ -720,6 +720,60 @@ test("#2262 a second PR head carries bugs and compliance ids until each is resol
   expect(runs()).toEqual([]);
 });
 
+test("#2306 a resolution while the carried note is screened invalidates the stale result", async () => {
+  let duringScreen = () => {};
+  const { board, dir, reviewer, settle, head, runs } = await rig({ piiScreen: async text => {
+    if (text.includes("Open from earlier heads")) duringScreen();
+    return { label: "clear", ms: 0 };
+  } });
+  const git = reviewGit(dir, "throw");
+  git("config", "remote.origin.url", "https://github.com/owner/repo.git");
+  await seedRecord(dir, head, 7, "local", [important("bugs")]);
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\n");
+  git("commit", "-qam", "second");
+  const next = git("rev-parse", "HEAD");
+  await seedRecord(dir, next, 7, "local");
+  board.update(1, HUB, "linked", { refs: { commit: next }, sdlc: { repo: "owner/repo", pr: 7 } as never });
+  duringScreen = () => { resolveFinding(dir, "bugs:pending", { head: next, pr: 7, as: "fixed", person: false, evidence: ["src/a.ts:1"] }); };
+  reviewer.request(board.get(1)!); await settle();
+  expect(board.get(1)!.history.some(h => h.event === "review carried")).toBe(false);
+  expect(board.get(1)!.state).toBe("in_review");
+  reviewer.request(board.get(1)!); await settle();
+  expect(board.get(1)!.state).toBe("approved");
+  expect(runs()).toEqual([]);
+}, 20_000);
+
+test("#2306 an approved PR record carries only independently evidenced prior blockers and re-gates without refile", async () => {
+  const { board, dir, reviewer, settle, head, runs, notices } = await rig();
+  const git = reviewGit(dir, "throw");
+  git("config", "remote.origin.url", "https://github.com/owner/repo.git");
+  await seedRecord(dir, head, 7, "local", [important("bugs"), important("compliance")]);
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\n");
+  git("commit", "-qam", "second");
+  const next = git("rev-parse", "HEAD");
+  await seedRecord(dir, next, 7, "local");
+  board.update(1, HUB, "linked", { rejections: 2, refs: { commit: next }, sdlc: { repo: "owner/repo", pr: 7 } as never });
+  reviewer.request(board.get(1)!); await settle();
+  const carried = board.get(1)!.history.findLast(h => h.event === "review carried")!;
+  expect(board.get(1)).toMatchObject({ state: "in_review", rejections: 2 });
+  expect(carried.arevCarried?.ids).toEqual(["bugs:pending", "compliance:pending"]);
+  reviewer.request(board.get(1)!); await settle();
+  expect(board.get(1)!.history.filter(h => h.event === "review carried")).toHaveLength(1);
+  expect(notices.filter(line => line.includes("owner must resolve each carried finding"))).toHaveLength(1);
+
+  resolveFinding(dir, "bugs:pending", { head: next, pr: 7, as: "fixed", person: false, evidence: ["src/a.ts:1"] });
+  reviewer.request(board.get(1)!); await settle();
+  const remaining = board.get(1)!.history.findLast(h => h.event === "review carried")!;
+  expect(remaining.arevCarried?.ids).toEqual(["compliance:pending"]);
+  expect(board.get(1)).toMatchObject({ state: "in_review", rejections: 2 });
+
+  resolveFinding(dir, "compliance:pending", { head: next, pr: 7, as: "fixed", person: false, evidence: ["src/a.ts:1"] });
+  reviewer.request(board.get(1)!); await settle();
+  expect(board.get(1)!.state).toBe("approved");
+  expect(board.get(1)!.rejections).toBe(0);
+  expect(runs()).toEqual([]);
+}, 20_000);
+
 test("#2262 resolution in a numbered PR cannot settle a no-PR finding at the same head", async () => {
   const { board, dir, reviewer, settle, head } = await rig();
   const finding = { ...important("bugs"), origin: "pre_existing" as const };

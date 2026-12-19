@@ -104,6 +104,8 @@ export const GUIDANCE_VARIANT_SELECT = `SELECT CASE WHEN typeof(id)='text' AND l
 
 /** Internal host capability; never accepted from a control or tool argument. */
 export const HOST_MERGE_ADOPTION = Symbol("host merge adoption");
+/** Host-only write for an AREV approval held by precisely carried blocking ids. */
+export const HOST_AREV_CARRIED = Symbol("host AREV carried review");
 /** Internal publication capability, independent of the person-only acceptance API. */
 export const HOST_SPEC_ACCEPTANCE_CARRY = Symbol("host spec acceptance carry");
 /**
@@ -363,6 +365,8 @@ export interface HistoryEntry {
   reviewFindings?: ReviewFindingSet;
   /** Immutable artifact head of this verdict, including when lifecycle gates are off. */
   reviewedHead?: string;
+  /** Host-only, id-only explanation for an approved record held by blockers from earlier PR heads. */
+  arevCarried?: { record: string; head: string; ids: string[] };
   /**
    * #1646: what the checkout the reviewer read held at this verdict, read by the hub for the reviewed paths of the brief, with
    * `source` naming that checkout (the reviewing session's own, or the project's). It stays out of `sdlc`, whose JSON the
