@@ -449,7 +449,7 @@ export async function stageRelease(version: string, integrity: string, run: RunC
   mkdirSync(temporary, { mode: 0o700 });
   try {
     writeFileSync(join(temporary, "package.json"), JSON.stringify({ private: true, dependencies: { "@staix/agent-hub": version } }));
-    const install = await run([process.execPath, "install", "--ignore-scripts", "--cwd", temporary], { timeoutMs: 180_000 });
+    const install = await run([process.execPath, "install", "--ignore-scripts", "--linker", "hoisted", "--cwd", temporary], { timeoutMs: 180_000 });
     if (install.code !== 0) throw new Error("package staging failed; installed runtime was not changed");
     const staged = join(temporary, "node_modules/@staix/agent-hub");
     const digest = verifyPackage(staged, version, { dependencyRoot: temporary });

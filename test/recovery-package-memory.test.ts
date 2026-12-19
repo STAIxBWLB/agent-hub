@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { packageDigest, verifyPackage } from "../src/cli/recovery-package.ts";
+import { packageDigest, runCommand, stageRelease, verifyPackage, type RunCommand } from "../src/cli/recovery-package.ts";
 import { makeRecoveryDriver, preserveSource } from "../src/cli/upgrade-runtime.ts";
 import type { RecoveryOperation, UpgradePlan } from "../src/cli/upgrade.ts";
 import hubPackage from "../package.json";
@@ -120,6 +120,83 @@ test("a cached release never resolves a deleted dependency from an ancestor chec
   expect(child.exitCode).toBe(1);
   expect(child.stderr.toString()).toContain("memory runtime dependency is unavailable");
 });
+
+test("recovery staging asks Bun for a hoisted install (#2354)", async () => {
+  const { home } = fixture(false);
+  const run: RunCommand = async (args) => {
+    expect(args.slice(0, -1)).toEqual([process.execPath, "install", "--ignore-scripts", "--linker", "hoisted", "--cwd"]);
+    return { code: 1, stdout: "", stderr: "fixture install failed" };
+  };
+  await expect(stageRelease("0.0.0", "sha512-fixture", run, home, true)).rejects.toThrow("package staging failed");
+});
+
+function registryArchive(home: string, name: string, version: string, files: Record<string, string>, dependencies?: Record<string, string>) {
+  const directory = join(home, name);
+  const manifest = { name, version, dependencies };
+  for (const [file, data] of Object.entries({ "package.json": JSON.stringify(manifest), ...files })) {
+    const path = join(directory, "package", file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, data);
+  }
+  const archive = Bun.spawnSync(["tar", "-czf", "-", "-C", directory, "package"], {
+    env: { PATH: process.env.PATH, COPYFILE_DISABLE: "1" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(archive.exitCode).toBe(0);
+  const integrity = `sha512-${createHash("sha512").update(archive.stdout).digest("base64")}`;
+  return { manifest, archive: archive.stdout, integrity };
+}
+
+test("recovery retries an empty version directory and verifies with an isolated user bunfig (#2354)", async () => {
+  const { home } = fixture(false);
+  const version = "0.0.0";
+  const hub = registryArchive(home, "@staix/agent-hub", version, {
+    "src/cli/main.js": "// fixture",
+    "plugins/agent-hub/.claude-plugin/plugin.json": JSON.stringify({ version }),
+    "templates/example": "fixture",
+    ".claude-plugin/plugin.json": "{}",
+  }, { "@staix/agent-mem": "0.55.0" });
+  const memory = registryArchive(home, "@staix/agent-mem", "0.55.0", {
+    "src/index.ts": "// fixture",
+    "bin/amem.ts": "// fixture",
+    "README.md": "fixture",
+    "LICENSE": "fixture",
+  });
+  const packages = new Map([hub, memory].map(pkg => [pkg.manifest.name, pkg]));
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const path = decodeURIComponent(new URL(request.url).pathname).slice(1);
+      const pkg = packages.get(path.replace(/\.tgz$/, ""));
+      if (!pkg) return new Response(null, { status: 404 });
+      if (path.endsWith(".tgz")) return new Response(pkg.archive);
+      const { name, version } = pkg.manifest;
+      const tarball = new URL(`/${name}.tgz`, request.url).href;
+      return Response.json({ name, versions: { [version]: { ...pkg.manifest, dist: { tarball, integrity: pkg.integrity } } } });
+    },
+  });
+  try {
+    writeFileSync(join(home, ".bunfig.toml"), `[install]\nlinker = "isolated"\nregistry = "${server.url.origin}"\n`);
+    const env = { HOME: home, XDG_CONFIG_HOME: home, PATH: process.env.PATH };
+    const install: RunCommand = (args, options) => runCommand(args, { ...options, env, timeoutMs: 10_000 });
+    const isolatedInstall: RunCommand = (args, options) => install(args.filter(arg => arg !== "--linker" && arg !== "hoisted"), options);
+    await expect(stageRelease(version, hub.integrity, isolatedInstall, home, true))
+      .rejects.toThrow("memory runtime dependency is unavailable");
+    const releases = join(home, "releases"), versionRoot = join(releases, version);
+    expect(readdirSync(releases)).toEqual([version]);
+    expect(readdirSync(versionRoot)).toEqual([]);
+
+    const staged = await stageRelease(version, hub.integrity, install, home);
+    const dependencyRoot = join(versionRoot, "registry");
+    expect(staged.root).toBe(join(dependencyRoot, "node_modules/@staix/agent-hub"));
+    expect(staged.digest).toBe(verifyPackage(staged.root, version, { dependencyRoot }));
+    expect(await stageRelease(version, hub.integrity, install, home)).toEqual(staged);
+  } finally {
+    server.stop(true);
+  }
+}, 25_000);
 
 function setHostApi(dependency: string, min: string | undefined, version: string | undefined) {
   const file = join(dependency, "src/memory/platform.ts");
