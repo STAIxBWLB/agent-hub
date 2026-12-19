@@ -875,7 +875,6 @@ export class Tasks {
       freezeRelease: (...args) => host.d.board.freezeRelease(...args),
       get isPii() { return host.isPii; },
       get nameable() { return host.nameable; },
-      publicText: text => host.publicText(text),
       newRelease: (...args) => host.d.board.newRelease(...args),
       plan: (...args) => host.d.board.plan(...args),
       isPerson: by => host.isPerson(by),
@@ -8147,12 +8146,6 @@ export class Tasks {
    * pattern, a secret shape and a path the project marks private. `nameable` alone is the pattern screen only.
    */
   publicMetadataText = (text: string): boolean => this.nameable(text) && !looksSecret(text) && !this.aboutPrivatePath("", text, undefined);
-
-  /**
-   * #2257: one field of a delegated read, screened as the console's `publicReadValue` screens a string: the public-text
-   * screen plus the read bound, then the hub-header escape. A conductor's plan row and `ahub release show` agree.
-   */
-  publicText = (text: string): string => text.length <= 2000 && this.publicMetadataText(text) ? sanitize(text) : "[withheld]";
 
   private candidateTextAllowed(text: string, task?: Task): boolean {
     return (!task || !this.isPii(task)) && this.nameable(text) && !looksSecret(text) && !this.aboutPrivatePath("", text, task);

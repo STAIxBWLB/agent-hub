@@ -14,8 +14,6 @@ interface ReleaseHost {
   freezeRelease: Board["freezeRelease"];
   readonly isPii: Tasks["isPii"];
   readonly nameable: Tasks["nameable"];
-  /** The console's public-read rule for one string field, so a delegated plan row is screened exactly as `ahub release show` screens it. */
-  readonly publicText: Tasks["publicText"];
   newRelease: Board["newRelease"];
   plan: Board["plan"];
   isPerson: (by: PeerId) => boolean;
@@ -93,7 +91,7 @@ export class ReleaseDomain {
     const rows = this.d.board.releases();
     return rows.map(release => {
       const shown = this.publicRelease(release);
-      return { id: shown.id, name: this.host.publicText(release.name), goal: this.host.publicText(release.goal), order: shown.order, state: shown.state,
+      return { id: shown.id, name: shown.name, goal: shown.goal, order: shown.order, state: shown.state,
         plannedStart: shown.plannedStart, cut: shown.cut, ship: shown.ship, activatedAt: shown.activatedAt, frozenAt: shown.frozenAt,
         shippedAt: shown.shippedAt, created: shown.created, updated: shown.updated, revision: shown.revision,
         public: true, complete: false, withheld: ["train", "tasks", "afterCut", "afterCutUnknown", "planner"] };
