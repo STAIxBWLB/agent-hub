@@ -2249,7 +2249,8 @@ var init_package = __esm(() => {
       "@staix/agent-console": "0.2.0",
       "@staix/repo-tools": "0.1.3",
       "@types/bun": "^1.5.0",
-      typescript: "^5.8.0"
+      typescript: "^5.8.0",
+      zod: "4.6.5"
     },
     files: [
       ".claude-plugin",

@@ -2,6 +2,7 @@
 // only that dir) and stamps the package version into the plugin manifest. `--check` fails when a committed bundle or manifest is stale.
 import { readFileSync, writeFileSync } from "node:fs";
 import { publishedCompatText } from "../src/cli/agents-latest-table.ts";
+import { hoistedModulePaths } from "./bundle-paths.mjs";
 
 // Bun.build output differs between Bun versions, and CI builds with .bun-version: re-run once under that Bun (#591).
 const pinned = readFileSync(".bun-version", "utf8").trim();
@@ -35,7 +36,7 @@ if (!result.success) {
 const output = async (name) => {
   const found = result.outputs.find(candidate => candidate.path.endsWith(`/${name}`));
   if (!found) throw new Error(`build output missing: ${name}`);
-  return found.text();
+  return hoistedModulePaths(await found.text());
 };
 const code = await output("claude-relay.js");
 const launcher = await output("relay-launcher.js");
@@ -45,7 +46,7 @@ if (!policyWorker.success) {
   console.error(policyWorker.logs.join("\n"));
   process.exit(1);
 }
-const policyWorkerCode = await policyWorker.outputs[0].text();
+const policyWorkerCode = hoistedModulePaths(await policyWorker.outputs[0].text());
 const bundles = [[out, code], [launcherOut, launcher], [kimiHookOut, kimiHook], [policyWorkerOut, policyWorkerCode]];
 const runtimeAdapterMarker = /^\/\/ (?:\.\/)?src\/adapters\/(?:acp|codex-appserver|pi)\.ts$/gm;
 
