@@ -149,13 +149,19 @@ export function instructedOwnerOperation(operation: InstructedTaskOperation | un
 /**
  * #933: the console task ops the conductor may now run, by audit label. The daemon admits each through `admitOperational` before Tasks sees it.
  * #2252: `backlog_pull` and `backlog_return` are the bare `ahub backlog pull|return <id>` forms; the `hub_backlog_*` names are the tool ops the
- * same CLI form sends. The daemon routes any tools caller that names one of these ops into `admitOperational`, which admits only the configured
- * conductor: any other caller is refused there and leaves one refused audit row. `backlog pin`
+ * same CLI form sends. Only the configured conductor is admitted for the seven entries in `CONDUCTOR_BACKLOG_OPS`; every other tools caller
+ * reaches Tasks untouched, where `backlogAuthority` still admits the task's effective planner and refuses everyone else. `backlog pin`
  * and `backlog person` send `hub_backlog_plan` too, and that op is admitted: Tasks refuses a pinned or person-run write from every agent, so each
  * such form is kept out at `conductorOperation` and keeps its console guidance instead.
  */
 export const CONDUCTOR_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {github_import:"board import",intake_approve:"intake approve",schedule_run:"schedule run",schedule_pause:"schedule pause",schedule_resume:"schedule resume",task_unassign:"task unassign",roadmap_sync_apply:"roadmap sync",roadmap_export_apply:"roadmap export",
   backlog_pull:"backlog pull",backlog_return:"backlog return",hub_backlog_plan:"backlog plan",hub_backlog_pull:"backlog pull-ready",hub_backlog_split:"backlog split",hub_backlog_undo:"backlog undo",hub_backlog_return_untouched:"backlog return"};
+/**
+ * #2252: the `CONDUCTOR_TASK_OPS` entries whose authority is not the conductor's alone. These keep the pre-#2252 route for everyone else: the
+ * person and the task's effective planner still run them through Tasks, so the daemon admits only the configured conductor up front and lets
+ * every other tools caller fall through to the dispatch that applies `backlogAuthority`.
+ */
+export const CONDUCTOR_BACKLOG_OPS: readonly string[] = ["backlog_pull","backlog_return","hub_backlog_plan","hub_backlog_pull","hub_backlog_split","hub_backlog_undo","hub_backlog_return_untouched"];
 /** Fixed labels only; refused requests never put argument text in the audit. */
 export function operationalRequestLabel(value:unknown):string|undefined {
   if(!value || typeof value!=="object" || Array.isArray(value))return undefined;
