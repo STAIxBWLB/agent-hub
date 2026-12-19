@@ -100,6 +100,14 @@ The task board is the shared record of work and its authority, not a transcript 
 
 ## Authority and state
 
+The dedicated `accept-departure` control operation (#2309) records either the
+person or the one configured conductor acting on the person's instruction.
+Tasks checks the live session, public turn, roster and role through the final
+head read. A non-person write consumes a one-use receipt object at the board.
+The stored generation authenticates the actor, task incarnation, history
+position and evidence for the current host lifetime. Replaying a history
+row or adding an attribution flag cannot authorize another departure.
+
 Pi's bounded step-ceiling continuations (#1447 T1/T2) preserve task ownership
 until their configured allowance is exhausted. Exhaustion records `step_limit`
 with the ceiling class, steps and continuations used; ordinary model/transport

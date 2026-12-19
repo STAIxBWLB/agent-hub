@@ -7,12 +7,15 @@ import { Bus } from "../src/hub/bus.ts";
 import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
+import { DepartureGrantEnded } from "../src/hub/plan-departure.ts";
+import { sdlcMessage } from "../src/hub/control/sdlc-messages.ts";
+import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 const A = "a".repeat(40), B = "b".repeat(40), closes: (() => void)[] = [];
 afterEach(() => { for (const close of closes.splice(0).reverse()) close(); });
-function rig(mode: "off" | "advise" | "enforce" = "enforce") {
- const cwd=mkdtempSync(join(tmpdir(),"ahub-plan-conformance-")),board=new Board(join(cwd,"hub.db")),bus=new Bus({batchMs:0}), routing=loadRouting(cwd);
+function rig(mode: "off" | "advise" | "enforce" = "enforce", roles?: TasksDeps["roles"], rostered?: (by: string) => boolean) {
+ const cwd=mkdtempSync(join(tmpdir(),"ahub-plan-conformance-")),board=new Board(join(cwd,"hub.db")),bus=new Bus({batchMs:0,rostered}), routing=loadRouting(cwd);
  const state={mode,head:A,paths:["src/a.ts","src/extra.ts"],complete:true,changeType:"MODIFIED",queueList:false, calls:[] as string[][],gate:undefined as Promise<void>|undefined};
- const deps: TasksDeps={cwd,project:"fixture",repository:"o/r",board,bus,routing:()=>routing,notify:()=>{},sdlc:{config:()=>sdlcConfig({mode:state.mode,required_checks:["gate"]}),gh:async args=>{
+ const deps: TasksDeps={cwd,roles,project:"fixture",repository:"o/r",board,bus,routing:()=>routing,notify:()=>{},sdlc:{config:()=>sdlcConfig({mode:state.mode,required_checks:["gate"]}),gh:async args=>{
  state.calls.push(args); await state.gate;
  if(state.queueList && args[0]==="pr" && args[1]==="list")return {code:0,stdout:JSON.stringify([{number:2,headRefOid:state.head,baseRefName:"main",baseRefOid:A}])};
  const issueArg=args.find(arg=>arg.startsWith("issue="));
@@ -261,4 +264,167 @@ test("#1403 an exclusion inside a broad plan is a departure in status and queue"
  r.board.update(r.id,"codex","accepted",{plan:{paths:["src"],out_of_scope:["src/private"]}});
  expect((await r.tasks.lifecycleStatus(r.id) as any).planConformance).toMatchObject({state:"departure",outside:["src/private/a.ts"]});
  expect((await r.tasks.deliveryQueue("o/r")).rows[0]?.planConformance?.[0]).toMatchObject({state:"departure",outside:1});
+});
+
+function conductorRig() {
+  const roles: Record<string, string[]> = { claude: ["conductor"] };
+  const live = { roster: true, session: true, pii: false, socket: { readyState: 1 } }, turns = new Map<string, { private: boolean }>();
+  const r = rig("enforce", roles, () => live.roster);
+  const scope = { config: { roles }, turns, contextPii: () => live.pii,
+    operationalCurrent: () => () => { if (!live.session) throw new Error("session expired"); },
+    taskOpsInFlight: 0, tasks: r.tasks } as unknown as DaemonScope;
+  const accept = (c: { role: string; peer?: string; toolsOwner?: string } = { role: "tools", peer: "claude" }) => new Promise<Record<string, unknown>>(reply => {
+    const sock = Object.assign(live.socket, { data: c });
+    sdlcMessage(scope, { sock, c, reply,
+      msg: { op: "accept-departure", id: r.id, head: A, reason: "required companion" } } as unknown as ControlMessage);
+  });
+  return { ...r, accept, roles, live, turns };
+}
+
+test("#2309 a dedicated conductor acceptance is consumed by status and the approval gate at the same head", async () => {
+  const r = conductorRig();
+  expect(await r.accept()).toEqual({ ok: true });
+  expect(r.board.get(r.id)!.history.at(-1)).toMatchObject({ by: "claude", event: "plan departure accepted" });
+  expect(await r.tasks.lifecycleStatus(r.id)).toMatchObject({ planConformance: { state: "departure", accepted: true } });
+  r.state.queueList = true;
+  expect((await r.tasks.deliveryQueue("o/r")).rows[0]?.planConformance?.[0]?.accepted).toBe(true);
+  expect((await r.tasks.review("user", r.id, "approved", undefined, undefined, A)).state).toBe("approved");
+});
+
+test("#2309 unchanged filenames cannot revive a conductor acceptance after head drift or restart", async () => {
+  const r = conductorRig();
+  expect(await r.accept()).toEqual({ ok: true });
+  r.state.head = B;
+  await expect(r.tasks.review("user", r.id, "approved", undefined, undefined, A)).rejects.toThrow();
+  r.state.head = A;
+  await expect(new Tasks(r.deps).review("user", r.id, "approved", undefined, undefined, A)).rejects.toThrow(/plan conformance/i);
+});
+
+test("#2309 revocation while reading the PR cannot authorize a conductor departure", async () => {
+  const r = conductorRig(), before = r.board.get(r.id);
+  const pending = Promise.withResolvers<void>();
+  r.state.gate = pending.promise;
+  const reply = r.accept();
+  const began = r.state.calls.length;
+  r.roles.claude = [];
+  pending.resolve();
+  expect(await reply).toMatchObject({ ok: false });
+  expect(began).toBeGreaterThan(0);
+  expect(r.board.get(r.id)).toEqual(before);
+});
+
+test("#2309 the console still records the person, and ordinary and delegated tools cannot accept", async () => {
+  const r = conductorRig(), before = r.board.get(r.id);
+  await expect(r.tasks.acceptPlanDeparture("claude", r.id, A, "no session")).rejects.toThrow(/conductor session/);
+  for (const caller of [{ role: "tools", peer: "codex" }, { role: "peer", peer: "claude" },
+    { role: "tools", peer: "claude", toolsOwner: "delegated" }]) {
+    expect(await r.accept(caller)).toMatchObject({ ok: false });
+  }
+  r.turns.set("claude", { private: true });
+  expect(await r.accept()).toMatchObject({ ok: false });
+  expect(r.state.calls).toHaveLength(0);
+  expect(r.board.get(r.id)).toEqual(before);
+  expect(await r.accept({ role: "console" })).toEqual({ ok: true });
+  expect(r.board.get(r.id)?.history.at(-1)?.by).toBe("user");
+  expect((await r.tasks.lifecycleStatus(r.id)).planConformance?.accepted).toBe(true);
+  expect((await r.tasks.review("user", r.id, "approved", undefined, undefined, A)).state).toBe("approved");
+});
+
+test("#2309 an expired grant, changed roster or private turn during the read cannot publish", async () => {
+  for (const drop of ["session", "roster", "duplicate", "private", "pii", "revision"]) {
+    const r = conductorRig(), pending = Promise.withResolvers<void>();
+    r.state.gate = pending.promise;
+    const reply = r.accept();
+    expect(r.state.calls).toHaveLength(1);
+    if (drop === "session") r.live.session = false;
+    if (drop === "roster") r.live.roster = false;
+    if (drop === "duplicate") r.roles.codex = ["conductor"];
+    if (drop === "private") r.turns.set("claude", { private: true });
+    if (drop === "pii") r.live.pii = true;
+    if (drop === "revision") r.board.update(r.id, "codex", "accepted", { plan: { paths: ["src/b.ts"] } });
+    const before = r.board.get(r.id);
+    pending.resolve();
+    expect(await reply).toMatchObject({ ok: false });
+    expect(r.board.get(r.id)).toEqual(before);
+  }
+});
+
+test("#2309 the last head read can still veto the conductor write", async () => {
+  const r = conductorRig(), before = r.board.get(r.id), gh = r.deps.sdlc!.gh!;
+  r.deps.sdlc!.gh = async args => {
+    if (args.at(-1) === "headRefOid") r.state.head = B;
+    return gh(args);
+  };
+  expect(await r.accept()).toMatchObject({ ok: false });
+  expect(r.state.head).toBe(B);
+  expect(r.board.get(r.id)).toEqual(before);
+});
+
+test("#2309 a copied receipt or a forged actor marker cannot publish or grant consent", async () => {
+  const r = conductorRig();
+  expect(await r.accept()).toEqual({ ok: true });
+  const row = r.board.get(r.id)!, receipt = row.history.at(-1)!.planDeparture!;
+  const copy = { ...receipt, conductorRun: true };
+  for (const attempted of [receipt, copy]) {
+    expect(() => r.board.update(r.id, "claude", "plan departure accepted", {}, "replay", { planDeparture: attempted }))
+      .toThrow("plan departure acceptance is person-only");
+  }
+  expect(r.board.get(r.id)).toEqual(row);
+  r.board.update(r.id, "user", "plan departure accepted", {}, "copied", { planDeparture: copy });
+  expect((await r.tasks.lifecycleStatus(r.id)).planConformance?.accepted).toBe(false);
+  await expect(r.tasks.review("user", r.id, "approved", undefined, undefined, A)).rejects.toThrow(/plan conformance/i);
+});
+
+test("#2309 observing head drift or a revoked conductor invalidates consent even after restoration", async () => {
+  for (const change of ["head", "roster", "role"]) {
+    const r = conductorRig();
+    expect(await r.accept()).toEqual({ ok: true });
+    if (change === "head") r.state.head = B;
+    if (change === "roster") r.live.roster = false;
+    if (change === "role") r.roles.claude = [];
+    expect((await r.tasks.lifecycleStatus(r.id)).planConformance?.accepted).toBe(false);
+    r.state.head = A;
+    r.live.roster = true;
+    r.roles.claude = ["conductor"];
+    expect((await r.tasks.lifecycleStatus(r.id)).planConformance?.accepted).toBe(false);
+  }
+});
+
+test("#2309 closing the original tools socket during PR readback ends the grant at the board", async () => {
+  const r = conductorRig(), before = r.board.get(r.id), pending = Promise.withResolvers<void>();
+  r.state.gate = pending.promise;
+  const reply = r.accept();
+  expect(r.state.calls).toHaveLength(1);
+  r.live.socket.readyState = WebSocket.CLOSED;
+  pending.resolve();
+  expect(await reply).toMatchObject({ ok: false, error: "Plan departure not accepted. The conductor session or authority ended. Ask the person to run the command in a terminal." });
+  expect(r.board.get(r.id)).toEqual(before);
+});
+
+test("#2309 roster loss is explained without blaming valid evidence or disclosing session errors", async () => {
+  for (const cause of ["roster", "session", "evidence"]) {
+    const r = conductorRig(), before = r.board.get(r.id), pending = Promise.withResolvers<void>();
+    r.state.gate = pending.promise;
+    const reply = r.accept();
+    expect(r.state.calls).toHaveLength(1);
+    if (cause === "roster") r.live.roster = false;
+    if (cause === "session") r.live.session = false;
+    if (cause === "evidence") r.state.complete = false;
+    pending.resolve();
+    expect(await reply).toEqual({ ok: false, error: cause === "evidence"
+      ? "plan departure not accepted: task changed, current complete file evidence unavailable, or arguments invalid"
+      : "Plan departure not accepted. The conductor session or authority ended. Ask the person to run the command in a terminal." });
+    expect(r.board.get(r.id)).toEqual(before);
+  }
+});
+
+test("#2309 Tasks reports a lost roster grant even when the PR reader caught it", async () => {
+  const r = conductorRig(), before = r.board.get(r.id), pending = Promise.withResolvers<void>();
+  r.state.gate = pending.promise;
+  const reply = r.tasks.acceptPlanDeparture("claude", r.id, A, "required companion", () => {});
+  expect(r.state.calls).toHaveLength(1);
+  r.live.roster = false;
+  pending.resolve();
+  await expect(reply).rejects.toBeInstanceOf(DepartureGrantEnded);
+  expect(r.board.get(r.id)).toEqual(before);
 });
