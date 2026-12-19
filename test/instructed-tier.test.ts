@@ -210,7 +210,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -241,8 +241,12 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
   const reviewFile = fileURLToPath(import.meta.resolve("@staix/agent-review/core"));
   cpSync(dirname(dirname(reviewFile)), join(install, "node_modules", "@staix", "agent-review"), { recursive: true });
   mkdirSync(join(cwd, ".agenthub"));
-  // #2254: the applying import is the configured conductor's, so claude holds that role here; the conductor leg names codex instead.
-  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles: mode === "conductor" ? { codex: ["conductor"] } : mode === "stamp" || mode === "handoff" ? { claude: ["conductor"], codex: ["planner"] } : { claude: ["conductor"] }, memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
+  // #2254: configure import fixtures separately so the legacy IPC checks retain their original roles.
+  const roles = mode === "conductor" ? { codex: ["conductor"] }
+    : mode === "import" ? { claude: ["conductor"] }
+    : mode === "stamp" || mode === "handoff" ? { claude: ["conductor"], codex: ["planner"] }
+    : undefined;
+  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles, memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
   writeFileSync(join(cwd, ".agenthub/routing.toml"), readFileSync(join(repo, "templates/routing.toml"), "utf8").replace('pii = "local_only"', 'pii = "off"').replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"'));
   const keys = ["HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"] as const, previous = keys.map(key => process.env[key]);
   Object.assign(process.env, { HOME: home, CLAUDE_CONFIG_DIR: config, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem") });
@@ -441,6 +445,26 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
         expect(countTasks()).toBe(beforeTimeout);
           return;
       }
+      if (mode === "import") {
+        // #2254 AC1 through the real wire: the import's child arrives as the person's console, so the milestone it creates and the
+        // issue link it adds name the peer that executed the instruction, and a repeat of the same instruction writes neither.
+        await typed("run roadmap import-github --apply --repo example/repo");
+        expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+        const importedBoard = new Board(join(stateDir, "hub.db"));
+        try {
+          const imported = importedBoard.milestones();
+          expect(imported).toHaveLength(1);
+          expect(imported[0]!.history).toEqual([
+            { at: expect.any(Number), by: "user", event: "created", instructed: true, instructedPeer: "claude", instructionReceipt: expect.any(String) },
+            { at: expect.any(Number), by: "user", event: "linked", kind: "issue", instructed: true, instructedPeer: "claude", instructionReceipt: expect.any(String) }]);
+          expect(importedBoard.milestoneLinks(imported[0]!.id).map(link => link.ref)).toEqual(["example/repo#10"]);
+        } finally { importedBoard.close(); }
+        await typed("run roadmap import-github --apply --repo example/repo");
+        expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+        const againBoard = new Board(join(stateDir, "hub.db"));
+        try { expect(againBoard.milestones()).toHaveLength(1); expect(againBoard.milestones()[0]!.history).toHaveLength(2); } finally { againBoard.close(); }
+        return;
+      }
       if (mode === "conductor") {
         // #2254 AC2 through the same wire: the roles block names another peer, so the applying import is refused before any child runs and
         // the board keeps no milestone, while an ordinary instructed form is still the person's and runs as before.
@@ -607,23 +631,6 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
         try { expect(privateStudyBoard.researchCampaign(privateDraft.id, privateDraft.revision)?.status).toBe("draft"); } finally { privateStudyBoard.close(); }
         expect(countTasks()).toBe(beforePrivateStudy);
       } finally { personControl.close(); }
-      // #2254 AC1 through the real wire: the import's child arrives as the person's console, so the milestone it creates and the
-      // issue link it adds name the peer that executed the instruction, and a repeat of the same instruction writes neither.
-      await typed("run roadmap import-github --apply --repo example/repo");
-      expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
-      const importedBoard = new Board(join(stateDir, "hub.db"));
-      try {
-        const imported = importedBoard.milestones();
-        expect(imported).toHaveLength(1);
-        expect(imported[0]!.history).toEqual([
-          { at: expect.any(Number), by: "user", event: "created", instructed: true, instructedPeer: "claude", instructionReceipt: expect.any(String) },
-          { at: expect.any(Number), by: "user", event: "linked", kind: "issue", instructed: true, instructedPeer: "claude", instructionReceipt: expect.any(String) }]);
-        expect(importedBoard.milestoneLinks(imported[0]!.id).map(link => link.ref)).toEqual(["example/repo#10"]);
-      } finally { importedBoard.close(); }
-      await typed("run roadmap import-github --apply --repo example/repo");
-      expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
-      const againBoard = new Board(join(stateDir, "hub.db"));
-      try { expect(againBoard.milestones()).toHaveLength(1); expect(againBoard.milestones()[0]!.history).toHaveLength(2); } finally { againBoard.close(); }
       screenInput = async () => ({ label: "clear", ms: 0 });
       const settingPrompt = "3004bef3-8884-4e54-bbf2-c5c760a52095", settingArgs = "run settings set tasks.auto_pull true --yes", settingAt = Date.now();
       expect(captured!.pending({ session, promptId: settingPrompt, transcript, home: config, cwd, project: cwd, peer: "claude", hash: instructionHash(settingArgs) }, settingAt)).toBe(true);
@@ -844,6 +851,7 @@ test("#2253 the daemon revokes and commits distinct stamp receipts over inherite
 test("the daemon executes confirmed exact and intent commands through its inherited installed CLI socket", () => instructedE2E("main"), 30_000);
 test("the daemon admits a slow but clear privacy screen through its inherited installed CLI socket", () => instructedE2E("slow"), 30_000);
 test("the daemon bounds a hung privacy screen through its inherited installed CLI socket", () => instructedE2E("bounded"), 30_000);
+test("the daemon imports and links a milestone once through the configured conductor", () => instructedE2E("import"), 30_000);
 test("the daemon refuses the applying import to a peer the roles block does not name conductor", () => instructedE2E("conductor"), 30_000);
 
 

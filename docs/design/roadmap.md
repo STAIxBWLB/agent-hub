@@ -16,6 +16,7 @@ paths:
   - src/hub/roadmap-export.ts
   - src/hub/roadmap-issue-states.ts
   - src/hub/github-import.ts
+  - src/hub/control/roadmap-instruction.ts
   - src/hub/specs-task.ts
   - src/hub/tasks-roadmap.ts
   - src/hub/tasks-roadmap-plan.ts
