@@ -2,18 +2,31 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendPacketEvent, gateReport, readLedger, buildPacket, packetSettings, recordReview } from "@staix/agent-review/core";
+import { appendPacketEvent, gateReport, readLedger, buildPacket, packetSettings, recordReview, resolveFinding } from "@staix/agent-review/core";
 import { arevGateCause, carriedBlockingIds } from "../src/hub/arev-carried.ts";
+import { Board } from "../src/hub/board.ts";
+import { Bus } from "../src/hub/bus.ts";
+import { Tasks } from "../src/hub/tasks.ts";
+import { loadRouting } from "../src/hub/routing.ts";
+import { DEFAULT_TASK_SWEEP } from "../src/hub/task-sweep.ts";
 import { reviewGit } from "./helpers/review-fixture.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
 
-function fixture() {
+function fixture(linked = false) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-arev-carried-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const git = reviewGit(dir, "throw");
   git("init", "-q", "-b", "main");
+  if (linked) {
+    const saved = process.env.AGENTHUB_HOME;
+    const home = mkdtempSync(join(tmpdir(), "ahub-review-home-"));
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+    process.env.AGENTHUB_HOME = home;
+    cleanups.push(() => { if (saved === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = saved; });
+    git("config", "remote.origin.url", "https://github.com/owner/repo.git");
+  }
   writeFileSync(join(dir, "REVIEW.md"), "# Review\n");
   writeFileSync(join(dir, "item.ts"), "export const value = 0;\n");
   git("add", "."); git("commit", "-qm", "base");
@@ -28,7 +41,7 @@ function fixture() {
   const head = git("rev-parse", "HEAD");
   const finding = { id: "bugs:carried", term: "bugs" as const, severity: "blocking" as const, origin: "introduced" as const,
     disposition: "open" as const, path: "item.ts", text: "private finding text" };
-  const record = (sha: string, findings: Array<typeof finding>) => {
+  const record = (sha: string, findings: Array<Omit<typeof finding, "severity"> & { severity: "blocking" | "advisory" }>) => {
     const packet = buildPacket(dir, { kind: "range", base, head: sha, pr: 7 });
     appendPacketEvent(dir, packet, packetSettings(dir, packet));
     const units = packet.packet.units.map(unit => unit.path);
@@ -36,7 +49,7 @@ function fixture() {
       v: 1, packet: { id: packet.packet.id, subject: { head: sha, pr: 7 } },
       reviewer: { id: "kimi", modelFamily: "kimi", model: "test", started: "self", sameFamilyFallback: false, implementer: "codex" },
       coverage: { reviewed: units, skipped: [] }, findings,
-      verdict: findings.length ? "changes_requested" : "approved", call: { ok: true },
+      verdict: findings.some(item => item.severity === "blocking") ? "changes_requested" : "approved", call: { ok: true },
     }, { label: "fixture", implementer: "codex" });
   };
   record(earlier, [finding]);
@@ -85,4 +98,39 @@ test.each([
 
 test("T3 unknown gate text stays a fixed fallback", () => {
   expect(arevGateCause("an unrecognized line with private text")).toBe("the AREV gate is open for another reason");
+});
+
+test("#2306 an open advisory on the current head cannot be carried as an earlier blocker", () => {
+  const { dir, head, finding, record } = fixture();
+  record(head, [{ ...finding, severity: "advisory" }]);
+  const gate = gateReport(dir, { head, pr: 7 });
+  expect(gate).toMatchObject({ ok: false, verdict: "approved", open: [`blocking findings are open: ${finding.id}`] });
+  expect(carriedBlockingIds(readLedger(dir), head, 7, [finding.id], gate.open)).toEqual([]);
+});
+
+for (const settled of [false, true]) test(`#2306 the idle judgment checks the current gate, settled=${settled}`, async () => {
+  const { dir, head, finding } = fixture(true);
+  const board = new Board(":memory:"), bus = new Bus({ batchMs: 0 }), notices: string[] = [];
+  cleanups.push(() => { bus.closeJournal(); board.close(); });
+  const tasks = new Tasks({ board, bus, cwd: dir, project: "fixture", notify: line => notices.push(line),
+    routing: () => loadRouting(dir), sweep: { ...DEFAULT_TASK_SWEEP, enabled: true, review_min: 1 } });
+  const task = board.propose("codex", { title: "review fixture", class: "implement" });
+  board.update(task.id, "codex", "accepted", { state: "in_progress", owner: "codex", reviewer: "arev" });
+  board.update(task.id, "codex", "done", { state: "in_review", refs: { commit: head },
+    sdlc: { stage: "review", repo: "owner/repo", issue: 1, pr: 7 } });
+  const record = gateReport(dir, { head, pr: 7 }).record!;
+  await tasks.applyArevVerdict({ task: task.id, taskCreated: task.created, head, root: dir, repository: "owner/repo",
+    pr: 7, record, verdict: "carried", recordedVerdict: "approved", gateOk: false, host: "fixture", model: "test",
+    blockingIds: [finding.id], carriedIds: [finding.id], currentRecord: () => true, coverage: { reviewed: ["item.ts"], skipped: [] } });
+  if (settled) resolveFinding(dir, finding.id, { head, pr: 7, as: "fixed", person: false, evidence: ["item.ts:1"] });
+  notices.length = 0;
+  await tasks.sweep(Date.now() + 120_000);
+  const reminder = notices.join(" ");
+  if (settled) {
+    expect(reminder).not.toContain(finding.id);
+    expect(reminder).toContain(`ahub sdlc status ${task.id}`);
+  } else {
+    expect(reminder).toContain(finding.id);
+  }
+  expect(board.get(task.id)!.state).toBe("in_review");
 });

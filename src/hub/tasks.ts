@@ -76,7 +76,7 @@ import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirr
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import { LedgerRefusal, type HubReviewRecord, type HubRounds } from "./review-ledger.ts";
 import { personOrConductor, personStepGrant, CONDUCTOR_RUN, type PersonStepGrant, type PersonStepPorts } from "./sdlc-person-step.ts";
-import { AREV_REVIEWER, arevApproval, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
+import { AREV_REVIEWER, arevApproval, arevVerdictNote, carriedReviewCurrent, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { HOST_AREV_CARRIED } from "./board.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
@@ -1140,7 +1140,12 @@ export class Tasks {
           if (carried && carried.head === task.refs.commit && !this.isPii(task) && carried.ids.every(this.publicMetadataText)) {
             this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
             recorded.push({ task: task.id, finding });
-            if (finding.step === 1) this.releaseNotice(`Task #${task.id} needs your judgment: AREV approved ${carried.head.slice(0, 12)}, but earlier PR findings remain open: ${carried.ids.join(", ")}. Resolve each carried finding with evidence; the hub rechecks the existing record on its next review pass.`);
+            if (finding.step === 1) {
+              const root = this.d.executionRoot ? task.owner && this.d.executionRoot(task.owner) : this.d.cwd;
+              this.releaseNotice(root && carriedReviewCurrent(root, task, carried)
+                ? `Task #${task.id} needs your judgment. Earlier PR findings ${carried.ids.join(", ")} remain open at ${carried.head.slice(0, 12)}. Resolve each with evidence. The hub rechecks the existing record on its next review pass.`
+                : `Task #${task.id} is still in review. Check ahub sdlc status ${task.id} for current blockers.`);
+            }
             continue;
           }
         }

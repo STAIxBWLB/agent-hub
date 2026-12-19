@@ -20,9 +20,10 @@ export function carriedBlockingIds(events: LedgerEvents, head: string, pr: numbe
     if (event.type !== "record" || event.record.packet.subject.pr !== pr) continue;
     if (index > reviewed) return []; // The PR has another review after the filed head.
     for (const item of event.record.findings) {
-      if (item.severity !== "blocking" || item.disposition !== "open" || !ids.includes(item.id)) continue;
+      if (item.disposition !== "open" || !ids.includes(item.id)) continue;
+      // An open advisory on this head can share an ID with a still-blocking earlier report.
       if (event.record.packet.subject.head === head) return [];
-      if (item.origin !== "pre_existing") earlierOpen.add(item.id);
+      if (item.severity === "blocking" && item.origin !== "pre_existing") earlierOpen.add(item.id);
     }
   }
   return ids.every(id => earlierOpen.has(id)) ? ids : [];
