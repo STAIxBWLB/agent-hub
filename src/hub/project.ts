@@ -1,9 +1,10 @@
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { hubGitSync } from "./git.ts";
+import { idFor } from "./project-id.ts";
 
-import { canonicalPath as canonical } from "@staix/agent-mem/platform";
+import { canonicalPath as canonical, realPath } from "@staix/agent-mem/platform";
 export { canonicalPath, realPath } from "@staix/agent-mem/platform";
 
 function gitRoot(dir: string): string | undefined {
@@ -81,9 +82,55 @@ export function projectChildEnv(context: ProjectContext): { AGENTHUB_STATE_DIR: 
   return { AGENTHUB_STATE_DIR: context.stateDir, AGENTHUB_PROJECT_DIR: context.root };
 }
 
+/**
+ * #2313: a caller that owns a directory tree can keep every state write outside it. `AGENTHUB_STATE_TREE` names the tree, `AGENTHUB_STATE_BASE` the directory the state goes under instead;
+ * both are required, both absolute, both existing directories owned by this user, and the base must not be the tree or lie inside it. A root at or inside the tree resolves to `<base>/<project id>`,
+ * which is that root's own state and joins no other project's hub; a root outside the tree ignores the declaration.
+ */
+export const STATE_TREE = "AGENTHUB_STATE_TREE";
+export const STATE_BASE = "AGENTHUB_STATE_BASE";
+
+function declaredDirectory(name: string, named: string): string {
+  let real: string;
+  try { real = realPath(named); } catch (error) { throw new Error(`${name} ${named} cannot be resolved: ${(error as Error).message}`); }
+  const stats = statSync(real);
+  if (!stats.isDirectory()) throw new Error(`${name} ${named} is not a directory`);
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  if (uid !== undefined && stats.uid !== uid) throw new Error(`${name} ${named} is not owned by this user`);
+  return real;
+}
+
+const inside = (path: string, tree: string): boolean => path === tree || path.startsWith(`${tree}${sep}`);
+
+/** `undefined` when no declaration is made or the root is outside the tree; a diagnostic when the declaration itself is malformed. */
+export function declaredStateDir(root: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const tree = env[STATE_TREE]?.trim(), base = env[STATE_BASE]?.trim();
+  if (tree === undefined && base === undefined) return undefined;
+  if (!tree) throw new Error(`${STATE_TREE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
+  if (!base) throw new Error(`${STATE_BASE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
+  // Each child resolves its own copy: `ahub up` respawns the daemon with the project root as its cwd, so a relative pair would name a different directory there.
+  if (!isAbsolute(tree)) throw new Error(`${STATE_TREE} ${tree} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
+  if (!isAbsolute(base)) throw new Error(`${STATE_BASE} ${base} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
+  const declaredTree = declaredDirectory(STATE_TREE, tree), declaredBase = declaredDirectory(STATE_BASE, base);
+  if (inside(declaredBase, declaredTree)) throw new Error(`${STATE_BASE} ${declaredBase} is the tree ${STATE_TREE} ${declaredTree} or lies inside it; the state base must be outside that tree`);
+  if (!inside(root, declaredTree)) return undefined;
+  const stateDir = join(declaredBase, idFor(root));
+  // A link parked under the base would carry every write back into the tree, or wherever else it points: the derived directory must be a real path.
+  if (lstatSync(stateDir, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${STATE_BASE} ${declaredBase} derives ${stateDir} for this root, but that path is a symbolic link; the state directory must be a real path under the base`);
+  return stateDir;
+}
+
+/** A resolved project with the declaration applied: the per-root directory under the base outranks whichever registered row named the project. */
+export function withDeclaredState(context: ProjectContext, env: NodeJS.ProcessEnv = process.env): ProjectContext {
+  const declared = declaredStateDir(context.root, env);
+  return declared === undefined ? context : { root: context.root, stateDir: declared };
+}
+
 /** Resolve a project and accept an inherited state directory only with an ownership proof. */
 export function projectContext(cwd: string, env: NodeJS.ProcessEnv = process.env): ProjectContext {
   const root = projectRoot(cwd);
+  const declaredState = declaredStateDir(root, env);
+  if (declaredState) return { root, stateDir: declaredState };
   const override = env.AGENTHUB_STATE_DIR?.trim();
   if (!override) return { root, stateDir: canonical(join(root, ".agenthub", "state")) };
   const inherited = inheritedStateDir(root, env);

@@ -42,16 +42,22 @@ const word_ok = (w: string): boolean => /^[A-Za-z0-9][A-Za-z0-9 ._,:()\/'-]{0,19
 /** `launch` replaces `argv` for the child only (operands normalized from the typed words); the receipt still binds `argv`. */
 export interface ExactForm { argv: string[]; launch?: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; study?: { id: string; revision: number } }
 
+/** Typed operands shared by classification and the host-only dispatch. No free text or file inputs. */
+export function instructedTaskOperation(argv: readonly string[]) {
+  const [command, sub, id, slot, verdict] = argv;
+  if (command !== "task" || sub !== "claim" || argv.length !== 5 || !id || !slot
+    || !/^[1-9]\d*$/.test(id) || !/^[1-9]\d*$/.test(slot) || !Number.isSafeInteger(Number(id)) || !Number.isSafeInteger(Number(slot))
+    || (verdict !== "supported" && verdict !== "unsupported" && verdict !== "unclear")) return;
+  return { op: "claim_verdict", taskId: Number(id), slot: Number(slot), verdict } as const;
+}
+export type InstructedTaskOperation = NonNullable<ReturnType<typeof instructedTaskOperation>>;
+
 /** Closed, syntax-checked forms only. New and unclassified forms never inherit authority. */
 export function exactForm(argv: readonly string[]): ExactForm | undefined {
   if (argv.some(word => word === "--as-user" || word.startsWith("--as-user=") || word === "--project" || word.startsWith("--project=") || word === "--live-test")) return;
   const [command, sub, ...tail] = argv;
-  if (command === "task" && sub === "claim") {
-    const [id, slot, verdict, ...extra] = tail;
-    if (!extra.length && id && slot && /^[1-9]\d*$/.test(id) && /^[1-9]\d*$/.test(slot)
-      && Number.isSafeInteger(Number(id)) && Number.isSafeInteger(Number(slot)) && ["supported", "unsupported", "unclear"].includes(verdict ?? "")) return { argv: [...argv], taskId: Number(id) };
-    return;
-  }
+  const operation = instructedTaskOperation(argv);
+  if (operation) return { argv: [...argv], taskId: operation.taskId };
   if (command === "task" && (sub === "assign" || sub === "unassign")) {
     const positional: string[] = [], flags = new Map<string, string>();
     for (let i = 0; i < tail.length; i++) {
@@ -127,12 +133,25 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
 }
 
 export interface InstructedExecution {
+  /** Bound by the daemon only for a single task write as the actual peer. */
+  taskOperation?: InstructedTaskOperation & { revision: number; board: import("./board.ts").Board };
   /** Exact operands from the consumed transcript. Never accept target names from the control message. */
   stamp?: { digest: string; targets: string[]; pending?: { head: string; documents: number }; spent?: true } | null;
   peer: string; receipt: string; taskId?: number; active: boolean; current(): void; beginStudy?(): void }
 /** Host-only provenance follows the actual control request into board writes. */
 export const instructedExecution = new AsyncLocalStorage<InstructedExecution>();
-export function instructedHistory(by: string): { instructed: true; instructedPeer: string; instructionReceipt: string } | Record<string, never> {
+// Each execution can write several board rows. A receipt may authorize more than one execution.
+// Keep this grouping id local to history, outside the instruction and its authority checks.
+const instructionUses = new WeakMap<InstructedExecution, string>();
+export function instructedHistory(by: string, target?: "task", id?: number): { instructed: true; instructedPeer: string; instructionReceipt: string; instructionUse?: string } | Record<string, never> {
   const context = instructedExecution.getStore();
-  return by === "user" && context?.active ? { instructed: true, instructedPeer: context.peer, instructionReceipt: context.receipt } : {};
+  if (!context?.active) return {};
+  if (context.taskOperation ? target !== "task" || id !== context.taskOperation.taskId || by !== context.peer : by !== "user") return {};
+  if (target !== "task") return { instructed: true, instructedPeer: context.peer, instructionReceipt: context.receipt };
+  let instructionUse = instructionUses.get(context);
+  if (!instructionUse) {
+    instructionUse = crypto.randomUUID();
+    instructionUses.set(context, instructionUse);
+  }
+  return { instructed: true, instructedPeer: context.peer, instructionReceipt: context.receipt, instructionUse };
 }

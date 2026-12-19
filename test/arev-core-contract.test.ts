@@ -10,7 +10,7 @@ import { recordHubReview, type HubReviewRecord } from "../src/hub/review-ledger.
 import { inReview, reviewBriefFixture, reviewScratch } from "./helpers/review-fixture.ts";
 
 import { CORE_CONTRACT, findingsForHead as coreFindingsForHead, ledgerPath, type ReviewFindingSet } from "@staix/agent-review/core";
-import { AREV_RANGE, arevContractOk, arevVersionInRange, assertArevContract, isArevFloorRange } from "../src/hub/arev-range.ts";
+import { AREV_RANGE, arevContractMajor, arevContractOk, arevVersionInRange, assertArevContract, isArevFloorRange } from "../src/hub/arev-range.ts";
 import { findingsForHead } from "../src/hub/review-findings.ts";
 import { parseReviewAnchor } from "../src/hub/review-anchor.ts";
 
@@ -18,10 +18,12 @@ test("AREV publishes the review core contract the hub expects", () => {
   expect(arevContractOk(CORE_CONTRACT)).toBe(true);
 });
 
-test("the hub accepts contract majors 2 and 3 and refuses other majors with the fix named", () => {
-  for (const ok of ["2.0.0", "2.1.0", "3.0.0", "3.1.2"]) expect(arevContractOk(ok), ok).toBe(true);
-  for (const bad of ["1.3.0", "4.0.0", "2.0", "3.0", "23.0.0", "", undefined]) expect(arevContractOk(bad), String(bad)).toBe(false);
-  expect(() => assertArevContract("4.0.0")).toThrow("asuite update arev ahub");
+test("the hub accepts contract majors 2, 3 and 4 and refuses other majors with the fix named", () => {
+  for (const ok of ["2.0.0", "2.1.0", "3.0.0", "3.1.2", "4.0.0", "4.1.0"]) expect(arevContractOk(ok), ok).toBe(true);
+  for (const bad of ["1.3.0", "5.0.0", "2.0", "3.0", "23.0.0", "", undefined]) expect(arevContractOk(bad), String(bad)).toBe(false);
+  expect(arevContractMajor("4.1.2")).toBe(4);
+  expect(arevContractMajor("2.0")).toBeUndefined();
+  expect(() => assertArevContract("5.0.0")).toThrow("asuite update arev ahub");
   expect(() => assertArevContract("1.3.0")).toThrow(AREV_RANGE);
 });
 
@@ -66,7 +68,7 @@ test("an unsupported AREV contract refuses packets and ledger writes while the b
       task: 1, head, reviewer: "claude", family: "anthropic", implementer: "codex", implementerFamily: "openai",
       verdict: "changes_requested", findings: [finding], unmet: [], coverage: { reviewed: ["src/a.ts", "src/b.ts", "new-name.md", "private.txt"] }, person: false,
     };
-    const unsupported = "4.0.0", repair = "asuite update arev ahub";
+    const unsupported = "5.0.0", repair = "asuite update arev ahub";
     expect(buildReviewBrief(dir, head, policy, { contract: unsupported, buildPacket: () => { throw new Error("packet builder called"); } }))
       .toMatchObject({ unavailable: expect.stringContaining(repair) });
     expect(() => recordHubReview(record, target, unsupported)).toThrow(repair);

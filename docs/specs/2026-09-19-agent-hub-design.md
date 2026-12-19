@@ -2014,6 +2014,16 @@ A machine-local boolean `action_policy.floor` (default false, registered, applie
   read-only and answers with `hookSpecificOutput.additionalContext` and a
   `systemMessage`, never a `permissionDecision`. Claude Code adds that context
   with the tool result, so it warns after the edit is allowed, not before.
+- `ahub check-path --compile` (#2336) builds the hook with
+  `bun build --compile --aot --no-compile-runtime` into
+  `<hub home>/cache/check-path-hook/<version>-<platform>-<arch>-bun<version>-<revision>-<root hash>/program`
+  (0700 folder, temp file, smoke run of `--version` and a bad-input hook call,
+  then link(2)). `main.js` runs that program for exactly `check-path --hook`
+  when it exists and is a file of this user in a folder of this user, neither
+  group- nor world-writable; otherwise, in a source checkout and inside the
+  program itself it runs the source. The answer, exit code and audit rows equal
+  the source hook's. Building needs Bun 1.5.0 or later; the release asset and
+  asuite install path are follow-ups.
 - After review: a turn's touches leave out files an overlapping turn of another
   peer changed (#33's `Turns.overlapping`), and none are recorded while such a
   turn's changes are unknown; detection runs after the `turn_end` event; the

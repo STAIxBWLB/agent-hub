@@ -19,5 +19,37 @@ export function personOrConductor(by: PeerId, ports: PersonStepPorts, step: stri
   return "conductor";
 }
 
+/**
+ * #2279: the grant one running step carries in place of its own id, so a recheck after an await asks the same question the step's entry asked.
+ * `current()` ends the grant rather than throwing, because its callers sit inside boolean rules of their own (owner, reviewer, plan author).
+ */
+export interface PersonStepGrant {
+  readonly by: PeerId;
+  /** The question the step's entry asked, so a recheck can refuse in the same words. `command` is what the refusal asks to be run: a form without operands, or plain words for the step op (#2279). */
+  readonly step: string;
+  readonly command: string;
+  current: () => boolean;
+}
+
+export function personStepGrant(by: PeerId, ports: PersonStepPorts, step: string, command: string): PersonStepGrant {
+  return { by, step, command, current: () => { try { return personOrConductor(by, ports, step, command) === "conductor"; } catch (error) { if (error instanceof PreEffectToolRefusal) return false; throw error; } } };
+}
+
+/**
+ * #2248: the hub tools a person-instructed `ahub sdlc` step runs, with the words its refusal uses. #2279: a refusal names the step in prose and
+ * never its command form, whose operands (`<task>`, `<revision>`) the daemon cannot fill in for the caller.
+ */
+export const PERSON_STEP_TOOLS: Record<string, string> = {
+  release_new: "create a release planning row as the person",
+  release_change: "change a release plan as the person",
+  hub_sdlc_record: "record lifecycle evidence as the person",
+  hub_release_assign: "assign a release as the person",
+  hub_release_configure: "configure a release train as the person",
+  hub_release_cut: "cut a release train as the person",
+  hub_plan_review: "record a plan review as the person",
+};
+/** What a refused step asks the person to run: the caller already typed the form, so the sentence points back at it. */
+export const PERSON_STEP_RUN = "this step";
+
 /** The suffix a conductor-run step adds to its history note: the actor is the conductor, never the person. */
 export const CONDUCTOR_RUN = " (run by the conductor on the person's instruction)";

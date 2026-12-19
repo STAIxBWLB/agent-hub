@@ -16,6 +16,7 @@ const EXEMPT_PREFIX = ["src/adapters/conformance/"];
 /** A semver literal that is not a native agent CLI version. Key: `file:symbol:value`. */
 export const NOT_A_CLI_VERSION: Readonly<Record<string, string>> = {
   "src/rooms/crypto.ts:ROOM_MIN_BUN_VERSION:1.4.2": "the Bun runtime floor for room crypto, not an agent CLI",
+  "src/cli/hook-program.ts:AOT_BUN:1.5.0": "the Bun runtime floor for the compiled check-path hook, not an agent CLI",
   "src/hub/sdlc.ts:RETIRED_WORKFLOW_FROM:0.13.0": "an agent-hub release number that retires a workflow",
   "src/hub/board-experiments.ts:BoardExperiments.appendRunnerReceipt:0.26.0": "the agent-hub release recorded with a database schema step",
   "src/cli/kimi-plugin.ts:manifest.version:1.0.0": "the version of the plugin manifest the hub writes, not the Kimi CLI",

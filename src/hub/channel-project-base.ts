@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { canonicalPath, inheritedStateDir, projectContext } from "./project.ts";
+import { canonicalPath, declaredStateDir, inheritedStateDir, projectContext } from "./project.ts";
 
 export interface ChannelProject {
   root: string; stateDir: string;
@@ -30,6 +30,10 @@ export function channelProjectBase(cwd: string, env: NodeJS.ProcessEnv,
     ? { root: declared ? canonicalPath(declared) : "", stateDir: canonicalPath(override), inherited: false, session: { label: "" } } : undefined;
   let own: ReturnType<typeof projectContext>;
   try { own = projectContext(cwd, {}); } catch { return asSession(); }
+  // #2313: inside a tree the caller declared, this project keeps its own state under the declared base, outside that tree. It is a project of its own rather than a session, and the malformed
+  // declaration is a diagnostic here too rather than a silent session.
+  const declaredState = declaredStateDir(own.root, env);
+  if (declaredState) return { root: own.root, stateDir: declaredState, inherited: false };
   const peer = env.AGENTHUB_PEER_ID;
   if (peer && declared && proveExtra) {
     try {

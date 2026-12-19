@@ -191,7 +191,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "release" | "release-plain"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "release" | "release-plain" | "handoff"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -222,7 +222,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "rele
   const reviewFile = fileURLToPath(import.meta.resolve("@staix/agent-review/core"));
   cpSync(dirname(dirname(reviewFile)), join(install, "node_modules", "@staix", "agent-review"), { recursive: true });
   mkdirSync(join(cwd, ".agenthub"));
-  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ ...(mode === "stamp" ? { roles: { claude: ["conductor"] } } : mode === "release" ? { roles: { claude: ["conductor"], codex: ["planner"] } } : {}), memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
+  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ ...(mode === "stamp" ? { roles: { claude: ["conductor"] } } : mode === "release" || mode === "handoff" ? { roles: { claude: ["conductor"], codex: ["planner"] } } : {}), memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
   writeFileSync(join(cwd, ".agenthub/routing.toml"), readFileSync(join(repo, "templates/routing.toml"), "utf8").replace('pii = "local_only"', 'pii = "off"').replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"'));
   const keys = ["HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"] as const, previous = keys.map(key => process.env[key]);
   Object.assign(process.env, { HOME: home, CLAUDE_CONFIG_DIR: config, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem") });
@@ -292,6 +292,56 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "rele
         writeFileSync(transcript, JSON.stringify({ type: "user", uuid: crypto.randomUUID(), sessionId: session, promptId, version: "2.1.329", timestamp: new Date(created + 1).toISOString(), cwd, isSidechain: false, origin: { kind: "human" }, message: { role: "user", content: `<command-message>agent-hub:ahub</command-message>\n<command-name>/agent-hub:ahub</command-name>\n<command-args>${command}</command-args>` } }) + "\n");
         await Bun.sleep(5);
       };
+      if (mode === "handoff") {
+        const { Registry } = await import("../src/hub/registry.ts");
+        const target = join(root, "destination");
+        mkdirSync(join(target, ".agenthub"), { recursive: true });
+        writeFileSync(join(target, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: false }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false } }));
+        const registry = new Registry(join(home, "hub", "registry.db"));
+        const dest = registry.register(target);
+        registry.close();
+        const receiving = await startDaemon({ cwd: target, stateDir: dest.stateDir, projectId: dest.id, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, notifier: () => {} });
+        const read = new Board(join(dest.stateDir, "hub.db"));
+        const handoff = ["--project", target, "implement", "Raise", "the", "amem", "pin", "--issue", "12", "--key", crypto.randomUUID()];
+        const command = "run task handoff " + handoff.join(" ");
+        const request = (operands: string[]) => tools.request({ t: "instruction_execute", session, handoff: operands });
+        const cli = async (operands: string[]) => {
+          const child = Bun.spawn([process.execPath, join(repo, "src/cli/main.ts"), "task", "handoff", ...operands, "--json"], {
+            cwd, env: { ...personEnv(), CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session, AGENTHUB_PEER_ID: "claude", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd },
+            stdin: "ignore", stdout: "pipe", stderr: "pipe",
+          });
+          const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+          expect(code, err).toBe(0);
+          return JSON.parse(out);
+        };
+        try {
+          for (const wrong of [["--sync"], ["--project", cwd, ...handoff.slice(2)], [...handoff, "--detail", "extra"]]) {
+            await typed(command);
+            expect((await request(wrong)).ok).toBe(false);
+          }
+          await typed(command);
+          expect((await tools.request({ t: "instruction_execute", session: crypto.randomUUID(), handoff })).ok).toBe(false);
+          expect((await tools.request({ t: "instruction_execute", session, handoff, argv: ["task", "handoff", ...handoff] })).ok).toBe(false);
+          expect(read.list()).toHaveLength(0);
+          expect(await cli(handoff)).toMatchObject({ project: dest.id, task: 1 });
+          expect((await request(handoff)).ok).toBe(false);
+          await typed(command);
+          expect((await request(handoff)).ok).toBe(true);
+          expect(read.list()).toHaveLength(1);
+          expect(read.handoffOrigin(1)).toMatchObject({ peer: "claude" });
+          expect(read.get(1)?.history[0]?.by).toBe("hub");
+          expect(read.get(1)?.title).toContain("Raise the amem pin");
+          await typed("run task handoff --sync");
+          expect(await cli(["--sync"])).toMatchObject({ synced: true, handoffs: [{ remoteProject: dest.id, originPeer: "claude" }] });
+          expect((await request(["--sync"])).ok).toBe(false);
+          const events = readFileSync(join(stateDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+          const effects = events.filter(row => row.type === "agent_cli" && row.instructed && row.command.startsWith("task handoff"));
+          expect(effects.map(row => row.command)).toEqual(["task handoff", "task handoff", "task handoff sync"]);
+          expect(new Set(effects.map(row => row.instructionReceipt)).size).toBe(3);
+          expect(JSON.stringify(effects)).not.toContain(target);
+        } finally { read.close(); await receiving.stop(); }
+        return;
+      }
       if (mode === "stamp") {
         const { hubGitSync } = await import("../src/hub/git.ts");
         const { runSpecsStampPlan } = await import("../src/cli/specs.ts");
@@ -795,6 +845,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "rele
   }
 }
 
+test("#2252 managed handoff binds exact operands and one-use receipts to the conductor session", () => instructedE2E("handoff"), 30_000);
 test("#2253 the daemon revokes and commits distinct stamp receipts over inherited IPC", () => instructedE2E("stamp"), 20000);
 test("#2257 release forms run only under a live instruction to the configured conductor, as that conductor", () => instructedE2E("release"), 60_000);
 test("#2257 a managed session that is not the configured conductor cannot write a release as the console user", () => instructedE2E("release-plain"), 30_000);

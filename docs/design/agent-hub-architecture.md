@@ -48,9 +48,11 @@ The control WebSocket binds to loopback, requires a per-run token and rejects br
 
 The Claude instruction hook records only bounded pending evidence and grants no authority. Exact mode may consume one confirmed receipt to execute a closed, classified command through a daemon-owned installed CLI over inherited IPC; the control request supplies no command or arguments. Confirmation is host-only: it binds a fresh prompt ID and canonical hash to an unused human command record in the daemon's own peer/session transcript under a setup-managed Claude home and current private managed launch. Stop, expiry and an operation limit close the evidence. A same-user process able to alter the session transcript or its environment is outside this provenance boundary.
 
-Exact task claim verdicts admit only the no-manifest task id, slot and verdict form. These operands come from the confirmed transcript, and the one-use receipt is consumed before recording the verdict; no file-backed or model-metadata variant is admitted.
+Exact task claim verdicts admit only the no-manifest task id, slot and verdict form. The confirmed transcript supplies the operands. In a project with a configured conductor, the daemon consumes the exact receipt before task admission and runs the writer as that peer. A refusal after consumption needs a new instruction, even in intent mode. The host rechecks session, role, privacy, lease and target revision before the effect. The direct console and existing no-conductor paths retain their checks. Exact claims exclude file-backed evidence and model metadata.
 
 Exact backlog creation and study approval screen the confirmed instruction and the command operands before any effect. Only text the person typed in the exact command is declassified; screening does not declassify agent-authored text. Study approval is limited to an existing public campaign and its screened, unchanged board content. Unknown or private screening results fail closed.
+
+For an exact conductor handoff (#2252), the origin daemon invokes the task operation as the originating peer after screening and consuming the one-use session receipt. The handoff bypasses the installed child. The origin rechecks eligibility through dispatch, and the target applies its normal admission to work already sent.
 
 Exact backlog pinning and planned pulls screen the person-typed reason and recheck receipt authority after asynchronous admission, immediately before the board write. A named hub-local session title can be changed only after screening the old and new title and fencing the old title and receipt at the synchronous local write; the previous title is returned for a person-run undo. Unnamed and native Pi sessions remain closed for instructed title writes. JSON-backed backlog planning remains closed under the exact tokenizer.
 
@@ -135,6 +137,10 @@ structural provenance only; #901 retains person judgment. Append-only relation
 history prevents withdrawal/reclassification from silently erasing a contradiction;
 its current manifest still needs the person's explicit disposition. See
 [explicit synthesis readiness](task-board.md#explicit-synthesis-readiness-931-t3).
+
+### Person-step reporting (#2304)
+
+The opt-in report joins a bounded, read-only board projection with the event stream. It excludes private task histories and exposes only counts, step kinds, actor categories, task identities and times. CLI restart and trust operations use the existing audit outbox. Daemon operations emit one local `person_op` per admission. Operation receipts cannot acknowledge delegated access. The v1 export retains only envelope fields for these events.
 
 ## Bounded visual attachments (#1058)
 

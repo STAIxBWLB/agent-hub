@@ -118,7 +118,10 @@ export class ReleaseDomain {
     const before = validate(), signature = JSON.stringify(before), privateScope = this.host.isPii(before);
     if (!privateScope && (!this.host.nameable(input.reason) || this.host.screenOn() && (await this.host.screenCall(input.reason)).label !== "clear")) throw new PreEffectToolRefusal("release reason was not cleared for public planning");
     if (JSON.stringify(validate()) !== signature) throw new PreEffectToolRefusal("release assignment changed during screening");
-    const result = this.host.plan(input.id, by, { release: input.release }, input.revision, input.reason.trim(), privateScope);
+    const result = this.host.plan(input.id, by, { release: input.release }, input.revision, input.reason.trim(), privateScope, undefined, {
+      ...(this.host.isPerson(by) && by !== USER ? { personStep: { instructed: true as const } } : {}),
+      ...(this.host.isPerson(by) ? { personStepSubject: { kind: "release", id: input.release === null ? "none" : String(input.release) } } : {}),
+    });
     this.host.planningRecorded({ by, task: input.id, fields: ["release"], revision: result.planningRevision! });
     return result;
   }
@@ -148,7 +151,7 @@ export class ReleaseDomain {
     if (JSON.stringify(validatedRelease) !== JSON.stringify(release)) throw new PreEffectToolRefusal("release changed during screening");
     if (release.train && JSON.stringify(train) === JSON.stringify(release.train) && (input.state ?? release.state) === release.state && (input.cut ?? release.cut) === release.cut) return validatedRelease;
     if (train.history.length >= RELEASE_TRAIN_HISTORY_LIMIT - 2) throw new PreEffectToolRefusal("release train history full; keep the remaining slots for cut and ship");
-    train.history.push({ at: Date.now(), by, event: "configured" });
+    train.history.push({ at: Date.now(), by, event: "configured", ...(this.host.isPerson(by) && by !== USER ? { personStep: { instructed: true as const } } : {}) });
     const updated = this.host.updateRelease(input.id, { train: releaseTrainData(train), ...(input.state ? { state: input.state } : {}), ...(input.cut === undefined ? {} : { cut: input.cut }) }, input.revision);
     this.host.planningRecorded({ by, release: input.id, fields: ["train"], revision: updated.revision });
     return updated;
@@ -206,7 +209,7 @@ export class ReleaseDomain {
     const freshScope = validate();
     if (!window || !Number.isFinite(window.at) || Date.now() - window.at > 5000 || window.at > Date.now() || window.host !== true || window.quota !== true || window.current?.() === false) throw new PreEffectToolRefusal(`release cut deferred: ${window?.reasons?.join("; ") || "host or peer quota evidence unavailable"}; inspect ahub budget and ahub budget set <peer> <0..1>; stop or resume the paused peer; the person can use ahub release drop or explicitly disable lifecycle mode before retrying`);
     const scope = freshScope.scope.map(task => task.id).sort((a, b) => a - b), train = releaseTrainData(freshScope.release.train ?? { history: [] });
-    train.scope = scope; train.history.push({ at: Date.now(), by, event: "cut", scope, reviews: freshScope.scope.reduce((sum, task) => sum + task.history.filter(row => ["approved", "changes_requested"].includes(row.event)).length, 0), ...(ciRuns === undefined ? {} : { ciRuns }) });
+    train.scope = scope; train.history.push({ at: Date.now(), by, event: "cut", scope, reviews: freshScope.scope.reduce((sum, task) => sum + task.history.filter(row => ["approved", "changes_requested"].includes(row.event)).length, 0), ...(ciRuns === undefined ? {} : { ciRuns }), ...(this.host.isPerson(by) && by !== USER ? { personStep: { instructed: true as const } } : {}) });
     const updated = this.host.freezeRelease(input.id, input.revision, freshScope.scope, releaseTrainData(train));
     this.host.planningRecorded({ by, release: input.id, fields: ["state", "train"], revision: updated.revision });
     return updated;
