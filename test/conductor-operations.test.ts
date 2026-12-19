@@ -389,3 +389,50 @@ test("the configured conductor runs sdlc audit start and show from its agent she
     expect(refusals).toEqual(["sdlc audit show","sdlc audit start"]);
   } finally {await f.close();}
 },20000);
+
+test("the configured conductor plans, pulls, splits, returns and undoes backlog work as its own recorded actor; pin and person stay the person's (#2252)",async()=>{
+  const f=await operationalFixture(),board=new Board(join(f.stateDir,"hub.db")),actor=(task:number,event:string)=>board.get(task)!.history.findLast(h=>h.event===event)?.by;
+  try {
+    // Routing names an owner only from an attached peer; this idle no-op supplies one without delivering anything.
+    const routed=new class extends BasePeer {async start(){this.setState("idle");} async stop(){} async deliver(){}}("claude");
+    f.daemon.bus.add(routed);await routed.start();
+    // plan, then undo that same revision: the undo restores the previous patch as a conductor-authored plan.
+    const plan=board.propose("user",{title:"synthetic planned backlog",class:"plan",backlog:true});
+    const planned=await runOperationalCli(f.root,["backlog","plan",String(plan.id),"0",'{"priority":2}',"fixture planning"]);
+    expect(planned.code,planned.stderr).toBe(0);expect(board.get(plan.id)!.planningRevision).toBe(1);
+    expect(actor(plan.id,"planned")).toBe("codex");expect(board.get(plan.id)!.history.findLast(h=>h.event==="planned")?.planning?.fields).toEqual(["priority"]);
+    const undone=await runOperationalCli(f.root,["backlog","undo",String(plan.id),"1"]);
+    expect(undone.code,undone.stderr).toBe(0);expect(board.get(plan.id)!.history.findLast(h=>h.event==="planned")).toMatchObject({by:"codex",note:"undo planning revision 1"});
+    // pull-ready reserves and assigns; a bare pull pulls and routes; a bare return puts ownerless proposed work back.
+    const ready=board.propose("user",{title:"synthetic pull-ready backlog",class:"plan",backlog:true});
+    const pulledReady=await runOperationalCli(f.root,["backlog","pull-ready",String(ready.id),"0","fixture pull"]);
+    expect(pulledReady.code,pulledReady.stderr).toBe(0);expect(actor(ready.id,"backlog pulled")).toBe("codex");
+    const pull=board.propose("user",{title:"synthetic bare pull",class:"plan",backlog:true});
+    const pulled=await runOperationalCli(f.root,["backlog","pull",String(pull.id)]);
+    expect(pulled.code,pulled.stderr).toBe(0);expect(actor(pull.id,"backlog pulled")).toBe("codex");expect(board.get(pull.id)!.state).not.toBe("backlog");
+    const proposed=board.propose("user",{title:"synthetic untouched return",class:"plan"});
+    const returned=await runOperationalCli(f.root,["backlog","return",String(proposed.id)]);
+    expect(returned.code,returned.stderr).toBe(0);expect(actor(proposed.id,"backlog returned")).toBe("codex");expect(board.get(proposed.id)!.state).toBe("backlog");
+    // split writes the parent's split entry and two unconverted children, all authored by the conductor.
+    const parent=board.propose("user",{title:"synthetic split parent",class:"plan",backlog:true});
+    const split=await runOperationalCli(f.root,["backlog","split",String(parent.id),"0",JSON.stringify([{title:"synthetic part one"},{title:"synthetic part two"}]),"fixture split"]);
+    expect(split.code,split.stderr).toBe(0);
+    const entry=board.get(parent.id)!.history.findLast(h=>h.event==="planned");
+    expect(entry?.by).toBe("codex");expect(entry?.planning?.split?.children).toHaveLength(2);
+    for(const child of entry!.planning!.split!.children) expect(board.get(child.id)).toMatchObject({owner:null,state:"backlog"});
+    expect(board.list().filter(row=>["synthetic part one","synthetic part two"].includes(row.title)).every(row=>row.history[0]?.by==="codex")).toBe(true);
+    // One admitted audit row per form, in the conductor's own name.
+    const admitted=readEvents(join(f.stateDir,"events.jsonl")).flatMap(e=>e.type==="agent_cli" && e.peer==="codex" && !e.refused ? [e.command] : []);
+    for(const label of ["backlog plan","backlog pull-ready","backlog pull","backlog return","backlog split","backlog undo"]) expect(admitted,label).toContain(label);
+    // pin and person never reach admission: the domain refuses every agent write of them, so they keep their console guidance.
+    for(const args of [["backlog","pin",String(plan.id),"1","true","fixture pin"],["backlog","person",String(plan.id),"1","true","fixture person"]]) {
+      const refused=await runOperationalCli(f.root,args);expect(refused.code).toBe(1);expect(refused.stderr).toContain("ahub console");expect(refused.stderr).not.toMatch(/conductor/);
+    }
+    expect(admitted).not.toContain("backlog pin");expect(admitted).not.toContain("backlog person");
+    // A peer without the conductor role keeps the planner refusal, the console guidance, and a refused audit.
+    const other=await runOperationalCli(f.root,["backlog","plan",String(plan.id),"1",'{"priority":1}',"fixture planning"],"claude");
+    expect(other.code).toBe(1);expect(other.stderr).toMatch(/conductor/);expect(other.stderr).toContain("console");
+    expect(readEvents(join(f.stateDir,"events.jsonl")).filter(e=>e.type==="agent_cli" && e.peer==="claude" && e.command==="backlog plan" && e.refused)).toHaveLength(1);
+    expect(actor(plan.id,"planned")).toBe("codex");
+  } finally {board.close();await f.close();}
+},20000);

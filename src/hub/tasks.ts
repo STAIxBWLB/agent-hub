@@ -819,6 +819,7 @@ export class Tasks {
       plannerBinding: (...args) => this.plannerBinding(...args),
       plannerPullRecord: (...args) => this.plannerPullRecord(...args),
       plannerRefusal: (...args) => this.plannerRefusal(...args),
+      backlogAuthority: (...args) => this.backlogAuthority(...args),
       planningAuthority: (...args) => this.planningAuthority(...args),
       planningRecorded: (...args) => this.planningRecorded(...args),
       prerequisiteOf: (...args) => this.prerequisiteOf(...args),
@@ -2071,6 +2072,25 @@ export class Tasks {
     this.planningAuthority(by, task);
   }
 
+  /**
+   * #2252: a backlog decision, by the person, the task's effective planner, or the configured conductor inside an admitted operation
+   * (`personOrConductor`, the #933 primitive the other console task ops already use). Every other caller keeps `planningAuthority`'s own
+   * refusal, so the rule stays in one place, and the caller stays the caller: nothing here records the person as the actor of a decision
+   * the conductor made.
+   */
+  private backlogAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
+    if (!this.personOrConductor(by)) return this.planningAuthority(by, task);
+    requireLocalTaskPeer(by);
+    this.recheckStepGrant(by);
+  }
+
+  /** #2252: the same for the untouched return, which writes a reservation: a private turn keeps it out, the conductor included. */
+  private backlogWriteAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
+    requireLocalTaskPeer(by);
+    if (by !== USER && this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("planner writes are unavailable during a private turn");
+    this.backlogAuthority(by, task);
+  }
+
   async stopStudies(): Promise<void> { await this.study.stopStudies(); }
   studiesPending = (): number => this.study.studiesPending();
   private studyHold(): string | undefined { return this.study.studyHold(); }
@@ -2456,10 +2476,11 @@ export class Tasks {
   async planBacklog(by: PeerId, input: { id: number; revision: number; fields?: unknown; reason: string }): Promise<Task> { return this.backlog.planBacklog(by, input); }
 
   async undoPlanning(by: PeerId, id: number, revision: number): Promise<Task> {
-    this.planningAuthority(by);
+    this.backlogAuthority(by);
     const task = this.d.board.get(id), entry = task ? planningUndoEntry(task) : undefined;
-    if (!task || !entry?.planning || entry.planning.revision !== revision || (task.planningRevision ?? 0) !== revision || by !== USER && entry.by !== by) throw new PreEffectToolRefusal("planning undo is stale or not owned");
-    this.planningAuthority(by, task);
+    // #2252: the person and the admitted conductor undo any planner's revision; a planner still undoes only its own.
+    if (!task || !entry?.planning || entry.planning.revision !== revision || (task.planningRevision ?? 0) !== revision || by !== USER && !this.personOrConductor(by) && entry.by !== by) throw new PreEffectToolRefusal("planning undo is stale or not owned");
+    this.backlogAuthority(by, task);
     if (entry.planning.split) {
       const release = task.release == null ? undefined : this.d.board.release(task.release);
       if (task.state !== "backlog" || task.owner || taskHasStarted(task) || release && ["shipped", "dropped"].includes(release.state) || by !== USER && (task.pinned || release?.state === "frozen")) throw new PreEffectToolRefusal("split undo is no longer eligible");
@@ -2518,8 +2539,8 @@ export class Tasks {
   }
 
   async splitBacklog(by: PeerId, input: { id: number; revision: number; parts: unknown; reason: string }, opts: { intake?: true } = {}): Promise<{ parent: Task; children: Task[] }> {
-    // #334: the hub writes an intake draft's own model split; no other write by the hub passes as a planner.
-    const authority = (task?: Pick<Task, "planner">) => { if (!(opts.intake && by === HUB)) this.planningAuthority(by, task); };
+    // #334: the hub writes an intake draft's own model split; no other write by the hub passes as a planner. #2252: the admitted conductor splits too.
+    const authority = (task?: Pick<Task, "planner">) => { if (!(opts.intake && by === HUB)) this.backlogAuthority(by, task); };
     authority();
     const { id, revision } = input;
     if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(revision) || revision < 0 || typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 1000) throw new PreEffectToolRefusal("split needs an id, revision and bounded reason");
@@ -2854,7 +2875,7 @@ export class Tasks {
   }
 
   async returnUntouchedToBacklog(by: PeerId, input: { id: number; revision: number; reason: string; fields?: unknown }): Promise<Task> {
-    this.plannerWriteAuthority(by);
+    this.backlogWriteAuthority(by);
     if (!Number.isSafeInteger(input.id) || input.id < 1 || !Number.isSafeInteger(input.revision) || input.revision < 0
       || typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 1000) throw new PreEffectToolRefusal("untouched return needs an id, revision and bounded reason");
     let parsed: PlanningFields;
@@ -2863,7 +2884,7 @@ export class Tasks {
     const patch: Pick<PlanningFields, "reserved"> = Object.hasOwn(parsed, "reserved") ? { reserved: parsed.reserved } : {};
     const validate = () => {
       const task = this.need(input.id, false, true);
-      this.plannerWriteAuthority(by, task);
+      this.backlogWriteAuthority(by, task);
       if (!["proposed", "in_progress"].includes(task.state) || (task.planningRevision ?? 0) !== input.revision || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal("work has execution evidence or its planning revision changed");
       if (by !== USER && task.pinned) throw new PreEffectToolRefusal("pinned work requires the person");
       const release = task.release == null ? undefined : this.d.board.release(task.release);
@@ -2880,7 +2901,7 @@ export class Tasks {
     };
     const task = validate(), flow = task.history.length;
     const withheld = await this.withholds("note", input.reason, task);
-    this.plannerWriteAuthority(by);
+    this.backlogWriteAuthority(by);
     const confirmed = validate();
     if (confirmed.history.length !== flow) throw new PreEffectToolRefusal("task changed during untouched return");
     const capacity = this.capacityBefore(confirmed);
@@ -2896,9 +2917,12 @@ export class Tasks {
     return returned;
   }
 
-  /** Person-owned staging only. Flow transitions remain with their existing owners and reviewers. */
+  /**
+   * Person-owned staging only. Flow transitions remain with their existing owners and reviewers.
+   * #2252: the configured conductor runs it too, inside its admitted `backlog pull|return` operation, and is the actor the board records.
+   */
   async moveBacklog(by: PeerId, id: unknown, pull: boolean): Promise<Task> {
-    if (by !== USER) throw new PreEffectToolRefusal("backlog pull/return is a console command");
+    if (!this.personOrConductor(by)) throw new PreEffectToolRefusal("backlog pull/return is a console command");
     if (typeof pull !== "boolean") throw new PreEffectToolRefusal("pull must be a boolean");
     const n = typeof id === "number" ? id : typeof id === "string" && /^\s*\d+\s*$/.test(id) ? Number(id) : NaN;
     if (!Number.isSafeInteger(n) || n <= 0) throw new PreEffectToolRefusal("id must be a positive task number");
