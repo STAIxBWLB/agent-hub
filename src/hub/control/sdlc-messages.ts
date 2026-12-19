@@ -10,6 +10,7 @@ import { hubGitSync } from "../git.ts";
 import { runSdlcCheck } from "../sdlc-check.ts";
 import { requiredChecksFor } from "../sdlc-merge.ts";
 import { releaseAuthorizationError } from "../sdlc-release-authorization.ts";
+import { PERSON_STEP_RUN, PERSON_STEP_TOOLS } from "../sdlc-person-step.ts";
 import { planSdlcSync } from "../sdlc-sync.ts";
 import { loadSdlc, readSpecEdit, sdlcGh } from "../sdlc.ts";
 import type { SdlcGh } from "../sdlc.ts";
@@ -18,15 +19,6 @@ import { githubOriginRepository } from "../task-repository.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
-
-/** #2248: the hub tools a person-instructed `ahub sdlc` step runs, with the words its refusal uses. */
-const PERSON_STEP_TOOLS: Record<string, { what: string; command: string }> = {
-  hub_sdlc_record: { what: "record lifecycle evidence as the person", command: "ahub sdlc record <task> '<receipt JSON>'" },
-  hub_release_assign: { what: "assign a release as the person", command: "ahub sdlc release-assign <task> <planning-revision> <release|none> <reason...>" },
-  hub_release_configure: { what: "configure a release train as the person", command: "ahub sdlc train configure <release-id> <revision> <configuration-json>" },
-  hub_release_cut: { what: "cut a release train as the person", command: "ahub sdlc train cut <release-id> <revision>" },
-  hub_plan_review: { what: "record a plan review as the person", command: "ahub sdlc plan-review <task> <revision> <reason...>" },
-};
 
 function publicDeliveryQueue(scope: DaemonScope, report: Awaited<ReturnType<typeof scope.tasks.deliveryQueue>>) {
   const privateTasks = scope.board.list().filter(task => scope.tasks.isPii(task));
@@ -324,11 +316,11 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
     }
     if (msg.op === "step") {
       // #2248: record, release-assign, train and plan-review run the hub tool of the same name as the person's step. Only this message carries the person's authority to the conductor, never the tool call itself.
-      const step = PERSON_STEP_TOOLS[typeof msg.tool === "string" ? msg.tool : ""];
+      const step = typeof msg.tool === "string" && Object.hasOwn(PERSON_STEP_TOOLS, msg.tool) ? PERSON_STEP_TOOLS[msg.tool] : undefined;
       if (!step || !msg.args || typeof msg.args !== "object" || Array.isArray(msg.args)) return void reply({ ok: false, error: "unknown SDLC step" });
       try { stepCurrent(); } catch { return void reply({ ok: false, error: "the conductor session changed; retry the step" }); }
       scope.taskOpsInFlight++;
-      void scope.tasks.conductorStep(stepAsker, step.what, step.command, () => scope.taskOp(stepAsker, msg.tool, msg.args)).then(
+      void scope.tasks.conductorStep(stepAsker, step, PERSON_STEP_RUN, () => scope.taskOp(stepAsker, msg.tool, msg.args)).then(
         text => reply({ ok: true, text }),
         (error: Error) => reply({ ok: false, error: sanitize(error.message) }),
       ).finally(() => { scope.taskOpsInFlight--; });

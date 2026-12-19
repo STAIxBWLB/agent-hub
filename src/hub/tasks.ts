@@ -70,7 +70,7 @@ import { INLINE_MERGE_READBACK_DEADLINE_MS, MERGE_READBACK_DEADLINE_MS, adoptMer
 import { mirrorVerdict as mirrorToGitHub, type MirrorVerdict } from "./sdlc-mirror.ts";
 import { CODE_SCOPE_LINE, evidenceOnlyNotice, type ReviewScope } from "./review-scope.ts";
 import { LedgerRefusal, type HubReviewRecord, type HubRounds } from "./review-ledger.ts";
-import { personOrConductor, CONDUCTOR_RUN, type PersonStepPorts } from "./sdlc-person-step.ts";
+import { personOrConductor, personStepGrant, CONDUCTOR_RUN, type PersonStepGrant, type PersonStepPorts } from "./sdlc-person-step.ts";
 import { AREV_REVIEWER, arevApproval, arevVerdictNote, commitArevReview, type ArevVerdict } from "./arev-review.ts";
 import { DEFAULT_MAX_NITS, parseReviewFindings, findingsForHead, findingHead as resolveFindingHead, findingTally, findingFollowUps, positionalFindingId, type ReviewFinding, type ReviewFindingSet } from "./review-findings.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
@@ -2039,16 +2039,25 @@ export class Tasks {
   }
 
   /** #2248: the one conductor whose person-instructed `ahub sdlc` step is running in this async chain. Nothing else (a tool call, another request) sees it. */
-  private readonly instructedStep = new AsyncLocalStorage<PeerId>();
-  /** The person, or the configured conductor inside its own person-instructed step. */
-  isPerson(by: PeerId): boolean { return by === USER || this.instructedStep.getStore() === by; }
+  private readonly instructedStep = new AsyncLocalStorage<PersonStepGrant>();
+  /** The person, or the configured conductor inside its own person-instructed step, while that step's grounds still hold (#2279). */
+  isPerson(by: PeerId): boolean { if (by === USER) return true; const grant = this.instructedStep.getStore(); return grant !== undefined && grant.by === by && grant.current(); }
   /** #2248: runs one person-instructed step. The person runs it as is. The conductor gets the person's authority for this call chain only, and its own id stays the actor. */
   async conductorStep<T>(by: PeerId, step: string, command: string, run: () => Promise<T>): Promise<T> {
-    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(by, run);
+    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(personStepGrant(by, this.personStepPorts, step, command), run);
+  }
+
+  /** #2279: a recheck inside a running step. When the grant that admitted this chain ended, a role the caller still holds cannot stand in for it. */
+  private recheckStepGrant(by: PeerId): void {
+    const grant = this.instructedStep.getStore();
+    if (grant === undefined || grant.by !== by || grant.current()) return;
+    // refusal:by-design human-authority: the person's grant ended during the step and only the person can start it again in a terminal.
+    throw new PreEffectToolRefusal(`the conductor's grant to ${grant.step} ended while it ran; ask the person to run ${grant.command} in a terminal`);
   }
 
   private planningAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
     requireLocalTaskPeer(by);
+    this.recheckStepGrant(by);
     if (!this.isPerson(by) && (!this.d.roles?.[by]?.includes("planner") || task !== undefined && !this.taskPlanner(task).includes(by))) throw new PreEffectToolRefusal(`planning requires a person or configured planner role${task ? "; only the task's effective planner may act" : ""}`);
   }
 
@@ -4825,15 +4834,24 @@ export class Tasks {
     const requestCheck = this.requestCheck(by);
     const spec = await this.specStageGate(by, id, input);
     requestCheck();
+    // #2279: the spec gate awaits, and a stage-only receipt returns below without hashing. A grant that ended during the gate must not fall through
+    // to a role the caller still holds (task owner or reviewer here, a planner stage in recordLifecycle).
+    this.recheckStepGrant(by);
     if (!input || typeof input !== "object" || Array.isArray(input) || !("deliverables" in input)) return this.recordLifecycle(by, id, input, undefined, spec?.carry);
     const { deliverables, ...receipt } = input as Record<string, unknown>;
     const task = this.need(id, false, true);
+    // The lifecycle call admits a planner for a stage-only receipt, so this rule is what keeps a non-owner planner from committing records it never hashed.
     if (!this.isPerson(by) && by !== task.owner && by !== task.reviewer) throw new PreEffectToolRefusal("only the task owner, reviewer or console user may record lifecycle evidence");
     const claims = this.deliverableClaims(deliverables, task);
     const records = await this.hashClaims(claims, task, true);
     requestCheck();
     const current = this.need(id, false, true);
     if (current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed while its deliverables were hashed; record them again");
+    // #2279: the grant that admitted this request can end while the hub hashes, as a conductor role removed mid-step does. The claims are stripped
+    // before the await, so the lifecycle call would otherwise admit the peer by another arm (a planner stage) and commit the passed records.
+    this.recheckStepGrant(by);
+    // No owner rule is repeated here: any reassignment during the hash appends history, and the comparison above already refuses that row. Measured by
+    // mutating the rule to `false`, which left every case green.
     return this.recordLifecycle(by, id, receipt, records, spec?.carry);
   }
 
