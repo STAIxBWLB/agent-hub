@@ -4687,14 +4687,29 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.66.0 | 2026-12-17 |
+| 17 | v0.26.0 | 2026-11-01 | v0.67.0 | 2026-12-19 |
 
-Through 2026-12-17, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-19, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.66.x, N-1 is 0.65.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.67.x, N-1 is 0.66.0,
+the latest published patch of 0.66.x. Both declare `@staix/agent-mem`
+`>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Both use protocol 17 with
+descriptor floor 16 and the same memory formats and MCP tool names.
+The new daemon advertises `sdlc_person_steps`. The 0.66.0 daemon implements
+the step message without advertising it. With that daemon, the new CLI
+uses the older task operations for the console user and refuses instructed
+`record`, `release-assign`, `train configure`, `train cut` and `plan-review`.
+The 0.66.0 CLI still sends the step message to a 0.67.0 daemon.
+
+Upgrade Bun to 1.5.0 or newer first. A rollback to 0.66.0 requires a review
+core reporting major 2 or 3. Check state placement before rollback because
+0.66.0 ignores the caller-declared state tree. See the
+[upgrade notes](quickstart.md#upgrading-to-0670).
+
+For 0.66.x, N-1 is 0.65.0,
 the latest published patch of 0.65.x. Both declare `@staix/agent-mem`
 `>=0.54.0 <1.0.0`, and the fixture pins 0.54.0. Both use protocol 17 with
 descriptor floor 16, the same daemon features, memory formats and MCP tool

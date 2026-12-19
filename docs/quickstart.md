@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.66.0
+bun add -g github:STAIxBWLB/agent-hub#v0.67.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -107,6 +107,18 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.67.0
+
+**Install Bun 1.5.0 or newer on each host first.** Check `bun --version` in the environment that starts the hub. Run `ahub upgrade --to 0.67.0` in the project and verify the running version with `ahub status --json`. Upgrade the hub before switching the CLI. A 0.67.0 CLI connected to a 0.66.0 hub refuses instructed SDLC steps that require the new `sdlc_person_steps` feature. A person at the console can still use the older task operations.
+
+With shared hosting, an unhandled promise rejection attributed to one project now stops only that project. An unattributed socket handler error still stops the shared host.
+
+The hub accepts AREV core contract majors 2, 3 and 4. Upgrade the hub before using a core that reports major 4. To roll back to 0.66.0, first ensure that the review core reports major 2 or 3 and that the project does not depend on `AGENTHUB_STATE_TREE` and `AGENTHUB_STATE_BASE` for state placement. The older hub does not honor those variables.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.67.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
+
+For a package install, optionally run `ahub check-path --compile` on each host after setup. Rebuild after a package or Bun upgrade. Without a matching trusted program, the edit hook runs from source. Source checkouts always use the source hook. If the compiled program crashes after reading the input, the hook reports failure and discards its output without replaying that input.
 
 ## Upgrading to 0.66.0
 
