@@ -196,6 +196,16 @@ Urgent acceptance can reclaim only enough unaccepted, unstarted, non-pinned and 
 
 Untouched returns may atomically update `reserved` while moving eligible proposed or accepted work back to Backlog. `Tasks` retains the existing authority, execution-evidence, pin, release and reservation gates, including post-screen rechecks. An explicit reservation patch advances planning revision and records its prior value in the same state/history write, before capacity publication can trigger auto-pull. Clearing it therefore parks the card; omitting fields preserves its planning. Assignment and auto-pull selection remain the existing rules, with no time-based suppression ([#1154](https://github.com/STAIxBWLB/agent-hub/issues/1154)).
 
+## Instructed task decisions (#2252)
+
+| Form | Authority | Recorded actor |
+| --- | --- | --- |
+| `ahub task claim 7 1 supported` in a terminal | Person using the ordinary console command | Person |
+| `/agent-hub:ahub run task claim 7 1 supported` in a project with a conductor | Person typing the exact command in the configured conductor's managed session | Conductor, with receipt and local execution ID |
+| Direct peer call to `claim_verdict` | Refused even for the conductor | No write |
+
+The daemon binds the confirmed operands to the current project and session. A board change during the transcript read requires a fresh instruction because the target is still unknown during that read. The conductor cannot judge its own task or private work. The writer checks the task incarnation, flow revision, filed commit, ordered claim list, slot, verdict and live authority. The decision is a quiet history entry. It confers no review, planning, assignment or cancellation authority. The existing instructed path without a configured conductor and ordinary intent commands retain their prior checks.
+
 ## Cross-project handoff authority (#2252)
 
 A person can create and sync handoffs in a terminal. A configured planner independently uses the `hub_task_handoff` tool to create a proposal. A planner role alone gives no CLI write or manual sync. The ordinary tool gains no conductor-only authority.
