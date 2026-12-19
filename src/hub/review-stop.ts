@@ -26,12 +26,13 @@ interface EscalationWait {
 export interface ReviewHistory {
   reviewStop?: ReviewStop;
   reviewRelease?: ReviewStop;
+  refiledUnderStop?: true;
   escalationWaiting?: EscalationWait;
 }
 
 export const HOST_REVIEW_CONTROL = Symbol("host review control");
 export type ReviewControl = { authority: typeof HOST_REVIEW_CONTROL } & (
-  { stop: ReviewStop } | { release: ReviewStop } | { waiting: EscalationWait }
+  { stop: ReviewStop } | { release: ReviewStop } | { waiting: EscalationWait } | { resumed: PeerId }
 );
 
 function sameStop(a: ReviewStop, b: ReviewStop): boolean {
@@ -39,10 +40,17 @@ function sameStop(a: ReviewStop, b: ReviewStop): boolean {
     && a.repo === b.repo && a.round === b.round && a.record === b.record;
 }
 
-function bound(task: Task, stop: ReviewStop): boolean {
+function sameTarget(task: Task, stop: ReviewStop): boolean {
   return stop.task === task.id && stop.created === task.created
-    && stop.head === (task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead)
     && stop.pr === task.sdlc?.pr && stop.repo === (task.sdlc?.repo ?? task.refs.repo);
+}
+
+function releaseHeadMatches(task: Task, stop: ReviewStop): boolean {
+  const head = task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead;
+  if (head === stop.head) return true;
+  // The newest filing must postdate this stop. An arbitrary refs update is never evidence of a filing.
+  const last = task.history.findLast(h => h.reviewStop || h.event === "done");
+  return !!head && last?.refiledUnderStop === true && last.requestHead === head;
 }
 
 /** Replay the typed pair. A new head or a later reopen is never a disposition. */
@@ -67,7 +75,8 @@ export function stopDecision(task: Task, rounds: HubRounds | undefined): ReviewC
 
 export function waitingEscalation(task: Task): EscalationWait | undefined {
   const last = task.history.findLast(h => h.escalationWaiting || h.owner !== undefined
-    || h.reviewStop || ["approved", "done", "done (checking)", "cancelled", "changes_requested"].includes(h.event));
+    || h.reviewStop || (h.by === HUB && h.event === "escalation resumed")
+    || ["approved", "done", "done (checking)", "cancelled", "changes_requested"].includes(h.event));
   const wait = last?.escalationWaiting;
   return wait && last?.by === HUB && wait.owner === task.owner && ["proposed", "in_progress", "changes_requested"].includes(task.state) ? wait : undefined;
 }
@@ -75,19 +84,33 @@ export function waitingEscalation(task: Task): EscalationWait | undefined {
 /** Board writes never accept these fields through free-form extra or a caller's event name. */
 export function reviewHistory(task: Task, by: PeerId, event: string, patch: Partial<Task>, revision: number | undefined,
   control: ReviewControl | undefined, extra: Partial<HistoryEntry>): ReviewHistory {
-  const reserved = ["review stopped", "review released", "escalation waiting", "escalation reasons"].includes(event);
-  if (extra.reviewStop || extra.reviewRelease || extra.escalationWaiting) throw new Error("review history is host-only");
-  if (!control && !reserved) return {};
+  const reserved = ["review stopped", "review released", "escalation waiting", "escalation reasons", "escalation resumed"].includes(event);
+  if (extra.reviewStop || extra.reviewRelease || extra.refiledUnderStop || extra.escalationWaiting) throw new Error("review history is host-only");
+  if (!control && !reserved) {
+    if (event === "done" && revision === task.history.length && (by === task.owner || by === USER) && patch.state === "in_review"
+      && extra.requestHead && extra.requestHead === patch.refs?.commit && /^[a-f0-9]{40}$/.test(extra.requestHead)) {
+      const stop = activeReviewStop(task);
+      if (stop && sameTarget(task, stop) && sameTarget({ ...task, ...patch }, stop)) return { refiledUnderStop: true };
+    }
+    return {};
+  }
   if (control?.authority !== HOST_REVIEW_CONTROL || revision !== task.history.length) throw new Error("review control needs host authority and the current task revision");
   const active = activeReviewStop(task);
   if ("stop" in control) {
     const stop = control.stop;
-    if (!active && bound(task, stop) && Number.isSafeInteger(stop.round) && stop.round > 0 && /^[a-f0-9]{40}$/.test(stop.head)
+    if (!active && sameTarget(task, stop) && stop.head === (task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead)
+      && Number.isSafeInteger(stop.round) && stop.round > 0 && /^[a-f0-9]{40}$/.test(stop.head)
       && (event === "changes_requested" && patch.state === event && !extra.evidenceOnly
         || event === "review stopped" && by === HUB && task.state === "changes_requested" && task.history.at(-1)?.event === "changes_requested")) return { reviewStop: stop };
   } else if ("release" in control) {
-    if (event === "review released" && by === USER && active && bound(task, active) && sameStop(active, control.release)
-      && !Object.keys(patch).length) return { reviewRelease: active };
+    if (event === "review released" && by === USER && active && sameStop(active, control.release) && !Object.keys(patch).length) {
+      if (!sameTarget(task, active) || !releaseHeadMatches(task, active))
+        throw new Error("Review stop belongs to another PR or head. Check the original task and PR, then file the current head before escalating.");
+      return { reviewRelease: active };
+    }
+  } else if ("resumed" in control) {
+    if (by === HUB && !active && event === "escalation resumed" && !Object.keys(patch).length
+      && waitingEscalation(task)?.owner === control.resumed && task.history.findLast(h => h.escalationWaiting)?.reason === "budget") return {};
   } else if (by === HUB && !active && (event === "escalation waiting" || event === "escalation reasons")
     && control.waiting.owner === (patch.owner ?? task.owner)) return { escalationWaiting: control.waiting };
   throw new Error("review control does not match the task, PR, head or round");

@@ -1925,8 +1925,13 @@ The hub never detaches or replaces that checkout.
 A public `escalation waiting` entry adds one judgment item to status.
 Read the task's history with `ahub task show` and the task number to see
 each skipped peer and the evidence that blocked the move. Idle and resume
-events retry a pending escalation. The sweep protects this owner. Separately,
-a person assignment delays automatic owner reassignment for
+events retry a pending escalation. The first two sweep reminders still apply.
+The sweep cannot reassign a held task. A budget wait ends when its holder
+returns to idle. If a checkout prevents a safe return, a decline after
+escalation is refused before recording a decline or changing ownership.
+Keep the checkout intact and ask the person to review the handoff.
+
+A person assignment delays automatic owner reassignment for
 `task_sweep.person_owner_min` minutes (default 1440). The earlier reminders
 still apply. An explicit reassignment or release takes effect immediately.
 
@@ -1935,8 +1940,11 @@ latch, the hub records the round, task incarnation, PR and full head before
 asking the person to choose a redesign, narrower scope or split. The board
 hold survives a restart, generic assignment and reopening. The person's
 explicit `ahub task escalate` for the matching task records the disposition.
-A changed PR or head cannot discharge an earlier stop. A separate AREV
-latch continues to prevent new runs until its own decision is recorded.
+Filing a new head keeps the stop in place. After a new submission on the
+same task and PR, the person can still release the original stop. The
+current head must match the original head or the latest verified filing.
+Changing only a commit field or switching PRs does not qualify. A separate
+AREV latch continues to prevent new runs until its own decision is recorded.
 Legacy history without a typed stop cannot establish a prior decision.
 
 A review request carries a checklist: map the changed signatures and call sites

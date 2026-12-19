@@ -1068,7 +1068,8 @@ export class Tasks {
     try {
       for (const task of this.d.board.sweepCandidates()) {
         if (this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) break;
-        if (activeReviewStop(task) || waitingEscalation(task) || !task.owner && this.personUnassigned(task)) continue;
+        if (!task.owner && this.personUnassigned(task)) continue;
+        const protectedOwner = activeReviewStop(task) || waitingEscalation(task);
         const questionWait = task.state === "in_progress" && task.owner ? this.d.ownerQuestionWait?.(task.id, task.owner) : undefined;
         const bus = this.d.bus;
         const owner = task.owner;
@@ -1079,6 +1080,8 @@ export class Tasks {
         if (detached && offline) this.ownerOffline.set(owner, offline);
         const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait, offline);
         if (!finding || this.waitsFor(task).length || this.isChecking(task.id) || this.silentFor(task.id)) continue;
+        // Keep the two reminders. A detached accepted owner goes straight to step three below.
+        if (protectedOwner && (finding.step === 3 || detached && finding.kind === "idle-owner")) continue;
         if (finding.kind === "ready-unassigned") {
           this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
           recorded.push({ task: task.id, finding });
@@ -6314,6 +6317,8 @@ export class Tasks {
     const escalation = task.history[priorMove];
     const priorOwner = escalation?.event === "escalated"
       ? escalation.from ?? task.history.slice(0, priorMove).findLast(h => h.owner !== undefined)?.owner : undefined;
+    if (priorOwner && this.checkoutBlocked(task))
+      throw new PreEffectToolRefusal("Cannot decline an escalated task while checkout ownership is unresolved. Keep the checkout intact and ask the person to review the handoff.");
     const planned = this.plannerPullRecord(task)?.pull === true;
     const record = this.plannerPullRecord(task);
     const decliner = task.owner ?? by;
@@ -8005,7 +8010,17 @@ export class Tasks {
       const row = this.d.board.get(id);
       const wait = row && waitingEscalation(row);
       if (!row || !wait) { this.escalationWaits.delete(id); continue; }
-      if (activeReviewStop(row) || !wait.skipped.some(s => s.peer === peer) || this.d.bus.isRecoveryHeld || this.d.bus.storageError) continue;
+      if (activeReviewStop(row) || this.d.bus.isRecoveryHeld || this.d.bus.storageError) continue;
+      if (row.history.findLast(h => h.escalationWaiting)?.reason === "budget") {
+        // The holder can continue the same work when its pause ends. No checkout transfer is needed.
+        if (wait.owner === peer && this.d.bus.stateOf(peer) === "idle" && !this.d.bus.isPaused(peer)) {
+          this.d.board.update(id, HUB, "escalation resumed", {}, undefined, {}, row.history.length,
+            undefined, undefined, { authority: HOST_REVIEW_CONTROL, resumed: peer });
+          this.escalationWaits.delete(id);
+        }
+        continue;
+      }
+      if (!wait.skipped.some(s => s.peer === peer)) continue;
       this.retryingEscalations.add(id);
       void this.escalate(HUB, id, "previous escalation waiting", "rejections")
         .catch(() => { /* The durable episode or the committed handoff survives a failed notification. */ })

@@ -562,7 +562,9 @@ Train history retains at most 256 events. Configuration no-ops retain the revisi
 An outstanding AREV rounds decision holds automatic escalation and new
 review runs across restart. The board binds the stop to the task instance,
 reviewed head, PR when present, and round. An ordinary reopen, reassignment
-or budget reset keeps it in force. See [review operations](operations.md#a-task-and-its-arev-review)
+or budget reset keeps it in force. A new filing on the same task and PR also
+keeps the stop. The person may still release it at the latest filed head.
+See [review operations](operations.md#a-task-and-its-arev-review)
 for the person's disposition and the separate provider decision.
 
 ## Structured review findings (#481 S3)
