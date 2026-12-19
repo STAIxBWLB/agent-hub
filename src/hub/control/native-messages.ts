@@ -6,7 +6,6 @@ import type { NativeFactsInput, NativeHookDecision } from "../../adapters/regist
 import { projectFileTool, scopedWriteBlocked } from "../../cli/facts-hook.ts";
 import { classifyPeerCommand, cliCommandLabel } from "../../cli/identity.ts";
 import { shellQuote } from "../../cli/terminal-recovery.ts";
-import { ensureMlx } from "../../models/mlx.ts";
 import { processLiveness } from "../../pi/process-signature.ts";
 import { claudeActionClasses } from "../action-enforce.ts";
 import { isClosedTaskState } from "../board.ts";
@@ -14,7 +13,8 @@ import { personEnv } from "../child-process.ts";
 import { readClaudeLaunchProof } from "../claude-launch-proof.ts";
 import { claudeStateFile } from "../claude-state.ts";
 import { USER } from "../envelope.ts";
-import { SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts";
+import { SCREEN_MAX_BYTES } from "../inference.ts";
+import { InstructionRefusal, screenInstruction } from "./instructed-screen.ts";
 import { isPlannerOnly } from "../instances.ts";
 import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
 import { executeInstructedTask, taskInstructionOrigin, TaskInstructionRefusal } from "./instructed-task.ts";
@@ -410,7 +410,6 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
   catch { return void reply({ ok: false, error: "instructed.mode is unavailable; inspect hub status and run the command in a terminal" }); }
   const initialSession = scope.claudeSession(peer), owner = scope.claudeLaunchProof.owner(peer), generation = owner?.sessionGeneration;
   const launch = readClaudeLaunchProof(scope.opts.stateDir, peer, scope.instanceId);
-  class InstructionRefusal extends Error {}
   const sessionRefusal = `this Claude session changed or was not started by ahub claude. The person starts a managed session in this project:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub claude\n\`\`\`\n\nSuccess: a new managed Claude session starts; type the instruction again there.`;
   const requestedMode = msg.argv === undefined ? "exact" : "intent";
   const modeRefusal = `instructed.mode is off. The person turns it on in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub settings set instructed.mode ${requestedMode}\n\`\`\`\n\nSuccess: the command reports witness ${requestedMode}; type the instruction again.`;
@@ -490,16 +489,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
           throw new TaskInstructionRefusal("this exact task command requires the configured conductor in its own session");
         guarded();
         if (screened) {
-          const screen = scope.opts.piiScreen ?? ((text: string) => screenPii(text, { ...(scope.config.mlx.enabled === false ? {} : { device: () => ensureMlx(scope.config.mlx) }), onCampus: scope.onCampus, omni: scope.omni, fixedModel: () => scope.activeRouting().local.fixed_model }));
-          for (const input of screenedInputs) {
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            const verdict = await Promise.race([screen(input).catch(() => undefined), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), SCREEN_TIMEOUT_MS); })]).finally(() => clearTimeout(timer));
-            guarded();
-            if (verdict?.label !== "clear") throw new InstructionRefusal(screenRefusal);
-            const fresh = await scope.instructionReceipts.forPeer(peer).confirmIntent(session, Date.now());
-            guarded();
-            if (!fresh || fresh.id !== receipt.id || fresh.args !== receipt.args) throw new InstructionRefusal(receiptRefusal);
-          }
+          await screenInstruction(scope, peer, receipt, screenedInputs, guarded, screenRefusal, receiptRefusal);
+          guarded();
         }
       } catch (error) {
         // A rejected change must not become actionable after a hold is lifted or private work changes.
