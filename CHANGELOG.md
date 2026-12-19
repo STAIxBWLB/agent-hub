@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Upgrade staging uses a hoisted Bun install so it can verify runtime dependencies even when the user's Bun configuration selects the isolated linker (Refs #2354).
+
 ## 0.67.0
 
 - Upgrade each host to Bun 1.5.0 or newer before installing this release. CI and the check image use Bun 1.5.0 (Refs #2335).
