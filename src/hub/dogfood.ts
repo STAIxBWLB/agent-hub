@@ -38,6 +38,7 @@ export interface DogfoodInput {
   projectProfile?: Source<ProfileName | null>;
   outcomes?: OutcomeInput;
   events: Source<StampedEvent[]>; tasks: Source<DogfoodTask[]>; prs: Source<DogfoodPr[]>;
+  prTasks?: Record<string, Source<DogfoodTask[]>>;
   journal?: Source<{ digests: number; held: number; rows: number }>;
   log: Source<string[]>; features: Source<FeatureEvidence[]>;
 }
@@ -72,7 +73,10 @@ export function dogfoodScorecard(input: DogfoodInput) {
   const costTasks: CostTask[] = tasks.flatMap(t => t.repo && positive(t.pr) ? [{ repo: t.repo, pr: t.pr, private: t.pii, history: t.history }] : []);
   const costs = costMetrics(costTasks, prs);
   const rows = prs.map(pr => {
-    const linked = tasks.filter(t => !t.pii && t.repo && positive(t.pr) && identity(t.repo, t.pr!) === identity(pr.repo, pr.pr));
+    const prSource = input.prTasks?.[identity(pr.repo, pr.pr)];
+    const prTasks = prSource ?? input.tasks;
+    const linked = prTasks.data.filter(t => !t.pii && t.repo && positive(t.pr) && identity(t.repo, t.pr!) === identity(pr.repo, pr.pr));
+    const taskCost = costMetrics(linked.flatMap(t => t.repo && positive(t.pr) ? [{ repo:t.repo, pr:t.pr, private:t.pii, history:t.history }] : []), [pr]).rows[0];
     const histories = linked.flatMap(t => t.history).filter(h => h.at <= pr.mergedAt!).sort((a,b) => a.at - b.at);
     const timelines = linked.map(t => {
       const history=t.history.filter(h=>h.at<=pr.mergedAt!).sort((a,b)=>a.at-b.at);
@@ -89,12 +93,12 @@ export function dogfoodScorecard(input: DogfoodInput) {
     const findings = new Set(histories.flatMap(h => h.reviewFindings?.items.filter(f => f.severity === "important").map(f => f.id) ?? []));
     const cost = costs.rows.find(c => identity(c.repo, c.pr) === identity(pr.repo, pr.pr));
     const ciCost = cost ?? costMetrics([{repo:pr.repo,pr:pr.pr,history:[]}],[pr]).rows[0];
-    const boardKnown = known(input.tasks) && linked.length > 0;
+    const boardKnown = known(prTasks) && linked.length > 0;
     const delta = (end: number | undefined, start: number | undefined) => end !== undefined && start !== undefined && end >= start ? end - start : null;
     return { repo: pr.repo.toLowerCase(), pr: pr.pr, tasks: linked.map(t => t.id).sort((a,b) => a-b), mergedAt: pr.mergedAt!,
       proposeToApproveMs: boardKnown ? delta(firstApproval, proposed) : null,
       doneToMergeMs: boardKnown ? delta(pr.mergedAt, done) : null,
-      reviewRounds: boardKnown ? cost?.reviewRounds ?? null : null,
+      reviewRounds: boardKnown ? taskCost?.reviewRounds ?? null : null,
       firstPassApproval: boardKnown && timelines.every(t=>t.first) ? Number(timelines.every(t=>t.first === "approved")) : null,
       escalations: boardKnown ? histories.filter(h => h.event === "escalated").length : null,
       importantFindings: boardKnown ? findings.size : null,

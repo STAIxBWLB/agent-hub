@@ -5,7 +5,7 @@ Read the relevant section before changing dependencies, core integrations or rem
 ## Runtime and core contracts
 
 - Use Bun for WebSocket, HTTP, SQLite, spawn and tests. Keep the MCP SDK a devDependency bundled into `plugins/agent-hub/server.js`.
-- Keep `@staix/agent-review` on `>=0.25.0 <1.0.0`. Load only a supported `CORE_CONTRACT` major (2 or 3 in `src/hub/arev-range.ts`). Recovery reads the same contract from the staged package.json. Review new majors explicitly.
+- Keep `@staix/agent-review` on `>=0.25.0 <1.0.0`. Load only a supported `CORE_CONTRACT` major (2, 3 or 4 in `src/hub/arev-range.ts`). Recovery reads the same contract from the staged package.json. Review new majors explicitly.
 - Keep `@staix/agent-mem` on `>=X.Y.Z <M.0.0`, with a floor of at least 0.33.0 and M the next major. Accept a new minor automatically only if its HOST_API_MIN to HOST_API_VERSION interval intersects the supported host range. Review new majors. Raise the floor or host range only after publication and compatibility review. Compatible releases within range need no hub change.
 
 ## Memory boundary
@@ -22,7 +22,7 @@ Read the relevant section before changing dependencies, core integrations or rem
 
 ## Release and upgrade order
 
-- Release agent-mem first, then vault-mem and agent-review, then agent-hub. For a changed review core contract or ledger format, update supported majors in `src/hub/arev-range.ts` and the range check in `test/arev-core-contract.test.ts` for the next hub release using only a published agent-review. An in-range release with a supported contract and unchanged ledger needs no hub release.
+- Release agent-mem first, then vault-mem and agent-review, then agent-hub. For a changed review core contract or ledger format, update supported majors in `src/hub/arev-range.ts` and the range check in `test/arev-core-contract.test.ts` for the next hub release. A major the hub ships ahead of its core release is pinned against a fixture core that enforces that contract (`test/review-ledger.test.ts`'s contract seam); the published release then needs no hub change. An in-range release with a supported contract and unchanged ledger needs no hub release.
 - Run `asuite update arev ahub`. Verify `arev --version` is within the declared range and reports a supported contract.
 - In each running project run `ahub upgrade --to <version>` for the target hub version and check the version field of `ahub status --json`.
 - Before the new arev writes to the ledger, run `ahub upgrade --all-stopped --to <version> --yes`. Verify every registered project reports the target version when running or has that version in its state directory's runtime.json when stopped.

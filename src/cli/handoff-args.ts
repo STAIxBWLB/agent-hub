@@ -8,6 +8,18 @@ const HANDOFF_USAGE = "usage: ahub task handoff --list | --sync | --project <roo
 type HandoffCliView = { view: "list" | "sync" };
 interface HandoffCliRequest { project: string; title: string; class?: string; detail?: string; paths?: string[]; issue?: number; task?: number; duplicate_ok?: string; handoffKey?: string }
 
+const valueFlags = new Set(["--project", "--path", "--issue", "--task", "--detail", "--duplicate-ok", "--key"]);
+
+/** Apply the same boundary to typed instructions and CLI requests before comparing their operands. */
+export function splitHandoffPresentation(argv: readonly string[]) {
+  const presentation = (word: string) => word === "--json" || word === "--full" || word === "--ascii" || word.startsWith("--color=");
+  let start = 0, end = argv.length;
+  while (start < end && presentation(argv[start]!)) start++;
+  // A flag in a value position remains an operand for the closed parser to reject.
+  while (end > start && presentation(argv[end - 1]!) && !valueFlags.has(argv[end - 2] ?? "")) end--;
+  return { operands: argv.slice(start, end), flags: [...argv.slice(0, start), ...argv.slice(end)] };
+}
+
 /** `operands` is argv after `task handoff`, presentation flags already removed. A first word that is a class name is the class, said out loud by the caller (the documented short form). */
 export function parseHandoffArgs(operands: readonly string[]): HandoffCliRequest | HandoffCliView | { usage: string } {
   if (operands.includes("--list") || operands.includes("--sync")) {
@@ -19,7 +31,7 @@ export function parseHandoffArgs(operands: readonly string[]): HandoffCliRequest
   const one: Record<string, string> = {}, paths: string[] = [], rest: string[] = [];
   for (let i = 0; i < operands.length; i++) {
     const arg = operands[i]!;
-    if (arg === "--project" || arg === "--detail" || arg === "--issue" || arg === "--task" || arg === "--path" || arg === "--duplicate-ok" || arg === "--key") {
+    if (valueFlags.has(arg)) {
       const value = operands[++i];
       if (value === undefined || value.startsWith("--")) return { usage: HANDOFF_USAGE };
       if (arg === "--path") paths.push(value); else { if (Object.hasOwn(one, arg)) return { usage: HANDOFF_USAGE }; one[arg] = value; }

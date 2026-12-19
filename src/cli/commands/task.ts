@@ -1,7 +1,7 @@
 import { INSTRUCTION_CONTROL_TIMEOUT_MS } from "../../hub/instructed-exact.ts";
 import { parseSynthesisManifest, synthesisManifestHash } from "../../hub/synthesis-readiness.ts";
 import { renderHandoffReceipt, renderHandoffs } from "../handoff-output.ts";
-import { parseHandoffArgs } from "../handoff-args.ts";
+import { parseHandoffArgs, splitHandoffPresentation } from "../handoff-args.ts";
 import { resolveProfile } from "../../hub/profiles.ts";
 import { join } from "node:path";
 import { CLASSES } from "../../hub/board.ts";
@@ -88,7 +88,7 @@ export async function run(context: CommandContext) {
       return console.log(`task #${id} (approved ${record!.approvedAt}) labelled ${label} in the research records`);
     }
     if (sub === "handoff") {
-      const { flags, operands } = splitPresentation(rest, { valueFlags: ["--project", "--path", "--issue", "--task", "--detail", "--duplicate-ok", "--key"], edges: true });
+      const { flags, operands } = splitHandoffPresentation(rest);
       const present = outputOptions(flags);
       const parsed = parseHandoffArgs(operands);
       if ("usage" in parsed) return fail(parsed.usage);

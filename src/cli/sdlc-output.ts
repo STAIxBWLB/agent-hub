@@ -167,9 +167,17 @@ function receiptLine(receipt: any): string {
   return parts.length ? parts.join(", ") : "no issue or PR recorded";
 }
 function taskBlock(out: LayoutReport, row: any, detail: boolean, readback = true): void {
+  const display = row.display;
   out.section(`Task #${row.id}`);
-  out.kv([["title", row.title ?? ""], ["stage", row.stage ?? "unknown"], ["mode", row.mode ?? "unknown"], ["ready", yes(row.ready)], ["actor", row.actor ?? "unknown"], ["next", row.next ?? "unknown"], ["receipt", receiptLine(row.receipt)]]);
-  for (const item of list(row.blockers)) out.bullet("warn", `blocker: ${terminalText(item)}`);
+  out.kv([["title", row.title ?? ""], ["stage", display?.stage ?? row.stage ?? "unknown"], ["mode", row.mode ?? "unknown"], ["ready", yes(row.ready)], ["actor", display ? display.actor ?? "-" : row.actor ?? "unknown"], ["next", display?.next ?? row.next ?? "unknown"], ["receipt", receiptLine(row.receipt)]]);
+  if (display?.mergeCommit) out.kv([["merge", `observed ${display.mergeCommit}`]]);
+  if (row.receipt?.pr && display?.evidenceRead && display.evidenceRead !== "observed") {
+    out.kv([["PR evidence", display.evidenceRead === "not_read" ? "not read here" : "read unavailable"]]);
+  }
+  for (const item of list(display?.blockers ?? row.blockers)) out.bullet("warn", `blocker: ${terminalText(item)}`);
+  if (detail && display && !display.blockers.length) {
+    for (const item of list(row.blockers)) out.bullet("warn", `gate: ${terminalText(item)}`);
+  }
   if (readback && row.readback) {
     const view = row.readback as ReadbackView;
     out.kv([["read-back", readbackSummary(view)]]);
@@ -233,7 +241,7 @@ function lifecycleView(reply: any, columns: number | undefined, detail: boolean,
     return out.lines();
   }
   if (!detail || rows.length > 1) {
-    out.section("Tasks", String(rows.length)).append(grid(["ID", "STAGE", "READY", "ACTOR", "PR"], rows.map(row => [s(`#${row.id}`, "taskRef"), s(row.stage ?? "unknown"), s(yes(row.ready), readyTone(row.ready)), s(row.actor ?? "-"), s(row.receipt?.pr ? `#${row.receipt.pr}` : "-")]), columns));
+    out.section("Tasks", String(rows.length)).append(grid(["ID", "STAGE", "READY", "ACTOR", "PR"], rows.map(row => [s(`#${row.id}`, "taskRef"), s(row.display?.stage ?? row.stage ?? "unknown"), s(yes(row.ready), readyTone(row.ready)), s(row.display ? row.display.actor ?? "-" : row.actor ?? "-"), s(row.receipt?.pr ? `#${row.receipt.pr}` : "-")]), columns));
   }
   // #1658: the read-back line belongs to one task's view; a list of rows has no single issue body to read it against.
   for (const row of rows) taskBlock(out, row, detail, detail || rows.length === 1);
