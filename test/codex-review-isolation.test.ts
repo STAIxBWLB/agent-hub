@@ -30,7 +30,8 @@ if(a[0] === "exec") {
  for(let i = 0; i < 400 && !await Bun.file(calls + ".release").exists(); i++) await Bun.sleep(5);
  process.exit(0);
 }
-if(mode === "abort" || mode === "hang") await new Promise(() => {});
+// An unsettled promise alone exits with code 13 on Bun 1.5.
+if(mode === "abort" || mode === "hang") await Bun.sleep(30_000);
 if(mode === "overflow") { console.log("x".repeat(140000)); process.exit(0); }
 if(a[0] === "features" && a[1] === "list") {
  const rows = mode === "featuresmissing" ? "plugins stable false" : mode === "featuresduplicate" ? "apps stable false\\napps stable false" : mode === "featuresmalformed" ? "apps stable unknown" : "apps stable " + (mode === "apps" ? "true" : "false") + "\\nplugins stable false\\nhooks stable false";

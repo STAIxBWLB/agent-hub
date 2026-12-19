@@ -8,7 +8,8 @@ const prompt = await new Response(Bun.stdin.stream()).text();
 const log = process.env.FAKE_CLAUDE_LOG;
 if (log) appendFileSync(log, JSON.stringify({ argv, prompt, peer: process.env.AGENTHUB_PEER_ID }) + "\n");
 const action = process.env.FAKE_CLAUDE_ACTION ?? "approve";
-if (action === "hang") await new Promise(() => {});
+// Keep a live timer until the review watchdog or stop terminates this child.
+if (action === "hang") await Bun.sleep(30_000);
 if (action === "approve") {
   const server = (JSON.parse(flag("--mcp-config") ?? "{}") as { mcpServers?: Record<string, { env?: Record<string, string> }> }).mcpServers?.["agent-hub"]?.env ?? {};
   const task = Number(/Review task #(\d+)/.exec(prompt)?.[1]);
