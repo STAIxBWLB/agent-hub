@@ -91,6 +91,7 @@ test("#2274 permission text claims the hub sandbox only where the declaration it
   // no hub grant is claimed for it and the fallback may not borrow one.
   const mapped = declared({ ...pi, permission: { genericAcp: { modes: { ask: "low", "ask-when-needed": "mid", "never-ask": "high" } } }, trust: { onPrem: false, hubSandboxed: false } });
   expect(permissionGrant("mapped-fixture", "ask-when-needed", undefined, mapped)).toBe("the configured native mode decides what runs without asking; no hub grant is declared");
+  expect(permissionGrant("mapped-fixture", "never-ask", undefined, mapped)).toBe("the configured native mode decides what runs without asking; no hub grant is declared");
   const unsandboxed = declared({ ...pi, permission: {}, trust: { onPrem: false, hubSandboxed: false } });
   expect(permissionGrant("bare-fixture", "never-ask", undefined, unsandboxed)).toBe("every tool runs without asking, with no hub sandbox or path guard");
   expect(permissionGrant("bare-fixture", "never-ask", undefined, declared({ ...pi, permission: {}, trust: { onPrem: false, hubSandboxed: true } }))).toBe("every tool runs without asking, inside the hub sandbox and path guard");
