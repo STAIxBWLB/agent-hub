@@ -17,6 +17,7 @@ import { USER } from "../envelope.ts";
 import { SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts";
 import { isPlannerOnly } from "../instances.ts";
 import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
+import { executeInstructedTask, taskInstructionOrigin, TaskInstructionRefusal } from "./instructed-task.ts";
 import { HandoffRefusal } from "../handoff.ts";
 import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, parseExactInstruction } from "../instructed-exact.ts";
 import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-intent.ts";
@@ -429,6 +430,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       current();
       if (!instructedRuntimeReady(scope)) return { ok: false, error: `the loaded hub runtime is inside a project or peer write root, or its location is unknown. The person installs the hub package before restarting the session:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && bun add -g @staix/agent-hub\n\`\`\`\n\nSuccess: the package is installed globally. The person then starts the managed session:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub claude\n\`\`\`\n\nSuccess: the installed hub starts Claude; type the instruction again.` };
       if (initialMode === "exact" && msg.argv !== undefined) return { ok: false, error: "exact mode takes no agent-selected command; type the exact /agent-hub:ahub run command again" };
+      const taskOrigin = taskInstructionOrigin(scope);
       const receipt = await (initialMode === "intent" ? scope.instructionReceipts.forPeer(peer).confirmIntent(session, Date.now()) : scope.instructionReceipts.forPeer(peer).confirmReceipt(session, Date.now()));
       current();
       if (!receipt) return { ok: false, error: receiptRefusal };
@@ -479,6 +481,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         if ("review" in form && form.review && (taskId === undefined || scope.board.get(taskId)?.reviewer !== USER)) throw new InstructionRefusal("only a task assigned to the person as reviewer can receive this verdict; run the command in a terminal");
         if (form.targetPeer && scope.board.list().some(task => (task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) && (task.owner === form.targetPeer || task.reviewer === form.targetPeer || task.reserved === form.targetPeer))) throw new InstructionRefusal("the command targets private work; run the command in a terminal");
       };
+      const decision = typedExact && executeInstructedTask(scope, sock, peer, argv, taskOrigin, receipt.id, guarded, receiptRefusal);
+      if (decision) return decision;
       guarded();
       if (screened) {
         const screen = scope.opts.piiScreen ?? ((text: string) => screenPii(text, { ...(scope.config.mlx.enabled === false ? {} : { device: () => ensureMlx(scope.config.mlx) }), onCampus: scope.onCampus, omni: scope.omni, fixedModel: () => scope.activeRouting().local.fixed_model }));
@@ -521,7 +525,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         throw new InstructionRefusal("the hub could not complete instructed execution; inspect the target before running the command in a terminal because an effect may have occurred");
       }
       finally { binding.active = false; scope.instructionReceipts.finishExact(receipt.id); }
-    } catch (error) { return { ok: false, error: error instanceof InstructionRefusal || error instanceof HandoffRefusal ? error.message : "instruction execution failed unexpectedly; inspect hub status and run the command in a terminal" }; }
+    } catch (error) { return { ok: false, error: error instanceof InstructionRefusal || error instanceof HandoffRefusal || error instanceof TaskInstructionRefusal ? error.message : "instruction execution failed unexpectedly; inspect hub status and run the command in a terminal" }; }
   })().then(reply, () => reply({ ok: false, error: "instruction unavailable" }));
   return;
 }
