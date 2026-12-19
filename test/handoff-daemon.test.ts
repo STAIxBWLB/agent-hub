@@ -1025,6 +1025,11 @@ test("#2252: conductor role alone cannot send or sync, and marked shells can rea
 test("#2252 a revoked grant or newly private task stops dispatch after connect, and a lost reply can still reconcile", async () => {
   const { handoffOut } = await import("../src/hub/control/hub-tool-helpers.ts");
   const { a, b } = await pair();
+  // Only the instrumented socket may answer these handshakes. A live daemon rewrites its port on every bus event.
+  const statusFile = join(b.stateDir, "status.json"), descriptor = readFileSync(statusFile, "utf8");
+  await b.daemon.stop();
+  writeFileSync(statusFile, descriptor, { mode: 0o600 });
+  writeFileSync(join(b.stateDir, "control-token"), "fixture", { mode: 0o600 });
   let allowed = true, privateTask = false, connects = 0, sends = 0, reconciled = 0, saved = 0;
   const scope = {
     projectId: a.id, opts: { cwd: a.root }, board: { get: () => ({ privateTask }) },

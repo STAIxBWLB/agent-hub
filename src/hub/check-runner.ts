@@ -13,7 +13,7 @@ import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 
 // used-by: test/pi-capabilities-daemon.test.ts
-export const CHECK_IMAGE = "oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d";
+export const CHECK_IMAGE = "oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8";
 const NETWORK = "agenthub-check";
 const DAY = 86_400_000;
 const MAX_OUTPUT = 1_048_576;

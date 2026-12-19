@@ -21,7 +21,7 @@ export interface HostLaunchOptions {
 }
 export type Launch = (project: Project, options: HostLaunchOptions) => Promise<Launched>;
 
-export function hostedControlWebSocket<T>(handler: WebSocketHandler<T>, run?: HostLaunchOptions["runControlWebSocket"]): WebSocketHandler<T> {
+export function hostedControlWebSocket<T>(handler: WebSocketHandler<T> & Required<Pick<WebSocketHandler<T>, "message">>, run?: HostLaunchOptions["runControlWebSocket"]): WebSocketHandler<T> {
   if (!run) return handler;
   return {
     ...handler,

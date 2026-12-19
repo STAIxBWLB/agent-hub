@@ -345,8 +345,8 @@ else {
   const home: ClaudeHome = { path: profile, exists: true, sources: ["environment"] }, printed: string[] = [];
   const native = (argv: readonly string[], scoped: NodeJS.ProcessEnv) => Bun.spawnSync([process.execPath, fake, ...argv.slice(1)], { env: scoped, stdin: "ignore" });
   const ports: SetupHomesPorts = { env, packageRoot: packages[0]!, homes: [home], yes: true,
-    probe: (argv, options) => { const result = native(argv, options.env); return { status: result.exitCode, stdout: result.stdout.toString() }; },
-    run: async (argv, scoped) => native(argv, scoped).exitCode, ask: async () => { throw new Error("yes mode must not prompt"); }, print: line => printed.push(line) };
+    probe: (argv, options) => { const result = native(argv, options.env); return { status: result.exitCode ?? 1, stdout: result.stdout.toString() }; },
+    run: async (argv, scoped) => native(argv, scoped).exitCode ?? 1, ask: async () => { throw new Error("yes mode must not prompt"); }, print: line => printed.push(line) };
   const readState = (): { marketplacePath: string | null; plugins: InstalledPlugin[] } => JSON.parse(readFileSync(stateFile, "utf8"));
   const calls = (): string[][] => existsSync(callsFile) ? readFileSync(callsFile, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
   return { root, user, profile, packages, current, env, home, ports, preserved, settings, stateFile, readState, calls };

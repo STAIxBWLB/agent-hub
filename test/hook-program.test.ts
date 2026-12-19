@@ -80,7 +80,8 @@ test.skipIf(!aot)("an installed package compiles the hook once, answers as the s
   for (const entry of ["src", "plugins", "templates", "package.json"]) cpSync(join(REPO, entry), join(pkg, entry), { recursive: true });
   symlinkSync(join(REPO, "node_modules"), join(pkg, "node_modules"));
   const home = join(base, "home");
-  const env = { ...quiet(process.env), HOME: home, AGENTHUB_HOME: join(home, ".agenthub") };
+  // Bun 1.5 rejects the test runner's external --preload in a compiled program, including the version smoke check.
+  const env = { ...quiet(process.env), BUN_OPTIONS: "", HOME: home, AGENTHUB_HOME: join(home, ".agenthub") };
   mkdirSync(home);
 
   const compile = () => Bun.spawnSync([process.execPath, join(pkg, "src/cli/main.js"), "check-path", "--compile"], { env, stdout: "pipe", stderr: "pipe" });

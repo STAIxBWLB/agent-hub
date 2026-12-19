@@ -1057,7 +1057,7 @@ var init_package = __esm(() => {
       test: "bun test"
     },
     engines: {
-      bun: ">=1.4.4"
+      bun: ">=1.5.0"
     },
     dependencies: {
       "@staix/agent-mem": ">=0.54.0 <1.0.0",
@@ -1068,7 +1068,7 @@ var init_package = __esm(() => {
       "@modelcontextprotocol/sdk": "^1.27.1",
       "@staix/agent-console": "0.2.0",
       "@staix/repo-tools": "0.1.3",
-      "@types/bun": "^1.3.0",
+      "@types/bun": "^1.5.0",
       typescript: "^5.8.0",
       zod: "4.6.5"
     },

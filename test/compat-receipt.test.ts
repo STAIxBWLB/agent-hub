@@ -17,7 +17,7 @@ function live(pid: number): boolean {
   const ps = Bun.which("ps", { PATH: "/usr/bin:/bin" });
   if (!ps) throw new Error("fixture process observation unavailable");
   const result = Bun.spawnSync([ps, "-p", String(pid), "-o", "stat="], { env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC" }, stdin: "ignore" });
-  if (![0, 1].includes(result.exitCode)) throw new Error("fixture process table could not confirm stopped state");
+  if (result.exitCode !== 0 && result.exitCode !== 1) throw new Error("fixture process table could not confirm stopped state");
   return result.stdout.toString().trim().split(/\s+/).filter(Boolean).some(state => !state.startsWith("Z"));
 }
 function fixtureEntry(withModel = false): ManifestEntry {
