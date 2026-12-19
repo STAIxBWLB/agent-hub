@@ -22,7 +22,25 @@ export function instructedMode(value: unknown): "off" | "exact" | "intent" {
   throw new Error("instructed.mode must be off, exact or intent");
 }
 
-export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; study?: { id: string; revision: number } }
+/** `start=YYYY-MM-DD`, `cut=...`, `ship=...` (each once, a real calendar day or `none`) to the release fields the hub validates. Undefined for anything else. */
+function releaseDates(words: readonly string[]): Record<string, number | null> | undefined {
+  const keys: Record<string, string> = { start: "plannedStart", cut: "cut", ship: "ship" }, out: Record<string, number | null> = {};
+  if (words.length < 1 || words.length > 3) return;
+  for (const word of words) {
+    const m = /^(start|cut|ship)=(\d{4}-\d{2}-\d{2}|none)$/.exec(word);
+    if (!m || Object.hasOwn(out, keys[m[1]!]!)) return;
+    if (m[2] === "none") { out[keys[m[1]!]!] = null; continue; }
+    const at = Date.parse(`${m[2]}T00:00:00Z`);
+    if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== m[2]) return;
+    out[keys[m[1]!]!] = at;
+  }
+  return out;
+}
+
+const word_ok = (w: string): boolean => /^[A-Za-z0-9][A-Za-z0-9 ._,:()\/'-]{0,199}$/.test(w);
+
+/** `launch` replaces `argv` for the child only (operands normalized from the typed words); the receipt still binds `argv`. */
+export interface ExactForm { argv: string[]; launch?: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; study?: { id: string; revision: number } }
 
 /** Typed operands shared by classification and the host-only dispatch. No free text or file inputs. */
 export function instructedTaskOperation(argv: readonly string[]) {
@@ -84,6 +102,21 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
   if (command === "title" && sub && /^[a-z][a-z0-9-]*$/.test(sub) && tail.length && tail.every(word => word && !word.startsWith("--"))) return { argv: [...argv], targetPeer: sub, screen: true, titleTarget: true };
   if (command === "model") {
     try { const model = parseModelCommand(argv.slice(1)); if ((model.op === "set" || model.op === "clear") && model.peer) return { argv: [...argv], targetPeer: model.peer }; } catch { return; }
+  }
+  // #2257: the person types one board release action, with its exact operands, in the conductor's own session. Operand shapes are closed here. A multiword goal and the planned dates
+  // are written without quotes (`release plan <name> <revision> start=2026-01-05 cut=2026-02-01 ship=none`) and normalized into the CLI's operands for launch only; the typed words stay the bound instruction.
+  if (command === "release" && ["new", "plan", "activate", "freeze", "ship", "drop"].includes(sub ?? "")) {
+    const name = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, count = /^\d{1,9}$/;
+    if (sub === "new") {
+      const goal = tail.slice(1, -1), text = goal.join(" ");
+      return tail.length >= 3 && name.test(tail[0]!) && count.test(tail[tail.length - 1]!) && text.length <= 1000 && goal.every(w => w && !w.startsWith("--") && word_ok(w))
+        ? { argv: [...argv], launch: ["release", "new", tail[0]!, text, tail[tail.length - 1]!], screen: true } : undefined;
+    }
+    if (sub === "plan") {
+      const dates = tail.length >= 3 && name.test(tail[0]!) && count.test(tail[1]!) ? releaseDates(tail.slice(2)) : undefined;
+      return dates ? { argv: [...argv], launch: ["release", "plan", tail[0]!, tail[1]!, JSON.stringify(dates)] } : undefined;
+    }
+    return tail.length === 2 && name.test(tail[0]!) && count.test(tail[1]!) ? { argv: [...argv] } : undefined;
   }
   // #2253: the person confirms the exact plan digest and the named documents in the conductor's own session; the argv is what they typed, so both are bound by the receipt.
   if (command === "specs" && sub === "stamp") {

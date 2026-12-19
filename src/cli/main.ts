@@ -573,7 +573,7 @@ function operationalIncomplete(result: {complete?:boolean;incompleteReason?:unkn
 }
 
 /** #2248: the hub tools behind `ahub sdlc record`, `release-assign`, `train` and `plan-review`. From `ahub sdlc` they go to the daemon as one person-step message, so the configured conductor can run them on the person's instruction. Never as the bare tool call, which keeps every planner's own rules. */
-const SDLC_STEP_TOOLS = new Set(["hub_sdlc_record", "hub_release_assign", "hub_release_configure", "hub_release_cut", "hub_plan_review"]);
+const SDLC_STEP_TOOLS = new Set(["release_new", "release_change", "hub_sdlc_record", "hub_release_assign", "hub_release_configure", "hub_release_cut", "hub_plan_review"]);
 
 /**
  * #2279: what a step prints when it did not report success. The daemon's own sentence comes first, then one plain sentence that names the record
@@ -597,7 +597,7 @@ function stepFailed(op: string, error: string, how: "refused" | "upgrade" | "los
 async function taskOp(op: string, a: Record<string, unknown>, throwOnError = false, connection?: ControlClient, timeoutMs?: number): Promise<string> {
   const hub = connection ?? await connect();
   try {
-    if (cmd === "sdlc" && SDLC_STEP_TOOLS.has(op)) {
+    if ((cmd === "sdlc" || cmd === "release" && process.env.AGENTHUB_INSTRUCTED_IPC === "1") && SDLC_STEP_TOOLS.has(op)) {
       const request = personStepRequest(op, a, hub.features, identity.role === "console");
       // #2279: without `sdlc_person_steps` the only wire left is the bare task op, which the hub authorizes as the task owner and never as a person
       // step. Only the console person keeps it; a tools caller is refused before anything is sent, because that write would run with its own authority.

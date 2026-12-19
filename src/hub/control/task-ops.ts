@@ -299,6 +299,9 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       return JSON.stringify(scope.tasks.publicRelease(await scope.tasks.cutRelease(by, { id: a.id, revision: a.revision })));
     case "hub_release_list":
       return JSON.stringify(scope.tasks.releaseList(by));
+    // #2257: the CLI read behind `ahub release list`; the tool above stays planner-only.
+    case "release_plan":
+      return JSON.stringify(scope.tasks.releasePlan(by));
     case "hub_planner_groom":
       return JSON.stringify(await scope.tasks.groomingDigest(by, "public"));
     case "hub_sdlc_costs":

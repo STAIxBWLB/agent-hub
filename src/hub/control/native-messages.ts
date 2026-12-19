@@ -519,7 +519,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         try { guarded(); if (!scope.instructionReceipts.exactCurrent(receipt.id, Date.now())) throw new InstructionRefusal(receiptRefusal); }
         catch (error) { revoked = true; throw error; }
       } };
-      try { return await launchInstructed(scope, argv, binding); }
+      try { return await launchInstructed(scope, (form as ExactForm).launch ?? argv, binding); }
       catch (error) {
         if (error instanceof InstructionRefusal) throw error;
         throw new InstructionRefusal("the hub could not complete instructed execution; inspect the target before running the command in a terminal because an effect may have occurred");
