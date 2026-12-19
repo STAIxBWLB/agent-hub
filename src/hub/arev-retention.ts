@@ -43,7 +43,7 @@ export function pruneFailedRuns(failedRoot: string, taskId: number, createdAt: n
 }
 
 /** The most output text the hub screens before keeping a run; more than this cannot be screened, so nothing is kept. */
-export const SCREEN_OUTPUT_BYTES = 256 * 1024;
+const SCREEN_OUTPUT_BYTES = 256 * 1024;
 const SCREEN_OUTPUT_FILES = 200;
 
 /**
