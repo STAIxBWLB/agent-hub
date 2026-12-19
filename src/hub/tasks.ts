@@ -6232,7 +6232,7 @@ export class Tasks {
     const priorOwner = escalation?.event === "escalated"
       ? escalation.from ?? task.history.slice(0, priorMove).findLast(h => h.owner !== undefined)?.owner : undefined;
     if (priorOwner && this.checkoutBlocked(task))
-      throw new PreEffectToolRefusal("Cannot decline an escalated task while checkout ownership is unresolved. Keep the checkout intact and ask the person to review the handoff.");
+      throw new PreEffectToolRefusal("Cannot decline an escalated task while checkout ownership is unresolved. Keep the checkout intact. Read hub_task_show for the assignment history and ask the person to review the handoff.");
     const planned = this.plannerPullRecord(task)?.pull === true;
     const record = this.plannerPullRecord(task);
     // #1626 A3: a capacity decline of a pulled card keeps the planner's reservation and returns the card to backlog; any other decline clears it as before.
