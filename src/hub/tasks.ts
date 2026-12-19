@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
@@ -3997,9 +3998,9 @@ export class Tasks {
   evidenceRecord(...args: Parameters<AuditDomain["evidenceRecord"]>): ReturnType<AuditDomain["evidenceRecord"]> { return this.audit.evidenceRecord(...args); }
 
   /**
-   * #901: the person's verdict on one declared claim of a document plan, with the model label they say produced it. Person only (an agent's word on its own claim is no verdict, and task
-   * approval never supplies one). The claim is named by its 1-based slot in the task's current plan; its text is not stored, sent or echoed, so a PII task records the same counters and
-   * its history entry stays a stub. The entry is not a transition and moves nothing; a later verdict for the same slot supersedes the earlier one (the scorecard reads the last).
+   * #901: the person's verdict on a declared plan claim. A person can delegate a literal verdict once to the conductor (#2252).
+   * The conductor cannot judge its own work. Task approval never supplies a verdict. Store the 1-based slot without claim text.
+   * PII tasks keep the counters and a history stub. This quiet entry supersedes the previous verdict for the same slot.
    */
   recordClaimVerdict(by: PeerId, id: unknown, input: unknown): Task {
     return this.writeClaimVerdict(by, id, input);
@@ -4057,18 +4058,25 @@ export class Tasks {
   }
 
   private writeClaimVerdict(by: PeerId, id: unknown, input: unknown, verifiedSynthesis?: { boardRevision: number; taskCreated: number; taskFlowRevision: number; claimRevision: string }): Task {
-    if (by !== USER) throw new Error("only the console user may record a claim verdict");
+    const instruction = instructedExecution.getStore(), bound = instruction?.taskOperation;
+    if (bound || by !== USER) {
+      if (!instruction?.active || !bound || bound.op !== "claim_verdict" || by !== instruction.peer || by === USER
+        || id !== bound.taskId || bound.board !== this.d.board || verifiedSynthesis || conductorPeer(this.d.roles) !== by) throw new Error("only the console user or an exactly instructed conductor may record a claim verdict");
+      instruction.current();
+    }
     if (this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) throw new Error("recovery or shutdown is holding task writes");
     const task = this.need(id);
     const claims = task.plan?.claims?.length ?? 0;
     if (!claims) throw new Error(`task #${task.id} declares no plan claims: add them to its plan first`);
     const claim = parseClaimVerdict(input, claims);
+    if (bound && (claim.slot !== bound.slot || claim.verdict !== bound.verdict || claim.model !== undefined
+      || claim.modelVerdict !== undefined || claim.synthesis || task.owner === by)) throw new Error("claim does not match the instruction");
     if (claim.synthesis && !verifiedSynthesis) throw new PreEffectToolRefusal("a synthesis disposition needs current manifest validation; use ahub task claim with --manifest <manifest.json> and --disposition");
     if (claim.synthesis && (this.d.profile !== "research" || task.profile !== "research")) throw new Error("synthesis dispositions require a research task and profile");
     // Bound to the claim list it evaluated: a hash of the plan's claims (never their text), so a later replacement or reorder of the list leaves this verdict naming no claim of the new list.
     const identity = taskClaimIdentity(task, claim.slot);
     if (verifiedSynthesis) return this.d.board.recordSynthesisClaimVerdict(task.id, { ...claim, list: identity.claimRevision }, verifiedSynthesis);
-    return this.d.board.update(task.id, USER, "claim verdict", {}, undefined, { claim: { ...claim, list: identity.claimRevision } });  // no note: nothing a person typed beyond the closed fields is kept
+    return this.d.board.update(task.id, by, "claim verdict", {}, undefined, { claim: { ...claim, list: identity.claimRevision } }, bound?.revision);  // no note: nothing a person typed beyond the closed fields is kept
   }
 
   async cancel(id: unknown, by: PeerId, input: { reason: string; supersededBy?: string; expectedFlowRevision?: number }): Promise<Task> {
