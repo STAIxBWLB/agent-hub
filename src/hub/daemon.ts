@@ -1183,11 +1183,14 @@ export async function startDaemon(opts: DaemonOptions) {
       return sender === USER ? false : !bus.peers.has(sender) || !!turns.get(sender)?.private || contextPii(sender);
     },
     doing: (peer, kind, text) => observeDoing(peer, kind, text),
-    // #2274 AC2: an observation is bound to the turn the peer was in when it emitted, named by that peer's own busy stretch, and there is
-    // no turn between turns, so a late adapter frame names a closed stretch and is dropped rather than credited to the turn that opened since.
+    // #2274 AC2: an observation is bound to the turn the peer was in when it emitted, named by that peer's own busy stretch. A frame naming
+    // any other stretch belongs to a turn that already closed, so it is neither credited to the turn open now nor allowed to erase what that
+    // turn has already reported. A reset or idle transition still clears: it ends the turn rather than observing it.
     activity: (peer, kind, generation) => {
       const open = turns.get(peer);
-      activities.observe(peer, kind, () => activityPrivate(peer), open && generation !== undefined && open.generation === generation ? open.id : undefined);
+      const turn = open && generation !== undefined && open.generation === generation ? open.id : undefined;
+      if (turn === undefined && kind !== undefined) return;
+      activities.observe(peer, kind, () => activityPrivate(peer), turn);
     },
     reviewObserverScope: peer => readReviewObserverScope ? readReviewObserverScope(peer) : "review-scope-unavailable",
     reviewObserverInputExcluded: (peer, envs) => reviewInputHeld(peer, envs) || reviewObserverInput(peer),

@@ -254,7 +254,7 @@ test("the daemon binds activity to the turn that was open and keeps a paused tur
   } finally { client.close(); await daemon.stop(); rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test("an observation naming a stretch other than the open turn's leaves no row behind (#2274)", async () => {
+test("an observation naming a stretch other than the open turn's is neither credited to it nor able to erase it (#2274)", async () => {
   class StretchPeer extends FixturePeer { stretch = 0; override get busyGeneration(): number { return this.stretch; } }
   const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-peer-stretch-"))), stateDir = join(cwd, ".agenthub/state");
   gitProject(cwd);
@@ -268,13 +268,19 @@ test("an observation naming a stretch other than the open turn's leaves no row b
   const row = async () => (await client.request({ t: "status" })).status.peers[peer.id];
   try {
     daemon.bus.add(peer); await peer.deliver();
-    peer.onActivity?.("shell");
-    expect((await row()).activity).toEqual({ kind: "shell", since: expect.any(Number) });
     // The peer moves on to another of its own busy stretches while this hub turn is still the open one, so a later frame from that stretch names a
-    // turn the hub does not have. Dropping it clears the row instead of crediting the frame to the turn that happened to be open on receipt.
+    // turn the hub does not have: it starts no row, rather than crediting the frame to the turn that happened to be open on receipt.
     peer.stretch = 1;
     peer.onActivity?.("files");
     expect((await row()).activity).toBeUndefined();
+    peer.stretch = 0;
+    peer.onActivity?.("shell");
+    expect((await row()).activity).toEqual({ kind: "shell", since: expect.any(Number) });
+    // The same frame arriving against a turn that has already reported cannot erase what it reported: an observation of a closed turn is not news
+    // about the open one, and clearing the row would print `last activity unknown` for a turn the daemon did observe.
+    peer.stretch = 2;
+    peer.onActivity?.("files");
+    expect((await row()).activity).toEqual({ kind: "shell", since: expect.any(Number) });
     // The fence is not a mute: a report naming the turn that is actually open is still recorded against it.
     peer.stretch = 0;
     peer.onActivity?.("network");
