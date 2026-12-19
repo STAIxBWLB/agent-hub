@@ -226,6 +226,21 @@ export function arevApproval(cwd: string, repo: string, head: string, pr: number
   } catch { return false; }
 }
 
+/** A historical hold cannot prove the findings are still open at reminder time. */
+export function carriedReviewCurrent(cwd: string, task: Task, carried: NonNullable<HistoryEntry["arevCarried"]>): boolean {
+  const { repo, pr } = task.sdlc ?? {};
+  if (!repo || !pr || task.refs.commit !== carried.head || !carried.ids.length) return false;
+  try {
+    if (githubOriginRepository(cwd) !== repo.toLowerCase()) return false;
+    assertArevContract(CORE_CONTRACT);
+    const read = gatedRecord(cwd, carried.head, pr);
+    if (!read || read.gate.ok || read.event.id !== carried.record || read.event.record.verdict !== "approved") return false;
+    const open = effectiveFindings(read.events, carried.head, pr).filter(blocksApproval).map(f => f.id);
+    const current = carriedBlockingIds(read.events, carried.head, pr, open, read.gate.open);
+    return current.length === carried.ids.length && current.every((id, i) => id === carried.ids[i]);
+  } catch { return false; }
+}
+
 function readArevRecord(cwd: string, head: string, pr?: number, owner?: string): { id: string; record: ReviewRecordV1; ok: boolean; open: string[]; important: string[]; carried: string[]; rounds?: HubRounds } | undefined {
   const read = gatedRecord(cwd, head, pr, owner);
   if (!read) return undefined;
