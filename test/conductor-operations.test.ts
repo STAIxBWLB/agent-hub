@@ -124,6 +124,24 @@ async function runOperationalCli(root:string,args:string[],peer="codex") {
   try {const [code,stdout,stderr]=await Promise.all([child.exited,new Response(child.stdout).text(),new Response(child.stderr).text()]);return {code,stdout,stderr};}finally{clearTimeout(timer);rmSync(wrapper,{force:true});}
 }
 
+test("#2252 raw assignment and escalation control messages cannot borrow the conductor instruction", async () => {
+  const f = await operationalFixture(), board = new Board(join(f.stateDir, "hub.db"));
+  try {
+    const { id } = board.propose("user", { title: "assignment", class: "implement" });
+    const before = board.update(id, "user", "assigned", { owner: "claude" });
+    const lead = await f.connect("codex"), other = await f.connect("claude"), person = await f.connect();
+    const args = { id, peer: "codex", role: "planner", revision: before.history.length };
+    for (const source of [lead, other]) {
+      for (const op of ["task_assign", "task_assign_checked", "task_escalate"]) {
+        expect((await source.request({ t: "task", op, args })).ok).toBe(false);
+      }
+    }
+    expect(board.get(id)!.history).toEqual(before.history);
+    expect((await person.request({ t: "task", op: "task_assign_checked", args })).ok).toBe(true);
+    expect(board.get(id)!.history.at(-1)).toMatchObject({ event: "planner changed", by: "user" });
+  } finally { board.close(); await f.close(); }
+});
+
 test("operational daemon RPC keeps tools actor, rejects non-conductors and person controls, and retains CLI audit",async()=>{
   const f=await operationalFixture();try {
     const lead=await f.connect("codex"),other=await f.connect("claude");

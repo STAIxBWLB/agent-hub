@@ -149,6 +149,9 @@ test("the exact form policy closes unknown forms and detects task scope", async 
   expect(exactForm(["study", "approve", "rc-0123456789ab", "1", "extra"])).toBeUndefined();
   for (const args of [["task", "claim", "1055", "0", "supported"], ["task", "claim", "1055", "2", "unknown"], ["task", "claim", "1055", "2", "supported", "--manifest", "input.json", "--disposition", "resolved"], ["task", "claim", "1055", "2", "supported", "--model", "label"]]) expect(exactForm(args)).toBeUndefined();
   expect(exactForm(["task", "unassign", "1055", "--role", "reviewer", "--revision", "3"])?.taskId).toBe(1055);
+  expect(exactForm(["task", "escalate", "1055"])?.taskId).toBe(1055);
+  for (const tail of [[], ["0"], ["2", "extra"], ["2", "--revision", "1"], ["9007199254740992"]])
+    expect(exactForm(["task", "escalate", ...tail])).toBeUndefined();
   expect(exactForm(["settings", "set", "tasks.auto_pull", "true", "--yes"])).toBeDefined();
   expect(exactForm(["settings", "set", "tasks.wip_limits.claude", "2"])).toBeDefined();
   expect(exactForm(["settings", "set", "tasks.queue_backpressure.max_queued", "4"])).toBeDefined();
@@ -273,6 +276,12 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
       const result = await tools.request({ t: "instruction_execute", session }, 35_000);
       expect(result).toMatchObject({ ok: true });
       expect(result.exitCode).toBe(0);
+      const assigned = new Board(join(stateDir, "hub.db"));
+      try {
+        const actor = mode === "stamp" || mode === "handoff" ? "claude" : "user";
+        expect(assigned.get(task.id)!.history.findLast(entry => entry.event === "reassigned"))
+          .toMatchObject({ by: actor, instructed: true, instructedPeer: "claude", owner: "claude" });
+      } finally { assigned.close(); }
       expect((await tools.request({ t: "instruction_execute", session })).ok).toBe(false);
       const audit = readFileSync(join(stateDir, "events.jsonl"), "utf8");
       expect(audit).toContain('"instructed":true'); expect(audit).toContain('"instructionReceipt":'); expect(audit).not.toContain(args);
