@@ -16,7 +16,7 @@ import { claudeStateFile } from "../claude-state.ts";
 import { USER } from "../envelope.ts";
 import { SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts";
 import { isPlannerOnly } from "../instances.ts";
-import { bindHandoff, exactHandoff, instructedHandoff } from "./handoff-instruction.ts";
+import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
 import { HandoffRefusal } from "../handoff.ts";
 import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, parseExactInstruction } from "../instructed-exact.ts";
 import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-intent.ts";
@@ -447,8 +447,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       if (!form || (typedExact || initialMode === "exact") && !["console", "conductor"].includes(classifyPeerCommand(argv[0]!, argv.slice(1), scope.adapterCatalog))) return { ok: false, error: `${typedExact || initialMode === "exact" ? "this form is not proven for instructed exact mode" : intentRefusal(argv)}. The person runs the same command in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.` };
       if ("verdictIds" in form && Array.isArray(form.verdictIds) && !literalInstructionIds(receipt.args, form.verdictIds)) return { ok: false, error: "the verdict's item id or slot is not written in the person's instruction; type it in a new instruction" };
       if (initialMode === "intent" && !typedExact && !scope.tasks.publicMetadataText(JSON.stringify(argv))) return { ok: false, error: "the selected command may contain private information; run the command in a terminal" };
-      const conductor = handoff ? scope.operationalCurrent(sock) : undefined;
-      conductor?.();
+      const conductor = handoff ? handoffAuthority(scope, sock, handoff, argv) : undefined;
+      conductor?.current();
       const targets = handoff ? bindHandoff(scope, handoff) : undefined;
       const screened = "screen" in form && form.screen === true;
       const screenRefusal = `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
@@ -469,7 +469,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       let studyEffectStarted = false;
       const guarded = () => {
         current();
-        conductor?.();
+        conductor?.current();
         targets?.();
         if (!instructedRuntimeReady(scope)) throw new InstructionRefusal(runtimeRefusal);
         if (screenedInputs.some(input => Buffer.byteLength(input) > SCREEN_MAX_BYTES || !scope.tasks.publicMetadataText(input))) throw new InstructionRefusal(screenRefusal);
@@ -497,7 +497,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const turn = eventTurnId(originStamp, currentTurn ? { id: currentTurn.id, startedAt: currentTurn.start } : undefined, Date.now());
       if (handoff) {
         try {
-          const admitted = scope.admitOperational(sock, handoff.command, receipt.id);
+          const admitted = conductor!.admit(receipt.id);
           const output = await instructedHandoff(scope, peer, handoff, () => {
             guarded();
             admitted();

@@ -5,6 +5,7 @@ import { specReportHistory } from "./spec-report-history.ts";
 import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
 import { reviewCommentIds, type ReviewCommentRecord } from "./review-comments.ts";
 import { HOST_CODE_SYMBOLS, parseTaskCodeSymbols } from "./task-code-symbols.ts";
+import { consumeDeparture } from "./plan-departure.ts";
 import { planFingerprint } from "./plan-conformance.ts";
 import { planningPatch } from "./planning.ts";
 import { HUB, type PeerId } from "./envelope.ts";
@@ -200,7 +201,7 @@ export class BoardTaskUpdate {
       if (head !== null && !(typeof head === "string" && /^[a-f0-9]{40}$/.test(head))) throw new Error("invalid checkout head");
       checkout = { source, head, differing: differingPaths, untracked: untrackedPaths };
     }
-    if (extra.planDeparture && (by !== "user" || event !== "plan departure accepted")) throw new Error("plan departure acceptance is person-only");
+    if (extra.planDeparture && (event !== "plan departure accepted" || (by !== "user" && !consumeDeparture(task, by, extra.planDeparture)))) throw new Error("plan departure acceptance is person-only");
     const trackPlan = this.host.trackPlanRevisions?.() === true, hasDeparture = task.history.some(h => h.planDeparture);
     const fingerprint = patch.plan && (trackPlan || hasDeparture) ? planFingerprint(next.plan ?? {}) : undefined;
     const planChanged = fingerprint !== undefined && fingerprint !== planFingerprint(task.plan ?? {});
