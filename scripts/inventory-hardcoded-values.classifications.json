@@ -908,6 +908,7 @@
   "src/cli/help.ts:renderCommandHelp:inline:wrap=4#0": "contract",
   "src/cli/help.ts:summary:inline:own=0#0": "contract",
   "src/cli/help.ts:text:inline:text=0#0": "contract",
+  "src/cli/hook-program.ts:deadline:inline:deadline=90_000#0": "operational",
   "src/cli/hook-program.ts:lastLines:inline:text.trim().split(\\n).slice(-3).join( | ).slice=600#0": "safety floor",
   "src/cli/hook-program.ts:lastLines:inline:text.trim().split(\\n).slice=-3#0": "operational",
   "src/cli/hook-program.ts:seconds:inline:seconds=1000#0": "contract",
