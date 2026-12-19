@@ -1,8 +1,10 @@
 # Hub events (`events.jsonl`)
 
 Schema version 1. The hub appends one JSON object per line to
-`.agenthub/state/events.jsonl`, next to `hub.log`. `hub.log` is for people; this
-file is for tools (`ahub export`, `ahub report`, research measurements). The
+`.agenthub/state/events.jsonl`, next to `hub.log`. A root inside a declared
+`AGENTHUB_STATE_TREE` keeps that file under `AGENTHUB_STATE_BASE` instead, and
+the export below reads it there (`docs/quickstart.md`). `hub.log` is for people;
+this file is for tools (`ahub export`, `ahub report`, research measurements). The
 version is bumped only when a field changes meaning or goes away; new fields and
 new event types do not bump it.
 
