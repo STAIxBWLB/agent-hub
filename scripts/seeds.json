@@ -1476,7 +1476,7 @@
     {
       "id": "backlog-person-authority",
       "file": "src/hub/tasks.ts",
-      "search": "if (by !== USER) throw new PreEffectToolRefusal(\"backlog pull/return is a console command\");",
+      "search": "if (!this.personOrConductor(by)) throw new PreEffectToolRefusal(\"backlog pull/return is a console command\");",
       "replacement": "if (false) throw new PreEffectToolRefusal(\"backlog pull/return is a console command\");",
       "testFile": "test/backlog.test.ts",
       "testName": "backlog transitions require a person and an ownerless eligible state (#263)"

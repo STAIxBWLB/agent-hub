@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- A configured conductor can run `ahub backlog plan`, `pull`, `pull-ready`, `split`, `return` and `undo` from its own shell, and each decision is recorded in the conductor's name. `pin` and `person` stay the person's because the board refuses every agent write of them (hub task 1630, Refs #2252).
+
 ## 0.68.0
 
 - Release N-1 for 0.68.x is published 0.67.0. Both declare `@staix/agent-mem` `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Control protocol 17, descriptor floor 16, memory formats and MCP tool names are unchanged. The daemon adds `roadmap_import_instructed`. Upgrade the hub before applying an instructed milestone import with the new CLI. See the [upgrade notes](docs/quickstart.md#upgrading-to-0680) for rollback limits.

@@ -41,7 +41,11 @@ const conductorLocalAction = (value:unknown): value is ConductorLocalAction => t
 /** Daemon-authorized labels. Recovery labels pass the initial role check, then require their separate per-operation proof. */
 export const CONDUCTOR_DAEMON_OPERATIONS = ["roster add","roster remove","stop","queue show","queue resolve","queue discard","settings set","doctor orphans kill","logs","export",
   "sdlc configure",
-  "board import","intake approve","schedule run","schedule pause","schedule resume","goal link","task unassign","task handoff","task handoff sync","roadmap sync","roadmap export","guidance probe register","guidance probe start","guidance probe show","guidance probe receipts","guidance probe cancel","restart","upgrade","recovery resume","recovery abort","sdlc survey start","sdlc survey show","sdlc audit start","sdlc audit show"] as const;
+  "board import","intake approve","schedule run","schedule pause","schedule resume","goal link","task unassign","task handoff","task handoff sync","roadmap sync","roadmap export","guidance probe register","guidance probe start","guidance probe show","guidance probe receipts","guidance probe cancel","restart","upgrade","recovery resume","recovery abort","sdlc survey start","sdlc survey show","sdlc audit start","sdlc audit show",
+  // #2252: the backlog decisions the configured conductor runs as the person's delegate. `backlog list|groom|add` stay the person's, and so do
+  // `backlog pin` (only the person plans pinned work) and `backlog person` (#1176 keeps the person-run mark the person's): a conductor can never
+  // complete either, so each keeps its console guidance instead of an admission that would end in a domain refusal.
+  "backlog plan","backlog pull","backlog pull-ready","backlog split","backlog return","backlog undo"] as const;
 /**
  * #933: forms whose effect runs in the CLI process itself (local files). The daemon admits and audits them once at the handshake (`admit`),
  * after the CLI has validated their arguments. Recovery-bearing restart/upgrade forms use the separate source-issued continuation proof.
@@ -76,6 +80,10 @@ function restartOrUpgrade(command: string, args: readonly string[]): "restart" |
   if (words[0] === "--to" && !words[1]!.startsWith("-") && words[2] === "--yes") return "upgrade";
   return undefined;
 }
+
+/** #2252: the backlog decisions, in the one clause that admits them. `list`, `groom`, `add`, `pin` and `person` stay the person's. */
+const CONDUCTOR_BACKLOG_FORMS = ["plan","pull","pull-ready","split","return","undo"] as const;
+const conductorBacklogForm = (value:unknown): value is typeof CONDUCTOR_BACKLOG_FORMS[number] => typeof value==="string" && (CONDUCTOR_BACKLOG_FORMS as readonly string[]).includes(value);
 
 /** Select the closed command family; the existing command parser still validates all arguments before effects. */
 export function conductorOperation(command:string,args:readonly string[]): ConductorOperation | undefined {
@@ -116,6 +124,8 @@ export function conductorOperation(command:string,args:readonly string[]): Condu
       case "cancel": return "guidance probe cancel";
     }
   }
+  // #2252: the conductor may decide backlog work as the person's delegate. The decision still records the conductor as its actor.
+  if (command === "backlog" && conductorBacklogForm(sub)) return `backlog ${sub}`;
   return undefined;
 }
 
@@ -136,8 +146,16 @@ export function instructedOwnerOperation(operation: InstructedTaskOperation | un
   return operation?.op === "cancel" || operation?.op === "label";
 }
 
-/** #933: the console task ops the conductor may now run, by audit label. The daemon admits each through `admitOperational` before Tasks sees it. */
-export const CONDUCTOR_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {github_import:"board import",intake_approve:"intake approve",schedule_run:"schedule run",schedule_pause:"schedule pause",schedule_resume:"schedule resume",task_unassign:"task unassign",roadmap_sync_apply:"roadmap sync",roadmap_export_apply:"roadmap export"};
+/**
+ * #933: the console task ops the conductor may now run, by audit label. The daemon admits each through `admitOperational` before Tasks sees it.
+ * #2252: `backlog_pull` and `backlog_return` are the bare `ahub backlog pull|return <id>` forms; the `hub_backlog_*` names are the tool ops the
+ * same CLI form sends. The daemon routes any tools caller that names one of these ops into `admitOperational`, which admits only the configured
+ * conductor: any other caller is refused there and leaves one refused audit row. `backlog pin`
+ * and `backlog person` send `hub_backlog_plan` too, and that op is admitted: Tasks refuses a pinned or person-run write from every agent, so each
+ * such form is kept out at `conductorOperation` and keeps its console guidance instead.
+ */
+export const CONDUCTOR_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {github_import:"board import",intake_approve:"intake approve",schedule_run:"schedule run",schedule_pause:"schedule pause",schedule_resume:"schedule resume",task_unassign:"task unassign",roadmap_sync_apply:"roadmap sync",roadmap_export_apply:"roadmap export",
+  backlog_pull:"backlog pull",backlog_return:"backlog return",hub_backlog_plan:"backlog plan",hub_backlog_pull:"backlog pull-ready",hub_backlog_split:"backlog split",hub_backlog_undo:"backlog undo",hub_backlog_return_untouched:"backlog return"};
 /** Fixed labels only; refused requests never put argument text in the audit. */
 export function operationalRequestLabel(value:unknown):string|undefined {
   if(!value || typeof value!=="object" || Array.isArray(value))return undefined;
