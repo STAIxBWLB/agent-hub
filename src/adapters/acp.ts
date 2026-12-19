@@ -985,9 +985,10 @@ export class AcpPeer extends BasePeer {
       if (msg.params?.sessionId === this.sessionId && ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"].includes(u?.sessionUpdate)) this.acknowledgeModel();
       this.promptActivity = true;
       this.acceptDelivery();
-      // #2274: a tool_call naming a call a closed turn left unfinished is that turn's late frame. The frame goes to neither the
-      // watch nor the status, so the check sits above both; ACP carries no turn id, and the open call is the only id that names it.
-      const late = u?.sessionUpdate === "tool_call" && typeof u?.toolCallId === "string" && this.staleCalls.has(u.toolCallId);
+      // #2274: a tool_call or tool_call_update naming a call a closed turn left unfinished is that turn's late frame. The frame goes
+      // to neither the watch nor the status, so the check sits above both; ACP carries no turn id, and the open call is the only id
+      // that names it. A call in flight updates as well as announces, so one frame kind is not the whole of its traffic.
+      const late = (u?.sessionUpdate === "tool_call" || u?.sessionUpdate === "tool_call_update") && typeof u?.toolCallId === "string" && this.staleCalls.has(u.toolCallId);
       if (!late) this.updateWatch(u);
       if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") this.chunks.push(u.content.text);
       // The permission request that follows may carry no `rawInput` (Kimi 2.0.1 does not), and then the
@@ -1004,7 +1005,12 @@ export class AcpPeer extends BasePeer {
         if (u.sessionUpdate === "tool_call" && typeof u.title === "string") this.toolTitles.set(u.toolCallId, u.title);
         const text = Array.isArray(u.content) ? u.content.map((c: any) => (c?.type === "content" && c.content?.type === "text" ? String(c.content.text) : "")).join("") : "";
         if (text) this.toolText.set(u.toolCallId, text);
-        if (u.status === "completed" || u.status === "failed") (this.toolInputs.delete(u.toolCallId), this.toolText.delete(u.toolCallId), this.toolTitles.delete(u.toolCallId), this.openTools.delete(u.toolCallId), this.staleCalls.delete(u.toolCallId));
+        if (u.status === "completed" || u.status === "failed") {
+          this.toolInputs.delete(u.toolCallId); this.toolText.delete(u.toolCallId); this.toolTitles.delete(u.toolCallId); this.openTools.delete(u.toolCallId);
+          // Only a frame of the open turn retires the name: a late completion that erased it would let the frames still in flight
+          // behind it pass as this turn's.
+          if (!late) this.staleCalls.delete(u.toolCallId);
+        }
         else if (!late && (u.sessionUpdate === "tool_call" || this.openTools.has(u.toolCallId))) this.openTools.set(u.toolCallId, this.toolTitles.get(u.toolCallId) ?? "tool");
         while (this.openTools.size > TOOL_INPUT_CAP) this.openTools.delete(this.openTools.keys().next().value as string);
         for (const map of [this.toolInputs, this.toolText, this.toolTitles]) while (map.size > TOOL_INPUT_CAP) map.delete(map.keys().next().value as string);

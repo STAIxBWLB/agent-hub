@@ -1364,6 +1364,37 @@ test("a cancelled turn's late tool frame is not reported as the next turn's acti
   } finally { Date.now = realNow; await acp.stop(); }
 }, 20_000);
 
+// #2274: the same call closes with an update, and that closing frame arrives late as well. It must not reach the watch, and its
+// completion must not retire the name that the announcement behind it still needs.
+test("a cancelled turn's late tool-call update is dropped too, and does not unname the call (#2274)", async () => {
+  const seen: { kind: string | undefined; generation: number | undefined }[] = [], watched: Activity[] = [], answered: string[] = [], realNow = Date.now;
+  const acp = new ToolPeer("jcode", { cmd: [...FAKE, "--mode-after-cancel"], cwd: process.cwd(), activityKinds: ACP_ACTIVITY, toolCeilingMs: 1, onActivity: item => watched.push(item) });
+  peer = acp;
+  acp.onActivity = (kind, generation) => seen.push({ kind, generation });
+  acp.onMessage = body => answered.push(body);
+  await acp.start();
+  try {
+    await acp.deliver([newEnvelope("user", "TOOL_SLOW_LATE_COMPLETED", { to: ["jcode"] })]);
+    await until(() => seen.length === 1);
+    const tools = () => watched.filter(w => w.kind === "tool");
+    expect(tools()).toHaveLength(1);
+    expect(tools()[0]!.turn).toBe(1);
+    Date.now = () => realNow() + 10 * 60_000; // past tc9's own ceiling, so the watchdog really cancels this turn
+    acp.expireWatchdog();
+    Date.now = realNow;
+    await acp.setPermissionMode("ask"); // the mode reply follows the cancelled result, so the turn is closed here
+    expect(acp.state).toBe("idle");
+    const closed = seen.length;
+    // Turn 2: the fake sends tc9's late completion and then its late announcement, both before it answers the new prompt.
+    await acp.deliver([newEnvelope("user", "ping", { to: ["jcode"] })]);
+    await until(() => answered.length === 1);
+    await until(() => acp.state === "idle");
+    expect(seen).toHaveLength(closed);
+    expect(tools()).toHaveLength(1);
+    expect(watched.every(w => w.kind !== "tool" || w.turn === 1)).toBe(true);
+  } finally { Date.now = realNow; await acp.stop(); }
+}, 20_000);
+
 // #636 slice 2: always-ask on ACP request_permission. The fake announces `Bash` with the command given in ACTIONCMD[...].
 const classedGate = (verdict: (input: unknown) => import("../src/adapters/acp.ts").ActionGateVerdict | undefined) => (call: { names: readonly string[]; input: unknown }) => call.names.includes("Bash") ? verdict(call.input) : undefined;
 
