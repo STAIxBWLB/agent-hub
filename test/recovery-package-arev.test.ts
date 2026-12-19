@@ -75,7 +75,7 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
       changeReviewManifest(value => { value.coreContract = "two"; });
     }],
     ["unsupported contract", "core contract is missing, malformed or unsupported", () => {
-      changeReviewManifest(value => { value.coreContract = "4.0.0"; });
+      changeReviewManifest(value => { value.coreContract = "5.0.0"; });
     }],
     ["exact pin at a metadata release without a contract", "core contract is missing, malformed or unsupported", () => {
       const value = JSON.parse(readFileSync(manifest, "utf8"));
@@ -97,6 +97,11 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
       changeReviewManifest(value => { value.version = version; value.coreContract = coreContract; });
       expect(packageDigest(source, { ownDependencies: true }), version).toMatch(/^[a-f0-9]{64}$/);
     }
+    // #2315: the contract major decides, never the version number, so the same in-range release reporting major 4 is accepted.
+    rmSync(source, { recursive: true });
+    fixture();
+    changeReviewManifest(value => { value.coreContract = "4.0.0"; });
+    expect(packageDigest(source, { ownDependencies: true })).toMatch(/^[a-f0-9]{64}$/);
     // #2024: a legacy exact pin predates `coreContract`; it is reviewed as one exact version and stays accepted.
     rmSync(source, { recursive: true });
     fixture();

@@ -1,0 +1,105 @@
+import { expect, test } from "bun:test";
+import { planConformance } from "../src/hub/plan-conformance.ts";
+
+// #2309 T1. Each board plan at filing and the matching merge diff, frozen before any path allowances.
+// The fixture is independent of local Git history, credentials and the current task board.
+const cases = [
+  { task: 1591, pr: 2263, outside: 1,
+    plan: ["src/cli/upgrade-runtime.ts","src/cli/console-state.ts","src/cli/console.ts","src/cli/upgrade-recovery-driver.ts","src/cli/console-reduce.ts","scripts/seeds.json","scripts/structure-budget.baseline.json","plugins/agent-hub/server.js"],
+    changed: [
+      "scripts/inventory-hardcoded-values.classifications.json",
+      "src/cli/console-state.ts",
+      "src/cli/upgrade-runtime.ts",
+    ] },
+  { task: 1599, pr: 2249, outside: 26,
+    plan: ["src/cli/identity.ts","src/cli/commands/init.ts","src/cli/commands/settings.ts","src/cli/commands/sdlc.ts","src/hub/operational-authority.ts","src/hub/control/dashboard-messages.ts","src/hub/daemon.ts","docs/specs/2026-09-19-agent-hub-design.md","test/peer-preview-forms.test.ts"],
+    changed: [
+      "CHANGELOG.md",
+      "docs/design/cli-output-inventory.md",
+      "docs/design/cli-output.md",
+      "docs/design/roadmap.md",
+      "docs/operations.md",
+      "docs/security.md",
+      "docs/specs/2026-09-19-agent-hub-design.md",
+      "scripts/inventory-hardcoded-values.classifications.json",
+      "src/cli/commands/doctor.ts",
+      "src/cli/commands/releases.ts",
+      "src/cli/help.ts",
+      "src/cli/identity.ts",
+      "src/cli/main.ts",
+      "src/cli/output.ts",
+      "src/hub/control/dashboard-messages.ts",
+      "src/hub/control/sdlc-messages.ts",
+      "src/hub/control/task-ops.ts",
+      "src/hub/daemon.ts",
+      "src/hub/operational-authority.ts",
+      "src/hub/releases-inventory.ts",
+      "src/hub/tasks-roadmap-plan.ts",
+      "src/hub/tasks.ts",
+      "test/agent-read-controls.test.ts",
+      "test/conductor-operations.test.ts",
+      "test/configured-acp-daemon.test.ts",
+      "test/identity.test.ts",
+      "test/peer-preview-forms.test.ts",
+      "test/roadmap-r3-cli.test.ts",
+      "test/roadmap-r3-daemon.test.ts",
+      "test/roadmap-triage-tasks.test.ts",
+      "test/settings.test.ts",
+      "test/structural-config-daemon.test.ts",
+    ] },
+  { task: 1600, pr: 2246, outside: 4,
+    plan: ["templates/AGENTS.block.md","templates/specs.block.md","AGENTS.md"],
+    changed: [
+      "AGENTS.md",
+      "CHANGELOG.md",
+      "templates/AGENTS.block.md",
+      "templates/specs.block.md",
+      "test/channel-inbox-client.test.ts",
+      "test/person-command.test.ts",
+      "test/profiles.test.ts",
+    ] },
+  { task: 1602, pr: 2269, outside: 15,
+    plan: ["src/cli/identity.ts","src/hub/operational-authority.ts","src/hub/sdlc.ts","src/hub/tasks.ts","src/cli/commands/sdlc.ts","AGENTS.md","docs/agent-notes/workflow.md","docs/specs/2026-09-19-agent-hub-design.md","CHANGELOG.md"],
+    changed: [
+      "AGENTS.md",
+      "CHANGELOG.md",
+      "docs/agent-notes/workflow.md",
+      "docs/specs/2026-09-19-agent-hub-design.md",
+      "scripts/refusal-inventory.baseline.json",
+      "scripts/seeds.json",
+      "src/cli/help.ts",
+      "src/cli/identity.ts",
+      "src/cli/main.ts",
+      "src/hub/control/sdlc-messages.ts",
+      "src/hub/sdlc-person-step.ts",
+      "src/hub/sdlc.ts",
+      "src/hub/tasks-release.ts",
+      "src/hub/tasks-specs.ts",
+      "src/hub/tasks.ts",
+      "test/agent-read-controls.test.ts",
+      "test/conductor-person-steps-2248.test.ts",
+      "test/cost-governance.test.ts",
+      "test/identity.test.ts",
+      "test/plan-departure-cli.test.ts",
+      "test/planner-review.test.ts",
+      "test/sdlc-acceptance.test.ts",
+    ] },
+  { task: 1610, pr: 2261, outside: 1,
+    plan: ["templates/AGENTS.block.md","templates/specs.block.md","test/init-budget-2211.test.ts","AGENTS.md","CHANGELOG.md"],
+    changed: [
+      "AGENTS.md",
+      "CHANGELOG.md",
+      "docs/dogfood.md",
+      "templates/AGENTS.block.md",
+      "templates/specs.block.md",
+      "test/init-budget-2211.test.ts",
+    ] },
+];
+for (const { task, pr, plan, changed, outside } of cases) {
+  test(`#2309 task ${task}, PR #${pr} still requires a departure under literal matching`, () => {
+    const result = planConformance(plan, { head: "a".repeat(40), paths: changed, pathsComplete: true, typesComplete: true });
+    expect(result.state).toBe("departure");
+    expect(result.outside).toHaveLength(outside);
+    expect(result.outside).toEqual(changed.filter(file => !plan.includes(file)));
+  });
+}

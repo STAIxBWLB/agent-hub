@@ -8,7 +8,7 @@ import packageJson from "../../package.json";
 // used-by: test/arev-core-contract.test.ts
 export const AREV_RANGE: string = packageJson.dependencies["@staix/agent-review"];
 /** The CORE_CONTRACT majors this hub supports. A new major is a reviewed hub change (raise it here with the tests). */
-const AREV_CONTRACT_MAJORS: readonly number[] = [2, 3];
+const AREV_CONTRACT_MAJORS: readonly number[] = [2, 3, 4];
 
 /** The declared form: `>=0.M.P <1.0.0` with the floor at or above 0.25.0. */
 export function isArevFloorRange(value: unknown): boolean {
@@ -21,10 +21,16 @@ export function arevVersionInRange(version: unknown, range: string = AREV_RANGE)
   return typeof version === "string" && /^\d+\.\d+\.\d+$/.test(version) && isArevFloorRange(range) && Bun.semver.satisfies(version, range);
 }
 
+/** The major a CORE_CONTRACT string `X.Y.Z` names, or undefined when it is not one. Behaviour is chosen by this major, never by the version. */
+export function arevContractMajor(contract: unknown): number | undefined {
+  const match = /^(\d+)\.\d+\.\d+$/.exec(typeof contract === "string" ? contract : "");
+  return match ? Number(match[1]) : undefined;
+}
+
 /** Whether a CORE_CONTRACT string `X.Y.Z` has a supported major. */
 export function arevContractOk(contract: unknown): boolean {
-  const match = /^(\d+)\.\d+\.\d+$/.exec(typeof contract === "string" ? contract : "");
-  return !!match && AREV_CONTRACT_MAJORS.includes(Number(match[1]));
+  const major = arevContractMajor(contract);
+  return major !== undefined && AREV_CONTRACT_MAJORS.includes(major);
 }
 
 /** The refusal text, naming the fix, for a core whose contract this hub does not support. */
