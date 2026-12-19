@@ -14,9 +14,15 @@ interface ReleaseHost {
   freezeRelease: Board["freezeRelease"];
   readonly isPii: Tasks["isPii"];
   readonly nameable: Tasks["nameable"];
+  /** The console's public-read rule for one string field, so a delegated plan row is screened exactly as `ahub release show` screens it. */
+  readonly publicText: Tasks["publicText"];
   newRelease: Board["newRelease"];
   plan: Board["plan"];
   isPerson: (by: PeerId) => boolean;
+  /** The one configured conductor may read the release plan without the planner role (#2257); no write follows from it. */
+  isConductorRead: (by: PeerId) => boolean;
+  /** Rechecks the live instruction a delegated step runs under, immediately before a board write. */
+  stepCurrent: (by: PeerId) => void;
   plannerWriteAuthority: (by: PeerId, row?: Pick<Task, "planner">) => void;
   planningAuthority: (by: PeerId, row?: Pick<Task, "planner">) => void;
   planningRecorded: (change: { by: string; task?: number; release?: number; fields: string[]; revision: number }) => void;
@@ -73,6 +79,26 @@ export class ReleaseDomain {
     });
   }
 
+
+  /**
+   * #2257: the ordered release plan for `ahub release list`. A person or planner reads what `hub_release_list` returns. The configured conductor without
+   * the planner role gets only the public fields (as `release show` does for any peer): no train, tasks, dependencies or planner. The MCP tool stays planner-only.
+   */
+  releasePlan(by: PeerId): Record<string, unknown>[] {
+    try { return this.releaseList(by); }
+    catch (error) {
+      if (!this.host.isConductorRead(by)) throw error;
+      if (by !== USER && this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("release plan unavailable during a private turn; run ahub release list after the turn");
+    }
+    const rows = this.d.board.releases();
+    return rows.map(release => {
+      const shown = this.publicRelease(release);
+      return { id: shown.id, name: this.host.publicText(release.name), goal: this.host.publicText(release.goal), order: shown.order, state: shown.state,
+        plannedStart: shown.plannedStart, cut: shown.cut, ship: shown.ship, activatedAt: shown.activatedAt, frozenAt: shown.frozenAt,
+        shippedAt: shown.shippedAt, created: shown.created, updated: shown.updated, revision: shown.revision,
+        public: true, complete: false, withheld: ["train", "tasks", "afterCut", "afterCutUnknown", "planner"] };
+    });
+  }
 
   /** Release assignment changes no execution role, dependency, reservation or state. */
   async assignRelease(by: PeerId, input: { id: number; revision: number; release: number | null; reason: string }): Promise<Task> {
@@ -204,6 +230,7 @@ export class ReleaseDomain {
     if (!this.host.nameable(text) || this.host.screenOn() && (await this.host.screenCall(text)).label !== "clear") throw new PreEffectToolRefusal("release text was not cleared for public planning");
     this.host.plannerWriteAuthority(by); // Privacy and planner identity may change while screening.
     if (this.d.board.releases().some(release => release.name === input.name)) throw new PreEffectToolRefusal("release name already exists");
+    this.host.stepCurrent(by); // #2257: a Stop during the screen leaves no release behind.
     const release = this.host.newRelease(input.name, input.goal.trim(), input.order, by === USER ? null : by);
     this.host.planningRecorded({ by, release: release.id, fields: ["created"], revision: release.revision });
     return release;
@@ -216,7 +243,7 @@ export class ReleaseDomain {
     if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || !release || release.revision !== input.revision) throw new PreEffectToolRefusal("release revision changed");
     this.host.planningAuthority(by, release);
     if (["shipped", "dropped"].includes(release.state)) throw new PreEffectToolRefusal("settled release is final");
-    if (by !== USER && (release.state === "frozen" || input.state === "frozen" || input.state === "shipped" || input.state === "dropped")) throw new PreEffectToolRefusal("freeze, ship, drop and frozen changes require a person");
+    if (!this.host.isPerson(by) && (release.state === "frozen" || input.state === "frozen" || input.state === "shipped" || input.state === "dropped")) throw new PreEffectToolRefusal("freeze, ship, drop and frozen changes require a person");
     if (input.state === "shipped" && this.d.board.list().some(task => task.release === release.id && !isClosedTaskState(task.state))) throw new PreEffectToolRefusal("every release task must be approved, cancelled, or moved out before ship");
     if (input.state === "active" && (release.train || (this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.board.releases().some(row => row.train && ["active", "frozen"].includes(row.state))) && this.d.board.releases().some(row => row.id !== release.id && ["active", "frozen"].includes(row.state))) throw new PreEffectToolRefusal("one open release train at a time");
     if (input.state === "frozen" && (release.train || (this.d.sdlc?.config().mode ?? "off") !== "off")) throw new PreEffectToolRefusal("use the resource-admitted release cut operation");
@@ -228,6 +255,7 @@ export class ReleaseDomain {
     const { id, revision, ...patch } = input;
     if (!Object.keys(patch).length || Object.keys(patch).some(key => !["state", "plannedStart", "cut", "ship"].includes(key))) throw new PreEffectToolRefusal("unknown or empty release fields");
     const trained = release.train && input.state === "shipped" ? releaseTrainData({ ...release.train, history: [...release.train.history, { at: Date.now(), by, event: "shipped" }] }) : undefined;
+    this.host.stepCurrent(by);
     const updated = this.host.updateRelease(id, { ...patch, ...(trained ? { train: trained } : {}) }, revision);
     this.host.planningRecorded({ by, release: id, fields: Object.keys(patch), revision: updated.revision });
     return updated; // a failed readback may follow a durable release write

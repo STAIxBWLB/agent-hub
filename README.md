@@ -166,6 +166,13 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   head. On 0.66.0 the person records it from a terminal. `train report` is a
   console read outside the grant
   ([person steps](docs/sdlc.md#spec-acceptance-481-s1)).
+  That instruction also covers the board release forms: the conductor may run
+  `ahub release new|plan|activate|freeze|ship|drop` as itself when the person types
+  the exact command in its own session, with a multiword goal and `start=`/`cut=`/`ship=`
+  days instead of JSON, screened and checked again before the board write, and
+  `ahub release list` there returns the public fields of the ordered plan while
+  `hub_release_list` stays planner-only ([releases](docs/operations.md#planning-and-phased-releases-263));
+  no form tags, publishes or authorizes a release.
   With the lifecycle on, changes under `[security]` paths need a recorded security
   pass, and `ahub sdlc audit start|show` runs a read-only security audit with a
   coverage ledger ([security pass and audit](docs/sdlc.md#security-pass-for-sensitive-paths-hub-task-895-1403-a2)).

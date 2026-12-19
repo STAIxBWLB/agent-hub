@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The configured conductor can manage the board release plan without the planner role, on the person's instruction. The person types `run release new|plan|activate|freeze|ship|drop ...` to the conductor in its own managed Claude session (a multiword goal and `start=`, `cut=` and `ship=` days are written without quotes). The hub runs it as that conductor, screens the typed text, and checks the instruction again right before the board write. A conductor shell, tools connection or other session changes nothing. `ahub release list` gives the conductor the public fields, and `hub_release_list` stays planner-only. The revision, date, train and cut checks are unchanged and a release state grants no tag or publication (Refs #2257).
+
 ## 0.67.0
 
 - Upgrade each host to Bun 1.5.0 or newer before installing this release. CI and the check image use Bun 1.5.0 (Refs #2335).

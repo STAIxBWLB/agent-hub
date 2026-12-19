@@ -13,6 +13,7 @@ import { isClosedTaskState } from "../board.ts";
 import { personEnv } from "../child-process.ts";
 import { readClaudeLaunchProof } from "../claude-launch-proof.ts";
 import { claudeStateFile } from "../claude-state.ts";
+import { conductorPeer } from "../conductor.ts";
 import { USER } from "../envelope.ts";
 import { SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts";
 import { isPlannerOnly } from "../instances.ts";
@@ -453,7 +454,9 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       conductor?.current();
       const targets = handoff ? bindHandoff(scope, handoff) : undefined;
       const screened = "screen" in form && form.screen === true;
-      const screenRefusal = `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
+      // #2258: echoing the typed words cannot recover a form whose typed syntax is not the CLI's (`release new` joins a multiword
+      // goal into one operand), and those words are the ones the screen just refused. Show the CLI's shape instead.
+      const screenRefusal = `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${(form as ExactForm).terminal ?? argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
       const titleOwner = (form as ExactForm).titleTarget && form.targetPeer ? scope.bus.peers.get(form.targetPeer) : undefined;
       const previousTitle = titleOwner?.sessionTitle;
       const titleSession = titleOwner?.titleSession;
@@ -510,6 +513,14 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
           return { ok: true, exitCode: 0, output };
         } finally { scope.instructionReceipts.finishExact(receipt.id); }
       }
+      // #2257: a release write is the configured conductor's. The role is checked before admission is recorded, so the person's
+      // instruction is audited as a denied authority instead of an admitted run; a stale revision stays an ordinary step error.
+      const releaseWrite = argv[0] === "release" && ["new", "plan", "activate", "freeze", "ship", "drop"].includes(argv[1] ?? "");
+      if (releaseWrite && conductorPeer(scope.config.roles) !== peer) {
+        scope.event({ type: "agent_cli", peer, command: cliCommandLabel(argv[0]!, argv.slice(1), scope.adapterCatalog), refused: true, instructed: true, instructionReceipt: receipt.id, ...(turn ? { turn } : {}) });
+        scope.instructionReceipts.finishExact(receipt.id);
+        return { ok: false, error: "a release change needs the person's instruction to the configured conductor in its own session; run the command in a terminal" };
+      }
       if (!scope.event({ type: "agent_cli", peer, command: cliCommandLabel(argv[0]!, argv.slice(1), scope.adapterCatalog), refused: false, instructed: true, instructionReceipt: receipt.id, ...(turn ? { turn } : {}) })) { scope.instructionReceipts.finishExact(receipt.id); return { ok: false, error: "instruction audit is unavailable; check hub status and run the command in a terminal" }; }
       let revoked = false;
       const binding: InstructedExecution = { peer, receipt: receipt.id, active: true,
@@ -519,7 +530,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         try { guarded(); if (!scope.instructionReceipts.exactCurrent(receipt.id, Date.now())) throw new InstructionRefusal(receiptRefusal); }
         catch (error) { revoked = true; throw error; }
       } };
-      try { return await launchInstructed(scope, argv, binding); }
+      try { return await launchInstructed(scope, (form as ExactForm).launch ?? argv, binding); }
       catch (error) {
         if (error instanceof InstructionRefusal) throw error;
         throw new InstructionRefusal("the hub could not complete instructed execution; inspect the target before running the command in a terminal because an effect may have occurred");

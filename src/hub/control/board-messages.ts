@@ -13,6 +13,7 @@ import { IMPLEMENTER_HUB_TOOL_NAMES, LINEAGE_TOOL_NAMES } from "../hub-tools.ts"
 import { CONDUCTOR_DAEMON_OPERATIONS, CONDUCTOR_TASK_OPS, OperationalAuthorityError, conductorLocalOperation } from "../operational-authority.ts";
 import { inspectSelectedOrphans, orphanProcessPorts, stopSelectedOrphan } from "../orphan-process.ts";
 import type { PeerAdapter } from "../peers.ts";
+import type { Release } from "../planning.ts";
 import { PreEffectToolRefusal } from "../tool-refusal.ts";
 import { toolWriteOperation, toolWriteUnknownReply } from "../tool-request.ts";
 import type { ActionMeta } from "@staix/agent-console/contract";
@@ -24,6 +25,10 @@ function publicReleaseShow(scope: DaemonScope, input: Record<string, any>) {
   const release = input.id !== undefined ? Number.isSafeInteger(input.id) && input.id > 0 ? scope.board.release(input.id) : undefined
     : scope.board.releases().find(row => row.name === input.name);
   if (!release) throw new PreEffectToolRefusal("no such release");
+  return publicReleaseRow(scope, release);
+}
+/** #2257: the scoped public view of one release row, shared by `release show` and the delegated readback of a release edit. */
+export function publicReleaseRow(scope: DaemonScope, release: Release): Record<string, unknown> {
   const shown = scope.tasks.publicRelease(release);
   return { id: shown.id, name: scope.publicReadValue(shown.name), goal: scope.publicReadValue(shown.goal), order: shown.order, state: shown.state,
     plannedStart: shown.plannedStart, cut: shown.cut, ship: shown.ship, activatedAt: shown.activatedAt, frozenAt: shown.frozenAt,
@@ -274,6 +279,9 @@ export function lineageMessage(scope: DaemonScope, m: ControlMessage): void {
 // task
 export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
+  // #2257: every task op is answered by its string name. `Object.hasOwn` coerces a non-string key, so an array payload
+  // could pass a name test here and then fail an `===` comparison, or the reverse. Refuse it before any dispatch.
+  if (typeof msg.op !== "string") return void reply({ t: "task", ok: false, error: "a task operation is named by a string" });
   const runTaskRequest = (run: () => Promise<string>, extraCurrent: () => void = () => {}, formatError: (error: unknown) => Record<string, unknown> = error => ({ t: "task", ok: false, error: error instanceof Error ? error.message : "task write refused" })): void => {
     const operation = toolWriteOperation(msg);
     const payload = { t: "task", op: msg.op, args: msg.args ?? {} };
@@ -352,6 +360,8 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
     if (msg.op === "hub_ask_answer" && (c.toolsOwner || c.externalOwner)) return void reply({ t: "task", ok: false, error: "delegated runs cannot record person answers; use ahub console" });
     if (c.toolsOwner && !IMPLEMENTER_HUB_TOOL_NAMES.includes(String(msg.op))) return void reply({ t: "task", ok: false, error: "tool is not available to this Claude implementer child" });
     if (ds.recoveryActive() && ds.recoveryPhase !== "preparing" && String(msg.op) !== "hub_checkpoint") return void reply({ t: "task", ok: false, error: msg.op === "hub_visual" || msg.op === "hub_visual_show" ? ds.visualOperational("recovery").message : "recovery is holding mutations" });
+    // #2257: a release write exists only inside the person's instructed step (`sdlc` step message); an ordinary tools connection has no delegated effect, instructed mode on or off.
+    if (c.role === "tools" && (msg.op === "release_new" || msg.op === "release_change")) return void reply({ t: "task", ok: false, error: `${msg.op} is a console command; the person runs it in a terminal, or types it to the configured conductor in its own session` });
     if (c.role === "tools" && c.peer && Object.hasOwn(CONDUCTOR_TASK_OPS, String(msg.op))) {
       // #933: a console task op the conductor may run: admitted (role recheck and one audit row) before Tasks sees it; Tasks asks `operational` again.
       let current: () => void;

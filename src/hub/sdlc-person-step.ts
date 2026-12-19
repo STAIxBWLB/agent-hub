@@ -40,6 +40,8 @@ export function personStepGrant(by: PeerId, ports: PersonStepPorts, step: string
  * never its command form, whose operands (`<task>`, `<revision>`) the daemon cannot fill in for the caller.
  */
 export const PERSON_STEP_TOOLS: Record<string, string> = {
+  release_new: "create a release planning row as the person",
+  release_change: "change a release plan as the person",
   hub_sdlc_record: "record lifecycle evidence as the person",
   hub_release_assign: "assign a release as the person",
   hub_release_configure: "configure a release train as the person",

@@ -25,7 +25,7 @@ export function personStepRequest(op: string, args: Record<string, unknown>, fea
  */
 export function personStepForm(op: string): "task" | "release" | "lifecycle" {
   if (op === "hub_plan_review" || op === "hub_release_assign") return "task";
-  if (op === "hub_release_cut" || op === "hub_release_configure") return "release";
+  if (op === "release_new" || op === "release_change" || op === "hub_release_cut" || op === "hub_release_configure") return "release";
   return "lifecycle";
 }
 

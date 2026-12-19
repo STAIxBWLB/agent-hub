@@ -14,7 +14,7 @@ import { BasePeer } from "../src/hub/peers.ts";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const PRIVATE_HEAD = "d".repeat(40), PUBLIC_HEAD = "a".repeat(40);
-async function rig() {
+async function rig(rolesOverride?: Record<string, string[]>) {
   const temp = realPath(mkdtempSync(join(tmpdir(), "ahub-agent-read-"))), root = join(temp, "project"), stateDir = join(root, "state"), bin = join(temp, "bin");
   mkdirSync(stateDir, { recursive: true }); mkdirSync(bin); cleanup.push(() => rmSync(temp, { recursive: true, force: true }));
   const prior = { HOME: process.env.HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME, PATH: process.env.PATH };
@@ -44,12 +44,12 @@ let value=[];if(args[0]==='pr')value=args[1]==='list'?${JSON.stringify(snapshots
   process.env.PATH = `${bin}:${prior.PATH ?? "/usr/bin:/bin"}`;
   const probe = Bun.spawnSync([join(bin, "gh"), "pr", "list"], { stdout: "pipe", stderr: "pipe" }); expect(probe.exitCode, probe.stderr.toString()).toBe(0); expect(JSON.parse(probe.stdout.toString()).map((row:any)=>row.number)).toEqual([1,999]);
   const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, notifier: () => {}, config: {
-    ...DEFAULT_CONFIG, roles: { claude: ["planner"], codex: ["implementer"], pi: ["implementer"] }, roster: { ...DEFAULT_CONFIG.roster, pi: true },
+    ...DEFAULT_CONFIG, roles: rolesOverride ?? { claude: ["planner"], codex: ["implementer"], pi: ["implementer"] }, roster: { ...DEFAULT_CONFIG.roster, pi: true },
     memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false }, snapshots: { enabled: false, keep: 1 },
     pii: { ...DEFAULT_CONFIG.pii, paths: ["private-note.txt"] }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, research: { ...DEFAULT_CONFIG.research, enabled: false },
   } }); cleanup.push(() => { rmSync(hold, { force: true }); return daemon.stop(); });
   const person = await ControlClient.connect(stateDir, { role: "console" }); cleanup.push(() => person.close());
-  const agent = async (peer: "codex" | "pi" = "codex") => { const client = await ControlClient.connect(stateDir, { role: "tools", peer }); cleanup.push(() => client.close()); return client; };
+  const agent = async (peer: "codex" | "pi" | "claude" = "codex") => { const client = await ControlClient.connect(stateDir, { role: "tools", peer }); cleanup.push(() => client.close()); return client; };
   return { temp, root, stateDir, daemon, person, agent, pub, priv, release, calls, hold, entered };
 }
 
@@ -142,6 +142,21 @@ test("ordinary public read access never grants adjacent mutations or planner-onl
     { t: "task", op: "hub_release_list", args: {} }, { t: "task", op: "hub_backlog_list", args: {} }, { t: "task", op: "hub_sdlc_costs", args: {} }, { t: "task", op: "hub_sdlc_metrics", args: {} },
   ]) expect((await agent.request(request)).ok, JSON.stringify(request)).toBe(false);
   expect((await r.person.request({ t: "task", op: "hub_task_list", args: {} })).text).toBe(before);
+});
+
+test("#2257 a caller holding both the conductor and the planner role has no release write outside the person's instructed step", async () => {
+  const r = await rig({ claude: ["conductor", "planner"], codex: ["implementer"], pi: ["implementer"] }), agent = await r.agent("claude");
+  const before = (await r.person.request({ t: "task", op: "hub_release_list", args: {} })).text;
+  const row = () => (JSON.parse(before) as { id: number; revision: number }[]).find(release => release.id === r.release.id)!;
+  expect(row()).toMatchObject({ state: "planning" }); // the planner read is authority the caller already had, not a release write
+  // The planner role would pass the release domain's own check, so only the message gate stands between this caller and an editable row.
+  for (const request of [
+    { t: "task", op: "release_change", args: { id: r.release.id, revision: row().revision, fields: { state: "active" } } },
+    { t: "task", op: "release_new", args: { name: "dual", goal: "dual role", order: 2 } },
+    { t: "sdlc", op: "step", tool: "release_change", args: { name: "public-train", revision: row().revision, fields: { plannedStart: 1 } } },
+    { t: "task", op: ["release_change"], args: { id: r.release.id, revision: row().revision, fields: { state: "active" } } }, // a non-string name is refused before dispatch
+  ]) expect((await agent.request(request)).ok, JSON.stringify(request)).toBe(false);
+  expect((await r.person.request({ t: "task", op: "hub_release_list", args: {} })).text).toBe(before);
 });
 
 test("#2245 daemon-routed previews are admitted for a tools peer and the matching apply request keeps its refusal", async () => {

@@ -9,6 +9,7 @@ import { FOLLOWUP_DEFAULTS } from "../learn-followup.ts";
 import { withChecklistLine, withoutChecklistLine } from "../learning.ts";
 import { MEMORY_REVIEW_DEFAULTS, MEMORY_REVIEW_SCHEDULE_ID } from "../memory-review.ts";
 import { CONDUCTOR_TASK_OPS } from "../operational-authority.ts";
+import { publicReleaseRow } from "./board-messages.ts";
 import { profileName, resolveProfile } from "../profiles.ts";
 import { scheduleViews } from "../schedules.ts";
 import { LEARN_CHECKLIST, writeConfigSetting } from "../settings.ts";
@@ -17,6 +18,11 @@ import type { Sock } from "../daemon.ts";
 import type { DaemonScope } from "./scope.ts";
 
 export async function taskOpPart2(scope: DaemonScope, by: PeerId, op: string, a: Record<string, any>, inProcess: boolean, piiTurn: boolean, toolSocket: Sock | undefined, onPrem: boolean, line: (t: { id: number; state: string; owner: PeerId | null; reviewer: PeerId | null }) => string, need: (cap: "propose" | "assign" | "remember" | "memory_read" | "memory_correct" | "spec_read" | "check_run" | "invoke", what: string) => void): Promise<string> {
+  // #2257: a person or a configured planner reads the full planning row; any delegated caller gets the scoped public view
+  // `ahub release show` already uses, so an edit's readback names no train, task, dependency or planner.
+  const releaseRow = (id: number) => by === USER || scope.tasks.isConfiguredPlanner(by)
+    ? scope.tasks.releaseList(USER).find(row => row.id === id) ?? null
+    : publicReleaseRow(scope, scope.board.release(id)!);
   switch (op) {
     case "release_new":
       return JSON.stringify(await scope.tasks.newRelease(by, { name: a.name, goal: a.goal, order: a.order }));
@@ -39,14 +45,14 @@ export async function taskOpPart2(scope: DaemonScope, by: PeerId, op: string, a:
     case "release_show": {
       const release = a.id !== undefined ? (Number.isSafeInteger(a.id) && a.id > 0 ? scope.board.release(a.id) : undefined) : scope.board.releases().find(release => release.name === a.name);
       if (!release) throw new PreEffectToolRefusal("no such release");
-      return JSON.stringify(scope.tasks.releaseList(USER).find(row => row.id === release.id));
+      return JSON.stringify(releaseRow(release.id));
     }
     case "release_change": {
       const release = a.id !== undefined ? (Number.isSafeInteger(a.id) && a.id > 0 ? scope.board.release(a.id) : undefined) : scope.board.releases().find(release => release.name === a.name);
       if (!release) throw new PreEffectToolRefusal("no such release");
       if (!a.fields || typeof a.fields !== "object" || Array.isArray(a.fields) || Object.hasOwn(a.fields, "id") || Object.hasOwn(a.fields, "revision")) throw new PreEffectToolRefusal("invalid release fields");
       const updated = scope.tasks.changeRelease(by, { ...a.fields, id: release.id, revision: a.revision });
-      return JSON.stringify(scope.tasks.releaseList(USER).find(row => row.id === updated.id));
+      return JSON.stringify(releaseRow(updated.id));
     }
     case "backlog_pull":
     case "backlog_return":

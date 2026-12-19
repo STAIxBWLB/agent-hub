@@ -875,9 +875,12 @@ export class Tasks {
       freezeRelease: (...args) => host.d.board.freezeRelease(...args),
       get isPii() { return host.isPii; },
       get nameable() { return host.nameable; },
+      publicText: text => host.publicText(text),
       newRelease: (...args) => host.d.board.newRelease(...args),
       plan: (...args) => host.d.board.plan(...args),
       isPerson: by => host.isPerson(by),
+      isConductorRead: by => host.configuredManualConductor(by),
+      stepCurrent: by => host.stepCurrent(by),
       plannerWriteAuthority: (...args) => host.plannerWriteAuthority(...args),
       planningAuthority: (...args) => host.planningAuthority(...args),
       planningRecorded: change => host.planningRecorded(change),
@@ -2040,12 +2043,13 @@ export class Tasks {
   }
 
   /** #2248: the one conductor whose person-instructed `ahub sdlc` step is running in this async chain. Nothing else (a tool call, another request) sees it. */
-  private readonly instructedStep = new AsyncLocalStorage<PersonStepGrant>();
+  private readonly instructedStep = new AsyncLocalStorage<PersonStepGrant & { instruction?: () => void }>();
   /** The person, or the configured conductor inside its own person-instructed step, while that step's grounds still hold (#2279). */
   isPerson(by: PeerId): boolean { if (by === USER) return true; const grant = this.instructedStep.getStore(); return grant !== undefined && grant.by === by && grant.current(); }
-  /** #2248: runs one person-instructed step. The person runs it as is. The conductor gets the person's authority for this call chain only, and its own id stays the actor. */
-  async conductorStep<T>(by: PeerId, step: string, command: string, run: () => Promise<T>): Promise<T> {
-    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run(personStepGrant(by, this.personStepPorts, step, command), run);
+  /** #2248: runs one person-instructed step. The person runs it as is. The conductor gets the person's authority for this call chain only, and its own id stays the actor.
+   *  #2257: `current` rechecks the live instruction; a write calls `stepCurrent` right before it lands, so an instruction revoked while a check was pending has no effect. */
+  async conductorStep<T>(by: PeerId, step: string, command: string, run: () => Promise<T>, current?: () => void): Promise<T> {
+    return personOrConductor(by, this.personStepPorts, step, command) === "person" ? run() : this.instructedStep.run({ ...personStepGrant(by, this.personStepPorts, step, command), ...(current ? { instruction: current } : {}) }, run);
   }
 
   /** #2279: a recheck inside a running step. When the grant that admitted this chain ended, a role the caller still holds cannot stand in for it. */
@@ -2055,6 +2059,8 @@ export class Tasks {
     // refusal:by-design human-authority: the person's grant ended during the step and only the person can start it again in a terminal.
     throw new PreEffectToolRefusal(`the conductor's grant to ${grant.step} ended while it ran; ask the person to run ${grant.command} in a terminal`);
   }
+  /** Throws when the instruction this step runs under is no longer current. A no-op for the person and for a step without a live instruction. */
+  stepCurrent(by: PeerId): void { const step = this.instructedStep.getStore(); if (step?.by === by) step.instruction?.(); }
 
   private planningAuthority(by: PeerId, task?: Pick<Task, "planner">): void {
     requireLocalTaskPeer(by);
@@ -2452,6 +2458,8 @@ export class Tasks {
   roadmapReject(by: PeerId, rawId: unknown): MilestoneSuggestion { return this.roadmapPlan.roadmapReject(by, rawId); }
   async roadmapImportGitHub(by: PeerId, input: { repo?: unknown; apply?: unknown } = {}, run?: SdlcGh): Promise<{ repo: string; apply: boolean; partial: boolean; milestones: { number: number; title: string; milestone: number | null; action: "create" | "exists"; issues: string[]; newLinks: number }[]; created: number; linked: number; withheld: number; }> { return this.roadmapPlan.roadmapImportGitHub(by, input, run); }
   releaseList(by: PeerId): Record<string, unknown>[] { return this.release.releaseList(by); }
+  /** #2257: `ahub release list`; the conductor without the planner role reads the public fields only. */
+  releasePlan(by: PeerId): Record<string, unknown>[] { return this.release.releasePlan(by); }
 
   async planBacklog(by: PeerId, input: { id: number; revision: number; fields?: unknown; reason: string }): Promise<Task> { return this.backlog.planBacklog(by, input); }
 
@@ -8139,6 +8147,12 @@ export class Tasks {
    * pattern, a secret shape and a path the project marks private. `nameable` alone is the pattern screen only.
    */
   publicMetadataText = (text: string): boolean => this.nameable(text) && !looksSecret(text) && !this.aboutPrivatePath("", text, undefined);
+
+  /**
+   * #2257: one field of a delegated read, screened as the console's `publicReadValue` screens a string: the public-text
+   * screen plus the read bound, then the hub-header escape. A conductor's plan row and `ahub release show` agree.
+   */
+  publicText = (text: string): string => text.length <= 2000 && this.publicMetadataText(text) ? sanitize(text) : "[withheld]";
 
   private candidateTextAllowed(text: string, task?: Task): boolean {
     return (!task || !this.isPii(task)) && this.nameable(text) && !looksSecret(text) && !this.aboutPrivatePath("", text, task);

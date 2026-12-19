@@ -218,6 +218,20 @@ A person can create and sync handoffs in a terminal. A configured planner indepe
 
 For each write the person types `/agent-hub:ahub run` followed by the command above without the leading `ahub` in the conductor's managed Claude session. The daemon screens and consumes that exact instruction once. It binds the origin, session, operation, resolved destination and all operands. Only leading and trailing presentation flags are excluded from operand matching. A sync covers the eligible outgoing rows present at admission. A missing or private source blocks instructed sync without exposing the row. The 20-second response limit ends further instructed dispatch. The person can start a separate sync in the origin terminal. Each dispatch and retry checks authority and privacy again. Once sent, the target owns the result. A lost answer can still be reconciled by key. A task, peer message, file or review cannot authorize these effects. Other task and backlog decisions keep their existing authority.
 
+## Board release authority (#2257)
+
+A board release plan has one write authority and it now names the conductor beside the person. The planner role is neither required nor sufficient for a release write: it keeps the full `hub_release_list` read, and the person's terminal keeps every form, while the configured conductor reaches the same writes only inside the step the person instructed.
+
+| Form | Authority | Recorded actor |
+| --- | --- | --- |
+| `ahub release` new, plan, activate, freeze, ship or drop in a terminal | Person using the ordinary console command | Person |
+| `/agent-hub:ahub run release new <name> <goal words> <order>`, or `run release plan <name> <revision> start=YYYY-MM-DD cut=YYYY-MM-DD ship=YYYY-MM-DD` (or `ship=none`), in a project with a conductor | Person typing that exact command in the configured conductor's managed session | Conductor, with receipt and local execution ID, and the release's `planner` names the conductor |
+| `ahub release list` | Person, a planner, or the configured conductor for the public fields | No write |
+| `hub_release_new` and `hub_release_change` | Refused on every tools connection, including a caller that also holds the planner role | No write |
+| `hub_release_list` | Person or planner only; the conductor reads `ahub release list` instead | No write |
+
+The step binds the confirmed operands to the current project and session, and rechecks the live instruction, role, turn and privacy before and after its awaited screen. A revoked or missing instruction, an ordinary unauthorized control request, a stale revision, an unready train, an invalid date and a private turn therefore have no delegated effect, and a release state grants no tag, publication, consent or status. The conductor's read carries the public fields only, withholding the train, tasks, dependencies, cut scope and planner, as any peer's `release show` does. A daemon without the read feature keeps serving its existing planner list. Goal forms keep their prior authority ([#2321](https://github.com/STAIxBWLB/agent-hub/issues/2321)).
+
 ## Source-backed plans and request intake
 
 For a profile that supports `plan.sources`, `Tasks` validates every retained source ID against the source registry at proposal and acceptance, before board writes, admission effects or peer notices. Unknown IDs are refused with the ID and `ahub source list` guidance. Overlap notices compare the registry IDs; private task plans remain withheld by the shared public view.

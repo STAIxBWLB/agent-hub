@@ -573,7 +573,7 @@ function operationalIncomplete(result: {complete?:boolean;incompleteReason?:unkn
 }
 
 /** #2248: the hub tools behind `ahub sdlc record`, `release-assign`, `train` and `plan-review`. From `ahub sdlc` they go to the daemon as one person-step message, so the configured conductor can run them on the person's instruction. Never as the bare tool call, which keeps every planner's own rules. */
-const SDLC_STEP_TOOLS = new Set(["hub_sdlc_record", "hub_release_assign", "hub_release_configure", "hub_release_cut", "hub_plan_review"]);
+const SDLC_STEP_TOOLS = new Set(["release_new", "release_change", "hub_sdlc_record", "hub_release_assign", "hub_release_configure", "hub_release_cut", "hub_plan_review"]);
 
 /**
  * #2279: what a step prints when it did not report success. The daemon's own sentence comes first, then one plain sentence that names the record
@@ -597,7 +597,7 @@ function stepFailed(op: string, error: string, how: "refused" | "upgrade" | "los
 async function taskOp(op: string, a: Record<string, unknown>, throwOnError = false, connection?: ControlClient, timeoutMs?: number): Promise<string> {
   const hub = connection ?? await connect();
   try {
-    if (cmd === "sdlc" && SDLC_STEP_TOOLS.has(op)) {
+    if ((cmd === "sdlc" || cmd === "release" && process.env.AGENTHUB_INSTRUCTED_IPC === "1") && SDLC_STEP_TOOLS.has(op)) {
       const request = personStepRequest(op, a, hub.features, identity.role === "console");
       // #2279: without `sdlc_person_steps` the only wire left is the bare task op, which the hub authorizes as the task owner and never as a person
       // step. Only the console person keeps it; a tools caller is refused before anything is sent, because that write would run with its own authority.
@@ -616,7 +616,10 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
     if (op === "hub_task_cancel" && !hub.features.includes("task_cancel")) fail("this daemon does not support task cancellation; upgrade it first");
     if ((op === "study_evidence" || op === "study_check" || op === "claim_verdict" && a.synthesis !== undefined) && !hub.features.includes("research_synthesis"))
       fail("running hub lacks research_synthesis; upgrade and restart the hub before requesting synthesis evidence or recording a manifest-bound verdict");
-    const res = await hub.request({ t: "task", op, args: a }, timeoutMs ?? (op === "github_import" ? 60_000 : 30_000));
+    // #2257: `release_plan` is the scoped read behind `ahub release list`. A published 0.66.0 daemon handles `hub_release_list` and answers an
+    // unknown task operation for the new name, so an older hub keeps the authorized read it has always served instead of losing the command.
+    const wire = op === "release_plan" && !hub.features.includes("release_plan_read") ? "hub_release_list" : op;
+    const res = await hub.request({ t: "task", op: wire, args: a }, timeoutMs ?? (op === "github_import" ? 60_000 : 30_000));
     if (!res.ok) {
       if (throwOnError) throw new Error(res.error);
       if(res.refusalAudited===true)operationalRefusalRecorded=true;

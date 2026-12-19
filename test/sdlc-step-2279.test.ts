@@ -313,8 +313,10 @@ test("#2279 every step's own refusals reach the CLI without a placeholder or a c
   for (const sentence of sentences) { expect(sentence).not.toMatch(/[<>]/); expect(sentence).not.toContain("ahub "); }
   const forms: Record<string, string[]> = { hub_sdlc_record: ["sdlc", "record", "7", "{}"], hub_release_assign: ["sdlc", "release-assign", "7", "1", "none", "person asked"],
     hub_release_configure: ["sdlc", "train", "configure", "3", "1", "{}"], hub_release_cut: ["sdlc", "train", "cut", "3", "1"], hub_plan_review: ["sdlc", "plan-review", "7", "1", "person asked"] };
-  expect(Object.keys(forms).sort()).toEqual(Object.keys(PERSON_STEP_TOOLS).sort());
-  for (const [tool, what] of Object.entries(PERSON_STEP_TOOLS)) {
+  // #2257: release_new and release_change run through `ahub release` in the instructed session, which test/instructed-tier.test.ts exercises; these forms are the `ahub sdlc` ones.
+  const sdlcSteps = Object.entries(PERSON_STEP_TOOLS).filter(([tool]) => !tool.startsWith("release_"));
+  expect(Object.keys(forms).sort()).toEqual(sdlcSteps.map(([tool]) => tool).sort());
+  for (const [tool, what] of sdlcSteps) {
     const f = cliFixture(DAEMON_FEATURES), ended = `the conductor's grant to ${what} ended while it ran; ask the person to run this step in a terminal`;
     expect(sentences).toContain(ended);
     f.answer({ ok: false, error: ended });

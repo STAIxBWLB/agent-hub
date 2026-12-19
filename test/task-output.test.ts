@@ -50,7 +50,7 @@ const cases: Case[] = [
   { name: "backlog split", argv: ["backlog", "split", "7", "3", '[{"title":"first part"},{"title":"second part"}]', "too big"], op: "hub_backlog_split", args: { id: 7, revision: 3, parts: [{ title: "first part" }, { title: "second part" }], reason: "too big" }, text: JSON.stringify({ parent: card, children: [{ id: 21, title: "first part", state: "backlog", deps: [] }, { id: 22, title: "second part", state: "backlog", deps: [21] }] }), must: ["Backlog card split", "2 child cards", "#21", "#22", "first part"] },
   { name: "backlog undo", argv: ["backlog", "undo", "7", "3"], op: "hub_backlog_undo", args: { id: 7, revision: 3 }, text: JSON.stringify(card), must: ["Planning change undone", "#7"] },
   { name: "backlog groom", argv: ["backlog", "groom"], op: "hub_planner_groom", args: {}, text: JSON.stringify(groom), must: ["Backlog grooming", "overlaps other open work", "#30", "not enough evidence", "truncated", "private tasks are withheld"] },
-  { name: "release list", argv: ["release", "list"], op: "hub_release_list", args: {}, text: JSON.stringify([release, { ...release, id: 3, name: "0.19.0", state: "planned", tasks: [] }]), must: ["#2", "0.18.0", "active", "#30 in_progress", "#3", "0.19.0", "no task assigned"] },
+  { name: "release list", argv: ["release", "list"], op: "release_plan", args: {}, text: JSON.stringify([release, { ...release, id: 3, name: "0.19.0", state: "planned", tasks: [] }]), must: ["#2", "0.18.0", "active", "#30 in_progress", "#3", "0.19.0", "no task assigned"] },
   { name: "release show", argv: ["release", "show", "0.18.0"], op: "release_show", args: { name: "0.18.0" }, text: JSON.stringify(release), must: ["0.18.0", "active", "Readable output everywhere", "unknown date", "#41"] },
   { name: "release new", argv: ["release", "new", "0.20.0", "a goal", "3"], op: "release_new", args: { name: "0.20.0", goal: "a goal", order: 3 }, text: JSON.stringify({ ...release, id: 4, name: "0.20.0", goal: "a goal", state: "planned", tasks: [] }), must: ["Release created", "0.20.0", "a goal"] },
   { name: "release plan", argv: ["release", "plan", "0.18.0", "4", '{"cut":1800000000000}'], op: "release_change", args: { name: "0.18.0", revision: 4, fields: { cut: 1800000000000 } }, text: JSON.stringify({ ...release, cut: 1800000000000 }), must: ["Release updated", "0.18.0", "cut"] },
@@ -60,7 +60,7 @@ const cases: Case[] = [
   { name: "release drop", argv: ["release", "drop", "0.18.0", "4"], op: "release_change", args: { name: "0.18.0", revision: 4, fields: { state: "dropped" } }, text: JSON.stringify({ ...release, state: "dropped" }), must: ["Release updated", "dropped"] },
 ];
 
-function fixture() {
+function fixture(features: string[] = ["task_cancel", "release_plan_read"]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ahub-task-output-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const stateDir = join(root, ".agenthub/state"); mkdirSync(stateDir, { recursive: true });
@@ -71,7 +71,7 @@ function fixture() {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req, srv) { if (srv.upgrade(req)) return; return new Response("no", { status: 400 }); }, websocket: {
     message(ws, body) {
       const req = JSON.parse(String(body)); requests.push(req);
-      const reply = req.t === "hello" ? { t: "welcome", cwd: root, projectId: project.id, instanceId: status.instanceId, features: ["task_cancel"] } : req.t === "status" ? { status } : req.t === "task" ? { text: answer } : {};
+      const reply = req.t === "hello" ? { t: "welcome", cwd: root, projectId: project.id, instanceId: status.instanceId, features } : req.t === "status" ? { status } : req.t === "task" ? { text: answer } : {};
       ws.send(JSON.stringify({ ok: true, ...reply, rid: req.rid }));
     },
   } });
@@ -124,6 +124,17 @@ for (const c of cases) {
     else { expect(colored.stdout).toContain("\x1b["); expect(plain(colored.stdout)).toBe(wide.stdout); }
   });
 }
+
+// #2257: a project still running the published 0.66.0 daemon handles `hub_release_list` and answers an unknown task operation for `release_plan`,
+// so `ahub release list` falls back to the planner read that daemon serves instead of losing the command for the person.
+test("release list keeps working against a hub that does not announce the scoped read", async () => {
+  const f = fixture(["task_cancel"]); f.serve(JSON.stringify([release]));
+  const human = await f.run(["release", "list"]);
+  expect(human.code, human.stderr).toBe(0); expect(flat(human.stdout)).toContain("0.18.0");
+  const json = await f.run(["release", "list", "--json"]);
+  expect(json.code, json.stderr).toBe(0); expect(json.stdout).toBe(JSON.stringify([release]) + "\n");
+  expect(taskCalls(f).map(r => r.op)).toEqual(["hub_release_list", "hub_release_list"]);
+});
 
 test("an invalid --color refuses BEFORE any request is sent, so a mutation never happens behind a usage error", async () => {
   const f = fixture(); f.serve(JSON.stringify(card));
