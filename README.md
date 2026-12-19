@@ -160,10 +160,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   conductor's name. `record`, `release-assign`, `train cut`, `train configure` and
   `plan-review` need a hub which announces `sdlc_person_steps`; on an older one
   (0.66.0 included) the person runs them from a terminal and a conductor on the
-  newer CLI is refused before sending, so upgrade the hub first. `accept` sends
-  its own request, which the daemon admits by its own rule. `accept-departure` is
-  admitted the same way, but the board records a departure only under the person,
-  so the person runs it from a terminal until #2309 lands. `train report` is a
+  newer CLI is refused before sending, so upgrade the hub first. `accept` and
+  `accept-departure` send their own requests. Starting in 0.67.0, the hub
+  records an instructed departure under the conductor's name for the current PR
+  head. On 0.66.0 the person records it from a terminal. `train report` is a
   console read outside the grant
   ([person steps](docs/sdlc.md#spec-acceptance-481-s1)).
   With the lifecycle on, changes under `[security]` paths need a recorded security

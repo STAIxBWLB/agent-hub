@@ -114,7 +114,9 @@ Check that only the intended managed ranges changed. Text you keep inside the ma
 
 With shared hosting, an unhandled promise rejection attributed to one project now stops only that project. An unattributed socket handler error still stops the shared host.
 
-The hub accepts AREV core contract majors 2, 3 and 4. Upgrade the hub before using a core that reports major 4. To roll back to 0.66.0, first ensure that the review core reports major 2 or 3 and that the project does not depend on `AGENTHUB_STATE_TREE` and `AGENTHUB_STATE_BASE` for state placement. The older hub does not honor those variables.
+The hub accepts AREV core contract majors 2, 3 and 4. Upgrade the hub before using a core that reports major 4. Version 0.67.0 also records an instructed plan departure under the configured conductor's name at the current PR head.
+
+Before rolling back to 0.66.0, use a review core reporting major 2 or 3. Restore a compatible `.agenthub/sdlc.toml` without the new `github_review` key. The older parser rejects the key even when set to `"required"`. Confirm where state will live because the older hub ignores `AGENTHUB_STATE_TREE` and `AGENTHUB_STATE_BASE`.
 
 `ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.67.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
@@ -128,7 +130,7 @@ Public `spec_read` rows in `ahub export --format jsonl --read-only` gain the opt
 2. Update the global CLI. For a standalone Bun install, run `bun add -g @staix/agent-hub@0.66.0`. For Suite or dotfiles, use the [matching installer](#choose-the-matching-upgrade-command). Check that `ahub version` prints `0.66.0`, then run `ahub setup` to update the shared Claude plugin. `ahub doctor` warns if the CLI or plugin is older than the running daemon.
 3. Refresh the project instructions from the project root. `ahub init` reads templates from the CLI you run. The shipped Hub and design-spec blocks changed wording and may use 4,608 B. Preview with `ahub init --dry-run`, review the changes, then apply with `ahub init --yes`. See [Refresh project instructions](#refresh-project-instructions).
 
-On a 0.66.0 hub, the configured conductor may run `ahub sdlc accept`, `accept-departure`, `record`, `release-assign`, `train` (except `report`) and `plan-review` when the person instructs it in the conductor's own ordinary session. Live-test delegation is refused. Board history names the conductor.
+With the matching 0.66.0 CLI and hub, the configured conductor may run `ahub sdlc accept`, `record`, `release-assign`, `train` (except `report`) and `plan-review` when the person instructs it in the conductor's own ordinary session. On 0.66.0 the board requires the person to record `accept-departure` from a terminal. Live-test delegation is refused. Board history names the conductor for its own steps.
 
 If the project hub still runs 0.65.0, the 0.66.0 CLI sends `record`, `release-assign`, `train configure`, `train cut` and `plan-review` as a new `step` message. The console gets `unknown SDLC operation`. The conductor gets `SDLC readback is console only`, including for `accept` and `accept-departure`. Ask the person to run the command with a 0.65.0 CLI in that project.
 
