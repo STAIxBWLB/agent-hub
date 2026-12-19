@@ -2504,6 +2504,18 @@ are quoted and marked as other agents' text. The hook runs `ahub`, so it has to
 be on the PATH Claude Code's hooks see; otherwise every edit shows a hook error
 (it never blocks). `ahub check-path <file>` prints the same list in a terminal.
 
+The hook starts a full `ahub` for every edit, about 125 ms on a Mac. With Bun
+1.5.0 or later, `ahub check-path --compile` builds it ahead of time for the
+installed package (a few seconds, about 51 MB under
+`~/.agenthub/cache/check-path-hook/`), and the hook then takes about 55 ms.
+Run it again after each `ahub upgrade`: the program is kept per package version
+and Bun build, so a new version runs from source until it is compiled. Without
+a program, inside a source checkout, or when the program is not a file you own
+that only you can change, the hook runs from source as before. A program that
+crashes ends the hook like any failed hook: it never blocks and never decides a
+permission. Delete the folder to go back to the source hook; earlier versions'
+programs stay until you do.
+
 ## Turn-free coordination
 
 A notice about an open task of its recipient (the completed-change notice and the
