@@ -26,7 +26,13 @@ test("the program's place names the package version, platform and Bun build, and
   expect(path).toContain(`1.2.3-${process.platform}-${process.arch}-bun${Bun.version}-${Bun.revision}-`);
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "../1" }));
   expect(hookProgramPath(root, {})).toBeUndefined();
-  expect(isSourceCheckout(REPO)).toBe(true);
+  expect(isSourceCheckout(root)).toBe(false);
+  mkdirSync(join(root, ".git"));
+  expect(isSourceCheckout(root)).toBe(true);
+});
+
+// A runner that copies the tree without .git has no checkout to refuse.
+test.skipIf(!existsSync(join(REPO, ".git")))("--compile refuses in a source checkout and writes nothing", () => {
   const refused = Bun.spawnSync([process.execPath, join(REPO, "src/cli/main.js"), "check-path", "--compile"], { env: { ...quiet(process.env), AGENTHUB_HOME: join(base, "home-key") }, stdout: "pipe", stderr: "pipe" });
   expect(refused.exitCode).toBe(1);
   expect(refused.stderr.toString()).toContain("source checkout");
@@ -44,9 +50,11 @@ test("the hook runs only a program no one else can swap, and a crash fails the h
   const env = { AGENTHUB_HOME: join(base, "home-trust") };
   const program = hookProgramPath(root, env)!;
   const key = dirname(program);
+  // Before Bun 1.5.0, --compile names the remedy before anything else; the hook's own checks need no compiler.
+  const refusal = (reason: string) => aot ? reason : "install Bun 1.5.0 or later";
   // A relative hub home has no program: main.js and main.ts would resolve it from different folders.
   expect(hookProgramPath(root, { AGENTHUB_HOME: "hub-home" })).toBeUndefined();
-  expect(() => compileHookProgram(root, { AGENTHUB_HOME: "hub-home" })).toThrow("absolute path");
+  expect(() => compileHookProgram(root, { AGENTHUB_HOME: "hub-home" })).toThrow(refusal("absolute path"));
   // A linked program in a private folder never runs, nor does compile accept it, wherever it points.
   const elsewhere = join(base, "shared");
   mkdirSync(elsewhere, { mode: 0o777 });
@@ -55,11 +63,11 @@ test("the hook runs only a program no one else can swap, and a crash fails the h
   mkdirSync(key, { recursive: true, mode: 0o700 });
   symlinkSync(join(elsewhere, "program"), program);
   expect(runCompiledHook(root, env)).toBeUndefined();
-  expect(() => compileHookProgram(root, env)).toThrow("would never run");
+  expect(() => compileHookProgram(root, env)).toThrow(refusal("would never run"));
   rmSync(program);
   // A group-writable key folder: compile refuses before it writes or runs anything there, and the hook ignores a program in it.
   chmodSync(key, 0o770);
-  expect(() => compileHookProgram(root, env)).toThrow("would never run");
+  expect(() => compileHookProgram(root, env)).toThrow(refusal("would never run"));
   expect(readdirSync(key)).toEqual([]);
   writeFileSync(program, "", { mode: 0o700 });
   expect(runCompiledHook(root, env)).toBeUndefined();
