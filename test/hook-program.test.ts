@@ -3,7 +3,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Board } from "../src/hub/board.ts";
-import { compileHookProgram, hookExitStatus, hookProgramPath, isSourceCheckout, runCompiledHook } from "../src/cli/hook-program.ts";
+import { compileHookProgram, hookOutcome, hookProgramPath, isSourceCheckout, runCompiledHook } from "../src/cli/hook-program.ts";
 import { realPath } from "../src/hub/project.ts";
 
 // #2336: the compiled check-path hook answers exactly as the source path does, and main.js falls back when it has no program.
@@ -34,8 +34,10 @@ test("the program's place names the package version, platform and Bun build, and
 });
 
 test("the hook runs only a program no one else can swap, and a crash fails the hook without blocking the edit", () => {
-  // A signal (null) and 2, which would block the edit in Claude Code, fail the hook with 1 as every other crash does.
-  expect([0, null, 2, 1, 137].map(hookExitStatus)).toEqual([0, 1, 1, 1, 1]);
+  // A signal (null) and 2, which would block the edit in Claude Code, fail the hook with 1 as every other crash does,
+  // and a failed run's stdout never reaches Claude Code, which would apply hook JSON even from a failed hook.
+  const json = new TextEncoder().encode(JSON.stringify({ systemMessage: "agent-hub: src/a.ts belongs to other open work:" }));
+  expect([0, null, 2, 1, 137].map((code) => hookOutcome(code, json))).toEqual([{ status: 0, stdout: json }, ...[null, 2, 1, 137].map(() => ({ status: 1, stdout: new Uint8Array() }))]);
   const root = join(base, "trust");
   mkdirSync(root);
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.2.3" }));

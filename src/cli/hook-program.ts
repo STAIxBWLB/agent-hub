@@ -3,7 +3,7 @@
 // --aot --no-compile-runtime`) into the hub home; `src/cli/main.js` runs that program for `check-path --hook` alone and
 // falls back to the source path when there is none. The program is the same code, so the hook's output, exit status
 // and CLI audit row do not change. Imports stay at node built-ins: `main.js` loads this module on every hook call.
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -38,17 +38,20 @@ export function runCompiledHook(root: string = PACKAGE_ROOT, env: NodeJS.Process
   if (isSourceCheckout(root)) return undefined;
   const program = hookProgramPath(root, env);
   if (!program || !trusted(program)) return undefined;
-  const run = Bun.spawnSync([process.execPath, "--aot-program-file", program, "check-path", "--hook"], { stdin: "inherit", stdout: "inherit", stderr: "inherit", env });
-  return hookExitStatus(run.exitCode);
+  const run = Bun.spawnSync([process.execPath, "--aot-program-file", program, "check-path", "--hook"], { stdin: "inherit", stdout: "pipe", stderr: "inherit", env });
+  const outcome = hookOutcome(run.exitCode, run.stdout);
+  for (let at = 0; at < outcome.stdout.length;) at += writeSync(1, outcome.stdout, at);
+  return outcome.status;
 }
 
 /**
- * The hook's status from the program's. The source hook always exits 0, so anything else is a crash. The program read
- * the hook's input, so the source path cannot run it again: the hook fails with 1, which Claude Code reports without
- * blocking the edit. A signal (null) and 2, which would block the edit, both become 1.
+ * The hook's status and stdout from the program's. The source hook always exits 0, so anything else is a crash. The
+ * program read the hook's input, so the source path cannot run it again: the hook fails with 1, which Claude Code
+ * reports without blocking the edit; a signal (null) and 2, which would block it, both become 1. A failed run passes
+ * on no stdout, since Claude Code applies hook JSON even from a failed hook.
  */
-export function hookExitStatus(exitCode: number | null): number {
-  return exitCode === 0 ? 0 : 1;
+export function hookOutcome(exitCode: number | null, stdout: Uint8Array): { status: number; stdout: Uint8Array } {
+  return exitCode === 0 ? { status: 0, stdout } : { status: 1, stdout: new Uint8Array() };
 }
 
 /** The program and the folders the hook made for it: each a real entry, not a link, this user's, and not group- or world-writable. */
@@ -79,11 +82,15 @@ function privateFolders(program: string): boolean {
 const BUILD_TSCONFIG = JSON.stringify({ compilerOptions: { target: "ESNext", module: "Preserve", moduleResolution: "bundler", strict: true, noCheck: true, skipLibCheck: true, allowImportingTsExtensions: true, verbatimModuleSyntax: true, resolveJsonModule: true, noEmit: true } });
 
 /** leftover: build files the cleanup could not remove; the program itself is published. */
+/** The first Bun with `build --compile --aot --no-compile-runtime` and `--aot-program-file`. */
+const AOT_BUN = "1.5.0";
+
 export type CompileResult = { program: string; built: boolean; seconds: number; leftover: string[] };
 
 // used-by: src/cli/commands/check-path.ts
 /** Builds the program and publishes it whole (temp file, smoke run, then link(2)); an existing program is kept. */
 export function compileHookProgram(root: string = PACKAGE_ROOT, env: NodeJS.ProcessEnv = process.env): CompileResult {
+  if (Bun.semver.order(Bun.version, AOT_BUN) < 0) throw new Error(`Bun ${Bun.version} cannot compile ahead of time; install Bun ${AOT_BUN} or later and rerun ahub check-path --compile`);
   const home = env.AGENTHUB_HOME?.trim();
   if (home && !isAbsolute(home)) throw new Error(`AGENTHUB_HOME must be an absolute path, not ${home}`);
   const program = hookProgramPath(root, env);
@@ -106,12 +113,18 @@ export function compileHookProgram(root: string = PACKAGE_ROOT, env: NodeJS.Proc
     const build = Bun.spawnSync([process.execPath, "build", "--compile", "--aot", "--no-compile-runtime", `--tsconfig-override=${temporary}.tsconfig.json`, join(root, "src", "cli", "main.js"), "--outfile", temporary],
       { cwd: root, env, stdout: "pipe", stderr: "pipe" });
     if (build.exitCode !== 0) throw new Error(`bun build --aot failed (exit ${build.exitCode}): ${lastLines(build.stderr.toString())}`);
+    if (!privateEntry(temporary, "file")) throw new Error(`the compiler wrote ${temporary} group- or world-writable; nothing was published`);
     smoke(temporary, root, env);
+    // ponytail: two overlapping --compile calls on one key both build (about 30 s each); link(2) publishes only one, and the other reports the program as already compiled. Upgrade path: a per-key claim file taken before the build.
+    let published = true;
     try { linkSync(temporary, program); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; } // another build published the same key first
-    if (!trusted(program)) throw unusable();
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; published = false; } // another build published the same key first
+    if (!trusted(program)) {
+      if (published) unlinkSync(program); // ours, and a folder above it changed since the check: take it back
+      throw unusable();
+    }
     // ponytail: programs of older versions stay until removed by hand (about 51 MB each); upgrade path: record the package root per key and drop keys whose root is gone.
-    result = { program, built: true, seconds: (performance.now() - started) / 1000, leftover: [] };
+    result = { program, built: published, seconds: published ? (performance.now() - started) / 1000 : 0, leftover: [] };
     return result; // the cleanup below adds to its leftover
   } finally {
     // Both removals are tried. A failed one is reported with a published program; a failed build keeps its own error.
