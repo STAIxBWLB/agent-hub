@@ -200,15 +200,17 @@ test("an unmapped native mode and a non-Qwen unmanaged policy claim no grant, an
     config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
       inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
   const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
-  const peers = ["qwen", "jcode", "fixture-stranger"].map(id => { const peer = new UnmappedPeer(id); daemon.bus.add(peer); cleanups.push(() => peer.stop()); return peer; });
+  const peers = ["qwen", "jcode", "agy", "fixture-stranger"].map(id => { const peer = new UnmappedPeer(id); daemon.bus.add(peer); cleanups.push(() => peer.stop()); return peer; });
   for (const peer of peers) await peer.start();
   const status = (await client.request({ t: "status" })).status, rows = status.peers;
   expect(rows.qwen.permissionContext).toBe("native mode unmanaged; qwen: runs its own tools; NO hub sandbox");
-  expect(rows.jcode.permissionContext).toBe(permissionBoundary("jcode", undefined, builtinProjectCatalog()));
-  expect(rows.jcode.permissionContext).toContain("native policy unmanaged");
+  // The declaration's own reason stays the row's first clause, and the boundary adds the sandbox it does not state.
+  expect(rows.jcode.permissionContext).toBe("Jcode native policy is unmanaged; no hub mode mapping; " + permissionBoundary("jcode", undefined, builtinProjectCatalog()));
+  // agy's declaration excludes its TUI from hub approval, so that form's note is the reason the row carries.
+  expect(rows.agy.permissionContext).toBe("Antigravity approves tools in its own TUI; no hub permission mode; " + permissionBoundary("agy", undefined, builtinProjectCatalog()));
   // An id no declaration covers gets no line, never a guess.
   expect("permissionContext" in rows["fixture-stranger"]).toBe(false);
-  for (const id of ["qwen", "jcode", "fixture-stranger"]) expect(rows[id].permissionContext ?? "").not.toMatch(/approves|every tool|without asking/);
+  for (const id of ["qwen", "jcode", "agy", "fixture-stranger"]) expect(rows[id].permissionContext ?? "").not.toMatch(/^(ask|ask-when-needed|never-ask): |every tool runs|write, edit and proven/);
   expect(daemon.bus.peers.get("qwen")!.state).toBe("idle"); expect(daemon.bus.queued("qwen")).toBe(0);
 });
 

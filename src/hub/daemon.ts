@@ -4851,8 +4851,12 @@ export async function startDaemon(opts: DaemonOptions) {
     const definition = definitionOf(id);
     if (!definition) return {};
     const boundary = permissionBoundary(id, declarations, adapterCatalog);
-    // A mode the hub cannot map (unmanaged, unverified native launch) makes the boundary the whole answer, and no grant is claimed (#269).
-    if (definition.permission.unmanaged) return { permissionContext: boundary };
+    // A mode the hub cannot map (unmanaged, unverified native launch) makes the declaration's own reason the whole grant, and no grant is claimed
+    // (#269). A form that reason excludes from hub approval states that form's note there instead, so the row repeats the declaration (#2274).
+    if (definition.permission.unmanaged) {
+      const formNote = definition.permission.unmanagedForms?.includes(peer?.form ?? "tui") ? definition.permission.unmanagedNote : undefined;
+      return { permissionContext: `${formNote ?? definition.permission.unmanaged}; ${boundary}` };
+    }
     // #2274: a form the declaration excludes from hub approval keeps its own policy, so the configured mode is not in force there. Claiming
     // its grant would read as hub approval while the native surface may auto-approve unseen; the declaration's own note says who approves.
     if (definition.permission.unmanagedForms?.includes(peer?.form ?? "tui"))

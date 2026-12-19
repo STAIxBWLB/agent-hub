@@ -24,10 +24,11 @@ export function permissionDefaults(value: unknown, instances?: KindMap, catalog?
 export function permissionBoundary(peer: string, instances: KindMap | undefined, catalog: ProjectAdapterCatalog): string {
   const definition = catalog.definitionOf(peer, instances);
   // An unmanaged native policy says nothing about where the tools run, so the sandbox the declaration does claim is named (#2274).
+  // The policy state itself is the declaration's own reason, which its caller prints above this boundary.
   if (definition?.permission.unmanaged)
     return definition.trust.hubSandboxed
-      ? `${peer}: native policy unmanaged; inside hub sandbox, path guard and denylist; approvals belong to its native tools`
-      : `${peer}: native policy unmanaged; NO hub sandbox; approvals belong to its native tools`;
+      ? `${peer}: inside hub sandbox, path guard and denylist; approvals belong to its native tools`
+      : `${peer}: NO hub sandbox; approvals belong to its native tools`;
   if (definition?.trust.hubSandboxed) return `${peer}: inside hub sandbox, path guard and denylist`;
   if (definition?.transport === "claude-channel" || definition?.transport === "codex-appserver") return `${peer}: native vendor bounds; no hub sandbox`;
   return `${peer}: runs its own tools; NO hub sandbox`;
@@ -37,6 +38,9 @@ export function permissionGrant(peer: string, mode: PermissionMode, instances?: 
   const definition = (catalog?.definitionOf ?? definitionOf)(peer, instances);
   const grant = definition?.permission.grants?.[mode];
   if (grant !== undefined) return grant;
+  // A declaration that maps this mode to a native one but states no grant keeps that mode as the decider: a mode id is not a
+  // policy, so the hub claims nothing for it (#2274).
+  if (definition?.permission.genericAcp) return "the configured native mode decides what runs without asking; no hub grant is declared";
   if (mode === "ask") return "every write, edit and shell command asks";
   // The fallback may only claim the hub sandbox where the declaration claims it too (#2274).
   if (mode === "never-ask")

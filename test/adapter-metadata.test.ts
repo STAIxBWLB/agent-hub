@@ -84,9 +84,13 @@ test("#2274 permission text claims the hub sandbox only where the declaration it
   const declared = (definition: AdapterDefinition): ProjectAdapterCatalog => ({ ...real, definitionOf: () => definition });
   const unmanaged = "native policy unmanaged; no configured permission map";
   expect(permissionBoundary("print-fixture", undefined, declared({ ...pi, permission: { unmanaged }, trust: { onPrem: false, hubSandboxed: true } })))
-    .toBe("print-fixture: native policy unmanaged; inside hub sandbox, path guard and denylist; approvals belong to its native tools");
+    .toBe("print-fixture: inside hub sandbox, path guard and denylist; approvals belong to its native tools");
   expect(permissionBoundary("unmanaged-fixture", undefined, declared({ ...pi, permission: { unmanaged }, trust: { onPrem: false, hubSandboxed: false } })))
-    .toBe("unmanaged-fixture: native policy unmanaged; NO hub sandbox; approvals belong to its native tools");
+    .toBe("unmanaged-fixture: NO hub sandbox; approvals belong to its native tools");
+  // A module that maps a hub mode to a native one but declares no grant keeps that mode as the decider: a mode id is not a policy, so
+  // no hub grant is claimed for it and the fallback may not borrow one.
+  const mapped = declared({ ...pi, permission: { genericAcp: { modes: { ask: "low", "ask-when-needed": "mid", "never-ask": "high" } } }, trust: { onPrem: false, hubSandboxed: false } });
+  expect(permissionGrant("mapped-fixture", "ask-when-needed", undefined, mapped)).toBe("the configured native mode decides what runs without asking; no hub grant is declared");
   const unsandboxed = declared({ ...pi, permission: {}, trust: { onPrem: false, hubSandboxed: false } });
   expect(permissionGrant("bare-fixture", "never-ask", undefined, unsandboxed)).toBe("every tool runs without asking, with no hub sandbox or path guard");
   expect(permissionGrant("bare-fixture", "never-ask", undefined, declared({ ...pi, permission: {}, trust: { onPrem: false, hubSandboxed: true } }))).toBe("every tool runs without asking, inside the hub sandbox and path guard");

@@ -985,14 +985,15 @@ export class AcpPeer extends BasePeer {
       if (msg.params?.sessionId === this.sessionId && ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"].includes(u?.sessionUpdate)) this.acknowledgeModel();
       this.promptActivity = true;
       this.acceptDelivery();
-      this.updateWatch(u);
+      // #2274: a tool_call naming a call a closed turn left unfinished is that turn's late frame. The frame goes to neither the
+      // watch nor the status, so the check sits above both; ACP carries no turn id, and the open call is the only id that names it.
+      const late = u?.sessionUpdate === "tool_call" && typeof u?.toolCallId === "string" && this.staleCalls.has(u.toolCallId);
+      if (!late) this.updateWatch(u);
       if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") this.chunks.push(u.content.text);
       // The permission request that follows may carry no `rawInput` (Kimi 2.0.1 does not), and then the
       // console would be asked to approve a bare tool name. Keep what the call said it would run (issue #31).
       // Kimi 2.1.1 sends no rawInput before the answer either: the argument JSON streams as content text (issue #72).
       else if ((u?.sessionUpdate === "tool_call" || u?.sessionUpdate === "tool_call_update") && typeof u.toolCallId === "string") {
-        // #2274: a tool_call naming a call a closed turn left unfinished is that turn's late frame, so it is not credited to this turn.
-        const late = u.sessionUpdate === "tool_call" && this.staleCalls.has(u.toolCallId);
         if (!late && this.activityKinds && typeof this.sessionId === "string" && msg.params?.sessionId === this.sessionId && u.sessionUpdate === "tool_call" && u.status !== "completed" && u.status !== "failed")
           this.onActivity?.(nativeActivity(this.activityKinds, u.kind), this.busyGeneration);
         // A new call starts clean, so a reused id can never show the arguments or identity of the call before it.
