@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import { permissionBoundary, permissionGrant } from "../src/hub/permission-mode.ts";
+import { permissionGrant } from "../src/hub/permission-mode.ts";
 import { peerStyle } from "../src/ui/peer-palette.ts";
 import type { PeerAdapter } from "../src/hub/peers.ts";
-import { ADAPTERS, createProjectAdapterCatalog } from "../src/adapters/registry.ts";
-import type { AdapterDefinition, ProjectAdapterCatalog } from "../src/adapters/registry-types.ts";
+import { ADAPTERS } from "../src/adapters/registry.ts";
 
 // Independent baseline: permissionGrant in 4bcf62fa:src/hub/permission-mode.ts, before registry delegation.
 const LEGACY_GRANTS = {
@@ -75,26 +74,6 @@ test("#625 registry metadata retains quota exemptions, watch and existing palett
     expect(def.display.palette.bg).toBe(def.kind === "agy" ? "#f1effa" : "transparent");
     expect(def.capabilities?.manifest).toBeUndefined();
   }
-});
-
-// #2274: the sandbox sentence a person reads is the sandbox the declaration claims. Configured print is unmanaged and sandboxed at once, so the
-// unmanaged branch used to print "NO hub sandbox" for the one declaration that runs inside it.
-test("#2274 permission text claims the hub sandbox only where the declaration itself claims it", () => {
-  const real = createProjectAdapterCatalog(), pi = real.definitionOf("pi")!;
-  const declared = (definition: AdapterDefinition): ProjectAdapterCatalog => ({ ...real, definitionOf: () => definition });
-  const unmanaged = "native policy unmanaged; no configured permission map";
-  expect(permissionBoundary("print-fixture", undefined, declared({ ...pi, permission: { unmanaged }, trust: { onPrem: false, hubSandboxed: true } })))
-    .toBe("print-fixture: inside hub sandbox, path guard and denylist; approvals belong to its native tools");
-  expect(permissionBoundary("unmanaged-fixture", undefined, declared({ ...pi, permission: { unmanaged }, trust: { onPrem: false, hubSandboxed: false } })))
-    .toBe("unmanaged-fixture: NO hub sandbox; approvals belong to its native tools");
-  // A module that maps a hub mode to a native one but declares no grant keeps that mode as the decider: a mode id is not a policy, so
-  // no hub grant is claimed for it and the fallback may not borrow one.
-  const mapped = declared({ ...pi, permission: { genericAcp: { modes: { ask: "low", "ask-when-needed": "mid", "never-ask": "high" } } }, trust: { onPrem: false, hubSandboxed: false } });
-  expect(permissionGrant("mapped-fixture", "ask-when-needed", undefined, mapped)).toBe("the configured native mode decides what runs without asking; no hub grant is declared");
-  expect(permissionGrant("mapped-fixture", "never-ask", undefined, mapped)).toBe("the configured native mode decides what runs without asking; no hub grant is declared");
-  const unsandboxed = declared({ ...pi, permission: {}, trust: { onPrem: false, hubSandboxed: false } });
-  expect(permissionGrant("bare-fixture", "never-ask", undefined, unsandboxed)).toBe("every tool runs without asking, with no hub sandbox or path guard");
-  expect(permissionGrant("bare-fixture", "never-ask", undefined, declared({ ...pi, permission: {}, trust: { onPrem: false, hubSandboxed: true } }))).toBe("every tool runs without asking, inside the hub sandbox and path guard");
 });
 
 test("#625 registry native session readers use adapter metadata without a peer-kind cast", () => {

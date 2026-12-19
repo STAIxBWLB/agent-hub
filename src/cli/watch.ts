@@ -20,8 +20,7 @@ export interface WatchClient {
 /**
  * #2274: the live facts `ahub status` shows, read from the status reply this view already asks for and rendered by the same rules. A turn's own
  * clock sits beside its last observed activity, so a quiet turn reads as unknown rather than as a proved stall and a queued wait keeps its own
- * row; the permission line names what the mode grants and the boundary the hub cannot see past. None of this subscribes to a second source,
- * counts as progress or triggers anything: watch stays a reader.
+ * row. None of this subscribes to a second source, counts as progress or triggers anything: watch stays a reader.
  */
 function watchFacts(row: Record<string, any>, now: number): string[] {
   const facts: string[] = [];
@@ -32,7 +31,6 @@ function watchFacts(row: Record<string, any>, now: number): string[] {
   }
   if (typeof row.approvalWaitingSince === "number") facts.push(`approval waiting ${relative(row.approvalWaitingSince, now)}`);
   if (typeof row.oldestQueuedAt === "number") facts.push(`work queued ${relative(row.oldestQueuedAt, now)}`);
-  if (typeof row.permissionContext === "string" && row.permissionContext) facts.push(row.permissionContext);
   return facts;
 }
 /** This view only watches and reads status. No prompt, permission or command request exists here. */

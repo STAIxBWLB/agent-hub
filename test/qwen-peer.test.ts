@@ -1,7 +1,6 @@
 import { COMPAT } from "../src/adapters/compat.ts";
 import { QWEN_DEFINITION } from "../src/adapters/definitions/qwen.ts";
 import { createProjectAdapterCatalog as builtinProjectCatalog } from "../src/adapters/registry.ts";
-import type { StartForm } from "../src/adapters/registry-types.ts";
 import { crashPlan, writeSessions } from "../src/hub/crash.ts";
 import { afterEach, expect, test, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,8 +15,6 @@ import { launcherPreview } from "../src/cli/preview.ts";
 import { roleContract, DEFAULT_ROLES } from "../src/hub/hub-tools.ts";
 import { classifyPeerCommand } from "../src/cli/identity.ts";
 import { peerRosterConfig, rosterAllows } from "../src/hub/roster.ts";
-import { BasePeer } from "../src/hub/peers.ts";
-import { renderStatus, renderStatusDefault } from "../src/cli/output.ts";
 import { untilExpectDiagnosticTries300Sleep10P1 as until } from "./helpers/until.ts";
 
 const FAKE = [process.execPath, join(import.meta.dir, "fakes/acp-server.ts"), "--agent-name", "qwen-code", "--agent-version", "0.25.0", "--modes", "default,auto-edit,yolo"];
@@ -145,146 +142,4 @@ test("Qwen help, preview and startup failure name every receipt-verified version
   for (const version of COMPAT.qwen.verified) {
     expect(help).toContain(version); expect(identity).toContain(version); expect(result.error).toContain(version);
   }
-});
-
-
-const statusText = (resources: Parameters<typeof renderStatus>[0]) => [renderStatusDefault, renderStatus]
-  .map(render => render(resources).flat().map(span => span.text).join("\n").replace(/\s+/g, " "));
-class UnmappedPeer extends BasePeer {
-  constructor(id: string, readonly permissionModeState: "unmanaged" = "unmanaged") { super(id); }
-  async start() { this.setState("idle"); }
-  async stop() { this.setState("offline"); }
-  async deliver() { this.setState("busy"); }
-}
-
-// #2274 AC3: what a mode lets Qwen do without asking, read beside the boundary the hub cannot see past, before a long turn is left unattended.
-test("Qwen status names each mode's native grant and the missing hub sandbox without approving or changing anything (#2274)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "qwen-permission-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-  const stateDir = join(root, "state"), record = join(root, "modes"); mkdirSync(join(root, ".agenthub")); mkdirSync(stateDir);
-  writeFileSync(join(root, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: false } }));
-  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-    config: { ...DEFAULT_CONFIG, qwen_cmd: [...FAKE, "--mode-ack-record", record],
-      memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
-  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
-  expect((await client.request({ t: "settings_set", key: "roster.qwen", value: true })).ok).toBe(true);
-  expect((await client.request({ t: "start", peer: "qwen" })).ok).toBe(true);
-  await until(() => daemon.bus.peers.get("qwen")?.state === "idle", () => readFileSync(join(stateDir, "hub.log"), "utf8"));
-  const acked = () => existsSync(record) ? readFileSync(record, "utf8") : "";
-  const modes = [["ask", "every write, edit and shell command asks"], ["ask-when-needed", "Qwen auto-edit approves file edits; shell commands ask"],
-    ["never-ask", "Qwen yolo approves every tool"]] as const;
-  for (const [mode, grant] of modes) {
-    // never-ask is the one mode the console applies only on the person's confirmation.
-    expect((await client.request({ t: "permission", peer: "qwen", mode, confirmed: true })).permissionMode).toBe(mode);
-    const before = acked(), queued = daemon.bus.queued("qwen");
-    const status = (await client.request({ t: "status" })).status, row = status.peers.qwen;
-    // Inspection alone: no native mode change, no delivery, no process change.
-    expect(acked()).toBe(before); expect(daemon.bus.queued("qwen")).toBe(queued);
-    expect(daemon.bus.peers.get("qwen")!.state).toBe("idle");
-    expect(row.permissionMode ?? "ask").toBe(mode);
-    expect(row.permissionContext).toStartWith(`${mode}: ${grant}`);
-    expect(row.permissionContext).toContain("qwen: runs its own tools; NO hub sandbox");
-    for (const text of statusText(status)) {
-      expect(text).toContain("permission boundary");
-      expect(text).toContain(`${mode}: ${grant}`);
-      expect(text).toContain("NO hub sandbox");
-    }
-  }
-  expect((await client.request({ t: "peer_stop", peer: "qwen" })).ok).toBe(true);
-});
-
-// #2274 AC3: a mode the hub cannot map claims no grant, and a peer outside Qwen is the control.
-test("an unmapped native mode and a non-Qwen unmanaged policy claim no grant, and an undeclared peer gets no line (#2274)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "qwen-unmapped-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-  const stateDir = join(root, "state");
-  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
-      inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
-  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
-  const peers = ["qwen", "jcode", "agy", "fixture-stranger"].map(id => { const peer = new UnmappedPeer(id); daemon.bus.add(peer); cleanups.push(() => peer.stop()); return peer; });
-  for (const peer of peers) await peer.start();
-  const status = (await client.request({ t: "status" })).status, rows = status.peers;
-  expect(rows.qwen.permissionContext).toBe("native mode unmanaged; qwen: runs its own tools; NO hub sandbox");
-  // The declaration's own reason stays the row's first clause, and the boundary adds the sandbox it does not state.
-  expect(rows.jcode.permissionContext).toBe("Jcode native policy is unmanaged; no hub mode mapping; " + permissionBoundary("jcode", undefined, builtinProjectCatalog()));
-  // agy's declaration excludes its TUI from hub approval, so that form's note is the reason the row carries.
-  expect(rows.agy.permissionContext).toBe("Antigravity approves tools in its own TUI; no hub permission mode; " + permissionBoundary("agy", undefined, builtinProjectCatalog()));
-  // An id no declaration covers gets no line, never a guess.
-  expect("permissionContext" in rows["fixture-stranger"]).toBe(false);
-  for (const id of ["qwen", "jcode", "agy", "fixture-stranger"]) expect(rows[id].permissionContext ?? "").not.toMatch(/^(ask|ask-when-needed|never-ask): |every tool runs|write, edit and proven/);
-  expect(daemon.bus.peers.get("qwen")!.state).toBe("idle"); expect(daemon.bus.queued("qwen")).toBe(0);
-});
-
-// #2274 AC3: Kimi's default TUI is a form its declaration excludes from hub approval, so the configured mode is not in force there and the row
-// repeats the declaration's own note. The headless form is a turn the hub does start, so it keeps the configured mode's grant.
-test("a form the declaration excludes from hub approval names its own policy instead of a hub grant (#2274)", async () => {
-  class FormPeer extends BasePeer {
-    form: StartForm | undefined = "tui";
-    readonly pullOnly = true;
-    async start() { this.setState("idle"); }
-    async stop() { this.setState("offline"); }
-    async deliver() { this.setState("busy"); }
-  }
-  const root = mkdtempSync(join(tmpdir(), "kimi-form-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-  const stateDir = join(root, "state");
-  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
-      inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
-  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
-  const peer = new FormPeer("kimi"); daemon.bus.add(peer); cleanups.push(() => peer.stop());
-  await peer.start();
-  const boundary = permissionBoundary("kimi", undefined, builtinProjectCatalog());
-  const status = async () => (await client.request({ t: "status" })).status;
-  const tui = (await status()).peers.kimi;
-  expect(tui.permissionContext).toBe("Kimi approves tools and selects its permission mode in its own TUI; no hub permission mode; " + boundary);
-  // The configured mode's grant would read as hub approval of a surface that approves on its own, so it is absent from both the row and its rendering.
-  expect(tui.permissionContext).not.toContain("ask");
-  for (const text of statusText(await status())) {
-    expect(text).toContain("no hub permission mode");
-    expect(text).not.toContain("Kimi asks as it does on its own");
-  }
-  peer.form = "headless";
-  const headless = (await status()).peers.kimi;
-  expect(headless.permissionContext).toBe(`ask: ${permissionGrant("kimi", "ask", undefined, builtinProjectCatalog())}; ${boundary}`);
-  // Inspection changed no native mode, no delivery and no process state.
-  expect(peer.state).toBe("idle"); expect(daemon.bus.queued("kimi")).toBe(0);
-});
-
-// #2274 AC3: the mode says how often the hub asks, not what happens when nothing can. An unattended hub run answers the requests it would raise
-// without a person, so the row names that beside the mode it overrides instead of reporting only the mode's grant.
-test("an unattended hub run says so beside the mode it overrides (#2274)", async () => {
-  class HeadlessPeer extends BasePeer {
-    readonly form: StartForm = "headless";
-    readonly pullOnly = true;
-    async start() { this.setState("idle"); }
-    async stop() { this.setState("offline"); }
-    async deliver() { this.setState("busy"); }
-  }
-  const root = mkdtempSync(join(tmpdir(), "kimi-unattended-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-  const stateDir = join(root, "state");
-  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, unattended: true,
-    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
-      inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
-  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
-  const peer = new HeadlessPeer("kimi"); daemon.bus.add(peer); cleanups.push(() => peer.stop());
-  await peer.start();
-  const boundary = permissionBoundary("kimi", undefined, builtinProjectCatalog());
-  const grant = `ask: ${permissionGrant("kimi", "ask", undefined, builtinProjectCatalog())}`;
-  expect((await client.request({ t: "status" })).status.peers.kimi.permissionContext)
-    .toBe(`${grant}; this hub run is unattended, so approval requests it would raise are answered automatically; ${boundary}`);
-});
-
-// #2274 AC3: the automatic answer is a fact about the hub, so a policy the hub cannot map names it too. A form that approves in its own surface
-// raises no request for the hub to answer, so there the declaration's note stays the whole line.
-test("an unattended hub run names the automatic answer beside a policy the hub cannot map (#2274)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "unmanaged-unattended-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-  const stateDir = join(root, "state");
-  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, unattended: true,
-    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
-      inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
-  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
-  const peers = ["jcode", "agy"].map(id => { const peer = new UnmappedPeer(id); daemon.bus.add(peer); cleanups.push(() => peer.stop()); return peer; });
-  for (const peer of peers) await peer.start();
-  const rows = (await client.request({ t: "status" })).status.peers;
-  expect(rows.jcode.permissionContext).toBe("Jcode native policy is unmanaged; no hub mode mapping; this hub run is unattended, so approval requests it would raise are answered automatically; " + permissionBoundary("jcode", undefined, builtinProjectCatalog()));
-  expect(rows.agy.permissionContext).toBe("Antigravity approves tools in its own TUI; no hub permission mode; " + permissionBoundary("agy", undefined, builtinProjectCatalog()));
 });

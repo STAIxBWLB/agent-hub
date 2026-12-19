@@ -62,11 +62,11 @@ test("watch renderer wraps Korean text at 80/120 columns and refuses terminal/he
   expect(renderActivity("kimi", { ...item, kind: "thought" }, 80, true, true)).toEqual([]);
 });
 
-test("watch separates an active turn, a silent turn, queued work and a confirmed approval wait, and names the permission boundary (#2274)", async () => {
+test("watch separates an active turn, a silent turn, queued work and a confirmed approval wait (#2274)", async () => {
   // One fixed clock, handed to every renderer including `attachWatch`, so no wall-clock reading sits between the fixture and the assertion.
   const now = 1_700_000_000_000;
   const rows: Record<string, unknown>[] = [
-    { state: "busy", turnStartedAt: now - 3_650_000, activity: { kind: "shell", since: now - 61_000 }, oldestQueuedAt: now - 900_000, permissionContext: "never-ask: every tool without asking; qwen: runs its own tools; NO hub sandbox" },
+    { state: "busy", turnStartedAt: now - 3_650_000, activity: { kind: "shell", since: now - 61_000 }, oldestQueuedAt: now - 900_000 },
     { state: "busy", turnStartedAt: now - 3_650_000, oldestQueuedAt: now - 900_000 },
     { state: "busy", turnStartedAt: now - 3_650_000, approvalWaitingSince: now - 300_000 },
   ];
@@ -81,21 +81,18 @@ test("watch separates an active turn, a silent turn, queued work and a confirmed
   // A turn's clock sits beside its last observed activity, and a queued wait keeps its own row, so queue age never reads as a turn's age.
   expect(printed[0]).toContain("active turn 1h00m ago; last observed shell 1m ago");
   expect(printed[0]).toContain("work queued 15m ago");
-  expect(printed[0]).toContain("NO hub sandbox");
   // A silent turn is unknown, not a proved stall: no activity row is inherited from anything, and no stall verdict is printed.
   expect(printed[1]).toContain("active turn 1h00m ago; last activity unknown");
   expect(printed[1]).not.toMatch(/stall|stuck|hung/i);
   // A confirmed approval wait is its own timestamp rather than a count or a turn age.
   expect(printed[2]).toContain("approval waiting 5m ago");
   expect(printed[2]).not.toContain("last observed");
-  expect(printed[2]).not.toContain("NO hub sandbox");
   // The same rows reach both status renderers, so the four clocks read apart there too and not only in `ahub watch`.
   const status = (row: Record<string, unknown>) => renderStatus({ peers: { qwen: row } }, 200, now).map(line => paint(line, false)).join("\n");
   const facts = (row: Record<string, unknown>) => renderStatusDefault({ peers: { qwen: row } }, 200, now).map(line => paint(line, false)).join("\n");
   expect(status(rows[0]!)).toContain("1h00m ago; last observed shell 1m ago");
   expect(status(rows[0]!)).toContain("oldest queued");
   expect(status(rows[0]!)).toContain("15m ago");
-  expect(status(rows[0]!)).toContain("NO hub sandbox");
   expect(status(rows[1]!)).toContain("1h00m ago; last activity unknown");
   expect(status(rows[1]!)).not.toMatch(/stall|stuck|hung/i);
   expect(status(rows[2]!)).toContain("approval waiting");

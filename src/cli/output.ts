@@ -417,7 +417,6 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     if (typeof p.reviewerUnavailable === "string" && p.reviewerUnavailable) out.push(...detail("reviewer", flat(p.reviewerUnavailable), columns, "failure")); // #722: the cause class, never a path
     if (p.ownerIsolationNote) out.push(...detail("owner isolation", p.ownerIsolationNote, columns, "attention"));
     if (p.permissionNote) out.push(...detail("permission", p.permissionNote, columns, "muted"));
-    if (typeof p.permissionContext === "string" && p.permissionContext) out.push(...detail(`${id} permission boundary`, p.permissionContext, columns, "muted")); // #2274 AC3: the mode's grant and the native boundary, so auto-approval is readable before a turn is left unattended
     if (typeof p.preset?.id === "string" && (p.preset.status === "verified" || p.preset.status === "untested")) out.push(...detail("preset", `${p.preset.id} (${p.preset.status})`, columns, p.preset.status === "verified" ? "muted" : "attention")); // #1809
     if (typeof p.statusNotice?.message === "string" && p.statusNotice.message) out.push(...detail("status notice", p.statusNotice.message, columns, "attention"));
     if (p.refusedHello && typeof p.refusedHello.at === "number") out.push(...detail("refused hello", `${refusedHelloText(p.refusedHello)}; the owned launch is serving, so ${id} is not detached`, columns, "attention")); // #1795
@@ -568,11 +567,9 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
     if (Array.isArray(p.capableRoles)) facts.push(["capable roles", p.capableRoles.join(", ") || "none"]);
     if (p.catalogRoles && Array.isArray(p.catalogRoles.value) && p.catalogRoles.value.length) facts.push(["catalog roles", p.catalogRoles.value.join(", ")]);
     if (typeof p.oldestQueuedAt === "number") facts.push(["oldest queued", relative(p.oldestQueuedAt, now)]);
-    // #2274 AC1/AC3: the turn's clock beside its last observed activity, its approval wait, and the mode's grant plus the boundary the hub
-    // cannot see past, so an operator reads a long active turn and native auto-approval before leaving it unattended.
+    // #2274 AC1: the turn's clock beside its last observed activity, and its approval wait, so an operator reads a long active turn apart from a silent one.
     if (typeof p.turnStartedAt === "number") facts.push(["active turn", turnProgressText(p, now)]);
     if (typeof p.approvalWaitingSince === "number") facts.push(["approval waiting", relative(p.approvalWaitingSince, now)]);
-    if (typeof p.permissionContext === "string" && p.permissionContext) facts.push(["permission boundary", p.permissionContext]);
     if (!facts.length) continue;
     report.append([[{ text: `  ${id}`, tone: peerTone(id) }]]).kv(facts, 4);
   }

@@ -166,8 +166,7 @@ test("stopped session roles cannot abbreviate guidance queued for a differently 
 
 test("role visibility preserves legacy peer status shape and uses separate metadata (#295)", async () => {
   const f=await fixture(); const status=(await f.client.request({t:"status"})).status;
-  // #2274: the row also carries the effective permission boundary, so role metadata stays the only thing that moved out of it.
-  expect(status.peers.codex).toEqual({state:"idle",queued:0,permissionContext:"ask: the session's own approval policy applies again; codex: native vendor bounds; no hub sandbox"});
+  expect(status.peers.codex).toEqual({state:"idle",queued:0});
   expect(status.roleInfo.codex.flowRoles).toEqual(["implementer"]);
   expect(status.roleInfo.codex.catalogRoles.pending).toEqual(["backend-engineer"]);
 });
