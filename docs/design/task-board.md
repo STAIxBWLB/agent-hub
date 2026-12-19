@@ -100,6 +100,14 @@ The task board is the shared record of work and its authority, not a transcript 
 
 ## Authority and state
 
+The dedicated `accept-departure` control operation (#2309) records either the
+person or the one configured conductor acting on the person's instruction.
+Tasks checks the live session, public turn, roster and role through the final
+head read. A non-person write consumes a one-use receipt object at the board.
+The stored generation authenticates the actor, task incarnation, history
+position and evidence for the current host lifetime. Replaying a history
+row or adding an attribution flag cannot authorize another departure.
+
 Pi's bounded step-ceiling continuations (#1447 T1/T2) preserve task ownership
 until their configured allowance is exhausted. Exhaustion records `step_limit`
 with the ceiling class, steps and continuations used; ordinary model/transport
@@ -190,6 +198,16 @@ Untouched returns may atomically update `reserved` while moving eligible propose
 
 **Plan review across pulls (#2288).** The board keeps every planning revision. A review survives a continuous sequence of release-only edits, planner or automatic pulls and the hub's untouched returns after capacity declines. A pull must record `backlog pulled`, `pull: true` and only the reservation field. A return must record `backlog returned untouched` by the hub, change only the reservation and immediately follow a capacity decline for the owner of the pulled card. The prior reservation must match that owner. An explicit reservation edit, including one on a manual return, requires a fresh review. So do gaps, mixed edits and uncertain provenance. The same proof runs after restart. It leaves spec acceptance, cost scope, issue freshness, decline exclusions and offer holds to their own checks.
 
+## Instructed task decisions (#2252)
+
+| Form | Authority | Recorded actor |
+| --- | --- | --- |
+| `ahub task claim 7 1 supported` in a terminal | Person using the ordinary console command | Person |
+| `/agent-hub:ahub run task claim 7 1 supported` in a project with a conductor | Person typing the exact command in the configured conductor's managed session | Conductor, with receipt and local execution ID |
+| Direct peer call to `claim_verdict` | Refused even for the conductor | No write |
+
+The daemon binds the confirmed operands to the current project and session. A board change during the transcript read requires a fresh instruction because the target is still unknown during that read. The conductor cannot judge its own task or private work. The writer checks the task incarnation, flow revision, filed commit, ordered claim list, slot, verdict and live authority. The decision is a quiet history entry. It confers no review, planning, assignment or cancellation authority. The existing instructed path without a configured conductor and ordinary intent commands retain their prior checks.
+
 ## Cross-project handoff authority (#2252)
 
 A person can create and sync handoffs in a terminal. A configured planner independently uses the `hub_task_handoff` tool to create a proposal. A planner role alone gives no CLI write or manual sync. The ordinary tool gains no conductor-only authority.
@@ -200,7 +218,7 @@ A person can create and sync handoffs in a terminal. A configured planner indepe
 | `ahub task handoff --project /work/dev/other implement Raise the amem pin` | Configured conductor with a matching exact instruction | `task handoff`, originating peer and receipt. The target creates its own proposal and records the origin |
 | `ahub task handoff --sync` | Configured conductor with a separate exact instruction | `task handoff sync`, originating peer and receipt |
 
-For each write the person types `/agent-hub:ahub run` followed by the command above without the leading `ahub` in the conductor's managed Claude session. The daemon screens and consumes that exact instruction once. It binds the origin, session, operation, resolved destination and all operands. A sync covers the eligible outgoing rows present at admission. Each dispatch and retry checks authority and privacy again. Once sent, the target owns the result. A lost answer can still be reconciled by key. A task, peer message, file or review cannot authorize these effects. Other task and backlog decisions keep their existing authority.
+For each write the person types `/agent-hub:ahub run` followed by the command above without the leading `ahub` in the conductor's managed Claude session. The daemon screens and consumes that exact instruction once. It binds the origin, session, operation, resolved destination and all operands. Only leading and trailing presentation flags are excluded from operand matching. A sync covers the eligible outgoing rows present at admission. A missing or private source blocks instructed sync without exposing the row. The 20-second response limit ends further instructed dispatch. The person can start a separate sync in the origin terminal. Each dispatch and retry checks authority and privacy again. Once sent, the target owns the result. A lost answer can still be reconciled by key. A task, peer message, file or review cannot authorize these effects. Other task and backlog decisions keep their existing authority.
 
 ## Source-backed plans and request intake
 
@@ -236,7 +254,7 @@ new verdict. Advise reports missing reasons and saves the verdict. Enforce
 requires a reason before a verdict can save. A reasoned reopening after
 person acceptance produces a person notice (#1657).
 
-A verdict bound to a head is recorded in the AREV ledger (`src/hub/review-ledger.ts`, through the core's `recordReview` and `resolveFinding`): reviewer and model family, implementer, findings as filed, coverage (a unit the verdict did not account for is recorded as skipped), `compliance:unmet-<slug>` blocking findings for unmet items and `compliance:changes-requested` for a rejection with neither. An open finding filed without a rationale keeps the text, path and anchor of the newest earlier record of the same id in that PR's thread; with no earlier description the verdict is refused before any write and names the id, so the next review round never reads a finding it cannot verify (#2143). A later disposition of a recorded finding is an AREV resolution. A private task, a private turn, a withheld verdict and a subject with a withheld path write nothing. `hub_task_show` says `arev gate` will not pass the head for a private task, and a subject with a withheld path is a skip with one notice, never retried. An approval at a head the hub rejected before resolves that rejection's blocking findings the approval no longer carries. A failed write leaves the verdict on the board, prints one notice with the cause and is retried, once, by the task's next verdict.
+A verdict bound to a head is recorded in the AREV ledger (`src/hub/review-ledger.ts`, through the core's `recordReview` and `resolveFinding`): reviewer and model family, implementer, findings as filed, coverage (a unit the verdict did not account for is recorded as skipped), `compliance:unmet-<slug>` blocking findings for unmet items and `compliance:changes-requested` for a rejection with neither. An open finding filed without a rationale keeps the text, path and anchor of the newest earlier record of the same id in that PR's thread; with no earlier description the verdict is refused before any write and names the id, so the next review round never reads a finding it cannot verify (#2143). On contracts 2 and 3 a later disposition of a recorded finding is an AREV resolution. On contract 4 a peer approval on a numbered PR answers open blockers with evidence in its own record (#2315). A person's approval of an existing review uses the effective state of findings in that record and appends resolutions for dropped blockers. On retry, the latest resolution in the thread takes precedence over an earlier recorded answer. An open downgrade to advisory or pre-existing leaves the original blocker in effect. The hub replays only that PR's records and nondelegated resolutions. It carries omitted blockers as `fixed` and preserves explicit `fixed` or `false_positive` answers without a second resolution. A private task, a private turn, a withheld verdict and a subject with a withheld path write nothing. `hub_task_show` says `arev gate` will not pass the head for a private task, and a subject with a withheld path is a skip with one notice, never retried. On contract 4 a core refusal of an approval raises `LedgerRefusal` before the board verdict. The task stays in review and the reviewer gets the finding IDs and next step. Other write failures retain the board verdict, print one notice with the cause and retry once at the next verdict.
 
 A test card that verifies an open high-risk change at its exact PR, branch and head has no change paths to compare against that PR (#2322). The two owners must differ. The hub derives this relationship from the live filings and keeps the recorded tier. The verifier needs a reviewer. Approval of the same head preserves this rule for other verification cards already filed against it. Only approval of the verifier satisfies the extra obligation on the original change. Independent test changes retain their own plan and risk checks. Approval of the verifier never triggers a merge. A high-risk test card without its own change plan cannot serve as the target of a merge command, even after the original task is withdrawn.
 

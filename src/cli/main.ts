@@ -18,9 +18,10 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, re
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { replaceProcess } from "./replace-process.ts";
+import { personStepForm, personStepRequest, stepReplyLost } from "./sdlc-step.ts";
 import { retryLaunchConnect, ControlClient, readControl } from "../hub/control-client.ts";
 import { loadConfig } from "../hub/config.ts";
-import { hubHome, projectContext, projectRoot, realPath } from "../hub/project.ts";
+import { hubHome, projectContext, projectRoot, realPath, withDeclaredState } from "../hub/project.ts";
 import { Registry, registeredProjects, type Project } from "../hub/registry.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 import { launcherPreview } from "./preview.ts";
@@ -126,12 +127,12 @@ try {
   if (argv[0] === "launch-line") selected = (await import("./launch-line-project.ts")).launchLineProject(selector);
   else if (selector) {
     const projects = registeredProjects();
-    {
-      const known = projects.find((p) => p.id === selector);
-      const context = known ?? projectContext(selector, {});
-      const registered = known ?? projects.find((p) => p.root === context.root);
-      selected = registered ?? context;
-    }
+    const known = projects.find((p) => p.id === selector);
+    const context = known ?? projectContext(selector, {});
+    const registered = known ?? projects.find((p) => p.root === context.root);
+    // #2313: the declaration outranks a registered row's state directory for either selector form, and `{}` keeps this
+    // arm's own answer when no declaration is made (reading `process.env` here would let the legacy pair through).
+    selected = withDeclaredState(registered ?? context);
   } else {
     const markedPeer = process.env.AGENTHUB_PEER_ID, markedRoot = process.env.AGENTHUB_PROJECT_DIR;
     const markedConfig = markedPeer && markedRoot && !isBuiltinAdapterKind(markedPeer) ? readStartupInstanceConfig(realPath(markedRoot)) : undefined;
@@ -574,12 +575,42 @@ function operationalIncomplete(result: {complete?:boolean;incompleteReason?:unkn
 /** #2248: the hub tools behind `ahub sdlc record`, `release-assign`, `train` and `plan-review`. From `ahub sdlc` they go to the daemon as one person-step message, so the configured conductor can run them on the person's instruction. Never as the bare tool call, which keeps every planner's own rules. */
 const SDLC_STEP_TOOLS = new Set(["hub_sdlc_record", "hub_release_assign", "hub_release_configure", "hub_release_cut", "hub_plan_review"]);
 
+/**
+ * #2279: what a step prints when it did not report success. The daemon's own sentence comes first, then one plain sentence that names the record
+ * the form writes (`personStepForm`) and no command: the read that shows it depends on the project the caller selected and on what that caller may
+ * run, and a printed command that drops either one sends the reader to another task or into a refusal. `upgrade` is a tools caller on a hub
+ * without the step op, `lost` a reply that never arrived, `refused` every other failure.
+ */
+function stepFailed(op: string, error: string, how: "refused" | "upgrade" | "lost", person: boolean): never {
+  const form = personStepForm(op), record = form === "release" ? "the release train" : form === "task" ? "the task" : "the task's lifecycle receipt and history";
+  if (how === "upgrade")
+    // refusal:by-design human-authority: only the person can upgrade the hub or run the step from their own terminal.
+    fail(`${error}; ask the person to upgrade the hub or to run this step in their own terminal`);
+  // #2279 review: the step has no replay key and `plan-review` writes before it reports, so a lost reply is not a refusal: read first, retry only if absent.
+  if (how === "lost")
+    // refusal:by-design operator-knowledge: the read depends on the selected project and on the caller's own command access.
+    fail(`${error}; the step may already be recorded: read ${record} before any retry and retry only if the step is absent${person ? "" : ", or ask the person if you cannot read it"}`);
+  // refusal:by-design operator-knowledge: the read depends on the selected project and on the caller's own command access.
+  fail(`${error}; see where ${record} stands before any retry`);
+}
+
 async function taskOp(op: string, a: Record<string, unknown>, throwOnError = false, connection?: ControlClient, timeoutMs?: number): Promise<string> {
   const hub = connection ?? await connect();
   try {
     if (cmd === "sdlc" && SDLC_STEP_TOOLS.has(op)) {
-      const reply = await hub.request({ t: "sdlc", op: "step", tool: op, args: a }, timeoutMs);
-      if (!reply.ok) { if (throwOnError) throw new Error(reply.error); fail(`${reply.error}; run ahub sdlc status <task> to see where it stands`); }
+      const request = personStepRequest(op, a, hub.features, identity.role === "console");
+      // #2279: without `sdlc_person_steps` the only wire left is the bare task op, which the hub authorizes as the task owner and never as a person
+      // step. Only the console person keeps it; a tools caller is refused before anything is sent, because that write would run with its own authority.
+      // A hub that implements `step` yet announces nothing (0.66.0) lands here too, so a conductor keeps its grant only on a hub that announces the op.
+      if (!request) stepFailed(op, "this hub does not announce the SDLC step op, and the older form would run with your own authority instead of the person's", "upgrade", false);
+      const reply = await hub.request(request, timeoutMs);
+      if (!reply.ok) {
+        if (throwOnError) throw new Error(reply.error);
+        // #2279 review: `ControlClient` reports a timeout or a lost connection as a failed reply and the step carries no replay key, so that outcome is
+        // unknown rather than refused: the daemon may have written the receipt (or, for `plan-review`, the review) before the reply was lost.
+        const lost = String(reply.error);
+        stepFailed(op, lost, stepReplyLost(lost) ? "lost" : "refused", identity.role === "console");
+      }
       return String(reply.text);
     }
     if (op === "hub_task_cancel" && !hub.features.includes("task_cancel")) fail("this daemon does not support task cancellation; upgrade it first");
