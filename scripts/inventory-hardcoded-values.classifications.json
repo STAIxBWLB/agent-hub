@@ -1181,8 +1181,6 @@
   "src/hub/advisor-survey.ts:paths:inline:paths=64#0": "contract",
   "src/hub/advisor-survey.ts:textBytes:inline:textBytes=2048#0": "contract",
   "src/hub/arev-retention.ts:KEEP_FAILED_RUNS:constant:KEEP_FAILED_RUNS=3#0": "operational",
-  "src/hub/arev-retention.ts:SCREEN_OUTPUT_BYTES:constant:SCREEN_OUTPUT_BYTES=256 * 1024#0": "safety floor",
-  "src/hub/arev-retention.ts:SCREEN_OUTPUT_FILES:constant:SCREEN_OUTPUT_FILES=200#0": "safety floor",
   "src/hub/arev-review.ts:<anonymous>:inline:oneLine(line).slice=120#0": "safety floor",
   "src/hub/arev-review.ts:<anonymous>:inline:stderr.length < 8192=8192#0": "safety floor",
   "src/hub/arev-review.ts:<anonymous>:inline:text.length < 4096=4096#0": "safety floor",

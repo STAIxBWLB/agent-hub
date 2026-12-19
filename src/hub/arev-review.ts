@@ -4,7 +4,7 @@
 // verdict. It never writes the ledger itself: only `arev run` does, through the AREV core.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
-import { outputScreens, retainFailedRun } from "./arev-retention.ts";
+import { retainFailedRun } from "./arev-retention.ts";
 import { join } from "node:path";
 import {
   CORE_CONTRACT, buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
@@ -103,8 +103,6 @@ export interface ArevReviewDeps {
   outRoot: () => string;
   /** Where this project keeps the output of a failed or voided run (#2299); absent keeps nothing. Must be per project: task ids repeat across projects. */
   failedRoot?: () => string;
-  /** Screens the reviewer's output text before a failed run is kept (#2299); true only for a clear verdict. Absent keeps nothing, because the output cannot be screened. */
-  screenOutput?: (text: string) => Promise<boolean>;
   /** Run the job; injectable so a test needs no real reviewer host. */
   run?: (job: ArevJob) => Promise<ArevJobResult>;
   /** The repository heavy-job slot. */
@@ -312,12 +310,13 @@ function runChild(job: ArevJob): Promise<ArevJobResult> {
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", chunk => { if (stderr.length < 8192) stderr += chunk; });
-    const killGroup = () => { void stopOwnedProcess(child, { group: true, termMs: 5_000 }).catch(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }); };
+    let interrupted = false;
+    const killGroup = () => { interrupted = true; void stopOwnedProcess(child, { group: true, termMs: 5_000 }).catch(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }); };
     const timer = setTimeout(killGroup, job.timeoutMs);
     const onAbort = () => killGroup();
     if (job.signal?.aborted) onAbort(); else job.signal?.addEventListener("abort", onAbort, { once: true });
     child.on("error", error => { clearTimeout(timer); job.signal?.removeEventListener("abort", onAbort); resolve({ code: null, stderr: oneLine(error) }); });
-    child.on("close", code => { clearTimeout(timer); job.signal?.removeEventListener("abort", onAbort); resolve({ code, stderr }); });
+    child.on("close", code => { clearTimeout(timer); job.signal?.removeEventListener("abort", onAbort); resolve({ code: interrupted ? null : code, stderr }); });
   });
 }
 
@@ -394,7 +393,8 @@ export class ArevReviewer {
   private async execute(id: number, head: string): Promise<void> {
     let task = this.current(id, head);
     if (!task) return;
-    const pr = task.sdlc?.pr, root = this.d.root(task);
+    const pr = task.sdlc?.pr, root = this.d.root(task), created = task.created;
+    let kept: string | undefined, keptNote = "";
     let read: ReturnType<typeof readArevRecord>;
     try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
     catch (error) {
@@ -415,8 +415,7 @@ export class ArevReviewer {
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; the person may record a verdict with hub_review, or a configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
       if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have the person record a verdict with hub_review. A configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
-      let out: string | undefined, kept: string | undefined, ranFailed = false;
-      const created = task.created;
+      let out: string | undefined;
       let result: ArevJobResult;
       let release: (() => void) | undefined;
       try {
@@ -440,13 +439,13 @@ export class ArevReviewer {
           this.tell(task, head, "range-unavailable", `AREV cannot verify the changed paths at ${head}; check the local default branch and filed head, then retry or use hub_review.`);
           return;
         }
-        const reviewing = task;
+        const privatePaths = (reviewing: Task) => groups.some(group => group.paths.some(path =>
+          this.d.privatePath(reviewing, path) || (range.prefix !== "" && path.startsWith(range.prefix)
+            && this.d.privatePath(reviewing, path.slice(range.prefix.length)))));
         let privateDiff: boolean;
         try {
           // AREV packs the whole repository even when the task runs from a subdirectory.
-          privateDiff = groups.some(group => group.paths.some(path =>
-            this.d.privatePath(reviewing, path) || (range.prefix !== "" && path.startsWith(range.prefix)
-              && this.d.privatePath(reviewing, path.slice(range.prefix.length)))));
+          privateDiff = privatePaths(task);
         }
         catch {
           this.tell(task, head, "private-path-policy", `AREV cannot screen the changed paths at ${head}; check the project privacy policy before retrying or use hub_review.`);
@@ -463,16 +462,30 @@ export class ArevReviewer {
         const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run"), ...pins];
         try { result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal }); }
         catch (error) { result = { code: null, stderr: oneLine(error) }; }
-        if (result.code !== 0) ranFailed = true;
-        if (result.code !== 0) this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
+        // A stopped child may leave partial output. Recheck the task and changed paths after a completed failure.
+        if (result.code !== null && result.code !== 0 && this.d.failedRoot && !this.stopped && !this.abort.signal.aborted) {
+          let warning: string | undefined;
+          try {
+            const row = this.current(id, head);
+            if (row && row.created === created && row.owner === task.owner && row.sdlc?.pr === pr && this.d.root(row) === root && !privatePaths(row)) {
+              kept = retainFailedRun(this.d.failedRoot(), id, created, out, undefined, undefined, text => { warning = text; });
+            }
+          } catch { /* unreadable task or policy: discard the scratch */ }
+          if (kept) {
+            keptNote = ` Inspect the failed run at ${join(kept, "run")}.`;
+            if (warning) {
+              keptNote += ` The hub ${warning}`;
+              this.d.log(`task #${id}: ${warning}`);
+            }
+          }
+        }
       } finally {
         release?.();
-        if (out) {
-          // #2299: a failed or voided run keeps its transcript under the hub's state; a clean exit removes the scratch as before.
-          // Only a run that ended on its own is kept: a timeout, a daemon stop or a signal leaves partial output that arev never screened (code is null then).
-          if (ranFailed && this.d.failedRoot && result!.code !== null && !this.stopped && !this.abort.signal.aborted && await outputScreens(out, this.d.screenOutput)) { try { kept = retainFailedRun(this.d.failedRoot(), id, created, out); } catch { /* removed below */ } }
-          if (!kept) try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ }
-        }
+        if (out && !kept) try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ }
+      }
+      if (result.code !== 0) {
+        if (kept && out) result = { ...result, stderr: result.stderr.replaceAll(out, () => kept!) };
+        this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
       }
       let gateError: string | undefined;
       try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
@@ -485,7 +498,6 @@ export class ArevReviewer {
         const reason = gateError ? `the gate could not read the result (${gateError})`
           : result.code === 0 ? "it wrote no record" : oneLine(result.stderr) || "no reason given";
         // #2109: this reaches a daemon of this release or later that a newer launcher has left behind. One from before this release runs its own old code: there the `daemonRestart` row of a newer `ahub status` names the restart.
-        const keptNote = kept ? ` The reviewer's output of this run is kept at ${kept} (the last 3 failed runs of this task stay; inspect it with the retained checkout).` : "";
         const launcher = /unknown suite launcher/i.test(result.stderr)
           ? " The hub daemon is probably an older release than the installed ahub and cannot start the suite launcher: a person runs ahub restart in the project directory (ahub status prints the exact command). A retry before that fails the same way." : "";
         if (!unavailable && failed + 1 >= limit) {
@@ -495,14 +507,16 @@ export class ArevReviewer {
         }
         return;
       }
-      // A record landed after a run that exited nonzero: the kept output is still named, once.
-      if (kept) this.tell(task, head, `kept:${kept}`, `Task #${id}: the reviewer's output of the failed arev run for ${head} is kept at ${kept} (the last 3 failed runs of this task stay).`);
     }
     if (!(task = this.current(id, head))) return;
-    try { await this.d.apply(verdictOf(task, head, read)); }
+    try {
+      await this.d.apply(verdictOf(task, head, read));
+      if (kept) this.tell(task, head, `kept:${kept}`, `Task #${id}: AREV recorded a verdict for ${head} but exited nonzero.${keptNote}`);
+    }
     catch (error) {
       // An approval that needs a security pass cannot come from a record: the person or the task's current reviewer gives it through hub_review with security_pass.
-      if (/security pass required/i.test(error instanceof Error ? error.message : String(error))) { this.tell(task, head, "security", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} cannot approve it because this PR touches security-sensitive paths (${oneLine(error)}). Next step: the person may call hub_review with security_pass {covered, not_covered}; a configured conductor first assigns a reviewer with hub_task_assign (role reviewer), then that reviewer calls hub_review with security_pass {covered, not_covered}.`, true); return; }
-      this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}). Check ahub sdlc status ${id} and clear the blockers. The hub retries on its next pass.`); }
+      if (/security pass required/i.test(error instanceof Error ? error.message : String(error))) { this.tell(task, head, "security", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} cannot approve it because this PR touches security-sensitive paths (${oneLine(error)}).${keptNote} Next step: the person may call hub_review with security_pass {covered, not_covered}; a configured conductor first assigns a reviewer with hub_task_assign (role reviewer), then that reviewer calls hub_review with security_pass {covered, not_covered}.`, true); return; }
+      this.tell(task, head, "apply", `Task #${id} stays in_review: the AREV record ${read.id.slice(0, 8)} for ${head} could not be applied (${oneLine(error)}).${keptNote} Check ahub sdlc status ${id} and clear the blockers. The hub retries on its next pass.`, !!kept);
+    }
   }
 }

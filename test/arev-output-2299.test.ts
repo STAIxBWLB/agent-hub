@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KEEP_FAILED_RUNS, outputScreens, pruneFailedRuns, retainFailedRun } from "../src/hub/arev-retention.ts";
+import { KEEP_FAILED_RUNS, pruneFailedRuns, retainFailedRun, reviewOutputRoot } from "../src/hub/arev-retention.ts";
 
 // #2299: the output of a failed or voided `arev run` outlives the scratch directory; at most three per task stay, oldest first.
 const dirs: string[] = [];
@@ -53,17 +53,51 @@ test("a reused task number is a different task: its runs are never pruned by the
   for (const p of [...old, fresh]) expect(existsSync(p)).toBe(true);
 });
 
-test("output is kept only when it can be read, is small, holds no symlink and screens clear", async () => {
-  const root = tmp();
-  const ok = scratch(root, "plain transcript");
-  expect(await outputScreens(ok, async () => true)).toBe(true);
-  expect(await outputScreens(ok, async text => text === "plain transcript")).toBe(true);
-  expect(await outputScreens(ok, async () => false)).toBe(false);
-  expect(await outputScreens(ok, undefined)).toBe(false);
-  expect(await outputScreens(ok, async () => { throw new Error("screen down"); })).toBe(false);
-  const big = scratch(root, "x".repeat(300 * 1024));
-  expect(await outputScreens(big, async () => true)).toBe(false);
-  const linked = scratch(root);
-  symlinkSync("/etc/hosts", join(linked, "run", "link"));
-  expect(await outputScreens(linked, async () => true)).toBe(false);
+test("redirected run, failed parent, project and output file cannot move or prune outside the archive", () => {
+  for (const target of ["run", "failed", "project", "file"]) {
+    const root = tmp(), other = tmp(), failed = join(root, "failed", "project"), out = scratch(root);
+    const link = target === "file" ? join(out, "run", "redirect") : target === "run" ? join(out, "run")
+      : target === "failed" ? join(root, "failed") : failed;
+    if (target === "project") mkdirSync(join(root, "failed"));
+    if (target === "run") rmSync(link, { recursive: true });
+    symlinkSync(other, link);
+    const outside = target === "failed" ? join(other, "project") : other;
+    const sentinel = join(outside, "7-5-1000000000001-aaaaaaaa");
+    mkdirSync(sentinel, { recursive: true });
+    expect(retainFailedRun(failed, 7, 5, out), target).toBeUndefined();
+    expect(existsSync(out)).toBe(true);
+    if (target === "failed" || target === "project") {
+      expect(() => pruneFailedRuns(failed, 7, 5, 0)).toThrow();
+    }
+    expect(readdirSync(outside)).toEqual(["7-5-1000000000001-aaaaaaaa"]);
+  }
+});
+
+test("the same task id and creation timestamp in another project keep separate histories", () => {
+  const root = tmp(), left = join(root, "failed", "a"), right = join(root, "failed", "b");
+  const retained = retainFailedRun(left, 7, 5, scratch(root))!;
+  for (let n = 0; n < 4; n++) retainFailedRun(right, 7, 5, scratch(root), 3, 1_000_000_000_000 + n);
+  expect(existsSync(retained)).toBe(true);
+  expect(readdirSync(right)).toHaveLength(3);
+});
+
+test("redirecting the shared scratch parent is refused before launch", () => {
+  const home = tmp(), outside = tmp();
+  symlinkSync(outside, join(home, "arev-runs"));
+  expect(() => reviewOutputRoot(home)).toThrow();
+  expect(readdirSync(outside)).toEqual([]);
+});
+
+test("a failed prune warns separately and preserves the new run location", () => {
+  const root = tmp(), failed = join(root, "failed"), outside = tmp();
+  mkdirSync(failed);
+  const redirected = join(failed, "7-5-1000000000001-aaaaaaaa");
+  symlinkSync(outside, redirected);
+  const warnings: string[] = [];
+  const kept = retainFailedRun(failed, 7, 5, scratch(root), 1, 1_000_000_000_002, line => warnings.push(line));
+  expect(kept).toBeDefined();
+  expect(existsSync(join(kept!, "run", "reviewer.stdout"))).toBe(true);
+  expect(existsSync(redirected)).toBe(true);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain("prune");
 });

@@ -55,7 +55,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { failedRoot?: string; screenOutput?: ArevReviewDeps["screenOutput"]; patterns?: string[]; piiScreen?: ConstructorParameters<typeof Tasks>[0]["piiScreen"]; reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; baseOf?: ArevReviewDeps["baseOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
+async function rig(opts: { failedRoot?: string; patterns?: string[]; piiScreen?: ConstructorParameters<typeof Tasks>[0]["piiScreen"]; reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; baseOf?: ArevReviewDeps["baseOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -97,14 +97,14 @@ async function rig(opts: { failedRoot?: string; screenOutput?: ArevReviewDeps["s
     tasks: () => board.list("in_review"), get: id => board.get(id), root: () => root, isPrivate: task => tasks.isPii(task),
     privatePath: opts.privatePath ?? (() => false),
     apply: opts.apply ?? (verdict => tasks.applyArevVerdict(verdict)), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: line => logs.push(line),
-    executable: () => opts.executable === false ? undefined : opts.exe ?? arev, outRoot: () => scratch("ahub-arev-out-"), ...(opts.failedRoot ? { failedRoot: () => opts.failedRoot!, screenOutput: opts.screenOutput ?? (async () => true) } : {}),
+    executable: () => opts.executable === false ? undefined : opts.exe ?? arev, outRoot: () => scratch("ahub-arev-out-"), ...(opts.failedRoot ? { failedRoot: () => opts.failedRoot! } : {}),
     slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
     baseOf: opts.baseOf ?? (async () => git("rev-parse", "origin/main")), // the PR was opened at the default branch's tip; no test reaches GitHub
   });
   cleanups.push(() => { void reviewer.stop(); });
   const settle = async () => { for (let i = 0; i < 400 && reviewer.pending(); i++) await Bun.sleep(25); expect(reviewer.pending()).toBe(0); };
   const runs = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
-  return { tasks, board, reviewer, settle, runs, notices, logs, dir, head, home: process.env.AGENTHUB_HOME! };
+  return { tasks, board, reviewer, settle, runs, notices, logs, dir, head, bus, home: process.env.AGENTHUB_HOME! };
 }
 
 test("a refused AREV verdict preserves the peer's bound review request", async () => {
@@ -853,7 +853,7 @@ test("#2124 naming arev on a hub that does not run AREV names hub_review, never 
 
 // #2299: the output of a failed or voided run is kept and named in the notice; a clean exit, a private diff and a PII task keep nothing.
 const kept2299 = (dir: string) => existsSync(dir) ? readdirSync(dir) : [];
-const writeOut = (job: { argv: string[] }) => { const out = job.argv[job.argv.indexOf("--out") + 1]!; mkdirSync(out, { recursive: true }); writeFileSync(join(out, "reviewer.stdout"), "transcript"); };
+const writeOut = (job: { argv: string[] }) => { const out = job.argv[job.argv.indexOf("--out") + 1]!; mkdirSync(out, { recursive: true }); writeFileSync(join(out, "reviewer.stdout"), "transcript"); return out; };
 
 test("#2299 a nonzero run keeps its output and the notice names the kept directory", async () => {
   const failedRoot = reviewScratch(cleanups)("ahub-arev-failed-");
@@ -867,18 +867,32 @@ test("#2299 a nonzero run keeps its output and the notice names the kept directo
 
 test("#2299 a zero exit removes the scratch and keeps nothing", async () => {
   const failedRoot = reviewScratch(cleanups)("ahub-arev-failed-");
-  const { reviewer, settle } = await rig({ failedRoot, run: async job => { writeOut(job); return { code: 0, stderr: "" }; } });
+  let scratch = "";
+  const { reviewer, settle } = await rig({ failedRoot, run: async job => {
+    scratch = resolve(writeOut(job), "..");
+    return { code: 0, stderr: "" };
+  } });
   reviewer.pass(); await settle();
+  expect(scratch).not.toBe("");
+  expect(existsSync(scratch)).toBe(false);
   expect(kept2299(failedRoot)).toEqual([]);
 });
 
 test("#2299 four failures of one task keep the last three", async () => {
   const failedRoot = reviewScratch(cleanups)("ahub-arev-failed-");
-  const { reviewer, settle, board } = await rig({ failedRoot, run: async job => { writeOut(job); return { code: 1, stderr: "nonzero-exit" }; } });
-  for (let i = 0; i < 4; i++) { reviewer.pass(); await settle(); await Bun.sleep(5); }
+  let launches = 0;
+  const { reviewer, settle, board } = await rig({ failedRoot, run: async job => {
+    writeFileSync(join(writeOut(job), "reviewer.stdout"), String(++launches));
+    return { code: 1, stderr: "nonzero-exit" };
+  } });
+  for (let i = 0; i < 4; i++) {
+    if (i < 2) reviewer.pass();
+    else reviewer.retry(board.get(1)!)();
+    await settle();
+  }
   expect(board.get(1)?.state).toBe("in_review");
-  expect(kept2299(failedRoot).length).toBeLessThanOrEqual(3);
-  expect(kept2299(failedRoot).length).toBeGreaterThan(0);
+  expect(launches).toBe(4);
+  expect(kept2299(failedRoot).map(dir => readFileSync(join(failedRoot, dir, "run", "reviewer.stdout"), "utf8")).sort()).toEqual(["2", "3", "4"]);
 });
 
 test("#2299 an interrupted run (no exit code) keeps nothing: its partial output was never screened", async () => {
@@ -897,12 +911,51 @@ test("#2299 a host refusal that left output still names each kept run in its own
   for (const name of names) expect(notices.some(line => line.includes(join(failedRoot, name)))).toBe(true);
 });
 
-test("#2299 output that does not screen clear is not kept and no path is named", async () => {
+test("#2299 a large failed bundle is retained without a hub content screen and stale paths are replaced", async () => {
   const failedRoot = reviewScratch(cleanups)("ahub-arev-failed-");
-  const { reviewer, settle, notices } = await rig({ failedRoot, screenOutput: async () => false, run: async job => { writeOut(job); return { code: 1, stderr: "x" }; } });
+  let original = "";
+  const { reviewer, settle, notices } = await rig({ failedRoot, run: async job => {
+    original = writeOut(job);
+    writeFileSync(join(original, "diff.patch"), "x".repeat(300 * 1024));
+    return { code: 1, stderr: "timeout, see " + join(original, "reviewer.stdout") };
+  } });
   reviewer.pass(); await settle();
-  expect(kept2299(failedRoot)).toEqual([]);
-  expect(notices.some(line => line.includes("is kept at"))).toBe(false);
+  const dirs = kept2299(failedRoot);
+  expect(dirs).toHaveLength(1);
+  const run = join(failedRoot, dirs[0]!, "run");
+  expect(readFileSync(join(run, "diff.patch"), "utf8").length).toBe(300 * 1024);
+  const line = notices.find(text => text.includes("stays in_review"))!;
+  expect(line).toContain(run);
+  expect(line).not.toContain(original);
+  expect(line).not.toContain("retained checkout");
+});
+
+for (const refusal of ["security pass required", "cannot apply record", ""]) test(`#2299 a nonzero exit after recording reports the run once (${refusal || "applied"})`, async () => {
+  const failedRoot = reviewScratch(cleanups)("ahub-arev-failed-");
+  const { reviewer, settle, notices, bus, board } = await rig({
+    failedRoot,
+    run: async job => {
+      const child = Bun.spawnSync(job.argv, { cwd: job.cwd, env: job.env });
+      if (child.exitCode !== 0) throw new Error("fixture failed to record");
+      writeOut(job);
+      return { code: 1, stderr: "cleanup failed" };
+    },
+    ...(refusal ? { apply: async () => { throw new Error(refusal); } } : {}),
+  });
+  const owner: string[] = [], publish = bus.publish.bind(bus);
+  bus.publish = env => {
+    if (env.to?.includes("local") && env.kind === "task") owner.push(env.body);
+    return publish(env);
+  };
+  reviewer.pass(); await settle();
+  expect(kept2299(failedRoot)).toHaveLength(1);
+  const run = join(failedRoot, kept2299(failedRoot)[0]!, "run");
+  expect(notices.filter(line => line.includes(run))).toHaveLength(1);
+  expect(board.get(1)!.state).toBe(refusal ? "in_review" : "approved");
+  if (refusal) {
+    expect(notices.find(line => line.includes("stays in_review"))).toContain(run);
+    expect(owner.some(line => line.includes("stays in_review") && line.includes(run))).toBe(true);
+  }
 });
 
 test("#2299 a private changed path starts no run and keeps nothing", async () => {
@@ -916,4 +969,17 @@ test("#2299 without a failed root nothing is kept", async () => {
   const { reviewer, settle, notices } = await rig({ run: async job => { writeOut(job); return { code: 1, stderr: "x" }; } });
   reviewer.pass(); await settle();
   expect(notices.some(line => line.includes("is kept at"))).toBe(false);
+});
+
+test("#2299 privacy changing during a run prevents archival", async () => {
+  const failedRoot = reviewScratch(cleanups)("ahub-arev-failed-");
+  let withheld = false;
+  const { reviewer, settle } = await rig({ failedRoot, privatePath: () => withheld, run: async job => {
+    writeOut(job);
+    withheld = true;
+    return { code: 1, stderr: "nonzero-exit" };
+  } });
+  reviewer.pass(); await settle();
+  expect(withheld).toBe(true);
+  expect(kept2299(failedRoot)).toEqual([]);
 });

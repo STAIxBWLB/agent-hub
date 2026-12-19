@@ -103,6 +103,7 @@ import { LeanReview } from "./lean-review.ts";
 import { buildReviewBrief, recordHubReviewFromBrief, withCodeSymbols } from "./review-brief.ts";
 import { undescribedFindings } from "./review-ledger.ts";
 import { ArevReviewer, arevSupervisionFields } from "./arev-review.ts";
+import { reviewOutputRoot } from "./arev-retention.ts";
 import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
@@ -5045,9 +5046,8 @@ export async function startDaemon(opts: DaemonOptions) {
     notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner),
     log,
     executable: () => { try { return hostExecutable("arev", opts.cwd); } catch { return undefined; } },
-    outRoot: () => { const dir = join(hubHome(), "arev-runs"); mkdirSync(dir, { recursive: true, mode: 0o700 }); return dir; },
+    outRoot: () => reviewOutputRoot(hubHome()),
     failedRoot: () => join(hubHome(), "arev-runs", "failed", createHash("sha256").update(opts.cwd).digest("hex").slice(0, 16)),
-    screenOutput: async text => (await (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text).catch(() => undefined))?.label === "clear",
   }) : undefined;
   if (arevReviewer) {
     const filed = board.onChange;

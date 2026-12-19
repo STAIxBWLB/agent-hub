@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- When an AREV run fails or is voided, the hub now keeps the reviewer's output under its state (the last 3 failed runs per task) and the "stays in_review" notice names the kept directory. Successful runs, private-path and [pii] tasks keep nothing (Refs #2299).
+- After a failed or voided AREV run, the task notice points to the [retained output](docs/sdlc.md#inspect-a-failed-arev-run-2299). The hub keeps up to three failed runs per task. Private tasks and interrupted or successful runs leave no archive. Retained files can contain sensitive source text (Refs #2299).
 - With shared hosting enabled, an unhandled promise rejection attributed to one project now stops only that project. Other projects keep serving (Refs #2335).
 - Upgrade each host to Bun 1.5.0 or newer before installing this release. CI and the check image use Bun 1.5.0 (Refs #2335).
 - `ahub check-path --compile` builds the Claude Code edit hook ahead of time for the installed package with Bun 1.5.0 or later. The hook then starts in about 55 ms instead of 125 ms and gives the same answers; run it again after each upgrade (Refs #2336).
