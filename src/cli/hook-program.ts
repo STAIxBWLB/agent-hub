@@ -1,0 +1,105 @@
+// #2336: the compiled `check-path --hook`. Claude Code runs the hook before every file edit, and from source it spends
+// most of its time loading modules. `ahub check-path --compile` builds the whole CLI ahead of time (`bun build --compile
+// --aot --no-compile-runtime`) into the hub home; `src/cli/main.js` runs that program for `check-path --hook` alone and
+// falls back to the source path when there is none. The program is the same code, so the hook's output, exit status
+// and CLI audit row do not change. Imports stay at node built-ins: `main.js` loads this module on every hook call.
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+/** The package root this module ships in. */
+export const PACKAGE_ROOT = resolve(import.meta.dir, "..", "..");
+
+/** A source checkout changes without a version bump, so a program built from it would go stale silently: it neither builds nor uses one. */
+export function isSourceCheckout(root: string): boolean {
+  return existsSync(join(root, ".git"));
+}
+
+function packageVersion(root: string): string | undefined {
+  try {
+    const version = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version?: unknown }).version;
+    return typeof version === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version) ? version : undefined;
+  } catch { return undefined; }
+}
+
+/** Where the program for this package, Bun build and platform lives. A program only runs on the Bun build that compiled it, so the key names that build. */
+export function hookProgramPath(root: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const version = packageVersion(root);
+  if (!version) return undefined;
+  const home = env.AGENTHUB_HOME?.trim() || join(homedir(), ".agenthub");
+  const key = `${version}-${process.platform}-${process.arch}-bun${Bun.version}-${Bun.revision}-${Bun.hash(root).toString(16)}`;
+  return join(home, "cache", "check-path-hook", key, "program");
+}
+
+// used-by: src/cli/main.js
+/** Runs the compiled hook when this install has one and answers its exit status; undefined sends the call down the source path. */
+export function runCompiledHook(root: string = PACKAGE_ROOT, env: NodeJS.ProcessEnv = process.env): number | undefined {
+  if (isSourceCheckout(root)) return undefined;
+  const program = hookProgramPath(root, env);
+  if (!program || !trusted(program)) return undefined;
+  const run = Bun.spawnSync([process.execPath, "--aot-program-file", program, "check-path", "--hook"], { stdin: "inherit", stdout: "inherit", stderr: "inherit", env });
+  // The program read the hook's input, so the source path cannot run it again: a crash ends the hook like any failed hook, which never blocks the edit.
+  return run.exitCode ?? 0;
+}
+
+/** Runs only a program this user owns that no one else can replace: the file and its folder are this user's and not group- or world-writable. */
+function trusted(program: string): boolean {
+  const uid = process.getuid?.();
+  try {
+    return [statSync(program), statSync(resolve(program, ".."))].every((stat, index) =>
+      (index === 0 ? stat.isFile() : stat.isDirectory()) && (uid === undefined || stat.uid === uid) && (stat.mode & 0o022) === 0);
+  } catch { return false; }
+}
+
+/** The repository's compiler settings (tsconfig.json) with the type check off: `bun x tsc --noEmit` checks this code in CI. */
+const BUILD_TSCONFIG = JSON.stringify({ compilerOptions: { target: "ESNext", module: "Preserve", moduleResolution: "bundler", strict: true, noCheck: true, skipLibCheck: true, allowImportingTsExtensions: true, verbatimModuleSyntax: true, resolveJsonModule: true, noEmit: true } });
+
+export type CompileResult = { program: string; built: boolean; seconds: number };
+
+// used-by: src/cli/commands/check-path.ts
+/** Builds the program and publishes it whole (temp file, smoke run, then link(2)); an existing program is kept. */
+export function compileHookProgram(root: string = PACKAGE_ROOT, env: NodeJS.ProcessEnv = process.env): CompileResult {
+  const program = hookProgramPath(root, env);
+  if (!program) throw new Error(`no package version in ${join(root, "package.json")}`);
+  if (existsSync(program)) return { program, built: false, seconds: 0 };
+  const dir = resolve(program, "..");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const temporary = join(dir, `.program-${process.pid}-${crypto.randomUUID()}`);
+  const started = performance.now();
+  try {
+    // `--aot` type-checks what it compiles, and an install has neither the dev types nor tsconfig.json, so the build gets its own settings with the check off.
+    writeFileSync(`${temporary}.tsconfig.json`, BUILD_TSCONFIG, { mode: 0o600, flag: "wx" });
+    const build = Bun.spawnSync([process.execPath, "build", "--compile", "--aot", "--no-compile-runtime", `--tsconfig-override=${temporary}.tsconfig.json`, join(root, "src", "cli", "main.js"), "--outfile", temporary],
+      { cwd: root, env, stdout: "pipe", stderr: "pipe" });
+    if (build.exitCode !== 0) throw new Error(`bun build --aot failed (exit ${build.exitCode}): ${lastLines(build.stderr.toString())}`);
+    smoke(temporary, root, env);
+    try { linkSync(temporary, program); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; } // another build published the same key first
+    // ponytail: programs of older versions stay until removed by hand (about 51 MB each); upgrade path: record the package root per key and drop keys whose root is gone.
+    return { program, built: true, seconds: (performance.now() - started) / 1000 };
+  } finally {
+    for (const path of [temporary, `${temporary}.tsconfig.json`]) {
+      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+  }
+}
+
+/** The new program must answer as this package does before anything runs it: its version, and a silent exit 0 for input that is not a hook payload. */
+function smoke(program: string, root: string, env: NodeJS.ProcessEnv): void {
+  const clean = { ...env };
+  for (const key of Object.keys(clean)) if (/^(?:AGENTHUB_(?:PEER_ID|PROJECT_DIR|INSTRUCTED|RECOVERY|STATE_DIR)|CLAUDECODE$|CLAUDE_CODE_SESSION_ID$|CODEX_THREAD_ID$)/.test(key)) delete clean[key];
+  const version = Bun.spawnSync([process.execPath, "--aot-program-file", program, "--version"], { env: clean, stdout: "pipe", stderr: "pipe" });
+  if (version.exitCode !== 0 || version.stdout.toString().trim() !== packageVersion(root)) throw new Error(`compiled program failed its version check: ${lastLines(version.stdout.toString() + version.stderr.toString())}`);
+  // An empty folder outside any project, so the check touches no hub and writes nothing into the package.
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-hook-smoke-"));
+  let code: number | null, out: string;
+  try {
+    const hook = Bun.spawnSync([process.execPath, "--aot-program-file", program, "check-path", "--hook"], { cwd, env: clean, stdin: new TextEncoder().encode("not json"), stdout: "pipe", stderr: "pipe" });
+    code = hook.exitCode; out = hook.stdout.toString() + hook.stderr.toString();
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+  if (code !== 0 || out !== "") throw new Error(`compiled program failed its hook check: ${lastLines(out)}`);
+}
+
+function lastLines(text: string): string {
+  return text.trim().split("\n").slice(-3).join(" | ").slice(0, 600);
+}

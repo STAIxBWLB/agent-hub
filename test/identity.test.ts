@@ -34,6 +34,8 @@ test("agent command classification refuses all human authority and keeps ordinar
   expect(classifyPeerCommand("queue", ["list"])).toBe("allowed");
   for (const sub of ["show", "resolve", "discard"]) expect(classifyPeerCommand("queue", [sub])).toBe("conductor");
   for (const command of ["say", "status", "board", "report", "turns", "review", "remember", "help", "version", "facts", "check-path"]) expect(classifyPeerCommand(command, [])).toBe("allowed");
+  // #2336: compiling the hook writes only a cache of this install's own code under the hub home, so an agent shell (the conductor after an upgrade) may run it.
+  expect(classifyPeerCommand("check-path", ["--compile"])).toBe("allowed");
   expect(classifyPeerCommand("task", ["propose"])).toBe("allowed");
   expect(classifyPeerCommand("task", ["show"])).toBe("allowed");
   expect(classifyPeerCommand("task", ["unassign", "123"])).toBe("conductor");
