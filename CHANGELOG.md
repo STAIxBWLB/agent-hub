@@ -4,9 +4,12 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- With shared hosting enabled, an unhandled promise rejection attributed to one project now stops only that project. Other projects keep serving (Refs #2335).
+## 0.67.0
+
 - Upgrade each host to Bun 1.5.0 or newer before installing this release. CI and the check image use Bun 1.5.0 (Refs #2335).
-- `ahub check-path --compile` builds the Claude Code edit hook ahead of time for the installed package with Bun 1.5.0 or later. The hook then starts in about 55 ms instead of 125 ms and gives the same answers; run it again after each upgrade (Refs #2336).
+- With shared hosting enabled, an unhandled promise rejection attributed to one project now stops only that project. Other projects keep serving. An unattributed socket handler error still stops the host (Refs #2335).
+- Optionally run `ahub check-path --compile` on each host to build the Claude Code edit hook for the installed package. Repeat after upgrades. Source checkouts and installations without a trusted matching program use the source hook (Refs #2336).
+- Release N-1 for 0.67.x is published 0.66.0. Both declare `@staix/agent-mem` `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Control protocol 17, descriptor floor 16, memory formats and MCP tool names are unchanged. The daemon adds `sdlc_person_steps`. Upgrade the hub before using the new CLI for instructed SDLC steps. See the [upgrade notes](docs/quickstart.md#upgrading-to-0670) for rollback limits.
 - Lifecycle task views now show confirmed merged tasks without a waiting actor, using only matching stored merge evidence. Gate blockers and readiness decisions remain unchanged (#2310).
 - The configured conductor can now record an instructed plan departure at the current PR head. Status and review recognize the actual actor and reject expired or copied consent (Refs #2309).
 - `ahub agents presets` shows fresh-session evidence for OpenCode 1.19.6 offline. Resume remains unverified. Configured ACP starts now explain when the returned session ID is missing or differs from the requested ID and how to start separate work (#2270).
