@@ -5,7 +5,6 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Lifecycle task views now show confirmed merged tasks without a waiting actor, using only matching stored merge evidence. Gate blockers and readiness decisions remain unchanged (#2310).
-- A planner review now remains valid when the hub or a planner pulls a card or the hub returns it untouched after a capacity decline. Explicit reservation edits still need a new review (hub task 1656, Refs #2288).
 - `ahub agents presets` shows fresh-session evidence for OpenCode 1.19.6 offline. Resume remains unverified. Configured ACP starts now explain when the returned session ID is missing or differs from the requested ID and how to start separate work (#2270).
 - In enforce mode, a reviewer can approve a verification-only test card for a high-risk PR without requesting another verifier. The original change still needs that independent approval (Refs #2322).
 - `ahub report --dogfood` now shows accepted, submitted and still-owned approved cards by peer, including first reviews and handoffs. A separate count shows which refused attempts have later completions in the retained journal (Refs #2273).
@@ -15,6 +14,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Automatic memory sync pauses when a failure needs a person and retries temporary failures at increasing intervals up to 24 hours. Check `ahub status`, `ahub doctor` or the dashboard for the next step or retry time. A successful `ahub memory sync` clears the pause for the running project (hub task 1616, Refs #2275).
 - `ahub report --person-steps` shows person and instructed decisions, repeats and time spent waiting. The dogfood scorecard can measure a PR even when unrelated tasks fill the reporting window (hub task 1639, Refs #2304).
 - Preview a document review with `ahub specs stamp-plan`. The person can confirm the digest and documents in the configured conductor's managed Claude session. The hub checks the worktree, review inputs and current instruction before stamping. The ordinary terminal flow is unchanged (Refs #2253).
+- A planner review now remains valid when the hub or a planner pulls a card or the hub returns it untouched after a capacity decline. Explicit reservation edits still need a new review (hub task 1656, Refs #2288).
 - Planners can copy `planningRevision` from open task details or grooming items, including zero. Notices label the board revision and stale plan reviews report the current task value (hub task 1638, Refs #2300).
 
 ## 0.66.0
