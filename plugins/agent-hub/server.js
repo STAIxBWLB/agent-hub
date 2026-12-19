@@ -2248,7 +2248,7 @@ var init_package = __esm(() => {
       "@modelcontextprotocol/sdk": "^1.27.1",
       "@staix/agent-console": "0.2.0",
       "@staix/repo-tools": "0.1.3",
-      "@types/bun": "^1.3.0",
+      "@types/bun": "^1.5.0",
       typescript: "^5.8.0"
     },
     files: [
@@ -4560,12 +4560,12 @@ var init_shipped_roles = __esm(() => {
     "code-reviewer": code_reviewer_default,
     "security-reviewer": security_reviewer_default,
     "research-lead": research_lead_default,
-    researcher: researcher_default,
-    analyst: analyst_default,
-    statistician: statistician_default,
+    "researcher": researcher_default,
+    "analyst": analyst_default,
+    "statistician": statistician_default,
     "fact-checker": fact_checker_default,
-    editor: editor_default,
-    translator: translator_default,
+    "editor": editor_default,
+    "translator": translator_default,
     "style-checker": style_checker_default,
     "terminology-checker": terminology_checker_default,
     "project-manager": project_manager_default,
@@ -6147,8 +6147,8 @@ var init_mcp_tool_call = __esm(() => {
   init_native_permission_request();
   init_tool_request();
   init_control_client();
-  QUEUED_COUNTED = Symbol("queuedCounted");
-  HELD_HINT_INCLUDED = Symbol("heldHintIncluded");
+  QUEUED_COUNTED = /* @__PURE__ */ Symbol("queuedCounted");
+  HELD_HINT_INCLUDED = /* @__PURE__ */ Symbol("heldHintIncluded");
 });
 
 // src/hub/lifecycle-schema.ts
@@ -6669,6 +6669,7 @@ function own(inst, key, value, enumerable = true) {
 function hide(inst, key, value) {
   return own(inst, key, value, false);
 }
+// @__NO_SIDE_EFFECTS__
 function derived(computes, table) {
   for (const key in computes) {
     const compute = computes[key];
@@ -6779,7 +6780,7 @@ var init_util = __esm(() => {
     safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
     int32: [-2147483648, 2147483647],
     uint32: [0, 4294967295],
-    float32: [-340282346638528860000000000000000000000, 340282346638528860000000000000000000000],
+    float32: [-3.4028234663852886e38, 3.4028234663852886e38],
     float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
   }))();
   BIGINT_FORMAT_RANGES = {
@@ -6817,6 +6818,7 @@ function newError(Definition) {
   }
   return new Definition;
 }
+// @__NO_SIDE_EFFECTS__
 function $constructor(name, initializer, proto, params) {
   const zodProto = {};
   function Internals(def) {
@@ -9743,9 +9745,11 @@ function snapshotChecks(def) {
     def.checks = [...def.checks];
   return def;
 }
+// @__NO_SIDE_EFFECTS__
 function _string(Class, params) {
   return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _email(Class, params) {
   return new Class({
     type: "string",
@@ -9755,6 +9759,7 @@ function _email(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _guid(Class, params) {
   return new Class({
     type: "string",
@@ -9764,6 +9769,7 @@ function _guid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuid(Class, params) {
   return new Class({
     type: "string",
@@ -9773,6 +9779,7 @@ function _uuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv4(Class, params) {
   return new Class({
     type: "string",
@@ -9783,6 +9790,7 @@ function _uuidv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv6(Class, params) {
   return new Class({
     type: "string",
@@ -9793,6 +9801,7 @@ function _uuidv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv7(Class, params) {
   return new Class({
     type: "string",
@@ -9803,6 +9812,7 @@ function _uuidv7(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _url(Class, params) {
   return new Class({
     type: "string",
@@ -9812,6 +9822,7 @@ function _url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _emoji2(Class, params) {
   return new Class({
     type: "string",
@@ -9821,6 +9832,7 @@ function _emoji2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _nanoid(Class, params) {
   return new Class({
     type: "string",
@@ -9830,6 +9842,7 @@ function _nanoid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid(Class, params) {
   return new Class({
     type: "string",
@@ -9839,6 +9852,7 @@ function _cuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid2(Class, params) {
   return new Class({
     type: "string",
@@ -9848,6 +9862,7 @@ function _cuid2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ulid(Class, params) {
   return new Class({
     type: "string",
@@ -9857,6 +9872,7 @@ function _ulid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _xid(Class, params) {
   return new Class({
     type: "string",
@@ -9866,6 +9882,7 @@ function _xid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ksuid(Class, params) {
   return new Class({
     type: "string",
@@ -9875,6 +9892,7 @@ function _ksuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv4(Class, params) {
   return new Class({
     type: "string",
@@ -9884,6 +9902,7 @@ function _ipv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv6(Class, params) {
   return new Class({
     type: "string",
@@ -9893,6 +9912,7 @@ function _ipv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv4(Class, params) {
   return new Class({
     type: "string",
@@ -9902,6 +9922,7 @@ function _cidrv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv6(Class, params) {
   return new Class({
     type: "string",
@@ -9911,6 +9932,7 @@ function _cidrv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64(Class, params) {
   return new Class({
     type: "string",
@@ -9920,6 +9942,7 @@ function _base64(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64url(Class, params) {
   return new Class({
     type: "string",
@@ -9929,6 +9952,7 @@ function _base64url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _e164(Class, params) {
   return new Class({
     type: "string",
@@ -9938,6 +9962,7 @@ function _e164(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _jwt(Class, params) {
   return new Class({
     type: "string",
@@ -9947,6 +9972,7 @@ function _jwt(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDateTime(Class, params) {
   return new Class({
     type: "string",
@@ -9958,6 +9984,7 @@ function _isoDateTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDate(Class, params) {
   return new Class({
     type: "string",
@@ -9966,6 +9993,7 @@ function _isoDate(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoTime(Class, params) {
   return new Class({
     type: "string",
@@ -9975,6 +10003,7 @@ function _isoTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDuration(Class, params) {
   return new Class({
     type: "string",
@@ -9983,9 +10012,11 @@ function _isoDuration(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _number(Class, params) {
   return new Class(snapshotChecks({ type: "number", checks: [], ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _int(Class, params) {
   return new Class({
     type: "number",
@@ -9995,29 +10026,34 @@ function _int(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _boolean(Class, params) {
   return new Class({
     type: "boolean",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _null2(Class, params) {
   return new Class({
     type: "null",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _unknown(Class) {
   return new Class({
     type: "unknown"
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _never(Class, params) {
   return new Class({
     type: "never",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lt(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -10026,6 +10062,7 @@ function _lt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lte(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -10034,6 +10071,7 @@ function _lte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gt(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -10042,6 +10080,7 @@ function _gt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gte(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -10050,6 +10089,7 @@ function _gte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _multipleOf(value, params) {
   return new $ZodCheckMultipleOf({
     check: "multiple_of",
@@ -10057,6 +10097,7 @@ function _multipleOf(value, params) {
     value
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _maxLength(maximum, params) {
   const ch = new $ZodCheckMaxLength({
     check: "max_length",
@@ -10065,6 +10106,7 @@ function _maxLength(maximum, params) {
   });
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _minLength(minimum, params) {
   return new $ZodCheckMinLength({
     check: "min_length",
@@ -10072,6 +10114,7 @@ function _minLength(minimum, params) {
     minimum
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _length(length, params) {
   return new $ZodCheckLengthEquals({
     check: "length_equals",
@@ -10079,6 +10122,7 @@ function _length(length, params) {
     length
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _regex(pattern, params) {
   return new $ZodCheckRegex({
     check: "string_format",
@@ -10087,6 +10131,7 @@ function _regex(pattern, params) {
     pattern
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lowercase(params) {
   return new $ZodCheckLowerCase({
     check: "string_format",
@@ -10094,6 +10139,7 @@ function _lowercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uppercase(params) {
   return new $ZodCheckUpperCase({
     check: "string_format",
@@ -10101,6 +10147,7 @@ function _uppercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _includes(includes, params) {
   return new $ZodCheckIncludes({
     check: "string_format",
@@ -10109,6 +10156,7 @@ function _includes(includes, params) {
     includes
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _startsWith(prefix, params) {
   return new $ZodCheckStartsWith({
     check: "string_format",
@@ -10117,6 +10165,7 @@ function _startsWith(prefix, params) {
     prefix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _endsWith(suffix, params) {
   return new $ZodCheckEndsWith({
     check: "string_format",
@@ -10125,27 +10174,34 @@ function _endsWith(suffix, params) {
     suffix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _overwrite(tx) {
   return new $ZodCheckOverwrite({
     check: "overwrite",
     tx
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _normalize(form) {
   return _overwrite((input) => input.normalize(form));
 }
+// @__NO_SIDE_EFFECTS__
 function _trim() {
   return _overwrite((input) => input.trim());
 }
+// @__NO_SIDE_EFFECTS__
 function _toLowerCase() {
   return _overwrite((input) => input.toLowerCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _toUpperCase() {
   return _overwrite((input) => input.toUpperCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _slugify() {
   return _overwrite((input) => slugify(input));
 }
+// @__NO_SIDE_EFFECTS__
 function _array(Class, element, params) {
   return new Class({
     type: "array",
@@ -10153,6 +10209,7 @@ function _array(Class, element, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _custom(Class, fn, _params) {
   const norm = normalizeParams(_params);
   norm.abort ?? (norm.abort = true);
@@ -10164,6 +10221,7 @@ function _custom(Class, fn, _params) {
   });
   return schema;
 }
+// @__NO_SIDE_EFFECTS__
 function _refine(Class, fn, _params) {
   const schema = new Class({
     type: "custom",
@@ -10173,6 +10231,7 @@ function _refine(Class, fn, _params) {
   });
   return schema;
 }
+// @__NO_SIDE_EFFECTS__
 function _superRefine(fn, params) {
   const ch = _check((payload) => {
     payload.addIssue = (issue2) => {
@@ -10194,6 +10253,7 @@ function _superRefine(fn, params) {
   }, params);
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _check(fn, params) {
   const ch = new $ZodCheck({
     check: "custom",
@@ -11085,7 +11145,7 @@ var narrowMin = (agg, key, value) => {
     ...params,
     path: [...params.path, "allOf", 1]
   });
-  const isSimpleIntersection = (val) => ("allOf" in val) && Object.keys(val).length === 1;
+  const isSimpleIntersection = (val) => "allOf" in val && Object.keys(val).length === 1;
   const allOf = [
     ...isSimpleIntersection(a) ? a.allOf : [a],
     ...isSimpleIntersection(b) ? b.allOf : [b]
@@ -11239,7 +11299,7 @@ var init_json_schema_processors = __esm(() => {
     [base64urlCharset, base64url]
   ]);
   pendingRecords = new WeakMap;
-  UNREPRESENTABLE_DEFAULT = Symbol();
+  UNREPRESENTABLE_DEFAULT = /* @__PURE__ */ Symbol();
 });
 
 // node_modules/zod/v4/core/json-schema.js
@@ -11247,10 +11307,6 @@ var init_json_schema = () => {};
 
 // node_modules/zod/v4/core/index.js
 var init_core3 = __esm(() => {
-  init_util();
-  init_regexes();
-  init_locales();
-  init_json_schema();
   init_core2();
   init_parse();
   init_errors();
@@ -11258,10 +11314,14 @@ var init_core3 = __esm(() => {
   init_memoizer();
   init_checks();
   init_versions();
+  init_util();
+  init_regexes();
+  init_locales();
   init_registries();
   init_compile();
   init_api();
   init_to_json_schema();
+  init_json_schema();
 });
 
 // node_modules/zod/v4/mini/parse.js
@@ -11284,12 +11344,12 @@ var init_coerce = () => {};
 // node_modules/zod/v4/mini/external.js
 var init_external = __esm(() => {
   init_core3();
-  init_locales();
-  init_iso();
-  init_coerce();
   init_parse2();
   init_schemas2();
   init_checks2();
+  init_locales();
+  init_iso();
+  init_coerce();
 });
 
 // node_modules/zod/v4-mini/index.js
@@ -12382,7 +12442,7 @@ var init_schemas3 = __esm(() => {
 // node_modules/zod/v4/classic/compat.js
 var ZodFirstPartyTypeKind;
 var init_compat2 = __esm(() => {
-  (function(ZodFirstPartyTypeKind) {})(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
+  ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {});
 });
 
 // node_modules/zod/v4/classic/iso.js
@@ -12400,14 +12460,14 @@ var init_coerce2 = () => {};
 // node_modules/zod/v4/classic/external.js
 var init_external2 = __esm(() => {
   init_core3();
-  init_locales();
-  init_iso2();
-  init_coerce2();
   init_schemas3();
   init_checks3();
   init_errors2();
   init_parse3();
   init_compat2();
+  init_locales();
+  init_iso2();
+  init_coerce2();
 });
 
 // node_modules/zod/v4/classic/index.js
@@ -13254,10 +13314,7 @@ function isTerminal(status) {
 }
 
 // node_modules/zod-to-json-schema/dist/esm/Options.js
-var ignoreOverride;
-var init_Options = __esm(() => {
-  ignoreOverride = Symbol("Let zodToJsonSchema decide on which parser to use");
-});
+var init_Options = () => {};
 
 // node_modules/zod-to-json-schema/dist/esm/Refs.js
 var init_Refs = __esm(() => {
@@ -13432,7 +13489,6 @@ var init_zodToJsonSchema = __esm(() => {
 
 // node_modules/zod-to-json-schema/dist/esm/index.js
 var init_esm = __esm(() => {
-  init_zodToJsonSchema();
   init_Options();
   init_Refs();
   init_parseDef();
@@ -13463,6 +13519,7 @@ var init_esm = __esm(() => {
   init_union();
   init_unknown();
   init_selectParser();
+  init_zodToJsonSchema();
   init_zodToJsonSchema();
 });
 
@@ -22562,4 +22619,4 @@ var project = await resolveProject();
 var status = project && readDescriptor(project);
 var peer = process.env.AGENTHUB_PEER_ID ?? (process.env.AGENTHUB_MODE === "tools" ? "" : "claude");
 if (!project || !status || !/^[a-z][a-z0-9-]{0,31}$/.test(peer) || !await relay(project, status, peer))
-  await init_claude_channel().then(() => ({}));
+  await (init_claude_channel() || Promise.resolve().then(init_claude_channel)).then(() => ({}));
