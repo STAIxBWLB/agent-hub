@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Check-path hook compilation shares one build per cache key, accepts `--color`, and refuses conflicting hook flags without vetoing the edit. See [Edit conflicts](docs/operations.md#edit-conflicts) for the cache location and removal steps (Refs #2355).
+
 ## 0.67.0
 
 - Upgrade each host to Bun 1.5.0 or newer before installing this release. CI and the check image use Bun 1.5.0 (Refs #2335).
