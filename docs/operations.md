@@ -2508,9 +2508,13 @@ The hook starts a full `ahub` for every edit, about 125 ms on a Mac. With Bun
 1.5.0 or later, `ahub check-path --compile` builds it ahead of time for the
 installed package (a few seconds, about 51 MB under
 `~/.agenthub/cache/check-path-hook/`), and the hook then takes about 55 ms.
-Run it again when the installed `ahub` on the hook's PATH or its Bun build changes.
-Check `ahub version` from that PATH first. A project-scoped `ahub upgrade` can
-retarget the daemon while the hook still uses the previous CLI. The cache key
+A global install completed by upgrade recovery rebuilds the hook when the
+previous installation had a compiled program. If the build fails, the upgrade
+still completes and `ahub recovery status` reports that the hook is using source.
+Run `ahub check-path --compile` to retry, or after a manual CLI install or a
+change to the Bun build. Check `ahub version` from the hook's PATH first. A
+project-scoped `ahub upgrade` retargets the daemon and keeps the CLI on PATH.
+The cache key
 includes the installed package root and version, platform, architecture, and
 Bun build. Without
 a program, inside a source checkout, or when the program is not a file you own
@@ -2518,8 +2522,10 @@ that only you can change, the hook runs from source as before. A program that
 crashes ends the hook like any failed hook: it never blocks and never decides a
 permission. To return to the source hook, remove its key directory under
 `<hub home>/cache/check-path-hook/` while no hook compilation is running.
-Remove the whole `check-path-hook` directory to clear all builds for that hub
-home. The default hub home is `~/.agenthub`. If an interrupted compile leaves a
+Compilation and global upgrade recovery prune trusted, owned entries whose
+recorded package root is gone. Older keys without a root record can be removed
+by hand. Remove the whole `check-path-hook` directory to clear all builds for
+that hub home. The default hub home is `~/.agenthub`. If an interrupted compile leaves a
 `.compile.lock` file, remove it only after compilation for that key has stopped.
 
 ## Turn-free coordination

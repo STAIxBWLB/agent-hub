@@ -80,6 +80,8 @@ export function renderStoppedResults(results: readonly StoppedResult[], options:
 export function renderRecoveryStatus(op: RecoveryOperation, runner: number | "unknown" | undefined, choices: readonly NextChoice[], options: RecoveryPresentationOptions): string[] {
   if (op.phase === "blocked") return [...renderOperation(op, runner, options), ...renderBlocked(op, choices, options)];
   const out = renderOperation(op, runner, options);
+  if (op.globalHookCompileFailed === true) out.push(...text(
+    "The check-path hook rebuild failed. The hook uses source. Retry with ahub check-path --compile.", "attention", options));
   if (op.phase !== "completed" && op.phase !== "cancelled") {
     if (op.error) out.push(...text(`Recorded error: ${op.error.split("; next actions: ")[0]}`, "attention", options));
     if (choices.length) out.push(...text("Next:", "strong", options));

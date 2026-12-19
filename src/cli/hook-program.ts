@@ -3,9 +3,9 @@
 // --aot --no-compile-runtime`) into the hub home; `src/cli/main.js` runs that program for `check-path --hook` alone and
 // falls back to the source path when there is none. The program is the same code, so the hook's output, exit status
 // and CLI audit row do not change. Imports stay at node built-ins: `main.js` loads this module on every hook call.
-import { closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync, type Stats } from "node:fs";
+import { closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync, writeSync, type Stats } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 
 /** The package root this module ships in. */
 export const PACKAGE_ROOT = resolve(import.meta.dir, "..", "..");
@@ -22,14 +22,28 @@ function packageVersion(root: string): string | undefined {
   } catch { return undefined; }
 }
 
-/** Where the program for this package, Bun build and platform lives. A program only runs on the Bun build that compiled it, so the key names that build. */
-export function hookProgramPath(root: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const version = packageVersion(root);
+function hookCacheRoot(env: NodeJS.ProcessEnv): string | undefined {
   const home = env.AGENTHUB_HOME?.trim() || join(homedir(), ".agenthub");
-  // A relative hub home names different folders from `main.js` (the caller's folder) and `main.ts` (the project root), so it gets no program.
-  if (!version || !isAbsolute(home)) return undefined;
-  const key = `${version}-${process.platform}-${process.arch}-bun${Bun.version}-${Bun.revision}-${Bun.hash(root).toString(16)}`;
-  return join(home, "cache", "check-path-hook", key, "program");
+  // A relative home resolves differently for main.js and main.ts.
+  return isAbsolute(home) ? join(home, "cache", "check-path-hook") : undefined;
+}
+
+function rootKey(root: string): string {
+  return Bun.hash(root).toString(16);
+}
+
+/** Where the program for this package, Bun build and platform lives. */
+export function hookProgramPath(root: string, env: NodeJS.ProcessEnv = process.env, manifestRoot = root): string | undefined {
+  const version = packageVersion(manifestRoot), cache = hookCacheRoot(env);
+  if (!version || !cache) return undefined;
+  const key = `${version}-${process.platform}-${process.arch}-bun${Bun.version}-${Bun.revision}-${rootKey(root)}`;
+  return join(cache, key, "program");
+}
+
+/** Recovery can read the version from a preserved manifest after the global package has changed. */
+export function hasCompiledHook(root: string, env: NodeJS.ProcessEnv, manifestRoot = root): boolean {
+  const program = hookProgramPath(root, env, manifestRoot);
+  return !isSourceCheckout(manifestRoot) && !!program && trusted(program);
 }
 
 // used-by: src/cli/main.js
@@ -83,13 +97,73 @@ function sameEntry(path: string, original: Stats): boolean {
   return current?.dev === original.dev && current.ino === original.ino;
 }
 
+const PACKAGE_ROOT_RECORD = "package-root";
+const COMPILE_LOCK = ".compile.lock";
+
+function tryClaimCompile(path: string): number | undefined {
+  try { return openSync(path, "wx", 0o600); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+}
+
+function missingRoot(root: string): boolean {
+  try { lstatSync(root); return false; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
+}
+
+/** Inspect and delete only this user's complete, unclaimed cache entries with a confirmed missing package. */
+export function pruneHookPrograms(env: NodeJS.ProcessEnv = process.env): void {
+  const cache = hookCacheRoot(env);
+  if (!process.getuid || !cache || !privateEntry(cache, "directory") || !privateEntry(resolve(cache, ".."), "directory")) return;
+  let keys: string[];
+  try { keys = readdirSync(cache); } catch { return; }
+  for (const key of keys) {
+    try { pruneHookKey(join(cache, key)); }
+    catch { /* A changed or inaccessible entry can be reconsidered at the next compile. */ }
+  }
+}
+
+function pruneHookKey(dir: string): void {
+  const program = join(dir, "program"), record = join(dir, PACKAGE_ROOT_RECORD);
+  if (!trusted(program) || !privateEntry(record, "file")) return;
+  const folder = lstatSync(dir), metadata = lstatSync(record), compiled = lstatSync(program);
+  if (metadata.nlink !== 1 || compiled.nlink !== 1) return;
+  const root = readFileSync(record, "utf8");
+  if (!isAbsolute(root) || !basename(dir).endsWith(`-${rootKey(root)}`) || !missingRoot(root)) return;
+  const currentFolder = () => privateFolders(program) && sameEntry(dir, folder);
+  if (!currentFolder()) return;
+  const lock = join(dir, COMPILE_LOCK), claim = tryClaimCompile(lock);
+  if (claim === undefined) return;
+  try {
+    if (!currentFolder() || !sameEntry(lock, fstatSync(claim)) || !trusted(program) || !privateEntry(record, "file") ||
+        !sameEntry(record, metadata) || !sameEntry(program, compiled) || !missingRoot(root)) return;
+    if (readdirSync(dir).some(name => name !== COMPILE_LOCK && name !== PACKAGE_ROOT_RECORD && name !== "program")) return;
+    unlinkSync(program);
+    unlinkSync(record);
+  } finally {
+    try { if (currentFolder() && sameEntry(lock, fstatSync(claim))) unlinkSync(lock); }
+    finally { closeSync(claim); }
+  }
+  // Another build can take the claim after release. rmdir refuses any new entry.
+  if (currentFolder()) rmdirSync(dir);
+}
+
+function recordPackageRoot(record: string, temporary: string, root: string): void {
+  if (!isAbsolute(root)) return;
+  if (!lstatSync(record, { throwIfNoEntry: false })) {
+    writeFileSync(temporary, root, { mode: 0o600, flag: "wx" });
+    linkSync(temporary, record);
+  }
+  if (!privateEntry(record, "file") || readFileSync(record, "utf8") !== root)
+    throw new Error(`the cache record ${record} does not identify this package; remove it and retry`);
+}
+
 function claimCompile(path: string, currentFolder: () => boolean): number {
   // The claim is the empty exclusive file itself. No observer unlinks a claim, even after timeout.
   const deadline = performance.now() + 90_000;
   for (;;) {
     if (!currentFolder()) throw new Error(`the cache folder for ${path} changed; nothing was built`);
-    try { return openSync(path, "wx", 0o600); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    const claim = tryClaimCompile(path);
+    if (claim !== undefined) return claim;
     if (performance.now() >= deadline)
       throw new Error(`the compile claim ${path} is still held; once no check-path compile is running, remove the file and try again`);
     Bun.sleepSync(50);
@@ -114,24 +188,23 @@ export function compileHookProgram(root: string = PACKAGE_ROOT, env: NodeJS.Proc
   const program = hookProgramPath(root, env);
   if (!program) throw new Error(`no package version in ${join(root, "package.json")}`);
   const unusable = () => new Error(`${program} would never run: it, or a folder above it up to cache, is a link, another user's, or group- or world-writable; remove it`);
-  if (existsSync(program)) {
-    if (!trusted(program)) throw unusable();
-    return { program, built: false, seconds: 0, leftover: [] };
-  }
+  pruneHookPrograms(env);
   const dir = resolve(program, "..");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // An existing folder keeps its mode: build nothing where another user could swap the files.
   if (!privateFolders(program)) throw unusable();
   const folder = lstatSync(dir);
   const currentFolder = () => privateFolders(program) && sameEntry(dir, folder);
-  const lock = join(dir, ".compile.lock"), claim = claimCompile(lock, currentFolder);
+  const lock = join(dir, COMPILE_LOCK), claim = claimCompile(lock, currentFolder);
   const temporary = join(dir, `.program-${process.pid}-${crypto.randomUUID()}`);
+  const record = join(dir, PACKAGE_ROOT_RECORD), temporaryRecord = `${temporary}.root`;
   const started = performance.now();
   let result: CompileResult | undefined;
   try {
     if (!currentFolder()) throw unusable();
     if (lstatSync(program, { throwIfNoEntry: false })) {
       if (!trusted(program)) throw unusable();
+      recordPackageRoot(record, temporaryRecord, root);
       result = { program, built: false, seconds: 0, leftover: [] };
       return result;
     }
@@ -143,18 +216,18 @@ export function compileHookProgram(root: string = PACKAGE_ROOT, env: NodeJS.Proc
     if (!privateEntry(temporary, "file")) throw new Error(`the compiler wrote ${temporary} group- or world-writable; nothing was published`);
     smoke(temporary, root, env);
     if (!currentFolder()) throw unusable();
+    recordPackageRoot(record, temporaryRecord, root);
     let published = true;
     try { linkSync(temporary, program); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; published = false; } // another build published the same key first
     // After publication, a failed check does not prove which program the path now names.
     if (!currentFolder() || !trusted(program)) throw unusable();
-    // ponytail: programs of older versions stay until removed by hand (about 51 MB each); upgrade path: record the package root per key and drop keys whose root is gone.
     result = { program, built: published, seconds: published ? (performance.now() - started) / 1000 : 0, leftover: [] };
     return result; // the cleanup below adds to its leftover
   } finally {
     // Both removals are tried. A failed one is reported with a published program; a failed build keeps its own error.
     try {
-      for (const path of [temporary, `${temporary}.tsconfig.json`, lock]) {
+      for (const path of [temporary, `${temporary}.tsconfig.json`, temporaryRecord, lock]) {
         if (!currentFolder()) break;
         if (path === lock && !sameEntry(lock, fstatSync(claim))) break;
         try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") result?.leftover.push(path); }

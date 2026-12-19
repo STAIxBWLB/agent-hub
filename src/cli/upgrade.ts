@@ -161,6 +161,10 @@ export interface RecoveryOperation {
   projects: ProjectProgress[];
   pluginInstalled?: boolean;
   globalInstalled?: boolean;
+  /** Captured before replacing the package and kept across resume. */
+  globalHookRequested?: boolean;
+  /** The detached runner records this advisory even when the global upgrade succeeds. */
+  globalHookCompileFailed?: true;
   error?: string;
   /** Presentation observations only: old receipts without these fields have unknown timings and cause. */
   waits?: Record<string, RecoveryWaitTiming>;
@@ -596,7 +600,7 @@ export interface RecoveryDriver {
   start(project: Project, op: RecoveryOperation): Promise<void>;
   restore(planned: PlannedProject, progress: ProjectProgress, op: RecoveryOperation, group: "native" | "claude", save: () => void, onlyPeer?: RecoveryNativePeer): Promise<void>;
   installPlugin(op: RecoveryOperation): Promise<void>;
-  installGlobal(op: RecoveryOperation): Promise<void>;
+  installGlobal(op: RecoveryOperation, save?: () => void): Promise<void>;
   refreshManager?(op: RecoveryOperation): Promise<void>;
   release(project: Project, operation: string, instance: string): Promise<void>;
   verify(planned: PlannedProject, progress: ProjectProgress, op: RecoveryOperation, save?: () => void): Promise<void>;
@@ -928,7 +932,7 @@ export async function runRecovery(id: string, driver: RecoveryDriver, home = hub
     }
     if (driver.refreshManager) { step("refresh-manager"); await driver.refreshManager(op); }
     if (scope === undefined && op.plan.kind === "upgrade" && !op.globalInstalled) {
-      step("install-global"); await driver.installGlobal(op); op.globalInstalled = true; save();
+      step("install-global"); await driver.installGlobal(op, save); op.globalInstalled = true; save();
     }
     releaseRecoveryLock(id, home, scope); pruneAfterRelease(home); op.phase = "completed"; step("completed");
   } catch (error) {
@@ -972,6 +976,7 @@ export function publicOperation(op: RecoveryOperation, runnerPid?: number | "unk
       ...(p.fresh ? { lostContinuity: Object.fromEntries(Object.entries(p.fresh).map(([peer, f]) => [peer, f.lost])) } : {}),
       ...(p.restarts?.length ? { restarts: p.restarts.length } : {}) })),
     pluginInstalled: !!op.pluginInstalled, globalInstalled: !!op.globalInstalled,
+    ...(op.globalHookCompileFailed === true ? { globalHookCompileFailed: true } : {}),
     ...(!targetReadsWaivers(op) && op.projects.some((p) => failedPeers(op, p).length) ? { freshSession: `not offered: target ${op.plan.version} cannot read recovery waivers, so it could not release a new session` } : {}),
     ...(op.delegatedAudits ? { delegatedAudits: op.delegatedAudits } : {}),
     ...(op.error ? { error: op.error } : {}), ...(op.failure ? { failure: op.failure } : {}), ...(op.blockedReattachment ? { blockedReattachment: op.blockedReattachment } : {}), ...(op.disposition ? { disposition: op.disposition } : {}), ...(op.audit ? { audit: op.audit } : {}), ...(op.freshOverride ? { freshOverride: op.freshOverride } : {}), ...(op.missingRecordedSession ? { missingRecordedSession: op.missingRecordedSession } : {}),
