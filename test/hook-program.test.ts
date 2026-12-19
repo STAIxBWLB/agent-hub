@@ -45,7 +45,7 @@ test("check-path refuses conflicting hook and compile flags without a hook veto 
     const refused = Bun.spawnSync([process.execPath, join(REPO, "src/cli/main.js"), "check-path", ...flags], { env, stdout: "pipe", stderr: "pipe" });
     expect(refused.exitCode).toBe(1);
     expect(refused.stdout.toString()).toBe("");
-    expect(refused.stderr.toString()).toContain("run --compile separately from --hook");
+    expect(refused.stderr.toString()).toContain("run ahub check-path --compile separately from --hook");
   }
   expect(existsSync(join(env.AGENTHUB_HOME, "cache"))).toBe(false);
 });

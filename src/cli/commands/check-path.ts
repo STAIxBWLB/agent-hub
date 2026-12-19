@@ -14,7 +14,7 @@ export async function run(context: CommandContext) {
     const fail: CommandContext["fail"] = context.fail;
     const hook = args.includes("--hook");
     if (args.includes("--compile")) {
-      if (hook) return fail("check-path: run --compile separately from --hook");
+      if (hook) return fail("check-path: run ahub check-path --compile separately from --hook");
       const { operands, flags } = context.splitPresentation(args);
       if (operands.length !== 1 || flags.some(flag => !flag.startsWith("--color="))) return fail("usage: ahub check-path --compile [--color=auto|always|never]");
       const { columns, color } = context.outputOptions(flags);
