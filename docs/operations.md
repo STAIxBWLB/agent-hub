@@ -1299,7 +1299,7 @@ repository. `test/companion-contract.test.ts` holds ahub to the file.
 
 ## Install and start
 
-Use Bun <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or newer. Source checks and CI use the version pinned in
+Use Bun <!-- facts:bun-floor -->1.5.0<!-- /facts:bun-floor --> or newer. Source checks and CI use the version pinned in
 `.bun-version` (currently <!-- facts:bun-pinned -->1.5.0<!-- /facts:bun-pinned -->). Choose one CLI installation path.
 
 ### Standalone install

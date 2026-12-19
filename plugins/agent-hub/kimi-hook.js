@@ -1057,7 +1057,7 @@ var init_package = __esm(() => {
       test: "bun test"
     },
     engines: {
-      bun: ">=1.4.4"
+      bun: ">=1.5.0"
     },
     dependencies: {
       "@staix/agent-mem": ">=0.54.0 <1.0.0",

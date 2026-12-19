@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Upgrade each host to Bun 1.5.0 or newer before installing this release. CI and the check image use Bun 1.5.0 (Refs #2335).
 - Lifecycle task views now show confirmed merged tasks without a waiting actor, using only matching stored merge evidence. Gate blockers and readiness decisions remain unchanged (#2310).
 - The configured conductor can now record an instructed plan departure at the current PR head. Status and review recognize the actual actor and reject expired or copied consent (Refs #2309).
 - `ahub agents presets` shows fresh-session evidence for OpenCode 1.19.6 offline. Resume remains unverified. Configured ACP starts now explain when the returned session ID is missing or differs from the requested ID and how to start separate work (#2270).
