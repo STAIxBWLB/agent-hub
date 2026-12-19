@@ -88,7 +88,8 @@ export class ReleaseDomain {
       if (!this.host.isConductorRead(by)) throw error;
       if (by !== USER && this.d.privateTurn?.(by)) throw new PreEffectToolRefusal("release plan unavailable during a private turn; run ahub release list after the turn");
     }
-    return this.d.board.releases().map(release => {
+    const rows = this.d.board.releases();
+    return rows.map(release => {
       const shown = this.publicRelease(release);
       return { id: shown.id, name: this.host.nameable(release.name) ? release.name : "[withheld]", goal: this.host.nameable(release.goal) ? release.goal : "[withheld]", order: shown.order, state: shown.state,
         plannedStart: shown.plannedStart, cut: shown.cut, ship: shown.ship, activatedAt: shown.activatedAt, frozenAt: shown.frozenAt,
