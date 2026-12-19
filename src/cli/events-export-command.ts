@@ -25,9 +25,15 @@ export async function runReadOnly(args: readonly string[], options: { project?: 
   if (!/^[1-9][0-9]*$/.test(limitText) || !Number.isSafeInteger(limit) || limit > 10_000) return refuse("--limit must be an integer from 1 to 10000", 2);
   const { exportEvents, InvalidEventCursor } = await import("../hub/events-export.ts");
   const { readOnlyExportProject } = await import("./events-export-project.ts");
+  const { STATE_BASE, STATE_TREE } = await import("../hub/project.ts");
   let project: ReturnType<typeof readOnlyExportProject>;
   try { project = readOnlyExportProject(options.cwd); }
-  catch { return refuse("project or Git config is unreadable; check the current checkout and its local Git config"); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    // #2313: a malformed declaration names its own variable; only an unreadable checkout gets the checkout diagnostic.
+    if (message.startsWith(`${STATE_TREE} `) || message.startsWith(`${STATE_BASE} `)) { await Bun.write(Bun.stderr, `ahub: ${message}\n`); return 1; }
+    return refuse("project or Git config is unreadable; check the current checkout and its local Git config");
+  }
   let page: ReturnType<typeof exportEvents>;
   try {
     const cursor = flags.get("--cursor");

@@ -143,7 +143,8 @@ if (import.meta.main) {
   const chains = [...findForbiddenChains(root, entries, forbidden), ...findForbiddenChains(root, lightPath, lightForbidden).filter(item => !forbidden.includes(item.forbidden))];
   // #1780 AC5: the live relay's eager graph may resolve its project, but not load the bridge or daemon.
   const relay = "src/adapters/claude-relay.ts";
-  const resolution = new Set(["src/hub/channel-project-base.ts", "src/hub/project.ts", "src/hub/git.ts"]);
+  // #2313: a declared state base keeps one directory per project id, so resolving a project reads the pure id helper too.
+  const resolution = new Set(["src/hub/channel-project-base.ts", "src/hub/project.ts", "src/hub/git.ts", "src/hub/project-id.ts"]);
   const relayForbidden = readdirSync(resolve(root, "src/hub"), { recursive: true, encoding: "utf8" })
     .filter(file => file.endsWith(".ts")).map(file => `src/hub/${file}`).filter(file => !resolution.has(file));
   const relayChains = findForbiddenChains(root, [relay], [...relayForbidden, "src/adapters/claude-channel.ts"]);
