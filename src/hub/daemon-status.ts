@@ -17,7 +17,8 @@ interface StatusScope {
   readonly taskPortsRuntime: { questionStore: QuestionStore };
   readonly recoveryOperationId: string | undefined;
   readonly unreadResults: () => readonly { id: string; peer: string; settledAt: number }[];
-  readonly escalationNeeds: () => readonly { id: number }[];
+  /** Status sources without a task board have no escalation facts. */
+  readonly escalationNeeds?: () => readonly { id: number }[];
   readonly paneWatch: OrcaPaneWatch;
   readonly budget: Budget;
   readonly windowRow: (peer: string, row: ReturnType<Budget["status"]>[string]) => { warnings?: readonly { window: string; at: number }[] };
@@ -47,7 +48,7 @@ export function createDaemonStatus(scope: StatusScope) {
       storageBlocked: !!scope.bus.storageError,
       recovery: scope.recoveryOperationId ? { id: scope.recoveryOperationId, running: true } : undefined,
       tasks: taskNeeds,
-      escalations: scope.escalationNeeds(),
+      escalations: scope.escalationNeeds?.(),
       results: scope.unreadResults().map(result => ({ id: result.id, peer: result.peer, since: result.settledAt })),
       panes: scope.paneWatch.blocked().map(pane => ({ peer: pane.peer, handle: pane.handle, since: pane.since })),
       facts: [...taskStalls.map(stall => ({ kind: "stall" as const, id: stall.task })), ...pendingTaskOffers.map(offer => ({ kind: "offer" as const, id: offer.task, peer: offer.peer }))],
