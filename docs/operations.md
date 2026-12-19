@@ -2052,13 +2052,19 @@ A reserved owner that is offline, paused, failing, not attached or excluded is
 passed over: routing proceeds as usual, the console and hub.log say which
 reservation was passed over and why, and the assignment's history note keeps
 it, unless it is no news (the reserved peer is the owner the task moves away
-from, or it already refused the task). A peer the task was declined for (by
-itself or by the console) or escalated away from after repeated
-changes_requested or by hand stays excluded on every later reroute. A decline
-with `capacity: true` (`hub_task_decline`, "no room right now") is the
-exception: it skips that owner, and the hub offers that peer no task of its own
-choosing until the peer next reports idle; a capacity decline of a planner-pulled
-card returns it to backlog with its reservation kept (#531, #1626). An owner
+from, or it already refused the task). A peer with an unclassified decline or a peer escalated away from after repeated
+changes_requested or by hand stays excluded on every later reroute. A decline with `class: capacity` (`hub_task_decline`, "no room right now")
+skips that peer for automatic offers across idle and restart until its substantive plan
+changes or one of the accepted task identities captured at decline leaves the
+peer's active load. With no other accepted tasks at decline, the next departure
+of accepted work for that peer allows a new check. An unaccepted offer alone
+leaves the hold in place. The legacy `capacity: true` maps to this class. The unrelated
+busy-turn backoff still ends at the peer's next idle state. `capability` and
+`stale` declines remain lasting; `order` declines wait for every named task to
+be approved or cancelled, or for an explicit priority, rank, dependency or planned-start
+revision. Missing blocker rows remain unsettled. A capacity
+decline of a planner-pulled card returns it to backlog with its reservation kept
+(#2308; #531, #1626). An owner
 released as gone, or moved by the hub after a failed delivery or inference, is
 excluded only from that move and may get the task again from its reservation
 later. Your own `ahub task assign` is not blocked by those exclusions, and it
@@ -7469,7 +7475,7 @@ a fresh peer status read on the same authenticated connection.
 
 Integer WIP editors save a value, including zero and inheritance; it applies at the next admission. GitHub intake accepts dot-prefixed repository names within the existing bounded owner/repository identity. Split undo also refuses children referenced by another task's persisted phase checklist.
 
-Declining rework returns changes_requested to To Do before rerouting. When a planner-pulled task has no eligible destination capacity, it remains ownerless in To Do and is retried after capacity clears, preserving the declined-owner exclusion. A planner pull that finds no owner names the cause by peer id: a lasting exclusion, WIP full (with wip/limit), a held queue or needs_review deliveries; a capacity-only decline is not an exclusion (#531).
+Declining rework returns changes_requested to To Do before rerouting. When a planner-pulled task has no eligible destination capacity, it remains ownerless in To Do and is retried after capacity clears, preserving the declined-owner exclusion. A planner pull that finds no owner names the cause by peer id: a lasting exclusion, WIP full (with wip/limit), a held queue or needs_review deliveries; a manual pull may honor a reservation for a peer with a capacity hold (#531, #2308).
 
 With no release cut, outside approved tasks are reported under unknown cut evidence, including tasks with a known approval time. A child task execution budget also prevents split undo until the person disables that budget.
 

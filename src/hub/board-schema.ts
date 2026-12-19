@@ -25,6 +25,8 @@ export function initializeBoardSchema(db: Database): void {
   }
   // And from before issue #207: existing rows reserve nobody.
   for (const col of ["offer", "cancelled"]) if (!have.has(col)) db.run(`ALTER TABLE tasks ADD COLUMN ${col} TEXT`);
+  // One generation per peer. An empty capacity snapshot can observe later accepted work leaving across restarts.
+  db.run("CREATE TABLE IF NOT EXISTS accepted_departures (peer TEXT PRIMARY KEY, generation INTEGER NOT NULL)");
   db.run("CREATE TABLE IF NOT EXISTS task_stalls (task INTEGER PRIMARY KEY, payload TEXT NOT NULL)");
   db.run(`CREATE INDEX IF NOT EXISTS task_stalls_queue_pressure ON task_stalls(task) WHERE ${QUEUE_PRESSURE_STALL}`);
   db.run("CREATE INDEX IF NOT EXISTS tasks_human_reviews ON tasks(id) WHERE state='in_review' AND reviewer='user'");
