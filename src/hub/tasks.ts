@@ -3404,7 +3404,8 @@ export class Tasks {
     let stagedClaimGap: string | undefined;
     if (mode !== "off" && this.isBuildTask(task)) {
       // A self-claim reserves its caller without an offer. Preserve the existing explicit person assignment checks (#1328).
-      const hold = !opts.claim && !opts.override ? this.entryBlocked(task) : undefined;
+      // Park unowned offers. A decline, offline release or escalation still has its old owner until routing runs.
+      const hold = !opts.claim && !opts.override && (!task.owner || opts.refuseNamed) ? this.entryBlocked(task) : undefined;
       if (hold && hold.code !== "plan-unreviewed") {
         // A spec hold suppresses the offer, while a planner can still request independent review of this revision.
         if (!task.sdlc?.planReview || planRevisionChanged(task, task.sdlc.planReview.planningRevision)) this.requestIndependentPlanReview(task);
@@ -3431,8 +3432,15 @@ export class Tasks {
           if (opts.claim && opts.namedOwner === by) stagedClaimGap = gap;
           else {
             if (opts.refuseNamed && opts.namedOwner) throw new (opts.refuseNamed === "pre" ? PreEffectToolRefusal : Error)(`cannot assign task #${current.id} to ${opts.namedOwner}: ${entry}`); // #601, before hold bookkeeping
-            this.holdReady(current, "build entry", entry, this.entryBlocked(current) ?? { code: "plan-unreviewed" });
-            return this.d.board.get(current.id) ?? current;
+            // Release a declining or budget-paused owner before parking the replacement for plan review.
+            if (opts.clearOnFail && task.owner) {
+              opts.current?.();
+              task = this.d.board.update(task.id, by, "unassigned", { owner: null }, undefined, {}, task.history.length);
+              this.cohorts.leave(task.id);
+              this.offered.delete(task.id);
+            }
+            this.holdReady(task, "build entry", entry, this.entryBlocked(task) ?? { code: "plan-unreviewed" });
+            return this.d.board.get(task.id) ?? task;
           }
         }
       }

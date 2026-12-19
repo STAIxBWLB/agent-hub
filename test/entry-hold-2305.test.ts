@@ -182,3 +182,44 @@ test("#2305 a changed link stays held and a second ready card can use the free s
   expect(r.row(first).state).toBe("backlog");
   expect(r.row(first).history.some(h => h.event === "assigned")).toBe(false);
 });
+
+test("#2305 a spec hold cannot keep a declined task with its only implementer", async () => {
+  const r = rig(), id = r.card(false);
+  r.attach();
+  await r.tasks.assignTo(id, "codex", "user", true);
+  r.control.auto = true;
+  const declined = await r.tasks.decline("codex", id, "cannot take this work");
+  expect(declined.owner).toBeNull();
+  expect(r.row(id).history.filter(h => h.event === "unassigned")).toHaveLength(1);
+  await r.tasks.releaseReady();
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted"]);
+  r.accept(id);
+  await r.flush();
+  expect(r.row(id).owner).toBeNull();
+});
+
+test("#2305 a spec hold lets an offline owner move without granting build entry", async () => {
+  const r = rig(), id = r.card(false);
+  r.board.update(id, "user", "assigned", { owner: "kimi" });
+  r.attach();
+  const moved = await r.tasks.releaseFromGone("kimi", 31);
+  expect(moved.map(m => [m.id, m.to])).toEqual([[id, "codex"]]);
+  expect(r.row(id).owner).toBe("codex");
+  await expect(r.tasks.acceptReviewed("codex", id)).rejects.toThrow("spec not accepted");
+  expect(r.row(id).state).toBe("proposed");
+});
+
+test("#2305 a missing plan still blocks the next offer after the owner declines", async () => {
+  const r = rig(), id = r.card(false);
+  r.attach();
+  await r.tasks.assignTo(id, "codex", "user", true);
+  r.board.update(id, "user", "lifecycle", { sdlc: { stage: "build", ...link } });
+  const declined = await r.tasks.decline("codex", id, "cannot continue");
+  expect(declined.owner).toBeNull();
+  expect(episodes(declined)).toEqual(["spec-unaccepted"]);
+  r.accept(id);
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted", "plan-unreviewed"]);
+  expect(r.row(id).owner).toBeNull();
+});

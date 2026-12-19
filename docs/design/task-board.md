@@ -620,7 +620,9 @@ before pulling a card or writing an offer. A waiting card retains its reservatio
 one `ready held` entry per reason (`hold.code`). A person hold pauses the idle
 ladder. A new receipt wakes normal admission, which still checks dependencies,
 reservations, exclusions and capacity. An explicit person assignment and a
-self-claim keep their existing authority. Live acceptance checks spec then plan
+self-claim keep their existing authority. An entry hold applies to unowned offers.
+It does not prevent an existing owner from declining or being replaced. A missing
+plan still blocks a replacement after a decline. Live acceptance checks spec then plan
 and rechecks the original authority and snapshot (#2305). Workflow holds are not peer-ineligibility stalls.
 Private projections withhold issue-specific guidance. Fresh and complete cached
 CI diagnostics share named missing/pending/failed/duplicate/unknown check states,
