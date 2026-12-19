@@ -2508,13 +2508,19 @@ The hook starts a full `ahub` for every edit, about 125 ms on a Mac. With Bun
 1.5.0 or later, `ahub check-path --compile` builds it ahead of time for the
 installed package (a few seconds, about 51 MB under
 `~/.agenthub/cache/check-path-hook/`), and the hook then takes about 55 ms.
-Run it again after each `ahub upgrade`: the program is kept per package version
-and Bun build, so a new version runs from source until it is compiled. Without
+Run it again when the installed `ahub` on the hook's PATH or its Bun build changes.
+Check `ahub version` from that PATH first. A project-scoped `ahub upgrade` can
+retarget the daemon while the hook still uses the previous CLI. The cache key
+includes the installed package root and version, platform, architecture, and
+Bun build. Without
 a program, inside a source checkout, or when the program is not a file you own
 that only you can change, the hook runs from source as before. A program that
 crashes ends the hook like any failed hook: it never blocks and never decides a
-permission. Delete the folder to go back to the source hook; earlier versions'
-programs stay until you do.
+permission. To return to the source hook, remove its key directory under
+`<hub home>/cache/check-path-hook/` while no hook compilation is running.
+Remove the whole `check-path-hook` directory to clear all builds for that hub
+home. The default hub home is `~/.agenthub`. If an interrupted compile leaves a
+`.compile.lock` file, remove it only after compilation for that key has stopped.
 
 ## Turn-free coordination
 

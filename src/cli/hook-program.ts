@@ -3,7 +3,7 @@
 // --aot --no-compile-runtime`) into the hub home; `src/cli/main.js` runs that program for `check-path --hook` alone and
 // falls back to the source path when there is none. The program is the same code, so the hook's output, exit status
 // and CLI audit row do not change. Imports stay at node built-ins: `main.js` loads this module on every hook call.
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync, type Stats } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -78,6 +78,24 @@ function privateFolders(program: string): boolean {
   return cacheChain(program).slice(1).every((path) => privateEntry(path, "directory"));
 }
 
+function sameEntry(path: string, original: Stats): boolean {
+  const current = lstatSync(path, { throwIfNoEntry: false });
+  return current?.dev === original.dev && current.ino === original.ino;
+}
+
+function claimCompile(path: string, currentFolder: () => boolean): number {
+  // The claim is the empty exclusive file itself. No observer unlinks a claim, even after timeout.
+  const deadline = performance.now() + 90_000;
+  for (;;) {
+    if (!currentFolder()) throw new Error(`the cache folder for ${path} changed; nothing was built`);
+    try { return openSync(path, "wx", 0o600); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    if (performance.now() >= deadline)
+      throw new Error(`the compile claim ${path} is still held; once no check-path compile is running, remove the file and try again`);
+    Bun.sleepSync(50);
+  }
+}
+
 /** The repository's compiler settings (tsconfig.json) with the type check off: `bun x tsc --noEmit` checks this code in CI. */
 const BUILD_TSCONFIG = JSON.stringify({ compilerOptions: { target: "ESNext", module: "Preserve", moduleResolution: "bundler", strict: true, noCheck: true, skipLibCheck: true, allowImportingTsExtensions: true, verbatimModuleSyntax: true, resolveJsonModule: true, noEmit: true } });
 
@@ -104,10 +122,19 @@ export function compileHookProgram(root: string = PACKAGE_ROOT, env: NodeJS.Proc
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // An existing folder keeps its mode: build nothing where another user could swap the files.
   if (!privateFolders(program)) throw unusable();
+  const folder = lstatSync(dir);
+  const currentFolder = () => privateFolders(program) && sameEntry(dir, folder);
+  const lock = join(dir, ".compile.lock"), claim = claimCompile(lock, currentFolder);
   const temporary = join(dir, `.program-${process.pid}-${crypto.randomUUID()}`);
   const started = performance.now();
   let result: CompileResult | undefined;
   try {
+    if (!currentFolder()) throw unusable();
+    if (lstatSync(program, { throwIfNoEntry: false })) {
+      if (!trusted(program)) throw unusable();
+      result = { program, built: false, seconds: 0, leftover: [] };
+      return result;
+    }
     // `--aot` type-checks what it compiles, and an install has neither the dev types nor tsconfig.json, so the build gets its own settings with the check off.
     writeFileSync(`${temporary}.tsconfig.json`, BUILD_TSCONFIG, { mode: 0o600, flag: "wx" });
     const build = Bun.spawnSync([process.execPath, "build", "--compile", "--aot", "--no-compile-runtime", `--tsconfig-override=${temporary}.tsconfig.json`, join(root, "src", "cli", "main.js"), "--outfile", temporary],
@@ -115,21 +142,25 @@ export function compileHookProgram(root: string = PACKAGE_ROOT, env: NodeJS.Proc
     if (build.exitCode !== 0) throw new Error(`bun build --aot failed (exit ${build.exitCode}): ${lastLines(build.stderr.toString())}`);
     if (!privateEntry(temporary, "file")) throw new Error(`the compiler wrote ${temporary} group- or world-writable; nothing was published`);
     smoke(temporary, root, env);
-    // ponytail: two overlapping --compile calls on one key both build (about 30 s each); link(2) publishes only one, and the other reports the program as already compiled. Upgrade path: a per-key claim file taken before the build.
+    if (!currentFolder()) throw unusable();
     let published = true;
     try { linkSync(temporary, program); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; published = false; } // another build published the same key first
-    if (!trusted(program)) {
-      if (published) unlinkSync(program); // ours, and a folder above it changed since the check: take it back
-      throw unusable();
-    }
+    // After publication, a failed check does not prove which program the path now names.
+    if (!currentFolder() || !trusted(program)) throw unusable();
     // ponytail: programs of older versions stay until removed by hand (about 51 MB each); upgrade path: record the package root per key and drop keys whose root is gone.
     result = { program, built: published, seconds: published ? (performance.now() - started) / 1000 : 0, leftover: [] };
     return result; // the cleanup below adds to its leftover
   } finally {
     // Both removals are tried. A failed one is reported with a published program; a failed build keeps its own error.
-    for (const path of [temporary, `${temporary}.tsconfig.json`]) {
-      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") result?.leftover.push(path); }
+    try {
+      for (const path of [temporary, `${temporary}.tsconfig.json`, lock]) {
+        if (!currentFolder()) break;
+        if (path === lock && !sameEntry(lock, fstatSync(claim))) break;
+        try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") result?.leftover.push(path); }
+      }
+    } finally {
+      closeSync(claim);
     }
   }
 }

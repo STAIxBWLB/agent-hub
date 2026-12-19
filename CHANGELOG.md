@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - After a failed or voided AREV run, the task notice points to the [retained output](docs/sdlc.md#inspect-a-failed-arev-run-2299). The hub keeps up to three failed runs per task. Private tasks and interrupted or successful runs leave no archive. Retained files can contain sensitive source text (Refs #2299).
+- Check-path hook compilation shares one build per cache key, accepts `--color`, and refuses conflicting hook flags without vetoing the edit. See [Edit conflicts](docs/operations.md#edit-conflicts) for the cache location and removal steps (Refs #2355).
 - Upgrade staging uses a hoisted Bun install so it can verify runtime dependencies even when the user's Bun configuration selects the isolated linker (Refs #2354).
 
 ## 0.67.0

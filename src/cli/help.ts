@@ -238,7 +238,7 @@ const SECTIONS: [string, [usage: string, description: string][]][] = [
   ]],
   ["Hooks", [
     ["ahub check-path --hook", "check-path as a Claude Code PreToolUse hook (templates/claude-hooks.json); never blocks"],
-    ["ahub check-path --compile", "compile the hook ahead of time for this install (Bun 1.5.0 or later); the hook then starts faster"],
+    ["ahub check-path --compile [--color=auto|always|never]", "compile the hook ahead of time for this install (Bun 1.5.0 or later); the hook then starts faster"],
     ["ahub facts --hook", "turn-free facts as a Claude Code PreToolUse, PostToolUse and Stop hook (issue #108); never blocks"],
   ]],
   ["Dashboard", [
