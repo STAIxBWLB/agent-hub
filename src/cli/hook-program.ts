@@ -3,9 +3,9 @@
 // --aot --no-compile-runtime`) into the hub home; `src/cli/main.js` runs that program for `check-path --hook` alone and
 // falls back to the source path when there is none. The program is the same code, so the hook's output, exit status
 // and CLI audit row do not change. Imports stay at node built-ins: `main.js` loads this module on every hook call.
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 /** The package root this module ships in. */
 export const PACKAGE_ROOT = resolve(import.meta.dir, "..", "..");
@@ -25,8 +25,9 @@ function packageVersion(root: string): string | undefined {
 /** Where the program for this package, Bun build and platform lives. A program only runs on the Bun build that compiled it, so the key names that build. */
 export function hookProgramPath(root: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const version = packageVersion(root);
-  if (!version) return undefined;
   const home = env.AGENTHUB_HOME?.trim() || join(homedir(), ".agenthub");
+  // A relative hub home names different folders from `main.js` (the caller's folder) and `main.ts` (the project root), so it gets no program.
+  if (!version || !isAbsolute(home)) return undefined;
   const key = `${version}-${process.platform}-${process.arch}-bun${Bun.version}-${Bun.revision}-${Bun.hash(root).toString(16)}`;
   return join(home, "cache", "check-path-hook", key, "program");
 }
@@ -38,34 +39,67 @@ export function runCompiledHook(root: string = PACKAGE_ROOT, env: NodeJS.Process
   const program = hookProgramPath(root, env);
   if (!program || !trusted(program)) return undefined;
   const run = Bun.spawnSync([process.execPath, "--aot-program-file", program, "check-path", "--hook"], { stdin: "inherit", stdout: "inherit", stderr: "inherit", env });
-  // The program read the hook's input, so the source path cannot run it again: a crash ends the hook like any failed hook, which never blocks the edit.
-  return run.exitCode ?? 0;
+  return hookExitStatus(run.exitCode);
 }
 
-/** Runs only a program this user owns that no one else can replace: the file and its folder are this user's and not group- or world-writable. */
-function trusted(program: string): boolean {
+/**
+ * The hook's status from the program's. The source hook always exits 0, so anything else is a crash. The program read
+ * the hook's input, so the source path cannot run it again: the hook fails with 1, which Claude Code reports without
+ * blocking the edit. A signal (null) and 2, which would block the edit, both become 1.
+ */
+export function hookExitStatus(exitCode: number | null): number {
+  return exitCode === 0 ? 0 : 1;
+}
+
+/** The program and the folders the hook made for it: each a real entry, not a link, this user's, and not group- or world-writable. */
+function cacheChain(program: string): string[] {
+  const key = resolve(program, "..");
+  return [program, key, resolve(key, ".."), resolve(key, "..", "..")];
+}
+
+function privateEntry(path: string, kind: "file" | "directory"): boolean {
   const uid = process.getuid?.();
   try {
-    return [statSync(program), statSync(resolve(program, ".."))].every((stat, index) =>
-      (index === 0 ? stat.isFile() : stat.isDirectory()) && (uid === undefined || stat.uid === uid) && (stat.mode & 0o022) === 0);
+    // lstat: a link is neither a file nor a folder here, so a linked program or folder never runs.
+    const stat = lstatSync(path);
+    return (kind === "file" ? stat.isFile() : stat.isDirectory()) && (uid === undefined || stat.uid === uid) && (stat.mode & 0o022) === 0;
   } catch { return false; }
+}
+
+/** Runs only a program no one else can replace: it and each folder up to the hub home's cache pass privateEntry. */
+function trusted(program: string): boolean {
+  return cacheChain(program).every((path, index) => privateEntry(path, index === 0 ? "file" : "directory"));
+}
+
+function privateFolders(program: string): boolean {
+  return cacheChain(program).slice(1).every((path) => privateEntry(path, "directory"));
 }
 
 /** The repository's compiler settings (tsconfig.json) with the type check off: `bun x tsc --noEmit` checks this code in CI. */
 const BUILD_TSCONFIG = JSON.stringify({ compilerOptions: { target: "ESNext", module: "Preserve", moduleResolution: "bundler", strict: true, noCheck: true, skipLibCheck: true, allowImportingTsExtensions: true, verbatimModuleSyntax: true, resolveJsonModule: true, noEmit: true } });
 
-export type CompileResult = { program: string; built: boolean; seconds: number };
+/** leftover: build files the cleanup could not remove; the program itself is published. */
+export type CompileResult = { program: string; built: boolean; seconds: number; leftover: string[] };
 
 // used-by: src/cli/commands/check-path.ts
 /** Builds the program and publishes it whole (temp file, smoke run, then link(2)); an existing program is kept. */
 export function compileHookProgram(root: string = PACKAGE_ROOT, env: NodeJS.ProcessEnv = process.env): CompileResult {
+  const home = env.AGENTHUB_HOME?.trim();
+  if (home && !isAbsolute(home)) throw new Error(`AGENTHUB_HOME must be an absolute path, not ${home}`);
   const program = hookProgramPath(root, env);
   if (!program) throw new Error(`no package version in ${join(root, "package.json")}`);
-  if (existsSync(program)) return { program, built: false, seconds: 0 };
+  const unusable = () => new Error(`${program} would never run: it, or a folder above it up to cache, is a link, another user's, or group- or world-writable; remove it`);
+  if (existsSync(program)) {
+    if (!trusted(program)) throw unusable();
+    return { program, built: false, seconds: 0, leftover: [] };
+  }
   const dir = resolve(program, "..");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // An existing folder keeps its mode: build nothing where another user could swap the files.
+  if (!privateFolders(program)) throw unusable();
   const temporary = join(dir, `.program-${process.pid}-${crypto.randomUUID()}`);
   const started = performance.now();
+  let result: CompileResult | undefined;
   try {
     // `--aot` type-checks what it compiles, and an install has neither the dev types nor tsconfig.json, so the build gets its own settings with the check off.
     writeFileSync(`${temporary}.tsconfig.json`, BUILD_TSCONFIG, { mode: 0o600, flag: "wx" });
@@ -75,11 +109,14 @@ export function compileHookProgram(root: string = PACKAGE_ROOT, env: NodeJS.Proc
     smoke(temporary, root, env);
     try { linkSync(temporary, program); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; } // another build published the same key first
+    if (!trusted(program)) throw unusable();
     // ponytail: programs of older versions stay until removed by hand (about 51 MB each); upgrade path: record the package root per key and drop keys whose root is gone.
-    return { program, built: true, seconds: (performance.now() - started) / 1000 };
+    result = { program, built: true, seconds: (performance.now() - started) / 1000, leftover: [] };
+    return result; // the cleanup below adds to its leftover
   } finally {
+    // Both removals are tried. A failed one is reported with a published program; a failed build keeps its own error.
     for (const path of [temporary, `${temporary}.tsconfig.json`]) {
-      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") result?.leftover.push(path); }
     }
   }
 }

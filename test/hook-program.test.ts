@@ -1,13 +1,14 @@
 import { afterAll, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Board } from "../src/hub/board.ts";
-import { hookProgramPath, isSourceCheckout } from "../src/cli/hook-program.ts";
+import { compileHookProgram, hookExitStatus, hookProgramPath, isSourceCheckout, runCompiledHook } from "../src/cli/hook-program.ts";
+import { realPath } from "../src/hub/project.ts";
 
 // #2336: the compiled check-path hook answers exactly as the source path does, and main.js falls back when it has no program.
 const REPO = join(import.meta.dir, "..");
-const base = realpathSync(mkdtempSync(join(tmpdir(), "ahub-hook-program-")));
+const base = realPath(mkdtempSync(join(tmpdir(), "ahub-hook-program-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 const aot = Bun.spawnSync([process.execPath, "build", "--help"], { stdout: "pipe", stderr: "pipe" }).stdout.toString().includes("--no-compile-runtime");
 const quiet = (env: NodeJS.ProcessEnv) => {
@@ -32,6 +33,36 @@ test("the program's place names the package version, platform and Bun build, and
   expect(existsSync(join(base, "home-key", "cache"))).toBe(false);
 });
 
+test("the hook runs only a program no one else can swap, and a crash fails the hook without blocking the edit", () => {
+  // A signal (null) and 2, which would block the edit in Claude Code, fail the hook with 1 as every other crash does.
+  expect([0, null, 2, 1, 137].map(hookExitStatus)).toEqual([0, 1, 1, 1, 1]);
+  const root = join(base, "trust");
+  mkdirSync(root);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.2.3" }));
+  const env = { AGENTHUB_HOME: join(base, "home-trust") };
+  const program = hookProgramPath(root, env)!;
+  const key = dirname(program);
+  // A relative hub home has no program: main.js and main.ts would resolve it from different folders.
+  expect(hookProgramPath(root, { AGENTHUB_HOME: "hub-home" })).toBeUndefined();
+  expect(() => compileHookProgram(root, { AGENTHUB_HOME: "hub-home" })).toThrow("absolute path");
+  // A linked program in a private folder never runs, nor does compile accept it, wherever it points.
+  const elsewhere = join(base, "shared");
+  mkdirSync(elsewhere, { mode: 0o777 });
+  chmodSync(elsewhere, 0o777);
+  writeFileSync(join(elsewhere, "program"), "", { mode: 0o700 });
+  mkdirSync(key, { recursive: true, mode: 0o700 });
+  symlinkSync(join(elsewhere, "program"), program);
+  expect(runCompiledHook(root, env)).toBeUndefined();
+  expect(() => compileHookProgram(root, env)).toThrow("would never run");
+  rmSync(program);
+  // A group-writable key folder: compile refuses before it writes or runs anything there, and the hook ignores a program in it.
+  chmodSync(key, 0o770);
+  expect(() => compileHookProgram(root, env)).toThrow("would never run");
+  expect(readdirSync(key)).toEqual([]);
+  writeFileSync(program, "", { mode: 0o700 });
+  expect(runCompiledHook(root, env)).toBeUndefined();
+});
+
 test.skipIf(!aot)("an installed package compiles the hook once, answers as the source path does and records the same audit row", () => {
   // An installed copy: the package's files without .git, and the checkout's dependencies.
   const pkg = join(base, "pkg");
@@ -47,7 +78,7 @@ test.skipIf(!aot)("an installed package compiles the hook once, answers as the s
   expect(built.stderr.toString()).toBe("");
   expect(built.exitCode).toBe(0);
   expect(built.stdout.toString()).toStartWith("compiled the check-path hook in ");
-  const program = hookProgramPath(realpathSync(pkg), env)!;
+  const program = hookProgramPath(realPath(pkg), env)!;
   expect(existsSync(program)).toBe(true);
   expect(readdirSync(dirname(program))).toEqual(["program"]); // nothing left of the build
   expect(compile().stdout.toString()).toStartWith("the check-path hook is already compiled: ");
@@ -89,7 +120,7 @@ test.skipIf(!aot)("an installed package compiles the hook once, answers as the s
 
   // main.js runs the program, not the source: a broken program fails the hook, and without one the source path answers.
   writeFileSync(program, "not a program");
-  expect(hook(join(pkg, "src/cli/main.js"), inputs[1]!).code).not.toBe(0);
+  expect(hook(join(pkg, "src/cli/main.js"), inputs[1]!).code).toBe(1);
   rmSync(program);
   expect(hook(join(pkg, "src/cli/main.js"), inputs[0]!)).toEqual(hook(join(REPO, "src/cli/main.js"), inputs[0]!));
 }, 20_000);

@@ -23,7 +23,8 @@ export async function run(context: CommandContext) {
         return fail(`check-path hook not compiled: ${(error as Error).message}; the hook keeps running from source`);
       }
       const text = result.built ? `compiled the check-path hook in ${result.seconds.toFixed(1)} s: ${result.program}` : `the check-path hook is already compiled: ${result.program}`;
-      return context.printOutput([[{ text }]], false);
+      const leftover = result.leftover.map((path) => [{ text: `could not remove the build file ${path}; remove it by hand` }]);
+      return context.printOutput([[{ text }], ...leftover], false);
     }
     const hook = args.includes("--hook");
     const { one, rest } = takeFlags(args.filter((a) => a !== "--hook"), ["--peer"], []);
