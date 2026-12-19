@@ -4,7 +4,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { abandonedSizes, backupStartupDatabase, benchmarkFailureStage, BENCHMARK_STAGES, copyEventPrefix, databaseProfile, installStartupReadObserver, installStartupRollupReadObserver, isolatedStartupEnvironment, numericProfile, privateStartupSandboxProfile, reservePrivateAttempt, runStartupBenchmark, runStartupPublicProbe, seedStartupFixture, settleStartupMeasurement, syntheticDeliveryPayload, startupReadOnlyProcessAllowed, startupSeedCounter, startupReadBreakdown, timingLine, type BenchmarkPorts, type StartupProfile } from "../scripts/benchmarks/startup-1232.ts";
-import { UsageRollup, DEFAULT_MAX_BYTES } from "../src/hub/usage-rollup.ts";
+import { DEFAULT_MAX_BYTES } from "../src/hub/usage-rollup.ts";
 import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { STARTUP_PHASES } from "../src/hub/startup-timing.ts";
 
@@ -125,8 +125,10 @@ test("normal Bun script observes production readers and named/default effect den
 test("rollup IO wrapper delegates real poll results, counts all actual reads and restores its descriptor", async () => {
   const root = directory(), file = join(root, "events.jsonl"), line = JSON.stringify({ at: "2026-01-01T00:00:00Z", type: "state", peer: "claude", state: "offline" }) + "\n";
   writeFileSync(file, line.slice(0, -1) + " ");
-  const descriptor = Object.getOwnPropertyDescriptor(UsageRollup.prototype, "poll");
   const observer = await installStartupReadObserver(root);
+  // Bun 1.5 can reload fs consumers after mock.module. Use the constructor the observer will wrap.
+  const { UsageRollup } = await import("../src/hub/usage-rollup.ts");
+  const descriptor = Object.getOwnPropertyDescriptor(UsageRollup.prototype, "poll");
   const rollupObserver = await installStartupRollupReadObserver(() => observer.counts.eventReadBytes);
   const rollup = new UsageRollup(join(root, "hub.db"), file);
   try {
