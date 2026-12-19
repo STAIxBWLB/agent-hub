@@ -6311,7 +6311,7 @@ export class Tasks {
     const waitsFor = Array.isArray(waitsForValue) ? [...new Set(waitsForValue as number[])].sort((a, b) => a - b) : undefined;
     // The owner it is declined for goes on the entry, also when the console declines for it: `excluded()` keeps it out (#207).
     const capacityBefore = this.capacityBefore(task);
-    if (activeReviewStop(task)) throw new PreEffectToolRefusal(`Review rounds are held for a person. ${roundsAction(task, true)}`);
+    if (activeReviewStop(task)) throw new PreEffectToolRefusal(`Review rounds are held for a person. Read ahub task show ${task.id} before declining. ${roundsAction(task, true)}`);
     const priorMove = task.history.findLastIndex(h => h.event === "escalated" || h.event === "assigned" || h.event === "unassigned"
       || h.event === "reassigned" && h.reason !== "declined");
     const escalation = task.history[priorMove];
@@ -8112,7 +8112,7 @@ export class Tasks {
     const held = activeReviewStop(task);
     if (!OPEN.includes(task.state) && !(held && task.state === "in_review")) return this.need(id, true, preEffect);
     if (held) {
-      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. ${roundsAction(task, true)}`);
+      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. Inspect the stop with ahub task show ${task.id}. ${roundsAction(task, true)}`);
       if (by !== USER || reason !== "manual") return task;
       task = this.d.board.update(task.id, USER, "review released", {}, undefined, {}, task.history.length,
         undefined, undefined, { authority: HOST_REVIEW_CONTROL, release: held });
