@@ -7,12 +7,17 @@ import { realPath } from "../../hub/project.ts";
 import { repoOf } from "../../hub/snapshots.ts";
 import { pathWarnings } from "../../hub/conflicts.ts";
 import type { CommandContext } from "../command-context.ts";
+import { terminalText, wrap } from "../report-layout.ts";
 
 export async function run(context: CommandContext) {
     const { args, cwd, stateDir, takeFlags } = context;
     const fail: CommandContext["fail"] = context.fail;
+    const hook = args.includes("--hook");
     if (args.includes("--compile")) {
-      if (args.length !== 1) return fail("usage: ahub check-path --compile");
+      if (hook) return fail("check-path: run ahub check-path --compile separately from --hook");
+      const { operands, flags } = context.splitPresentation(args);
+      if (operands.length !== 1 || flags.some(flag => !flag.startsWith("--color="))) return fail("usage: ahub check-path --compile [--color=auto|always|never]");
+      const { columns, color } = context.outputOptions(flags);
       const { PACKAGE_ROOT, compileHookProgram, isSourceCheckout } = await import("../hook-program.ts");
       // A checkout changes without a version bump; the hook there keeps running from source.
       // refusal:by-design operator-knowledge: a source checkout has nothing to compile, and its hook already works from source
@@ -23,10 +28,10 @@ export async function run(context: CommandContext) {
         return fail(`check-path hook not compiled: ${(error as Error).message}; the hook keeps running from source`);
       }
       const text = result.built ? `compiled the check-path hook in ${result.seconds.toFixed(1)} s: ${result.program}` : `the check-path hook is already compiled: ${result.program}`;
-      const leftover = result.leftover.map((path) => [{ text: `could not remove the build file ${path}; remove it by hand` }]);
-      return context.printOutput([[{ text }], ...leftover], false);
+      for (const path of result.leftover) context.warn(`could not remove the build file ${path}; remove it by hand`);
+      const lines = columns === undefined ? [terminalText(text)] : wrap(text, columns);
+      return context.printOutput(lines.map(line => [{ text: line }]), color);
     }
-    const hook = args.includes("--hook");
     const { one, rest } = takeFlags(args.filter((a) => a !== "--hook"), ["--peer"], []);
     const peer = one["--peer"] ?? defaultChannelPeer(undefined);
     let target = rest[0];

@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Check-path hook compilation shares one build per cache key, accepts `--color`, and refuses conflicting hook flags without vetoing the edit. See [Edit conflicts](docs/operations.md#edit-conflicts) for the cache location and removal steps (Refs #2355).
 - Upgrade staging uses a hoisted Bun install so it can verify runtime dependencies even when the user's Bun configuration selects the isolated linker (Refs #2354).
 
 ## 0.67.0
