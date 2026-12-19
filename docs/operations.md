@@ -1230,7 +1230,7 @@ Off by default: each project runs its own daemon. With `"host": { "shared": true
 
 - Stop one project with `ahub down` as usual: only that project's listener, timers and children go, and the others keep serving. The host exits when its last project stops.
 - A signal to the host stops every project in the order they were added, then the host; if that takes longer than 15 s the host exits anyway.
-- An uncaught error thrown from a timer a project started stops that project only. An error from a socket handler or an unhandled rejection cannot be tied to a project under Bun, so it is logged in the hub log and stops the host (the same as an error that belongs to none), and every project in it comes back through the usual crash recovery.
+- An uncaught timer error or an unhandled promise rejection that Bun attributes to a project stops only that project. The other projects keep serving. A throw from a `node:net` socket handler still loses its project context. The host logs that error and stops, as it does for any unattributed error. All its projects then return through the usual crash recovery.
 - Turn it off by removing the key and restarting the project. Upgrade across hosts and the default switch are later tasks.
 
 ### MCP endpoint socket (#1780)
