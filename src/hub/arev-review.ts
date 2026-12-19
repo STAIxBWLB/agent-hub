@@ -4,7 +4,7 @@
 // verdict. It never writes the ledger itself: only `arev run` does, through the AREV core.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
-import { retainFailedRun } from "./arev-retention.ts";
+import { outputScreens, retainFailedRun } from "./arev-retention.ts";
 import { join } from "node:path";
 import {
   CORE_CONTRACT, buildPacket, gateReport, packetSettings, readLedger, roundSignal, Refusal,
@@ -103,6 +103,8 @@ export interface ArevReviewDeps {
   outRoot: () => string;
   /** Where this project keeps the output of a failed or voided run (#2299); absent keeps nothing. Must be per project: task ids repeat across projects. */
   failedRoot?: () => string;
+  /** Screens the reviewer's output text before a failed run is kept (#2299); true only for a clear verdict. Absent keeps nothing, because the output cannot be screened. */
+  screenOutput?: (text: string) => Promise<boolean>;
   /** Run the job; injectable so a test needs no real reviewer host. */
   run?: (job: ArevJob) => Promise<ArevJobResult>;
   /** The repository heavy-job slot. */
@@ -468,7 +470,7 @@ export class ArevReviewer {
         if (out) {
           // #2299: a failed or voided run keeps its transcript under the hub's state; a clean exit removes the scratch as before.
           // Only a run that ended on its own is kept: a timeout, a daemon stop or a signal leaves partial output that arev never screened (code is null then).
-          if (ranFailed && this.d.failedRoot && result!.code !== null && !this.stopped && !this.abort.signal.aborted) { try { kept = retainFailedRun(this.d.failedRoot(), id, created, out); } catch { /* removed below */ } }
+          if (ranFailed && this.d.failedRoot && result!.code !== null && !this.stopped && !this.abort.signal.aborted && await outputScreens(out, this.d.screenOutput)) { try { kept = retainFailedRun(this.d.failedRoot(), id, created, out); } catch { /* removed below */ } }
           if (!kept) try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ }
         }
       }
@@ -493,6 +495,8 @@ export class ArevReviewer {
         }
         return;
       }
+      // A record landed after a run that exited nonzero: the kept output is still named, once.
+      if (kept) this.tell(task, head, `kept:${kept}`, `Task #${id}: the reviewer's output of the failed arev run for ${head} is kept at ${kept} (the last 3 failed runs of this task stay).`);
     }
     if (!(task = this.current(id, head))) return;
     try { await this.d.apply(verdictOf(task, head, read)); }

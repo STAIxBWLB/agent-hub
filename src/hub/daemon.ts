@@ -5047,6 +5047,7 @@ export async function startDaemon(opts: DaemonOptions) {
     executable: () => { try { return hostExecutable("arev", opts.cwd); } catch { return undefined; } },
     outRoot: () => { const dir = join(hubHome(), "arev-runs"); mkdirSync(dir, { recursive: true, mode: 0o700 }); return dir; },
     failedRoot: () => join(hubHome(), "arev-runs", "failed", createHash("sha256").update(opts.cwd).digest("hex").slice(0, 16)),
+    screenOutput: async text => (await (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text).catch(() => undefined))?.label === "clear",
   }) : undefined;
   if (arevReviewer) {
     const filed = board.onChange;

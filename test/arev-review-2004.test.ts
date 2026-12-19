@@ -55,7 +55,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { failedRoot?: string; patterns?: string[]; piiScreen?: ConstructorParameters<typeof Tasks>[0]["piiScreen"]; reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; baseOf?: ArevReviewDeps["baseOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
+async function rig(opts: { failedRoot?: string; screenOutput?: ArevReviewDeps["screenOutput"]; patterns?: string[]; piiScreen?: ConstructorParameters<typeof Tasks>[0]["piiScreen"]; reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; baseOf?: ArevReviewDeps["baseOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -97,7 +97,7 @@ async function rig(opts: { failedRoot?: string; patterns?: string[]; piiScreen?:
     tasks: () => board.list("in_review"), get: id => board.get(id), root: () => root, isPrivate: task => tasks.isPii(task),
     privatePath: opts.privatePath ?? (() => false),
     apply: opts.apply ?? (verdict => tasks.applyArevVerdict(verdict)), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: line => logs.push(line),
-    executable: () => opts.executable === false ? undefined : opts.exe ?? arev, outRoot: () => scratch("ahub-arev-out-"), ...(opts.failedRoot ? { failedRoot: () => opts.failedRoot! } : {}),
+    executable: () => opts.executable === false ? undefined : opts.exe ?? arev, outRoot: () => scratch("ahub-arev-out-"), ...(opts.failedRoot ? { failedRoot: () => opts.failedRoot!, screenOutput: opts.screenOutput ?? (async () => true) } : {}),
     slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
     baseOf: opts.baseOf ?? (async () => git("rev-parse", "origin/main")), // the PR was opened at the default branch's tip; no test reaches GitHub
   });
@@ -895,6 +895,14 @@ test("#2299 a host refusal that left output still names each kept run in its own
   const names = kept2299(failedRoot);
   expect(names.length).toBe(2);
   for (const name of names) expect(notices.some(line => line.includes(join(failedRoot, name)))).toBe(true);
+});
+
+test("#2299 output that does not screen clear is not kept and no path is named", async () => {
+  const failedRoot = reviewScratch(cleanups)("ahub-arev-failed-");
+  const { reviewer, settle, notices } = await rig({ failedRoot, screenOutput: async () => false, run: async job => { writeOut(job); return { code: 1, stderr: "x" }; } });
+  reviewer.pass(); await settle();
+  expect(kept2299(failedRoot)).toEqual([]);
+  expect(notices.some(line => line.includes("is kept at"))).toBe(false);
 });
 
 test("#2299 a private changed path starts no run and keeps nothing", async () => {

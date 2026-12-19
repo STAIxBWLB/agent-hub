@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KEEP_FAILED_RUNS, pruneFailedRuns, retainFailedRun } from "../src/hub/arev-retention.ts";
+import { KEEP_FAILED_RUNS, outputScreens, pruneFailedRuns, retainFailedRun } from "../src/hub/arev-retention.ts";
 
 // #2299: the output of a failed or voided `arev run` outlives the scratch directory; at most three per task stay, oldest first.
 const dirs: string[] = [];
@@ -51,4 +51,19 @@ test("a reused task number is a different task: its runs are never pruned by the
   const old = [1, 2, 3].map(n => retainFailedRun(failed, 7, 100, scratch(root), KEEP_FAILED_RUNS, 1_000_000_000_000 + n)!);
   const fresh = retainFailedRun(failed, 7, 200, scratch(root), KEEP_FAILED_RUNS, 1_000_000_000_010)!;
   for (const p of [...old, fresh]) expect(existsSync(p)).toBe(true);
+});
+
+test("output is kept only when it can be read, is small, holds no symlink and screens clear", async () => {
+  const root = tmp();
+  const ok = scratch(root, "plain transcript");
+  expect(await outputScreens(ok, async () => true)).toBe(true);
+  expect(await outputScreens(ok, async text => text === "plain transcript")).toBe(true);
+  expect(await outputScreens(ok, async () => false)).toBe(false);
+  expect(await outputScreens(ok, undefined)).toBe(false);
+  expect(await outputScreens(ok, async () => { throw new Error("screen down"); })).toBe(false);
+  const big = scratch(root, "x".repeat(300 * 1024));
+  expect(await outputScreens(big, async () => true)).toBe(false);
+  const linked = scratch(root);
+  symlinkSync("/etc/hosts", join(linked, "run", "link"));
+  expect(await outputScreens(linked, async () => true)).toBe(false);
 });
