@@ -153,3 +153,38 @@ test("#2307 AREV stop evidence is on the rejection before the notice and untrust
   expect(activeReviewStop(await makeTasks().escalate(HUB, 1))).toBeUndefined();
   expect(board.get(1)!.history.filter(h => h.reviewRelease)).toHaveLength(1);
 });
+
+test("#2307 only a person can dispose of the original stop after a new head is filed", async () => {
+  const { tasks, board, makeTasks } = await rig({ round: 5, changesRequested: 5, stop: false, latched: true, blockingIds: 2, paths: [] });
+  const stop = activeReviewStop(await reject(tasks, 1))!;
+  await tasks.done("local", 1, "new work", { commit: OTHER_HEAD, branch: "work" });
+  board.update(1, HUB, "unrelated", {});
+  const recovered = makeTasks();
+  expect(activeReviewStop(await recovered.escalate(HUB, 1))).toEqual(stop);
+  const filed = board.get(1)!;
+  expect(filed.refs.commit).toBe(OTHER_HEAD);
+  expect(filed.history.findLast(h => h.event === "done")?.requestHead).toBe(OTHER_HEAD);
+  board.update(1, USER, "other PR", { sdlc: { ...filed.sdlc!, pr: 8 } });
+  await expect(recovered.escalate(USER, 1)).rejects.toThrow("PR");
+  expect(activeReviewStop(board.get(1)!)).toEqual(stop);
+  board.update(1, USER, "original PR", { sdlc: filed.sdlc });
+  const released = await recovered.escalate(USER, 1, "person chose to narrow the change");
+  expect(released.refs.commit).toBe(OTHER_HEAD);
+  expect(released.state).toBe("in_review");
+  expect(released.history.flatMap(h => h.reviewRelease ? [h.reviewRelease] : [])).toEqual([stop]);
+  expect(activeReviewStop(board.get(1)!)).toBeUndefined();
+  expect(makeTasks().escalationNeeds()).toEqual([]);
+});
+
+test("#2307 a filing made for another PR cannot authorize release after relinking", async () => {
+  const { tasks, board } = await rig({ round: 3, changesRequested: 3, stop: true, blockingIds: 1, paths: [] });
+  const rejected = await reject(tasks, 1);
+  const stop = activeReviewStop(rejected)!;
+  board.update(1, USER, "other PR", { sdlc: { ...rejected.sdlc!, pr: 8 } });
+  await tasks.done("local", 1, "different PR", { commit: OTHER_HEAD, branch: "work" });
+  board.update(1, USER, "original PR", { sdlc: rejected.sdlc });
+  expect(() => board.update(1, HUB, "done", {}, undefined, { refiledUnderStop: true } as never)).toThrow("host-only");
+  await expect(tasks.escalate(USER, 1)).rejects.toThrow("file the current head");
+  expect(activeReviewStop(board.get(1)!)).toEqual(stop);
+  expect(board.get(1)!.history.some(h => h.reviewRelease)).toBe(false);
+});

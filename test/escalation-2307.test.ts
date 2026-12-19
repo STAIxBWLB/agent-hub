@@ -11,6 +11,7 @@ import { needs } from "../src/ui/needs.ts";
 import { attentionFacts } from "../src/cli/attention.ts";
 import { TaskWorktrees, type TaskWorktreePort } from "../src/hub/task-worktree.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { DEFAULT_TASK_SWEEP } from "../src/hub/task-sweep.ts";
 
 class EscalationPeer extends BasePeer {
   got: import("../src/hub/envelope.ts").Envelope[] = [];
@@ -179,4 +180,58 @@ test("#2307 a missing registration is distinct from an unreadable or unrelated h
   expect((await f.tasks.escalate(HUB, row.id)).owner).toBe("claude");
   expect(port.registration(row.id + 1)).toBe("absent");
   expect(f.tasks.escalationNeeds()).toEqual([{ id: row.id }]);
+});
+
+test("#2307 a waiting escalation keeps the first two sweep reminders and blocks automatic movement", async () => {
+  const f = await fixture({ escalation: ["codex"] });
+  f.tasks.configureSweep({ ...DEFAULT_TASK_SWEEP, enabled: true,
+    idle_min: 1, ladder_min: 1, auto_reassign: true });
+  const row = f.task();
+  f.peers.codex.set("offline");
+  const held = await f.tasks.escalate(HUB, row.id, "review", "rejections");
+  const start = held.history.at(-1)!.at;
+  const steps: number[] = [];
+  for (const minutes of [2, 4, 6]) {
+    await Bun.sleep(0);
+    const results = await f.tasks.sweep(start + minutes * 60_000);
+    steps.push(...results.map(r => r.finding.step));
+  }
+  expect(steps).toEqual([1, 2]);
+  expect(f.board.get(row.id)!.owner).toBe("claude");
+  expect(f.tasks.escalationNeeds()).toEqual([{ id: row.id }]);
+});
+
+test("#2307 a returning owner ends a budget wait without a transfer or a second judgment", async () => {
+  const f = await fixture({ escalation: ["codex"] });
+  const row = f.task({ branch: "retained", repo: "owner/repo" });
+  f.bus.pause("claude");
+  await f.tasks.reassignForPause("claude", undefined);
+  expect(f.tasks.escalationNeeds()).toEqual([{ id: row.id }]);
+  f.bus.resume("claude");
+  await Bun.sleep(0);
+  expect(f.tasks.escalationNeeds()).toEqual([]);
+  f.restart();
+  expect(f.tasks.escalationNeeds()).toEqual([]);
+  expect(f.board.get(row.id)!.owner).toBe("claude");
+});
+
+test("#2307 a held checkout refuses the escalated owner's decline before any assignment or checkout change", async () => {
+  let registered = false;
+  const f = await fixture({ escalation: ["codex"], taskWorktree: {
+    applies: peer => peer === "codex",
+    available: () => ({ ok: true }),
+    registration: () => registered ? "held" : "absent",
+    describe: () => undefined,
+    create() { registered = true; return { ok: true, created: true, branch: "held", base: "main", path: "work" }; },
+    async commitAndPush() { throw new Error("unexpected push"); },
+    remove() { registered = false; throw new Error("unexpected cleanup"); },
+  } });
+  const task = f.task();
+  await f.tasks.escalate(HUB, task.id, "review", "rejections");
+  f.tasks.accept("codex", task.id);
+  const accepted = f.board.get(task.id)!;
+  expect(registered).toBe(true);
+  await expect(f.tasks.decline("codex", task.id, "cannot continue")).rejects.toThrow("checkout");
+  expect(f.board.get(task.id)).toEqual(accepted);
+  expect(registered).toBe(true);
 });

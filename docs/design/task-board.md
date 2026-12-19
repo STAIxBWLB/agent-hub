@@ -229,7 +229,10 @@ Natural-language intake from the CLI or dashboard enters the same `Tasks.intake`
 The board persists a host-authored `reviewStop` with the rejection. The
 identity includes the task id, creation time, repository, PR, head, round
 and observed record when available. Only an explicit person escalation
-can write the matching `reviewRelease`. Replay ignores unrelated entries.
+can write the matching `reviewRelease`. A later `done` on the same task and PR
+records `refiledUnderStop` with its submitted head. This allows the person
+to release the original stop while that filing is current. The filing itself
+leaves the stop intact. Replay ignores unrelated entries.
 A held task cannot move automatically or start another automated review.
 
 Escalation checks attachment, roster, idle state, budget, exclusions,
@@ -239,6 +242,9 @@ selected peer at the owner write. Never move a branch or replace a checkout.
 If nobody qualifies, preserve ownership and record one `escalation waiting`
 episode. Further reason changes update that item without another notice.
 The last declined offer restores the earlier owner when the artifact is safe.
+If checkout authority blocks the return, refuse the decline before writing.
+A held owner keeps the first two sweep reminders. A budget wait ends when
+that owner resumes idle, with a durable `escalation resumed` entry.
 Idle or resume retries consult current facts and a successful move ends the
 episode. Status exposes only a public task id as a judgment item.
 
