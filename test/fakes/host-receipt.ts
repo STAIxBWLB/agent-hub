@@ -54,6 +54,7 @@ async function launchWithCallbackFault(project: Project, options: Partial<Daemon
     wrapped = true;
     const websocket = arg.websocket as WebSocketHandler<{ authed?: boolean }>;
     const fetch = arg.fetch!, message = websocket.message;
+    if (!message) throw new Error("host receipt requires a control message handler");
     // Keep the handler object identity: the daemon's in-process MCP link calls this same object.
     websocket.message = (socket: ServerWebSocket<{ authed?: boolean }>, value) => {
       const request = String(value);

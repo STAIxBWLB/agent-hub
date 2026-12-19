@@ -185,12 +185,12 @@ test("#1779 AC4 limit: an error thrown in a node:net socket handler a project st
   } finally { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
 }, 90_000);
 
-test("#1779 AC4 limit: a rejection loses its project under Bun, so it is unattributed and stops the host (what the test proves, not what the design wants)", async () => {
+test("#1779 AC4 an unhandled rejection from project A stops only A and leaves B serving", async () => {
   try {
     const run = await attribution("rejection");
     expect(run.code, run.err).toBe(0);
-    expect(run.logs.some(line => line.includes("outside any project") && line.includes("rejection in A"))).toBe(true);
-    expect(run.after).toEqual({ A: false, B: false, ids: [] });
+    expect(run.logs.some(line => line.includes("unhandled rejection in project A") && line.includes("rejection in A"))).toBe(true);
+    expect(run.after).toEqual({ A: false, B: true, ids: ["B"] });
   } finally { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); }
 }, 90_000);
 
