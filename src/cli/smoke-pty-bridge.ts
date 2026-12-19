@@ -3,7 +3,7 @@
 
 /**
  * #560: the bridge used to hold its child behind a shell until `Bun.spawn` had returned, because Bun up to 1.4.3 could hang for good inside `Bun.spawn({ terminal })` on macOS when the child wrote and
- * started exiting before the call returned (oven-sh/bun#45300, fixed in 1.4.4; 26 of 96 runs hung at 12 in parallel on 1.4.3 and 0 of 180 on 1.4.4). The repository pins Bun 1.4.4 now (`.bun-version`),
+ * started exiting before the call returned (oven-sh/bun#45300, fixed in 1.4.4; 26 of 96 runs hung at 12 in parallel on 1.4.3 and 0 of 180 on 1.4.4). The minimum supported Bun includes that fix,
  * so the child starts directly. The parent-death stop below stays whatever the Bun version: an orphaned bridge is this repository's bug, not Bun's.
  */
 /** A bridge whose caller died is stopped instead of running on: its child holds a terminal nobody reads and, under launchd, nothing else would ever stop it. */

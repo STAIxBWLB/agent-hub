@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- With shared hosting enabled, an unhandled promise rejection attributed to one project now stops only that project. Other projects keep serving (Refs #2335).
+- Upgrade each host to Bun 1.5.0 or newer before installing this release. CI and the check image use Bun 1.5.0 (Refs #2335).
 - `ahub check-path --compile` builds the Claude Code edit hook ahead of time for the installed package with Bun 1.5.0 or later. The hook then starts in about 55 ms instead of 125 ms and gives the same answers; run it again after each upgrade (Refs #2336).
 - Lifecycle task views now show confirmed merged tasks without a waiting actor, using only matching stored merge evidence. Gate blockers and readiness decisions remain unchanged (#2310).
 - The configured conductor can now record an instructed plan departure at the current PR head. Status and review recognize the actual actor and reject expired or copied consent (Refs #2309).
