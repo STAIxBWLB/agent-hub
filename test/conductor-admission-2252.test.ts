@@ -201,6 +201,18 @@ test("#2252 assignment admission rejects wrong actors, held work and lost author
   }
 });
 
+test("#2252 no eligible escalation target leaves the owner and outcome intact and names the routing check", async () => {
+  const f = await assignmentFixture("run task escalate 1");
+  try {
+    await f.bus.peers.get("kimi")!.stop();
+    const result = await f.execute();
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("ahub route explain 1");
+    expect(f.board.get(f.id)!.history).toHaveLength(2);
+    expect(f.board.outcomes("implement", 0)).toHaveLength(0);
+  } finally { f.close(); }
+});
+
 test("#2252 a revoked or stale escalation never reopens or counts an outcome before it moves", async () => {
   for (const change of ["role", "lease", "capability", "revision", "none"]) {
     const f = await assignmentFixture("run task escalate 1");

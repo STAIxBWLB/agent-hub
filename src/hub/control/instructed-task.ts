@@ -39,7 +39,8 @@ export async function executeInstructedTask(
     return { ok: true, exitCode: 0, output };
   } catch (error) {
     if (error instanceof PreEffectToolRefusal)
-      throw new TaskInstructionRefusal("task change refused before writing. Check the task, role and eligibility before issuing a fresh instruction");
+      throw new TaskInstructionRefusal(scope.tasks.publicMetadataText(error.message) ? error.message
+        : `task change refused before writing. Check ahub task show ${operation.taskId} before issuing a fresh instruction`);
     throw error;
   } finally { receipts.finishExact(receipt); }
 }

@@ -3393,7 +3393,7 @@ export class Tasks {
       if (by === HUB && !current.owner && ["backlog", "proposed"].includes(current.state) && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
       task = current; // Reviewer-only and quiet bookkeeping updates do not supersede ownership authority.
       if (gap) {
-        if (delegated && mode === "enforce") throw new PreEffectToolRefusal("task plan review is required before assignment");
+        if (delegated && mode === "enforce") throw new PreEffectToolRefusal(`task #${task.id} needs a current plan review before assignment. Ask its planner to record hub_plan_review`);
         this.requestIndependentPlanReview(current);
         const entry = mode === "enforce" ? this.entryDiagnostic(current, gap) ?? `${gap}; planner: hub_plan_review` : `${gap}; planner: call hub_planner_groom then hub_plan_review`;
         this.releaseNotice(`task ${this.publicTitle(current)}: ${entry}`);
@@ -3417,14 +3417,14 @@ export class Tasks {
       ...(opts.queueOverride || opts.claim ? { queueOverride: opts.queueOverride ?? "owner" as const } : {}) });
 
     if (waits.length) {
-      if (delegated) throw new PreEffectToolRefusal("task waits for dependency approval");
+      if (delegated) throw new PreEffectToolRefusal(`task waits for dependency approval. Inspect the dependencies with ahub task show ${task.id}`);
       if (opts.plannerPull) throw new PreEffectToolRefusal("planner pull waits for dependency approval");
       this.releaseNotice(`task ${this.publicTitle(task)} waits for ${waits.map((id) => `#${id}`).join(", ")}; it is offered once they are approved`);
       return task;
     }
     const passed = this.passedOver(task, a);
     if (!a.owner) {
-      if (delegated && opts.event === "escalated") throw new PreEffectToolRefusal("no eligible escalation target");
+      if (delegated && opts.event === "escalated") throw new PreEffectToolRefusal(`no eligible escalation target. Check candidate eligibility with ahub route explain ${task.id}`);
       // An explicit assignment says why the named peer cannot take it, before any write (#601).
       if (opts.refuseNamed && opts.namedOwner) {
         const why = a.refusals?.find(row => row.role === "owner" && row.peer === opts.namedOwner)?.reason ?? "not eligible";
@@ -7854,7 +7854,7 @@ export class Tasks {
   async escalate(by: PeerId, id: unknown, why = "by hand", reason: TaskMoveReason | undefined = by === HUB ? undefined : "manual", preEffect = false): Promise<Task> {
     requireLocalTaskPeer(by);
     const instruction = assignmentInstruction(this.d.board, by, id, "escalate");
-    if (instruction && (why !== "by hand" || reason !== "manual")) throw new PreEffectToolRefusal("escalation does not match the instruction");
+    if (instruction && (why !== "by hand" || reason !== "manual")) throw new PreEffectToolRefusal(`escalation does not match the instruction. Check ahub task show ${instruction.taskId} before issuing a new instruction`);
     let task = this.need(id, true, preEffect);
     if (by === USER) this.roundsHeld.delete(task.id); // the person acted (#1983)
     const list = classPolicy(this.d.routing(), task.class)?.escalate_to ?? [];
