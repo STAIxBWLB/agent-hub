@@ -4851,28 +4851,27 @@ export async function startDaemon(opts: DaemonOptions) {
     const definition = definitionOf(id);
     if (!definition) return {};
     const boundary = permissionBoundary(id, declarations, adapterCatalog);
-    // A mode the hub cannot map (unmanaged, unverified native launch) makes the declaration's own reason the whole grant, and no grant is claimed
-    // (#269). A form that reason excludes from hub approval states that form's note there instead, so the row repeats the declaration (#2274).
-    if (definition.permission.unmanaged) {
-      const formNote = definition.permission.unmanagedForms?.includes(peer?.form ?? "tui") ? definition.permission.unmanagedNote : undefined;
-      return { permissionContext: `${formNote ?? definition.permission.unmanaged}; ${boundary}` };
-    }
-    // #2274: a form the declaration excludes from hub approval keeps its own policy, so the configured mode is not in force there. Claiming
-    // its grant would read as hub approval while the native surface may auto-approve unseen; the declaration's own note says who approves.
-    if (definition.permission.unmanagedForms?.includes(peer?.form ?? "tui"))
-      return { permissionContext: `${definition.permission.unmanagedNote ?? "native policy unmanaged"}; ${boundary}` };
-    const mode = permissionDisplay(id, peer);
+    // A form the declaration excludes approves in its own surface, so the hub never receives the request it would have answered.
+    const formExcluded = definition.permission.unmanagedForms?.includes(peer?.form ?? "tui") === true;
     // #2274: a mode is not what happens when nothing asks. An unattended run, a Codex --unattended start and an --unattended Claude launch
-    // each make approval automatic somewhere the mode alone does not show, so the row says it beside the mode it overrides.
-    const automatic = opts.unattended === true
+    // each make approval automatic somewhere the mode alone does not show, so the row says it beside the mode it overrides, and beside an
+    // unmappable policy for the same reason: that peer still runs tools no person is asked about.
+    const automatic = opts.unattended === true && !formExcluded
       ? "this hub run is unattended, so approval requests it would raise are answered automatically"
       : nativeUnattended(id)
         ? `${id} started --unattended, so its own permission prompts are skipped`
         : definition.transport === "claude-channel" && claudeLaunchProof.permissionLaunch(id)?.unattended === true
           ? "this Claude launch is --unattended, so its permission checks, hooks included, are off"
           : undefined;
-    const grant = isPermissionMode(mode) ? `${mode}: ${permissionGrant(id, mode, declarations, adapterCatalog)}` : `native mode ${mode}`;
-    return { permissionContext: automatic ? `${grant}; ${automatic}; ${boundary}` : `${grant}; ${boundary}` };
+    const context = (grant: string) => ({ permissionContext: automatic ? `${grant}; ${automatic}; ${boundary}` : `${grant}; ${boundary}` });
+    // A mode the hub cannot map (unmanaged, unverified native launch) makes the declaration's own reason the whole grant, and no grant is claimed
+    // (#269). A form that reason excludes from hub approval states that form's note there instead, so the row repeats the declaration (#2274).
+    if (definition.permission.unmanaged) return context(formExcluded ? definition.permission.unmanagedNote ?? definition.permission.unmanaged : definition.permission.unmanaged);
+    // #2274: a form the declaration excludes from hub approval keeps its own policy, so the configured mode is not in force there. Claiming
+    // its grant would read as hub approval while the native surface may auto-approve unseen; the declaration's own note says who approves.
+    if (formExcluded) return context(definition.permission.unmanagedNote ?? "native policy unmanaged");
+    const mode = permissionDisplay(id, peer);
+    return context(isPermissionMode(mode) ? `${mode}: ${permissionGrant(id, mode, declarations, adapterCatalog)}` : `native mode ${mode}`);
   };
   /** #2274: the oldest request a peer is still waiting on a person for. A count cannot say how long the turn has been waiting, and an expired request never counts. */
   const approvalWaitingSince = (peer: string): number | undefined => {

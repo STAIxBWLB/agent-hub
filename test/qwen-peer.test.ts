@@ -272,3 +272,19 @@ test("an unattended hub run says so beside the mode it overrides (#2274)", async
   expect((await client.request({ t: "status" })).status.peers.kimi.permissionContext)
     .toBe(`${grant}; this hub run is unattended, so approval requests it would raise are answered automatically; ${boundary}`);
 });
+
+// #2274 AC3: the automatic answer is a fact about the hub, so a policy the hub cannot map names it too. A form that approves in its own surface
+// raises no request for the hub to answer, so there the declaration's note stays the whole line.
+test("an unattended hub run names the automatic answer beside a policy the hub cannot map (#2274)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "unmanaged-unattended-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, "state");
+  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, unattended: true,
+    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+      inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
+  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
+  const peers = ["jcode", "agy"].map(id => { const peer = new UnmappedPeer(id); daemon.bus.add(peer); cleanups.push(() => peer.stop()); return peer; });
+  for (const peer of peers) await peer.start();
+  const rows = (await client.request({ t: "status" })).status.peers;
+  expect(rows.jcode.permissionContext).toBe("Jcode native policy is unmanaged; no hub mode mapping; this hub run is unattended, so approval requests it would raise are answered automatically; " + permissionBoundary("jcode", undefined, builtinProjectCatalog()));
+  expect(rows.agy.permissionContext).toBe("Antigravity approves tools in its own TUI; no hub permission mode; " + permissionBoundary("agy", undefined, builtinProjectCatalog()));
+});
