@@ -414,6 +414,7 @@ export class ArevReviewer {
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; the person may record a verdict with hub_review, or a configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
       if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have the person record a verdict with hub_review. A configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
       let out: string | undefined, kept: string | undefined, ranFailed = false;
+      const created = task.created;
       let result: ArevJobResult;
       let release: (() => void) | undefined;
       try {
@@ -466,7 +467,8 @@ export class ArevReviewer {
         release?.();
         if (out) {
           // #2299: a failed or voided run keeps its transcript under the hub's state; a clean exit removes the scratch as before.
-          if (ranFailed && this.d.failedRoot) { try { kept = retainFailedRun(this.d.failedRoot(), id, out); } catch { /* removed below */ } }
+          // Only a run that ended on its own is kept: a timeout, a daemon stop or a signal leaves partial output that arev never screened (code is null then).
+          if (ranFailed && this.d.failedRoot && result!.code !== null && !this.stopped && !this.abort.signal.aborted) { try { kept = retainFailedRun(this.d.failedRoot(), id, created, out); } catch { /* removed below */ } }
           if (!kept) try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ }
         }
       }
@@ -485,9 +487,9 @@ export class ArevReviewer {
         const launcher = /unknown suite launcher/i.test(result.stderr)
           ? " The hub daemon is probably an older release than the installed ahub and cannot start the suite launcher: a person runs ahub restart in the project directory (ahub status prints the exact command). A retry before that fails the same way." : "";
         if (!unavailable && failed + 1 >= limit) {
-          this.tell(task, head, "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}.${launcher}${keptNote} The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run. To record an override, the person can call hub_review; a configured conductor must first assign a reviewer with hub_task_assign (role reviewer), and that reviewer then calls hub_review.`, true);
+          this.tell(task, head, kept ? `exhausted:${kept}` : "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}.${launcher}${keptNote} The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run. To record an override, the person can call hub_review; a configured conductor must first assign a reviewer with hub_task_assign (role reviewer), and that reviewer then calls hub_review.`, true);
         } else {
-          this.tell(task, head, "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}).${launcher}${keptNote} The hub retries on its next pass; no peer review is started.`);
+          this.tell(task, head, kept ? `run:${kept}` : "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}).${launcher}${keptNote} The hub retries on its next pass; no peer review is started.`);
         }
         return;
       }

@@ -13,7 +13,7 @@ const scratch = (root: string, body = "transcript") => { const out = mkdtempSync
 test("a run that wrote output moves under the failed root and keeps its files", () => {
   const root = tmp(), failed = join(tmp(), "failed");
   const out = scratch(root, "what the reviewer did");
-  const kept = retainFailedRun(failed, 7, out)!;
+  const kept = retainFailedRun(failed, 7, 5, out)!;
   expect(kept.startsWith(failed)).toBe(true);
   expect(existsSync(out)).toBe(false);
   expect(readdirSync(join(kept, "run"))).toEqual(["reviewer.stdout"]);
@@ -22,15 +22,15 @@ test("a run that wrote output moves under the failed root and keeps its files", 
 test("a run that wrote nothing is not kept and is left for the caller to remove", () => {
   const root = tmp(), failed = join(tmp(), "failed");
   const out = mkdtempSync(join(root, "arev-1-"));
-  expect(retainFailedRun(failed, 7, out)).toBeUndefined();
+  expect(retainFailedRun(failed, 7, 5, out)).toBeUndefined();
   expect(existsSync(out)).toBe(true);
   expect(existsSync(failed)).toBe(false);
 });
 
 test("the fourth failed run of a task removes the oldest, and other tasks are untouched", () => {
   const root = tmp(), failed = join(tmp(), "failed");
-  const paths = [1, 2, 3, 4].map(n => retainFailedRun(failed, 7, scratch(root), KEEP_FAILED_RUNS, 1_000_000_000_000 + n)!);
-  const other = retainFailedRun(failed, 8, scratch(root), KEEP_FAILED_RUNS, 1_000_000_000_000)!;
+  const paths = [1, 2, 3, 4].map(n => retainFailedRun(failed, 7, 5, scratch(root), KEEP_FAILED_RUNS, 1_000_000_000_000 + n)!);
+  const other = retainFailedRun(failed, 8, 5, scratch(root), KEEP_FAILED_RUNS, 1_000_000_000_000)!;
   expect(KEEP_FAILED_RUNS).toBe(3);
   expect(existsSync(paths[0]!)).toBe(false);
   for (const p of paths.slice(1)) expect(existsSync(p)).toBe(true);
@@ -40,8 +40,15 @@ test("the fourth failed run of a task removes the oldest, and other tasks are un
 test("pruning never touches entries it did not write", () => {
   const failed = join(tmp(), "failed");
   mkdirSync(join(failed, "7-notes"), { recursive: true });
-  mkdirSync(join(failed, "70-1000000000001-aaaaaaaa"), { recursive: true });
-  pruneFailedRuns(failed, 7, 0);
+  mkdirSync(join(failed, "70-5-1000000000001-aaaaaaaa"), { recursive: true });
+  pruneFailedRuns(failed, 7, 5, 0);
   expect(existsSync(join(failed, "7-notes"))).toBe(true);
-  expect(existsSync(join(failed, "70-1000000000001-aaaaaaaa"))).toBe(true);
+  expect(existsSync(join(failed, "70-5-1000000000001-aaaaaaaa"))).toBe(true);
+});
+
+test("a reused task number is a different task: its runs are never pruned by the new one", () => {
+  const root = tmp(), failed = join(tmp(), "failed");
+  const old = [1, 2, 3].map(n => retainFailedRun(failed, 7, 100, scratch(root), KEEP_FAILED_RUNS, 1_000_000_000_000 + n)!);
+  const fresh = retainFailedRun(failed, 7, 200, scratch(root), KEEP_FAILED_RUNS, 1_000_000_000_010)!;
+  for (const p of [...old, fresh]) expect(existsSync(p)).toBe(true);
 });

@@ -860,7 +860,7 @@ test("#2299 a nonzero run keeps its output and the notice names the kept directo
   const { reviewer, settle, notices } = await rig({ failedRoot, run: async job => { writeOut(job); return { code: 1, stderr: "changed-checkout" }; } });
   reviewer.pass(); await settle();
   const [name] = kept2299(failedRoot);
-  expect(name).toMatch(/^1-\d{13}-[a-f0-9]{8}$/);
+  expect(name).toMatch(/^1-\d+-\d{13}-[a-f0-9]{8}$/);
   expect(readFileSync(join(failedRoot, name!, "run", "reviewer.stdout"), "utf8")).toBe("transcript");
   expect(notices.some(line => line.includes(join(failedRoot, name!)))).toBe(true);
 });
@@ -879,6 +879,22 @@ test("#2299 four failures of one task keep the last three", async () => {
   expect(board.get(1)?.state).toBe("in_review");
   expect(kept2299(failedRoot).length).toBeLessThanOrEqual(3);
   expect(kept2299(failedRoot).length).toBeGreaterThan(0);
+});
+
+test("#2299 an interrupted run (no exit code) keeps nothing: its partial output was never screened", async () => {
+  const failedRoot = reviewScratch(cleanups)("ahub-arev-failed-");
+  const { reviewer, settle } = await rig({ failedRoot, run: async job => { writeOut(job); return { code: null, stderr: "killed" }; } });
+  reviewer.pass(); await settle();
+  expect(kept2299(failedRoot)).toEqual([]);
+});
+
+test("#2299 a host refusal that left output still names each kept run in its own notice", async () => {
+  const failedRoot = reviewScratch(cleanups)("ahub-arev-failed-");
+  const { reviewer, settle, notices } = await rig({ failedRoot, run: async job => { writeOut(job); return { code: 1, stderr: "No selected reviewer executable is available" }; } });
+  for (let i = 0; i < 2; i++) { reviewer.pass(); await settle(); await Bun.sleep(5); }
+  const names = kept2299(failedRoot);
+  expect(names.length).toBe(2);
+  for (const name of names) expect(notices.some(line => line.includes(join(failedRoot, name)))).toBe(true);
 });
 
 test("#2299 a private changed path starts no run and keeps nothing", async () => {
