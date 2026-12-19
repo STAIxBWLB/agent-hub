@@ -1,6 +1,7 @@
 import { COMPAT } from "../src/adapters/compat.ts";
 import { QWEN_DEFINITION } from "../src/adapters/definitions/qwen.ts";
 import { createProjectAdapterCatalog as builtinProjectCatalog } from "../src/adapters/registry.ts";
+import type { StartForm } from "../src/adapters/registry-types.ts";
 import { crashPlan, writeSessions } from "../src/hub/crash.ts";
 import { afterEach, expect, test, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -209,4 +210,39 @@ test("an unmapped native mode and a non-Qwen unmanaged policy claim no grant, an
   expect("permissionContext" in rows["fixture-stranger"]).toBe(false);
   for (const id of ["qwen", "jcode", "fixture-stranger"]) expect(rows[id].permissionContext ?? "").not.toMatch(/approves|every tool|without asking/);
   expect(daemon.bus.peers.get("qwen")!.state).toBe("idle"); expect(daemon.bus.queued("qwen")).toBe(0);
+});
+
+// #2274 AC3: Kimi's default TUI is a form its declaration excludes from hub approval, so the configured mode is not in force there and the row
+// repeats the declaration's own note. The headless form is a turn the hub does start, so it keeps the configured mode's grant.
+test("a form the declaration excludes from hub approval names its own policy instead of a hub grant (#2274)", async () => {
+  class FormPeer extends BasePeer {
+    form: StartForm | undefined = "tui";
+    readonly pullOnly = true;
+    async start() { this.setState("idle"); }
+    async stop() { this.setState("offline"); }
+    async deliver() { this.setState("busy"); }
+  }
+  const root = mkdtempSync(join(tmpdir(), "kimi-form-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, "state");
+  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+      inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
+  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
+  const peer = new FormPeer("kimi"); daemon.bus.add(peer); cleanups.push(() => peer.stop());
+  await peer.start();
+  const boundary = permissionBoundary("kimi", undefined, builtinProjectCatalog());
+  const status = async () => (await client.request({ t: "status" })).status;
+  const tui = (await status()).peers.kimi;
+  expect(tui.permissionContext).toBe("Kimi approves tools and selects its permission mode in its own TUI; no hub permission mode; " + boundary);
+  // The configured mode's grant would read as hub approval of a surface that approves on its own, so it is absent from both the row and its rendering.
+  expect(tui.permissionContext).not.toContain("ask");
+  for (const text of statusText(await status())) {
+    expect(text).toContain("no hub permission mode");
+    expect(text).not.toContain("Kimi asks as it does on its own");
+  }
+  peer.form = "headless";
+  const headless = (await status()).peers.kimi;
+  expect(headless.permissionContext).toBe(`ask: ${permissionGrant("kimi", "ask", undefined, builtinProjectCatalog())}; ${boundary}`);
+  // Inspection changed no native mode, no delivery and no process state.
+  expect(peer.state).toBe("idle"); expect(daemon.bus.queued("kimi")).toBe(0);
 });

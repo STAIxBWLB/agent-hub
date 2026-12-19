@@ -885,7 +885,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // silence without facts would leave overlapping owners blind. Facts and silence ask the same question, so both switch
   // together. Cached until the board changes: it is asked per recipient of every message.
   let turnFreeNow: boolean | undefined;
-  const turns = new Map<PeerId, { capture?: boolean; id: string; start: number; channelDelivery?: ChannelDelivery; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number }[]; taskEffect?: boolean; effectsPending?: number }>();
+  const turns = new Map<PeerId, { capture?: boolean; id: string; start: number; generation?: number; channelDelivery?: ChannelDelivery; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number }[]; taskEffect?: boolean; effectsPending?: number }>();
   const ownerWriteStarts = new Map<number, { owner: string; acceptance: number; at: number; root: string; tree: string }>();
   const turnFree = (): boolean => (config.coordination === "turn-free" || tasks.cohorts.list().some(cohort => cohort.silent)) && ![...turns.values()].some(turn => turn.private) && (turnFreeNow ??= !board.list().some((t) => !isClosedTaskState(t.state) && tasks.isPii(t)));
   /**
@@ -1183,8 +1183,12 @@ export async function startDaemon(opts: DaemonOptions) {
       return sender === USER ? false : !bus.peers.has(sender) || !!turns.get(sender)?.private || contextPii(sender);
     },
     doing: (peer, kind, text) => observeDoing(peer, kind, text),
-    // #2274 AC2: the row names the turn open when the observation arrives, and there is none between turns, so a row never outlives or crosses the turn it was observed in.
-    activity: (peer, kind) => activities.observe(peer, kind, () => activityPrivate(peer), turns.get(peer)?.id),
+    // #2274 AC2: an observation is bound to the turn the peer was in when it emitted, named by that peer's own busy stretch, and there is
+    // no turn between turns, so a late adapter frame names a closed stretch and is dropped rather than credited to the turn that opened since.
+    activity: (peer, kind, generation) => {
+      const open = turns.get(peer);
+      activities.observe(peer, kind, () => activityPrivate(peer), open && generation !== undefined && open.generation === generation ? open.id : undefined);
+    },
     reviewObserverScope: peer => readReviewObserverScope ? readReviewObserverScope(peer) : "review-scope-unavailable",
     reviewObserverInputExcluded: (peer, envs) => reviewInputHeld(peer, envs) || reviewObserverInput(peer),
     onImportantQueued: (peer, counts) => { const p = bus.peers.get(peer); if (isWsPeer(p)) p.notifyQueued(counts); } });
@@ -4846,6 +4850,10 @@ export async function startDaemon(opts: DaemonOptions) {
     const boundary = permissionBoundary(id, declarations, adapterCatalog);
     // A mode the hub cannot map (unmanaged, unverified native launch) makes the boundary the whole answer, and no grant is claimed (#269).
     if (definition.permission.unmanaged) return { permissionContext: boundary };
+    // #2274: a form the declaration excludes from hub approval keeps its own policy, so the configured mode is not in force there. Claiming
+    // its grant would read as hub approval while the native surface may auto-approve unseen; the declaration's own note says who approves.
+    if (definition.permission.unmanagedForms?.includes(peer?.form ?? "tui"))
+      return { permissionContext: `${definition.permission.unmanagedNote ?? "native policy unmanaged"}; ${boundary}` };
     const mode = permissionDisplay(id, peer);
     return { permissionContext: `${isPermissionMode(mode) ? `${mode}: ${permissionGrant(id, mode, declarations, adapterCatalog)}` : `native mode ${mode}`}; ${boundary}` };
   };
@@ -5286,7 +5294,7 @@ export async function startDaemon(opts: DaemonOptions) {
         finishRoutineSnapshot(start?.routine);
         const preparedRoles = preparedSessionRoleIdentities.get(e.peer)?.map(role => ({ ...role })) ?? null;
         const channelDelivery = channelDeliveryAtHook(deliveredAwaitingTurn.get(e.peer), nativeTurnStart.get(e.peer), turnEnded.get(e.peer), attribution);
-        turns.set(e.peer, { id, capture, start: startedAt, channelDelivery, tokens: 0, writeTasks, branches, writeScope, attribution, preparedRoles, ...(start ? { tree: start.tree, head: start.head, commit: start.commit, reflog: start.reflog, snapshotMs: start.ms } : {}), ...(pii ? { private: true } : {}) });
+        turns.set(e.peer, { id, generation: bus.peers.get(e.peer)?.busyGeneration, capture, start: startedAt, channelDelivery, tokens: 0, writeTasks, branches, writeScope, attribution, preparedRoles, ...(start ? { tree: start.tree, head: start.head, commit: start.commit, reflog: start.reflog, snapshotMs: start.ms } : {}), ...(pii ? { private: true } : {}) });
         const modelBoundary = modelBoundaries.get(e.peer);
         if (modelBoundary && modelBoundary.owner === bus.peers.get(e.peer)) modelBoundary.turn = turns.get(e.peer);
         const supervised = supervisionTurns.get(e.peer);

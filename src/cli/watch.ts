@@ -36,7 +36,7 @@ function watchFacts(row: Record<string, any>, now: number): string[] {
   return facts;
 }
 /** This view only watches and reads status. No prompt, permission or command request exists here. */
-export async function attachWatch(client: WatchClient, peer: string, write: (text: string) => void, options: { columns: () => number; color: boolean; noThoughts: boolean }): Promise<void> {
+export async function attachWatch(client: WatchClient, peer: string, write: (text: string) => void, options: { columns: () => number; color: boolean; noThoughts: boolean; now?: () => number }): Promise<void> {
   client.onPush = msg => {
     if (msg.t !== "activity" || msg.peer !== peer || !msg.item || typeof msg.item.text !== "string" || !Number.isFinite(msg.item.at) || !Number.isSafeInteger(msg.item.turn)) return;
     for (const line of renderActivity(peer, msg.item, options.columns(), options.color, options.noThoughts)) write(line);
@@ -47,5 +47,5 @@ export async function attachWatch(client: WatchClient, peer: string, write: (tex
   if (status.ok === false) throw new Error(status.error ?? "watch connection closed");
   const row = status.status?.peers?.[peer];
   if (row) for (const line of wrap(`${peer}: ${row.state ?? "unknown"}; context ${row.context?.used ?? "unknown"}; q or Ctrl+C quits (approvals: ahub console)`, options.columns())) write(line);
-  if (row) for (const fact of watchFacts(row, Date.now())) for (const line of wrap(`  ${fact}`, options.columns(), 2)) write(line);
+  if (row) for (const fact of watchFacts(row, options.now?.() ?? Date.now())) for (const line of wrap(`  ${fact}`, options.columns(), 2)) write(line);
 }

@@ -63,7 +63,8 @@ test("watch renderer wraps Korean text at 80/120 columns and refuses terminal/he
 });
 
 test("watch separates an active turn, a silent turn, queued work and a confirmed approval wait, and names the permission boundary (#2274)", async () => {
-  const now = Date.now();
+  // One fixed clock, handed to every renderer including `attachWatch`, so no wall-clock reading sits between the fixture and the assertion.
+  const now = 1_700_000_000_000;
   const rows: Record<string, unknown>[] = [
     { state: "busy", turnStartedAt: now - 3_650_000, activity: { kind: "shell", since: now - 61_000 }, oldestQueuedAt: now - 900_000, permissionContext: "never-ask: every tool without asking; qwen: runs its own tools; NO hub sandbox" },
     { state: "busy", turnStartedAt: now - 3_650_000, oldestQueuedAt: now - 900_000 },
@@ -73,7 +74,7 @@ test("watch separates an active turn, a silent turn, queued work and a confirmed
   for (const row of rows) {
     const requests: Record<string, unknown>[] = []; const text: string[] = [];
     const client: WatchClient = { onPush: () => {}, onClose: () => {}, close: () => {}, request: async msg => { requests.push(msg); return { ok: true, status: { peers: { qwen: row } } }; } };
-    await attachWatch(client, "qwen", line => text.push(line), { columns: () => 200, color: false, noThoughts: false });
+    await attachWatch(client, "qwen", line => text.push(line), { columns: () => 200, color: false, noThoughts: false, now: () => now });
     expect(requests.map(r => r.t)).toEqual(["watch", "status"]);
     printed.push(text.join("\n"));
   }

@@ -136,7 +136,7 @@ export class Bus implements BusHost {
     peer.onDelivery = (receipt) => { if (this.peers.get(peer.id) === peer) this.deliveryReceipt(peer.id, receipt); };
     peer.onActivity = kind => {
       if (!this.state.closed && this.peers.get(peer.id) === peer && (kind === undefined || peer.state === "busy"))
-        this.opts.activity?.(peer.id, kind);
+        this.opts.activity?.(peer.id, kind, peer.busyGeneration);
     };
     peer.onDoing = (kind, text) => {
       if (kind === "reset") { this.clearReviewProvenance(peer.id); peer.onActivity?.(undefined); }

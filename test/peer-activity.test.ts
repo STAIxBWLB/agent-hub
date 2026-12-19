@@ -253,3 +253,31 @@ test("the daemon binds activity to the turn that was open and keeps a paused tur
     expect((await row()).activity).toEqual({ kind: "files", since: expect.any(Number) });
   } finally { client.close(); await daemon.stop(); rmSync(cwd, { recursive: true, force: true }); }
 });
+
+test("an observation naming a stretch other than the open turn's leaves no row behind (#2274)", async () => {
+  class StretchPeer extends FixturePeer { stretch = 0; override get busyGeneration(): number { return this.stretch; } }
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-peer-stretch-"))), stateDir = join(cwd, ".agenthub/state");
+  gitProject(cwd);
+  const cfg = DEFAULT_CONFIG;
+  const daemon = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
+    config: { ...cfg, memory: { ...cfg.memory, enabled: false, native: false }, snapshots: { ...cfg.snapshots, enabled: false },
+      inference: { ...cfg.inference, enabled: false, triage: false }, pi: { ...cfg.pi, enabled: false, auto_start: false },
+      mlx: { ...cfg.mlx, enabled: false } } });
+  const client = await ControlClient.connect(stateDir, { role: "console" });
+  const peer = new StretchPeer("stretch-fixture");
+  const row = async () => (await client.request({ t: "status" })).status.peers[peer.id];
+  try {
+    daemon.bus.add(peer); await peer.deliver();
+    peer.onActivity?.("shell");
+    expect((await row()).activity).toEqual({ kind: "shell", since: expect.any(Number) });
+    // The peer moves on to another of its own busy stretches while this hub turn is still the open one, so a later frame from that stretch names a
+    // turn the hub does not have. Dropping it clears the row instead of crediting the frame to the turn that happened to be open on receipt.
+    peer.stretch = 1;
+    peer.onActivity?.("files");
+    expect((await row()).activity).toBeUndefined();
+    // The fence is not a mute: a report naming the turn that is actually open is still recorded against it.
+    peer.stretch = 0;
+    peer.onActivity?.("network");
+    expect((await row()).activity).toEqual({ kind: "network", since: expect.any(Number) });
+  } finally { client.close(); await daemon.stop(); rmSync(cwd, { recursive: true, force: true }); }
+});
