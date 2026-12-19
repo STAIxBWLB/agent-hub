@@ -156,7 +156,8 @@ export interface PeerAdapter {
   onDelivery?: (receipt: DeliveryReceipt) => void;
   /** Set by the bus (#878): a native session title or current plan item the adapter observed; `reset` on a new session. */
   onDoing?: (kind: DoingKind, text?: unknown) => void;
-  onActivity?: (kind: ActivityKind | undefined) => void;
+  /** #2274: an observation may name the busy stretch it was emitted in, so the bus binds that stretch rather than the one it sees on receipt. */
+  onActivity?: (kind: ActivityKind | undefined, generation?: number) => void;
   /**
    * #2274: a monotonic count of this peer's own busy stretches. An observation carries the value in force when it was emitted, so the
    * hub binds the turn that was open then: a late frame names a closed stretch and is dropped instead of credited to a newer turn.
@@ -182,7 +183,7 @@ export abstract class BasePeer implements PeerAdapter {
   onFailed?: (envs: Envelope[], failure?: { quota?: true; failureCause?: DeliveryFailureCause }) => void;
   onDelivery?: (receipt: DeliveryReceipt) => void;
   onDoing?: (kind: DoingKind, text?: unknown) => void;
-  onActivity?: (kind: ActivityKind | undefined) => void;
+  onActivity?: (kind: ActivityKind | undefined, generation?: number) => void;
   private _state: PeerState = "offline";
   private timer: ReturnType<typeof setTimeout> | undefined;
   private nextWatchdogMs: number | undefined;

@@ -23,15 +23,25 @@ export function permissionDefaults(value: unknown, instances?: KindMap, catalog?
 /** Approval frequency does not create a common sandbox across native peers. */
 export function permissionBoundary(peer: string, instances: KindMap | undefined, catalog: ProjectAdapterCatalog): string {
   const definition = catalog.definitionOf(peer, instances);
-  if (definition?.permission.unmanaged) return `${peer}: native policy unmanaged; NO hub sandbox; approvals belong to its native tools`;
+  // An unmanaged native policy says nothing about where the tools run, so the sandbox the declaration does claim is named (#2274).
+  if (definition?.permission.unmanaged)
+    return definition.trust.hubSandboxed
+      ? `${peer}: native policy unmanaged; inside hub sandbox, path guard and denylist; approvals belong to its native tools`
+      : `${peer}: native policy unmanaged; NO hub sandbox; approvals belong to its native tools`;
   if (definition?.trust.hubSandboxed) return `${peer}: inside hub sandbox, path guard and denylist`;
   if (definition?.transport === "claude-channel" || definition?.transport === "codex-appserver") return `${peer}: native vendor bounds; no hub sandbox`;
   return `${peer}: runs its own tools; NO hub sandbox`;
 }
 /** What a mode lets a peer do without asking, in one line a person reads before choosing it (#269). */
 export function permissionGrant(peer: string, mode: PermissionMode, instances?: KindMap, catalog?: ProjectAdapterCatalog): string {
-  const grant = (catalog?.definitionOf ?? definitionOf)(peer, instances)?.permission.grants?.[mode];
+  const definition = (catalog?.definitionOf ?? definitionOf)(peer, instances);
+  const grant = definition?.permission.grants?.[mode];
   if (grant !== undefined) return grant;
   if (mode === "ask") return "every write, edit and shell command asks";
-  return mode === "never-ask" ? "every tool runs without asking, inside the hub sandbox and path guard" : "write, edit and proven bounded read-only shell commands inside the project run without asking; other shell commands and git writes still ask";
+  // The fallback may only claim the hub sandbox where the declaration claims it too (#2274).
+  if (mode === "never-ask")
+    return definition?.trust.hubSandboxed === true
+      ? "every tool runs without asking, inside the hub sandbox and path guard"
+      : "every tool runs without asking, with no hub sandbox or path guard";
+  return "write, edit and proven bounded read-only shell commands inside the project run without asking; other shell commands and git writes still ask";
 }

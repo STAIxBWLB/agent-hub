@@ -134,9 +134,9 @@ export class Bus implements BusHost {
     if (this.state.restoredPlainHolds.delete(peer.id)) this.prefaceHeld(peer.id);
     if (!this.state.queues.has(peer.id)) this.state.queues.set(peer.id, []);
     peer.onDelivery = (receipt) => { if (this.peers.get(peer.id) === peer) this.deliveryReceipt(peer.id, receipt); };
-    peer.onActivity = kind => {
+    peer.onActivity = (kind, generation) => {
       if (!this.state.closed && this.peers.get(peer.id) === peer && (kind === undefined || peer.state === "busy"))
-        this.opts.activity?.(peer.id, kind, peer.busyGeneration);
+        this.opts.activity?.(peer.id, kind, generation ?? peer.busyGeneration);
     };
     peer.onDoing = (kind, text) => {
       if (kind === "reset") { this.clearReviewProvenance(peer.id); peer.onActivity?.(undefined); }

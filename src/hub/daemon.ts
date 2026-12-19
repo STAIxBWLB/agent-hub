@@ -4858,7 +4858,17 @@ export async function startDaemon(opts: DaemonOptions) {
     if (definition.permission.unmanagedForms?.includes(peer?.form ?? "tui"))
       return { permissionContext: `${definition.permission.unmanagedNote ?? "native policy unmanaged"}; ${boundary}` };
     const mode = permissionDisplay(id, peer);
-    return { permissionContext: `${isPermissionMode(mode) ? `${mode}: ${permissionGrant(id, mode, declarations, adapterCatalog)}` : `native mode ${mode}`}; ${boundary}` };
+    // #2274: a mode is not what happens when nothing asks. An unattended run, a Codex --unattended start and an --unattended Claude launch
+    // each make approval automatic somewhere the mode alone does not show, so the row says it beside the mode it overrides.
+    const automatic = opts.unattended === true
+      ? "this hub run is unattended, so approval requests it would raise are answered automatically"
+      : nativeUnattended(id)
+        ? `${id} started --unattended, so its own permission prompts are skipped`
+        : definition.transport === "claude-channel" && claudeLaunchProof.permissionLaunch(id)?.unattended === true
+          ? "this Claude launch is --unattended, so its permission checks, hooks included, are off"
+          : undefined;
+    const grant = isPermissionMode(mode) ? `${mode}: ${permissionGrant(id, mode, declarations, adapterCatalog)}` : `native mode ${mode}`;
+    return { permissionContext: automatic ? `${grant}; ${automatic}; ${boundary}` : `${grant}; ${boundary}` };
   };
   /** #2274: the oldest request a peer is still waiting on a person for. A count cannot say how long the turn has been waiting, and an expired request never counts. */
   const approvalWaitingSince = (peer: string): number | undefined => {

@@ -36,7 +36,9 @@ const waiting = new Map<number, (result: any) => void>();
 // session/set_mode, whose reply is the processing barrier (they go out before it, so a resolved setPermissionMode
 // proves the adapter processed them).
 const held: object[] = [];
-const flushHeld = () => { for (const m of held.splice(0)) send(m); };
+const flushHeld = () => { for (const m of held.splice(0)) send(m); }
+// #2274: a cancelled turn's tool frame is still in flight when the next prompt starts, and it names the turn that is already closed.
+let lateTool = false;;
 
 async function prompt(id: number, text: string) {
   if (busy) return send({ jsonrpc: "2.0", id, error: { code: -32000, message: "turn.agent_busy" } });
@@ -186,6 +188,7 @@ async function prompt(id: number, text: string) {
     });
     busy = false;
     if (cancelled) {
+      if (text.includes("TOOL_SLOW")) lateTool = true; // the frame reaches the agent only once the next prompt is running
       await sleep(delay); // the cancelled prompt reports late, after the next one may have started
       send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
       cancelledResultSent?.();
@@ -273,7 +276,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   else if (msg.method === "session/cancel") cancel?.();
   else if (msg.method === "session/prompt") {
     if (modePending) send({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "prompt before mode reply" } });
-    else void prompt(msg.id, msg.params.prompt[0].text);
+    else {
+      if (lateTool) {
+        lateTool = false;
+        send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "tc9", title: "bash", kind: "execute", status: "in_progress" } } });
+      }
+      void prompt(msg.id, msg.params.prompt[0].text);
+    }
   }
   else if (msg.id !== undefined && !msg.method) waiting.get(msg.id)?.(msg.result);
 });

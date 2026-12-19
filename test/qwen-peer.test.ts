@@ -246,3 +246,27 @@ test("a form the declaration excludes from hub approval names its own policy ins
   // Inspection changed no native mode, no delivery and no process state.
   expect(peer.state).toBe("idle"); expect(daemon.bus.queued("kimi")).toBe(0);
 });
+
+// #2274 AC3: the mode says how often the hub asks, not what happens when nothing can. An unattended hub run answers the requests it would raise
+// without a person, so the row names that beside the mode it overrides instead of reporting only the mode's grant.
+test("an unattended hub run says so beside the mode it overrides (#2274)", async () => {
+  class HeadlessPeer extends BasePeer {
+    readonly form: StartForm = "headless";
+    readonly pullOnly = true;
+    async start() { this.setState("idle"); }
+    async stop() { this.setState("offline"); }
+    async deliver() { this.setState("busy"); }
+  }
+  const root = mkdtempSync(join(tmpdir(), "kimi-unattended-")); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, "state");
+  const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, unattended: true,
+    config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, enabled: false },
+      inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }); cleanups.push(() => daemon.stop());
+  const client = await ControlClient.connect(stateDir, { role: "console" }); cleanups.push(() => client.close());
+  const peer = new HeadlessPeer("kimi"); daemon.bus.add(peer); cleanups.push(() => peer.stop());
+  await peer.start();
+  const boundary = permissionBoundary("kimi", undefined, builtinProjectCatalog());
+  const grant = `ask: ${permissionGrant("kimi", "ask", undefined, builtinProjectCatalog())}`;
+  expect((await client.request({ t: "status" })).status.peers.kimi.permissionContext)
+    .toBe(`${grant}; this hub run is unattended, so approval requests it would raise are answered automatically; ${boundary}`);
+});

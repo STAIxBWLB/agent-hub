@@ -307,6 +307,7 @@ export class AcpPeer extends BasePeer {
   private readonly toolText = new Map<string, string>(); // streamed argument text, per call, until it finishes
   private readonly toolTitles = new Map<string, string>(); // the title a call was announced with, per call id (#138)
   private readonly openTools = new Map<string, string>(); // this turn's started, unfinished tool calls (#542 D4)
+  private readonly staleCalls = new Set<string>(); // calls a closed turn left unfinished, so their late frames name that turn, not this one (#2274)
   private lastSignAt = 0;
   private primed = false;
   private turn = 0; // generation: a prompt cancelled by the watchdog must not touch the turn that followed it
@@ -719,6 +720,9 @@ export class AcpPeer extends BasePeer {
     this.deliveryAccepted = false;
     this.promptActivity = false;
     this.chunks = [];
+    // #2274: ACP frames carry no turn id, so the calls this turn started and never finished are the only ids that can still name it.
+    for (const id of this.openTools.keys()) this.staleCalls.add(id);
+    while (this.staleCalls.size > TOOL_INPUT_CAP) this.staleCalls.delete(this.staleCalls.keys().next().value as string);
     this.openTools.clear();
     this.activityOpen = true;
     this.activityPrivate = envs.some(env => env.private === true);
@@ -987,8 +991,10 @@ export class AcpPeer extends BasePeer {
       // console would be asked to approve a bare tool name. Keep what the call said it would run (issue #31).
       // Kimi 2.1.1 sends no rawInput before the answer either: the argument JSON streams as content text (issue #72).
       else if ((u?.sessionUpdate === "tool_call" || u?.sessionUpdate === "tool_call_update") && typeof u.toolCallId === "string") {
-        if (this.activityKinds && typeof this.sessionId === "string" && msg.params?.sessionId === this.sessionId && u.sessionUpdate === "tool_call" && u.status !== "completed" && u.status !== "failed")
-          this.onActivity?.(nativeActivity(this.activityKinds, u.kind));
+        // #2274: a tool_call naming a call a closed turn left unfinished is that turn's late frame, so it is not credited to this turn.
+        const late = u.sessionUpdate === "tool_call" && this.staleCalls.has(u.toolCallId);
+        if (!late && this.activityKinds && typeof this.sessionId === "string" && msg.params?.sessionId === this.sessionId && u.sessionUpdate === "tool_call" && u.status !== "completed" && u.status !== "failed")
+          this.onActivity?.(nativeActivity(this.activityKinds, u.kind), this.busyGeneration);
         // A new call starts clean, so a reused id can never show the arguments or identity of the call before it.
         if (u.sessionUpdate === "tool_call") (this.toolInputs.delete(u.toolCallId), this.toolText.delete(u.toolCallId), this.toolTitles.delete(u.toolCallId));
         if (u.rawInput !== undefined) this.toolInputs.set(u.toolCallId, u.rawInput);
@@ -997,8 +1003,8 @@ export class AcpPeer extends BasePeer {
         if (u.sessionUpdate === "tool_call" && typeof u.title === "string") this.toolTitles.set(u.toolCallId, u.title);
         const text = Array.isArray(u.content) ? u.content.map((c: any) => (c?.type === "content" && c.content?.type === "text" ? String(c.content.text) : "")).join("") : "";
         if (text) this.toolText.set(u.toolCallId, text);
-        if (u.status === "completed" || u.status === "failed") (this.toolInputs.delete(u.toolCallId), this.toolText.delete(u.toolCallId), this.toolTitles.delete(u.toolCallId), this.openTools.delete(u.toolCallId));
-        else if (u.sessionUpdate === "tool_call" || this.openTools.has(u.toolCallId)) this.openTools.set(u.toolCallId, this.toolTitles.get(u.toolCallId) ?? "tool");
+        if (u.status === "completed" || u.status === "failed") (this.toolInputs.delete(u.toolCallId), this.toolText.delete(u.toolCallId), this.toolTitles.delete(u.toolCallId), this.openTools.delete(u.toolCallId), this.staleCalls.delete(u.toolCallId));
+        else if (!late && (u.sessionUpdate === "tool_call" || this.openTools.has(u.toolCallId))) this.openTools.set(u.toolCallId, this.toolTitles.get(u.toolCallId) ?? "tool");
         while (this.openTools.size > TOOL_INPUT_CAP) this.openTools.delete(this.openTools.keys().next().value as string);
         for (const map of [this.toolInputs, this.toolText, this.toolTitles]) while (map.size > TOOL_INPUT_CAP) map.delete(map.keys().next().value as string);
       }
