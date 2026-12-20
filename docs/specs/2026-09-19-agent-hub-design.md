@@ -2024,7 +2024,12 @@ A machine-local boolean `action_policy.floor` (default false, registered, applie
   program itself it runs the source. The answer, exit code and audit rows equal
   the source hook's. Building needs Bun 1.5.0 or later. See
   [Edit conflicts](../operations.md#edit-conflicts) for recompiling with the CLI
-  on PATH and removing cached programs.
+  on PATH and removing cached programs. A verified global recovery install
+  invokes the new CLI's compile command if the previous CLI had a compiled hook.
+  Recovery records a source-fallback notice when the build fails and completes
+  the upgrade. Compile and global recovery prune cache keys recorded with a
+  missing package root, after rechecking ownership and links under the key's
+  exclusive claim (Refs #2356).
 - After review: a turn's touches leave out files an overlapping turn of another
   peer changed (#33's `Turns.overlapping`), and none are recorded while such a
   turn's changes are unknown; detection runs after the `turn_end` event; the

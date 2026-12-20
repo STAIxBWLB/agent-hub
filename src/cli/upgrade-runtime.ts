@@ -38,6 +38,7 @@ import { decodeRestoreReceipt, restoreTransition, type RestoreReceipt, type Rest
 import { RecoveryDeferredHubError } from "../hub/deferred-hub.ts";
 import { RecoveryPreservationError, RecoveryPresentationError, type RecoveryNativeCause } from "./upgrade-presentation-data.ts";
 import { warnLine } from "./warn-line.ts";
+import { hasCompiledHook, pruneHookPrograms } from "./hook-program.ts";
 
 // #489 H4: the reconnect, unmanaged reconnect, control request, terminal idle and shutdown waits are settings now (`recovery.*`, src/hub/operational-settings.ts), read by `readRecoveryWaits` at the start of
 // each wait. Their defaults are the constants that stood here: an unmanaged Claude's plugin retries with a backoff of at most 30 s and three of those bound its reconnect wait (#206, 90 s); managed TUI startup
@@ -1399,12 +1400,26 @@ export function makeRecoveryDriver(run: RunCommand = runCommand, liveTestPeer?: 
       }
       if (!configured.size) await command(op, ["setup", "--yes"]);
     },
-    installGlobal: async (op) => {
+    installGlobal: async (op, save) => {
       await recoveryCurrent();
-      const result = await run([process.execPath, "add", "-g", `@staix/agent-hub@${op.plan.version}`, "--ignore-scripts"], { env: env(op), timeoutMs: 180_000 });
+      const globalEnv = env(op), globalCommand = { env: globalEnv, timeoutMs: 180_000 };
+      if (op.globalHookRequested === undefined) {
+        op.globalHookRequested = hasCompiledHook(op.plan.sourceRoot, globalEnv, op.sourceRoot);
+        save?.();
+      }
+      const result = await run([process.execPath, "add", "-g", `@staix/agent-hub@${op.plan.version}`, "--ignore-scripts"], globalCommand);
       if (result.code !== 0) throw new Error("global installation failed; project runtimes use the retained staged package");
-      const readback = await run(["ahub", "--version"], { env: env(op) });
+      const cli = Bun.which("ahub", { PATH: globalEnv.PATH }) ?? "ahub";
+      const readback = await run([cli, "--version"], { env: globalEnv });
       if (readback.code !== 0 || readback.stdout.trim() !== op.plan.version) throw new Error("global CLI version was not verified");
+      delete op.globalHookCompileFailed;
+      if (op.globalHookRequested === true) {
+        try {
+          const compiled = await run([cli, "check-path", "--compile"], globalCommand);
+          if (compiled.code !== 0) op.globalHookCompileFailed = true;
+        } catch { op.globalHookCompileFailed = true; }
+      }
+      pruneHookPrograms(globalEnv);
     },
     stopAndArchive: recoveryStopAndArchive(ctx),
     refreshManager: async (op) => { if (recoveryScope(op.plan) !== undefined || conductorPeer && op.plan.kind === "restart") return; await refreshManager({ home: hubHome(), cli: join(op.targetRoot!, "src/cli/main.ts") }); },

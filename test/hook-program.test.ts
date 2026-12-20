@@ -1,10 +1,16 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Board } from "../src/hub/board.ts";
-import { compileHookProgram, hookOutcome, hookProgramPath, isSourceCheckout, runCompiledHook } from "../src/cli/hook-program.ts";
+import { compileHookProgram, hookOutcome, hookProgramPath, isSourceCheckout, pruneHookPrograms, runCompiledHook } from "../src/cli/hook-program.ts";
 import { realPath } from "../src/hub/project.ts";
+import { makeRecoveryDriver } from "../src/cli/upgrade-runtime.ts";
+import { renderRecoveryStatus } from "../src/cli/upgrade-output.ts";
+import { publicOperation, type RecoveryOperation } from "../src/cli/upgrade.ts";
+import { useEnvironmentScope } from "./helpers/env-scope.ts";
+
+useEnvironmentScope();
 
 // #2336: the compiled check-path hook answers exactly as the source path does, and main.js falls back when it has no program.
 const REPO = join(import.meta.dir, "..");
@@ -156,11 +162,115 @@ test.skipIf(!aot)("two callers of a cold key run exactly one compiler (#2355)", 
       expect(JSON.parse(out)).toMatchObject({ built, program: fixture.program });
     }
     expect(readFileSync(builds, "utf8")).toBe("first\n");
-    expect(readdirSync(dirname(fixture.program))).toEqual(["program"]);
+    expect(readdirSync(dirname(fixture.program)).sort()).toEqual(["package-root", "program"]);
   } finally {
     // Release the gated fake compiler on assertion failure too.
     writeFileSync(join(fixture.root, "second-ready"), "done");
     await Promise.all([first.exited, second?.exited]);
+  }
+});
+
+function cachedProgram(root: string, env: NodeJS.ProcessEnv, version: string): string {
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "package.json"), JSON.stringify({ version }));
+  const program = hookProgramPath(root, env)!;
+  mkdirSync(dirname(program), { recursive: true, mode: 0o700 });
+  writeFileSync(program, "fixture program", { mode: 0o600 });
+  writeFileSync(join(dirname(program), "package-root"), root, { mode: 0o600 });
+  return program;
+}
+
+test("prune removes a missing root's owned, unclaimed key and keeps live or untrusted keys (#2356)", async () => {
+  const env = { ...quiet(process.env), AGENTHUB_HOME: join(base, "home-prune") };
+  const programs = Object.fromEntries(
+    ["missing", "foreign", "live", "linked", "hardlink", "busy", "unrecorded", "linked-record"].map(name => {
+      const root = join(base, "prune-" + name);
+      const program = cachedProgram(root, env, "1.2.3");
+      if (name !== "live") rmSync(root, { recursive: true });
+      return [name, program];
+    }),
+  );
+  const target = join(base, "outside-cache");
+  writeFileSync(target, "outside");
+  rmSync(programs.linked!);
+  symlinkSync(target, programs.linked!);
+  linkSync(programs.hardlink!, join(base, "outside-hardlink"));
+  const record = (name: string) => join(dirname(programs[name]!), "package-root");
+  rmSync(record("unrecorded"));
+  rmSync(record("linked-record"));
+  symlinkSync(target, record("linked-record"));
+  writeFileSync(join(dirname(programs.busy!), ".compile.lock"), "held", { mode: 0o600 });
+  // Stub a foreign inode in a fresh runtime so the test works without chown privileges.
+  const worker = join(base, "prune.ts");
+  writeFileSync(worker, `
+    import { mock } from "bun:test";
+    import * as fs from "node:fs";
+    const lstat = fs.lstatSync;
+    mock.module("node:fs", () => ({ ...fs, lstatSync(path, options) {
+      const stat = lstat(path, options);
+      if (path === process.argv[2] && stat) stat.uid = process.getuid() + 1;
+      return stat;
+    } }));
+    const { pruneHookPrograms } = await import(${JSON.stringify(join(REPO, "src/cli/hook-program.ts"))});
+    pruneHookPrograms();
+  `);
+  const prune = Bun.spawn([process.execPath, worker, programs.foreign!], { env, stderr: "pipe" });
+  const [code, stderr] = await Promise.all([prune.exited, new Response(prune.stderr).text()]);
+  expect(code, stderr).toBe(0);
+  expect(existsSync(dirname(programs.missing!))).toBe(false);
+  for (const name of ["foreign", "live", "linked", "hardlink", "busy", "unrecorded", "linked-record"])
+    expect(existsSync(programs[name]!), name).toBe(true);
+  expect(readFileSync(join(dirname(programs.busy!), ".compile.lock"), "utf8")).toBe("held");
+  expect(readFileSync(target, "utf8")).toBe("outside");
+});
+
+test.skipIf(!aot)("global recovery uses the verified new CLI only when an old compiled hook existed (#2356)", async () => {
+  for (const scenario of ["build", "failed", "none", "resume"] as const) {
+    const fixture = join(base, "global-" + scenario), home = join(fixture, "hub");
+    const previous = join(fixture, "previous"), preserved = join(fixture, "preserved"), next = join(fixture, "next");
+    process.env.AGENTHUB_HOME = home;
+    const env = { AGENTHUB_HOME: home };
+    const oldProgram = cachedProgram(previous, env, "1.0.0");
+    mkdirSync(preserved);
+    writeFileSync(join(preserved, "package.json"), '{"version":"1.0.0"}');
+    if (scenario === "none" || scenario === "resume") rmSync(dirname(oldProgram), { recursive: true });
+    const obsoleteRoot = join(fixture, "removed-install");
+    const obsolete = cachedProgram(obsoleteRoot, env, "0.9.0");
+    rmSync(obsoleteRoot, { recursive: true });
+    mkdirSync(join(next, "src", "cli"), { recursive: true });
+    writeFileSync(join(next, "package.json"), '{"version":"1.1.0"}');
+    // Minimal source for the real compiler and its version and bad-input smoke runs.
+    writeFileSync(join(next, "src", "cli", "main.js"), 'if (process.argv.includes("--version")) console.log("1.1.0");');
+    let capturedBeforeInstall: boolean | undefined;
+    const calls: string[][] = [];
+    const driver = makeRecoveryDriver(async (argv, opts) => {
+      calls.push(argv);
+      if (argv[1] === "add") {
+        expect(capturedBeforeInstall).toBe(scenario !== "none");
+        rmSync(previous, { recursive: true });
+      } else if (argv[1] === "--version") {
+        return { code: 0, stdout: "1.1.0\n", stderr: "" };
+      } else {
+        expect(argv[0]).toBe(calls[1]?.[0]);
+        expect(argv.slice(1)).toEqual(["check-path", "--compile"]);
+        if (scenario === "failed") return { code: 1, stdout: "", stderr: "fixture compiler failure" };
+        compileHookProgram(next, { ...opts?.env, BUN_OPTIONS: "" });
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    });
+    const op = { id: "fixture", sourceRoot: preserved, phase: "completed", step: "completed", projects: [],
+      plan: { kind: "upgrade", version: "1.1.0", sourceRoot: previous, projects: [] },
+      ...(scenario === "resume" ? { globalHookRequested: true } : {}) } as unknown as RecoveryOperation;
+    if (scenario === "resume") capturedBeforeInstall = true;
+    await driver.installGlobal(op, () => { capturedBeforeInstall = op.globalHookRequested; });
+    expect(calls.map(argv => argv[1])).toEqual(scenario === "none" ? ["add", "--version"] : ["add", "--version", "check-path"]);
+    expect(existsSync(dirname(obsolete))).toBe(false);
+    expect(existsSync(hookProgramPath(next, env)!)).toBe(scenario === "build" || scenario === "resume");
+    expect(publicOperation(op)).toMatchObject({ phase: "completed" });
+    expect(op.globalHookCompileFailed).toBe(scenario === "failed" ? true : undefined);
+    const view = renderRecoveryStatus(op, undefined, [], { columns: 140, color: false, verbose: false, now: Date.now });
+    expect(view.filter(line => line.includes("The hook uses source."))).toHaveLength(scenario === "failed" ? 1 : 0);
+    if (scenario === "failed") expect(runCompiledHook(next, env)).toBeUndefined();
   }
 });
 
@@ -209,14 +319,19 @@ test.skipIf(!aot)("an installed package compiles the hook once, answers as the s
   const env = { ...quiet(process.env), BUN_OPTIONS: "", HOME: home, AGENTHUB_HOME: join(home, ".agenthub") };
   mkdirSync(home);
 
+  const previous = join(base, "removed-before-compile");
+  const previousProgram = cachedProgram(previous, env, "1.2.3");
+  rmSync(previous, { recursive: true });
   const compile = (columns?: string) => Bun.spawnSync([process.execPath, join(pkg, "src/cli/main.js"), "check-path", "--compile", "--color=never"], { env: { ...env, COLUMNS: columns }, stdout: "pipe", stderr: "pipe" });
   const built = compile();
   expect(built.stderr.toString()).toBe("");
   expect(built.exitCode).toBe(0);
   expect(built.stdout.toString()).toStartWith("compiled the check-path hook in ");
+  expect(existsSync(dirname(previousProgram))).toBe(false);
   const program = hookProgramPath(realPath(pkg), env)!;
   expect(existsSync(program)).toBe(true);
-  expect(readdirSync(dirname(program))).toEqual(["program"]); // nothing left of the build
+  expect(readdirSync(dirname(program)).sort()).toEqual(["package-root", "program"]); // nothing left of the build
+  expect(readFileSync(join(dirname(program), "package-root"), "utf8")).toBe(realPath(pkg));
   expect(compile().stdout.toString()).toStartWith("the check-path hook is already compiled: ");
   const wrapped = compile("80");
   expect(wrapped.exitCode).toBe(0);
