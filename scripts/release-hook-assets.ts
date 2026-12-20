@@ -8,6 +8,7 @@ const targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] as const;
 type Target = (typeof targets)[number];
 type Release = { version: string; commit: string };
 const format = "bun-aot-no-compile-runtime";
+const retryAttachment = 'Rerun the "Verify both hook assets" step. If npm already published, retry only GitHub release attachment.';
 
 function releaseRef(tag: string, commit: string): Release {
   if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(tag) || !/^[0-9a-f]{40}$/.test(commit))
@@ -81,16 +82,22 @@ function verifyAsset(release: Release, target: Target, root: string): string[] {
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
     throw new Error(`${target}: ${cause}. Rebuild or replace the ${target} archive and checksum together ` +
-      `from v${release.version} (${release.commit}) with Bun ${Bun.version} (${Bun.revision}), then verify both pairs again. ` +
-      "If npm already published, retry only GitHub release attachment.");
+      `from v${release.version} (${release.commit}) with Bun ${Bun.version} (${Bun.revision}). ${retryAttachment}`);
   }
 }
 
 /** Return the only files the release job can attach, after validating both independent artifacts. */
 export function verifyHookAssets(root: string, tag: string, commit: string): string[] {
   const release = releaseRef(tag, commit);
-  if (!existsSync(root)) throw new Error(`missing hook assets for ${targets.join(" and ")}`);
-  requireEntries(root, targets.map(targetDirectory));
+  const artifactNames = targets.map(targetDirectory);
+  try {
+    if (!existsSync(root)) throw new Error(`missing hook assets for ${targets.join(" and ")}`);
+    requireEntries(root, artifactNames);
+  } catch (error) {
+    const cause = error instanceof Error ? error.message : String(error);
+    throw new Error(`${cause}. Rebuild or download ${artifactNames.join(" and ")} from the hook-assets job ` +
+      `for ${tag} (${commit}) into a clean directory with one subdirectory per artifact. ${retryAttachment}`);
+  }
   return targets.flatMap(target => verifyAsset(release, target, root));
 }
 

@@ -2557,9 +2557,12 @@ its own cache key from its package root and Bun build. The published checksum
 detects byte changes relative to the paired digest.
 
 Before creating the release, the GitHub job verifies both target pairs for
-the same tag, commit and Bun build. If verification names a mismatched manifest
-field, rebuild or replace the affected target's archive and checksum together
-from the same tag with its pinned Bun, then verify both pairs again. For an
+the same tag, commit and Bun build. If a download is missing or duplicated,
+rebuild or download both named artifacts from that tag's `hook-assets` job
+into a clean directory with one subdirectory per artifact. If verification
+names a mismatched manifest field, rebuild or replace the affected target's
+archive and checksum together from the same tag with its pinned Bun. After
+either repair, rerun the **Verify both hook assets** step. For an
 attachment failure after npm publication, retry only GitHub release attachment
 with verified pairs. Rerun the failed GitHub Release job if its retained run
 artifacts already pass verification. If a partial GitHub release already exists,

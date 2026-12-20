@@ -47,12 +47,10 @@ test("release attachment accepts the two documented archive and checksum pairs (
   ]);
 });
 
-test("release attachment refuses missing, corrupt, duplicate and mismatched hook assets (#2347)", () => {
+test("release attachment refuses invalid archives and checksums (#2347)", () => {
   const cases: Array<[string, (f: ReturnType<typeof fixture>) => unknown]> = [
-    ["missing target", f => rmSync(f.gnu.dir, { recursive: true })],
     ["missing checksum", f => rmSync(f.gnu.checksum)],
     ["corrupt archive", f => writeFileSync(f.gnu.archive, "changed after hashing")],
-    ["duplicate artifact", f => mkdirSync(join(f.root, `ahub-check-path-${linux}-copy`))],
     ["duplicate member", f => f.write(linux, {}, ["program", "manifest.json", "program"])],
     ["unexpected manifest field", f => f.write(linux, { extra: true })],
   ];
@@ -61,6 +59,33 @@ test("release attachment refuses missing, corrupt, duplicate and mismatched hook
     change(f);
     expect(() => f.attach(), name).toThrow(linux);
     expect(f.attached, name).toEqual([]);
+  }
+});
+
+function verifyCli(root: string) {
+  const script = join(import.meta.dir, "../scripts/release-hook-assets.ts");
+  return Bun.spawnSync([process.execPath, script, "verify", tag, commit, root]);
+}
+
+test("invalid artifact roots name the cause and the download and verification steps (#2347)", () => {
+  const cases: Array<[string, (f: ReturnType<typeof fixture>) => unknown]> = [
+    ["missing hook assets", f => rmSync(f.root, { recursive: true })],
+    [`missing ahub-check-path-${linux}`, f => rmSync(f.gnu.dir, { recursive: true })],
+    [`unexpected or duplicate artifact ahub-check-path-${linux}-copy`, f => mkdirSync(join(f.root, `ahub-check-path-${linux}-copy`))],
+    ["artifact directory is not a directory", f => { rmSync(f.root, { recursive: true }); writeFileSync(f.root, "not a directory"); }],
+  ];
+  for (const [cause, change] of cases) {
+    const f = fixture();
+    change(f);
+    expect(() => f.attach(), cause).toThrow(cause);
+    expect(f.attached, cause).toEqual([]);
+    const result = verifyCli(f.root);
+    expect(result.exitCode, cause).toBe(1);
+    expect(result.stdout.toString(), cause).toBe("");
+    const error = result.stderr.toString();
+    expect(error).toContain(cause);
+    expect(error).toContain(`Rebuild or download ahub-check-path-${mac} and ahub-check-path-${linux} from the hook-assets job for ${tag} (${commit}) into a clean directory`);
+    expect(error).toContain('Rerun the "Verify both hook assets" step. If npm already published, retry only GitHub release attachment.');
   }
 });
 
@@ -78,14 +103,13 @@ test("manifest mismatches name the fields and how to recover before attachment (
 
   const f = fixture();
   f.write(linux, { version: undefined, bunRevision: wrongFields.bunRevision });
-  const script = join(import.meta.dir, "../scripts/release-hook-assets.ts");
-  const result = Bun.spawnSync([process.execPath, script, "verify", tag, commit, f.root]);
+  const result = verifyCli(f.root);
   expect(result.exitCode).toBe(1);
   expect(result.stdout.toString()).toBe("");
   const error = result.stderr.toString();
   expect(error).toContain(`${linux}: manifest fields missing or mismatched: version, bunRevision.`);
   expect(error).toContain(`Rebuild or replace the ${linux} archive and checksum together from ${tag} (${commit}) with Bun ${Bun.version} (${Bun.revision})`);
-  expect(error).toContain("If npm already published, retry only GitHub release attachment.");
+  expect(error).toContain('Rerun the "Verify both hook assets" step. If npm already published, retry only GitHub release attachment.');
 });
 
 test("native jobs build read-only and only established jobs publish after validation (#2347)", () => {
