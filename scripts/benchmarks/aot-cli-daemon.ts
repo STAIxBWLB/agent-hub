@@ -22,8 +22,8 @@ function flag(name: string, fallback?: string): string | undefined {
   return i >= 0 ? rest[i + 1] : fallback;
 }
 const exe = flag("exe");
-if ((mode !== "cli" && mode !== "daemon") || !exe) {
-  console.error("usage: aot-cli-daemon.ts cli|daemon --exe <compiled ahub> [--runs N] [--ops N] [--idle-seconds S]");
+if ((mode !== "cli" && mode !== "daemon" && mode !== "equiv") || !exe) {
+  console.error("usage: aot-cli-daemon.ts cli|daemon|equiv --exe <compiled ahub> [--runs N] [--ops N] [--idle-seconds S]");
   process.exit(2);
 }
 const root = resolve(import.meta.dir, "../..");
@@ -90,6 +90,38 @@ async function cli(): Promise<unknown> {
   return result;
 }
 
+/** Same exit code and stdout, JIT vs compiled, for read-only commands and an init in a private project. */
+async function equiv(): Promise<unknown> {
+  const dir = join(scratch, "equiv");
+  const run = async (name: string, args: string[], payload?: string) => {
+    const env = envFor(join(dir, name)), cwd = join(dir, name, "project");
+    mkdirSync(join(cwd, ".agenthub/state"), { recursive: true }); mkdirSync(env.TMPDIR!, { recursive: true });
+    await Bun.spawn(["git", "init", "-q"], { cwd, env, stdout: "ignore", stderr: "ignore" }).exited;
+    const steps: string[][] = [["init", "--no-specs"], ...args.length ? [args] : []];
+    const out: { code: number | null; stdout: string }[] = [];
+    for (const step of steps) {
+      const proc = Bun.spawn([...variants[name]!, ...step], { env, cwd, stdout: "pipe", stderr: "pipe", stdin: payload && step === args ? new Blob([payload]) : "ignore" });
+      const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+      out.push({ code: await proc.exited, stdout: (stdout + stderr).replaceAll(join(dir, name), "<dir>").replace(/p_[0-9a-f]{24}/g, "<id>").replace(/\.\.\.[A-Za-z0-9]{1,3}\/home/g, "<dir>/home") });
+    }
+    return out;
+  };
+  const hook = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: { file_path: "/tmp/outside.ts" }, cwd: "/tmp" });
+  const cases: { label: string; args: string[]; payload?: string }[] = [
+    { label: "--version", args: ["--version"] }, { label: "--help", args: ["--help"] }, { label: "help task", args: ["help", "task"] },
+    { label: "help daemon", args: ["help", "daemon"] }, { label: "specs", args: ["specs", "list"] }, { label: "status (no hub)", args: ["status"] },
+    { label: "board (no hub)", args: ["board"] }, { label: "doctor", args: ["doctor"] }, { label: "unknown command", args: ["no-such-command"] },
+    { label: "check-path --hook outside hub", args: ["check-path", "--hook"], payload: hook },
+  ];
+  const results: unknown[] = [];
+  for (const c of cases) {
+    const a = await run("jit", c.args, c.payload), b = await run("compiled", c.args, c.payload);
+    const same = JSON.stringify(a) === JSON.stringify(b);
+    results.push({ case: c.label, equal: same, ...(same ? {} : { jit: a.map(x => ({ code: x.code, stdout: x.stdout.slice(0, 300) })), compiled: b.map(x => ({ code: x.code, stdout: x.stdout.slice(0, 300) })) }) });
+  }
+  return results;
+}
+
 async function daemon(): Promise<unknown> {
   const idle = Number(flag("idle-seconds", "3600")), opsCount = Number(flag("ops", "40"));
   const out: Record<string, unknown> = {};
@@ -137,7 +169,7 @@ async function daemon(): Promise<unknown> {
 }
 
 try {
-  const body = mode === "cli" ? await cli() : await daemon();
+  const body = mode === "cli" ? await cli() : mode === "equiv" ? await equiv() : await daemon();
   console.log(JSON.stringify({ mode, ...(await header()), result: body }, null, 2));
 } finally {
   rmSync(scratch, { recursive: true, force: true });
