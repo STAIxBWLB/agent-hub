@@ -219,22 +219,32 @@ export class Board {
 
   /** The owned cards in `states`, in one snapshot. Rows outside those states are never selected, so their histories are never decoded. */
   ownedInStates(states: readonly TaskState[]): Task[] {
-    const rows = this.db.query(`${TASK_SELECT} WHERE owner IS NOT NULL AND state IN (SELECT value FROM json_each(?)) ORDER BY id`).all(JSON.stringify(states));
+    const rows = this.db.query(`${TASK_SELECT} WHERE owner <> '' AND state IN (SELECT value FROM json_each(?)) ORDER BY id`).all(JSON.stringify(states));
     return (rows as Record<string, unknown>[]).map(parse);
   }
 
   /**
    * #2375: the oldest `created` among the tasks whose events must stay in the log: an open task that has started, or a task still
-   * waiting for its research record (`pending`). A backlog or proposed card that never started holds only its proposal, and a closed
-   * card holds nothing the log must keep, so neither is decoded: the started test runs on the stored history in SQL. A history that
-   * does not parse counts as started, the way a segment that does not parse is kept.
+   * waiting for its research record (`pending`). Undefined means nothing needs a floor. Null means the stored history
+   * is unreadable, so the caller must keep the oldest segment even if its events predate every known card.
    */
-  eventRetentionFloor(pending: readonly number[]): number | undefined {
-    const row = this.db.query(`SELECT MIN(created) AS floor FROM tasks WHERE
-      (state NOT IN ('approved','cancelled') AND (state NOT IN ('backlog','proposed') OR NOT json_valid(history) OR
-        EXISTS (SELECT 1 FROM json_each(tasks.history) e WHERE json_extract(e.value,'$.event') IN (${STARTED_EVENTS_SQL}))))
-      OR id IN (SELECT value FROM json_each(?))`).get(JSON.stringify(pending)) as { floor: number | null } | null;
-    return row?.floor ?? undefined;
+  eventRetentionFloor(pending: readonly number[]): number | null | undefined {
+    return this.db.transaction(() => {
+      // SQLite accepts trailing text after a literal NUL, but the board JSON parser rejects it.
+      const unreadable = this.db.query(`SELECT 1 FROM tasks WHERE CASE
+        WHEN NOT json_valid(history) OR instr(CAST(history AS BLOB), CAST(char(0) AS BLOB)) > 0 THEN 1
+        WHEN json_type(history) <> 'array' THEN 1
+        WHEN state IN ('backlog','proposed') THEN EXISTS (SELECT 1 FROM json_each(tasks.history) e WHERE e.type = 'null')
+        ELSE 0 END LIMIT 1`).get();
+      if (unreadable) return null;
+
+      const row = this.db.query(`SELECT MIN(created) AS floor FROM tasks WHERE
+        (state NOT IN ('approved','cancelled') AND (state NOT IN ('backlog','proposed') OR
+          EXISTS (SELECT 1 FROM json_each(tasks.history) e WHERE CASE WHEN e.type = 'object'
+            THEN json_extract(e.value,'$.event') IN (${STARTED_EVENTS_SQL}) ELSE 0 END)))
+        OR id IN (SELECT value FROM json_each(?))`).get(JSON.stringify(pending)) as { floor: number | null };
+      return row.floor ?? undefined;
+    })();
   }
 
   /** The three states nextSweep can act on, in one pre-await snapshot. */

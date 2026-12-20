@@ -29,10 +29,11 @@ interface DaemonUsageRotationScope {
 // used-by: test/log-rotation.test.ts
 export function createEventRetention(board: Pick<Board, "eventRetentionFloor">, pending: readonly number[], reviewerJournalRows: unknown[]) {
   const accountingRowsOf = new Map<string, number>();
-  let floor: number | undefined, read = false;
+  let floor: number | null | undefined, read = false;
   return {
     keepOldest: (oldest: { path: string }) => {
       if (!read) { read = true; floor = board.eventRetentionFloor(pending); }
+      if (floor === null) return "task history is unreadable";
       const earliest = floor ?? Infinity;
       const last = lastEventTime(oldest.path);
       if (last === undefined || last >= earliest) return "an open task's events are in it";

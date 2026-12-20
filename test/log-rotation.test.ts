@@ -264,7 +264,7 @@ test("an idle rotation tick reads no board row, and a tick that drops several se
 });
 
 // #2375: the floor is read from the stored column. Every card the old full-board walk kept still pins the same segment.
-test("the retention floor equals the old full-board walk over stored states and histories, and a history that does not parse keeps the log", () => {
+test("the retention floor equals the old full-board walk over stored states and histories", () => {
   const d = dir(), db = join(d, "hub.db"), board = new Board(db), raw = new Database(db);
   cleanup.push(() => board.close(), () => raw.close());
   const pending = new Set<number>();
@@ -294,8 +294,36 @@ test("the retention floor equals the old full-board walk over stored states and 
   expect(board.eventRetentionFloor([...pending])).toBe(50); expect(oldFloor()).toBe(50);
   card("backlog", ["proposed"], 10);                            // a backlog card that never started holds only its proposal
   expect(board.eventRetentionFloor([...pending])).toBe(50); expect(oldFloor()).toBe(50);
-  const broken = card("backlog", ["proposed"], 5);
-  raw.query("UPDATE tasks SET history=? WHERE id=?").run("{malformed history", broken);
-  expect(() => board.list()).toThrow();                          // the old walk could not read this board at all
-  expect(board.eventRetentionFloor([...pending])).toBe(5);       // so the pass keeps every segment, decided on the stored column
+});
+
+test.each([
+  ["approved", "{malformed history"], ["cancelled", "{}"],
+  ["backlog", "{malformed history"], ["proposed", "{}"],
+  ["approved", "[]\0trailing"], ["backlog", "[null]"],
+])("unreadable %s history (%j) holds an older segment and its reviewer journal rows", (state, history) => {
+  const d = dir(), db = join(d, "hub.db"), file = join(d, "events.jsonl");
+  const board = new Board(db), raw = new Database(db);
+  cleanup.push(() => board.close(), () => raw.close());
+  const damaged = board.propose(USER, { title: "later card", class: "implement" });
+  const earlier = ev({ type: "reviewer_accounting", peer: "kimi", attempt: "a".repeat(32), outcome: "started", at: "2026-01-01T00:00:00.000Z" });
+  raw.query("UPDATE tasks SET state=?, created=?, history=? WHERE id=?").run(state, Date.parse("2026-02-01"), history, damaged.id);
+  const journal = [earlier];
+  writeFileSync(file, line(earlier));
+  expect(rotateEventsIfLarge(file, { maxBytes: 1 }).rotated).toBe(true);
+  const oldest = segmentsOf(file)[0]!;
+  const tick = () => rotateEventsIfLarge(file, { maxBytes: 1, keep: 1, ...createEventRetention(board, [], journal) });
+
+  writeFileSync(file, line(turn("worker", 1)));
+  const held = tick();
+  expect(held.rotated).toBe(true);
+  expect(held.dropped).toEqual([]);
+  expect(held.kept).toEqual({ segment: oldest, reason: "task history is unreadable" });
+  expect(readFileSync(oldest.path, "utf8")).toBe(line(earlier));
+  expect(journal).toEqual([earlier]);
+
+  raw.query("UPDATE tasks SET history=? WHERE id=?").run("[]", damaged.id);
+  writeFileSync(file, line(turn("worker", 2)));
+  expect(tick().dropped).toContainEqual(oldest);
+  expect(existsSync(oldest.path)).toBe(false);
+  expect(journal).toEqual([]);
 });
