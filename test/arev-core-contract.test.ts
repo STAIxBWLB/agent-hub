@@ -10,7 +10,11 @@ import { recordHubReview, type HubReviewRecord } from "../src/hub/review-ledger.
 import { inReview, reviewBriefFixture, reviewScratch } from "./helpers/review-fixture.ts";
 
 import { CORE_CONTRACT, findingsForHead as coreFindingsForHead, ledgerPath, type ReviewFindingSet } from "@staix/agent-review/core";
-import { AREV_RANGE, arevContractOk, arevVersionInRange, assertArevContract, isArevFloorRange } from "../src/hub/arev-range.ts";
+import {
+  AREV_RANGE, arevConductorCapability, arevConductorContractOk, arevContractOk,
+  arevVersionInRange, assertArevContract, cleanArevCommandInput, isArevFloorRange, loadArevConductorCapability,
+  type ArevConductorAction, type ArevConductorCore,
+} from "../src/hub/arev-range.ts";
 import { findingsForHead } from "../src/hub/review-findings.ts";
 import { parseReviewAnchor } from "../src/hub/review-anchor.ts";
 
@@ -31,6 +35,66 @@ test("the declared AREV range is a floor range at 0.25.0 or later and gates vers
   expect(isArevFloorRange("0.25.0")).toBe(false);
   for (const ok of ["0.25.0", "0.26.0"]) expect(arevVersionInRange(ok), ok).toBe(true);
   for (const bad of ["0.24.0", "1.0.0", "0.25.0-rc.1"]) expect(arevVersionInRange(bad), bad).toBe(false);
+});
+
+test("the conductor host capability needs core 3.2.0 and both additive exports", () => {
+  for (const ok of ["3.2.0", "3.2.1", "3.10.0"]) expect(arevConductorContractOk(ok), ok).toBe(true);
+  for (const bad of ["2.9.0", "3.1.2", "4.0.0", "3.2", "", undefined]) expect(arevConductorContractOk(bad), String(bad)).toBe(false);
+  for (const candidate of [{}, { conductorSnapshot: () => {} }, { applyConductorAction: () => {} }, null]) {
+    const result = arevConductorCapability("3.2.0", candidate);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toContain("asuite update arev ahub");
+  }
+  const unavailable = arevConductorCapability("3.1.2", {});
+  expect(unavailable.ok).toBe(false);
+  if (!unavailable.ok) expect(unavailable.reason).toContain("3.2.0");
+});
+
+test("the daemon-side command validator closes fields and preserves exact decision operands", () => {
+  expect(cleanArevCommandInput({ op: "run", id: 17 })).toEqual({ op: "run", id: 17 });
+  expect(cleanArevCommandInput({ op: "run", id: 17, head: "b".repeat(40) })).toBeUndefined();
+  expect(cleanArevCommandInput({ op: "record", id: 17, report: { v: 1 } })).toBeUndefined();
+  expect(cleanArevCommandInput({ op: "decide", id: 17, as: "continue", rationale: "Synthetic.", record: "a".repeat(64) })).toEqual({
+    op: "decide", id: 17, as: "continue", rationale: "Synthetic.", record: "a".repeat(64),
+  });
+  expect(cleanArevCommandInput({ op: "resolve", id: 17, finding: "bugs:x", record: "a".repeat(64), as: "fixed", evidence: ["fixture"] })).toEqual({
+    op: "resolve", id: 17, finding: "bugs:x", record: "a".repeat(64), as: "fixed", evidence: ["fixture"],
+  });
+  expect(cleanArevCommandInput({ op: "resolve", id: 17, finding: "bugs:x", record: "a".repeat(64), as: "fixed", actor: "user" })).toBeUndefined();
+});
+
+test("a fixture conductor provider receives the exact frozen action and confirmation", () => {
+  const action: ArevConductorAction = {
+    kind: "resolve", project: "fixture-project", revision: "a".repeat(64), head: "b".repeat(40),
+    pr: 17, record: "c".repeat(64), finding: "bugs:fixture", as: "fixed", rationale: "Synthetic fixture only.",
+  };
+  const core: ArevConductorCore = {
+    conductorSnapshot: () => ({ project: action.project, revision: action.revision, events: [] }),
+    applyConductorAction: (_cwd, given, confirm) => {
+      expect(given).toBe(action);
+      const digest = "d".repeat(64);
+      return { status: "applied", event: confirm(given, digest) };
+    },
+  };
+  const capability = arevConductorCapability("3.2.0", core);
+  expect(capability.ok).toBe(true);
+  if (!capability.ok) return;
+  expect(capability.core.conductorSnapshot("/fixture")).toEqual({ project: action.project, revision: action.revision, events: [] });
+  expect(capability.core.applyConductorAction("/fixture", action, (_exact, digest) => ({
+    actor: "claude", instruction: "fixture:instruction", digest,
+  }))).toEqual({
+    status: "applied",
+    event: { actor: "claude", instruction: "fixture:instruction", digest: "d".repeat(64) },
+  });
+});
+
+test("the optional conductor loader preserves compatibility with the installed core", async () => {
+  expect(arevContractOk(CORE_CONTRACT)).toBe(true);
+  const capability = await loadArevConductorCapability();
+  if (capability.ok) {
+    expect(typeof capability.core.conductorSnapshot).toBe("function");
+    expect(typeof capability.core.applyConductorAction).toBe("function");
+  } else expect(capability.reason).toContain("asuite update arev ahub");
 });
 
 test("a leading space cannot make a denied anchor path acceptable", () => {

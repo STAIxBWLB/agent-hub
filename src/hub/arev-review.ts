@@ -10,12 +10,12 @@ import {
   type RecordFinding, type ReviewRecordV1,
 } from "@staix/agent-review/core";
 import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
-import { assertArevContract } from "./arev-range.ts";
+import { assertArevContract, cleanArevCommandInput, loadArevConductorCapability, type ArevCommandInput, type ArevConductorAction, type ArevConductorCapability, type ArevConductorConfirmation } from "./arev-range.ts";
 import { stopOwnedProcess } from "./child-process.ts";
 import { changedPathGroups, resolveReviewRange } from "./review-brief.ts";
 import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 import { githubOriginRepository } from "./task-repository.ts";
-import type { HubRounds } from "./review-ledger.ts";
+import { applyHubConductorAction, packetHasPrivatePath, type HubRounds } from "./review-ledger.ts";
 import type { Task } from "./board.ts";
 
 /** The reviewer a task shows once AREV owns its review; the host and model the record names go in the verdict note. */
@@ -39,6 +39,7 @@ export interface ArevVerdict {
 
 interface ArevJob { cwd: string; argv: string[]; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal }
 interface ArevJobResult { code: number | null; stderr: string }
+interface ArevReadJobResult extends ArevJobResult { stdout: string }
 
 // used-by: test/arev-review-2004.test.ts
 export interface ArevReviewDeps {
@@ -69,6 +70,12 @@ export interface ArevReviewDeps {
   headOf?: (root: string, pr: number | undefined, signal?: AbortSignal) => Promise<string | undefined> | string | undefined;
   /** The base commit the PR records, which is the one `arev run --expect-base` compares. Undefined when it cannot be read. */
   baseOf?: (root: string, pr: number, signal?: AbortSignal) => Promise<string | undefined>;
+  /** Read-only `arev host --json`; injectable so fixtures never inspect a person's reviewer homes. */
+  host?: (job: ArevJob) => Promise<ArevReadJobResult>;
+  /** The published provider capability, feature-checked before any instructed action. */
+  conductorCore?: () => Promise<ArevConductorCapability>;
+  /** Synchronous host verification of the current unique conductor and exact instructed action. */
+  confirmConductor?: (task: Task, input: ArevCommandInput, action: ArevConductorAction, digest: string) => ArevConductorConfirmation | undefined;
 }
 
 /** One bounded git call that never blocks the daemon's event loop (the ls-remote can take its whole timeout). Undefined on any failure. */
@@ -221,6 +228,29 @@ function runChild(job: ArevJob): Promise<ArevJobResult> {
   });
 }
 
+function runReadChild(job: ArevJob): Promise<ArevReadJobResult> {
+  return new Promise(resolve => {
+    const child = spawn(job.argv[0]!, job.argv.slice(1), { argv0: ARGV0, cwd: job.cwd, env: job.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    let stdout = "", stderr = "", settled = false, overflow = false;
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); job.signal?.removeEventListener("abort", stop);
+      resolve({ code, stdout, stderr: overflow ? "arev host output exceeded 64 KiB" : stderr });
+    };
+    const stop = () => { void stopOwnedProcess(child, { group: true, termMs: 200, killMs: 500 }).catch(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }); };
+    const timer = setTimeout(stop, job.timeoutMs);
+    if (job.signal?.aborted) stop(); else job.signal?.addEventListener("abort", stop, { once: true });
+    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+    child.stdout.on("data", chunk => {
+      if (stdout.length + chunk.length > 65_536) { overflow = true; stop(); return; }
+      stdout += chunk;
+    });
+    child.stderr.on("data", chunk => { if (stderr.length < 8192) stderr += String(chunk); });
+    child.on("error", error => { stderr = oneLine(error); finish(null); });
+    child.on("close", code => finish(code));
+  });
+}
+
 export class ArevReviewer {
   private readonly inflight = new Map<string, Promise<void>>();
   /** (task, head, reason) a notice was already sent for: one conductor notice per cause, not one per retry pass. */
@@ -277,6 +307,136 @@ export class ArevReviewer {
   }
 
   pending(): number { return this.inflight.size; }
+
+  async command(raw: unknown): Promise<Record<string, unknown>> {
+    const input = cleanArevCommandInput(raw);
+    if (!input) throw new Error("invalid task-bound AREV command; inspect ahub help arev and retry");
+    const task = this.d.get(input.id);
+    if (!task || this.d.isPrivate(task)) throw new Error(`task #${input.id} is unavailable or private`);
+    const head = task.refs.commit;
+    if (!head || !FULL.test(head)) throw new Error(`task #${input.id} has no full filed head; file hub_task_done before using AREV commands`);
+    const root = this.d.root(task), pr = task.sdlc?.pr;
+    const current = () => {
+      try {
+        const latest = this.d.get(input.id);
+        return !!latest && latest.refs.commit === head && latest.sdlc?.pr === pr && this.d.root(latest) === root && !this.d.isPrivate(latest);
+      } catch { return false; }
+    };
+    const stale = () => { if (!current()) throw new Error(`task #${input.id}, its head or its execution root changed; refresh the command before retrying`); };
+    const result: Record<string, unknown> = { task: task.id, op: input.op, head, pr: pr ?? "none" };
+    const publicGate = () => {
+      const gate = gateReport(root, { head, pr: pr ?? "none" });
+      return { ...gate, open: gate.open.slice(0, 8).map(gateCause) };
+    };
+    const read = () => readArevRecord(root, head, pr, task.owner ?? undefined);
+    const projection = (found: NonNullable<ReturnType<typeof read>>): Record<string, unknown> => ({
+      record: found.id,
+      host: found.record.reviewer.id,
+      model: found.record.reviewer.model ?? "unknown",
+      coverage: {
+        reviewed: found.record.coverage.reviewed.filter(path => !this.d.privatePath(task, path)),
+        skipped: found.record.coverage.skipped.filter(item => !this.d.privatePath(task, item.path)).map(item => ({ path: item.path })),
+      },
+      findings: found.record.findings.map(finding => ({
+        id: finding.id, term: finding.term, severity: finding.severity, disposition: finding.disposition,
+        ...(finding.path && !this.d.privatePath(task, finding.path) ? { path: finding.path } : {}),
+      })),
+    });
+    if (input.op === "run") {
+      if (task.state !== "in_review") throw new Error(`task #${task.id} is ${task.state}; AREV run needs an in_review task`);
+      const running = this.inflight.has(`${task.id}:${head}`);
+      if (!running) this.request(task);
+      return { ...result, status: running ? "already_running" : "requested" };
+    }
+    if (input.op === "record") {
+      if (task.state !== "in_review") throw new Error(`task #${task.id} is ${task.state}; applying an AREV record needs an in_review task`);
+      const found = read();
+      if (!found) throw new Error(`no AREV record exists for task #${task.id} at ${head}; run the reviewer first`);
+      await this.d.apply(verdictOf(task, head, found));
+      return { ...result, status: "applied", ...projection(found), gate: publicGate(), taskState: this.d.get(task.id)?.state ?? "unknown" };
+    }
+    if (input.op === "show" || input.op === "gate") {
+      const found = read();
+      return { ...result, status: found ? "recorded" : "no_record", ...(found ? projection(found) : {}), gate: publicGate() };
+    }
+    if (input.op === "host") {
+      if (pr === undefined) throw new Error("AREV host selection needs a task linked to a PR; no-PR reviews use the normal run flow");
+      if (!task.owner) throw new Error(`task #${task.id} has no implementer; assign an owner before selecting a review host`);
+      const executable = this.d.executable();
+      if (!executable) throw new Error("the arev executable is unavailable; install matching AREV and agent-hub releases");
+      const host = await (this.d.host ?? runReadChild)({ cwd: root, argv: [executable, "host", "--pr", String(pr), "--implementer", task.owner, "--json"], env: process.env, timeoutMs: 10_000, signal: this.abort.signal });
+      stale();
+      if (host.code !== 0) throw new Error(`arev host could not select a reviewer (${oneLine(host.stderr) || "no reason given"})`);
+      let choice: any;
+      try { choice = JSON.parse(host.stdout); } catch { throw new Error("arev host returned an unreadable result; inspect the installed AREV release"); }
+      return {
+        ...result, status: "host_selected", host: typeof choice?.host === "string" ? choice.host : undefined,
+        model: typeof choice?.model === "string" ? choice.model : "unknown", reason: oneLine(choice?.reason),
+        considered: Array.isArray(choice?.considered) ? choice.considered.map((item: any) => ({ host: oneLine(item?.host), skipped: oneLine(item?.skipped) })) : [],
+      };
+    }
+    if (input.op === "packet") {
+      const base = pr === undefined ? undefined : await (this.d.baseOf ?? prBaseOf)(root, pr, this.abort.signal);
+      stale();
+      if (pr !== undefined && base === undefined) throw new Error(`the base of PR #${pr} could not be read; fetch the PR base and retry`);
+      const range = resolveReviewRange(root, head, base);
+      if ("unavailable" in range) throw new Error(range.unavailable);
+      const bundle = buildPacket(root, { kind: "range", base: range.baseHead, head, ...(pr === undefined ? {} : { pr }) });
+      if (packetHasPrivatePath(bundle.packet, path => this.d.privatePath(task, path))) throw new Error("the packet touches withheld paths; no packet is returned");
+      stale();
+      return {
+        ...result, status: "packet_built", packet: { id: bundle.packet.id, subject: bundle.packet.subject },
+        paths: bundle.packet.units.map(unit => unit.path), excluded: bundle.packet.excluded.map(unit => ({ path: unit.path })),
+      };
+    }
+    if (input.op !== "decide" && input.op !== "resolve") throw new Error("unsupported task-bound AREV operation");
+    return this.conductorCommand(task, input, result, current);
+  }
+
+  private async conductorCommand(task: Task, input: Extract<ArevCommandInput, { op: "decide" | "resolve" }>,
+    result: Record<string, unknown>, current: () => boolean): Promise<Record<string, unknown>> {
+    if (!this.d.confirmConductor) throw new Error("instructed conductor confirmation is unavailable; use the exact command in the configured conductor session");
+    const capability = await (this.d.conductorCore ?? loadArevConductorCapability)();
+    if (!capability.ok) throw new Error(capability.reason);
+    if (!current()) throw new Error("the task changed while the AREV provider was loading; refresh the exact action");
+    const root = this.d.root(task), head = task.refs.commit!, pr = task.sdlc?.pr;
+    const found = readArevRecord(root, head, pr, task.owner ?? undefined);
+    if (input.op === "resolve" && (!found || found.id !== input.record)) throw new Error("the selected AREV record is not current for this task and head; refresh show before resolving");
+    if (input.op === "decide" && pr === undefined) throw new Error("an AREV round decision needs a task linked to a numbered PR");
+    if (input.record !== undefined && input.record !== found?.id) throw new Error("the supplied record conflicts with the current task record; refresh show before retrying");
+    if (input.op === "decide" && input.base !== undefined && found) throw new Error("a stopped-review base cannot be used when this head already has a record");
+    let action: ArevConductorAction;
+    const snapshot = capability.core.conductorSnapshot(root);
+    if (input.op === "resolve") {
+      action = {
+        kind: "resolve", project: snapshot.project, revision: snapshot.revision, head, pr: pr ?? "none", record: input.record,
+        finding: input.finding, as: input.as,
+        ...(input.rationale ? { rationale: input.rationale } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.issue ? { issue: input.issue } : {}),
+      };
+    } else if (found) {
+      action = { kind: "decide", project: snapshot.project, revision: snapshot.revision, head, pr: pr!, record: found.id, as: input.as, rationale: input.rationale };
+    } else {
+      const base = await (this.d.baseOf ?? prBaseOf)(root, pr!, this.abort.signal);
+      if (!current()) throw new Error("the task changed while the PR base was read; refresh the exact action");
+      if (!base) throw new Error(`the base of PR #${pr} could not be read; fetch it before deciding the stopped review`);
+      if (input.base !== undefined && input.base !== base) throw new Error("the supplied base conflicts with the PR base; refresh the exact action");
+      action = { kind: "decide", project: snapshot.project, revision: snapshot.revision, head, pr: pr!, record: null, base, as: input.as, rationale: input.rationale };
+    }
+    const expected = JSON.stringify(action);
+    const applied = applyHubConductorAction(capability.core, {
+      cwd: root, action, current,
+      confirm: (exact, digest) => JSON.stringify(exact) === expected ? this.d.confirmConductor!(task, input, exact, digest) : undefined,
+    });
+    const latest = this.d.get(task.id);
+    if (latest?.state === "in_review") this.request(latest);
+    const event = applied.event && typeof applied.event === "object" ? applied.event as Record<string, unknown> : {};
+    return {
+      ...result, status: applied.status, record: action.record, revision: applied.revision,
+      gate: { ...applied.gate, open: applied.gate.open.slice(0, 8).map(gateCause) },
+      event: { type: event.type, as: event.as, finding: event.finding, actor: event.actor, head: event.head, pr: event.pr },
+      taskState: latest?.state ?? "unknown",
+    };
+  }
 
   private tell(task: Task, head: string, cause: string, text: string, notifyOwner = false): void {
     if (this.stopped || this.abort.signal.aborted) return; // a daemon stop is not a stuck review: no notice

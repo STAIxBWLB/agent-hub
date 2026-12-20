@@ -9,7 +9,8 @@ import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { buildReviewBrief } from "../src/hub/review-brief.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
-import { recordHubReview, undescribedFindings, type HubReviewRecord } from "../src/hub/review-ledger.ts";
+import { applyHubConductorAction, recordHubReview, undescribedFindings, type HubReviewRecord } from "../src/hub/review-ledger.ts";
+import type { ArevConductorAction, ArevConductorCore } from "../src/hub/arev-range.ts";
 import { inReview, reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #1874 V4 step 5: a head-bound hub verdict is recorded in the AREV ledger and `arev gate` answers for it.
@@ -46,6 +47,72 @@ const input = (head: string, units: string[], over: Partial<HubReviewRecord> = {
   findings: [], unmet: [], coverage: { reviewed: units }, person: false, ...over,
 });
 const finding = (id: string, over: Record<string, unknown> = {}) => ({ id, pass: "bugs" as const, severity: "important" as const, disposition: "open" as const, rationale: `${id} text`, ...over });
+
+function conductorFixture() {
+  const action: ArevConductorAction = {
+    kind: "resolve", project: "fixture-project", revision: "a".repeat(64), head: "b".repeat(40), pr: 7,
+    record: "c".repeat(64), finding: "bugs:fixture", as: "accepted", rationale: "Synthetic fixture only.",
+  };
+  let applies = 0, revision = action.revision;
+  const event = { type: "resolve", actor: "claude", finding: action.kind === "resolve" ? action.finding : "" };
+  const core: ArevConductorCore = {
+    conductorSnapshot: () => ({ project: action.project, revision, events: [] }),
+    applyConductorAction: (_cwd, given, confirm) => {
+      applies++;
+      expect(given).toBe(action);
+      const digest = "d".repeat(64);
+      expect(confirm(given, digest)).toEqual({ actor: "claude", instruction: "fixture:instruction", digest });
+      const status = applies === 1 ? "applied" : "already_applied";
+      if (status === "applied") revision = "e".repeat(64);
+      return { status, event };
+    },
+  };
+  const target: Parameters<typeof applyHubConductorAction>[1] = {
+    cwd: "/fixture", action, current: () => true,
+    confirm: (_exact, digest) => ({ actor: "claude", instruction: "fixture:instruction", digest }),
+    gate: () => ({ head: action.head, ok: true, open: [] }),
+  };
+  return { action, core, target, applies: () => applies };
+}
+
+test("a conductor action checks the provider snapshot and returns the current gate for applied and identical replay", () => {
+  const { core, target, applies } = conductorFixture();
+  const first = applyHubConductorAction(core, target);
+  expect(first).toMatchObject({ status: "applied", revision: "e".repeat(64), gate: { ok: true, open: [] } });
+  const replay = applyHubConductorAction(core, target);
+  expect(replay).toMatchObject({ status: "already_applied", revision: "e".repeat(64), gate: { ok: true, open: [] } });
+  expect(applies()).toBe(2);
+});
+
+test("a conductor action refuses a changed project or task without calling the provider", () => {
+  for (const kind of ["project", "task"] as const) {
+    const { core, target, applies } = conductorFixture();
+    const guarded: ArevConductorCore = {
+      ...core,
+      conductorSnapshot: cwd => {
+        const snapshot = core.conductorSnapshot(cwd);
+        return kind === "project" ? { ...snapshot, project: "another-project" } : snapshot;
+      },
+    };
+    target.current = () => kind !== "task";
+    expect(() => applyHubConductorAction(guarded, target)).toThrow("refresh the task and exact action");
+    expect(applies()).toBe(0);
+  }
+});
+
+test("a task change after the provider action is an uncertain post-effect result, never a clean retry", () => {
+  const { core, target, applies } = conductorFixture();
+  let current = true;
+  target.current = () => current;
+  const apply = core.applyConductorAction.bind(core);
+  core.applyConductorAction = (cwd, action, confirm, options) => {
+    const result = apply(cwd, action, confirm, options);
+    current = false;
+    return result;
+  };
+  expect(() => applyHubConductorAction(core, target)).toThrow("provider action was recorded but the task changed");
+  expect(applies()).toBe(1);
+});
 
 test("an approved head gates ok, naming the chosen peer and family in the record", () => {
   const { dir, head, units } = fixture();

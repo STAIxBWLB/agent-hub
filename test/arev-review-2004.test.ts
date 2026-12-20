@@ -9,6 +9,9 @@ import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { ArevReviewer, acquireHeavySlot, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
+import { parseArevArgs, run as runArevCommand } from "../src/cli/commands/arev.ts";
+import { commandLoader } from "../src/cli/command-table.ts";
+import type { ArevConductorAction, ArevConductorCore } from "../src/hub/arev-range.ts";
 import { readLedger } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
@@ -54,7 +57,7 @@ recordReview(cwd, {
 } catch (error) { console.error(String(error && error.message || error)); process.exit(1); }
 `;
 
-async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; headOf?: ArevReviewDeps["headOf"]; baseOf?: ArevReviewDeps["baseOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
+async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>[0]["reviewAuthority"]; verdict?: "approved" | "changes_requested"; fail?: boolean; executable?: boolean; slot?: ArevReviewDeps["slot"]; run?: ArevReviewDeps["run"]; host?: ArevReviewDeps["host"]; conductorCore?: ArevReviewDeps["conductorCore"]; confirmConductor?: ArevReviewDeps["confirmConductor"]; headOf?: ArevReviewDeps["headOf"]; baseOf?: ArevReviewDeps["baseOf"]; skip?: boolean; callError?: boolean; apply?: ArevReviewDeps["apply"]; privatePath?: ArevReviewDeps["privatePath"]; subdirectory?: string; exe?: string; noRetry?: boolean; roles?: ConstructorParameters<typeof Tasks>[0]["roles"] } = {}) {
   const scratch = reviewScratch(cleanups);
   process.env.AGENTHUB_HOME = scratch("ahub-arev-home-");
   const dir = scratch("ahub-arev-repo-");
@@ -94,7 +97,9 @@ async function rig(opts: { reviewAuthority?: ConstructorParameters<typeof Tasks>
     privatePath: opts.privatePath ?? (() => false),
     apply: opts.apply ?? (verdict => tasks.applyArevVerdict(verdict)), notice: (task, text, notifyOwner) => tasks.tellArev(task, text, notifyOwner), log: line => logs.push(line),
     executable: () => opts.executable === false ? undefined : opts.exe ?? arev, outRoot: () => scratch("ahub-arev-out-"),
-    slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.headOf ? { headOf: opts.headOf } : {}),
+    slot: opts.slot ?? (async () => () => {}), ...(opts.run ? { run: opts.run } : {}), ...(opts.host ? { host: opts.host } : {}),
+    ...(opts.conductorCore ? { conductorCore: opts.conductorCore } : {}), ...(opts.confirmConductor ? { confirmConductor: opts.confirmConductor } : {}),
+    ...(opts.headOf ? { headOf: opts.headOf } : {}),
     baseOf: opts.baseOf ?? (async () => git("rev-parse", "origin/main")), // the PR was opened at the default branch's tip; no test reaches GitHub
   });
   cleanups.push(() => { void reviewer.stop(); });
@@ -678,4 +683,183 @@ test("#2124 a retry is refused, unrecorded, for another peer, an unstopped head,
 test("#2124 naming arev on a hub that does not run AREV names hub_review, never an attachment", async () => {
   const { ask } = await rig({ noRetry: true }).then(r => ({ ask: () => r.tasks.assignTo(1, "arev", "user", true, "reviewer") }));
   await expect(ask()).rejects.toThrow("this hub does not run AREV, so there is no run to retry; give the verdict through hub_review");
+});
+
+
+test("#2255 the task-bound AREV parser accepts only the closed command matrix", () => {
+  for (const op of ["host", "packet", "run", "show", "record", "gate"] as const) {
+    expect(parseArevArgs(["17", op])).toEqual({ id: 17, op });
+    expect(parseArevArgs(["17", op, "--json"])).toEqual({ id: 17, op });
+  }
+  expect(parseArevArgs([
+    "17", "resolve", "bugs:fixture", "--record", "a".repeat(64), "--as", "fixed",
+    "--evidence", "src:0123456789abcdef", "--evidence", "commit:" + "b".repeat(40), "--rationale", "Synthetic resolution.",
+  ])).toEqual({
+    id: 17, op: "resolve", finding: "bugs:fixture", record: "a".repeat(64), as: "fixed",
+    evidence: ["src:0123456789abcdef", "commit:" + "b".repeat(40)], rationale: "Synthetic resolution.",
+  });
+  expect(parseArevArgs(["17", "decide", "--as", "continue", "--rationale", "Synthetic decision.", "--record", "a".repeat(64)])).toEqual({
+    id: 17, op: "decide", as: "continue", rationale: "Synthetic decision.", record: "a".repeat(64),
+  });
+  expect(parseArevArgs(["17", "decide", "--as", "narrow", "--rationale", "Stopped review.", "--base", "b".repeat(40)])).toEqual({
+    id: 17, op: "decide", as: "narrow", rationale: "Stopped review.", base: "b".repeat(40),
+  });
+});
+
+test("#2255 the task-bound AREV parser refuses overrides, duplicates and unclassified effects", () => {
+  const invalid = [
+    [], ["0", "run"], ["x", "run"], ["17"], ["17", "unknown"], ["17", "run", "--again"],
+    ["17", "show", "--head", "b".repeat(40)], ["17", "gate", "--post"], ["17", "packet", "--pr", "9"],
+    ["17", "record", "report.json"], ["17", "record", "--report", "[]"],
+    ["17", "resolve", "bugs:x", "--record", "a".repeat(64), "--as", "fixed", "--as", "accepted"],
+    ["17", "resolve", "bugs:x", "--record", "a".repeat(64), "--record", "b".repeat(64), "--as", "fixed"],
+    ["17", "resolve", "bugs:x", "--record", "not-a-record", "--as", "fixed"],
+    ["17", "decide", "--as", "continue", "--rationale", " "],
+    ["17", "decide", "--as", "continue", "--rationale", "Conflict.", "--record", "a".repeat(64), "--base", "b".repeat(40)],
+    ["17", "decide", "--as", "approve", "--rationale", "Not a round decision."],
+  ];
+  for (const args of invalid) expect(parseArevArgs(args), JSON.stringify(args)).toBeUndefined();
+  expect(parseArevArgs([
+    "17", "resolve", "bugs:x", "--record", "a".repeat(64), "--as", "fixed",
+    ...Array.from({ length: 9 }, (_, i) => ["--evidence", `fixture:${i}`]).flat(),
+  ])).toBeUndefined();
+});
+
+
+function commandProvider(actions: ArevConductorAction[] = []) {
+  let revision = "a".repeat(64), writes = 0;
+  const core: ArevConductorCore = {
+    conductorSnapshot: () => ({ project: "fixture-project", revision, events: [] }),
+    applyConductorAction: (_cwd, action, confirm) => {
+      actions.push(action);
+      const digest = "d".repeat(64), receipt = confirm(action, digest);
+      if (!receipt) throw new Error("No valid host confirmation for this action.");
+      writes++;
+      if (writes === 1) revision = "e".repeat(64);
+      return {
+        status: writes === 1 ? "applied" : "already_applied",
+        event: {
+          type: action.kind, as: action.as, actor: receipt.actor, head: action.head, pr: action.pr,
+          ...(action.kind === "resolve" ? { finding: action.finding } : {}),
+        },
+      };
+    },
+  };
+  return { core, writes: () => writes };
+}
+
+test("#2255 run is bound to the filed task head and dedupes its one paid reviewer", async () => {
+  const { board, reviewer, settle, runs, head } = await rig({ verdict: "approved" });
+  expect(await reviewer.command({ op: "run", id: 1 })).toMatchObject({ task: 1, op: "run", head, status: "requested" });
+  expect(await reviewer.command({ op: "run", id: 1 })).toMatchObject({ status: "already_running" });
+  await settle();
+  expect(runs()).toHaveLength(1);
+  expect(board.get(1)).toMatchObject({ state: "approved", reviewer: "arev" });
+  expect(await reviewer.command({ op: "show", id: 1 })).toMatchObject({ status: "recorded", head, gate: { ok: true } });
+  await expect(reviewer.command({ op: "record", id: 1 })).rejects.toThrow("needs an in_review task");
+});
+
+test("#2255 record applies the existing ledger record without another reviewer run", async () => {
+  const { board, reviewer, runs, dir, head } = await rig();
+  await seedRecord(dir, head, undefined, "local");
+  const record = readLedger(dir).findLast(event => event.type === "record");
+  expect(record?.type).toBe("record");
+  expect(await reviewer.command({ op: "record", id: 1 })).toMatchObject({
+    status: "applied", record: record!.id, gate: { ok: true }, taskState: "approved",
+  });
+  expect(board.get(1)).toMatchObject({ state: "approved", reviewer: "arev" });
+  expect(runs()).toHaveLength(0);
+});
+
+test("#2255 host and packet derive their PR, implementer, base and head from the task", async () => {
+  const jobs: { argv: string[] }[] = [];
+  const { board, reviewer, head } = await rig({
+    host: async job => {
+      jobs.push(job);
+      return { code: 0, stderr: "", stdout: JSON.stringify({ host: "codex", model: "fixture-model", reason: "rotation", considered: [] }) };
+    },
+  });
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  expect(await reviewer.command({ op: "host", id: 1 })).toMatchObject({ status: "host_selected", host: "codex", model: "fixture-model", pr: 7 });
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0]!.argv.slice(1)).toEqual(["host", "--pr", "7", "--implementer", "local", "--json"]);
+  const packet = await reviewer.command({ op: "packet", id: 1 });
+  expect(packet).toMatchObject({ status: "packet_built", head, pr: 7, packet: { subject: { head, pr: 7 } } });
+  expect(packet.paths).toContain("src/a.ts");
+});
+
+test("#2255 a provider decision carries the exact task record and actual conductor attribution", async () => {
+  const actions: ArevConductorAction[] = [];
+  const provider = commandProvider(actions);
+  const { board, reviewer, settle, runs, dir, head } = await rig({
+    conductorCore: async () => ({ ok: true, core: provider.core }),
+    confirmConductor: (task, input, action, digest) => {
+      expect(task.id).toBe(1);
+      expect(input.op).toBe("decide");
+      expect(action.head).toBe(head);
+      return { actor: "claude", instruction: "receipt:fixture", digest };
+    },
+  });
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  await seedRecord(dir, head, 7, "local");
+  const record = readLedger(dir).findLast(event => event.type === "record");
+  expect(record?.type).toBe("record");
+  expect(await reviewer.command({ op: "decide", id: 1, as: "continue", rationale: "Synthetic only.", record: record!.id })).toMatchObject({
+    status: "applied", record: record!.id, event: { type: "decide", as: "continue", actor: "claude" }, gate: { ok: true },
+  });
+  await settle();
+  expect(actions).toHaveLength(1);
+  expect(actions[0]).toMatchObject({ kind: "decide", project: "fixture-project", head, pr: 7, record: record!.id, as: "continue" });
+  expect(provider.writes()).toBe(1);
+  expect(runs()).toHaveLength(0);
+});
+
+test("#2255 missing capability, stale records and missing instruction confirmation have no provider effect", async () => {
+  const actions: ArevConductorAction[] = [];
+  const provider = commandProvider(actions);
+  let confirmations = 0;
+  const missing = await rig({
+    conductorCore: async () => ({ ok: false, reason: "missing conductor capability" }),
+    confirmConductor: () => { confirmations++; return undefined; },
+  });
+  await expect(missing.reviewer.command({ op: "decide", id: 1, as: "continue", rationale: "Synthetic." })).rejects.toThrow("missing conductor capability");
+  expect(confirmations).toBe(0);
+  expect(provider.writes()).toBe(0);
+
+  const { board, reviewer, dir, head } = await rig({
+    conductorCore: async () => ({ ok: true, core: provider.core }),
+    confirmConductor: () => { confirmations++; return undefined; },
+  });
+  board.update(1, HUB, "linked", { sdlc: { pr: 7 } as never });
+  await seedRecord(dir, head, 7, "local");
+  await expect(reviewer.command({ op: "decide", id: 1, as: "continue", rationale: "Stale.", record: "f".repeat(64) })).rejects.toThrow("supplied record conflicts");
+  expect(actions).toHaveLength(0);
+  const record = readLedger(dir).findLast(event => event.type === "record");
+  await expect(reviewer.command({ op: "decide", id: 1, as: "continue", rationale: "Forged.", record: record!.id })).rejects.toThrow("No valid host confirmation");
+  expect(provider.writes()).toBe(0);
+  board.update(1, HUB, "marked", { signals: ["pii"] });
+  await expect(reviewer.command({ op: "decide", id: 1, as: "continue", rationale: "Private.", record: record!.id })).rejects.toThrow("unavailable or private");
+  expect(provider.writes()).toBe(0);
+});
+
+
+test("#2255 the CLI lazy-loads AREV and forwards validated input through the JSON output boundary", async () => {
+  const load = commandLoader("arev", []);
+  expect(load).toBeDefined();
+  expect(typeof (await load!()).run).toBe("function");
+  const calls: { op: string; input: unknown }[] = [];
+  let presented: { text: string; json: boolean } | undefined;
+  const context = {
+    args: ["17", "show", "--json"],
+    fail: (message: string): never => { throw new Error(message); },
+    outputOptions: () => ({ json: true }),
+    taskOp: async (op: string, input: unknown) => {
+      calls.push({ op, input });
+      return JSON.stringify({ task: 17, op: "show", status: "no_record" });
+    },
+    showToolText: (_render: unknown, text: string, present: { json: boolean }) => { presented = { text, json: present.json }; },
+  } as unknown as Parameters<typeof runArevCommand>[0];
+  await runArevCommand(context);
+  expect(calls).toEqual([{ op: "arev", input: { op: "show", id: 17 } }]);
+  expect(presented).toEqual({ text: JSON.stringify({ task: 17, op: "show", status: "no_record" }), json: true });
 });

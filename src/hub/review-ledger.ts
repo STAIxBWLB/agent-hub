@@ -2,10 +2,13 @@
 // the way it does for any other. Only the AREV core writes the ledger (`recordReview`, `resolveFinding`, `appendPacketEvent`);
 // this module builds the report from what the hub already validated and never touches the ledger files itself.
 import {
-  CORE_CONTRACT, appendPacketEvent, buildPacket, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, sanitize, Refusal,
-  type PacketBundle, type RecordFinding, type ReviewFinding, type RoundSignal,
+  CORE_CONTRACT, appendPacketEvent, buildPacket, gateReport, packetSettings, readLedger, recordReview, resolveFinding, roundSignal, sanitize, Refusal,
+  type GateResult, type PacketBundle, type RecordFinding, type ReviewFinding, type RoundSignal,
 } from "@staix/agent-review/core";
-import { assertArevContract } from "./arev-range.ts";
+import {
+  assertArevContract,
+  type ArevConductorAction, type ArevConductorConfirmation, type ArevConductorCore,
+} from "./arev-range.ts";
 
 export interface HubReviewRecord {
   task: number;
@@ -42,6 +45,37 @@ interface HubLedgerTarget {
 /** #1983: arev's round signal for the PR after this record (`stop_after` read from the merge base REVIEW.md); absent without a PR. */
 export type HubRounds = Pick<RoundSignal, "round" | "changesRequested" | "stop" | "blockingIds" | "paths">;
 export type LedgerOutcome = { kind: "recorded"; id: string; rounds?: HubRounds } | { kind: "resolved"; count: number } | { kind: "unchanged" } | { kind: "skipped"; why: string };
+
+interface HubConductorActionTarget {
+  cwd: string;
+  action: ArevConductorAction;
+  confirm: (action: ArevConductorAction, digest: string) => ArevConductorConfirmation | undefined;
+  current: () => boolean;
+  home?: string;
+  gate?: typeof gateReport;
+}
+
+interface HubConductorActionResult {
+  status: "applied" | "already_applied";
+  event: unknown;
+  revision: string;
+  gate: GateResult;
+}
+
+export function applyHubConductorAction(core: ArevConductorCore, target: HubConductorActionTarget): HubConductorActionResult {
+  const { cwd, action } = target;
+  const options = target.home === undefined ? {} : { home: target.home };
+  const stale = () => new Error("the task or AREV snapshot changed; refresh the task and exact action before retrying");
+  if (!target.current()) throw stale();
+  const before = core.conductorSnapshot(cwd, options);
+  if (before.project !== action.project) throw stale();
+  const result = core.applyConductorAction(cwd, action, target.confirm, options);
+  const after = core.conductorSnapshot(cwd, options);
+  if (after.project !== action.project) throw new Error("the AREV project changed after the provider action; inspect the ledger and task before retrying");
+  const gate = (target.gate ?? gateReport)(cwd, { head: action.head, pr: action.pr });
+  if (!target.current()) throw new Error("the provider action was recorded but the task changed; inspect the ledger, gate and board before retrying");
+  return { status: result.status, event: result.event, revision: after.revision, gate };
+}
 
 const SLUG_MAX = 60;
 const unmetSlug = (item: string): string => item.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/g, "") || "item";
