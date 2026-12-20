@@ -127,6 +127,7 @@ export function createDaemonStop(scope: DaemonStopScope) {
     scope.controlWriteTelemetry?.stop();
     const roomsStopped = scope.roomCommands.stop().catch(() => { scope.log("room shutdown failed; inspect ahub room status after restart"); });
     scope.tasks.stopQueuePressureRechecks();
+    scope.tasks.stopMemorySettlement();
     const studiesStopped = scope.tasks.stopStudies();
     const reviewCommentsStopped = scope.tasks.stopReviewComments();
     let implementerShellCleanupFailed = false;

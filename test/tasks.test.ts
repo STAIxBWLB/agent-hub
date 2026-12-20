@@ -3837,7 +3837,7 @@ test("start reconciliation preserves migrated legacy settlements without authori
   }
 });
 
-test("startup memory reconciliation reads outstanding keys and repairs only approved work (#1445)", () => {
+test("startup memory reconciliation reads outstanding keys and repairs only approved work (#1445)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-unsettled-")), project = "synthetic/settlement";
   const board = new Board(join(dir, "hub.db")), bus = new Bus({ batchMs: 0 });
   const store = new MemoryStore({ home: join(dir, "home"), deferPromotions: true });
@@ -3892,7 +3892,9 @@ test("startup memory reconciliation reads outstanding keys and repairs only appr
       expect(tasks.reconcileMemory()).toBe(fullPass.length);
       expect(boardList).not.toHaveBeenCalled();
       expect(page.mock.calls.length).toBeGreaterThan(1);
-      expect(lookup.mock.calls.length).toBeLessThanOrEqual(openKeys.length + interrupted.length + 2);
+      // One lookup per outstanding key, and a repaired one is read again when its settlement attempt re-verifies the
+      // board (#2371): the enqueued key is only a claim about the board.
+      expect(lookup.mock.calls.length).toBeLessThanOrEqual(openKeys.length + 2 * interrupted.length + 2);
       expect(hasTask.mock.calls.map(([key]) => key).sort()).toEqual(fullPass);
       expect(settle.mock.calls.map(([key]) => key).sort()).toEqual(fullPass);
       for (const key of [...openKeys, privateKey, oldKey, otherProject, keyOf(replaced)]) expect(store.settled(key)).toBe(false);
@@ -3911,7 +3913,7 @@ test("startup memory reconciliation reads outstanding keys and repairs only appr
       for (const spy of [page, boardList, lookup, hasTask, settle]) spy.mockRestore();
     }
   } finally {
-    store.close(); bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true });
+    tasks.stopMemorySettlement(); store.close(); bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true });
   }
 }, 20_000);
 

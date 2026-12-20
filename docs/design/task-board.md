@@ -359,7 +359,7 @@ The read signals are completed Codex commands with a typed read action, paired C
 
 ## Startup memory settlement (#1445)
 
-The host pages agent-mem's outstanding task keys for the bound project. Each candidate must match a current approved task's full key, pass the current privacy policy, and still have an entry and no visible settlement. Legacy settlements count. The host checks that the memory profile is current before each page and each repair. A discovery refusal falls back to the approved-task point checks for that startup. Writes behind the page cursor are eligible at the next startup.
+The host pages agent-mem's outstanding task keys for the bound project. Each candidate must match a current approved task's full key, pass the current privacy policy, and still have an entry and no visible settlement. Legacy settlements count. The host checks that the memory profile is current before each page and each repair. A discovery refusal falls back to the approved-task point checks for that startup. A repair joins the settlement queue and is drained inside the startup walk rather than waiting for the queue's own wake, because startup is not the control loop and a memory read must not see an unsettled board; the queue's attempt rechecks the profile fence, and a key the store refuses there stays with its bounded attempts (#2371). Writes behind the page cursor are eligible at the next startup.
 
 ## Spec acceptance carry-over (#1328 T4)
 
