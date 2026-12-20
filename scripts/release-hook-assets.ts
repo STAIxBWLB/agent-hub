@@ -11,9 +11,12 @@ const format = "bun-aot-no-compile-runtime";
 const retryAttachment = 'Rerun the "Verify both hook assets" step. If npm already published, retry only GitHub release attachment.';
 
 function releaseRef(tag: string, commit: string): Release {
-  if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(tag) || !/^[0-9a-f]{40}$/.test(commit))
-    throw new Error("expected a release tag and full tag commit");
-  if (Bun.semver.order(Bun.version, "1.5.0") < 0 || !Bun.revision) throw new Error("hook assets require the pinned Bun 1.5.0 or later");
+  if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(tag))
+    throw new Error("invalid release tag. Pass the existing v-prefixed package tag from GITHUB_REF_NAME.");
+  if (!/^[0-9a-f]{40}$/.test(commit))
+    throw new Error("invalid tag commit. Pass the full lowercase commit for that tag from GITHUB_SHA.");
+  if (Bun.semver.order(Bun.version, "1.5.0") < 0 || !Bun.revision)
+    throw new Error("hook assets require a Bun build with a revision and version 1.5.0 or later. Use the tagged checkout's .bun-version and rerun.");
   return { version: tag.slice(1), commit };
 }
 
@@ -149,9 +152,16 @@ if (import.meta.main) {
   const [command, tag, commit, root, install, target, ...extra] = process.argv.slice(2);
   try {
     if (tag && commit && root && command === "verify" && !install && !target) console.log(verifyHookAssets(resolve(root), tag, commit).join("\n"));
-    else if (command === "build" && tag && commit && root && install && (target === targets[0] || target === targets[1]) && extra.length === 0)
-      console.log(await buildHookAsset(resolve(install), resolve(root), tag, commit, target));
-    else throw new Error("usage: release-hook-assets.ts verify <tag> <commit> <asset-root> | build <tag> <commit> <asset-root> <install-root> <target>");
+    else if (command === "build" && tag && commit && root && install && (target === targets[0] || target === targets[1]) && extra.length === 0) {
+      try {
+        console.log(await buildHookAsset(resolve(install), resolve(root), tag, commit, target));
+      } catch (error) {
+        const cause = error instanceof Error ? error.message : String(error);
+        throw new Error(`${cause}\nRerun the hook-assets job for ${target} on its native runner with the tagged checkout's ` +
+          ".bun-version, a fresh hoisted install of the tagged package and an empty artifact destination for that target.");
+      }
+    } else throw new Error("invalid command or arguments. Run release-hook-assets.ts verify <tag> <commit> <asset-root> " +
+      `or release-hook-assets.ts build <tag> <commit> <asset-root> <install-root> <target>. Supported targets: ${targets.join(", ")}.`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

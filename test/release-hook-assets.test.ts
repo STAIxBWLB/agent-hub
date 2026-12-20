@@ -62,9 +62,9 @@ test("release attachment refuses invalid archives and checksums (#2347)", () => 
   }
 });
 
-function verifyCli(root: string) {
+function assetCli(...args: string[]) {
   const script = join(import.meta.dir, "../scripts/release-hook-assets.ts");
-  return Bun.spawnSync([process.execPath, script, "verify", tag, commit, root]);
+  return Bun.spawnSync([process.execPath, script, ...args]);
 }
 
 test("invalid artifact roots name the cause and the download and verification steps (#2347)", () => {
@@ -79,7 +79,7 @@ test("invalid artifact roots name the cause and the download and verification st
     change(f);
     expect(() => f.attach(), cause).toThrow(cause);
     expect(f.attached, cause).toEqual([]);
-    const result = verifyCli(f.root);
+    const result = assetCli("verify", tag, commit, f.root);
     expect(result.exitCode, cause).toBe(1);
     expect(result.stdout.toString(), cause).toBe("");
     const error = result.stderr.toString();
@@ -103,13 +103,31 @@ test("manifest mismatches name the fields and how to recover before attachment (
 
   const f = fixture();
   f.write(linux, { version: undefined, bunRevision: wrongFields.bunRevision });
-  const result = verifyCli(f.root);
+  const result = assetCli("verify", tag, commit, f.root);
   expect(result.exitCode).toBe(1);
   expect(result.stdout.toString()).toBe("");
   const error = result.stderr.toString();
   expect(error).toContain(`${linux}: manifest fields missing or mismatched: version, bunRevision.`);
   expect(error).toContain(`Rebuild or replace the ${linux} archive and checksum together from ${tag} (${commit}) with Bun ${Bun.version} (${Bun.revision})`);
   expect(error).toContain('Rerun the "Verify both hook assets" step. If npm already published, retry only GitHub release attachment.');
+});
+
+test("asset CLI reports how to recover from bad release inputs and an incompatible build runner (#2347)", () => {
+  const f = fixture();
+  const wrongRunner = process.platform === "darwin" && process.arch === "arm64" ? linux : mac;
+  const cases = [
+    { args: ["verify", version, commit, f.root], cause: "invalid release tag", next: "GITHUB_REF_NAME" },
+    { args: ["verify", tag, "short", f.root], cause: "invalid tag commit", next: "GITHUB_SHA" },
+    { args: ["build", tag, commit, f.root, f.root, "unsupported"], cause: "invalid command or arguments", next: "Supported targets" },
+    { args: ["build", tag, commit, f.root, f.root, wrongRunner], cause: `${wrongRunner}: the runner is on a different platform or architecture`, next: `Rerun the hook-assets job for ${wrongRunner} on its native runner` },
+  ];
+  for (const { args, cause, next } of cases) {
+    const result = assetCli(...args);
+    expect(result.exitCode, cause).toBe(1);
+    expect(result.stdout.toString(), cause).toBe("");
+    expect(result.stderr.toString()).toContain(cause);
+    expect(result.stderr.toString()).toContain(next);
+  }
 });
 
 test("native jobs build read-only and only established jobs publish after validation (#2347)", () => {
