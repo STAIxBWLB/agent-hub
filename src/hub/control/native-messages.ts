@@ -18,6 +18,7 @@ import { SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts"
 import { isPlannerOnly } from "../instances.ts";
 import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
 import { executeInstructedTask, taskInstructionOrigin, TaskInstructionRefusal } from "./instructed-task.ts";
+import { instructedRoadmapImport } from "./roadmap-instruction.ts";
 import { HandoffRefusal } from "../handoff.ts";
 import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, parseExactInstruction } from "../instructed-exact.ts";
 import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-intent.ts";
@@ -56,7 +57,7 @@ const emitHookStats = (scope: DaemonScope, peer: PeerId) => {
 
 const effectiveInstructionMode = (scope: DaemonScope) => scope.instructionReceipts.mode();
 
-async function launchInstructed(scope: DaemonScope, argv: string[], binding: InstructedExecution): Promise<Record<string, unknown>> {
+async function launchInstructed(scope: DaemonScope, argv: string[], binding: InstructedExecution, boundMs: number): Promise<Record<string, unknown>> {
   binding.current();
   if (!scope.instructedRuntime || !instructedRuntimeReady(scope)) return { ok: false, error: "instructed execution requires an installed hub outside project and peer write roots; install the hub package and restart this session with ahub claude" };
   const client: Sock["data"] = { authed: false, instructed: binding };
@@ -86,7 +87,7 @@ async function launchInstructed(scope: DaemonScope, argv: string[], binding: Ins
       }
     } finally { reader.releaseLock(); }
   };
-  const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); cancel(); }, INSTRUCTION_CHILD_TIMEOUT_MS);
+  const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); cancel(); }, boundMs);
   let code: number;
   try { [code] = await Promise.all([child.exited, ...readers.map(drain)]); }
   finally { clearTimeout(timer); open = false; client.closed = true; child.disconnect(); }
@@ -469,10 +470,13 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const studyHash = campaign?.hash;
       const screenedInputs = screened ? [receipt.args, JSON.stringify(argv), ...(campaign ? [JSON.stringify(campaign.contract)] : previousTitle ? [previousTitle] : [])] : [];
       let studyEffectStarted = false;
+      const roadmapImport = (form as ExactForm).importApply ? instructedRoadmapImport(scope, peer, argv) : undefined;
       const guarded = () => {
         current();
         conductor?.current();
         targets?.();
+        const roadmapRefusal = roadmapImport?.refusal();
+        if (roadmapRefusal) throw new InstructionRefusal(roadmapRefusal);
         if (!instructedRuntimeReady(scope)) throw new InstructionRefusal(runtimeRefusal);
         if (screenedInputs.some(input => Buffer.byteLength(input) > SCREEN_MAX_BYTES || !scope.tasks.publicMetadataText(input))) throw new InstructionRefusal(screenRefusal);
         if (taskId !== undefined) { const task = scope.board.get(taskId); if (!task || task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) throw new InstructionRefusal("the command targets unavailable or private work; run the command in a terminal"); }
@@ -519,7 +523,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         try { guarded(); if (!scope.instructionReceipts.exactCurrent(receipt.id, Date.now())) throw new InstructionRefusal(receiptRefusal); }
         catch (error) { revoked = true; throw error; }
       } };
-      try { return await launchInstructed(scope, argv, binding); }
+      try { return await launchInstructed(scope, argv, binding, roadmapImport?.timeoutMs ?? INSTRUCTION_CHILD_TIMEOUT_MS); }
       catch (error) {
         if (error instanceof InstructionRefusal) throw error;
         throw new InstructionRefusal("the hub could not complete instructed execution; inspect the target before running the command in a terminal because an effect may have occurred");

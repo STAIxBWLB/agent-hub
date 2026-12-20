@@ -411,7 +411,7 @@ export class RoadmapPlanDomain {
           // A settled milestone is final: an import never reopens or relinks it.
           if (["done", "dropped"].includes(live.state)) break;
           const before = this.d.board.milestoneLinks(made.milestone.id).length;
-          this.d.board.linkMilestone(made.milestone.id, "issue", ref, by, live.revision, this.d.now?.() ?? Date.now());
+          this.d.board.linkMilestone(made.milestone.id, "issue", ref, by, live.revision, this.d.now?.() ?? Date.now(), true);
           if (this.d.board.milestoneLinks(made.milestone.id).length > before) linked++;
         }
       }

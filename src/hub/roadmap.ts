@@ -38,7 +38,10 @@ export type MilestoneLinkKind = typeof MILESTONE_LINK_KINDS[number];
 export interface MilestoneHistoryEntry {
   at: number; by: string; event: "created" | "edited" | "linked" | "unlinked" | "ordered" | "state";
   fields?: string[]; kind?: MilestoneLinkKind;
-  /** #1622 family 4: the same three keys task history carries for an instructed person verdict. Only on a `state` entry; the write path restricts them to done and dropped. */
+  /**
+   * #1622 family 4, widened by #2254: the same three keys task history carries for an instructed person action. A done or dropped
+   * verdict names exactly the state field; an instructed GitHub import also records the milestone it created and the link it added.
+   */
   instructed?: true; instructedPeer?: string; instructionReceipt?: string;
 }
 export interface MilestoneInput {
@@ -134,8 +137,12 @@ export function milestoneHistory(raw: unknown): MilestoneHistoryEntry[] {
     }
     const provenance = ["instructed", "instructedPeer", "instructionReceipt"].filter(key => row[key] !== undefined);
     if (provenance.length) {
-      // All three together, on a state entry that names exactly the state field; anything else is a forged or truncated record.
-      if (provenance.length !== 3 || row.instructed !== true || row.event !== "state" || !Array.isArray(row.fields) || row.fields.length !== 1 || row.fields[0] !== "state"
+      // All three together, on one of the three shapes the write path makes: a verdict naming exactly the state field, a creation,
+      // or a link naming its kind. Anything else is a forged or truncated record.
+      const verdict = row.event === "state" && Array.isArray(row.fields) && row.fields.length === 1 && row.fields[0] === "state" && row.kind === undefined;
+      const created = row.event === "created" && row.fields === undefined && row.kind === undefined;
+      const linked = row.event === "linked" && row.fields === undefined && row.kind !== undefined;
+      if (provenance.length !== 3 || row.instructed !== true || !(verdict || created || linked)
         || typeof row.instructedPeer !== "string" || row.instructedPeer.length > MILESTONE_LIMITS.actor || !/^[a-z][a-z0-9-]*$/.test(row.instructedPeer)
         || typeof row.instructionReceipt !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(row.instructionReceipt)) throw new Error("roadmap history instructed provenance is invalid");
       entry.instructed = true; entry.instructedPeer = row.instructedPeer; entry.instructionReceipt = row.instructionReceipt;

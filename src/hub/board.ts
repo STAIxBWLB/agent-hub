@@ -500,15 +500,16 @@ export class Board {
   experimentSummary(project: string, campaignId: string): { total: number; statuses: Record<ExperimentStatus, number> } { return this.experiments.experimentSummary(project, campaignId); }
   hasResearchExperimentState(): boolean { return this.experiments.hasResearchExperimentState(); }
   researchExperimentsIntegrity(): { protocols: number; attempts: number; events: number; observations: number; digest: string } { return this.experiments.researchExperimentsIntegrity(); }
-  newMilestone(input: MilestoneInput, by: string, now = Date.now()): Milestone { return this.roadmap.newMilestone(input, by, now); }
+  newMilestone(input: MilestoneInput, by: string, now = Date.now(), importLink = false): Milestone { return this.roadmap.newMilestone(input, by, now, importLink); }
   milestone(id: number): Milestone | undefined { return this.roadmap.milestone(id); }
   milestones(): Milestone[] { return this.roadmap.milestones(); }
   milestoneLinks(id?: number): MilestoneLink[] { return this.roadmap.milestoneLinks(id); }
   hasInstructedMilestoneHistory(): boolean { return this.roadmap.hasInstructedMilestoneHistory(); }
+  hasInstructedImportHistory(): boolean { return this.roadmap.hasInstructedImportHistory(); }
   hasMilestoneState(): boolean { return this.roadmap.hasMilestoneState(); }
   roadmapIntegrity(): { milestones: number; links: number; digest: string } { return this.roadmap.roadmapIntegrity(); }
   updateMilestone(id: number, patch: MilestonePatch, revision: number, event: MilestoneHistoryEntry): Milestone { return this.roadmap.updateMilestone(id, patch, revision, event); }
-  linkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now()): Milestone { return this.roadmap.linkMilestone(id, kind, ref, by, revision, now); }
+  linkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now(), importLink = false): Milestone { return this.roadmap.linkMilestone(id, kind, ref, by, revision, now, importLink); }
   unlinkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now()): Milestone { return this.roadmap.unlinkMilestone(id, kind, ref, by, revision, now); }
   addSuggestion(row: { kind: SuggestionItemKind; ref: string; milestone: number | null; proposal: { title: string; outcome: string } | null; citeMilestone: string | null; citeItem: string }, by: string, now = Date.now()): MilestoneSuggestion | undefined { return this.roadmap.addSuggestion(row, by, now); }
   suggestion(id: number): MilestoneSuggestion | undefined { return this.roadmap.suggestion(id); }

@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import type { Release, ReleaseState } from "./planning.ts";
 import { MILESTONE_HISTORY_LIMIT, parseMilestoneInput, parseMilestonePatch, milestoneId, milestoneRevision, milestoneActor, milestoneHistory, milestoneLinkRef, githubRepo, type Milestone, type MilestoneInput, type MilestonePatch, type MilestoneLink, type MilestoneLinkKind, type MilestoneHistoryEntry, type MilestoneSuggestion, type SuggestionItemKind, type SuggestionState, type DecomposePart, type DecomposeIntake, type DecompositionState, type MilestoneDecomposition, type DecompositionAccept } from "./roadmap.ts";
 import type { PeerId } from "./envelope.ts";
+import { instructedHistory } from "./instructed-exact.ts";
 import { OUTCOMES_KEPT_MS, parseDecomposition, parseDecompositionAccept, parseMilestone, parseRelease, parseSuggestion, plannerValue } from "./board-types.ts";
 import type { ReviewOutcome, Task } from "./board-types.ts";
 import type { BoardStore } from "./board-types.ts";
@@ -19,11 +20,14 @@ export class BoardRoadmap {
   constructor(private readonly store: BoardStore, private readonly host: BoardRoadmapHost) {}
 
   /** Raw roadmap storage. Every external writer is admitted by Tasks. */
-  newMilestone(input: MilestoneInput, by: string, now = Date.now()): Milestone {
+  newMilestone(input: MilestoneInput, by: string, now = Date.now(), importLink = false): Milestone {
     const value = parseMilestoneInput(input), actor = milestoneActor(by), at = milestoneId(now);
     return this.store.db.transaction(() => {
       this.milestoneParent(undefined, value.parent);
-      const history = milestoneHistory([{ at, by: actor, event: "created" }]);
+      const entry: MilestoneHistoryEntry = { at, by: actor, event: "created", ...instructedHistory(by) };
+      // #2254: the import's own creation carries the instruction that admitted it; no other creation may claim that provenance.
+      if (entry.instructed && !importLink) throw new PreEffectToolRefusal("instructed provenance is recorded only on a done or dropped verdict or a GitHub import; ask the person to run ahub roadmap new --title <text> --outcome <text>");
+      const history = milestoneHistory([entry]);
       const inserted = this.store.db.query("INSERT INTO milestones(title,outcome,state,horizon,milestone_order,target,parent,history,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)")
         .run(value.title, value.outcome, value.state, value.horizon, value.order, value.target, value.parent, JSON.stringify(history), at, at);
       return this.host.milestone(Number(inserted.lastInsertRowid))!;
@@ -49,9 +53,19 @@ export class BoardRoadmap {
       ref: milestoneLinkRef(row.kind as MilestoneLinkKind, row.ref), by: milestoneActor(row.by), at: milestoneId(row.at) }));
   }
 
-  /** #1622 family 4: whether any milestone history holds an instructed entry; a daemon without `roadmap_instructed` cannot read such a row. */
+  /** #1622 family 4: whether a milestone history holds an instructed verdict; a daemon without `roadmap_instructed` cannot parse such a row. */
   hasInstructedMilestoneHistory(): boolean {
-    const row = this.store.db.query("SELECT EXISTS(SELECT 1 FROM milestones WHERE history LIKE '%\"instructed\"%') AS present").get() as { present: number };
+    return this.instructedHistoryEntries("'state'");
+  }
+
+  /** #2254: whether a milestone history holds an instructed import entry. `roadmap_instructed` covers the verdict shape only, so a daemon
+   * that advertises it still throws on a created or linked row and these shapes need their own floor. */
+  hasInstructedImportHistory(): boolean {
+    return this.instructedHistoryEntries("'created','linked'");
+  }
+
+  private instructedHistoryEntries(events: string): boolean {
+    const row = this.store.db.query(`SELECT EXISTS(SELECT 1 FROM milestones, json_each(CASE WHEN json_valid(milestones.history) THEN milestones.history ELSE '[]' END) AS entry WHERE json_extract(entry.value,'$.instructed')=1 AND json_extract(entry.value,'$.event') IN (${events})) AS present`).get() as { present: number };
     return row.present === 1;
   }
 
@@ -73,12 +87,12 @@ export class BoardRoadmap {
     return this.store.db.transaction(() => this.writeMilestone(id, fields, revision, entry))();
   }
 
-  linkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now()): Milestone {
+  linkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now(), importLink = false): Milestone {
     const key = milestoneLinkRef(kind, ref), actor = milestoneActor(by), at = milestoneId(now);
     return this.store.db.transaction(() => {
       const before = this.currentMilestone(id, revision);
       if (this.store.db.query("SELECT 1 FROM milestone_links WHERE milestone=? AND kind=? AND ref=?").get(id, kind, key)) return before;
-      const updated = this.writeMilestone(id, {}, revision, { at, by: actor, event: "linked", kind });
+      const updated = this.writeMilestone(id, {}, revision, { at, by: actor, event: "linked", kind, ...instructedHistory(by) }, importLink);
       this.store.db.query("INSERT INTO milestone_links(milestone,kind,ref,by,at) VALUES(?,?,?,?,?)").run(id, kind, key, actor, at);
       return updated;
     })();
@@ -238,7 +252,7 @@ export class BoardRoadmap {
       const prior = this.host.importedMilestone(key, number);
       const existing = prior === undefined ? undefined : this.host.milestone(prior);
       if (existing) return { milestone: existing, created: false };
-      const milestone = this.host.newMilestone(input, by, now);
+      const milestone = this.host.newMilestone(input, by, now, true);
       this.store.db.query("INSERT OR REPLACE INTO milestone_imports(repo,number,milestone,at) VALUES(?,?,?,?)").run(key, milestoneId(number), milestone.id, milestoneId(now));
       return { milestone, created: true };
     })();
@@ -259,11 +273,13 @@ export class BoardRoadmap {
     if (id !== undefined && this.store.db.query("SELECT 1 FROM milestones WHERE parent=? LIMIT 1").get(id)) throw new PreEffectToolRefusal("roadmap nesting is limited to one level; move child milestones first");
   }
 
-  private writeMilestone(id: number, patch: MilestonePatch, revision: number, event: MilestoneHistoryEntry): Milestone {
+  private writeMilestone(id: number, patch: MilestonePatch, revision: number, event: MilestoneHistoryEntry, importLink = false): Milestone {
     const current = this.currentMilestone(id, revision), next = { ...current, ...patch };
     this.milestoneParent(id, next.parent);
     const settling = current.state !== next.state && (next.state === "done" || next.state === "dropped");
-    if (event.instructed && !(settling && event.event === "state")) throw new PreEffectToolRefusal("instructed provenance is recorded only on a done or dropped verdict; ask the person to run ahub roadmap state");
+    // #2254: the import's own link carries the instruction that admitted it; no other event may claim that provenance.
+    if (event.instructed && !(importLink && event.event === "linked" || settling && event.event === "state"))
+      throw new PreEffectToolRefusal("instructed provenance is recorded only on a done or dropped verdict or a GitHub import link; ask the person to run ahub roadmap state, or ahub roadmap import-github --apply");
     if (current.history.length >= MILESTONE_HISTORY_LIMIT - 1 && !settling)
       throw new PreEffectToolRefusal(`roadmap history reserves its last slot for settlement; ask the person to run ahub roadmap state ${id} done or ahub roadmap state ${id} dropped`);
     const history = milestoneHistory([...current.history, event]);
