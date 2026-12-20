@@ -48,6 +48,10 @@ export type { SpecAck, SpecRef, SpecTaskReport } from "./specs-task.ts";
 export { CLAIM_VERDICTS, DOCUMENT_PLAN_KEYS, HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, HOST_SPEC_ACCEPTANCE_CARRY, OUTCOMES_KEPT_MS, TASK_MOVE_REASONS, TASK_REASONS, TASK_STALL_CODES, claimListId, isClosedTaskState, parseClaimVerdict, planningUndoEntry, taskCanPlan, taskClaimIdentity, taskHasStarted, taskHasWorkEvidence, taskProposalAt } from "./board-types.ts";
 export type { ClaimVerdict, ColdPlanIntent, ExperimentComparisonPlanRecord, ExperimentProtocolApproval, ExperimentProtocolContext, HandoffOutboundRow, HistoryEntry, InvocationHistory, PlannerBinding, PreparedResearchUnit, QueuePressureStallPage, ResearchCampaignRecord, ResearchUnitBinding, ReviewOutcome, ReviewerHistory, RunnerReceiptRecord, SpecAcceptanceCandidate, SpecAcceptanceCommit, StoredAudit, StoredReadback, StoredRejectedFinding, StoredSurvey, StoredSurveyFinding, SurveyApplyInput, SurveyPreparedCard, SurveyWriteFence, Task, TaskCancellation, TaskMoveReason, TaskOffer, TaskPlan, TaskReason, TaskRefs, TaskStall, TaskStallCode, TaskState } from "./board-types.ts";
 
+/** `taskHasStarted`'s events, as SQL literals: `eventRetentionFloor` asks the stored history without decoding it, and `test/log-rotation.test.ts` holds the two lists equal. */
+const STARTED_EVENTS = ["accepted", "done", "done (checking)", "check passed", "check failed", "changes_requested", "approved", "reopened", "integration requested", "integrated", "check run passed", "check run failed"];
+const STARTED_EVENTS_SQL = STARTED_EVENTS.map(event => `'${event}'`).join(",");
+
 export class Board {
   private readonly store: BoardStore;
   private readonly handoff: BoardHandoff;
@@ -211,6 +215,26 @@ export class Board {
     const rows = this.db.query(`${TASK_SELECT} WHERE id IN (SELECT value FROM json_each(?)) AND (? IS NULL OR state = ?) ORDER BY id`)
       .all(JSON.stringify(ids), state || null, state || null);
     return (rows as Record<string, unknown>[]).map(parse);
+  }
+
+  /** The owned cards in `states`, in one snapshot. Rows outside those states are never selected, so their histories are never decoded. */
+  ownedInStates(states: readonly TaskState[]): Task[] {
+    const rows = this.db.query(`${TASK_SELECT} WHERE owner IS NOT NULL AND state IN (SELECT value FROM json_each(?)) ORDER BY id`).all(JSON.stringify(states));
+    return (rows as Record<string, unknown>[]).map(parse);
+  }
+
+  /**
+   * #2375: the oldest `created` among the tasks whose events must stay in the log: an open task that has started, or a task still
+   * waiting for its research record (`pending`). A backlog or proposed card that never started holds only its proposal, and a closed
+   * card holds nothing the log must keep, so neither is decoded: the started test runs on the stored history in SQL. A history that
+   * does not parse counts as started, the way a segment that does not parse is kept.
+   */
+  eventRetentionFloor(pending: readonly number[]): number | undefined {
+    const row = this.db.query(`SELECT MIN(created) AS floor FROM tasks WHERE
+      (state NOT IN ('approved','cancelled') AND (state NOT IN ('backlog','proposed') OR NOT json_valid(history) OR
+        EXISTS (SELECT 1 FROM json_each(tasks.history) e WHERE json_extract(e.value,'$.event') IN (${STARTED_EVENTS_SQL}))))
+      OR id IN (SELECT value FROM json_each(?))`).get(JSON.stringify(pending)) as { floor: number | null } | null;
+    return row?.floor ?? undefined;
   }
 
   /** The three states nextSweep can act on, in one pre-await snapshot. */

@@ -1,7 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Board, isClosedTaskState, taskHasStarted } from "../src/hub/board.ts";
+import { createEventRetention } from "../src/hub/daemon-usage-rotation.ts";
+import { HUB, USER } from "../src/hub/envelope.ts";
 import type { StampedEvent } from "../src/hub/events.ts";
 import { readEvents, scanEventLines } from "../src/hub/events.ts";
 import { readStartupEventSeeds } from "../src/hub/startup-event-seeds.ts";
@@ -224,4 +228,74 @@ test("dropping a segment with accounting rows from the in-memory journal keeps t
   const replay = readStartupEventSeeds(file).events.filter(row => reviewerAccountingRelevant(row));
   expect(journal.length).toBe(replay.length);
   expect(reviewerAccountingIntegrity(journal, true)).toEqual(reviewerAccountingIntegrity(replay, true));
+});
+
+// #2375: the rotation pass asks the board for one floor instead of decoding every card, and asks it only when a segment could go.
+test("an idle rotation tick reads no board row, and a tick that drops several segments reads the floor once and splices the journal", () => {
+  const d = dir(), file = join(d, "events.jsonl");
+  const acct = (attempt: string) => ({ v: 1, at: "2026-11-14T00:00:00.000Z", type: "reviewer_accounting", peer: "kimi", attempt: attempt.repeat(32), outcome: "started" }) as unknown as StampedEvent;
+  const journal: unknown[] = [];
+  let reads = 0, asked: readonly number[] | undefined, floor = Date.parse("2027-01-01T00:00:00Z");
+  const board = { eventRetentionFloor: (pending: readonly number[]) => { reads += 1; asked = pending; return floor; } };
+  const tick = (maxBytes: number) => rotateEventsIfLarge(file, { maxBytes, ...createEventRetention(board, [7], journal) });
+  const append = (events: StampedEvent[]) => { appendFileSync(file, text(events)); journal.push(...events.filter(row => reviewerAccountingRelevant(row))); };
+  append([acct("a")]);
+  expect(tick(1_000_000).rotated).toBe(false);
+  expect(reads).toBe(0); // a 60 s tick under the size bound stats the live file and asks the board nothing
+  append([acct("b")]); expect(tick(1).dropped).toEqual([]);
+  append([turn("worker", 1)]); expect(tick(1).dropped).toEqual([]);
+  append([acct("c")]); expect(tick(1).dropped).toEqual([]);
+  expect(reads).toBe(0); // three segments, still under the keep bound: no drop was ever considered
+  append([turn("worker", 2)]); expect(tick(1).dropped).toHaveLength(1);
+  expect(reads).toBe(1); expect(asked).toEqual([7]); // one read for the tick, however many segments go
+  expect(journal.map(row => (row as { attempt: string }).attempt[0])).toEqual(["c"]); // the dropped segment took both of its rows
+  // A hold grows the log past the bound; when it ends, one tick drops every segment the bound no longer allows, still on one read.
+  floor = 0;
+  for (let i = 0; i < 3; i++) { append([turn("worker", 3 + i)]); expect(tick(1).dropped).toEqual([]); }
+  expect(reads).toBe(4); // a consideration per held tick, and nothing read again
+  floor = Date.parse("2030-01-01T00:00:00Z");
+  append([turn("worker", 9)]);
+  expect(tick(1).dropped.length).toBeGreaterThan(1);
+  expect(reads).toBe(5);
+  expect(journal.map(row => (row as { attempt: string }).attempt[0])).toEqual([]);
+  const replay = readStartupEventSeeds(file).events.filter(row => reviewerAccountingRelevant(row));
+  expect(journal.length).toBe(replay.length);
+  expect(reviewerAccountingIntegrity(journal, true)).toEqual(reviewerAccountingIntegrity(replay, true));
+});
+
+// #2375: the floor is read from the stored column. Every card the old full-board walk kept still pins the same segment.
+test("the retention floor equals the old full-board walk over stored states and histories, and a history that does not parse keeps the log", () => {
+  const d = dir(), db = join(d, "hub.db"), board = new Board(db), raw = new Database(db);
+  cleanup.push(() => board.close(), () => raw.close());
+  const pending = new Set<number>();
+  /** The walk the pass made before #2375, over decoded rows. */
+  const oldFloor = () => {
+    const needed = board.list().filter(task => (!isClosedTaskState(task.state) && ((task.state !== "backlog" && task.state !== "proposed") || taskHasStarted(task))) || pending.has(task.id));
+    return needed.length ? Math.min(...needed.map(task => task.created)) : undefined;
+  };
+  let seq = 0;
+  const card = (state: string, events: string[], created = seq += 1_000) => {
+    const { id } = board.propose(USER, { title: `floor ${state} ${created}`, class: "implement" });
+    raw.query("UPDATE tasks SET state=?, created=?, history=? WHERE id=?").run(state, created, JSON.stringify(events.map(event => ({ at: created, by: HUB, event }))), id);
+    return id;
+  };
+  expect(board.eventRetentionFloor([])).toBeUndefined(); // an empty board has no floor, so every segment may go
+  // One card at a time per event name: the SQL started test agrees with `taskHasStarted` on each, so a name added to either one alone reddens here.
+  for (const event of ["proposed", "assigned", "planned", "backlog pulled", "declined", "reassigned", "cancelled", "accepted", "done", "done (checking)", "check passed", "check failed", "changes_requested", "approved", "reopened", "integration requested", "integrated", "check run passed", "check run failed"]) {
+    const id = card("proposed", [event], 1);
+    expect(board.eventRetentionFloor([])).toBe(oldFloor());
+    raw.query("DELETE FROM tasks WHERE id=?").run(id);
+  }
+  card("in_progress", ["proposed", "assigned"], 100);            // open, past its proposal: its events stay
+  expect(board.eventRetentionFloor([])).toBe(100); expect(oldFloor()).toBe(100);
+  const closed = card("approved", ["proposed", "accepted", "done", "approved"], 50); // closed: nothing the log must keep
+  expect(board.eventRetentionFloor([])).toBe(100); expect(oldFloor()).toBe(100);
+  pending.add(closed);                                          // ...until it still waits for its research record
+  expect(board.eventRetentionFloor([...pending])).toBe(50); expect(oldFloor()).toBe(50);
+  card("backlog", ["proposed"], 10);                            // a backlog card that never started holds only its proposal
+  expect(board.eventRetentionFloor([...pending])).toBe(50); expect(oldFloor()).toBe(50);
+  const broken = card("backlog", ["proposed"], 5);
+  raw.query("UPDATE tasks SET history=? WHERE id=?").run("{malformed history", broken);
+  expect(() => board.list()).toThrow();                          // the old walk could not read this board at all
+  expect(board.eventRetentionFloor([...pending])).toBe(5);       // so the pass keeps every segment, decided on the stored column
 });
