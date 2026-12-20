@@ -11,22 +11,48 @@ import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { TaskWorktrees } from "../src/hub/task-worktree.ts";
 import { BasePeer } from "../src/hub/peers.ts";
+import { HubGuardRefusal, PostEffectFailure, PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
+import { LocalPeer, taskToolError } from "../src/adapters/local-worker.ts";
+import { OmniRoute } from "../src/omniroute/client.ts";
 import { PiToolReceipts } from "../src/pi/tool-receipts.ts";
-import type { Envelope } from "../src/hub/envelope.ts";
+import { newEnvelope, type Envelope } from "../src/hub/envelope.ts";
+import { startFakeModelServer, toolCall } from "./fakes/model-server.ts";
+import { untilThrowTries500Sleep10P1 as until } from "./helpers/until.ts";
 
 // #2295: a hub guard that refuses after the managed commit is reached through Tasks.done itself. No reviewer is named, so AREV names the
 // console user inside complete and the readiness read runs after the managed commit.
-// The rig repeats the pushed-worktree fixture of test/task-worktree-tasks.test.ts: that file predates this bug fix and stays unchanged.
+// The fixture uses a synthetic git repository and GitHub responses to exercise the production completion path.
 class GuardPeer extends BasePeer {
   async start() { this.setState("idle"); }
   async stop() { this.setState("offline"); }
   async deliver(_envs: Envelope[]) {}
 }
 const cleanup: (() => unknown)[] = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); delete process.env.OMNIROUTE_API_KEY; });
 
 const CHECKS = ["check (ubuntu-latest)", "seeded guards"];
 const OPEN_ROUTING = "[local]\nfixed_model=\"m\"\n[classes.implement]\npeers=[\"pi\",\"codex\",\"local\"]\n";
+
+/**
+ * One real local-worker turn. The model calls hub_task_done once, the worker answers through its own handler, and the answer is read from the
+ * next model request: what the local model is actually shown. The task tool makes the two calls src/hub/control/task-ops.ts makes for it.
+ */
+async function localAnswer(f: Awaited<ReturnType<typeof guardRig>>, id: number, deliveryStates: string[]): Promise<string> {
+  const model = startFakeModelServer({ key: "sk-fake-secret", script: body => {
+    if (!body.messages.some(message => message.role === "tool")) return { tool_calls: [toolCall("hub_task_done", { id, summary: "finished" })] };
+    throw new Error("model disconnected after completion tool");
+  } });
+  process.env.OMNIROUTE_API_KEY = "sk-fake-secret";
+  const bus = new Bus({ batchMs: 0 });
+  const worker = new LocalPeer("local", { cwd: f.cwd, omni: new OmniRoute({ urls: [model.url], access_hosts: [] }), fixedModel: "m", tools: { deny: [], permit: async () => true },
+    taskTool: async (name, args) => { expect(name).toBe("hub_task_done"); return (await f.tasks.done("local", args.id, String(args.summary), await f.tasks.worktreeHandoff("local", args.id, undefined))).state; } });
+  bus.add(worker); await worker.start();
+  worker.onDelivery = receipt => { deliveryStates.push(receipt.state); };
+  cleanup.push(model.stop, () => worker.stop(), () => bus.closeJournal());
+  await worker.deliver([newEnvelope("user", "file the task", { to: ["local"] })], `local-${model.url}`);
+  await until(() => model.requests.length >= 2 && worker.state === "idle", "local turn");
+  return String(model.requests[1]!.body.messages.findLast((message: { role: string }) => message.role === "tool")?.content);
+}
 
 async function guardRig(routing?: string, owner: "pi" | "local" = "pi", checks = CHECKS) {
   const branch = `task/1-${owner}`;
@@ -82,6 +108,33 @@ async function guardRig(routing?: string, owner: "pi" | "local" = "pi", checks =
   return { cwd, board, tasks, git, offer, enforce: () => { lifecycleMode = "enforce"; }, world, lines, file, branch, worktree: join(cwd, ".worktrees", `${owner}-1`) };
 }
 
+test("#2295: an arbitrary error after a managed commit leaves no guard authority or raw text", async () => {
+  const f = await guardRig();
+  const row = f.offer();
+  f.tasks.accept("pi", row.id);
+  const base = f.git("rev-parse", f.branch);
+  writeFileSync(join(f.worktree, "a.txt"), "edited\n");
+  const raw = new Error("private subprocess fixture detail");
+  let calls = 0;
+  f.world.beforeCompletion = () => { calls++; throw raw; };
+  const receipt = await f.file("throw", row.id);
+  const head = f.git("rev-parse", f.branch);
+  const refs = await f.tasks.worktreeHandoff("pi", row.id, undefined);
+  const failure = await f.tasks.done("pi", row.id, "finished", refs).catch(error => error);
+  expect(calls).toBe(2);
+  expect(f.git("rev-list", "--count", `${base}..${head}`)).toBe("1");
+  expect(receipt).toContain("(withheld: ");
+  expect(receipt).not.toContain(raw.message);
+  expect(f.lines).toEqual(["pi tool hub_task_done stayed unsettled: withheld"]);
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure).not.toBeInstanceOf(HubGuardRefusal);
+  expect(failure).not.toBeInstanceOf(PreEffectToolRefusal);
+  expect(failure).not.toBeInstanceOf(PostEffectFailure);
+  expect(failure.message).toBe("managed completion outcome is uncertain. Check hub_task_show before re-filing");
+  expect(taskToolError(false)(failure)).not.toContain(raw.message);
+  expect(f.board.get(row.id)?.state).toBe("in_progress");
+});
+
 test("#2295: long managed review refusals lead with the cause even with an assigned reviewer", async () => {
   const checks = [...CHECKS, ...Array.from({ length: 12 }, (_, i) => `required verification ${i + 1}`)];
   const f = await guardRig(undefined, "pi", checks);
@@ -97,4 +150,66 @@ test("#2295: long managed review refusals lead with the cause even with an assig
   expect(refused).toContain("[...truncated...]");
   expect(refused).not.toContain("long task title");
   expect(f.lines.at(-1)).toBe("pi tool hub_task_done stayed unsettled: completion-refused");
+});
+
+for (const blocker of ["running check", "review revision", "dependency"] as const) {
+  test(`#2295: ${blocker} refuses from the final managed Tasks.done check`, async () => {
+    const f = await guardRig();
+    const row = f.offer();
+    const dependency = f.board.propose("user", { title: "prerequisite", class: "implement" });
+    f.board.update(dependency.id, "codex", "accepted", { owner: "codex", state: "in_progress" });
+    f.board.update(dependency.id, "user", "approved", { state: "approved" });
+    f.board.plan(row.id, "user", { deps: [dependency.id] }, 0);
+    f.board.update(row.id, "user", "link issue", { sdlc: { stage: "build", issue: 7, repo: "example/repo" } });
+    f.tasks.accept("pi", row.id);
+    const base = f.git("rev-parse", f.branch);
+    f.enforce();
+    writeFileSync(join(f.worktree, "a.txt"), "edited\n");
+    await f.file("gate", row.id);
+    const head = f.git("rev-parse", f.branch);
+    const refile = blocker === "review revision";
+    if (refile) f.board.update(row.id, "pi", "done", { state: "in_review", refs: { commit: base } });
+    f.board.update(row.id, "user", "local gate", { sdlc: { ...f.board.get(row.id)!.sdlc!, localResult: "passed" } });
+    f.world.ci = "SUCCESS";
+    let reads = 0;
+    f.world.read = () => {
+      if (++reads !== 2) return;
+      f.world.afterRead = () => {
+        f.world.afterRead = () => {};
+        if (blocker === "running check") f.tasks["checking"].set(row.id, "pi");
+        if (blocker === "review revision") f.board.update(row.id, "user", "note", {});
+        if (blocker === "dependency") {
+          const current = f.board.get(dependency.id)!;
+          f.board.update(dependency.id, "codex", "done", { state: "in_review", refs: { commit: head } }, undefined, undefined, current.history.length);
+        }
+      };
+    };
+    const expected = blocker === "running check" ? "its check is still running" : blocker === "review revision" ? "review changed during re-file" : `waits for #${dependency.id}, not approved yet`;
+    const receipt = await f.file("blocked", row.id);
+    expect(reads).toBe(2);
+    expect(receipt).toContain(expected);
+    expect(f.lines.at(-1)).toBe("pi tool hub_task_done stayed unsettled: completion-refused");
+    expect(f.board.get(row.id)?.state).toBe(refile ? "in_review" : "in_progress");
+    expect(f.git("rev-parse", f.branch)).toBe(head);
+  });
+}
+
+test("#2295: a failed model reply cannot replay a managed completion, but a pre-effect refusal permits retry", async () => {
+  const f = await guardRig(undefined, "local");
+  const row = f.offer();
+  f.board.update(row.id, "user", "link issue", { sdlc: { stage: "build", issue: 7, repo: "example/repo" } });
+  f.tasks.accept("local", row.id);
+  const base = f.git("rev-parse", f.branch);
+  const refused: string[] = [];
+  await localAnswer(f, row.id + 1, refused);
+  expect(refused).toEqual(["accepted", "failed_safe"]);
+  expect(f.git("rev-parse", f.branch)).toBe(base);
+
+  f.enforce();
+  writeFileSync(join(f.worktree, "a.txt"), "edited\n");
+  const committed: string[] = [];
+  expect(await localAnswer(f, row.id, committed)).toContain("completion was refused");
+  expect(committed).toEqual(["accepted", "needs_review"]);
+  expect(f.git("rev-list", "--count", `${base}..${f.branch}`)).toBe("1");
+  expect(f.board.get(row.id)?.state).toBe("in_progress");
 });
