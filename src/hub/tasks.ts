@@ -5750,7 +5750,8 @@ export class Tasks {
     this.capturePlanRead(current, evidence);
     return this.displayLifecycle(current, sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
       config.mode !== "off" ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, integrity, evalResult, this.securityView(current, evidence), this.readbackView(current, edit),
-      this.arevApproved(current, config, current.sdlc, evidence)), !!task.sdlc?.pr && !!task.sdlc.repo && refresh && config.mode !== "off", evidence);
+      // #2391: judge the AREV substitution at the observed head so status shows it before a hub verdict; the stored receipt still yields "current head has not been reviewed".
+      this.arevApproved(current, config, current.sdlc && evidence ? { ...current.sdlc, reviewedHead: evidence.head } : current.sdlc, evidence)), !!task.sdlc?.pr && !!task.sdlc.repo && refresh && config.mode !== "off", evidence);
   }
 
   /** #481 S1: only build work starts from an accepted spec. */
@@ -5833,8 +5834,9 @@ export class Tasks {
     const approvalDeferral = draftApproval?.ready === true && draftApproval.draftApprovalEligible === true && evidence?.unresolved === 0;
     const blockers = transition === "review" ? [...new Set([...status.blockers.filter(blocker => ["lifecycle stage definition unknown", "issue identity missing", "PR identity missing", "current PR evidence unknown", "PR is not open", "local gate on current head missing or failed"].includes(blocker) || blocker.startsWith("test integrity:") || evalBlocker(blocker)), ...(status.entry ?? []), ...(status.exit ?? [])])] : status.blockers.filter(blocker => !approvalDeferral || !(
       blocker === "required check check (macos-latest): not successful on current head"
-      || config.githubReview !== "arev" && blocker.startsWith("GitHub review ") && evidence?.review !== "changes_requested"
-      || config.githubReview !== "arev" && blocker === "review requests pending or unknown" && evidence?.pendingReviews !== null
+      // #2391: the proven-draft deferral holds under either github_review policy, so an authorized override on a draft keeps working under "arev".
+      || blocker.startsWith("GitHub review ") && evidence?.review !== "changes_requested"
+      || blocker === "review requests pending or unknown" && evidence?.pendingReviews !== null
     ));
     if (config.mode === "enforce" && blockers.length) throw new PreEffectToolRefusal(`task #${task.id}: SDLC ${transition} blocked: ${blockers.join("; ")}`);
     // #481 S5: the recorded pass rate and suite version ride the approval note; a code-only PR, an unconfigured gate or an unreported value records nothing.

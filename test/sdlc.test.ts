@@ -339,6 +339,24 @@ for (const decision of [null, "REVIEW_REQUIRED"]) test("#2260 exact-head approva
   expect((await f.status()).ready).toBe(true);
 });
 
+test("#2391 status shows the AREV substitution before a hub verdict and keeps the unreviewed-head blocker", async () => {
+  const f = await approvalFixture();
+  f.state.policy = "arev";
+  const missing = (blockers: readonly string[]) => blockers.some(blocker => blocker.startsWith("GitHub review approval missing"));
+  expect(f.task().sdlc?.reviewedHead).not.toBe(f.head);
+  expect(missing((await f.status()).blockers)).toBe(true);
+  f.record(1, "approved");
+  const status = await f.status();
+  expect(missing(status.blockers)).toBe(false);
+  expect(status.blockers).toContain("current head has not been reviewed");
+  const recorded = f.state.head;
+  f.state.head = "c".repeat(40);
+  expect(missing((await f.status()).blockers)).toBe(true);
+  f.state.head = recorded;
+  f.state.policy = "required";
+  expect(missing((await f.status()).blockers)).toBe(true);
+});
+
 test("#2260 real approval and a passing gate are both required in the same repository and PR", async () => {
   const f = await approvalFixture();
   f.state.policy = "arev";
