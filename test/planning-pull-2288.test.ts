@@ -55,12 +55,17 @@ for (const auto of [false, true]) test("#2288 admit the owner with the original 
 
 test("#2288 capacity return and another pull preserve revision proof on disk", async () => {
   const a = rig(), original = await a.card();
+  const workload = a.board.propose(USER, { title: "accepted workload", class: "implement" });
+  a.board.update(workload.id, "codex", "accepted", { owner: "codex", state: "in_progress" });
   const back = await pulledCapacityReturn(a.board, a.tasks, original.id);
   expect(back).toMatchObject({ state: "backlog", planningRevision: 2, reserved: "codex" });
   a.close();
   const b = rig(a.cwd), stored = b.board.get(original.id)!;
   expect(await b.tasks.planReviewGap(stored)).toBeUndefined();
   expect(b.board.get(original.id)).toEqual(back);
+  await expect(b.pull(stored, true)).rejects.toThrow("codex declined temporarily (capacity)");
+  expect(b.board.get(original.id)).toEqual(back);
+  b.board.update(workload.id, USER, "approved", { state: "approved" });
   const pulled = await b.pull(stored, true);
   expect(pulled.history.flatMap(h => h.planning ? [h.planning.revision] : [])).toEqual([1, 2, 3]);
   expect(await b.tasks.planReviewGap(pulled)).toBeUndefined();
