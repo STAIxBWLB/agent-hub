@@ -885,7 +885,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // silence without facts would leave overlapping owners blind. Facts and silence ask the same question, so both switch
   // together. Cached until the board changes: it is asked per recipient of every message.
   let turnFreeNow: boolean | undefined;
-  const turns = new Map<PeerId, { capture?: boolean; id: string; start: number; channelDelivery?: ChannelDelivery; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number }[]; taskEffect?: boolean; effectsPending?: number }>();
+  const turns = new Map<PeerId, { capture?: boolean; id: string; start: number; generation?: number; channelDelivery?: ChannelDelivery; tokens: number; tree?: string; head?: string | null; commit?: string | null; branches?: string; writeScope?: boolean; reflog?: HeadMoveCursor; snapshotMs?: number; private?: boolean; attribution: TaskAttribution; preparedRoles: RoleIdentity[] | null; writeTasks: { id: number; acceptance: number }[]; taskEffect?: boolean; effectsPending?: number }>();
   const ownerWriteStarts = new Map<number, { owner: string; acceptance: number; at: number; root: string; tree: string }>();
   const turnFree = (): boolean => (config.coordination === "turn-free" || tasks.cohorts.list().some(cohort => cohort.silent)) && ![...turns.values()].some(turn => turn.private) && (turnFreeNow ??= !board.list().some((t) => !isClosedTaskState(t.state) && tasks.isPii(t)));
   /**
@@ -1183,7 +1183,15 @@ export async function startDaemon(opts: DaemonOptions) {
       return sender === USER ? false : !bus.peers.has(sender) || !!turns.get(sender)?.private || contextPii(sender);
     },
     doing: (peer, kind, text) => observeDoing(peer, kind, text),
-    activity: (peer, kind) => activities.observe(peer, kind, () => activityPrivate(peer)),
+    // #2274 AC2: an observation is bound to the turn the peer was in when it emitted, named by that peer's own busy stretch. A frame naming
+    // any other stretch belongs to a turn that already closed, so it is neither credited to the turn open now nor allowed to erase what that
+    // turn has already reported. A reset or idle transition still clears: it ends the turn rather than observing it.
+    activity: (peer, kind, generation) => {
+      const open = turns.get(peer);
+      const turn = open && generation !== undefined && open.generation === generation ? open.id : undefined;
+      if (turn === undefined && kind !== undefined) return;
+      activities.observe(peer, kind, () => activityPrivate(peer), turn);
+    },
     reviewObserverScope: peer => readReviewObserverScope ? readReviewObserverScope(peer) : "review-scope-unavailable",
     reviewObserverInputExcluded: (peer, envs) => reviewInputHeld(peer, envs) || reviewObserverInput(peer),
     onImportantQueued: (peer, counts) => { const p = bus.peers.get(peer); if (isWsPeer(p)) p.notifyQueued(counts); } });
@@ -4838,6 +4846,13 @@ export async function startDaemon(opts: DaemonOptions) {
     const mode = permissionDisplay(id, peer);
     return mode === "ask" ? {} : { permissionMode: mode };
   };
+  /** #2274: the oldest request a peer is still waiting on a person for. A count cannot say how long the turn has been waiting, and an expired request never counts. */
+  const approvalWaitingSince = (peer: string): number | undefined => {
+    const now = Date.now();
+    let oldest: number | undefined;
+    for (const request of permissions.values()) if (request.peer === peer && request.expiresAt > now && (oldest === undefined || request.createdAt < oldest)) oldest = request.createdAt;
+    return oldest;
+  };
   const lastCodexThreads = new Map<string, string>();
   // #450 I3: the console and dashboard list each declared instance right after its kind.
   const byKind = (ids: string[]): string[] => {
@@ -5001,9 +5016,13 @@ export async function startDaemon(opts: DaemonOptions) {
     // #878: live readers only (the status reply, the dashboard); writeStatus never asks, so status.json never holds it.
     if (includeDoing) for (const [id, doing] of Object.entries(doingRows(peerIds, includeIncomingLabels))) Object.assign(view.peers[id]!, { doing });
     if (includeActivity) for (const id of peerIds) {
-      if (bus.stateOf(id) !== "busy") continue;
-      const activity = activities.view(id, () => activityPrivate(id));
-      if (activity) Object.assign(view.peers[id]!, { activity });
+      // The adapter's own state: a pause shows a busy peer as paused while its turn goes on all the same, so the clocks follow the turn the hub keeps rather than the state the row displays.
+      if (bus.peers.get(id)?.state !== "busy") continue;
+      const turn = turns.get(id);
+      const activity = activities.view(id, () => activityPrivate(id), turn?.id);
+      // #2274: the turn's own clock and its last observed activity, so an operator can tell a long active turn from a silent one. Elapsed time alone proves no stall and triggers nothing.
+      const startedAt = turn?.start, waitingSince = approvalWaitingSince(id);
+      Object.assign(view.peers[id]!, { ...(activity ? { activity: { kind: activity.kind, since: activity.since } } : {}), ...(typeof startedAt === "number" ? { turnStartedAt: startedAt } : {}), ...(waitingSince === undefined ? {} : { approvalWaitingSince: waitingSince }) });
     }
     return finishStatus(view, taskNeeds, taskStalls, pendingTaskOffers, includeAttentionItems, includeAttentionInput, peerIds);
   };
@@ -5264,7 +5283,7 @@ export async function startDaemon(opts: DaemonOptions) {
         finishRoutineSnapshot(start?.routine);
         const preparedRoles = preparedSessionRoleIdentities.get(e.peer)?.map(role => ({ ...role })) ?? null;
         const channelDelivery = channelDeliveryAtHook(deliveredAwaitingTurn.get(e.peer), nativeTurnStart.get(e.peer), turnEnded.get(e.peer), attribution);
-        turns.set(e.peer, { id, capture, start: startedAt, channelDelivery, tokens: 0, writeTasks, branches, writeScope, attribution, preparedRoles, ...(start ? { tree: start.tree, head: start.head, commit: start.commit, reflog: start.reflog, snapshotMs: start.ms } : {}), ...(pii ? { private: true } : {}) });
+        turns.set(e.peer, { id, generation: bus.peers.get(e.peer)?.busyGeneration, capture, start: startedAt, channelDelivery, tokens: 0, writeTasks, branches, writeScope, attribution, preparedRoles, ...(start ? { tree: start.tree, head: start.head, commit: start.commit, reflog: start.reflog, snapshotMs: start.ms } : {}), ...(pii ? { private: true } : {}) });
         const modelBoundary = modelBoundaries.get(e.peer);
         if (modelBoundary && modelBoundary.owner === bus.peers.get(e.peer)) modelBoundary.turn = turns.get(e.peer);
         const supervised = supervisionTurns.get(e.peer);
