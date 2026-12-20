@@ -2528,6 +2528,50 @@ by hand. Remove the whole `check-path-hook` directory to clear all builds for
 that hub home. The default hub home is `~/.agenthub`. If an interrupted compile leaves a
 `.compile.lock` file, remove it only after compilation for that key has stopped.
 
+### Release hook assets
+
+Tagged releases publish runtime-free AOT programs for macOS arm64 and Linux x64.
+Use the program with the matching installed npm package through Bun's
+`--aot-program-file`. The standalone CLI executable retains its separate
+`ahub-v<version>-<target>` asset name.
+
+| Target | Archive example | Checksum example |
+| --- | --- | --- |
+| macOS arm64 | `ahub-check-path-v0.68.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.68.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.68.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.68.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+
+The checksum file has one line containing the lowercase SHA-256 of the exact
+archive bytes, two spaces, the archive basename, and a final newline. Verify it
+from the download directory with `shasum -a 256 -c <checksum-file>` on macOS or
+`sha256sum -c <checksum-file>` on Linux before unpacking. The archive has
+exactly two regular files at its root, `program` and `manifest.json`. The
+manifest contains `version` (without the `v` prefix), `commit` (the full tag
+commit), `target`, `bunVersion`, `bunRevision`, and `format` set to
+`bun-aot-no-compile-runtime`. It contains no producer paths.
+
+Before use, compare the version and tag commit with the package and release,
+the target with the host, and both Bun fields with the loaded Bun.
+`bun --revision` prints the version and a short revision. The full revision is
+available from `bun -e 'console.log(Bun.revision)'`. The destination computes
+its own cache key from its package root and Bun build. The published checksum
+detects byte changes relative to the paired digest.
+
+Before creating the release, the GitHub job verifies both target pairs for
+the same tag, commit and Bun build. If a download is missing or duplicated,
+rebuild or download both named artifacts from that tag's `hook-assets` job
+into a clean directory with one subdirectory per artifact. If verification
+names a mismatched manifest field, rebuild or replace the affected target's
+archive and checksum together from the same tag with its pinned Bun. After
+either repair, rerun the **Verify both hook assets** step. For an
+attachment failure after npm publication, retry only GitHub release attachment
+with verified pairs. Rerun the failed GitHub Release job if its retained run
+artifacts already pass verification. If a partial GitHub release already exists,
+verify every attached hook file against
+the retained verified pair, then upload only missing files with
+`gh release upload` without the clobber option. Publish a partial draft only
+after both pairs are present and verified. Keep the npm publication and any
+unrelated existing assets intact.
+
 ## Turn-free coordination
 
 A notice about an open task of its recipient (the completed-change notice and the
