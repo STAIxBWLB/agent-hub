@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.68.0
+
+- Release N-1 for 0.68.x is published 0.67.0. Both declare `@staix/agent-mem` `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Control protocol 17, descriptor floor 16, memory formats and MCP tool names are unchanged. The daemon adds `roadmap_import_instructed`. Upgrade the hub before applying an instructed milestone import with the new CLI. See the [upgrade notes](docs/quickstart.md#upgrading-to-0680) for rollback limits.
 - Check-path hook compilation shares one build per cache key, accepts `--color`, and refuses conflicting hook flags without vetoing the edit. See [Edit conflicts](docs/operations.md#edit-conflicts) for the cache location and removal steps (Refs #2355).
 - After a verified global recovery install, rebuild a previously compiled check-path hook with the new CLI. Compilation and global recovery clear trusted cache entries whose recorded package root is gone. See [Edit conflicts](docs/operations.md#edit-conflicts) for recovery and cache details (Refs #2356).
 - Tagged releases attach verified macOS arm64 and Linux x64 check-path hook programs with SHA-256 checksums and exact Bun build metadata. See the [release hook asset contract](docs/operations.md#release-hook-assets) (Refs #2347).
