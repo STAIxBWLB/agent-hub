@@ -613,7 +613,7 @@
       ]
     },
     "docs/agent-notes/README.md": {
-      "verifiedAgainst": "a8fc7745fb84e2ffaed0859e9ce42134ef1b514b",
+      "verifiedAgainst": "99df163d37c5a9132725a1364807b23ef5587fb7",
       "paths": [
         "src/cli/console-state.ts",
         "src/cli/report-layout.ts",
