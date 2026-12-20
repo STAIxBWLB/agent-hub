@@ -35,9 +35,57 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci-reuse.mjs --require
 
+  hook-assets:
+    needs: gate
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Pack the tagged package, build, and exercise the relocated archive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/install"
+          npm pack --pack-destination "$stage" --json > "$stage/pack.json"
+          pack_name=$(node -p 'require(process.argv[1])[0].filename' "$stage/pack.json")
+          node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({private:true,dependencies:{"@staix/agent-hub":"file:" + process.argv[2]}}))' "$stage/install/package.json" "$stage/$pack_name"
+          bun install --cwd "$stage/install" --linker hoisted
+          bun install --frozen-lockfile --linker hoisted
+          archive=$(bun scripts/release-hook-assets.ts build "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/verified-hook-assets" "$stage/install" "$TARGET")
+          tar -xOzf "$archive" program > "$stage/program"
+          env -u AGENTHUB_HOME AHUB_HOOK_TAGGED_INSTALL="$stage/install" AHUB_HOOK_TAGGED_VERSION="${GITHUB_REF_NAME#v}" AHUB_HOOK_TAGGED_PROGRAM="$stage/program" bun test test/hook-program.test.ts --test-name-pattern 'published tagged hook'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ahub-check-path-${{ matrix.target }}
+          path: ${{ runner.temp }}/verified-hook-assets/ahub-check-path-${{ matrix.target }}
+          compression-level: 0
+          if-no-files-found: error
+
   # Only this job can mint the npm publish credential (OIDC).
   publish:
-    needs: gate
+    needs: [gate, hook-assets]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -67,11 +115,28 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: GitHub Release with generated notes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ahub-check-path-*
+          path: ${{ runner.temp }}/verified-hook-assets
+          merge-multiple: false
+      - name: Verify both hook assets
+        shell: bash
+        run: bun scripts/release-hook-assets.ts verify "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/verified-hook-assets" > "$RUNNER_TEMP/verified-hook-assets.list"
+      - name: Create the GitHub release with verified assets
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "agent-hub $GITHUB_REF_NAME"
+        run: |
+          mapfile -t assets < "$RUNNER_TEMP/verified-hook-assets.list"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "agent-hub $GITHUB_REF_NAME" "${assets[@]}"
 
   # #1268: the family site re-syncs this repository's docs on each release. It holds only the dispatch-only token;
   # a missing secret skips it and a failed dispatch never fails the release.

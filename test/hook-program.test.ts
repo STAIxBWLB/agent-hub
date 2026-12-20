@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Board } from "../src/hub/board.ts";
@@ -341,7 +341,19 @@ test.skipIf(!aot)("an installed package compiles the hook once, answers as the s
   expect(lines.every(line => line.length <= 80)).toBe(true);
   expect(lines.map(line => line.trim()).join("").endsWith(program)).toBe(true);
 
-  const root = join(base, "proj");
+  assertRelocatedHook(pkg, program, env, "current");
+}, 20_000);
+
+/** Move the installed package and its AOT program to another key. Measure source and compiled runs from the same destination. */
+function assertRelocatedHook(producer: string, program: string, env: NodeJS.ProcessEnv, name: string): void {
+  const installed = join(base, name + "-consumer");
+  renameSync(producer, installed);
+  expect(existsSync(producer)).toBe(false);
+  const destination = hookProgramPath(installed, env)!;
+  expect(destination).not.toBe(program);
+  expect(existsSync(destination)).toBe(false);
+  const main = join(installed, "src", "cli", "main.js");
+  const root = join(base, name + "-project");
   const stateDir = join(root, ".agenthub", "state");
   mkdirSync(stateDir, { recursive: true });
   Bun.spawnSync(["git", "-C", root, "init", "-q"]);
@@ -369,16 +381,49 @@ test.skipIf(!aot)("an installed package compiles the hook once, answers as the s
     JSON.stringify({ tool_name: "Edit", tool_input: { file_path: join(root, "alias.ts") } }),
     "not json",
   ];
-  for (const caller of [{}, { CLAUDECODE: "1" }]) for (const input of inputs) {
-    const source = hook(join(REPO, "src/cli/main.js"), input, caller);
-    expect(hook(join(pkg, "src/cli/main.js"), input, caller)).toEqual(source);
-  }
-  expect(JSON.parse(hook(join(pkg, "src/cli/main.js"), inputs[0]!).out).systemMessage).toBe("agent-hub: src/hub/bus.ts belongs to other open work:");
-  expect(hook(join(pkg, "src/cli/main.js"), inputs[0]!, { CLAUDECODE: "1" }).audit).toEqual([{ peer: "claude", command: "check-path", outcome: "run" }]);
+  const cases = [{}, { CLAUDECODE: "1" }].flatMap(caller => inputs.map(input => ({ caller, input, source: hook(main, input, caller) })));
+  mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+  renameSync(program, destination);
+  rmSync(dirname(program), { recursive: true });
+  expect(existsSync(program)).toBe(false);
+  for (const { caller, input, source } of cases) expect(hook(main, input, caller)).toEqual(source);
+  expect(JSON.parse(hook(main, inputs[0]!).out).systemMessage).toBe("agent-hub: src/hub/bus.ts belongs to other open work:");
+  expect(hook(main, inputs[0]!, { CLAUDECODE: "1" }).audit).toEqual([{ peer: "claude", command: "check-path", outcome: "run" }]);
 
-  // main.js runs the program, not the source: a broken program fails the hook, and without one the source path answers.
-  writeFileSync(program, "not a program");
-  expect(hook(join(pkg, "src/cli/main.js"), inputs[1]!).code).toBe(1);
-  rmSync(program);
-  expect(hook(join(pkg, "src/cli/main.js"), inputs[0]!)).toEqual(hook(join(REPO, "src/cli/main.js"), inputs[0]!));
+  // A broken trusted file is attempted, so the CLI fails the hook instead of silently taking the source path.
+  writeFileSync(destination, "not a program");
+  const broken = hook(main, inputs[0]!);
+  expect(broken.code).toBe(1);
+  expect(broken.out).toBe("");
+  expect(broken.audit).toEqual([]);
+  rmSync(destination);
+  expect(hook(main, inputs[0]!)).toEqual(cases[0]!.source);
+}
+
+const taggedInstall = process.env.AHUB_HOOK_TAGGED_INSTALL;
+test.skipIf(!taggedInstall)("the published tagged hook program runs after deleting the producer install and key (#2347)", () => {
+  const install = taggedInstall!;
+  const packaged = join(install, "node_modules", "@staix", "agent-hub");
+  const producer = join(base, "tagged-producer");
+  cpSync(packaged, producer, { recursive: true });
+  symlinkSync(join(install, "node_modules"), join(producer, "node_modules"));
+  const home = join(base, "tagged-home");
+  mkdirSync(home, { mode: 0o700 });
+  const env = { ...quiet(process.env), BUN_OPTIONS: "", HOME: home, AGENTHUB_HOME: join(home, ".agenthub") };
+  const published = JSON.parse(readFileSync(join(producer, "package.json"), "utf8"));
+  expect(published.name).toBe("@staix/agent-hub");
+  expect(published.version).toBe(process.env.AHUB_HOOK_TAGGED_VERSION!);
+  const program = hookProgramPath(producer, env)!;
+  const packedProgram = process.env.AHUB_HOOK_TAGGED_PROGRAM;
+  if (packedProgram) {
+    mkdirSync(dirname(program), { recursive: true, mode: 0o700 });
+    copyFileSync(packedProgram, program);
+  } else {
+    const built = Bun.spawnSync([process.execPath, join(producer, "src", "cli", "main.js"), "check-path", "--compile"], {
+      env, stdout: "pipe", stderr: "pipe",
+    });
+    expect(built.exitCode, built.stderr.toString()).toBe(0);
+    expect(built.stdout.toString()).toStartWith("compiled the check-path hook");
+  }
+  assertRelocatedHook(producer, program, env, "tagged");
 }, 20_000);

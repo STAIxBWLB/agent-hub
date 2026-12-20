@@ -1,0 +1,94 @@
+import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { verifyHookAssets } from "../scripts/release-hook-assets.ts";
+
+const mac = "aarch64-apple-darwin", linux = "x86_64-unknown-linux-gnu";
+const version = "0.68.0", tag = `v${version}`, commit = "a".repeat(40);
+const fixtures: string[] = [];
+afterEach(() => { for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+function fixture() {
+  const temp = mkdtempSync(join(tmpdir(), "ahub-release-asset-test-"));
+  fixtures.push(temp);
+  const root = join(temp, "assets"), staging = join(temp, "staging");
+  mkdirSync(root);
+  mkdirSync(staging);
+  writeFileSync(join(staging, "program"), "fake hook artifact");
+  const write = (target: string, overrides: Record<string, unknown> = {}, members = ["program", "manifest.json"]) => {
+    const dir = join(root, `ahub-check-path-${target}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(staging, "manifest.json"), JSON.stringify({
+      version, commit, target, bunVersion: Bun.version, bunRevision: Bun.revision, format: "bun-aot-no-compile-runtime", ...overrides,
+    }));
+    const archive = join(dir, `ahub-check-path-${tag}-${target}.tar.gz`), checksum = `${archive}.sha256`;
+    const result = Bun.spawnSync(["tar", "-czf", archive, "-C", staging, ...members], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
+    writeFileSync(checksum, `${digest}  ${basename(archive)}\n`);
+    return { dir, archive, checksum };
+  };
+  const darwin = write(mac), gnu = write(linux);
+  // Fake the existing release step. Validation must finish before any attachment is attempted.
+  const attached: string[][] = [];
+  const attach = () => attached.push(verifyHookAssets(root, tag, commit));
+  return { root, darwin, gnu, write, attach, attached };
+}
+
+test("release attachment accepts the two documented archive and checksum pairs (#2347)", () => {
+  const f = fixture();
+  f.attach();
+  expect(f.attached).toEqual([[f.darwin.archive, f.darwin.checksum, f.gnu.archive, f.gnu.checksum]]);
+  expect(f.attached.flat().map(path => basename(path))).toEqual([
+    `ahub-check-path-${tag}-${mac}.tar.gz`, `ahub-check-path-${tag}-${mac}.tar.gz.sha256`,
+    `ahub-check-path-${tag}-${linux}.tar.gz`, `ahub-check-path-${tag}-${linux}.tar.gz.sha256`,
+  ]);
+});
+
+test("release attachment refuses missing, corrupt, duplicate and mismatched hook assets (#2347)", () => {
+  const cases: Array<[string, (f: ReturnType<typeof fixture>) => unknown]> = [
+    ["missing target", f => rmSync(f.gnu.dir, { recursive: true })],
+    ["missing checksum", f => rmSync(f.gnu.checksum)],
+    ["corrupt archive", f => writeFileSync(f.gnu.archive, "changed after hashing")],
+    ["duplicate artifact", f => mkdirSync(join(f.root, `ahub-check-path-${linux}-copy`))],
+    ["duplicate member", f => f.write(linux, {}, ["program", "manifest.json", "program"])],
+    ["wrong version", f => f.write(linux, { version: "0.67.0" })],
+    ["wrong tag commit", f => f.write(linux, { commit: "b".repeat(40) })],
+    ["wrong target", f => f.write(linux, { target: mac })],
+    ["wrong Bun version", f => f.write(linux, { bunVersion: "1.5.1" })],
+    ["wrong Bun revision", f => f.write(linux, { bunRevision: "c".repeat(40) })],
+    ["wrong format", f => f.write(linux, { format: "standalone-cli" })],
+  ];
+  for (const [name, change] of cases) {
+    const f = fixture();
+    change(f);
+    expect(() => f.attach(), name).toThrow(linux);
+    expect(f.attached, name).toEqual([]);
+  }
+});
+
+test("native jobs build read-only and only established jobs publish after validation (#2347)", () => {
+  type Step = { run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
+  type Job = { permissions: Record<string, string>; needs: string | string[]; steps: Step[];
+    strategy?: { matrix: { include: Array<{ runner: string; target: string }> } } };
+  const workflow = Bun.YAML.parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8")) as { jobs: Record<string, Job> };
+  const native = workflow.jobs["hook-assets"]!, npm = workflow.jobs.publish!, github = workflow.jobs["github-release"]!;
+  expect(native.permissions).toEqual({ contents: "read" });
+  expect(native.needs).toBe("gate");
+  expect(native.strategy?.matrix.include).toEqual([{ runner: "macos-latest", target: mac }, { runner: "ubuntu-latest", target: linux }]);
+  expect(native.steps.some(step => step.run?.includes("AHUB_HOOK_TAGGED_PROGRAM"))).toBe(true);
+  expect(native.steps.some(step => step.with?.["bun-version-file"] === ".bun-version")).toBe(true);
+  expect(npm.permissions).toEqual({ contents: "read", "id-token": "write" });
+  expect(npm.needs).toEqual(["gate", "hook-assets"]);
+  expect(github.needs).toBe("publish");
+  expect(github.permissions).toEqual({ contents: "write" });
+  expect(github.steps.some(step => step.with?.["merge-multiple"] === false)).toBe(true);
+  const commands = github.steps.map(step => step.run ?? "").join("\n");
+  expect(commands).toMatch(/release-hook-assets\.ts verify[\s\S]+gh release create.+--verify-tag/);
+  expect(github.steps.find(step => step.run?.includes("release-hook-assets.ts verify"))?.env?.GH_TOKEN).toBeUndefined();
+  expect(commands).not.toMatch(/npm publish|--clobber/);
+  expect(Object.entries(workflow.jobs).filter(([, job]) => job.permissions?.["id-token"] === "write").map(([name]) => name)).toEqual(["publish"]);
+  expect(Object.entries(workflow.jobs).filter(([, job]) => job.permissions?.contents === "write").map(([name]) => name)).toEqual(["github-release"]);
+});

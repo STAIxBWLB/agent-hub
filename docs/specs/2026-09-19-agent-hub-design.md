@@ -2029,7 +2029,13 @@ A machine-local boolean `action_policy.floor` (default false, registered, applie
   Recovery records a source-fallback notice when the build fails and completes
   the upgrade. Compile and global recovery prune cache keys recorded with a
   missing package root, after rechecking ownership and links under the key's
-  exclusive claim (Refs #2356).
+  exclusive claim (Refs #2356). Tagged release jobs compile the installed
+  package on macOS arm64 and Linux x64 with the pinned Bun, then check the
+  artifact in a second installed root after removing the producer. The
+  GitHub release job verifies both checksum pairs and manifest bindings
+  before attaching them. The
+  [release hook asset contract](../operations.md#release-hook-assets)
+  defines names, compatibility and recovery (Refs #2347).
 - After review: a turn's touches leave out files an overlapping turn of another
   peer changed (#33's `Turns.overlapping`), and none are recorded while such a
   turn's changes are unknown; detection runs after the `turn_end` event; the
