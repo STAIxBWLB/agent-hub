@@ -18,6 +18,7 @@ import { InstructionRefusal, screenInstruction } from "./instructed-screen.ts";
 import { isPlannerOnly } from "../instances.ts";
 import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
 import { executeInstructedTask, taskInstructionOrigin, TaskInstructionRefusal } from "./instructed-task.ts";
+import { requireNativeTaskChangeConductor, retireRefusedNativeOperation, taskChangeScreenRefusal } from "./native-instructed-task-change.ts";
 import { instructedRoadmapImport } from "./roadmap-instruction.ts";
 import { HandoffRefusal } from "../handoff.ts";
 import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, instructedTaskOperation, parseExactInstruction } from "../instructed-exact.ts";
@@ -457,7 +458,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       conductor?.current();
       const targets = handoff ? bindHandoff(scope, handoff) : undefined;
       const screened = "screen" in form && form.screen === true;
-      const screenRefusal = taskChange ? "cancellation text did not clear privacy screening. Check ahub task show " + form.taskId + " and type a fresh instruction" : `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
+      const screenRefusal = taskChange ? taskChangeScreenRefusal(form.taskId) : `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
       const titleOwner = (form as ExactForm).titleTarget && form.targetPeer ? scope.bus.peers.get(form.targetPeer) : undefined;
       const previousTitle = titleOwner?.sessionTitle;
       const titleSession = titleOwner?.titleSession;
@@ -489,16 +490,14 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         if (form.targetPeer && scope.board.list().some(task => (task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) && (task.owner === form.targetPeer || task.reviewer === form.targetPeer || task.reserved === form.targetPeer))) throw new InstructionRefusal("the command targets private work; run the command in a terminal");
       };
       try {
-        if (taskChange && taskOrigin.conductor !== peer)
-          throw new TaskInstructionRefusal("this exact task command requires the configured conductor in its own session");
+        if (taskChange) requireNativeTaskChangeConductor(peer, taskOrigin.conductor);
         guarded();
         if (screened) {
           await screenInstruction(scope, peer, receipt, screenedInputs, guarded, screenRefusal, receiptRefusal);
           guarded();
         }
       } catch (error) {
-        // A rejected change must not become actionable after a hold is lifted or private work changes.
-        if (operation && scope.instructionReceipts.consumeExact(receipt.id, Date.now())) scope.instructionReceipts.finishExact(receipt.id);
+        retireRefusedNativeOperation(scope, operation, receipt.id);
         throw error;
       }
       if (operation) {
