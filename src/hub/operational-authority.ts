@@ -1,4 +1,5 @@
 import type { SettingDef } from "./settings.ts";
+import type { InstructedTaskOperation } from "./instructed-exact.ts";
 
 /**
  * Existing live registry rows only. A new registry key never inherits conductor authority from a prefix.
@@ -129,6 +130,12 @@ export const OPERATIONAL_PERSON_GUIDANCE="the person runs it in ahub console or 
 export function operationalRefusal(peer:string,command:string):string {
   return `${peer} cannot run ahub ${command}; ${OPERATIONAL_PERSON_GUIDANCE}; this operation requires the explicit conductor role`;
 }
+/** #2252: only these parsed transcript operations may pass the native own-task classification.
+ * Keep them out of CONDUCTOR_TASK_OPS. A raw control request cannot supply this authority. */
+export function instructedOwnerOperation(operation: InstructedTaskOperation | undefined): boolean {
+  return operation?.op === "cancel" || operation?.op === "label";
+}
+
 /** #933: the console task ops the conductor may now run, by audit label. The daemon admits each through `admitOperational` before Tasks sees it. */
 export const CONDUCTOR_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {github_import:"board import",intake_approve:"intake approve",schedule_run:"schedule run",schedule_pause:"schedule pause",schedule_resume:"schedule resume",task_unassign:"task unassign",roadmap_sync_apply:"roadmap sync",roadmap_export_apply:"roadmap export"};
 /** Fixed labels only; refused requests never put argument text in the audit. */

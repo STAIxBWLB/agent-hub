@@ -63,6 +63,8 @@ and all reviewed bytes in one synchronous operation before writing. A retry
 needs a fresh instruction and a matching result. Neither a terminal flag nor an
 agent-selected intent can authorize this operation.
 
+A person can type an exact task cancellation or label for another owner's work in the configured conductor's managed session (#2252). The daemon takes all arguments from the transcript, screens cancellation text, consumes one receipt and writes as the conductor. The agent cannot select these operations in intent mode. Native task cancellation and label checks keep their separate permissions.
+
 The exact list includes a no-manifest task claim verdict with a task id, slot and closed verdict value. The confirmed command supplies all three. With a configured conductor, the daemon consumes the exact receipt once and uses the conductor's identity directly. In a project without a conductor the installed child still executes the confirmed command. File-backed claim verdicts and extra model metadata remain closed.
 
 Exact backlog creation accepts only the title typed by the person in the confirmed command. Exact study approval names an existing campaign and revision; its created content comes from the public board contract. The daemon screens the instruction, operands and any study contract before the effect and rechecks the receipt and referenced state. The screen is not declassification: agent-authored public text remains closed.

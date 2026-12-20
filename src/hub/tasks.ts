@@ -4077,7 +4077,16 @@ export class Tasks {
       this.checkFlowRevision(task, input.expectedFlowRevision, true);
       if (isClosedTaskState(task.state)) throw new PreEffectToolRefusal(`task #${task.id} is already ${task.state}`);
       if (by !== USER && this.d.privateTurn?.(by) && !this.isPii(task)) throw new PreEffectToolRefusal("cancellation on ordinary work is unavailable during a private turn");
-      if (by !== USER && this.conductorHandoffCancel(by, task)) { /* #1175: the receiving conductor's own authority over a handed-off task nobody accepted; the board write below records it as the actor */ }
+      const instruction = instructedExecution.getStore(), bound = instruction?.taskOperation;
+      if (bound) {
+        if (!instruction?.active || bound.op !== "cancel" || by !== instruction.peer || by === USER || conductorPeer(this.d.roles) !== by
+          || bound.board !== this.d.board || id !== bound.taskId || input.reason !== bound.reason || input.supersededBy !== bound.supersededBy
+          || input.expectedFlowRevision !== bound.revision || this.d.bus.storageError) throw new Error("cancellation does not match the instruction");
+        instruction.current();
+        if (this.hasPersonReservation(task) || this.personUnassigned(task) || this.isHeld(task))
+          throw new PreEffectToolRefusal(`cancellation is held. Check ahub task show ${task.id} with the person`);
+      }
+      else if (by !== USER && this.conductorHandoffCancel(by, task)) { /* #1175: the receiving conductor's own authority over a handed-off task nobody accepted; the board write below records it as the actor */ }
       else if (by === HUB) {
         // Audit setup uses host authority only to remove its just-created card when assignment or ledger creation fails.
         const auditTask = task.class === "review" && task.title.startsWith("Security audit (") && !this.d.board.auditOfTask(task.id, task.created);
@@ -4097,11 +4106,12 @@ export class Tasks {
     const reasonText = [input.reason, input.supersededBy].filter(Boolean).join("\n");
     const withheld = looksSecret(reasonText) || this.aboutPrivatePath("", reasonText, before) || await this.withholds("note", reasonText, before);
     const task = validate();
+    if (withheld && instructedExecution.getStore()?.taskOperation) throw new PreEffectToolRefusal(`cancellation text did not clear privacy screening. Check ahub task show ${task.id} and type a fresh instruction`);
     if (task.history.length !== revision) throw new PreEffectToolRefusal("task flow revision changed");
     const cancelled = { reason: input.reason.trim(), ...(input.supersededBy ? { supersededBy: input.supersededBy.trim() } : {}), flowRevision: revision + 1, ...(withheld ? { withheld: true as const } : {}) };
     const capacity = this.capacityBefore(task);
-    this.ciWatchers.cancel(task.id); this.heldReviews.delete(task.id);
     const next = this.d.board.update(task.id, by, "cancelled", { state: "cancelled", reserved: null, cancelled }, cancelled.reason, { ...(withheld ? { withheld: true as const } : {}) }, revision);
+    this.ciWatchers.cancel(task.id); this.heldReviews.delete(task.id);
     this.d.triage?.adec?.drop(task.id); // #2187: a closed task keeps no triage decision
     this.releaseHubWorktree(task, task.owner);
     this.writePlannerNotices(next, capacity);

@@ -49,6 +49,9 @@ test("operational command classification preserves actor path and deferred perso
   for(const [cmd,args] of [["recovery-run",["op-1"]],["models",["start"]],["models",["stop"]],["permission",["pi","never-ask"]]] as [string,string[]][])expect(classifyPeerCommand(cmd,args)).toBe("console");
   for(const args of [["--window"],["--window","--close"]]){expect(classifyPeerCommand("pet",args)).toBe("allowed");expect(liveTestRefusal("pet",args)).toBe(false);}
   expect(classifyPeerCommand("task",["cancel","1"])).toBe("allowed"); // #933: own task only, refused by Tasks.cancel otherwise
+  expect(classifyPeerCommand("task",["label","1","wrong"])).toBe("allowed");
+  expect(conductorOperation("task",["cancel","1","--reason","duplicate"])).toBeUndefined();
+  expect(conductorOperation("task",["label","1","wrong"])).toBeUndefined();
   expect(liveTestRefusal("task",["cancel","1"])).toBe(true);expect(liveTestRefusal("permission",["pi","ask"])).toBe(false);
 });
 
