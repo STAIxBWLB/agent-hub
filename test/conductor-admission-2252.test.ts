@@ -9,7 +9,12 @@ import { instructionExecuteMessage } from "../src/hub/control/native-messages.ts
 import { createDaemonOperationalView } from "../src/hub/daemon-operational-view.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { instructionHash, InstructionReceipts } from "../src/hub/instruction-receipt.ts";
+import { exactForm } from "../src/hub/instructed-exact.ts";
+import { intentForm } from "../src/hub/instructed-intent.ts";
 import { realPath } from "../src/hub/project.ts";
+import { Registry } from "../src/hub/registry.ts";
+import { appendRecords, readStores, taskRecords } from "../src/hub/research.ts";
+import type { StampedEvent } from "../src/hub/events.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
@@ -31,7 +36,7 @@ function fixture(options: { mode?: "exact" | "intent"; owner?: string; private?:
   const peer = "claude", instanceId = "fixture", launchId = "managed", session = crypto.randomUUID(), promptId = crypto.randomUUID();
   const transcript = join(dir, session + ".jsonl");
   const state = { roles: { claude: ["conductor"], codex: ["planner"] }, audit: true, events: [] as unknown[],
-    onRead: () => {}, onAdmit: () => {} };
+    onRead: () => {}, onAdmit: () => {}, onScreen: () => {}, onNote: () => {}, paused: "", held: "", budget: "", privateNote: false };
   const board = new Board(join(root, "hub.db"));
   const receipts = new InstructionReceipts(join(root, "hub.db"), async () => {
     state.onRead();
@@ -45,8 +50,18 @@ function fixture(options: { mode?: "exact" | "intent"; owner?: string; private?:
     rmSync(root, { recursive: true, force: true });
   });
   receipts.setMode(options.mode ?? "exact");
-  const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), cwd, project: "fixture", roles: state.roles,
-    routing: () => loadRouting(cwd), notify: () => {} });
+  let project = "fixture";
+  if (options.command === label) {
+    const registry = new Registry();
+    try { project = registry.register(cwd, root).id; }
+    finally { registry.close(); }
+  }
+  const routing = loadRouting(cwd);
+  routing.signals.pii_screen = "local";
+  routing.constraints.pii = "local_only";
+  const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), cwd, project, roles: state.roles,
+    piiScreen: async () => { state.onNote(); return { label: state.privateNote ? "pii" : "clear", ms: 0 }; },
+    routing: () => routing, notify: () => {} });
   const claims = ["DO_NOT_ECHO_CLAIM", "second"];
   const { id } = board.propose(USER, { title: "Check evidence", class: "implement", plan: { claims }, signals: options.private ? ["pii"] : [] });
   board.update(id, USER, "assigned", { owner: options.owner ?? "codex" });
@@ -63,10 +78,14 @@ function fixture(options: { mode?: "exact" | "intent"; owner?: string; private?:
   const c = { role: "tools", peer }, sock = { data: c, readyState: WebSocket.OPEN };
   type Scope = Parameters<typeof instructionExecuteMessage>[0] & Parameters<typeof createDaemonOperationalView>[0];
   const scope: Scope = {
-    opts: { cwd, stateDir: root }, projectId: "fixture", instanceId, board, tasks, turns: new Map(), declarations: {},
+    opts: { cwd, stateDir: root, piiScreen: async () => { state.onScreen(); return { label: "clear", ms: 0 }; } },
+    projectId: project, instanceId, board, tasks, turns: new Map(), declarations: {},
     executionRoots: new Map(), instructedRuntime: { root: runtime }, instructionReceipts: receipts,
-    config: { roles: state.roles }, membershipAllowed: () => true, contextPii: () => false, readOnlyPeer: () => false,
-    bus: { peers: new Map([[peer, owner]]) }, recoveryActive: () => false, claudeLaunchProof: { owner: () => owner },
+    config: { roles: state.roles, research: { enabled: true } }, membershipAllowed: () => true, contextPii: () => false, readOnlyPeer: () => false,
+    manualPaused: new Set(), conductorHolds: { has: (id: string) => id === state.held },
+    budget: { record: (id: string) => id === state.budget }, definitionOf: (id: string) => ({ budget: { account: id + "-account" } }),
+    bus: { peers: new Map([[peer, owner]]), isHeld: (id: string) => id === state.paused },
+    recoveryActive: () => false, claudeLaunchProof: { owner: () => owner },
     claudeSession: () => ({ launchId, sessionId: session, transcriptPath: transcript }),
     openTurnId: () => undefined, event: (event: unknown) => { state.events.push(event); return state.audit; },
     auditConduct: () => state.onAdmit(),
@@ -76,7 +95,57 @@ function fixture(options: { mode?: "exact" | "intent"; owner?: string; private?:
     instructionExecuteMessage(scope, { c, sock, msg: { t: "instruction_execute", session, ...fields }, reply } as unknown as Parameters<typeof instructionExecuteMessage>[1]);
   });
   const verdicts = () => board.get(id)!.history.filter(h => h.event === "claim verdict");
-  return { board, claims, close, execute, id, owner, receipts, scope, session, state, tasks, verdicts };
+  return { board, claims, close, execute, id, owner, receipts, scope, session, state, tasks, verdicts, project, root };
+}
+
+function approval(f: ReturnType<typeof fixture>, offset = 0) {
+  f.board.update(f.id, "codex", "accepted", { state: "in_progress" });
+  const task = f.board.update(f.id, "codex", "done", { state: "approved" });
+  const events: StampedEvent[] = task.history.map(h => ({
+    v: 1, type: "task", id: f.id, event: h.event, by: h.by, class: task.class, pii: false,
+    state: h.event === "done" ? "approved" : h.event === "accepted" ? "in_progress" : "proposed",
+    owner: h.event === "proposed" ? null : task.owner, reviewer: null, at: new Date(h.at + offset).toISOString(),
+  }));
+  writeFileSync(join(f.root, "events.jsonl"), events.map(e => JSON.stringify(e)).join("\n") + "\n");
+  expect(appendRecords(f.project, taskRecords(events, f.project, { version: "test", source: "backfill" }))).toBe(1);
+  return events[0]!.at;
+}
+
+const cancel = "run task cancel 1 --reason duplicate --superseded-by issue-9 --revision 2";
+const label = "run task label 1 regressed";
+for (const mode of ["exact", "intent"] as const) {
+  test("#2252 only a typed cancellation records the conductor, reason and one use in " + mode, async () => {
+    const f = fixture({ command: cancel, mode });
+    try {
+      await expect(f.tasks.cancel(1, "claude", { reason: "duplicate" })).rejects.toThrow();
+      const result = await f.execute();
+      expect(result.ok, result.error).toBe(true);
+      expect(result.output).toContain("claude");
+      expect((await f.execute()).ok).toBe(false);
+      const task = f.board.get(1)!;
+      expect(task.cancelled).toMatchObject({ reason: "duplicate", supersededBy: "issue-9", flowRevision: 3 });
+      expect(task.history.at(-1)).toMatchObject({ event: "cancelled", by: "claude", instructed: true, instructedPeer: "claude",
+        instructionReceipt: expect.any(String), instructionUse: expect.any(String) });
+      expect(f.state.events).toMatchObject([{ command: "task cancel", peer: "claude", instructionReceipt: task.history.at(-1)!.instructionReceipt }]);
+      expect(JSON.stringify(f.state.events)).not.toContain("duplicate");
+    } finally { f.close(); }
+  });
+
+  test("#2252 an exact label names the conductor and current research record in " + mode, async () => {
+    const f = fixture({ command: label, mode });
+    try {
+      const createdAt = approval(f);
+      const result = await f.execute();
+      expect(result.ok, result.error).toBe(true);
+      expect(result.output).toContain("claude");
+      expect((await f.execute()).ok).toBe(false);
+      const records = readStores(f.project);
+      expect(records).toHaveLength(2);
+      expect(records[1]).toMatchObject({ kind: "label", task: 1, label: "regressed", createdAt, by: "claude", instructed: true,
+        instructedPeer: "claude", instructionReceipt: expect.any(String), instructionUse: expect.any(String) });
+      expect(f.state.events).toMatchObject([{ command: "task label", peer: "claude", instructionReceipt: records[1]?.kind === "label" && records[1].instructionReceipt }]);
+    } finally { f.close(); }
+  });
 }
 
 for (const mode of ["exact", "intent"] as const) {
@@ -203,5 +272,133 @@ test("#2252 a live binding cannot be used for a different operand, actor, task o
     expect(result.ok, result.error).toBe(true);
     expect(f.verdicts()).toHaveLength(1);
     expect(f.board.get(other.id)!.history.some(h => h.claim)).toBe(false);
+  } finally { f.close(); }
+});
+
+test("#2252 cancel and label have no intent, control-argument or extra-flag shortcut", async () => {
+  for (const command of [cancel, label]) {
+    const argv = command.split(" ").slice(1);
+    expect(classifyPeerCommand("task", argv.slice(1))).toBe("allowed");
+    expect(intentForm(argv)).toBeUndefined();
+    const f = fixture({ command, mode: "intent" });
+    try {
+      if (command === label) approval(f);
+      for (const fields of [{ argv }, { taskId: 1 }, { session: crypto.randomUUID() }, { peer: "claude" }])
+        expect((await f.execute(fields)).ok).toBe(false);
+      f.state.roles.claude.length = 0;
+      expect((await f.execute()).ok).toBe(false);
+      f.state.roles.claude.push("conductor");
+      expect((await f.execute()).ok).toBe(false);
+      expect(f.state.events).toEqual([]);
+      expect(f.board.get(1)!.cancelled).toBeUndefined();
+      expect(readStores(f.project).some(r => r.kind === "label")).toBe(false);
+    } finally { f.close(); }
+  }
+  for (const args of ["task cancel 1", "task cancel 1 --reason --revision 2", "task cancel 1 --reason x --reason y",
+    "task cancel 1 --reason x --revision -1", "task cancel 1 --reason x --project y", "task label 1 wrong --created 2020",
+    "task label 1 unknown", "task label 1 wrong ok", "task label 9007199254740992 wrong"])
+    expect(exactForm(args.split(" ")), args).toBeUndefined();
+});
+
+test("#2252 a stale revision, hold, failed audit or new work blocks cancellation", async () => {
+  for (const change of ["revision", "owner", "private", "PR", "readback", "screen", "reservation", "person", "audit"]) {
+    const f = fixture({ command: change === "revision" ? cancel.replace("--revision 2", "--revision 1") : "run task cancel 1 --reason duplicate",
+      private: change === "private", owner: change === "owner" ? "claude" : "codex" });
+    try {
+      if (change === "PR") f.board.update(1, USER, "lifecycle", { sdlc: { stage: "review", pr: 9 } });
+      if (change === "readback") f.state.onRead = () => {
+        f.state.onRead = () => {};
+        f.board.update(1, USER, "changed", { refs: { branch: "new-work" } });
+      };
+      if (change === "screen") f.state.onScreen = () => f.board.update(1, USER, "changed", { refs: { commit: "a".repeat(40) } });
+      if (change === "reservation") f.board.update(1, USER, "reserved", { reserved: "codex" });
+      if (change === "person") f.scope.manualPaused.add("codex");
+      if (change === "audit") f.state.audit = false;
+      expect((await f.execute()).ok, change).toBe(false);
+      expect(f.board.get(1)!.cancelled, change).toBeUndefined();
+    } finally { f.close(); }
+  }
+});
+
+test("#2252 cancellation checks hold, budget, receipt, privacy and work again after the final note screen", async () => {
+  for (const change of ["pause", "actor", "budget", "hold", "role", "stop", "private", "work", "owner"]) {
+    const f = fixture({ command: cancel, mode: "intent" });
+    try {
+      let screened = false;
+      f.state.privateNote = change === "private";
+      f.state.onNote = () => {
+        screened = true;
+        if (change === "pause") f.state.paused = "codex";
+        if (change === "actor") f.scope.manualPaused.add("claude");
+        if (change === "budget") f.state.budget = "codex-account";
+        if (change === "hold") f.state.held = "codex";
+        if (change === "role") f.state.roles.claude.length = 0;
+        if (change === "stop") f.receipts.stop(f.session);
+        if (change === "work") f.board.update(1, USER, "changed", { refs: { branch: "work" } });
+        if (change === "owner") f.board.update(1, USER, "assigned", { owner: "other" });
+      };
+      const result = await f.execute();
+      expect(screened, change).toBe(true);
+      expect(result.ok, change).toBe(false);
+      expect(result.error).not.toContain("duplicate");
+      expect((await f.execute()).ok).toBe(false);
+      expect(f.board.get(1)!.cancelled).toBeUndefined();
+    } finally { f.close(); }
+  }
+});
+
+test("#2252 an active cancellation cannot change its actor, task, reason, replacement or revision", async () => {
+  const f = fixture({ command: cancel });
+  try {
+    const other = f.board.propose(USER, { title: "Other", class: "implement" });
+    f.board.update(other.id, USER, "assigned", { owner: "codex" });
+    const original = f.tasks.cancel.bind(f.tasks);
+    f.tasks.cancel = async (id, by, input) => {
+      await expect(original(id, USER, input)).rejects.toThrow();
+      await expect(original(other.id, by, input)).rejects.toThrow();
+      await expect(original(id, by, { ...input, reason: "other" })).rejects.toThrow();
+      await expect(original(id, by, { ...input, supersededBy: "other" })).rejects.toThrow();
+      await expect(original(id, by, { ...input, expectedFlowRevision: undefined })).rejects.toThrow();
+      return original(id, by, input);
+    };
+    const result = await f.execute();
+    expect(result.ok, result.error).toBe(true);
+    expect(f.board.get(other.id)!.cancelled).toBeUndefined();
+    expect((await original(other.id, USER, { reason: "obsolete" })).history.at(-1)!.by).toBe(USER);
+  } finally { f.close(); }
+});
+
+test("#2252 no delegated label for a prior incarnation, missing evidence, private work or a changed project", async () => {
+  for (const change of ["old", "missing", "open", "owner", "off", "role", "privacy", "project", "session", "state"]) {
+    const f = fixture({ command: label, owner: change === "owner" ? "claude" : "codex" });
+    try {
+      if (change !== "open") approval(f, change === "old" ? -60_000 : 0);
+      if (change === "missing") writeFileSync(join(f.root, "events.jsonl"), "");
+      if (change === "off") f.scope.config.research.enabled = false;
+      f.state.onAdmit = () => {
+        if (change === "role") f.state.roles.claude.length = 0;
+        if (change === "privacy") f.board.update(1, USER, "changed", { signals: ["pii"] });
+        if (change === "project") Object.assign(f.scope, { projectId: "other" });
+        if (change === "session") f.owner.sessionGeneration = "replaced";
+        if (change === "state") Object.assign(f.scope.opts, { stateDir: f.scope.opts.cwd });
+      };
+      expect((await f.execute()).ok, change).toBe(false);
+      expect(readStores(f.project).some(r => r.kind === "label"), change).toBe(false);
+    } finally { f.close(); }
+  }
+});
+
+test("#2252 a proposed cancellation and another delivery of the same issue confer no authority", async () => {
+  const f = fixture({ command: "Consider cancelling task 1 because another PR delivered issue 9", mode: "intent" });
+  try {
+    const shared = { repo: "fixture/project", issue: 9 };
+    f.board.update(1, USER, "lifecycle", { sdlc: { ...shared, stage: "implement" } });
+    const other = f.board.propose(USER, { title: "Other delivery", class: "implement" });
+    f.board.update(other.id, USER, "accepted", { owner: "codex", state: "in_progress" });
+    f.board.update(other.id, USER, "done", { state: "approved", sdlc: { ...shared, stage: "merge", pr: 10 } });
+    expect((await f.execute({ argv: ["task", "cancel", "1", "--reason", "duplicate"] })).ok).toBe(false);
+    await expect(f.tasks.cancel(1, "claude", { reason: "duplicate" })).rejects.toThrow();
+    expect(f.board.get(1)!.cancelled).toBeUndefined();
+    expect(f.state.events).toEqual([]);
   } finally { f.close(); }
 });

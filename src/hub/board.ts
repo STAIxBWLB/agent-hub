@@ -121,6 +121,11 @@ export class Board {
     })());
   }
 
+  acceptedDepartures(peer: PeerId): number {
+    const row = this.db.query("SELECT generation FROM accepted_departures WHERE peer=?").get(peer) as { generation: number } | null;
+    return row?.generation ?? 0;
+  }
+
   statusRevision(): number {
     return (this.db.query("SELECT revision FROM board_status_revision WHERE id=1").get() as { revision: number }).revision;
   }
@@ -500,15 +505,16 @@ export class Board {
   experimentSummary(project: string, campaignId: string): { total: number; statuses: Record<ExperimentStatus, number> } { return this.experiments.experimentSummary(project, campaignId); }
   hasResearchExperimentState(): boolean { return this.experiments.hasResearchExperimentState(); }
   researchExperimentsIntegrity(): { protocols: number; attempts: number; events: number; observations: number; digest: string } { return this.experiments.researchExperimentsIntegrity(); }
-  newMilestone(input: MilestoneInput, by: string, now = Date.now()): Milestone { return this.roadmap.newMilestone(input, by, now); }
+  newMilestone(input: MilestoneInput, by: string, now = Date.now(), importLink = false): Milestone { return this.roadmap.newMilestone(input, by, now, importLink); }
   milestone(id: number): Milestone | undefined { return this.roadmap.milestone(id); }
   milestones(): Milestone[] { return this.roadmap.milestones(); }
   milestoneLinks(id?: number): MilestoneLink[] { return this.roadmap.milestoneLinks(id); }
   hasInstructedMilestoneHistory(): boolean { return this.roadmap.hasInstructedMilestoneHistory(); }
+  hasInstructedImportHistory(): boolean { return this.roadmap.hasInstructedImportHistory(); }
   hasMilestoneState(): boolean { return this.roadmap.hasMilestoneState(); }
   roadmapIntegrity(): { milestones: number; links: number; digest: string } { return this.roadmap.roadmapIntegrity(); }
   updateMilestone(id: number, patch: MilestonePatch, revision: number, event: MilestoneHistoryEntry): Milestone { return this.roadmap.updateMilestone(id, patch, revision, event); }
-  linkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now()): Milestone { return this.roadmap.linkMilestone(id, kind, ref, by, revision, now); }
+  linkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now(), importLink = false): Milestone { return this.roadmap.linkMilestone(id, kind, ref, by, revision, now, importLink); }
   unlinkMilestone(id: number, kind: MilestoneLinkKind, ref: string, by: string, revision: number, now = Date.now()): Milestone { return this.roadmap.unlinkMilestone(id, kind, ref, by, revision, now); }
   addSuggestion(row: { kind: SuggestionItemKind; ref: string; milestone: number | null; proposal: { title: string; outcome: string } | null; citeMilestone: string | null; citeItem: string }, by: string, now = Date.now()): MilestoneSuggestion | undefined { return this.roadmap.addSuggestion(row, by, now); }
   suggestion(id: number): MilestoneSuggestion | undefined { return this.roadmap.suggestion(id); }
@@ -542,7 +548,7 @@ export class Board {
   hasPlannerState(): boolean { return this.roadmap.hasPlannerState(); }
   specAcceptanceCandidates(destination: number): { rows: SpecAcceptanceCandidate[]; complete: boolean } { return this.taskUpdate.specAcceptanceCandidates(destination); }
   updateWithSpecAcceptance(carry: SpecAcceptanceCommit, authority: typeof HOST_SPEC_ACCEPTANCE_CARRY, ...args: Parameters<Board["update"]>): Task { return this.taskUpdate.updateWithSpecAcceptance(carry, authority, ...args); }
-  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: Pick<HistoryEntry, "personStep" | "personStepSubject" | "invocation" | "plannerReason" | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "reviewContext" | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria" | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture" | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass" | keyof ReviewerHistory> = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION): Task { return this.taskUpdate.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority); }
+  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: Pick<HistoryEntry, "personStep" | "personStepSubject" | "invocation" | "plannerReason" | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "decline" | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "reviewContext" | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria" | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture" | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass" | keyof ReviewerHistory> = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION): Task { return this.taskUpdate.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority); }
   statusTasks(): Pick<Task, "id" | "state" | "owner" | "reviewer">[] { return this.status.statusTasks(); }
   peerTaskSignals(peer: string): Pick<Task, "state" | "signals">[] { return this.status.peerTaskSignals(peer); }
   taskPrivacySignals(ids: readonly number[]): Pick<Task, "id" | "signals">[] { return this.status.taskPrivacySignals(ids); }

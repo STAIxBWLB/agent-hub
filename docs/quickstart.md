@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.67.0
+bun add -g github:STAIxBWLB/agent-hub#v0.68.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -107,6 +107,18 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.68.0
+
+Run `ahub upgrade --to 0.68.0` in the project and verify the running version with `ahub status --json`. Nothing changes until you use something new. Upgrade staging now uses a hoisted Bun install, so a Bun configuration that selects the isolated linker no longer fails the dependency check.
+
+If the previous installation had a compiled check-path hook, a global install completed by upgrade recovery rebuilds it with the new CLI. A failed rebuild leaves the upgrade complete and the hook on source; `ahub recovery status` says so, and `ahub check-path --compile` retries. Compilation and recovery also remove trusted cache entries whose package root is gone. Tagged releases now attach verified macOS arm64 and Linux x64 hook programs with checksums. See [Edit conflicts](operations.md#edit-conflicts) and [Release hook assets](operations.md#release-hook-assets).
+
+Upgrade the hub before using the new CLI to apply an instructed GitHub milestone import (`ahub roadmap import-github --apply`). The milestone it creates and the links it adds record the peer that ran the instruction, under the new `roadmap_import_instructed` daemon feature. A 0.67.0 daemon cannot read those rows, and a downgrade does not rewrite them. Roll back to 0.67.0 only while the hub holds no instructed import row; recovery refuses a target without the feature while one is retained.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.68.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
+
+A project-scoped upgrade keeps the CLI on the hook's PATH, so a compiled check-path hook keeps working. Replacing that CLI by hand does not rebuild the hook: the old program no longer matches, and the hook falls back to source. After `bun add -g`, check `ahub version` from the hook's PATH and run `ahub check-path --compile`.
 
 ## Upgrading to 0.67.0
 

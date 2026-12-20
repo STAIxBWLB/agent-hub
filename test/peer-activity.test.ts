@@ -112,39 +112,67 @@ test("local worker publishes a kind from tool names only on a scripted turn", as
 });
 
 test("bus clears activity at idle, reset and replacement and ignores old-owner emissions", async () => {
-  const tracker = new PeerActivityTracker(), bus = new Bus({ batchMs: 0, activity: (id, kind) => tracker.observe(id, kind, () => false, 42) });
+  const tracker = new PeerActivityTracker(), bus = new Bus({ batchMs: 0, activity: (id, kind) => tracker.observe(id, kind, () => false, "turn-1") });
   const peer = new FixturePeer("fixture");
+  const seen = () => tracker.view(peer.id, () => false, "turn-1");
   bus.add(peer); await peer.deliver();
   peer.onActivity?.("shell");
-  expect(tracker.view(peer.id, () => false)).toEqual({ kind: "shell", since: 42 });
+  expect(seen()).toEqual({ kind: "shell", since: expect.any(Number), turn: "turn-1" });
   peer.idle();
-  expect(tracker.view(peer.id, () => false)).toBeUndefined();
+  expect(seen()).toBeUndefined();
   await peer.deliver(); peer.onActivity?.("files");
   peer.onDoing?.("reset");
-  expect(tracker.view(peer.id, () => false)).toBeUndefined();
+  expect(seen()).toBeUndefined();
   peer.onActivity?.("model");
   bus.resetLastDelivery(peer.id);
-  expect(tracker.view(peer.id, () => false)).toBeUndefined();
+  expect(seen()).toBeUndefined();
   peer.onActivity?.("memory");
   const replacement = new FixturePeer(peer.id);
   bus.add(replacement);
   peer.onActivity?.("network");
-  expect(tracker.view(peer.id, () => false)).toBeUndefined();
+  expect(seen()).toBeUndefined();
   await peer.stop(); await replacement.stop(); bus.closeJournal();
+});
+
+test("a new turn, a reconnect or a late event cannot inherit the previous turn's row", () => {
+  const tracker = new PeerActivityTracker();
+  tracker.observe("peer", "files", () => false, "turn-1");
+  expect(tracker.view("peer", () => false, "turn-2")).toBeUndefined();
+  expect(tracker.view("peer", () => false, undefined)).toBeUndefined();
+  expect(tracker.view("peer", () => false, "turn-1")?.kind).toBe("files");
+  tracker.observe("peer", "shell", () => false, "turn-2");
+  expect(tracker.view("peer", () => false, "turn-1")).toBeUndefined();
+  expect(tracker.view("peer", () => false, "turn-2")?.kind).toBe("shell");
+});
+
+test("an observation with no open turn leaves no row for the next turn to inherit", () => {
+  const tracker = new PeerActivityTracker();
+  tracker.observe("peer", "shell", () => false, undefined);
+  // No row exists at all, so no read — not even one that names no turn — can serve it.
+  expect(tracker.view("peer", () => false, "turn-2")).toBeUndefined();
+  expect(tracker.view("peer", () => false, undefined)).toBeUndefined();
+  tracker.observe("peer", "files", () => false, "turn-2");
+  expect(tracker.view("peer", () => false, "turn-2")?.kind).toBe("files");
+  // Between turns there is no row at all: a late observation drops the closed-out row instead of standing in for a turn.
+  tracker.observe("peer", "network", () => false, undefined);
+  expect(tracker.view("peer", () => false, "turn-2")).toBeUndefined();
+  tracker.observe("peer", "memory", () => false, "turn-2");
+  expect(tracker.view("peer", () => false, "turn-2")?.kind).toBe("memory");
 });
 
 test("activity privacy suppression is sticky until clear", () => {
   const tracker = new PeerActivityTracker();
-  tracker.observe("peer", "files", () => false);
-  expect(tracker.view("peer", () => true)).toBeUndefined();
-  tracker.observe("peer", "shell", () => false);
-  expect(tracker.view("peer", () => false)).toBeUndefined();
-  tracker.observe("peer", undefined, () => false);
-  tracker.observe("peer", "model", () => true);
-  expect(tracker.view("peer", () => false)).toBeUndefined();
-  tracker.observe("peer", undefined, () => false);
-  tracker.observe("peer", "network", () => false);
-  expect(tracker.view("peer", () => false)?.kind).toBe("network");
+  const turn = "turn-1";
+  tracker.observe("peer", "files", () => false, turn);
+  expect(tracker.view("peer", () => true, turn)).toBeUndefined();
+  tracker.observe("peer", "shell", () => false, turn);
+  expect(tracker.view("peer", () => false, turn)).toBeUndefined();
+  tracker.observe("peer", undefined, () => false, turn);
+  tracker.observe("peer", "model", () => true, turn);
+  expect(tracker.view("peer", () => false, turn)).toBeUndefined();
+  tracker.observe("peer", undefined, () => false, turn);
+  tracker.observe("peer", "network", () => false, turn);
+  expect(tracker.view("peer", () => false, turn)?.kind).toBe("network");
 });
 
 test("daemon exposes activity only on live console status and never records it in state", async () => {
@@ -185,4 +213,77 @@ test("daemon exposes activity only on live console status and never records it i
       expect(body.includes('"kind":"agents","since"'), file).toBe(false);
     }
   } finally { client.close(); board.close(); await daemon.stop(); rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test("the daemon binds activity to the turn that was open and keeps a paused turn's clocks (#2274)", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-peer-turn-"))), stateDir = join(cwd, ".agenthub/state");
+  gitProject(cwd);
+  const cfg = DEFAULT_CONFIG;
+  const daemon = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
+    config: { ...cfg, memory: { ...cfg.memory, enabled: false, native: false }, snapshots: { ...cfg.snapshots, enabled: false },
+      inference: { ...cfg.inference, enabled: false, triage: false }, pi: { ...cfg.pi, enabled: false, auto_start: false },
+      mlx: { ...cfg.mlx, enabled: false } } });
+  const client = await ControlClient.connect(stateDir, { role: "console" });
+  const peer = new FixturePeer("turn-fixture");
+  const row = async () => (await client.request({ t: "status" })).status.peers[peer.id];
+  try {
+    daemon.bus.add(peer); await peer.deliver();
+    peer.onActivity?.("shell");
+    const first = await row();
+    expect(first.state).toBe("busy");
+    expect(typeof first.turnStartedAt).toBe("number");
+    expect(first.activity).toEqual({ kind: "shell", since: expect.any(Number) });
+    // A pause shows the adapter's row as paused while its turn goes on, so the clocks follow the turn rather than the displayed state.
+    daemon.bus.pause(peer.id);
+    const paused = await row();
+    expect(paused.state).toBe("paused");
+    expect(paused.turnStartedAt).toBe(first.turnStartedAt);
+    expect(paused.activity).toEqual(first.activity);
+    daemon.bus.resume(peer.id);
+    // AC2: an observation that arrives with no open turn names no turn and leaves nothing behind, so the next turn inherits no activity.
+    peer.idle();
+    peer.onActivity?.("network");
+    await peer.deliver();
+    const next = await row();
+    expect(next.state).toBe("busy");
+    expect(typeof next.turnStartedAt).toBe("number");
+    expect(next.activity).toBeUndefined();
+    // The daemon forwards the open turn's id: an observation inside the new turn is recorded against that turn alone.
+    peer.onActivity?.("files");
+    expect((await row()).activity).toEqual({ kind: "files", since: expect.any(Number) });
+  } finally { client.close(); await daemon.stop(); rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test("an observation naming a stretch other than the open turn's is neither credited to it nor able to erase it (#2274)", async () => {
+  class StretchPeer extends FixturePeer { stretch = 0; override get busyGeneration(): number { return this.stretch; } }
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-peer-stretch-"))), stateDir = join(cwd, ".agenthub/state");
+  gitProject(cwd);
+  const cfg = DEFAULT_CONFIG;
+  const daemon = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
+    config: { ...cfg, memory: { ...cfg.memory, enabled: false, native: false }, snapshots: { ...cfg.snapshots, enabled: false },
+      inference: { ...cfg.inference, enabled: false, triage: false }, pi: { ...cfg.pi, enabled: false, auto_start: false },
+      mlx: { ...cfg.mlx, enabled: false } } });
+  const client = await ControlClient.connect(stateDir, { role: "console" });
+  const peer = new StretchPeer("stretch-fixture");
+  const row = async () => (await client.request({ t: "status" })).status.peers[peer.id];
+  try {
+    daemon.bus.add(peer); await peer.deliver();
+    // The peer moves on to another of its own busy stretches while this hub turn is still the open one, so a later frame from that stretch names a
+    // turn the hub does not have: it starts no row, rather than crediting the frame to the turn that happened to be open on receipt.
+    peer.stretch = 1;
+    peer.onActivity?.("files");
+    expect((await row()).activity).toBeUndefined();
+    peer.stretch = 0;
+    peer.onActivity?.("shell");
+    expect((await row()).activity).toEqual({ kind: "shell", since: expect.any(Number) });
+    // The same frame arriving against a turn that has already reported cannot erase what it reported: an observation of a closed turn is not news
+    // about the open one, and clearing the row would print `last activity unknown` for a turn the daemon did observe.
+    peer.stretch = 2;
+    peer.onActivity?.("files");
+    expect((await row()).activity).toEqual({ kind: "shell", since: expect.any(Number) });
+    // The fence is not a mute: a report naming the turn that is actually open is still recorded against it.
+    peer.stretch = 0;
+    peer.onActivity?.("network");
+    expect((await row()).activity).toEqual({ kind: "network", since: expect.any(Number) });
+  } finally { client.close(); await daemon.stop(); rmSync(cwd, { recursive: true, force: true }); }
 });

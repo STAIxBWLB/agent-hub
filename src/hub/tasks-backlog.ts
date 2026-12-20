@@ -37,6 +37,7 @@ interface BacklogHost {
   plannerBinding: Tasks["plannerBinding"];
   plannerPullRecord: Tasks["plannerPullRecord"];
   plannerRefusal: Tasks["plannerRefusal"];
+  reservationRefusal: Tasks["reservationRefusal"];
   planningAuthority: Tasks["planningAuthority"];
   planningRecorded: Tasks["planningRecorded"];
   prerequisiteOf: Tasks["prerequisiteOf"];
@@ -305,8 +306,9 @@ export class BacklogDomain {
           return !!competing && (competing.rank < order.rank || competing.rank === order.rank && competing.id < order.id);
         })) throw new PreEffectToolRefusal("a person's P0 backlog order is retained");
       }
-      if (task.reserved && this.host.excluded(task).includes(task.reserved)) throw new PreEffectToolRefusal(this.host.plannerRefusal(task));
-      const assignment = this.host.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? "owner" : undefined);
+      const manualCapacityPeer = by !== HUB && task.reserved ? task.reserved : undefined;
+      if (task.reserved && this.host.excluded(task, manualCapacityPeer).includes(task.reserved)) throw new PreEffectToolRefusal(this.host.plannerRefusal(task));
+      const assignment = this.host.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? "owner" : undefined, undefined, manualCapacityPeer);
       if (opts.candidate && this.unreservedOwner(task, opts.candidate) === opts.candidate) return { task, owner: opts.candidate };
       if (!assignment.owner || opts.candidate) {
         // #1430: an unreserved card names what routing refused instead of dropping it, and every pull refusal names the route out.
@@ -502,7 +504,8 @@ export class BacklogDomain {
         if (patch.reserved && !definitionOf(patch.reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(patch.reserved) && !classPolicy(this.d.routing(), task.class)?.peers.includes(patch.reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer");
         if (patch.reserved && !this.d.bus.isRostered(patch.reserved)) throw new PreEffectToolRefusal("reserved owner is off roster");
         // #531 D3: a reservation for a peer routing leaves out for good could never be honoured. Say so, and who can lift it.
-        if (patch.reserved && this.host.excluded(task).includes(patch.reserved)) throw new PreEffectToolRefusal(`${patch.reserved} is excluded from this task (it declined it or was escalated away from it for good); a reservation for it can never be honoured. Only a person's ahub task assign lifts the exclusion`);
+        const refusal = patch.reserved && this.host.reservationRefusal(task, patch.reserved);
+        if (refusal) throw new PreEffectToolRefusal(`${refusal} Check the reservation with hub_task_show.`);
         if (patch.reserved) this.host.requireCapabilities(task, patch.reserved);
         const rows = new Map(this.d.board.list().map(row => [row.id, row]));
         const pending = [...(patch.deps ?? task.deps ?? [])], seen = new Set<number>();

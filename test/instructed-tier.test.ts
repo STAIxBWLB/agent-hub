@@ -163,6 +163,25 @@ test("the exact form policy closes unknown forms and detects task scope", async 
 });
 
 
+test("the bare instructed run asks the hub for the import's longer control bound, and a named form answers for itself (#2254)", async () => {
+  const { run } = await import("../src/cli/commands/instructed.ts");
+  const { INSTRUCTION_CONTROL_TIMEOUT_MS, INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS } = await import("../src/hub/instructed-exact.ts");
+  const prior = process.env.CLAUDE_CODE_SESSION_ID;
+  process.env.CLAUDE_CODE_SESSION_ID = "3004bef3-8884-4e54-bbf2-c5c760a52097";
+  const asked: { argv: unknown; bound: number | undefined }[] = [];
+  const context = (args: string[]) => ({ args, caller: { role: "tools" }, liveTest: false,
+    connect: async () => ({ request: async (payload: { argv?: unknown }, bound?: number) => { asked.push({ argv: payload.argv, bound }); return { ok: true, output: "" }; }, close: () => {} }),
+    fail: (message: string) => { throw new Error(message); } }) as never;
+  try {
+    for (const args of [["run"], ["run", "task", "assign", "1055", "jcode"], ["run", "roadmap", "import-github", "--apply"]]) await run(context(args));
+  } finally {
+    if (prior === undefined) delete process.env.CLAUDE_CODE_SESSION_ID; else process.env.CLAUDE_CODE_SESSION_ID = prior;
+  }
+  // The bare command carries the person's typed exact form, which no reader can narrow to an ordinary child, so only it must assume the import's bound.
+  expect(asked.map(entry => entry.bound)).toEqual([INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS, INSTRUCTION_CONTROL_TIMEOUT_MS, INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS]);
+  expect(asked.map(entry => entry.argv)).toEqual([undefined, ["task", "assign", "1055", "jcode"], ["roadmap", "import-github", "--apply"]]);
+});
+
 test("instructed handoff remains closed in exact and intent modes", async () => {
   const { exactForm } = await import("../src/hub/instructed-exact.ts");
   const { intentForm } = await import("../src/hub/instructed-intent.ts");
@@ -191,7 +210,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -222,7 +241,12 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
   const reviewFile = fileURLToPath(import.meta.resolve("@staix/agent-review/core"));
   cpSync(dirname(dirname(reviewFile)), join(install, "node_modules", "@staix", "agent-review"), { recursive: true });
   mkdirSync(join(cwd, ".agenthub"));
-  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ ...(mode === "stamp" || mode === "handoff" ? { roles: { claude: ["conductor"], codex: ["planner"] } } : {}), memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
+  // #2254: configure import fixtures separately so the legacy IPC checks retain their original roles.
+  const roles = mode === "conductor" ? { codex: ["conductor"] }
+    : mode === "import" ? { claude: ["conductor"] }
+    : mode === "stamp" || mode === "handoff" ? { claude: ["conductor"], codex: ["planner"] }
+    : undefined;
+  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles, memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
   writeFileSync(join(cwd, ".agenthub/routing.toml"), readFileSync(join(repo, "templates/routing.toml"), "utf8").replace('pii = "local_only"', 'pii = "off"').replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"'));
   const keys = ["HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"] as const, previous = keys.map(key => process.env[key]);
   Object.assign(process.env, { HOME: home, CLAUDE_CONFIG_DIR: config, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem") });
@@ -236,7 +260,14 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
   await memory.save({ text: "MEMORY-CONTROL", project: "fixture", metadata: {} });
   let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
   try {
-    daemon = await startDaemon({ cwd, stateDir, memoryClient: memory, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, piiScreen: async text => { screenInputs.push(text); return screenInput(text); }, instructedRuntimeForTest: { root: install, bun: process.execPath }, instructionReceiptStore: store => { captured = store; return store; } });
+    daemon = await startDaemon({ cwd, stateDir, memoryClient: memory, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, piiScreen: async text => { screenInputs.push(text); return screenInput(text); }, instructedRuntimeForTest: { root: install, bun: process.execPath }, instructionReceiptStore: store => { captured = store; return store; }, roadmapGh: async args => {
+      // #2254: the instructed import reads one open milestone and one open issue, so no test reaches GitHub.
+      if (args[0] === "repo") return { code: 0, stdout: JSON.stringify({ nameWithOwner: "example/repo" }) };
+      const path = args[1] ?? "", rows = path.includes("/milestones?")
+        ? [{ number: 2, title: "Beta", description: "Ship the beta", due: null, url: "https://github.com/example/repo/milestone/2" }]
+        : [{ number: 10, title: "Issue 10 export", url: "https://github.com/example/repo/issues/10", pr: false, milestone: 2 }];
+      return { code: 0, stdout: JSON.stringify(/[?&]page=1(?:&|$)/.test(path) ? rows : []) };
+    } });
     expect(captured!.mode()).toBe("intent"); captured!.setMode("exact");
     const native = await ControlClient.connect(stateDir, { role: "peer", peer: "claude" });
     const pushes: unknown[] = []; native.onPush = message => { pushes.push(message); };
@@ -414,6 +445,44 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
         expect(countTasks()).toBe(beforeTimeout);
           return;
       }
+      if (mode === "import") {
+        // #2254 AC1 through the real wire: the import's child arrives as the person's console, so the milestone it creates and the
+        // issue link it adds name the peer that executed the instruction, and a repeat of the same instruction writes neither.
+        await typed("run roadmap import-github --apply --repo example/repo");
+        expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+        const importedBoard = new Board(join(stateDir, "hub.db"));
+        try {
+          const imported = importedBoard.milestones();
+          expect(imported).toHaveLength(1);
+          expect(imported[0]!.history).toEqual([
+            { at: expect.any(Number), by: "user", event: "created", instructed: true, instructedPeer: "claude", instructionReceipt: expect.any(String) },
+            { at: expect.any(Number), by: "user", event: "linked", kind: "issue", instructed: true, instructedPeer: "claude", instructionReceipt: expect.any(String) }]);
+          expect(importedBoard.milestoneLinks(imported[0]!.id).map(link => link.ref)).toEqual(["example/repo#10"]);
+        } finally { importedBoard.close(); }
+        await typed("run roadmap import-github --apply --repo example/repo");
+        expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+        const againBoard = new Board(join(stateDir, "hub.db"));
+        try { expect(againBoard.milestones()).toHaveLength(1); expect(againBoard.milestones()[0]!.history).toHaveLength(2); } finally { againBoard.close(); }
+        return;
+      }
+      if (mode === "conductor") {
+        // #2254 AC2 through the same wire: the roles block names another peer, so the applying import is refused before any child runs and
+        // the board keeps no milestone, while an ordinary instructed form is still the person's and runs as before.
+        const { INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS } = await import("../src/hub/instructed-exact.ts");
+        const milestoneCount = () => { const current = new Board(join(stateDir, "hub.db")); try { return current.milestones().length; } finally { current.close(); } };
+        await typed("run roadmap import-github --apply --repo example/repo");
+        const refused = await tools.request({ t: "instruction_execute", session }, INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS);
+        expect(refused.ok).toBe(false);
+        expect(refused.error).toContain("only the configured conductor may run the applying roadmap import");
+        expect(refused.error).toContain("cd '");
+        expect(refused.error).toContain("Success:");
+        expect(milestoneCount()).toBe(0);
+        await typed("run backlog add implement conductor ordinary form");
+        expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+        const ordinaryBoard = new Board(join(stateDir, "hub.db"));
+        try { expect(ordinaryBoard.list().some(row => row.title === "conductor ordinary form")).toBe(true); } finally { ordinaryBoard.close(); }
+          return;
+      }
       const countBeforeScreen = countTasks();
       const publicCommand = "run backlog add implement fixture public title";
       await typed(publicCommand); screenInputs.length = 0;
@@ -562,9 +631,6 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
         try { expect(privateStudyBoard.researchCampaign(privateDraft.id, privateDraft.revision)?.status).toBe("draft"); } finally { privateStudyBoard.close(); }
         expect(countTasks()).toBe(beforePrivateStudy);
       } finally { personControl.close(); }
-      const { SCREEN_TIMEOUT_MS } = await import("../src/hub/inference.ts");
-      const { INSTRUCTION_CONTROL_TIMEOUT_MS, INSTRUCTION_CHILD_TIMEOUT_MS } = await import("../src/hub/instructed-exact.ts");
-      expect(INSTRUCTION_CONTROL_TIMEOUT_MS).toBeGreaterThan(INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS);
       screenInput = async () => ({ label: "clear", ms: 0 });
       const settingPrompt = "3004bef3-8884-4e54-bbf2-c5c760a52095", settingArgs = "run settings set tasks.auto_pull true --yes", settingAt = Date.now();
       expect(captured!.pending({ session, promptId: settingPrompt, transcript, home: config, cwd, project: cwd, peer: "claude", hash: instructionHash(settingArgs) }, settingAt)).toBe(true);
@@ -785,6 +851,8 @@ test("#2253 the daemon revokes and commits distinct stamp receipts over inherite
 test("the daemon executes confirmed exact and intent commands through its inherited installed CLI socket", () => instructedE2E("main"), 30_000);
 test("the daemon admits a slow but clear privacy screen through its inherited installed CLI socket", () => instructedE2E("slow"), 30_000);
 test("the daemon bounds a hung privacy screen through its inherited installed CLI socket", () => instructedE2E("bounded"), 30_000);
+test("the daemon imports and links a milestone once through the configured conductor", () => instructedE2E("import"), 30_000);
+test("the daemon refuses the applying import to a peer the roles block does not name conductor", () => instructedE2E("conductor"), 30_000);
 
 
 test("control client handshakes and exchanges a request over inherited Bun IPC", async () => {

@@ -2024,7 +2024,18 @@ A machine-local boolean `action_policy.floor` (default false, registered, applie
   program itself it runs the source. The answer, exit code and audit rows equal
   the source hook's. Building needs Bun 1.5.0 or later. See
   [Edit conflicts](../operations.md#edit-conflicts) for recompiling with the CLI
-  on PATH and removing cached programs.
+  on PATH and removing cached programs. A verified global recovery install
+  invokes the new CLI's compile command if the previous CLI had a compiled hook.
+  Recovery records a source-fallback notice when the build fails and completes
+  the upgrade. Compile and global recovery prune cache keys recorded with a
+  missing package root, after rechecking ownership and links under the key's
+  exclusive claim (Refs #2356). Tagged release jobs compile the installed
+  package on macOS arm64 and Linux x64 with the pinned Bun, then check the
+  artifact in a second installed root after removing the producer. The
+  GitHub release job verifies both checksum pairs and manifest bindings
+  before attaching them. The
+  [release hook asset contract](../operations.md#release-hook-assets)
+  defines names, compatibility and recovery (Refs #2347).
 - After review: a turn's touches leave out files an overlapping turn of another
   peer changed (#33's `Turns.overlapping`), and none are recorded while such a
   turn's changes are unknown; detection runs after the `turn_end` event; the
@@ -3026,16 +3037,24 @@ task list polling does not. `hub_status` stays conductor-only.
   clears an agent's reservation, so a later reroute does not hand the task to
   the agent's choice; the conductor's and a proposer's assigns respect the
   exclusions and keep the reservation.
-- A capacity decline is not a lasting exclusion (#531): `hub_task_decline` with
-  `capacity: true` says the owner has no room right now. Its history entry
-  records `from` and `capacity: true`, `excluded()` skips it, and the owner is
-  left out of that move's own reroute only, like the budget relay and the idle
-  sweep, so a later reroute or planner pull may offer the task to it again from
-  its reservation. Entries without the field, all older rows included, read as
-  refusals. A planner pull that finds no owner names the cause (the peers a
-  lasting exclusion keeps out, a peer at its WIP limit with wip/limit, a held
-  queue, needs_review), by peer id and count only, and `hub_backlog_plan`
-  refuses a reservation for a peer `excluded()` returns for that task.
+- `hub_task_decline` records the declining peer. Classified declines also
+  record the task incarnation and supplied class (#531, #2308). `excluded()` reconstructs each peer's holds independently.
+  Unclassified, `capability` and `stale` declines are lasting. An `order` hold
+  clears when all named tasks are approved or cancelled or the planner changes
+  priority, rank, dependencies or planned start. Missing tasks remain unsettled.
+- `capacity: true` maps to the `capacity` class. History records the substantive
+  plan and the identities of the peer's other accepted tasks. An automatic
+  offer requires a material plan change or a recorded task leaving that load.
+  With an empty list the board records the peer's departure counter in the
+  same transaction, after the decline. A later departure of accepted work for
+  that peer allows a fresh check. Idle, restart and an untouched return alone
+  preserve the hold. All offers still pass the WIP and eligibility checks.
+  Legacy boolean-only capacity rows keep their temporary behavior.
+- A planner pull with no owner names the cause by peer id and count only,
+  including temporary and lasting exclusions, WIP limits, held queues and
+  needs_review. Backlog planning and untouched returns may reserve a peer
+  with a capacity hold. A manual pull can honor that reservation. Automatic
+  selectors wait for the hold to clear and preserve the reservation.
 - A named candidate list (console or conductor assign, escalation, budget
   relay, the idle sweep's auto-reassignment of its suggestion) replaces the
   reservation; the idle sweep's step-3 suggestion itself is an `assign()`
@@ -6569,6 +6588,7 @@ Plan of record: ai-workspace#60 decision 8. `classifyPeerCommand` (`src/cli/iden
 - With automatic sweep reassignment on, a continuously offline owner enters the unaccepted offer ladder after a full window offline. Step three uses existing routing to move the offer. Accepted work stays assigned and produces one conductor and console notice per stall. Budget-paused owners retain the existing sweep behavior.
 
 - **The conductor** runs `board import`, `intake approve`, `schedule run|pause|resume` and `goal link` through their own daemon request, which calls `admitOperational` (role recheck, one `agent_cli` row) before Tasks sees it; Tasks admits the person or the admitted conductor (`TasksDeps.operational`) and records the conductor as actor. `research backfill`, `bench run` (its tasks proposed as the conductor) and `source add` run in the CLI, so the `admit` handshake is their one audit row, sent only after the CLI has checked their arguments. A native launcher with `cli.authority: "person"` starts through `hub_peer_start`, which needs `conductorStartable`.
+- **Exact conductor instruction (#2252)** permits cancellation of another owner's unheld task without execution evidence or appending a research label to their current approved task. The host rechecks the single-use receipt, actor, task and authority at the write. The history or label names the conductor. Native permissions stay unchanged.
 - **Any agent, on its own task:** `task cancel` through the unchanged `Tasks.cancel` rule of `hub_task_cancel`; `task role` when it owns the task and the task is not in review; `task label` when it owns the task (`task_label_check`), with `by` on the research record, where a person's label for the same record always wins and an agent's counts only without one; `ahub deliverables` filtered by `taskShowAllowed`, the rule `hub_task_show` uses, before any file is read.
 
 ## Operational constants settings mechanism (issue #489 H1)
