@@ -118,6 +118,8 @@ Upgrade the hub before using the new CLI to apply an instructed GitHub milestone
 
 `ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.68.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
+A project-scoped upgrade and a manual CLI install do not rebuild a compiled check-path hook. The old program no longer matches the new CLI, so the hook falls back to source. After the CLI update, check `ahub version` from the hook's PATH and run `ahub check-path --compile`.
+
 ## Upgrading to 0.67.0
 
 **Install Bun 1.5.0 or newer on each host first.** Check `bun --version` in the environment that starts the hub. Run `ahub upgrade --to 0.67.0` in the project and verify the running version with `ahub status --json`. Upgrade the hub before switching the CLI. A 0.67.0 CLI connected to a 0.66.0 hub refuses instructed SDLC steps that require the new `sdlc_person_steps` feature. A person at the console can still use the older task operations.

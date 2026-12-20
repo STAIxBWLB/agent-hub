@@ -4750,7 +4750,17 @@ Through 2026-12-20, the default accepted window is 16–17. Protocol 15 or older
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.67.x, N-1 is 0.66.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.68.x, N-1 is 0.67.0,
+the latest published patch of 0.67.x. Both declare `@staix/agent-mem`
+`>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Both use protocol 17 with
+descriptor floor 16 and the same memory formats and MCP tool names.
+The new daemon adds `roadmap_import_instructed` for milestones and links
+written by an instructed GitHub import. Upgrade the hub before applying one
+with the new CLI. A 0.67.0 daemon cannot read those rows, so recovery refuses
+a rollback to 0.67.0 while one is retained. See the
+[upgrade notes](quickstart.md#upgrading-to-0680).
+
+For 0.67.x, N-1 is 0.66.0,
 the latest published patch of 0.66.x. Both declare `@staix/agent-mem`
 `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Both use protocol 17 with
 descriptor floor 16 and the same memory formats and MCP tool names.
