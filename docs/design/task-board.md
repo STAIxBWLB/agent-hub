@@ -293,9 +293,14 @@ The source must be an older cancelled local task whose entire `supersededBy` equ
 The person or the single current configured, rostered conductor can run
 `ahub sdlc adopt-merge <task> --pr <n>` for an active task. `Tasks.adoptMerge`
 binds a missing PR from the explicit command in the established task repository
-(and refuses conflicting bindings), requires a merged PR at the task's last
-recorded full head, green configured required checks at that head and no open
-Important finding. Complete known-zero review threads and pending requests are
+only at the task's last recorded full head. For an already linked PR, it can
+also adopt the merged PR's head when that full SHA was recorded in the PR
+receipt or the complete GitHub PR commit list includes the task's earlier
+head (#2343). The stored adoption head binds the settled lifecycle view and
+later cost readback. The owner's filed head remains available in the task
+refs. Configured checks must be green at
+the adopted head. Open Important findings at the earlier or adopted head
+block adoption. Complete known-zero review threads and pending requests are
 also required, and an explicit change request refuses. No GitHub approving
 verdict is invented or required. One capped GraphQL snapshot supplies the
 head-commit checks and review coverage; incomplete coverage refuses. Unknown

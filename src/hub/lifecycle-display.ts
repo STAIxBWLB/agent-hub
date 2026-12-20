@@ -14,6 +14,7 @@ export function lifecycleDisplay(task: DisplayTask, receipt: SdlcReceipt | undef
     ?? (task.reviewRequired ? undefined : task.latestHead);
   const records = [receipt?.merge, receipt?.mergeReadback].filter((row): row is MergeRecord | ReadbackMergeRecord => row !== undefined);
   const merged = records.filter(row => row.state === "merged");
+  const adoptedFromHead = task.adopted ? receipt?.mergeReadback?.adoptedFromHead : undefined;
   const identity = receipt && repoName(receipt.repo) && typeof receipt.pr === "number" && Number.isSafeInteger(receipt.pr) && receipt.pr > 0
     && (receipt.head === undefined || receipt.head === approvedHead)
     // Adoption preserves earlier local and reviewer observations as history. Only its observed head and readback bind the merge.
@@ -22,7 +23,9 @@ export function lifecycleDisplay(task: DisplayTask, receipt: SdlcReceipt | undef
         && (receipt.localHead === undefined || receipt.localHead === approvedHead))
     && (!live || live.state === "MERGED" && live.head === approvedHead && (!live.mergeCommit || fullHead(live.mergeCommit)
       && merged.every(row => !row.mergeCommit || row.mergeCommit === live.mergeCommit)))
-    && fullHead(approvedHead) && (task.latestHead === undefined || task.latestHead === approvedHead)
+    && fullHead(approvedHead) && (adoptedFromHead === undefined
+      ? task.latestHead === undefined || task.latestHead === approvedHead
+      : fullHead(adoptedFromHead) && task.latestHead === adoptedFromHead)
     && records.every(row => repoName(row.repo) && row.repo.toLowerCase() === receipt.repo!.toLowerCase() && row.pr === receipt.pr && row.head === approvedHead
       && Number.isSafeInteger(row.at) && row.at > 0 && (row.mergeCommit === undefined || fullHead(row.mergeCommit)))
     && merged.length > 0 && merged.length === records.length && new Set(merged.flatMap(row => row.mergeCommit ? [row.mergeCommit] : [])).size <= 1;

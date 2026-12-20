@@ -10,6 +10,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - An exact instruction in the configured conductor's managed session can cancel another owner's unheld task without recorded work or label their current approved task. The history or research label names the conductor (#2252).
 - After a managed commit, a Pi or local owner can see a bounded explanation when a hub guard refuses completion. The hub rechecks ownership and privacy at refusal. If it cannot verify both, Pi withholds the detail and the local model gets only fixed wording. The log keeps the cause code (hub task 1636, Refs #2295).
 - A planner review now remains valid when the hub or a planner pulls a card or the hub returns it untouched after a capacity decline. Explicit reservation edits still need a new review (hub task 1656, Refs #2288).
+- Adopt an already linked squash-merged PR when its final head was recorded against that PR or GitHub confirms the task's earlier head is in its commit history (Refs #2343).
 
 ## 0.68.0
 
