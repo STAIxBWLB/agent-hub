@@ -17,6 +17,7 @@ import type { RoomCommands } from "../../rooms/commands.ts";
 import type { RoomPreview } from "../../rooms/commands.ts";
 import type { SettingRow } from "../settings.ts";
 import type { SpecTaskInspector } from "../specs-task.ts";
+import type { SpecsStatusRunner } from "../specs-status-worker.ts";
 import type { StartMode } from "../start-mode.ts";
 import type { TerminalLaunches } from "../terminal-launch.ts";
 import type { UsageRollup } from "../usage-rollup.ts";
@@ -258,6 +259,7 @@ export interface DaemonScope {
   readonly sourceReadCurrent: (by: PeerId, inProcess: boolean, piiTurn: boolean) => () => boolean;
   readonly sourceRegistry: SourceRegistry;
   readonly specState: { available: boolean; reason?: string; };
+  readonly specsStatus: SpecsStatusRunner;
   readonly staleness: () => (about: readonly string[]) => boolean;
   readonly startupSpecPending: () => boolean;
   readonly stop: () => Promise<void>;

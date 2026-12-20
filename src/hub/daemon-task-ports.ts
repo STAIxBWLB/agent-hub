@@ -7,6 +7,7 @@ import { type ContainerRunner, type RunnerState } from "./check-runner.ts";
 import { join } from "node:path";
 import { type QuestionStore } from "./questions.ts";
 import { SpecTaskInspector } from "./specs-task.ts";
+import { startSpecsStatusWorker } from "./specs-status-worker.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { type SandboxNetwork } from "../local/sandbox.ts";
 import { createLiveGuidanceProbeLocalAdapter } from "../adapters/local-probe.ts";
@@ -137,6 +138,8 @@ export function createDaemonTaskPorts(scope: DaemonTaskPortsScope) {
     && left.executionRoot === right.executionRoot && left.verifiedRoot === right.verifiedRoot && left.owner === right.owner && left.attached === right.attached
     && left.cwd === right.cwd && left.socket === right.socket && left.launchId === right.launchId && left.generation === right.generation && left.repo === right.repo;
   const projectSpecs = specInspectorAt(scope.opts.cwd);
+  // #2369: the live inspection behind `status` runs here, off the loop; the fixture gate reaches it from the host options.
+  const specsStatus = startSpecsStatusWorker(scope.opts.specsStatusWorker);
   let specsMissingBlockHintShown = false;
   let releaseReportPolicy: ((head: string, repo: string) => ReleaseReportPolicy | undefined) | undefined;
   let questionStore!: QuestionStore;
@@ -165,6 +168,7 @@ export function createDaemonTaskPorts(scope: DaemonTaskPortsScope) {
     specInspectorAt,
     sameSpecRoot,
     projectSpecs,
+    specsStatus,
     get releaseReportPolicy() { return releaseReportPolicy; },
     set releaseReportPolicy(value: typeof releaseReportPolicy) { releaseReportPolicy = value; },
     refreshRunner,

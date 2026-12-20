@@ -7,6 +7,7 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { parseSpecsConfig, SpecsEngine } from "../src/hub/specs.ts";
 import { SpecTaskInspector } from "../src/hub/specs-task.ts";
+import { startSpecsStatusWorker } from "../src/hub/specs-status-worker.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { USER } from "../src/hub/envelope.ts";
@@ -238,3 +239,57 @@ test("#2113 the state key moves with a commit, a staged change and the specs con
   const outside = realPath(mkdtempSync(join(tmpdir(), "ahub-spec-nogit-"))); roots.push(outside);
   expect(new SpecTaskInspector(outside, () => parseSpecsConfig({ enabled: true })).stateKey()).toBeUndefined();
 });
+
+async function entered(gate: Int32Array) {
+  for (let waited = 0; Atomics.load(gate, 0) === 0; waited += 5) {
+    if (waited > 10_000) throw new Error("the fixture worker never entered its inspection");
+    await Bun.sleep(5);
+  }
+}
+
+test("#2369 a live read holds the caller's loop, and the worker path leaves it free", async () => {
+  const { root, git, spec } = repo();
+  writeFileSync(join(root, "bus.md"), spec()); git("add", "."); git("commit", "-qm", "live design");
+  const config = parseSpecsConfig(undefined), request = { root, config, generation: 1 };
+
+  // The read this change moves off the loop: a due timer cannot fire while it runs. Nothing yields between arming the
+  // timer and the read, so the count is zero whatever the machine does.
+  let blockedTicks = 0;
+  const blocked = setInterval(() => { blockedTicks += 1; }, 1);
+  expect(new SpecTaskInspector(root, () => config).status()).toMatchObject({ specCount: 1 });
+  clearInterval(blocked);
+  expect(blockedTicks).toBe(0);
+
+  // The same read through the runner, held inside its worker by the trusted gate: the loop keeps turning.
+  const gate = new SharedArrayBuffer(8), cells = new Int32Array(gate);
+  const runner = startSpecsStatusWorker({ gate });
+  try {
+    let ticks = 0;
+    const ticker = setInterval(() => { ticks += 1; }, 1);
+    const held = runner.status(request, { current: () => true });
+    await entered(cells);
+    const observed = ticks;
+    Atomics.store(cells, 1, 1); Atomics.notify(cells, 1);
+    const outcome = await held;
+    clearInterval(ticker);
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.reply.status).toMatchObject({ specCount: 1, errors: 0 });
+    expect(observed).toBeGreaterThan(0);
+  } finally { await runner.stop(); }
+}, 20_000);
+
+test("#2369 every read sees the live tree: an unstaged source edit stales the next reply", async () => {
+  const { root, git, spec } = repo();
+  writeFileSync(join(root, "bus.md"), spec()); git("add", "."); git("commit", "-qm", "verified design");
+  const config = parseSpecsConfig(undefined), request = { root, config, generation: 1 };
+  const runner = startSpecsStatusWorker();
+  try {
+    const first = await runner.status(request, { current: () => true });
+    expect(first.ok && first.reply.status).toMatchObject({ specCount: 1, stale: 0 });
+    writeFileSync(join(root, "src/bus.ts"), "export const bus = 2;\n"); // unstaged: no index, no HEAD
+    const second = await runner.status(request, { current: () => true });
+    expect(second.ok && second.reply.status).toMatchObject({ specCount: 1, stale: 1 });
+    // The worker's read is the inspector's own read, not a cached summary of it.
+    expect(new SpecTaskInspector(root, () => config).status()).toMatchObject({ specCount: 1, stale: 1 });
+  } finally { await runner.stop(); }
+}, 20_000);

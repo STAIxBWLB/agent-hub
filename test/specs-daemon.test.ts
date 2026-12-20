@@ -8,6 +8,9 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
+import { parseSpecsConfig } from "../src/hub/specs.ts";
+import type { SpecsStatusWorkerOptions } from "../src/hub/specs-status-worker.ts";
+import { SpecTaskInspector } from "../src/hub/specs-task.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
@@ -15,7 +18,17 @@ afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await
 const quote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 const fakePiiScreen = async () => ({ label: "clear" as const, ms: 0 });
 
-async function project(extraSpecs = 0, includeSpecs = true, review: "require" | "report" = "require") {
+/** The worker fixture gates: cell 0 counts inspections that entered, cell 1 releases every one of them. */
+async function entered(gate: Int32Array, count: number): Promise<void> {
+  while (Atomics.load(gate, 0) < count) {
+    const wait = Atomics.waitAsync(gate, 0, Atomics.load(gate, 0));
+    if (wait.async) await wait.value;
+  }
+  expect(Atomics.load(gate, 0)).toBeGreaterThanOrEqual(count);
+}
+const release = (gate: Int32Array) => { Atomics.store(gate, 1, 1); Atomics.notify(gate, 1); };
+
+async function project(extraSpecs = 0, includeSpecs = true, review: "require" | "report" = "require", specsStatusWorker?: SpecsStatusWorkerOptions) {
   const home = mkdtempSync(join(tmpdir(), "ahub-specs-daemon-")), projectRoot = join(home, "project"), stateDir = join(home, "state"), bin = join(home, "bin");
   mkdirSync(projectRoot, { recursive: true });
   const root = realPath(projectRoot);
@@ -72,12 +85,12 @@ async function project(extraSpecs = 0, includeSpecs = true, review: "require" | 
   process.env.PATH = `${bin}:${previousPath ?? ""}`;
   const warmed = Bun.spawnSync([ripwire, "--version"], { cwd: root, stdout: "pipe", stderr: "pipe" });
   if (warmed.exitCode !== 0) throw new Error("fake ripwire warm-up failed");
-  daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, piiScreen: fakePiiScreen });
+  daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, piiScreen: fakePiiScreen, ...(specsStatusWorker ? { specsStatusWorker } : {}) });
   const connect = async (role: "console" | "tools", peer?: string) => {
     const client = await ControlClient.connect(stateDir, { role, ...(peer ? { peer } : {}), projectRoot: root });
     clients.push(client); return client;
   };
-  return { home, root, stateDir, sharedConfig, sharedBytes: readFileSync(sharedConfig, "utf8"), head, connect };
+  return { home, root, stateDir, sharedConfig, sharedBytes: readFileSync(sharedConfig, "utf8"), head, connect, git };
 }
 
 test("daemon control tools expose specs, require acknowledgements, and keep status opt-in", async () => {
@@ -182,3 +195,117 @@ test("#2253 a console or tools socket cannot authorize or commit a stamp", async
   }
   expect(readFileSync(spec)).toEqual(before);
 });
+
+test("#2369 a held spec inspection leaves the daemon answering, and its request gets exactly one reply", async () => {
+  const gate = new Int32Array(new SharedArrayBuffer(8));
+  const f = await project(0, true, "require", { gate: gate.buffer as SharedArrayBuffer }), person = await f.connect("console");
+  // A quiet status that returns while the gate is untouched proves the hub is past its startup probes: the
+  // inspection below is the only one that can enter the worker.
+  expect((await person.request({ t: "status" })).status).not.toHaveProperty("specs");
+  expect(Atomics.load(gate, 0)).toBe(0);
+  const held = 9_001, frames: { rid?: number; t?: string; status?: { specs?: { specCount?: number; missingBlockHint?: boolean } } }[] = [];
+  const answered = new Promise<(typeof frames)[number]>(resolve => {
+    person.onPush = (msg: (typeof frames)[number]) => { frames.push(msg); if (msg.rid === held) resolve(msg); };
+  });
+  person.send({ t: "status", specs: true, rid: held });
+  await entered(gate, 1);
+  // A second client's hello and plain status both complete while the first inspection is still held in the worker.
+  const peer = await f.connect("tools", "codex");
+  expect((await peer.request({ t: "status" })).status).not.toHaveProperty("specs");
+  expect(Atomics.load(gate, 0)).toBe(1); // the plain status launched no inspection of its own
+  release(gate);
+  const reply = await answered;
+  expect(reply.t).toBe("status");
+  expect(reply.status?.specs).toMatchObject({ specCount: 3, missingBlockHint: true });
+  // A later answer on the same socket settles the count: a second reply to the held request would have been sent first.
+  expect((await person.request({ t: "status" })).status).not.toHaveProperty("specs");
+  expect(frames.filter(frame => frame.rid === held)).toHaveLength(1);
+}, 20_000);
+
+test("#2369 a status read matches a fresh check after unstaged, staged, HEAD and configuration edits", async () => {
+  const f = await project(0, true, "report"), person = await f.connect("console");
+  let config = parseSpecsConfig({ enabled: true, review: "report" });
+  // What the reply says and what a fresh inspector of the same tree says are one and the same answer, arm by arm.
+  const parity = async (arm: string) => {
+    const fresh = new SpecTaskInspector(f.root, () => config).status();
+    if (!fresh) throw new Error(`the ${arm} fixture tree must yield a specs status`);
+    const specs = (await person.request({ t: "status", specs: true })).status.specs;
+    expect({ arm, ...specs }).toMatchObject({ arm, ...fresh });
+    return fresh;
+  };
+  await parity("baseline");
+  const routing = join(f.root, "docs", "design", "routing.md"), frontmatter = ["---", "id: routing", "type: module", "title: Routing", "parent: architecture", "status: active"];
+  writeFileSync(routing, [...frontmatter, "---", "", "Fixture routing.", ""].join("\n"));
+  await parity("unstaged spec edit");
+  // An unsafe paths entry is an inspection result like any other, so it crosses the worker boundary intact.
+  writeFileSync(routing, [...frontmatter, "paths:", "  - ../outside/secret.ts", "---", "", "Fixture routing.", ""].join("\n"));
+  expect((await parity("unstaged unsafe path"))?.errors).toBeGreaterThan(0);
+  f.git("add", "docs/design/routing.md");
+  await parity("staged spec edit");
+  f.git("commit", "-qm", "add the routing design");
+  await parity("HEAD moved");
+  expect((await person.request({ t: "settings_set", key: "specs.review", value: "require" })).ok).toBe(true);
+  config = parseSpecsConfig({ enabled: true, review: "require" });
+  await parity("configuration edit");
+}, 20_000);
+
+test("#2369 a configuration edit mid-inspection answers changed instead of a stale read", async () => {
+  const gate = new Int32Array(new SharedArrayBuffer(8));
+  const f = await project(0, true, "report", { gate: gate.buffer as SharedArrayBuffer }), person = await f.connect("console");
+  expect((await person.request({ t: "status" })).status).not.toHaveProperty("specs");
+  const held = 9_002, frames: { rid?: number; t?: string; status?: { specs?: unknown; specsUnavailable?: string } }[] = [];
+  const answered = new Promise<(typeof frames)[number]>(resolve => {
+    person.onPush = (msg: (typeof frames)[number]) => { frames.push(msg); if (msg.rid === held) resolve(msg); };
+  });
+  person.send({ t: "status", specs: true, rid: held });
+  await entered(gate, 1);
+  expect((await person.request({ t: "settings_set", key: "specs.review", value: "require" })).ok).toBe(true);
+  release(gate);
+  const reply = await answered;
+  expect(reply.status).not.toHaveProperty("specs");
+  expect(reply.status?.specsUnavailable).toContain("configuration changed");
+  // The next read answers under the generation it now reads, not from a cache keyed to the earlier one.
+  const after = (await person.request({ t: "status", specs: true })).status;
+  const fresh = new SpecTaskInspector(f.root, () => parseSpecsConfig({ enabled: true, review: "require" })).status();
+  if (!fresh) throw new Error("the fixture tree must yield a specs status");
+  expect(after.specs).toMatchObject(fresh);
+  expect(frames.filter(frame => frame.rid === held)).toHaveLength(1);
+}, 20_000);
+
+test("#2369 an inspection that outruns its own time answers one unavailable outcome and frees its slot", async () => {
+  const gate = new Int32Array(new SharedArrayBuffer(8));
+  const f = await project(0, true, "require", { gate: gate.buffer as SharedArrayBuffer, timeoutMs: 300 }), person = await f.connect("console");
+  expect((await person.request({ t: "status" })).status).not.toHaveProperty("specs");
+  const held = 9_003, frames: { rid?: number; t?: string; status?: { specs?: unknown; specsUnavailable?: string } }[] = [];
+  const answered = new Promise<(typeof frames)[number]>(resolve => {
+    person.onPush = (msg: (typeof frames)[number]) => { frames.push(msg); if (msg.rid === held) resolve(msg); };
+  });
+  person.send({ t: "status", specs: true, rid: held });
+  const reply = await answered;
+  expect(reply.t).toBe("status");
+  expect(reply.status).not.toHaveProperty("specs");
+  expect(reply.status?.specsUnavailable).toContain("ran out of time");
+  // The held worker is gone with the job that timed out; releasing the gate lets the next inspection through instead.
+  expect(Atomics.load(gate, 0)).toBe(1);
+  release(gate);
+  expect((await person.request({ t: "status", specs: true })).status.specs).toMatchObject({ specCount: 3 });
+  expect(Atomics.load(gate, 0)).toBe(2);
+  expect(frames.filter(frame => frame.rid === held)).toHaveLength(1);
+}, 20_000);
+
+test("#2369 a caller that leaves mid-inspection frees the slot, and the caller waiting behind it is answered", async () => {
+  const gate = new Int32Array(new SharedArrayBuffer(8));
+  const f = await project(0, true, "require", { gate: gate.buffer as SharedArrayBuffer }), person = await f.connect("console");
+  expect((await person.request({ t: "status" })).status).not.toHaveProperty("specs");
+  const first = await f.connect("tools", "codex");
+  first.send({ t: "status", specs: true, rid: 4_001 });
+  await entered(gate, 1);
+  first.close();
+  const queued = person.request({ t: "status", specs: true });
+  release(gate);
+  // The departed caller's slot was reclaimed and the one wait behind it ran: the queue stayed bounded at one waiter.
+  expect((await queued).status.specs).toMatchObject({ specCount: 3 });
+  expect(Atomics.load(gate, 0)).toBe(2);
+  expect((await person.request({ t: "status", specs: true })).status.specs).toMatchObject({ specCount: 3 });
+  expect(Atomics.load(gate, 0)).toBe(3);
+}, 20_000);
