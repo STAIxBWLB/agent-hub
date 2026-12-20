@@ -1,4 +1,45 @@
 import type { Task } from "./board.ts";
+import { HUB, USER } from "./envelope.ts";
+
+/** S9 keeps the original receipt. Prove every later revision from the board's
+ * structured events, including the capacity decline that caused a return. */
+export function planRevisionChanged(task: Pick<Task, "history" | "planningRevision">, reviewed: number): boolean {
+  const revision = task.planningRevision ?? 0;
+  if (!Number.isSafeInteger(reviewed) || reviewed < 0 || !Number.isSafeInteger(revision) || revision < reviewed) return true;
+  if (revision === reviewed) return false;
+
+  let proven = reviewed;
+  let pulled = false;
+  let owner: string | null = null;
+  for (const [index, entry] of task.history.entries()) {
+    const { event, planning } = entry;
+    if (planning && (planning.revision > reviewed || proven > reviewed)) {
+      if (planning.revision !== proven + 1 || !Array.isArray(planning.fields) || planning.fields.length !== 1 || planning.split) return true;
+      proven = planning.revision;
+      const [field] = planning.fields;
+      if (event === "planned" && field === "release" && planning.pull === undefined) continue;
+      const prior = planning.previous;
+      if (field !== "reserved" || !prior || Object.keys(prior).length !== 1 || !Object.hasOwn(prior, "reserved")
+        || !(prior.reserved === null || typeof prior.reserved === "string" && prior.reserved.length > 0)) return true;
+      if (event === "backlog pulled") {
+        if (planning.pull !== true) return true;
+      } else if (event === "backlog returned untouched") {
+        // A planner can also return a card with a reservation edit. Only the
+        // hub's capacity path pairs this transition with the owner's decline.
+        const decline = task.history[index - 1];
+        if (!pulled || planning.pull !== undefined || entry.by !== HUB || entry.owner !== null || !owner || prior.reserved !== owner
+          || decline?.event !== "declined" || decline.capacity !== true || decline.from !== owner
+          || decline.by !== owner && decline.by !== USER) return true;
+      } else return true;
+    }
+    if (event === "backlog pulled" || event === "backlog returned" || event === "backlog returned untouched") {
+      pulled = event === "backlog pulled" && planning?.pull === true;
+      owner = null;
+    }
+    if (entry.owner !== undefined) owner = entry.owner;
+  }
+  return proven !== revision;
+}
 
 /** Snapshot guidance only; live spec/plan readbacks remain the acceptance gates. */
 export function buildEntryDiagnostic(task: Pick<Task, "id" | "sdlc">, planGap = task.sdlc?.planReview ? undefined : "plan not reviewed"): string | undefined {

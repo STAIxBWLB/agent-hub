@@ -196,6 +196,8 @@ Urgent acceptance can reclaim only enough unaccepted, unstarted, non-pinned and 
 
 Untouched returns may atomically update `reserved` while moving eligible proposed or accepted work back to Backlog. `Tasks` retains the existing authority, execution-evidence, pin, release and reservation gates, including post-screen rechecks. An explicit reservation patch advances planning revision and records its prior value in the same state/history write, before capacity publication can trigger auto-pull. Clearing it therefore parks the card; omitting fields preserves its planning. Assignment and auto-pull selection remain the existing rules, with no time-based suppression ([#1154](https://github.com/STAIxBWLB/agent-hub/issues/1154)).
 
+**Plan review across pulls (#2288).** The board keeps every planning revision. A review survives a continuous sequence of release-only edits, planner or automatic pulls and the hub's untouched returns after capacity declines. A pull must record `backlog pulled`, `pull: true` and only the reservation field. A return must record `backlog returned untouched` by the hub, change only the reservation and immediately follow a capacity decline for the owner of the pulled card. The prior reservation must match that owner. An explicit reservation edit, including one on a manual return, requires a fresh review. So do gaps, mixed edits and uncertain provenance. The same proof runs after restart. It leaves spec acceptance, cost scope, issue freshness, decline exclusions and offer holds to their own checks.
+
 ## Instructed task decisions (#2252)
 
 | Form | Authority | Recorded actor |
