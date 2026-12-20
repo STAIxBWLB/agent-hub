@@ -148,7 +148,7 @@ const SECTIONS: [string, [usage: string, description: string][]][] = [
     [`ahub roadmap ${ROADMAP_FORMS.unplaced}`, "read open issues, tasks and active or draft specs no milestone places, each with why; private tasks are a count; partial means a lower bound"],
     [`ahub roadmap ${ROADMAP_FORMS.triage} | ${ROADMAP_FORMS.accept} | ${ROADMAP_FORMS.reject}`, "planner or conductor: the hub model suggests a milestone for unplaced work, citing ids and words; nothing is linked until accept"],
     [`ahub roadmap ${ROADMAP_FORMS.decompose}`, "planner or conductor: the hub model proposes parts for one milestone from its outcome, the specs it links and the issues it links; each part cites a linked id and says whether it needs its own spec issue or goes straight to a task. Saved as a pending model answer; nothing is intaken, linked or published. --accept <part> instead holds that part as an intake draft linked to the milestone, offered to nobody until the person releases it with ahub intake approve. --publish previews the GitHub issue each held spec part would create and writes nothing; --apply with the preview's fingerprint creates them behind roadmap.github_write and links each to the milestone, and a private part is never published"],
-    [`ahub roadmap ${ROADMAP_FORMS.importGithub}`, "person only to --apply: create proposed milestones from open GitHub milestones and link their issues; without --apply it is a dry run any agent session may run, idempotent, and never writes GitHub"],
+    [`ahub roadmap ${ROADMAP_FORMS.importGithub}`, "person to --apply, or the configured conductor on the person's exact instruction, whose child runs their own command and records that peer on what it creates and links; create proposed milestones from open GitHub milestones and link their issues; without --apply it is a dry run any agent session may run, idempotent, and never writes GitHub"],
     [`ahub roadmap ${ROADMAP_FORMS.check} | ${ROADMAP_FORMS.sync} | ${ROADMAP_FORMS.export}`, "check drift, preview an opt-in GitHub mirror or export a screened roadmap; GitHub apply requires a confirmed preview"],
     ["ahub release new <name> <goal> <order> | list | show <name> | plan <name> <revision> <dates-json> | activate|freeze|ship|drop <name> <revision> [--json] [--color=auto|always|never]", "person only, except show (any agent, public metadata): planned UTC millisecond dates and phased scope; ship records a time after approval, never tags or publishes"],
     ["ahub backlog split <id> <revision> <parts-json> <reason...> [--json] [--color=auto|always|never]", "person only: stage2..8 child prerequisites; original task retains integration, undo refuses used or changed children"],
@@ -238,6 +238,7 @@ const SECTIONS: [string, [usage: string, description: string][]][] = [
   ]],
   ["Hooks", [
     ["ahub check-path --hook", "check-path as a Claude Code PreToolUse hook (templates/claude-hooks.json); never blocks"],
+    ["ahub check-path --compile [--color=auto|always|never]", "compile the hook ahead of time for this install (Bun 1.5.0 or later); the hook then starts faster"],
     ["ahub facts --hook", "turn-free facts as a Claude Code PreToolUse, PostToolUse and Stop hook (issue #108); never blocks"],
   ]],
   ["Dashboard", [
@@ -474,6 +475,7 @@ export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "worktrees --confirm": "fingerprint of the preview to run", "board --label": "only issues with this label", "board --milestone": "only issues of this milestone", "board --repo": "repository to import from", "goal --milestone": "milestone of the goal (repeatable)",
   "broker --owner": "owner fingerprint allowed (repeatable)", "releases --kind": "capture, source or registry install", "study --after": "continue after this id", "--live-test --project": "project to run the command in", "task --project": "project to hand the work to",
   "task --revision": "refuse if the task has moved on", "agents --as": "kind name to write instead of the preset id", "study --revision": "revision of the evidence to read", "usage --by": "peer, task, issue, pr, release, day or model", "report --person-steps": "show person steps, repeats and waits", "report --by": "group by task", "check-path --peer": "the peer asking (default: this one)",
+  "check-path --compile": "build the hook ahead of time (Bun 1.5.0+)",
 };
 /** The widest a flag's line may be, except the standard's two flags: it sits beside the longest label (30 cells and a gap) within 80 columns. */
 // used-by: test/help.test.ts

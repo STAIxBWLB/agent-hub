@@ -5,7 +5,7 @@ Code, Codex, Kimi Code, Pi and a hub-owned local worker (plus Qwen Code, Jcode a
 Antigravity if you want them) share a message bus, a task board and a memory, each
 connected through its own native interface.
 
-Status: 0.66.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
+Status: 0.68.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
 project. Site: [agent-hub.staix.net](https://agent-hub.staix.net).
 
 Inspect bounded task and attempt metadata with `ahub lineage show`; admit external
@@ -14,7 +14,7 @@ declared and never cause an external fetch. See [execution lineage](docs/operati
 
 ## Quick start
 
-You need [Bun](https://bun.sh) <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or later on PATH.
+You need [Bun](https://bun.sh) <!-- facts:bun-floor -->1.5.0<!-- /facts:bun-floor --> or later on PATH.
 
 Choose one way to install the CLI.
 
@@ -124,7 +124,9 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   window slowest goes first), and owners of overlapping work are told what changed. A
   peer that accepted or finished a task never reviews it. When AREV stops after two
   failed runs of a head, the person (`ahub task assign <id> arev --role reviewer`) or
-  the conductor (`hub_task_assign`) can ask for one more run. AREV approval requires
+  the conductor (`hub_task_assign`) can ask for one more run. Before retrying,
+  [inspect the retained output](docs/sdlc.md#inspect-a-failed-arev-run-2299)
+  at the path in the notice. Treat the transcript as sensitive. AREV approval requires
   a passing gate and an approving record. A `changes_requested` record returns
   the task with its open Important IDs even when the gate passes. A review request lists
   the task's acceptance criteria by id, and a done report can name deliverable
@@ -160,10 +162,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   conductor's name. `record`, `release-assign`, `train cut`, `train configure` and
   `plan-review` need a hub which announces `sdlc_person_steps`; on an older one
   (0.66.0 included) the person runs them from a terminal and a conductor on the
-  newer CLI is refused before sending, so upgrade the hub first. `accept` sends
-  its own request, which the daemon admits by its own rule. `accept-departure` is
-  admitted the same way, but the board records a departure only under the person,
-  so the person runs it from a terminal until #2309 lands. `train report` is a
+  newer CLI is refused before sending, so upgrade the hub first. `accept` and
+  `accept-departure` send their own requests. Starting in 0.67.0, the hub
+  records an instructed departure under the conductor's name for the current PR
+  head. On 0.66.0 the person records it from a terminal. `train report` is a
   console read outside the grant
   ([person steps](docs/sdlc.md#spec-acceptance-481-s1)).
   With the lifecycle on, changes under `[security]` paths need a recorded security

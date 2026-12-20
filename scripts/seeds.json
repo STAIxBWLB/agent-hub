@@ -1924,8 +1924,8 @@
     {
       "id": "planner-pull-person-reservation",
       "file": "src/hub/tasks-backlog.ts",
-      "search": "const assignment = this.host.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? \"owner\" : undefined);",
-      "replacement": "const assignment = this.host.plannerAssignment({ ...task, reserved: null });",
+      "search": "const assignment = this.host.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? \"owner\" : undefined, undefined, manualCapacityPeer);",
+      "replacement": "const assignment = this.host.plannerAssignment({ ...task, reserved: null }, false, this.d.routing(), queueAssignment ? \"owner\" : undefined, undefined, manualCapacityPeer);",
       "testFile": "test/planner-pull.test.ts",
       "testName": "planner pull preserves person P0 order and unavailable person reservations (#263)"
     },

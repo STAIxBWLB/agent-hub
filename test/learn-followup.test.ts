@@ -102,7 +102,6 @@ test("withoutChecklistLine removes exactly the generated line its marker names, 
   const other = overridesDiff({ ...KEY, criterion: "AC2", tasks: [1, 2, 3] }).profile_overrides.review_checklist[0]!;
   const removed = withoutChecklistLine(["hand written", LINE, other], checklistLineMarker("AC1"));
   expect(removed).toEqual({ list: ["hand written", other], removed: LINE });
-  // read as a string, not through toMatchObject: Bun 1.4.4 writes the asymmetric matcher into the received object, so the refusal would read back empty
   const zero = withoutChecklistLine(["hand written"], checklistLineMarker("AC1")) as { refused?: string };
   expect(zero.refused).toContain("nothing was removed");
   // the card id is not knowable in this module, so the pure refusal names no command and no unnamed action; the daemon adds `ahub learn reject <id>` (#1642)

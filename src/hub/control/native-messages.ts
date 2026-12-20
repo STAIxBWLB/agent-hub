@@ -6,7 +6,6 @@ import type { NativeFactsInput, NativeHookDecision } from "../../adapters/regist
 import { projectFileTool, scopedWriteBlocked } from "../../cli/facts-hook.ts";
 import { classifyPeerCommand, cliCommandLabel } from "../../cli/identity.ts";
 import { shellQuote } from "../../cli/terminal-recovery.ts";
-import { ensureMlx } from "../../models/mlx.ts";
 import { processLiveness } from "../../pi/process-signature.ts";
 import { claudeActionClasses } from "../action-enforce.ts";
 import { isClosedTaskState } from "../board.ts";
@@ -14,13 +13,17 @@ import { personEnv } from "../child-process.ts";
 import { readClaudeLaunchProof } from "../claude-launch-proof.ts";
 import { claudeStateFile } from "../claude-state.ts";
 import { USER } from "../envelope.ts";
-import { SCREEN_MAX_BYTES, SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts";
+import { SCREEN_MAX_BYTES } from "../inference.ts";
+import { InstructionRefusal, screenInstruction } from "./instructed-screen.ts";
 import { isPlannerOnly } from "../instances.ts";
 import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
 import { executeInstructedTask, taskInstructionOrigin, TaskInstructionRefusal } from "./instructed-task.ts";
+import { requireNativeTaskChangeConductor, retireRefusedNativeOperation, taskChangeScreenRefusal } from "./native-instructed-task-change.ts";
+import { instructedRoadmapImport } from "./roadmap-instruction.ts";
 import { HandoffRefusal } from "../handoff.ts";
-import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, parseExactInstruction } from "../instructed-exact.ts";
+import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, instructedTaskOperation, parseExactInstruction } from "../instructed-exact.ts";
 import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-intent.ts";
+import { instructedOwnerOperation } from "../operational-authority.ts";
 import { instructedRuntimeAllowed } from "../instructed-runtime.ts";
 import { MAX_PROMPT_BYTES } from "../instruction-receipt.ts";
 import { reviewCaptureExcluded } from "../memory-policy.ts";
@@ -56,7 +59,7 @@ const emitHookStats = (scope: DaemonScope, peer: PeerId) => {
 
 const effectiveInstructionMode = (scope: DaemonScope) => scope.instructionReceipts.mode();
 
-async function launchInstructed(scope: DaemonScope, argv: string[], binding: InstructedExecution): Promise<Record<string, unknown>> {
+async function launchInstructed(scope: DaemonScope, argv: string[], binding: InstructedExecution, boundMs: number): Promise<Record<string, unknown>> {
   binding.current();
   if (!scope.instructedRuntime || !instructedRuntimeReady(scope)) return { ok: false, error: "instructed execution requires an installed hub outside project and peer write roots; install the hub package and restart this session with ahub claude" };
   const client: Sock["data"] = { authed: false, instructed: binding };
@@ -86,7 +89,7 @@ async function launchInstructed(scope: DaemonScope, argv: string[], binding: Ins
       }
     } finally { reader.releaseLock(); }
   };
-  const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); cancel(); }, INSTRUCTION_CHILD_TIMEOUT_MS);
+  const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); cancel(); }, boundMs);
   let code: number;
   try { [code] = await Promise.all([child.exited, ...readers.map(drain)]); }
   finally { clearTimeout(timer); open = false; client.closed = true; child.disconnect(); }
@@ -409,7 +412,6 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
   catch { return void reply({ ok: false, error: "instructed.mode is unavailable; inspect hub status and run the command in a terminal" }); }
   const initialSession = scope.claudeSession(peer), owner = scope.claudeLaunchProof.owner(peer), generation = owner?.sessionGeneration;
   const launch = readClaudeLaunchProof(scope.opts.stateDir, peer, scope.instanceId);
-  class InstructionRefusal extends Error {}
   const sessionRefusal = `this Claude session changed or was not started by ahub claude. The person starts a managed session in this project:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub claude\n\`\`\`\n\nSuccess: a new managed Claude session starts; type the instruction again there.`;
   const requestedMode = msg.argv === undefined ? "exact" : "intent";
   const modeRefusal = `instructed.mode is off. The person turns it on in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub settings set instructed.mode ${requestedMode}\n\`\`\`\n\nSuccess: the command reports witness ${requestedMode}; type the instruction again.`;
@@ -446,14 +448,17 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         return { ok: false, error: `this syntax is not proven for instructed exact mode. The person runs the original command in a terminal:\n\n~~~sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${raw}\n~~~\n\nSuccess: the command reports its result in that terminal.` };
       }
       if (!form && argv[0] === "specs" && argv[1] === "stamp") return { ok: false, error: "unsupported stamp instruction. Review the documents and use ordinary ahub specs stamp in your own terminal" };
-      if (!form || (typedExact || initialMode === "exact") && !["console", "conductor"].includes(classifyPeerCommand(argv[0]!, argv.slice(1), scope.adapterCatalog))) return { ok: false, error: `${typedExact || initialMode === "exact" ? "this form is not proven for instructed exact mode" : intentRefusal(argv)}. The person runs the same command in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.` };
+      // These native commands are also available to owners. Only their closed, person-typed forms enter the host writer.
+      const operation = typedExact ? instructedTaskOperation(argv) : undefined;
+      const taskChange = instructedOwnerOperation(operation);
+      if (!form || (typedExact || initialMode === "exact") && !(taskChange ? ["allowed"] : ["console", "conductor"]).includes(classifyPeerCommand(argv[0]!, argv.slice(1), scope.adapterCatalog))) return { ok: false, error: `${typedExact || initialMode === "exact" ? "this form is not proven for instructed exact mode" : intentRefusal(argv)}. The person runs the same command in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.` };
       if ("verdictIds" in form && Array.isArray(form.verdictIds) && !literalInstructionIds(receipt.args, form.verdictIds)) return { ok: false, error: "the verdict's item id or slot is not written in the person's instruction; type it in a new instruction" };
       if (initialMode === "intent" && !typedExact && !scope.tasks.publicMetadataText(JSON.stringify(argv))) return { ok: false, error: "the selected command may contain private information; run the command in a terminal" };
       const conductor = handoff ? handoffAuthority(scope, sock, handoff, argv) : undefined;
       conductor?.current();
       const targets = handoff ? bindHandoff(scope, handoff) : undefined;
       const screened = "screen" in form && form.screen === true;
-      const screenRefusal = `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
+      const screenRefusal = taskChange ? taskChangeScreenRefusal(form.taskId) : `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
       const titleOwner = (form as ExactForm).titleTarget && form.targetPeer ? scope.bus.peers.get(form.targetPeer) : undefined;
       const previousTitle = titleOwner?.sessionTitle;
       const titleSession = titleOwner?.titleSession;
@@ -469,10 +474,13 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const studyHash = campaign?.hash;
       const screenedInputs = screened ? [receipt.args, JSON.stringify(argv), ...(campaign ? [JSON.stringify(campaign.contract)] : previousTitle ? [previousTitle] : [])] : [];
       let studyEffectStarted = false;
+      const roadmapImport = (form as ExactForm).importApply ? instructedRoadmapImport(scope, peer, argv) : undefined;
       const guarded = () => {
         current();
         conductor?.current();
         targets?.();
+        const roadmapRefusal = roadmapImport?.refusal();
+        if (roadmapRefusal) throw new InstructionRefusal(roadmapRefusal);
         if (!instructedRuntimeReady(scope)) throw new InstructionRefusal(runtimeRefusal);
         if (screenedInputs.some(input => Buffer.byteLength(input) > SCREEN_MAX_BYTES || !scope.tasks.publicMetadataText(input))) throw new InstructionRefusal(screenRefusal);
         if (taskId !== undefined) { const task = scope.board.get(taskId); if (!task || task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) throw new InstructionRefusal("the command targets unavailable or private work; run the command in a terminal"); }
@@ -481,20 +489,20 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         if ("review" in form && form.review && (taskId === undefined || scope.board.get(taskId)?.reviewer !== USER)) throw new InstructionRefusal("only a task assigned to the person as reviewer can receive this verdict; run the command in a terminal");
         if (form.targetPeer && scope.board.list().some(task => (task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) && (task.owner === form.targetPeer || task.reviewer === form.targetPeer || task.reserved === form.targetPeer))) throw new InstructionRefusal("the command targets private work; run the command in a terminal");
       };
-      const decision = typedExact && executeInstructedTask(scope, sock, peer, argv, taskOrigin, receipt.id, guarded, receiptRefusal);
-      if (decision) return decision;
-      guarded();
-      if (screened) {
-        const screen = scope.opts.piiScreen ?? ((text: string) => screenPii(text, { ...(scope.config.mlx.enabled === false ? {} : { device: () => ensureMlx(scope.config.mlx) }), onCampus: scope.onCampus, omni: scope.omni, fixedModel: () => scope.activeRouting().local.fixed_model }));
-        for (const input of screenedInputs) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const verdict = await Promise.race([screen(input).catch(() => undefined), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), SCREEN_TIMEOUT_MS); })]).finally(() => clearTimeout(timer));
+      try {
+        if (taskChange) requireNativeTaskChangeConductor(peer, taskOrigin.conductor);
+        guarded();
+        if (screened) {
+          await screenInstruction(scope, peer, receipt, screenedInputs, guarded, screenRefusal, receiptRefusal);
           guarded();
-          if (verdict?.label !== "clear") throw new InstructionRefusal(screenRefusal);
-          const fresh = await scope.instructionReceipts.forPeer(peer).confirmIntent(session, Date.now());
-          guarded();
-          if (!fresh || fresh.id !== receipt.id || fresh.args !== receipt.args) throw new InstructionRefusal(receiptRefusal);
         }
+      } catch (error) {
+        retireRefusedNativeOperation(scope, operation, receipt.id);
+        throw error;
+      }
+      if (operation) {
+        const decision = await executeInstructedTask(scope, sock, peer, operation, taskOrigin, receipt.id, guarded, receiptRefusal);
+        if (decision) return decision;
       }
       if (!(initialMode === "intent" && !typedExact ? scope.instructionReceipts.consumeIntent(receipt.id, Date.now()) : scope.instructionReceipts.consumeExact(receipt.id, Date.now()))) return { ok: false, error: receiptRefusal };
       const currentTurn = scope.turns.get(peer);
@@ -519,7 +527,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         try { guarded(); if (!scope.instructionReceipts.exactCurrent(receipt.id, Date.now())) throw new InstructionRefusal(receiptRefusal); }
         catch (error) { revoked = true; throw error; }
       } };
-      try { return await launchInstructed(scope, argv, binding); }
+      try { return await launchInstructed(scope, argv, binding, roadmapImport?.timeoutMs ?? INSTRUCTION_CHILD_TIMEOUT_MS); }
       catch (error) {
         if (error instanceof InstructionRefusal) throw error;
         throw new InstructionRefusal("the hub could not complete instructed execution; inspect the target before running the command in a terminal because an effect may have occurred");

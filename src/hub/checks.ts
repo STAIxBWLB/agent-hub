@@ -14,7 +14,7 @@ interface CheckProcess {
   pid: number;
   /** Resolves with the exit code once the child is gone (128 + signal for a signalled child). */
   exited: Promise<number>;
-  signalCode: string | null;
+  signalCode: string | number | null;
   stdout: ReadableStream<Uint8Array>;
   stderr: ReadableStream<Uint8Array>;
 }

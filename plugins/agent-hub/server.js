@@ -113,9 +113,14 @@ var init_git = __esm(() => {
   init_platform();
 });
 
+// src/hub/project-id.ts
+import { createHash } from "crypto";
+var idFor = (root) => `p_${createHash("sha256").update(root).digest("hex").slice(0, 24)}`;
+var init_project_id = () => {};
+
 // src/hub/project.ts
-import { existsSync, lstatSync as lstatSync2, readFileSync } from "fs";
-import { dirname as dirname2, isAbsolute, join as join2, resolve as resolve2 } from "path";
+import { existsSync, lstatSync as lstatSync2, readFileSync, statSync } from "fs";
+import { dirname as dirname2, isAbsolute, join as join2, resolve as resolve2, sep as sep2 } from "path";
 function gitRoot(dir) {
   const result = memoryGitSync(["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
   if (result.status !== 0)
@@ -163,8 +168,48 @@ function stateMarker(stateDir) {
   }
   return;
 }
+function declaredDirectory(name, named) {
+  let real;
+  try {
+    real = realPath(named);
+  } catch (error) {
+    throw new Error(`${name} ${named} cannot be resolved: ${error.message}`);
+  }
+  const stats = statSync(real);
+  if (!stats.isDirectory())
+    throw new Error(`${name} ${named} is not a directory`);
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  if (uid !== undefined && stats.uid !== uid)
+    throw new Error(`${name} ${named} is not owned by this user`);
+  return real;
+}
+function declaredStateDir(root, env = process.env) {
+  const tree = env[STATE_TREE]?.trim(), base = env[STATE_BASE]?.trim();
+  if (tree === undefined && base === undefined)
+    return;
+  if (!tree)
+    throw new Error(`${STATE_TREE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
+  if (!base)
+    throw new Error(`${STATE_BASE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
+  if (!isAbsolute(tree))
+    throw new Error(`${STATE_TREE} ${tree} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
+  if (!isAbsolute(base))
+    throw new Error(`${STATE_BASE} ${base} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
+  const declaredTree = declaredDirectory(STATE_TREE, tree), declaredBase = declaredDirectory(STATE_BASE, base);
+  if (inside(declaredBase, declaredTree))
+    throw new Error(`${STATE_BASE} ${declaredBase} is the tree ${STATE_TREE} ${declaredTree} or lies inside it; the state base must be outside that tree`);
+  if (!inside(root, declaredTree))
+    return;
+  const stateDir = join2(declaredBase, idFor(root));
+  if (lstatSync2(stateDir, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new Error(`${STATE_BASE} ${declaredBase} derives ${stateDir} for this root, but that path is a symbolic link; the state directory must be a real path under the base`);
+  return stateDir;
+}
 function projectContext(cwd, env = process.env) {
   const root = projectRoot(cwd);
+  const declaredState = declaredStateDir(root, env);
+  if (declaredState)
+    return { root, stateDir: declaredState };
   const override = env.AGENTHUB_STATE_DIR?.trim();
   if (!override)
     return { root, stateDir: canonicalPath(join2(root, ".agenthub", "state")) };
@@ -184,8 +229,10 @@ function inheritedStateDir(root, env = process.env) {
     return stateDir;
   return;
 }
+var STATE_TREE = "AGENTHUB_STATE_TREE", STATE_BASE = "AGENTHUB_STATE_BASE", inside = (path, tree) => path === tree || path.startsWith(`${tree}${sep2}`);
 var init_project = __esm(() => {
   init_git();
+  init_project_id();
   init_platform();
   init_platform();
 });
@@ -204,6 +251,9 @@ function channelProjectBase(cwd, env, proveExtra) {
   } catch {
     return asSession();
   }
+  const declaredState = declaredStateDir(own.root, env);
+  if (declaredState)
+    return { root: own.root, stateDir: declaredState, inherited: false };
   const peer = env.AGENTHUB_PEER_ID;
   if (peer && declared && proveExtra) {
     try {
@@ -1395,7 +1445,7 @@ var init_child_process = __esm(() => {
 });
 
 // src/hub/config-trust.ts
-import { lstatSync as lstatSync3, statSync } from "fs";
+import { lstatSync as lstatSync3, statSync as statSync2 } from "fs";
 import { dirname as dirname3, join as join4 } from "path";
 function configRefusal(cwd, name) {
   const tracked = configTracked(cwd, name);
@@ -1407,7 +1457,7 @@ function configTracked(cwd, name) {
     return;
   let opened;
   try {
-    opened = statSync(join4(cwd, ".agenthub", name));
+    opened = statSync2(join4(cwd, ".agenthub", name));
   } catch {}
   return r.stdout.split("\x00").filter(Boolean).some((row) => {
     const path = row.slice(row.indexOf("\t") + 1);
@@ -1416,7 +1466,7 @@ function configTracked(cwd, name) {
     if (!opened)
       return path === `.agenthub/${name}`;
     try {
-      const s = statSync(join4(cwd, path));
+      const s = statSync2(join4(cwd, path));
       return !!opened && s.dev === opened.dev && s.ino === opened.ino;
     } catch {
       return false;
@@ -1583,7 +1633,7 @@ var init_capabilities = __esm(() => {
 });
 
 // src/hub/tool-request.ts
-import { createHash, randomUUID } from "crypto";
+import { createHash as createHash2, randomUUID } from "crypto";
 function toolWriteOperation(msg) {
   if (msg.t === "delivery_complete")
     return "hub_delivery_done";
@@ -2169,7 +2219,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "@staix/agent-hub",
-    version: "0.66.0",
+    version: "0.68.0",
     sessionContract: {
       claude: 1,
       codex: 1
@@ -2187,7 +2237,7 @@ var init_package = __esm(() => {
       test: "bun test"
     },
     engines: {
-      bun: ">=1.4.4"
+      bun: ">=1.5.0"
     },
     dependencies: {
       "@staix/agent-mem": ">=0.54.0 <1.0.0",
@@ -2198,8 +2248,9 @@ var init_package = __esm(() => {
       "@modelcontextprotocol/sdk": "^1.27.1",
       "@staix/agent-console": "0.2.0",
       "@staix/repo-tools": "0.1.3",
-      "@types/bun": "^1.3.0",
-      typescript: "^5.8.0"
+      "@types/bun": "^1.5.0",
+      typescript: "^5.8.0",
+      zod: "4.6.5"
     },
     files: [
       ".claude-plugin",
@@ -2618,8 +2669,8 @@ var init_model_token = __esm(() => {
 
 // src/hub/instances.ts
 import { types as types3 } from "util";
-import { statSync as statSync2 } from "fs";
-import { dirname as dirname4, isAbsolute as isAbsolute2, sep as sep2 } from "path";
+import { statSync as statSync3 } from "fs";
+import { dirname as dirname4, isAbsolute as isAbsolute2, sep as sep3 } from "path";
 function fields2(value, field) {
   if (!value || typeof value !== "object" || types3.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
     return fail3(field, "must be a plain own-data object");
@@ -2678,7 +2729,7 @@ function canonicalHome(home) {
   }
   const stat = (target) => {
     try {
-      return statSync2(target);
+      return statSync3(target);
     } catch {
       return;
     }
@@ -2901,8 +2952,8 @@ var init_home_tag = __esm(() => {
 
 // src/hub/accounts.ts
 import { types as types4 } from "util";
-import { statSync as statSync3 } from "fs";
-import { isAbsolute as isAbsolute3, sep as sep3 } from "path";
+import { statSync as statSync4 } from "fs";
+import { isAbsolute as isAbsolute3, sep as sep4 } from "path";
 function plain2(value, field) {
   if (!value || typeof value !== "object" || types4.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
     return fail4(field, "must be a plain own-data object");
@@ -2932,7 +2983,7 @@ function readAccounts(raw) {
       return fail4(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
     let info;
     try {
-      info = statSync3(home);
+      info = statSync4(home);
     } catch {}
     if (!info?.isDirectory())
       return fail4(`${at}.home`, "is not an existing directory; the person creates it and signs in there first");
@@ -2942,7 +2993,7 @@ function readAccounts(raw) {
     for (const other of seen) {
       if (canonical.key === other.key || canonical.identity !== undefined && canonical.identity === other.identity)
         return fail4(`${at}.home`, `is the same directory as accounts.${other.label}`);
-      if (canonical.key.startsWith(`${other.key}${sep3}`) || other.key.startsWith(`${canonical.key}${sep3}`))
+      if (canonical.key.startsWith(`${other.key}${sep4}`) || other.key.startsWith(`${canonical.key}${sep4}`))
         return fail4(`${at}.home`, `is nested inside or around accounts.${other.label}`);
     }
     seen.push({ label, ...canonical });
@@ -4510,12 +4561,12 @@ var init_shipped_roles = __esm(() => {
     "code-reviewer": code_reviewer_default,
     "security-reviewer": security_reviewer_default,
     "research-lead": research_lead_default,
-    researcher: researcher_default,
-    analyst: analyst_default,
-    statistician: statistician_default,
+    "researcher": researcher_default,
+    "analyst": analyst_default,
+    "statistician": statistician_default,
     "fact-checker": fact_checker_default,
-    editor: editor_default,
-    translator: translator_default,
+    "editor": editor_default,
+    "translator": translator_default,
     "style-checker": style_checker_default,
     "terminology-checker": terminology_checker_default,
     "project-manager": project_manager_default,
@@ -4524,7 +4575,7 @@ var init_shipped_roles = __esm(() => {
 });
 
 // src/hub/roles.ts
-import { createHash as createHash2 } from "crypto";
+import { createHash as createHash3 } from "crypto";
 import { constants, closeSync, fstatSync, lstatSync as lstatSync6, openSync, readSync, readdirSync } from "fs";
 import { join as join9 } from "path";
 function parseRole(text, stem, layer) {
@@ -4570,7 +4621,7 @@ function parseRole(text, stem, layer) {
   }
   const reviewStart = sections[4].index + sections[4][0].length;
   const review = body.slice(reviewStart, sections[5].index).trim();
-  return { id: stem, name: header.name, group: header.group, summary: header.summary, source: header.source, base: list("base", BASES), classes: list("classes", CLASSES), body, review, layer, hash: createHash2("sha256").update(text).digest("hex") };
+  return { id: stem, name: header.name, group: header.group, summary: header.summary, source: header.source, base: list("base", BASES), classes: list("classes", CLASSES), body, review, layer, hash: createHash3("sha256").update(text).digest("hex") };
 }
 function projectRole(file) {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -5741,7 +5792,7 @@ var init_hub_tools = __esm(() => {
     tool("hub_task_propose", "Put a piece of work on the shared task board. Detail is limited to 8000 characters. For longer specs, put the issue reference in the title. The hub assigns an owner by class (routing.toml) unless you name one. Classes: plan, implement, bulk_edit, test, review, summarize, triage. Name the class when you know it; without one the hub tries to pick it. Name yourself as owner to claim work nobody assigned you: it starts in progress. Put the paths the work touches in refs, set refs.repo for work in another repository, and when you claim work, a plan; the hub says when they overlap another open task.", { title: str, class: { type: "string", enum: ["plan", "implement", "bulk_edit", "test", "review", "summarize", "triage"] }, detail: str, role: { type: "string", description: "catalog role id for this task class; guidance only, no routing or authority change" }, reason: { type: "string", enum: ["explore", "parallel", "context", "verify", "capability", "person"], description: "why this work is split off from yours: explore (understanding needs more than one batch of lookups), parallel (independent units with disjoint refs.paths), context (your context is running out), verify (the verifier of a high-risk change), capability (another peer has the vendor, account, tool or sandbox it needs), person (the person asked). Omit it when none applies; a parallel sibling whose paths overlap another is refused" }, refs, plan, owner: { type: "string", description: "peer id; yours to claim the work, omit to let the hub route it. With after, the owner is reserved: offered the task first once it is ready" }, after: { type: "array", items: { type: "integer" }, description: "ids of tasks that must be approved first; until then this one waits, offered to nobody, and cannot be claimed" }, backlog: { type: "boolean", description: "stage unoffered work; owner is only a reservation, even when naming yourself" }, urgent: { type: "boolean", description: "hand it over even when its owner is paused for quota only briefly" }, needs_network: { type: "boolean", description: "the work needs the network (a package registry, git fetch or push, an API); it is never offered to a peer whose shell has none" }, needs_worktree: { type: "boolean", description: "the work needs its own git worktree on a task branch (the repository rule); it is never offered to a sandboxed peer, which cannot create one" }, goal: { type: "string", description: "id of this project's long-term task (ahub goal list) the work is part of" } }, ["title"]),
     tool("hub_task_accept", "Take a task that was assigned to you, with your plan for it. Set refs.repo for work in another repository; acceptance may correct only that repository metadata.", { id, plan: acceptPlan, refs: { ...refs, properties: { repo: refs.properties.repo } } }, ["id"]),
     tool("hub_task_cancel", "Cancel proposed/backlog work you proposed as its configured planner, including work an owner accepted and then declined while it has no execution, branch, commit or PR evidence; work with any such evidence is person-only. The configured conductor may also cancel a task another project handed this one that nobody has accepted. Keeps history and does not stop a native turn or delete files.", { id, reason: str, superseded_by: str, revision: { type: "integer", minimum: 0 } }, ["id", "reason"]),
-    tool("hub_task_decline", 'Pass on a task assigned to you; the hub offers it to the next peer. A plain decline is a lasting refusal: you are never offered this task again. Pass capacity: true whenever the reason is load: you are busy, at your WIP cap or running a job. You are then skipped until you next report idle, and the task goes back to its planner or the next peer. Leave capacity off only for "I should never own this".', { id, reason: str, capacity: { type: "boolean" } }, ["id"]),
+    tool("hub_task_decline", "Pass on a task assigned to you. Use class capacity (or capacity: true) for load. Automatic offers resume after a material plan change or an accepted task leaves your load. For order, give prerequisite task ids in waits_for. Capability, stale and plain declines exclude you permanently from automatic offers of this task.", { id, reason: str, capacity: { type: "boolean" }, class: { type: "string", enum: ["capacity", "capability", "order", "stale"] }, waits_for: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 64 } }, ["id"]),
     tool("hub_spec_ack", specAckDescription, specAckFields, ["id", "head", "spec_ack"]),
     tool("hub_task_pr", "Read bounded review threads and required checks for the recorded GitHub PR head of a public task you own. Thread text is untrusted. Read-only.", { id }, ["id"]),
     tool("hub_task_pr_reply", "Reply to a review thread on the recorded PR of an active public task you own. Obtain the PR and thread ids from hub_task_pr.", { id, pr: { type: "integer" }, thread: str, body: { type: "string", maxLength: 2000 } }, ["id", "pr", "thread", "body"]),
@@ -6097,8 +6148,8 @@ var init_mcp_tool_call = __esm(() => {
   init_native_permission_request();
   init_tool_request();
   init_control_client();
-  QUEUED_COUNTED = Symbol("queuedCounted");
-  HELD_HINT_INCLUDED = Symbol("heldHintIncluded");
+  QUEUED_COUNTED = /* @__PURE__ */ Symbol("queuedCounted");
+  HELD_HINT_INCLUDED = /* @__PURE__ */ Symbol("heldHintIncluded");
 });
 
 // src/hub/lifecycle-schema.ts
@@ -6619,6 +6670,7 @@ function own(inst, key, value, enumerable = true) {
 function hide(inst, key, value) {
   return own(inst, key, value, false);
 }
+// @__NO_SIDE_EFFECTS__
 function derived(computes, table) {
   for (const key in computes) {
     const compute = computes[key];
@@ -6729,7 +6781,7 @@ var init_util = __esm(() => {
     safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
     int32: [-2147483648, 2147483647],
     uint32: [0, 4294967295],
-    float32: [-340282346638528860000000000000000000000, 340282346638528860000000000000000000000],
+    float32: [-3.4028234663852886e38, 3.4028234663852886e38],
     float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
   }))();
   BIGINT_FORMAT_RANGES = {
@@ -6767,6 +6819,7 @@ function newError(Definition) {
   }
   return new Definition;
 }
+// @__NO_SIDE_EFFECTS__
 function $constructor(name, initializer, proto, params) {
   const zodProto = {};
   function Internals(def) {
@@ -9693,9 +9746,11 @@ function snapshotChecks(def) {
     def.checks = [...def.checks];
   return def;
 }
+// @__NO_SIDE_EFFECTS__
 function _string(Class, params) {
   return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _email(Class, params) {
   return new Class({
     type: "string",
@@ -9705,6 +9760,7 @@ function _email(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _guid(Class, params) {
   return new Class({
     type: "string",
@@ -9714,6 +9770,7 @@ function _guid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuid(Class, params) {
   return new Class({
     type: "string",
@@ -9723,6 +9780,7 @@ function _uuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv4(Class, params) {
   return new Class({
     type: "string",
@@ -9733,6 +9791,7 @@ function _uuidv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv6(Class, params) {
   return new Class({
     type: "string",
@@ -9743,6 +9802,7 @@ function _uuidv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv7(Class, params) {
   return new Class({
     type: "string",
@@ -9753,6 +9813,7 @@ function _uuidv7(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _url(Class, params) {
   return new Class({
     type: "string",
@@ -9762,6 +9823,7 @@ function _url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _emoji2(Class, params) {
   return new Class({
     type: "string",
@@ -9771,6 +9833,7 @@ function _emoji2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _nanoid(Class, params) {
   return new Class({
     type: "string",
@@ -9780,6 +9843,7 @@ function _nanoid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid(Class, params) {
   return new Class({
     type: "string",
@@ -9789,6 +9853,7 @@ function _cuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid2(Class, params) {
   return new Class({
     type: "string",
@@ -9798,6 +9863,7 @@ function _cuid2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ulid(Class, params) {
   return new Class({
     type: "string",
@@ -9807,6 +9873,7 @@ function _ulid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _xid(Class, params) {
   return new Class({
     type: "string",
@@ -9816,6 +9883,7 @@ function _xid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ksuid(Class, params) {
   return new Class({
     type: "string",
@@ -9825,6 +9893,7 @@ function _ksuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv4(Class, params) {
   return new Class({
     type: "string",
@@ -9834,6 +9903,7 @@ function _ipv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv6(Class, params) {
   return new Class({
     type: "string",
@@ -9843,6 +9913,7 @@ function _ipv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv4(Class, params) {
   return new Class({
     type: "string",
@@ -9852,6 +9923,7 @@ function _cidrv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv6(Class, params) {
   return new Class({
     type: "string",
@@ -9861,6 +9933,7 @@ function _cidrv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64(Class, params) {
   return new Class({
     type: "string",
@@ -9870,6 +9943,7 @@ function _base64(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64url(Class, params) {
   return new Class({
     type: "string",
@@ -9879,6 +9953,7 @@ function _base64url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _e164(Class, params) {
   return new Class({
     type: "string",
@@ -9888,6 +9963,7 @@ function _e164(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _jwt(Class, params) {
   return new Class({
     type: "string",
@@ -9897,6 +9973,7 @@ function _jwt(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDateTime(Class, params) {
   return new Class({
     type: "string",
@@ -9908,6 +9985,7 @@ function _isoDateTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDate(Class, params) {
   return new Class({
     type: "string",
@@ -9916,6 +9994,7 @@ function _isoDate(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoTime(Class, params) {
   return new Class({
     type: "string",
@@ -9925,6 +10004,7 @@ function _isoTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDuration(Class, params) {
   return new Class({
     type: "string",
@@ -9933,9 +10013,11 @@ function _isoDuration(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _number(Class, params) {
   return new Class(snapshotChecks({ type: "number", checks: [], ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _int(Class, params) {
   return new Class({
     type: "number",
@@ -9945,29 +10027,34 @@ function _int(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _boolean(Class, params) {
   return new Class({
     type: "boolean",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _null2(Class, params) {
   return new Class({
     type: "null",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _unknown(Class) {
   return new Class({
     type: "unknown"
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _never(Class, params) {
   return new Class({
     type: "never",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lt(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -9976,6 +10063,7 @@ function _lt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lte(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -9984,6 +10072,7 @@ function _lte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gt(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -9992,6 +10081,7 @@ function _gt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gte(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -10000,6 +10090,7 @@ function _gte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _multipleOf(value, params) {
   return new $ZodCheckMultipleOf({
     check: "multiple_of",
@@ -10007,6 +10098,7 @@ function _multipleOf(value, params) {
     value
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _maxLength(maximum, params) {
   const ch = new $ZodCheckMaxLength({
     check: "max_length",
@@ -10015,6 +10107,7 @@ function _maxLength(maximum, params) {
   });
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _minLength(minimum, params) {
   return new $ZodCheckMinLength({
     check: "min_length",
@@ -10022,6 +10115,7 @@ function _minLength(minimum, params) {
     minimum
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _length(length, params) {
   return new $ZodCheckLengthEquals({
     check: "length_equals",
@@ -10029,6 +10123,7 @@ function _length(length, params) {
     length
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _regex(pattern, params) {
   return new $ZodCheckRegex({
     check: "string_format",
@@ -10037,6 +10132,7 @@ function _regex(pattern, params) {
     pattern
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lowercase(params) {
   return new $ZodCheckLowerCase({
     check: "string_format",
@@ -10044,6 +10140,7 @@ function _lowercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uppercase(params) {
   return new $ZodCheckUpperCase({
     check: "string_format",
@@ -10051,6 +10148,7 @@ function _uppercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _includes(includes, params) {
   return new $ZodCheckIncludes({
     check: "string_format",
@@ -10059,6 +10157,7 @@ function _includes(includes, params) {
     includes
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _startsWith(prefix, params) {
   return new $ZodCheckStartsWith({
     check: "string_format",
@@ -10067,6 +10166,7 @@ function _startsWith(prefix, params) {
     prefix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _endsWith(suffix, params) {
   return new $ZodCheckEndsWith({
     check: "string_format",
@@ -10075,27 +10175,34 @@ function _endsWith(suffix, params) {
     suffix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _overwrite(tx) {
   return new $ZodCheckOverwrite({
     check: "overwrite",
     tx
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _normalize(form) {
   return _overwrite((input) => input.normalize(form));
 }
+// @__NO_SIDE_EFFECTS__
 function _trim() {
   return _overwrite((input) => input.trim());
 }
+// @__NO_SIDE_EFFECTS__
 function _toLowerCase() {
   return _overwrite((input) => input.toLowerCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _toUpperCase() {
   return _overwrite((input) => input.toUpperCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _slugify() {
   return _overwrite((input) => slugify(input));
 }
+// @__NO_SIDE_EFFECTS__
 function _array(Class, element, params) {
   return new Class({
     type: "array",
@@ -10103,6 +10210,7 @@ function _array(Class, element, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _custom(Class, fn, _params) {
   const norm = normalizeParams(_params);
   norm.abort ?? (norm.abort = true);
@@ -10114,6 +10222,7 @@ function _custom(Class, fn, _params) {
   });
   return schema;
 }
+// @__NO_SIDE_EFFECTS__
 function _refine(Class, fn, _params) {
   const schema = new Class({
     type: "custom",
@@ -10123,6 +10232,7 @@ function _refine(Class, fn, _params) {
   });
   return schema;
 }
+// @__NO_SIDE_EFFECTS__
 function _superRefine(fn, params) {
   const ch = _check((payload) => {
     payload.addIssue = (issue2) => {
@@ -10144,6 +10254,7 @@ function _superRefine(fn, params) {
   }, params);
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _check(fn, params) {
   const ch = new $ZodCheck({
     check: "custom",
@@ -11035,7 +11146,7 @@ var narrowMin = (agg, key, value) => {
     ...params,
     path: [...params.path, "allOf", 1]
   });
-  const isSimpleIntersection = (val) => ("allOf" in val) && Object.keys(val).length === 1;
+  const isSimpleIntersection = (val) => "allOf" in val && Object.keys(val).length === 1;
   const allOf = [
     ...isSimpleIntersection(a) ? a.allOf : [a],
     ...isSimpleIntersection(b) ? b.allOf : [b]
@@ -11189,7 +11300,7 @@ var init_json_schema_processors = __esm(() => {
     [base64urlCharset, base64url]
   ]);
   pendingRecords = new WeakMap;
-  UNREPRESENTABLE_DEFAULT = Symbol();
+  UNREPRESENTABLE_DEFAULT = /* @__PURE__ */ Symbol();
 });
 
 // node_modules/zod/v4/core/json-schema.js
@@ -11197,10 +11308,6 @@ var init_json_schema = () => {};
 
 // node_modules/zod/v4/core/index.js
 var init_core3 = __esm(() => {
-  init_util();
-  init_regexes();
-  init_locales();
-  init_json_schema();
   init_core2();
   init_parse();
   init_errors();
@@ -11208,10 +11315,14 @@ var init_core3 = __esm(() => {
   init_memoizer();
   init_checks();
   init_versions();
+  init_util();
+  init_regexes();
+  init_locales();
   init_registries();
   init_compile();
   init_api();
   init_to_json_schema();
+  init_json_schema();
 });
 
 // node_modules/zod/v4/mini/parse.js
@@ -11234,12 +11345,12 @@ var init_coerce = () => {};
 // node_modules/zod/v4/mini/external.js
 var init_external = __esm(() => {
   init_core3();
-  init_locales();
-  init_iso();
-  init_coerce();
   init_parse2();
   init_schemas2();
   init_checks2();
+  init_locales();
+  init_iso();
+  init_coerce();
 });
 
 // node_modules/zod/v4-mini/index.js
@@ -12332,7 +12443,7 @@ var init_schemas3 = __esm(() => {
 // node_modules/zod/v4/classic/compat.js
 var ZodFirstPartyTypeKind;
 var init_compat2 = __esm(() => {
-  (function(ZodFirstPartyTypeKind) {})(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
+  ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {});
 });
 
 // node_modules/zod/v4/classic/iso.js
@@ -12350,14 +12461,14 @@ var init_coerce2 = () => {};
 // node_modules/zod/v4/classic/external.js
 var init_external2 = __esm(() => {
   init_core3();
-  init_locales();
-  init_iso2();
-  init_coerce2();
   init_schemas3();
   init_checks3();
   init_errors2();
   init_parse3();
   init_compat2();
+  init_locales();
+  init_iso2();
+  init_coerce2();
 });
 
 // node_modules/zod/v4/classic/index.js
@@ -13204,10 +13315,7 @@ function isTerminal(status) {
 }
 
 // node_modules/zod-to-json-schema/dist/esm/Options.js
-var ignoreOverride;
-var init_Options = __esm(() => {
-  ignoreOverride = Symbol("Let zodToJsonSchema decide on which parser to use");
-});
+var init_Options = () => {};
 
 // node_modules/zod-to-json-schema/dist/esm/Refs.js
 var init_Refs = __esm(() => {
@@ -13382,7 +13490,6 @@ var init_zodToJsonSchema = __esm(() => {
 
 // node_modules/zod-to-json-schema/dist/esm/index.js
 var init_esm = __esm(() => {
-  init_zodToJsonSchema();
   init_Options();
   init_Refs();
   init_parseDef();
@@ -13413,6 +13520,7 @@ var init_esm = __esm(() => {
   init_union();
   init_unknown();
   init_selectParser();
+  init_zodToJsonSchema();
   init_zodToJsonSchema();
 });
 
@@ -22197,7 +22305,7 @@ init_claude_connection_policy();
 import { lstatSync as lstatSync7, readFileSync as readFileSync7 } from "fs";
 import { createConnection } from "net";
 import { homedir as homedir2 } from "os";
-import { dirname as dirname5, isAbsolute as isAbsolute5, join as join12, sep as sep4 } from "path";
+import { dirname as dirname5, isAbsolute as isAbsolute5, join as join12, sep as sep5 } from "path";
 var LINE_LIMIT = 1024 * 1024;
 var REPLY_LIMIT = 8 * LINE_LIMIT;
 var CONNECT_TIMEOUT_MS = 3000;
@@ -22213,7 +22321,7 @@ function readDescriptor(project) {
   }
 }
 function endpointPath(status) {
-  if (status.mcpServing !== true || typeof status.mcpSocket !== "string" || !isAbsolute5(status.mcpSocket) || !/^[a-zA-Z0-9_-]+$/.test(status.projectId) || !status.mcpSocket.endsWith(`${sep4}run${sep4}${status.projectId}${sep4}mcp.sock`))
+  if (status.mcpServing !== true || typeof status.mcpSocket !== "string" || !isAbsolute5(status.mcpSocket) || !/^[a-zA-Z0-9_-]+$/.test(status.projectId) || !status.mcpSocket.endsWith(`${sep5}run${sep5}${status.projectId}${sep5}mcp.sock`))
     return;
   try {
     const file = lstatSync7(status.mcpSocket), parent = lstatSync7(dirname5(status.mcpSocket)), uid = process.getuid?.();
@@ -22512,4 +22620,4 @@ var project = await resolveProject();
 var status = project && readDescriptor(project);
 var peer = process.env.AGENTHUB_PEER_ID ?? (process.env.AGENTHUB_MODE === "tools" ? "" : "claude");
 if (!project || !status || !/^[a-z][a-z0-9-]{0,31}$/.test(peer) || !await relay(project, status, peer))
-  await init_claude_channel().then(() => ({}));
+  await (init_claude_channel() || Promise.resolve().then(init_claude_channel)).then(() => ({}));

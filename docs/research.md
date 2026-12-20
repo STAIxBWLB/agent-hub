@@ -190,8 +190,11 @@ later task with the same id after a reset does not inherit it. A task from befor
 any more: it is the store's only record with that id, or, when there are several or the id is in use again, the one
 `--created` names (the `createdAt` that `ahub research export` shows; a record without one takes no label). A task with no record yet (not approved, its record still waiting for
 the turns that approved it, or approved while research was off) is refused; labels mark approved tasks only. A person
-labels any task; an agent labels only a task it owns, the hub checks that by role, and its record carries `by: <peer>`
-(#933). Only while research is on. A person's latest label for a record always wins, whatever an agent labelled
+can label any task. A native agent labels only a task it owns (#933). A person may type
+`/agent-hub:ahub run task label 8 regressed` in the configured conductor's managed session for another owner's
+current approved task (#2252). The daemon verifies the project registration and proposal time. Both agent paths
+record `by`. The instructed record also includes `instructed`, `instructedPeer`, `instructionReceipt` and `instructionUse`.
+Labels require research to be enabled. A person's latest label for a record always wins, whatever an agent labelled
 after it; an agent's latest label counts only where the person never labelled that record. The CSV's `labelBy` column
 names the agent (empty for the person).
 
@@ -239,6 +242,6 @@ either side a difference is inconclusive. This is field data: the sides differ i
 association, not cause. Controlled arms are `ahub bench run --addon <name>=on|off` (docs/bench.md), and the decisions
 taken from both are in `docs/addons/`.
 
-Agents may read the measures and export (ids and counts only), `--dataset` included; `backfill` is the person's or the configured conductor's (#933), and an agent labels only its own task.
+Agents may read the measures and export (ids and counts only), `--dataset` included; `backfill` is the person's or the configured conductor's (#933), and native label commands are limited to the agent's own task. The exact conductor path is described under Label record.
 
 Quota rows are windowed by reading time (`measuredAt` when available, otherwise event time). Quota quality `readings` and `stalenessP95Ms` describe recorded rows. Gaps and gap duration preserve the unfiltered stream; intervals between recorded rows are either original silences of at least 15 minutes or shorter than 30 minutes for in-order readings.

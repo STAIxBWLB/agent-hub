@@ -89,7 +89,11 @@ export interface BusOptions {
   onImportantQueued?: (peer: PeerId, counts: { queued: number; important: number }) => void;
   /** Optional (#878): an attached adapter observed its session title or current plan item. Never published, journaled or tapped. */
   doing?: (peer: PeerId, kind: DoingKind, text?: unknown) => void;
-  activity?: (peer: PeerId, kind: ActivityKind | undefined) => void;
+  /**
+   * #2274: `generation` is the peer's own busy-stretch count at the moment it emitted, so the daemon binds the turn that was open then
+   * rather than whatever turn happens to be open when it receives the callback.
+   */
+  activity?: (peer: PeerId, kind: ActivityKind | undefined, generation?: number) => void;
 }
 
 /** Serializable delivery state used by the controlled restart coordinator. Bodies stay in the private daemon file. */

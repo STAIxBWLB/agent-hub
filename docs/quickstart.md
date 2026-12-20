@@ -4,7 +4,7 @@ agent-hub lets the coding agents on one machine work as peers in one project dir
 
 ## Install
 
-Needs [Bun](https://bun.sh) <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or newer and macOS (Linux works without the `local` worker's `bash` and `git` tools, which need the macOS sandbox).
+Needs [Bun](https://bun.sh) <!-- facts:bun-floor -->1.5.0<!-- /facts:bun-floor --> or newer and macOS (Linux works without the `local` worker's `bash` and `git` tools, which need the macOS sandbox).
 
 ### Install with asuite
 
@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.66.0
+bun add -g github:STAIxBWLB/agent-hub#v0.68.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -108,6 +108,32 @@ New projects get the current Hub and design-spec blocks from `ahub init`. An upg
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
 
+## Upgrading to 0.68.0
+
+Run `ahub upgrade --to 0.68.0` in the project and verify the running version with `ahub status --json`. Nothing changes until you use something new. Upgrade staging now uses a hoisted Bun install, so a Bun configuration that selects the isolated linker no longer fails the dependency check.
+
+If the previous installation had a compiled check-path hook, a global install completed by upgrade recovery rebuilds it with the new CLI. A failed rebuild leaves the upgrade complete and the hook on source; `ahub recovery status` says so, and `ahub check-path --compile` retries. Compilation and recovery also remove trusted cache entries whose package root is gone. Tagged releases now attach verified macOS arm64 and Linux x64 hook programs with checksums. See [Edit conflicts](operations.md#edit-conflicts) and [Release hook assets](operations.md#release-hook-assets).
+
+Upgrade the hub before using the new CLI to apply an instructed GitHub milestone import (`ahub roadmap import-github --apply`). The milestone it creates and the links it adds record the peer that ran the instruction, under the new `roadmap_import_instructed` daemon feature. A 0.67.0 daemon cannot read those rows, and a downgrade does not rewrite them. Roll back to 0.67.0 only while the hub holds no instructed import row; recovery refuses a target without the feature while one is retained.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.68.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
+
+A project-scoped upgrade keeps the CLI on the hook's PATH, so a compiled check-path hook keeps working. Replacing that CLI by hand does not rebuild the hook: the old program no longer matches, and the hook falls back to source. After `bun add -g`, check `ahub version` from the hook's PATH and run `ahub check-path --compile`.
+
+## Upgrading to 0.67.0
+
+**Install Bun 1.5.0 or newer on each host first.** Check `bun --version` in the environment that starts the hub. Run `ahub upgrade --to 0.67.0` in the project and verify the running version with `ahub status --json`. Upgrade the hub before switching the CLI. A 0.67.0 CLI connected to a 0.66.0 hub refuses instructed SDLC steps that require the new `sdlc_person_steps` feature. A person at the console can still use the older task operations.
+
+With shared hosting, an unhandled promise rejection attributed to one project now stops only that project. An unattributed socket handler error still stops the shared host.
+
+The hub accepts AREV core contract majors 2, 3 and 4. Upgrade the hub before using a core that reports major 4. Version 0.67.0 also records an instructed plan departure under the configured conductor's name at the current PR head.
+
+Before rolling back to 0.66.0, use a review core reporting major 2 or 3. Restore a compatible `.agenthub/sdlc.toml` without the new `github_review` key. The older parser rejects the key even when set to `"required"`. Confirm where state will live because the older hub ignores `AGENTHUB_STATE_TREE` and `AGENTHUB_STATE_BASE`.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.67.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
+
+For a package install, optionally run `ahub check-path --compile` on each host after setup. Rebuild after a package or Bun upgrade. Without a matching trusted program, the edit hook runs from source. Source checkouts always use the source hook. If the compiled program crashes after reading the input, the hook reports failure and discards its output without replaying that input.
+
 ## Upgrading to 0.66.0
 
 Public `spec_read` rows in `ahub export --format jsonl --read-only` gain the optional hashed `specsCovering` field. Before upgrading, check that a collector that refuses unknown fields accepts it.
@@ -116,7 +142,7 @@ Public `spec_read` rows in `ahub export --format jsonl --read-only` gain the opt
 2. Update the global CLI. For a standalone Bun install, run `bun add -g @staix/agent-hub@0.66.0`. For Suite or dotfiles, use the [matching installer](#choose-the-matching-upgrade-command). Check that `ahub version` prints `0.66.0`, then run `ahub setup` to update the shared Claude plugin. `ahub doctor` warns if the CLI or plugin is older than the running daemon.
 3. Refresh the project instructions from the project root. `ahub init` reads templates from the CLI you run. The shipped Hub and design-spec blocks changed wording and may use 4,608 B. Preview with `ahub init --dry-run`, review the changes, then apply with `ahub init --yes`. See [Refresh project instructions](#refresh-project-instructions).
 
-On a 0.66.0 hub, the configured conductor may run `ahub sdlc accept`, `accept-departure`, `record`, `release-assign`, `train` (except `report`) and `plan-review` when the person instructs it in the conductor's own ordinary session. Live-test delegation is refused. Board history names the conductor.
+With the matching 0.66.0 CLI and hub, the configured conductor may run `ahub sdlc accept`, `record`, `release-assign`, `train` (except `report`) and `plan-review` when the person instructs it in the conductor's own ordinary session. On 0.66.0 the board requires the person to record `accept-departure` from a terminal. Live-test delegation is refused. Board history names the conductor for its own steps.
 
 If the project hub still runs 0.65.0, the 0.66.0 CLI sends `record`, `release-assign`, `train configure`, `train cut` and `plan-review` as a new `step` message. The console gets `unknown SDLC operation`. The conductor gets `SDLC readback is console only`, including for `accept` and `accept-departure`. Ask the person to run the command with a 0.65.0 CLI in that project.
 
@@ -851,6 +877,25 @@ Project data is retained after stopping and after `ahub projects remove <id>`.
 To use a custom runtime directory initially, set both `AGENTHUB_PROJECT_DIR` to
 the canonical project root and `AGENTHUB_STATE_DIR` to the desired directory;
 subsequent explicit project selection reads the registered location.
+
+To keep every state write out of a directory tree you own, set
+`AGENTHUB_STATE_TREE` to that tree and `AGENTHUB_STATE_BASE` to a directory
+outside it. Both are required, both absolute, and both must be existing
+directories owned by this user, and the base must not be the tree or lie inside
+it; a missing, relative, foreign-owned or nested pair is refused with a
+diagnostic naming the variable and nothing else is written. A command whose
+resolved project root is the tree root or lies inside it writes its state under
+`<base>/<project id>`, a separate location for each resolved root, including the
+`cli-audit` outbox, and `AGENTHUB_STATE_DIR` is not consulted for that root. The
+declaration also outranks a registered location, so `--project <path|id>` writes
+there too, and a `launch-line` resolved inside the tree hands the companion that
+same directory. The read-only event export reads `events.jsonl` from that
+directory instead of the tree. The per-root directory must be a real path, and a
+symbolic link left at that path is refused. A root outside the tree ignores the
+declaration and keeps its own project state. The declaration never joins a
+process to another project's hub, audits stay on, and the ownership proof for an
+inherited state directory is the same as without it. Containment is checked on
+canonical paths, after symlinks are resolved. Supported from 0.67.0.
 
 For dashboard-started model workers, put gateway URLs and credential-file
 references in that project's config. The manager never copies another project's

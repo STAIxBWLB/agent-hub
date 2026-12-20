@@ -3,9 +3,14 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { parseModelCommand } from "../cli/model.ts";
 import { parseStudyArgs } from "../cli/study.ts";
 import { SCREEN_TIMEOUT_MS } from "./screen-deadline.ts";
+import { LABELS } from "./research.ts";
 
 export const INSTRUCTION_CHILD_TIMEOUT_MS = 30_000;
+/** #2254: an applying roadmap import reads two GitHub page sets, screens each new milestone and writes them, under the op's own 60 s bound. */
+export const INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS = 55_000;
 export const INSTRUCTION_CONTROL_TIMEOUT_MS = INSTRUCTION_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000;
+/** The applying import's own control round: its longer child plus the same screening and overhead allowance. */
+export const INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS = INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000;
 
 /** Parse only the explicit skill's `run` form; no shell syntax or implicit quoting is accepted. */
 export function parseExactInstruction(args: string): string[] | undefined {
@@ -22,13 +27,31 @@ export function instructedMode(value: unknown): "off" | "exact" | "intent" {
   throw new Error("instructed.mode must be off, exact or intent");
 }
 
-export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; study?: { id: string; revision: number } }
+export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; importApply?: true; study?: { id: string; revision: number } }
 
-/** Typed operands shared by classification and the host-only dispatch. No free text or file inputs. */
+/** Typed operands shared by classification and host-only dispatch. Screen cancellation text before admission. */
 export function instructedTaskOperation(argv: readonly string[]) {
   const [command, sub, id, slot, verdict] = argv;
-  if (command !== "task" || sub !== "claim" || argv.length !== 5 || !id || !slot
-    || !/^[1-9]\d*$/.test(id) || !/^[1-9]\d*$/.test(slot) || !Number.isSafeInteger(Number(id)) || !Number.isSafeInteger(Number(slot))
+  if (command !== "task" || !id || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return;
+  if (sub === "label" && argv.length === 4) {
+    const label = LABELS.find(value => value === slot);
+    if (label) return { op: "label", taskId: Number(id), label } as const;
+    return;
+  }
+  if (sub === "cancel") {
+    const flags = new Map<string, string>();
+    for (let i = 3; i < argv.length; i += 2) {
+      const flag = argv[i]!, value = argv[i + 1];
+      if (!["--reason", "--superseded-by", "--revision"].includes(flag) || flags.has(flag)
+        || !value?.trim() || value.startsWith("--")) return;
+      flags.set(flag, value);
+    }
+    const reason = flags.get("--reason"), supersededBy = flags.get("--superseded-by"), revision = flags.get("--revision");
+    if (!reason || reason.length > 2000 || Buffer.byteLength(reason) > 4000 || supersededBy && Buffer.byteLength(supersededBy) > 1000
+      || revision !== undefined && (!/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision)))) return;
+    return { op: "cancel", taskId: Number(id), reason, supersededBy, expected: revision === undefined ? undefined : Number(revision) } as const;
+  }
+  if (sub !== "claim" || argv.length !== 5 || !slot || !/^[1-9]\d*$/.test(slot) || !Number.isSafeInteger(Number(slot))
     || (verdict !== "supported" && verdict !== "unsupported" && verdict !== "unclear")) return;
   return { op: "claim_verdict", taskId: Number(id), slot: Number(slot), verdict } as const;
 }
@@ -39,7 +62,7 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
   if (argv.some(word => word === "--as-user" || word.startsWith("--as-user=") || word === "--project" || word.startsWith("--project=") || word === "--live-test")) return;
   const [command, sub, ...tail] = argv;
   const operation = instructedTaskOperation(argv);
-  if (operation) return { argv: [...argv], taskId: operation.taskId };
+  if (operation) return { argv: [...argv], taskId: operation.taskId, ...(operation.op === "cancel" ? { screen: true } : {}) };
   if (command === "task" && (sub === "assign" || sub === "unassign")) {
     const positional: string[] = [], flags = new Map<string, string>();
     for (let i = 0; i < tail.length; i++) {
@@ -75,6 +98,22 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
     const [id, state, ...extra] = tail;
     if (!extra.length && id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) && (state === "done" || state === "dropped")) return { argv: [...argv] };
     return;
+  }
+  // #2254: only the applying form needs the person's instruction, and the whole form is the person's own text. A dry run writes nothing,
+  // so it stays unproven here and needs no instruction at all.
+  if (command === "roadmap" && sub === "import-github") {
+    const seen = new Set<string>();
+    let apply = false;
+    for (let i = 0; i < tail.length; i++) {
+      const word = tail[i]!;
+      if (seen.has(word)) return;
+      if (word === "--apply") { seen.add(word); apply = true; continue; }
+      if (word === "--json") { seen.add(word); continue; }
+      const repo = word === "--repo" ? tail[i + 1] : undefined;
+      if (!repo || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) return;
+      seen.add(word); i++;
+    }
+    return apply ? { argv: [...argv], importApply: true } : undefined;
   }
   if (command === "study" && sub === "approve") {
     const parsed = parseStudyArgs(argv.slice(1));

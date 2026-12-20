@@ -69,9 +69,14 @@ Claude's agent-hub plugin carries `ahub-status`, `ahub-manage`, `ahub-use` and t
 
 The Claude instruction hook records a pending hash and prompt ID for a matching skill prefix. A pending receipt is not authority; confirmation refuses transcript records from unsupported versions. Host-only confirmation binds a later unused human command row to a current private `ahub claude` launch, the daemon's recorded session and a setup-managed Claude home; Stop, ten minutes or ten operations close it. This step grants no command authority. A same-user process that writes a fake user record into the managed session's real transcript or changes its environment is outside the proof. An unmanaged or unknown session cannot confirm; start it with `ahub claude`, send an ordinary prompt if no session evidence exists, then type the instruction again.
 
-Exact instructed control is available to a managed Claude session through `/agent-hub:ahub run` followed by a supported exact command. The skill invokes `ahub instructed run`; the daemon reads and confirms the person's transcript, parses without a shell, closes the receipt, and starts its own installed CLI over an inherited Bun IPC channel. The tools request supplies only the session id. The current explicitly classified forms cover task assignment and unassignment, backlog pull and return, model set and clear, peer stop, pause and resume, and the listed task spending settings. Exact backlog creation accepts the title the person typed, and exact study approval uses an existing public campaign and revision. Exact backlog pin and pull-ready accept the person-typed reason. Exact title changes require a named hub-local session and return a terminal undo for the screened prior title; unnamed and native Pi sessions are refused. Exact backlog plan remains closed because its JSON fields require quotes. The daemon screens the instruction, operands and study contract before an effect; private or inconclusive results are refused. Screening does not declassify agent-authored text, so creation from intent remains closed. Exact backlog split remains closed because its JSON operand needs quotes that the exact tokenizer refuses; the person can run it in a terminal. File-backed configuration stays closed because its contents can change after the prompt, other free-text operations stay closed to protect the prompt, and structural settings stay closed because their effects are not yet classified. All other forms remain closed until proven. The mode is a host-retained witness in hub.db, and the person changes it from a terminal with `ahub settings set instructed.mode off`, `ahub settings set instructed.mode exact` or `ahub settings set instructed.mode intent`. The local config file holds a display copy; when the witness is first created, an `off` or `exact` copy seeds that narrower mode. Later file edits cannot change the retained witness. Turning off commits the witness before writing the copy; turning on commits it only after that write succeeds. Permission, trust, execution paths, irreversible deletion, release and merge, identity, PII tasks and private turns remain closed. The audit names the peer and receipt, and task history names the person instructed through that peer. An installed runtime inside a checkout or peer write root is refused.
+Exact instructed control is available to a managed Claude session through `/agent-hub:ahub run` followed by a supported exact command. The skill invokes `ahub instructed run`; the daemon reads and confirms the person's transcript, parses without a shell, closes the receipt, and starts its own installed CLI over an inherited Bun IPC channel. The generic exact request supplies only the session id. Exact conductor claims and handoffs run directly in the daemon. A handoff can include operands that the daemon matches against the transcript. The current explicitly classified forms cover task assignment and unassignment, backlog pull and return, model set and clear, peer stop, pause and resume, and the listed task spending settings. Exact backlog creation accepts the title the person typed, and exact study approval uses an existing public campaign and revision. Exact backlog pin and pull-ready accept the person-typed reason. Exact title changes require a named hub-local session and return a terminal undo for the screened prior title; unnamed and native Pi sessions are refused. Exact backlog plan remains closed because its JSON fields require quotes. The daemon screens the instruction, operands and study contract before an effect; private or inconclusive results are refused. Screening does not declassify agent-authored text, so creation from intent remains closed. Exact backlog split remains closed because its JSON operand needs quotes that the exact tokenizer refuses; the person can run it in a terminal. File-backed configuration stays closed because its contents can change after the prompt, other free-text operations stay closed to protect the prompt, and structural settings stay closed because their effects are not yet classified. All other forms remain closed until proven. The mode is a host-retained witness in hub.db, and the person changes it from a terminal with `ahub settings set instructed.mode off`, `ahub settings set instructed.mode exact` or `ahub settings set instructed.mode intent`. The local config file holds a display copy; when the witness is first created, an `off` or `exact` copy seeds that narrower mode. Later file edits cannot change the retained witness. Turning off commits the witness before writing the copy; turning on commits it only after that write succeeds. Permission, trust, execution paths, irreversible deletion, release and merge, identity, PII tasks and private turns remain closed. The audit names the peer and receipt, and task history names the person instructed through that peer. An installed runtime inside a checkout or peer write root is refused.
 
-In intent mode the person writes the desired result after `/agent-hub:ahub`; the agent chooses a supported command and supplies its arguments to `ahub instructed run`. The daemon confirms the same session's receipt for each operation and admits at most ten operations before the receipt closes. A person verdict requires the item's literal id in the person's instruction; a claim verdict requires both task id and slot. These verdicts are an exception to reversibility and have no undo. The agent must perform only what the person requested. A fresh witness defaults to `intent`; retained `off` and `exact` choices remain in force. Spending, permission, trust, execution paths, irreversible deletion, release and merge, identity, PII tasks and private turns stay closed in intent mode. The generic instructed child and agent-selected intent cannot create or sync a cross-project handoff. For an exact person-typed handoff the origin daemon directly checks the conductor, session, one-use receipt, registered targets and privacy through dispatch (#2252). The target owns work already sent and cannot observe later revocation. Intent free-text commands, file-backed claims and study approval remain closed under their existing privacy and provenance boundaries. The one roadmap form admitted is `roadmap state <id> done` or `dropped` with the milestone id literally in the person's instruction; it is a final verdict with no undo, the milestone history records that it was instructed, and a recovery target must then advertise `roadmap_instructed`.
+In intent mode the person writes the desired result after `/agent-hub:ahub`; the agent chooses a supported command and supplies its arguments to `ahub instructed run`. The daemon confirms the same session's receipt for each operation and admits at most ten operations before the receipt closes. A person verdict requires the item's literal id in the person's instruction; a claim verdict requires both task id and slot. These verdicts are an exception to reversibility and have no undo. The agent must perform only what the person requested. A fresh witness defaults to `intent`; retained `off` and `exact` choices remain in force. Spending, permission, trust, execution paths, irreversible deletion, release and merge, identity, PII tasks and private turns stay closed in intent mode. The generic instructed child and agent-selected intent cannot create or sync a cross-project handoff. For an exact person-typed handoff the origin daemon directly checks the conductor, session, one-use receipt, registered targets and privacy through dispatch (#2252). The target owns work already sent and cannot observe later revocation. Intent free-text commands, file-backed claims and study approval remain closed under their existing privacy and provenance boundaries. The one roadmap form admitted is `roadmap state <id> done` or `dropped` with the milestone id literally in the person's instruction; it is a final verdict with no undo, the milestone history records that it was instructed, and a recovery target must then advertise `roadmap_instructed`. In exact mode the person's own `roadmap import-github --apply` records the same provenance on the milestone it creates and the issue links it adds, under the separate `roadmap_import_instructed` feature that recovery must advertise while such a row is retained.
+
+To act on another owner's task, type the exact command in the configured conductor's managed Claude session. Each command uses one instruction, including in intent mode. The reply names the conductor.
+
+- `/agent-hub:ahub run task cancel 7 --reason duplicate --superseded-by issue-9 --revision 2` cancels task 7 at flow revision 2. Use a single word for the reason and for the optional reference. Check `ahub task show 7` for the revision. If omitted, the daemon binds the revision it reads. Holds, budget pauses, recorded work and PRs block the change. The history keeps the conductor and reason.
+- `/agent-hub:ahub run task label 8 regressed` appends the conductor's label to the current approved task's research record. Research must be enabled. Only a person at the terminal may select an earlier record with `--created`.
 
 For a literal claim verdict, type `/agent-hub:ahub run task claim 7 1 supported` in the configured conductor's managed Claude session. This records your verdict on slot 1 of task 7 once. The reply and task history name the conductor. Use `supported`, `unsupported` or `unclear`. A direct peer command cannot record a verdict. Private tasks and the conductor's own tasks require the person's terminal.
 
@@ -734,7 +739,7 @@ let an agent write, and every other key keeps both forms the person's. The table
 | `ahub sdlc status\|explain [<task>] [--json] [--color=...]` | Allowed | public lifecycle status; private tasks stay stubs, without private evidence or receipts |
 | `ahub sdlc queue <owner/repo> [--json] [--color=...]`, `ahub sdlc release <owner/repo> [live-issue...] [--json] [--color=...]` | Allowed | public delivery/release readback for the checkout's GitHub origin, explicit SDLC config repos or person-imported public external records; no release authorization or mutation |
 | `ahub sdlc merge <task> --dry-run [--json] [--color=...]` | Allowed | the daemon re-reads every merge gate in dry-run mode and applies nothing (#2245); the applying `sdlc merge` stays Conductor, and recovery or a shutdown hold refuses even the dry run |
-| `ahub roadmap import-github [--repo <owner/repo>] [--json]` | Allowed | reads GitHub milestones and issues and reports what an import would add, under the roadmap read fence and writing nothing (#2245); `--apply` stays Console |
+| `ahub roadmap import-github [--repo <owner/repo>] [--json]` | Allowed | reads GitHub milestones and issues and reports what an import would add, under the roadmap read fence and writing nothing (#2245); `--apply` stays Console, and the configured conductor runs that exact form on the person's instruction, when the child arrives as the person's console (#2254) |
 | `ahub release show <name>` | Allowed | public release metadata; private scope and internal history remain withheld |
 | `ahub releases prune [--kind <kind>] [--older-than <age>] [--json]` | Allowed | lists the release entries it would remove and says nothing was changed (#2245); an agent shell's preview reads no process table, so an entry a running process holds may be listed as removable and the report says the pids were not read (`processTableSkipped`); `releases prune --apply` stays Console and always probes |
 | `ahub <native kind> --print-command`, `ahub <native kind> --dry-run` | Allowed | prints the argv the launcher would use (values redacted) and starts nothing: no version probe, no hub connect, no spawn, and a hub-started Claude, Codex or reviewer variant prints its hub-start note instead (#2245). The launcher without a preview flag stays Conductor; `local` has no such arm |
@@ -1230,7 +1235,7 @@ Off by default: each project runs its own daemon. With `"host": { "shared": true
 
 - Stop one project with `ahub down` as usual: only that project's listener, timers and children go, and the others keep serving. The host exits when its last project stops.
 - A signal to the host stops every project in the order they were added, then the host; if that takes longer than 15 s the host exits anyway.
-- An uncaught error thrown from a timer a project started stops that project only. An error from a socket handler or an unhandled rejection cannot be tied to a project under Bun, so it is logged in the hub log and stops the host (the same as an error that belongs to none), and every project in it comes back through the usual crash recovery.
+- An uncaught timer error or an unhandled promise rejection that Bun attributes to a project stops only that project. The other projects keep serving. A throw from a `node:net` socket handler still loses its project context. The host logs that error and stops, as it does for any unattributed error. All its projects then return through the usual crash recovery.
 - Turn it off by removing the key and restarting the project. Upgrade across hosts and the default switch are later tasks.
 
 ### MCP endpoint socket (#1780)
@@ -1299,8 +1304,8 @@ repository. `test/companion-contract.test.ts` holds ahub to the file.
 
 ## Install and start
 
-Use Bun <!-- facts:bun-floor -->1.4.4<!-- /facts:bun-floor --> or newer. Source checks and CI use the version pinned in
-`.bun-version` (currently <!-- facts:bun-pinned -->1.4.4<!-- /facts:bun-pinned -->). Choose one CLI installation path.
+Use Bun <!-- facts:bun-floor -->1.5.0<!-- /facts:bun-floor --> or newer. Source checks and CI use the version pinned in
+`.bun-version` (currently <!-- facts:bun-pinned -->1.5.0<!-- /facts:bun-pinned -->). Choose one CLI installation path.
 
 ### Standalone install
 
@@ -2052,13 +2057,19 @@ A reserved owner that is offline, paused, failing, not attached or excluded is
 passed over: routing proceeds as usual, the console and hub.log say which
 reservation was passed over and why, and the assignment's history note keeps
 it, unless it is no news (the reserved peer is the owner the task moves away
-from, or it already refused the task). A peer the task was declined for (by
-itself or by the console) or escalated away from after repeated
-changes_requested or by hand stays excluded on every later reroute. A decline
-with `capacity: true` (`hub_task_decline`, "no room right now") is the
-exception: it skips that owner, and the hub offers that peer no task of its own
-choosing until the peer next reports idle; a capacity decline of a planner-pulled
-card returns it to backlog with its reservation kept (#531, #1626). An owner
+from, or it already refused the task). A peer with an unclassified decline or a peer escalated away from after repeated
+changes_requested or by hand stays excluded on every later reroute. A decline with `class: capacity` (`hub_task_decline`, "no room right now")
+skips that peer for automatic offers across idle and restart until its substantive plan
+changes or one of the accepted task identities captured at decline leaves the
+peer's active load. With no other accepted tasks at decline, the next departure
+of accepted work for that peer allows a new check. An unaccepted offer alone
+leaves the hold in place. The legacy `capacity: true` maps to this class. The unrelated
+busy-turn backoff still ends at the peer's next idle state. `capability` and
+`stale` declines remain lasting; `order` declines wait for every named task to
+be approved or cancelled, or for an explicit priority, rank, dependency or planned-start
+revision. Missing blocker rows remain unsettled. A capacity
+decline of a planner-pulled card returns it to backlog with its reservation kept
+(#2308; #531, #1626). An owner
 released as gone, or moved by the hub after a failed delivery or inference, is
 excluded only from that move and may get the task again from its reservation
 later. Your own `ahub task assign` is not blocked by those exclusions, and it
@@ -2503,6 +2514,74 @@ permission, so your permission rules apply as before. Task titles in the list
 are quoted and marked as other agents' text. The hook runs `ahub`, so it has to
 be on the PATH Claude Code's hooks see; otherwise every edit shows a hook error
 (it never blocks). `ahub check-path <file>` prints the same list in a terminal.
+
+The hook starts a full `ahub` for every edit, about 125 ms on a Mac. With Bun
+1.5.0 or later, `ahub check-path --compile` builds it ahead of time for the
+installed package (a few seconds, about 51 MB under
+`~/.agenthub/cache/check-path-hook/`), and the hook then takes about 55 ms.
+A global install completed by upgrade recovery rebuilds the hook when the
+previous installation had a compiled program. If the build fails, the upgrade
+still completes and `ahub recovery status` reports that the hook is using source.
+Run `ahub check-path --compile` to retry, or after a manual CLI install or a
+change to the Bun build. Check `ahub version` from the hook's PATH first. A
+project-scoped `ahub upgrade` retargets the daemon and keeps the CLI on PATH.
+The cache key
+includes the installed package root and version, platform, architecture, and
+Bun build. Without
+a program, inside a source checkout, or when the program is not a file you own
+that only you can change, the hook runs from source as before. A program that
+crashes ends the hook like any failed hook: it never blocks and never decides a
+permission. To return to the source hook, remove its key directory under
+`<hub home>/cache/check-path-hook/` while no hook compilation is running.
+Compilation and global upgrade recovery prune trusted, owned entries whose
+recorded package root is gone. Older keys without a root record can be removed
+by hand. Remove the whole `check-path-hook` directory to clear all builds for
+that hub home. The default hub home is `~/.agenthub`. If an interrupted compile leaves a
+`.compile.lock` file, remove it only after compilation for that key has stopped.
+
+### Release hook assets
+
+Tagged releases publish runtime-free AOT programs for macOS arm64 and Linux x64.
+Use the program with the matching installed npm package through Bun's
+`--aot-program-file`. The standalone CLI executable retains its separate
+`ahub-v<version>-<target>` asset name.
+
+| Target | Archive example | Checksum example |
+| --- | --- | --- |
+| macOS arm64 | `ahub-check-path-v0.68.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.68.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.68.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.68.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+
+The checksum file has one line containing the lowercase SHA-256 of the exact
+archive bytes, two spaces, the archive basename, and a final newline. Verify it
+from the download directory with `shasum -a 256 -c <checksum-file>` on macOS or
+`sha256sum -c <checksum-file>` on Linux before unpacking. The archive has
+exactly two regular files at its root, `program` and `manifest.json`. The
+manifest contains `version` (without the `v` prefix), `commit` (the full tag
+commit), `target`, `bunVersion`, `bunRevision`, and `format` set to
+`bun-aot-no-compile-runtime`. It contains no producer paths.
+
+Before use, compare the version and tag commit with the package and release,
+the target with the host, and both Bun fields with the loaded Bun.
+`bun --revision` prints the version and a short revision. The full revision is
+available from `bun -e 'console.log(Bun.revision)'`. The destination computes
+its own cache key from its package root and Bun build. The published checksum
+detects byte changes relative to the paired digest.
+
+Before creating the release, the GitHub job verifies both target pairs for
+the same tag, commit and Bun build. If a download is missing or duplicated,
+rebuild or download both named artifacts from that tag's `hook-assets` job
+into a clean directory with one subdirectory per artifact. If verification
+names a mismatched manifest field, rebuild or replace the affected target's
+archive and checksum together from the same tag with its pinned Bun. After
+either repair, rerun the **Verify both hook assets** step. For an
+attachment failure after npm publication, retry only GitHub release attachment
+with verified pairs. Rerun the failed GitHub Release job if its retained run
+artifacts already pass verification. If a partial GitHub release already exists,
+verify every attached hook file against
+the retained verified pair, then upload only missing files with
+`gh release upload` without the clobber option. Publish a partial draft only
+after both pairs are present and verified. Keep the npm publication and any
+unrelated existing assets intact.
 
 ## Turn-free coordination
 
@@ -4675,14 +4754,40 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.66.0 | 2026-12-17 |
+| 17 | v0.26.0 | 2026-11-01 | v0.68.0 | 2026-12-20 |
 
-Through 2026-12-17, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-20, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.66.x, N-1 is 0.65.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.68.x, N-1 is 0.67.0,
+the latest published patch of 0.67.x. Both declare `@staix/agent-mem`
+`>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Both use protocol 17 with
+descriptor floor 16 and the same memory formats and MCP tool names.
+The new daemon adds `roadmap_import_instructed` for milestones and links
+written by an instructed GitHub import. Upgrade the hub before applying one
+with the new CLI. A 0.67.0 daemon cannot read those rows, so recovery refuses
+a rollback to 0.67.0 while one is retained. See the
+[upgrade notes](quickstart.md#upgrading-to-0680).
+
+For 0.67.x, N-1 is 0.66.0,
+the latest published patch of 0.66.x. Both declare `@staix/agent-mem`
+`>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Both use protocol 17 with
+descriptor floor 16 and the same memory formats and MCP tool names.
+The new daemon advertises `sdlc_person_steps`. The 0.66.0 daemon implements
+the step message without advertising it. With that daemon, the new CLI
+uses the older task operations for the console user and refuses instructed
+`record`, `release-assign`, `train configure`, `train cut` and `plan-review`.
+The 0.66.0 CLI still sends the step message to a 0.67.0 daemon.
+
+Upgrade Bun to 1.5.0 or newer first. A rollback to 0.66.0 requires a review
+core reporting major 2 or 3 and a configuration without `github_review`.
+Only the person can record a plan departure on 0.66.0. Check state
+placement before rollback because 0.66.0 ignores the caller-declared state tree. See the
+[upgrade notes](quickstart.md#upgrading-to-0670).
+
+For 0.66.x, N-1 is 0.65.0,
 the latest published patch of 0.65.x. Both declare `@staix/agent-mem`
 `>=0.54.0 <1.0.0`, and the fixture pins 0.54.0. Both use protocol 17 with
 descriptor floor 16, the same daemon features, memory formats and MCP tool
@@ -6430,21 +6535,27 @@ post-effect or storage failure remains pending: inspect it before repeating an
 action. Old pending receipts carry no proof of a past refusal and stay pending
 across startup. Conductor assignment and escalation entry checks explicitly opt
 into refusal typing; internal escalation after a saved review remains generic.
-A coded post-effect failure leaves the Pi receipt unsettled and shows the
-cause's fixed wording. For `completion-refused` after a managed commit, the
-calling Pi session also receives the hub's sanitized refusal, capped at 512
-UTF-16 code units. Longer explanations keep the start and end around a
-`[...truncated...]` marker so the caller can see the corrective action at the
-end. The local worker continues to show the fixed wording. For either short
-or long refusals, Pi writes only the registered tool name (`unknown` for an
-unregistered name) and cause code to `hub.log`. The receipt detail stays out
-of the log.
-Everything else renders and logs as `withheld`. The codes are `commit-push-failed`,
+After a managed commit, `Tasks.done` checks the task, owner and current privacy
+before releasing a hub guard's explanation. The caller must still own the
+same public task on a public turn. If that check fails or cannot be completed,
+the guard leaves only a fixed message. Pi reports `withheld`. The local worker
+retains only the fixed completion wording, even when policy changed during
+the last readiness read.
+
+For a verified public owner, a coded `completion-refused` leaves the Pi receipt
+unsettled and includes the sanitized guard text after the fixed wording. The
+limit is 512 UTF-16 code units. Longer explanations retain both ends around
+`[...truncated...]`. The local worker reads the fixed cause and only adds
+`ownerDetail` outside a private turn. It does not copy an exception's raw
+message for these refusals. Pi logs only the registered tool name
+(`unknown` for an unregistered name) and the cause code.
+
+An arbitrary failure in managed completion supplies no guard text. Pi reports
+`withheld` and the local worker gets a fixed uncertainty notice. Other tools
+keep their existing error handling. The codes are `commit-push-failed`,
 `authority-changed`, `origin-changed`, `pr-identity-unavailable`,
 `completion-refused`, `check-commit-failed`, `check-unavailable`,
-`check-runner-busy` and `check-runner-refused`. A catch that wraps an error
-rethrows an existing `PostEffectFailure` unchanged and wraps anything else as
-a plain `Error`, as before.
+`check-runner-busy` and `check-runner-refused`. A coded failure retains its fixed cause. Only the managed completion check can release owner detail.
 
 Pi exit records show code or signal, turn/tool activity, whether teardown was
 expected, startup status, and the last tool's name without arguments. An
@@ -6972,6 +7083,14 @@ A bundled adapter module is authorized by the person with `adapter_modules` (at 
 - Protocol stays 16; a same-protocol older daemon answers the new request as unknown, which the CLI reports. Since 0.12.44 a headless start that the hub itself makes for Kimi or Qwen opens this view automatically through the terminal provider (see Start modes; #286).
 - Native T0 limits: [ACP watch verification](verification/2026-10-11-acp-watch-t0.md).
 
+# Long turns and missing evidence (#2274)
+
+- A long turn is not evidence that a turn stalled. `ahub status` and each watch line separate four clocks: `active turn` since the turn started, the last observed activity beside it, the oldest message the peer has not taken (`oldest queued` in `ahub status`, `work queued` in `ahub watch`), and `approval waiting` since the oldest unexpired approval request. Read them apart; queue age is never reported as a turn's age or as model latency.
+- `last activity unknown` means this daemon observed nothing for the current turn. A new turn, a reconnect or a late event starts a fresh row instead of inheriting the previous turn's activity, so a missing or private observation proves neither progress nor a stall. An observation names the peer's own busy stretch, so a frame belonging to a stretch other than the open turn's is dropped rather than credited to whichever turn is open when it arrives. Elapsed time alone never cancels, replays, reassigns or changes a mode.
+- A turn is not its settlement: a completed delivery row alone does not certify that an answer was produced, so read the peer's answer or the turn's own evidence before treating long age as a problem.
+- `ahub status --json` carries the same facts without payload. Reading status or watch approves no tool, starts no process and changes no delivery, so it is the inspection path while a turn is quiet and no view is open.
+- Qwen's own terminal (`ahub qwen --mode tui`) has no watch view and no hub-derived turn clocks; only that terminal observes a TUI turn.
+
 # Acceptance-criteria checklist (#481)
 
 - The task reviewer/person records a head-bound `criteria` receipt with criterion ids matching the issue's AC ids, required/result fields and hashed evidence refs. This checklist belongs to the Compliance review pass. Use `ahub sdlc record <id> '<receipt JSON>'`; [schema and example](sdlc.md#acceptance-criteria-checklist).
@@ -7162,8 +7281,12 @@ then adds its link; no link is applied without acceptance.
 
 The person can use `ahub roadmap import-github [--repo owner/name]` to preview
 open GitHub milestones and their issue links. Add `--apply` to import them as
-proposed milestones and link open issues. Imports are idempotent, partial reads
-are marked, and nothing is written back to GitHub. See the [bottom-up placement
+proposed milestones and link open issues; that applying form is the person's
+alone, and since #2254 the configured conductor may run the person's own exact
+command on their instruction, the child arriving as the person's console, so
+the created and linked entries record the executing peer and its receipt.
+Imports are idempotent, partial reads are marked, and nothing is written back
+to GitHub. See the [bottom-up placement
 contract](design/roadmap.md#bottom-up-placement-r3).
 
 ### Decomposition (R2)
@@ -7469,7 +7592,7 @@ a fresh peer status read on the same authenticated connection.
 
 Integer WIP editors save a value, including zero and inheritance; it applies at the next admission. GitHub intake accepts dot-prefixed repository names within the existing bounded owner/repository identity. Split undo also refuses children referenced by another task's persisted phase checklist.
 
-Declining rework returns changes_requested to To Do before rerouting. When a planner-pulled task has no eligible destination capacity, it remains ownerless in To Do and is retried after capacity clears, preserving the declined-owner exclusion. A planner pull that finds no owner names the cause by peer id: a lasting exclusion, WIP full (with wip/limit), a held queue or needs_review deliveries; a capacity-only decline is not an exclusion (#531).
+Declining rework returns changes_requested to To Do before rerouting. When a planner-pulled task has no eligible destination capacity, it remains ownerless in To Do and is retried after capacity clears, preserving the declined-owner exclusion. A planner pull that finds no owner names the cause by peer id: a lasting exclusion, WIP full (with wip/limit), a held queue or needs_review deliveries; a manual pull may honor a reservation for a peer with a capacity hold (#531, #2308).
 
 With no release cut, outside approved tasks are reported under unknown cut evidence, including tasks with a known approval time. A child task execution budget also prevents split undo until the person disables that budget.
 

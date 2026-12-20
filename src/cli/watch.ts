@@ -1,5 +1,5 @@
 import type { Activity } from "../hub/activity.ts";
-import { paint, stateTone, terminalText, wrap } from "./console-state.ts";
+import { paint, relative, stateTone, terminalText, wrap } from "./console-state.ts";
 
 export function renderActivity(peer: string, item: Activity, columns: number, color: boolean, noThoughts = false): string[] {
   if (noThoughts && item.kind === "thought") return [];
@@ -17,8 +17,24 @@ export interface WatchClient {
   onClose: (code: number, reason: string) => void;
   close(): void;
 }
+/**
+ * #2274: the live facts `ahub status` shows, read from the status reply this view already asks for and rendered by the same rules. A turn's own
+ * clock sits beside its last observed activity, so a quiet turn reads as unknown rather than as a proved stall and a queued wait keeps its own
+ * row. None of this subscribes to a second source, counts as progress or triggers anything: watch stays a reader.
+ */
+function watchFacts(row: Record<string, any>, now: number): string[] {
+  const facts: string[] = [];
+  if (typeof row.turnStartedAt === "number") {
+    const activity = row.activity && typeof row.activity.kind === "string" && typeof row.activity.since === "number"
+      ? `last observed ${row.activity.kind} ${relative(row.activity.since, now)}` : "last activity unknown";
+    facts.push(`active turn ${relative(row.turnStartedAt, now)}; ${activity}`);
+  }
+  if (typeof row.approvalWaitingSince === "number") facts.push(`approval waiting ${relative(row.approvalWaitingSince, now)}`);
+  if (typeof row.oldestQueuedAt === "number") facts.push(`work queued ${relative(row.oldestQueuedAt, now)}`);
+  return facts;
+}
 /** This view only watches and reads status. No prompt, permission or command request exists here. */
-export async function attachWatch(client: WatchClient, peer: string, write: (text: string) => void, options: { columns: () => number; color: boolean; noThoughts: boolean }): Promise<void> {
+export async function attachWatch(client: WatchClient, peer: string, write: (text: string) => void, options: { columns: () => number; color: boolean; noThoughts: boolean; now?: () => number }): Promise<void> {
   client.onPush = msg => {
     if (msg.t !== "activity" || msg.peer !== peer || !msg.item || typeof msg.item.text !== "string" || !Number.isFinite(msg.item.at) || !Number.isSafeInteger(msg.item.turn)) return;
     for (const line of renderActivity(peer, msg.item, options.columns(), options.color, options.noThoughts)) write(line);
@@ -29,4 +45,5 @@ export async function attachWatch(client: WatchClient, peer: string, write: (tex
   if (status.ok === false) throw new Error(status.error ?? "watch connection closed");
   const row = status.status?.peers?.[peer];
   if (row) for (const line of wrap(`${peer}: ${row.state ?? "unknown"}; context ${row.context?.used ?? "unknown"}; q or Ctrl+C quits (approvals: ahub console)`, options.columns())) write(line);
+  if (row) for (const fact of watchFacts(row, options.now?.() ?? Date.now())) for (const line of wrap(`  ${fact}`, options.columns(), 2)) write(line);
 }

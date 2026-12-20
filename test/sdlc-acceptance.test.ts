@@ -118,7 +118,7 @@ test("an owner's build stage change re-reads the body edit time; other stages an
   await expect(r.tasks.specStageGate("codex", r.id, { stage: "build", deliverables: [{ path: "a.md", format: "md" }] })).rejects.toThrow("spec changed after acceptance");
   await r.tasks.specStageGate("codex", r.id, { stage: "review" });
   await r.tasks.specStageGate(USER, r.id, { stage: "build" });
-  expect(rig("advise").tasks.specStageGate("codex", 1, { stage: "build" })).resolves.toBeUndefined();
+  await expect(rig("advise").tasks.specStageGate("codex", 1, { stage: "build" })).resolves.toBeUndefined();
 });
 
 test("a self-claim and a done without accept start build work only from an accepted spec in enforce; advise notifies", async () => {

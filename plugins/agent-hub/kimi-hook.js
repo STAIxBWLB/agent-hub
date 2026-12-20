@@ -118,9 +118,14 @@ var init_git = __esm(() => {
   init_platform();
 });
 
+// src/hub/project-id.ts
+import { createHash as createHash2 } from "crypto";
+var idFor = (root) => `p_${createHash2("sha256").update(root).digest("hex").slice(0, 24)}`;
+var init_project_id = () => {};
+
 // src/hub/project.ts
-import { existsSync, lstatSync as lstatSync3, readFileSync } from "fs";
-import { dirname as dirname2, isAbsolute as isAbsolute2, join as join3, resolve as resolve2 } from "path";
+import { existsSync, lstatSync as lstatSync3, readFileSync, statSync } from "fs";
+import { dirname as dirname2, isAbsolute as isAbsolute2, join as join3, resolve as resolve2, sep as sep2 } from "path";
 function gitRoot(dir) {
   const result = memoryGitSync(["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
   if (result.status !== 0)
@@ -168,8 +173,48 @@ function stateMarker(stateDir) {
   }
   return;
 }
+function declaredDirectory(name, named) {
+  let real;
+  try {
+    real = realPath(named);
+  } catch (error) {
+    throw new Error(`${name} ${named} cannot be resolved: ${error.message}`);
+  }
+  const stats = statSync(real);
+  if (!stats.isDirectory())
+    throw new Error(`${name} ${named} is not a directory`);
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  if (uid !== undefined && stats.uid !== uid)
+    throw new Error(`${name} ${named} is not owned by this user`);
+  return real;
+}
+function declaredStateDir(root, env = process.env) {
+  const tree = env[STATE_TREE]?.trim(), base = env[STATE_BASE]?.trim();
+  if (tree === undefined && base === undefined)
+    return;
+  if (!tree)
+    throw new Error(`${STATE_TREE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
+  if (!base)
+    throw new Error(`${STATE_BASE} is unset or empty; the declaration needs both ${STATE_TREE} and ${STATE_BASE}, or neither`);
+  if (!isAbsolute2(tree))
+    throw new Error(`${STATE_TREE} ${tree} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
+  if (!isAbsolute2(base))
+    throw new Error(`${STATE_BASE} ${base} is not an absolute path; the declaration carries no working directory across the processes that resolve it`);
+  const declaredTree = declaredDirectory(STATE_TREE, tree), declaredBase = declaredDirectory(STATE_BASE, base);
+  if (inside(declaredBase, declaredTree))
+    throw new Error(`${STATE_BASE} ${declaredBase} is the tree ${STATE_TREE} ${declaredTree} or lies inside it; the state base must be outside that tree`);
+  if (!inside(root, declaredTree))
+    return;
+  const stateDir = join3(declaredBase, idFor(root));
+  if (lstatSync3(stateDir, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new Error(`${STATE_BASE} ${declaredBase} derives ${stateDir} for this root, but that path is a symbolic link; the state directory must be a real path under the base`);
+  return stateDir;
+}
 function projectContext(cwd, env = process.env) {
   const root = projectRoot(cwd);
+  const declaredState = declaredStateDir(root, env);
+  if (declaredState)
+    return { root, stateDir: declaredState };
   const override = env.AGENTHUB_STATE_DIR?.trim();
   if (!override)
     return { root, stateDir: canonicalPath(join3(root, ".agenthub", "state")) };
@@ -189,8 +234,10 @@ function inheritedStateDir(root, env = process.env) {
     return stateDir;
   return;
 }
+var STATE_TREE = "AGENTHUB_STATE_TREE", STATE_BASE = "AGENTHUB_STATE_BASE", inside = (path, tree) => path === tree || path.startsWith(`${tree}${sep2}`);
 var init_project = __esm(() => {
   init_git();
+  init_project_id();
   init_platform();
   init_platform();
 });
@@ -298,7 +345,7 @@ var init_capabilities = __esm(() => {
 });
 
 // src/hub/tool-request.ts
-import { createHash as createHash3, randomUUID } from "crypto";
+import { createHash as createHash4, randomUUID } from "crypto";
 function toolWriteOperation(msg) {
   if (msg.t === "delivery_complete")
     return "hub_delivery_done";
@@ -992,7 +1039,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "@staix/agent-hub",
-    version: "0.66.0",
+    version: "0.68.0",
     sessionContract: {
       claude: 1,
       codex: 1
@@ -1010,7 +1057,7 @@ var init_package = __esm(() => {
       test: "bun test"
     },
     engines: {
-      bun: ">=1.4.4"
+      bun: ">=1.5.0"
     },
     dependencies: {
       "@staix/agent-mem": ">=0.54.0 <1.0.0",
@@ -1021,8 +1068,9 @@ var init_package = __esm(() => {
       "@modelcontextprotocol/sdk": "^1.27.1",
       "@staix/agent-console": "0.2.0",
       "@staix/repo-tools": "0.1.3",
-      "@types/bun": "^1.3.0",
-      typescript: "^5.8.0"
+      "@types/bun": "^1.5.0",
+      typescript: "^5.8.0",
+      zod: "4.6.5"
     },
     files: [
       ".claude-plugin",
@@ -1599,7 +1647,7 @@ var AGY_FACTS_HOOK = { decode: decodeAgyHook, encode: encodeAgyHook, read: readA
 init_project();
 init_primitives();
 import { closeSync as closeSync2, constants as constants2, fstatSync as fstatSync2, lstatSync as lstatSync4, openSync as openSync2, readSync as readSync2, readdirSync } from "fs";
-import { createHash as createHash2 } from "crypto";
+import { createHash as createHash3 } from "crypto";
 import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute3, join as join4, relative as relative2 } from "path";
 import { homedir as homedir2 } from "os";
 var EVENTS2 = ["TurnStarted", "Stop", "StopFailure", "Interrupt", "SessionEnd", "TaskStarted", "Notification"];
@@ -1612,7 +1660,7 @@ var TASK_CAP = 64 * 1024;
 var MAX_AGENTS = 256;
 var MAX_TASKS = 256;
 var integer = (value) => Number.isSafeInteger(value) && value >= 0;
-var inside = (root, path) => {
+var inside2 = (root, path) => {
   const rel = relative2(root, path);
   return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute3(rel);
 };
@@ -1678,7 +1726,7 @@ function sessionDirectory(index, session) {
   if (!listed)
     throw new Error("session not indexed");
   const directory = realPath(listed);
-  if (!inside(sessions, directory))
+  if (!inside2(sessions, directory))
     throw new Error("session outside home");
   return directory;
 }
@@ -1725,7 +1773,7 @@ function readKimiTuiTranscript(session, index) {
   try {
     const directory = sessionDirectory(index, session);
     const wire = join4(directory, "agents", "main", "wire.jsonl");
-    if (!inside(directory, realPath(wire)))
+    if (!inside2(directory, realPath(wire)))
       return empty();
     const bytes = readBytes(wire, WIRE_CAP, true);
     if (bytes.length === 0 || bytes[bytes.length - 1] !== 10)
@@ -1774,7 +1822,7 @@ function readKimiTuiTranscript(session, index) {
       const prompt = prompts.get(turn), promptReason = prompt ? promptEnds.get(prompt.id) : undefined, turnPromptId = promptEndTurnIds.get(turn);
       if (!prompt || promptReason !== undefined && promptReason !== end.reason || turnPromptId !== undefined && turnPromptId !== prompt.id)
         continue;
-      completion = { id: createHash2("sha256").update(`${session}:${turn}:${prompt.id}:${end.reason}`).digest("hex"), index: turn, reason: end.reason };
+      completion = { id: createHash3("sha256").update(`${session}:${turn}:${prompt.id}:${end.reason}`).digest("hex"), index: turn, reason: end.reason };
     }
     let background;
     try {
@@ -1783,7 +1831,7 @@ function readKimiTuiTranscript(session, index) {
     return {
       factIds: [],
       ...completion ? { completion } : {},
-      ...started ? { started: { id: createHash2("sha256").update(`${session}:${started.turn}:${started.id}`).digest("hex"), index: started.turn, origin: started.origin } } : {},
+      ...started ? { started: { id: createHash3("sha256").update(`${session}:${started.turn}:${started.id}`).digest("hex"), index: started.turn, origin: started.origin } } : {},
       ...background === undefined ? {} : { background }
     };
   } catch {
@@ -1807,8 +1855,8 @@ import { relative as relative4, resolve as resolve5, isAbsolute as isAbsolute5 }
 // src/hub/path-policy.ts
 init_project();
 init_permission_paths();
-import { accessSync, constants as constants3, lstatSync as lstatSync6, opendirSync, readlinkSync, statSync } from "fs";
-import { dirname as dirname4, isAbsolute as isAbsolute4, join as join5, relative as relative3, resolve as resolve3, sep as sep2 } from "path";
+import { accessSync, constants as constants3, lstatSync as lstatSync6, opendirSync, readlinkSync, statSync as statSync2 } from "fs";
+import { dirname as dirname4, isAbsolute as isAbsolute4, join as join5, relative as relative3, resolve as resolve3, sep as sep3 } from "path";
 function existing(path) {
   try {
     lstatSync6(path);
@@ -1829,7 +1877,7 @@ function policyRealPath(path) {
   }
   return join5(realPath(ancestor), relative3(ancestor, path));
 }
-var within = (path, root) => path === root || path.startsWith(root.endsWith(sep2) ? root : root + sep2);
+var within = (path, root) => path === root || path.startsWith(root.endsWith(sep3) ? root : root + sep3);
 var beneath = (path, root) => within(path.toLowerCase(), root.toLowerCase()) || within(foldSegment(path), foldSegment(root));
 var lowerBeneath = (path, root) => within(path.toLowerCase(), root.toLowerCase());
 function policyTargets(cwd, paths) {
@@ -1949,7 +1997,7 @@ function globScope(root, lexical, actual, path, includeParents, budget, roots, a
     if (states.has(pattern.length)) {
       if (beneath(lexical, real) || beneath(actual, real) || includeParents && (beneath(real, lexical) || beneath(real, actual)))
         return true;
-      if (pattern.at(-1) === "**" && existing(real) && statSync(real).isDirectory())
+      if (pattern.at(-1) === "**" && existing(real) && statSync2(real).isDirectory())
         roots.add(real);
       states = new Set([...states].filter((i) => i !== pattern.length && !(i === pattern.length - 1 && pattern[i] === "**")));
       if (!states.size)
@@ -1961,7 +2009,7 @@ function globScope(root, lexical, actual, path, includeParents, budget, roots, a
       return false;
     if (!lowerBeneath(real, root))
       throw new Error("policy glob discovery outside project");
-    const info = statSync(dir);
+    const info = statSync2(dir);
     if (!info.isDirectory())
       return false;
     if (aliasDiscovery && budget.entries >= 4096)
@@ -1995,7 +2043,7 @@ function matchesPolicy(cwd, path, paths, includeParents = false, options = {}) {
     if (path.length > 4096)
       return true;
     const root = realPath(cwd), lexical = resolve3(root, path), actual = policyRealPath(lexical);
-    includeParents &&= !existing(lexical) || statSync(lexical).isDirectory();
+    includeParents &&= !existing(lexical) || statSync2(lexical).isDirectory();
     const budget = { entries: 0, failClosedOnDiscoveryLimit: options.failClosedOnDiscoveryLimit }, roots = new Set, exact = [];
     if (paths.some((entry) => {
       if (/[?*]/.test(entry))
@@ -2004,7 +2052,7 @@ function matchesPolicy(cwd, path, paths, includeParents = false, options = {}) {
       if (targets.some((target) => beneath(lexical, target) || beneath(actual, target) || includeParents && (beneath(target, lexical) || beneath(target, actual))))
         return true;
       const real = targets.at(-1);
-      if (existing(real) && statSync(real).isDirectory())
+      if (existing(real) && statSync2(real).isDirectory())
         roots.add(real);
       exact.push(entry);
       return false;

@@ -24,7 +24,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | broker | commands/broker.ts | 80 | Tasks and review / run the ciphertext relay for rooms (34) | Yes | --hostname --port --public-url --owner --state-dir --yes | Repeated forms |
 | budget | commands/budget.ts | 80 | Budget / quota windows per peer and why one is paused (44) | Yes | --json --full --color --reset --switched --resets-in --window --reason | Repeated forms |
 | capabilities | commands/capabilities.ts | 80 | Tasks and review / list the skills each attached peer offers (41) | Yes | --json --color | Repeated forms |
-| check-path | commands/check-path.ts | 76 | History and reports / other owners' open tasks that claim a file (42) | Yes | --peer --hook | Repeated forms |
+| check-path | commands/check-path.ts | 80 | History and reports / other owners' open tasks that claim a file (42) | Yes | --peer --hook --compile --color | Repeated forms |
 | claude | adapter | 73 | Agents / launch Claude Code with the hub channel (39) | Yes | --print-command --unattended --as | Repeated forms |
 | codex | adapter | 73 | Agents / start the Codex adapter and attach the TUI (42) | Yes | --print-command --unattended --as | Repeated forms |
 | completion | commands/completion.ts | 78 | Projects / print a shell completion script (31) | Yes | - | Repeated forms |
@@ -149,7 +149,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | instructed | fail (3), process.stdout.write (1) |
 | instruction-hook | Delegated / no direct output call |
 | facts | fail (1), console.log (1) |
-| check-path | fail (1), console.log (2) |
+| check-path | fail (5), console.log (2) |
 | turns | console.log (1), printOutput (1), renderTurns (1) |
 | undo | fail (12), printOutput (5), renderUndoPlan (1), renderLifecycleReceipt (4) |
 | kill | printOutput (2), renderLifecycleReceipt (2), fail (1) |
