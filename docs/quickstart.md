@@ -118,7 +118,7 @@ Upgrade the hub before using the new CLI to apply an instructed GitHub milestone
 
 `ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.68.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
-A project-scoped upgrade and a manual CLI install do not rebuild a compiled check-path hook. The old program no longer matches the new CLI, so the hook falls back to source. After the CLI update, check `ahub version` from the hook's PATH and run `ahub check-path --compile`.
+A project-scoped upgrade keeps the CLI on the hook's PATH, so a compiled check-path hook keeps working. Replacing that CLI by hand does not rebuild the hook: the old program no longer matches, and the hook falls back to source. After `bun add -g`, check `ahub version` from the hook's PATH and run `ahub check-path --compile`.
 
 ## Upgrading to 0.67.0
 
