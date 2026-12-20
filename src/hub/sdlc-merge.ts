@@ -101,7 +101,7 @@ function checkGates(evidence: PrEvidence, required: readonly string[], extra: re
 }
 
 /** One bounded GitHub snapshot for adoption: no bodies, no merge or cleanup mutation, and complete head-bound review/check coverage. */
-export async function readAdoptMergeEvidence(receipt: SdlcReceipt, run: SdlcGh): Promise<(PrEvidence & { costSnapshot?: unknown }) | undefined> {
+export async function readAdoptMergeEvidence(receipt: SdlcReceipt, run: SdlcGh): Promise<(PrEvidence & { matchedPr?: true; commitHeads?: readonly string[]; costSnapshot?: unknown }) | undefined> {
   if (!REPO.test(receipt.repo ?? "") || receipt.repo!.startsWith("-") || !Number.isSafeInteger(receipt.pr) || receipt.pr! <= 0) return undefined;
   const [owner, name] = receipt.repo!.split("/");
   const query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){number headRefOid state mergedAt reviews(first:100){nodes{databaseId commit{oid}} pageInfo{hasNextPage}} costCommits:commits(first:100){nodes{commit{oid}} pageInfo{hasNextPage}} reviewDecision isDraft mergeCommit{oid} reviewRequests(first:100){nodes{requestedReviewer{__typename}} pageInfo{hasNextPage}} reviewThreads(first:100){nodes{isResolved} pageInfo{hasNextPage}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{... on CheckRun{name status conclusion startedAt checkSuite{workflowRun{workflow{resourcePath}}}} ... on StatusContext{context state}} pageInfo{hasNextPage}}}}}}}}}";
@@ -110,7 +110,7 @@ export async function readAdoptMergeEvidence(receipt: SdlcReceipt, run: SdlcGh):
     if (result.code !== 0) return undefined;
     const response = JSON.parse(result.stdout), pr = response?.data?.repository?.pullRequest;
     const commit = pr?.commits?.nodes?.length === 1 ? pr.commits.nodes[0]?.commit : undefined, checks = commit?.statusCheckRollup?.contexts;
-    if (response.errors !== undefined || !pr || commit?.oid !== pr.headRefOid || checks?.pageInfo?.hasNextPage !== false || !Array.isArray(checks.nodes)) return undefined;
+    if (response.errors !== undefined || !pr || pr.number !== undefined && pr.number !== receipt.pr || commit?.oid !== pr.headRefOid || checks?.pageInfo?.hasNextPage !== false || !Array.isArray(checks.nodes)) return undefined;
     const rows = latestCheckRuns<any>(checks.nodes);
     const threads = pr.reviewThreads, requests = pr.reviewRequests;
     const threadComplete = threads?.pageInfo?.hasNextPage === false && Array.isArray(threads.nodes) && threads.nodes.every((node: { isResolved?: unknown } | null) => typeof node?.isResolved === "boolean");
@@ -122,9 +122,15 @@ export async function readAdoptMergeEvidence(receipt: SdlcReceipt, run: SdlcGh):
       return check.state === "passed" && !green ? { ...check, state: "unknown" } : check;
     });
     // Files are outside adoption's decision. Keep their coverage explicitly unknown in the shared evidence shape.
-    const costSnapshot = pr.number === receipt.pr && typeof pr.mergedAt === "string" && pr.costCommits && pr.reviews
+    const matchedPr = pr.number === receipt.pr;
+    const commits = pr.costCommits;
+    const commitHeads: unknown[] | undefined = matchedPr && commits?.pageInfo?.hasNextPage === false && Array.isArray(commits.nodes)
+      ? commits.nodes.map((node: { commit?: { oid?: unknown } } | null) => node?.commit?.oid) : undefined;
+    const completeHeads = commitHeads?.every((oid): oid is string => typeof oid === "string" && SHA.test(oid))
+      && commitHeads.includes(evidence.head) ? commitHeads : undefined;
+    const costSnapshot = matchedPr && typeof pr.mergedAt === "string" && pr.costCommits && pr.reviews
       ? { ...pr, commits: pr.costCommits } : undefined;
-    return { ...evidence, pathsComplete: false, typesComplete: false, ...(costSnapshot ? { costSnapshot } : {}) };
+    return { ...evidence, pathsComplete: false, typesComplete: false, ...(matchedPr ? { matchedPr: true } : {}), ...(completeHeads ? { commitHeads: completeHeads } : {}), ...(costSnapshot ? { costSnapshot } : {}) };
   } catch { return undefined; }
 }
 
@@ -133,7 +139,7 @@ export function adoptMergeGates(evidence: PrEvidence | undefined, head: string, 
   if (!evidence) return ["PR evidence unavailable; restore GitHub access and retry ahub sdlc adopt-merge"];
   const gates: string[] = [];
   if (evidence.state !== "MERGED") gates.push("PR is not merged; complete the normal review and guarded merge before adopting it");
-  if (evidence.head !== head) gates.push("PR head differs from the task's last recorded full head; record the correct task head before retrying ahub sdlc adopt-merge");
+  if (evidence.head !== head) gates.push("PR head differs from the task's last recorded full head and the linked PR evidence does not establish the same work; verify the recorded PR and head before retrying ahub sdlc adopt-merge");
   if (evidence.unresolved === null || evidence.unresolved > 0) gates.push("PR review threads are unresolved or unknown; resolve the threads and restore complete GitHub readback before retrying ahub sdlc adopt-merge");
   if (evidence.pendingReviews === null || evidence.pendingReviews > 0) gates.push("PR review requests are pending or unknown; settle the requests and restore complete GitHub readback before retrying ahub sdlc adopt-merge");
   if (evidence.review === "changes_requested") gates.push("PR has a pending change request; settle the review before retrying ahub sdlc adopt-merge");

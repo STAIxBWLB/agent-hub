@@ -353,10 +353,16 @@ ahub sdlc adopt-merge <task> --pr <n>
 ```
 
 The task must already establish its repository. `--pr` can bind a missing PR
-link; a conflicting recorded PR or repository refuses. The hub reads that
-repository and PR and requires it merged at the task's last recorded full head,
-with every configured required check green at that head and no open Important
-finding. Unresolved or unknown review threads, pending or unknown review
+link; a conflicting recorded PR or repository refuses. A new PR link requires
+the task's last recorded full head. For an already linked PR, a later head
+qualifies if it matches a full SHA in that PR's lifecycle receipt or if the
+same GitHub snapshot shows that the earlier head is in the PR's complete commit
+list (#2343). This lets `adopt-merge` and an adoption planned by `sdlc sync`
+settle a squash merge after a rebase even if the owner's recorded SHA is stale.
+The approval receipt records the merged PR's verified head and binds it to
+the owner's filed SHA when they differ. Every configured required check must be green at that
+head, and open Important findings at either head block adoption. Unresolved or
+unknown review threads, pending or unknown review
 requests, and an explicit change request refuse too. A GitHub approval is not
 required when review coverage is complete and clean. The hub observes one
 bounded GraphQL snapshot with checks bound to its head commit. Missing, pending,

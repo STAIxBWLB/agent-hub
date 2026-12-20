@@ -78,6 +78,8 @@ export interface MergeRecord {
 /** A merge observed by readback, with no locally executed merge or cleanup. */
 export interface ReadbackMergeRecord {
   repo: string; pr: number; head: string; at: number; state: "merged";
+  /** The preserved owner ref when a host adoption verified a different PR head. */
+  adoptedFromHead?: string;
   mergeCommit?: string; cost?: import("./cost-governance.ts").MergeCost;
 }
 export interface SdlcReceipt {
