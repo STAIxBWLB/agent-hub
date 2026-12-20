@@ -52,6 +52,7 @@ import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } fr
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
 import { completePlanInventory, planDrift, planConformance, planConformanceBlockers, planFingerprint, type PlanConformance } from "./plan-conformance.ts";
+import { countsAsAccepted, declineIncarnation, declineOrderIdentity, declinePlanIdentity, isDeclineClass } from "./decline.ts";
 import { cleanCostPlan, costMetrics, CostScopeError, type CostPlan, type ReviewCost } from "./cost-governance.ts";
 import { qualifiedTitleRepos, siblingTitleRefs, specRefs } from "./spec-read.ts";
 import { folderDetail, MAX_NEW_PER_POLL, scheduleNext, SOURCE_ID, scheduledDetail, scheduleKeyOf, type FolderEntry, type FolderRunResult, type FolderScan, type FolderStorePort, type ScannedFile, type ScheduleEntry, type ScheduleRunResult, type ScheduleStore } from "./schedules.ts";
@@ -819,6 +820,7 @@ export class Tasks {
       plannerBinding: (...args) => this.plannerBinding(...args),
       plannerPullRecord: (...args) => this.plannerPullRecord(...args),
       plannerRefusal: (...args) => this.plannerRefusal(...args),
+      reservationRefusal: (...args) => this.reservationRefusal(...args),
       planningAuthority: (...args) => this.planningAuthority(...args),
       planningRecorded: (...args) => this.planningRecorded(...args),
       prerequisiteOf: (...args) => this.prerequisiteOf(...args),
@@ -960,7 +962,7 @@ export class Tasks {
         }
       }
       if (e.t === "state" && e.state === "offline") { this.autoPullAttached.delete(e.peer); this.capacityBackoff.delete(e.peer); }
-      // #1626 A2: the back-off ends at the peer's next idle state, and that idle is a trigger to offer it work (B).
+      // The per-peer busy backoff still protects unrelated offers; task-specific decline history survives this idle edge.
       if (e.t === "state" && e.state === "idle") {
         const capacityRestored = this.capacityBackoff.delete(e.peer);
         if (!this.autoPullAttached.has(e.peer)) {
@@ -1637,6 +1639,9 @@ export class Tasks {
       ...(h.reviewerFailure ? { reviewerFailure: { peer: screenHistoryText(h.reviewerFailure.peer, "reviewer"), cause: h.reviewerFailure.cause, ...(h.reviewerFailure.reason === "review time cap" ? { reason: "review time cap" as const } : {}), ...(h.reviewerFailure.head ? { head: screenHistoryText(h.reviewerFailure.head, "review head") } : {}) } } : {}),
       ...(h.planning ? { planning: { revision: h.planning.revision, fields: h.planning.fields, ...(h.planning.split ? { children: h.planning.split.children.map(child => child.id) } : {}) } } : {}),
       ...(h.reason && TASK_MOVE_REASONS.includes(h.reason) ? { reason: h.reason } : {}),
+      ...(h.from ? { from: h.from } : {}),
+      ...(h.capacity === true ? { capacity: true } : {}),
+      ...(h.decline ? { decline: { class: h.decline.class, ...(h.decline.waitsFor ? { waitsFor: [...h.decline.waitsFor] } : {}) } } : {}),
       ...(h.sweep ? { sweep: { kind: h.sweep.kind, activity: h.sweep.activity, step: h.sweep.step, at: h.sweep.at } } : {}),
       ...(h.wait ? { wait: { until: h.wait.until, owner: h.wait.owner } } : {}),
       ...(h === currentSpecEntry && currentSpecReport ? { specReport: currentSpecReport } : {}),
@@ -2291,6 +2296,7 @@ export class Tasks {
   }
 
   private autoBacklogOwner(task: Task, peer?: PeerId): PeerId | undefined {
+    if (peer && this.capacityBackoff.has(peer)) return undefined;
     const states = this.states();
     const unavailable = Object.keys(states).filter(id => states[id] !== "idle" || (peer !== undefined && id !== peer));
     return assign({ ...task, state: "proposed" }, states, this.d.routing(), {
@@ -2356,16 +2362,15 @@ export class Tasks {
     while (pending.length) { const id = pending.pop()!; if (id === prerequisite) return true; if (seen.has(id)) continue; seen.add(id); pending.push(...(this.d.board.get(id)?.deps ?? [])); }
     return false;
   }
-  /**
-   * Peers that capacity-declined and have not reported idle since (#1626 A2). A TUI or headless agent works one task per turn, so it declines an offer far below its WIP cap while mid-turn.
-   * ponytail: kept in memory, not derived from history. A restart reattaches every peer idle, which is exactly when the back-off ends, so nothing is lost; deriving it from history would need an idle marker the board does not record.
-   */
+  /** Existing busy-turn backoff for unrelated tasks; the declined task itself is governed by persisted history. */
   private readonly capacityBackoff = new Set<PeerId>();
-  /** #1626 A: peers a hub-initiated offer skips: at the WIP cap (counting offers not yet accepted and in flight, as `reservedHold` does), a held queue, or backing off after a capacity decline. */
+  /** Peers a hub-initiated offer skips at the WIP cap or while a task-specific decline blocks this card. */
   private hubOfferFull(task: Task): PeerId[] {
     const full = new Set(this.plannerFull(task));
+    const excluded = this.excluded(task);
     for (const peer of Object.keys(this.states())) {
       if (this.capacityBackoff.has(peer)) { full.add(peer); continue; }
+      if (excluded.includes(peer)) { full.add(peer); continue; }
       const flying = [...this.readyInFlight].filter(([id, p]) => p === peer && id !== task.id && !this.d.board.get(id)?.owner).length;
       if (this.wip(peer, task.id) + (this.pendingClaims.get(peer) ?? 0) + flying >= this.wipLimit(peer)) full.add(peer);
     }
@@ -2381,11 +2386,16 @@ export class Tasks {
    */
   plannerRefusal(task: Task): string {
     const parts: string[] = [];
-    const excluded = [...new Set(this.excluded(task))];
+    const blocked = this.declineHolds(task);
+    const excluded: PeerId[] = [];
+    for (const [peer, hold] of blocked) {
+      if (hold === "lasting") excluded.push(peer);
+      else parts.push(`${peer} declined temporarily (${hold}). Check the plan, accepted load and prerequisites with hub_task_show`);
+    }
     const pressure = this.queueRouting(Object.keys(this.states()));
     if (excluded.length) parts.push(`${excluded.join(", ")} declined or was escalated away from this task for good; only a person's ahub task assign lifts that`);
     for (const peer of Object.keys(this.states())) {
-      if (excluded.includes(peer)) continue;
+      if (blocked.has(peer)) continue;
       const queue = this.d.bus.queueSummary(peer), wip = this.wip(peer, task.id), limit = this.wipLimit(peer);
       if (wip >= limit) parts.push(`${peer} WIP full (${wip}/${limit}); no eligible planner WIP capacity`);
       else if (queue.heldBy) parts.push(`${peer} has a held queue (delivery ${queue.heldBy} is held; ahub queue show ${queue.heldBy} prints the full resolve command for the person)`);
@@ -2403,11 +2413,11 @@ export class Tasks {
     const refused = (assignment.refusals ?? []).filter(row => row.role === "owner");
     return refused.length ? `routing refusals: ${refused.map(row => `${row.peer}: ${row.reason}`).join("; ")}` : undefined;
   }
-  private plannerAssignment(task: Task, reservedOnly = false, routing: Routing = this.d.routing(), queueOverride?: "owner", projectedHealth?: ReturnType<Tasks["health"]>): Assignment {
+  private plannerAssignment(task: Task, reservedOnly = false, routing: Routing = this.d.routing(), queueOverride?: "owner", projectedHealth?: ReturnType<Tasks["health"]>, manualCapacityPeer?: PeerId): Assignment {
     const states = this.states();
     const full = this.plannerFull(task);
     // Preview the To Do transition without routing or offering the persisted backlog row.
-    return assign({ ...task, state: "proposed" }, states, routing, { exclude: this.excluded(task), excludeOwners: [...full, ...this.studyExcludedOwners(task)], ...(reservedOnly && task.reserved ? { candidates: [task.reserved], namedOwner: task.reserved } : {}), waitsFor: this.waitsFor(task), ...this.weights(task.class, task, projectedHealth), ...(queueOverride ? { queueOverride, contextOverride: true } : {}) });
+    return assign({ ...task, state: "proposed" }, states, routing, { exclude: this.excluded(task, manualCapacityPeer), excludeOwners: [...full, ...this.studyExcludedOwners(task)], ...(reservedOnly && task.reserved ? { candidates: [task.reserved], namedOwner: task.reserved } : {}), waitsFor: this.waitsFor(task), ...this.weights(task.class, task, projectedHealth), ...(queueOverride ? { queueOverride, contextOverride: true } : {}) });
   }
 
   async pullPlanned(by: PeerId, input: { id: number; revision: number; reason: string }, opts: { onBehalfOf?: PeerId; guard?: () => void; candidate?: PeerId } = {}): Promise<Task> { return this.backlog.pullPlanned(by, input, opts); }
@@ -2873,7 +2883,8 @@ export class Tasks {
         const reserved = patch.reserved, definitionOf = this.d.adapterCatalog?.definitionOf ?? builtinDefinitionOf;
         if (reserved && !definitionOf(reserved, this.d.instances?.()) && !this.d.bus.knownPeers().includes(reserved) && !classPolicy(this.d.routing(), task.class)?.peers.includes(reserved)) throw new PreEffectToolRefusal("reserved owner is not a supported or configured peer; choose a peer from ahub status");
         if (reserved && !this.d.bus.isRostered(reserved)) throw new PreEffectToolRefusal("reserved owner is off roster; choose a rostered peer from ahub status or ask the person to update the roster");
-        if (reserved && this.excluded(task).includes(reserved)) throw new PreEffectToolRefusal(`${reserved} is excluded from this task (it declined it or was escalated away from it for good); a reservation for it can never be honoured. Only a person's ahub task assign lifts the exclusion`);
+        const refusal = reserved && this.reservationRefusal(task, reserved);
+        if (refusal) throw new PreEffectToolRefusal(`${refusal} Check the reservation with hub_task_show.`);
         if (reserved) this.requireCapabilities(task, reserved);
       }
       return task;
@@ -3287,10 +3298,11 @@ export class Tasks {
       if (!task) throw new Error(`no task #${target}`);
       if (isClosedTaskState(task.state)) return [...workflow, `task ${this.publicTitle(task)} (${task.state}): closed; not routed`];
       const planned = task.state === "backlog" && !!task.reserved || this.plannerPullRecord(task)?.pull === true;
+      const held = [...this.declineHolds(task)].filter(([, hold]) => hold === "capacity").map(([peer]) => peer);
       const a = planned ? this.plannerAssignment(task, true, routing)
         : assign(task, this.states(), routing, { exclude: this.excluded(task), waitsFor: this.waitsFor(task), ...this.weights(task.class, task) });
       // The split trace is for the pair the record is about: the task's owner when it has one (issue #109).
-      return [...workflow, `task ${this.publicTitle(task)} (${task.state}, owner ${task.owner ?? "none"}${task.reserved ? `, reserved for ${task.reserved}` : ""})`, ...(task.profileClass ? [`profile class ${profileTaskLabel(task)}`] : []), ...(task.role ? [`task role ${task.role} (guidance only)`] : []), "if it were assigned now:", ...a.trace, ...(this.splitShadow(task, task.owner ?? a.owner)?.trace ?? [])];
+      return [...workflow, `task ${this.publicTitle(task)} (${task.state}, owner ${task.owner ?? "none"}${task.reserved ? `, reserved for ${task.reserved}` : ""})`, ...(task.profileClass ? [`profile class ${profileTaskLabel(task)}`] : []), ...(task.role ? [`task role ${task.role} (guidance only)`] : []), "if it were assigned now:", ...a.trace.map(line => held.some(peer => line.includes("candidate " + peer + ":")) ? line.replace("excluded (declined or replaced)", "waiting for a capacity change") : line), ...(this.splitShadow(task, task.owner ?? a.owner)?.trace ?? [])];
     }
     const draft = { title: target.title, detail: target.detail ?? "", refs: target.refs ?? {} };
     const signals = this.signalsFor(draft, routing);
@@ -3308,11 +3320,52 @@ export class Tasks {
     return [...trace, ...holds].map(line => this.nameable(line) ? line : "[routing explanation withheld: it matches a PII pattern]");
   }
 
-  /**
-   * Peers routing leaves out for good (#207): the owners a task was declined for (the console declines for one; older rows
-   * name only the decliner) and the owners it was escalated away from, so a reservation never hands it back to them.
-   */
-  private excluded = (task: Task) => task.history.flatMap((h) => (h.event === "declined" && h.capacity !== true ? [h.from ?? h.by] : h.event === "escalated" && h.from ? [h.from] : []));
+  private reservationRefusal(task: Task, peer: PeerId): string | undefined {
+    const hold = this.declineHolds(task).get(peer);
+    if (hold === "order") return `${peer} is temporarily excluded by an order decline. Wait for the named prerequisites to settle or revise the order with hub_backlog_plan.`;
+    if (hold === "lasting") return `${peer} is excluded from this task (it declined it or was escalated away from it for good). Only a person's ahub task assign lifts the exclusion.`;
+    return undefined;
+  }
+
+  /** Replay each peer independently. A later capacity refusal cannot erase an earlier order or lasting refusal. */
+  private declineHolds(task: Task): Map<PeerId, "lasting" | "order" | "capacity"> {
+    const holds = new Map<PeerId, "lasting" | "order" | "capacity">();
+    let plan: string | undefined;
+    for (const entry of task.history) {
+      if (entry.by === USER && entry.owner && ["assigned", "reassigned"].includes(entry.event) && holds.get(entry.owner) !== "lasting") {
+        holds.delete(entry.owner);
+      }
+      if (entry.event === "escalated" && entry.from) holds.set(entry.from, "lasting");
+      if (entry.event !== "declined") continue;
+      const peer = entry.from ?? entry.by, decline = entry.decline;
+      if (holds.get(peer) === "lasting") continue;
+      if (!decline) {
+        if (!entry.capacity) holds.set(peer, "lasting");
+        continue;
+      }
+      if (decline.incarnation !== declineIncarnation(task)) continue;
+      if (decline.class === "capacity") {
+        if (holds.get(peer) === "order" || decline.plan !== (plan ??= declinePlanIdentity(task))) continue;
+        const left = !decline.accepted.length
+          ? decline.departures !== undefined && this.d.board.acceptedDepartures(peer) > decline.departures
+          : decline.accepted.some(key => {
+            const row = this.d.board.get(Number(key.split(":")[0]));
+            return row && (declineIncarnation(row) !== key || !countsAsAccepted(row, peer));
+          });
+        if (!left) holds.set(peer, "capacity");
+      } else if (decline.class === "order") {
+        if (decline.order && decline.order !== declineOrderIdentity(task)) continue;
+        if (!decline.order || !decline.waitsFor?.length || decline.waitsFor.some(id => {
+          const blocker = this.d.board.get(id);
+          return !blocker || !["approved", "cancelled"].includes(blocker.state);
+        })) holds.set(peer, "order");
+      } else holds.set(peer, "lasting");
+    }
+    return holds;
+  }
+
+  private excluded = (task: Task, manualCapacityPeer?: PeerId) =>
+    [...this.declineHolds(task)].flatMap(([peer, hold]) => peer === manualCapacityPeer && hold === "capacity" ? [] : [peer]);
 
   private checkFlowRevision(task: Task, expected: number | undefined, preEffect = false): void {
     if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0 || task.history.length !== expected)) {
@@ -3408,7 +3461,9 @@ export class Tasks {
     // #1626 A: an owner choice the hub makes on its own never offers a peer that must refuse it. A person's or conductor's explicit assignment, a claim and a roster move stay as they were.
     const hubOffer = !opts.roster && !opts.override && !opts.claim && !opts.namedOwner && !opts.conductorManual && !opts.queueOverride && !opts.plannerPull && this.plannerPullRecord(task)?.pull !== true && opts.reason !== "budget" && opts.reason !== "offline" && (by === HUB || !opts.candidates); // a pause or offline relay moves work that already has an owner, so it is not an offer
     const plannerFull = hubOffer || opts.withdrawPreviousOffer ? this.hubOfferFull(task) : plannedMove ? this.plannerFull(task) : [];
-    const a = assign(opts.plannerPull ? { ...task, state: "proposed" } : task, this.states(), this.d.routing(), { exclude: [...(opts.override ? [] : this.excluded(task)), ...(opts.exclude ?? []), ...(opts.event === "escalated" && task.owner ? [task.owner] : [])], excludeOwners: [...plannerFull, ...this.studyExcludedOwners(task)], ...(opts.candidates ? { candidates: opts.candidates } : {}), waitsFor: waits, ...this.weights(task.class, task), ...(opts.namedOwner ? { namedOwner: opts.namedOwner } : {}), // A self-claim hands over no envelope; reviewer admission remains automatic.
+    // A planner explicitly pulling a reserved card keeps #531's manual admission. The persisted hold still governs automatic offers.
+    const manualCapacityPeer = opts.plannerPull && by !== HUB && task.reserved === opts.namedOwner ? opts.namedOwner : undefined;
+    const a = assign(opts.plannerPull ? { ...task, state: "proposed" } : task, this.states(), this.d.routing(), { exclude: [...(opts.override ? [] : this.excluded(task, manualCapacityPeer)), ...(opts.exclude ?? []), ...(opts.event === "escalated" && task.owner ? [task.owner] : [])], excludeOwners: [...plannerFull, ...this.studyExcludedOwners(task)], ...(opts.candidates ? { candidates: opts.candidates } : {}), waitsFor: waits, ...this.weights(task.class, task), ...(opts.namedOwner ? { namedOwner: opts.namedOwner } : {}), // A self-claim hands over no envelope; reviewer admission remains automatic.
       contextOverride: !!(opts.queueOverride || opts.claim),
       ...(opts.queueOverride || opts.claim ? { queueOverride: opts.queueOverride ?? "owner" as const } : {}) });
 
@@ -6201,23 +6256,28 @@ export class Tasks {
     });
   }
 
-  /**
-   * `capacity` (#531): the owner has no room right now, so the decline excludes it only from this move's own reroute
-   * (below), never from a later reroute or planner pull. Without it, a decline is a lasting refusal (`excluded()`), and so
-   * is every older row, which has no such field.
-   */
-  async decline(by: PeerId, id: unknown, reason?: string, capacity?: boolean): Promise<Task> {
+  /** Record the owner and facts for this task before any reroute or untouched return (#2308). */
+  async decline(by: PeerId, id: unknown, reason?: string, capacity?: unknown, requestedClass?: unknown, waitsForValue?: unknown): Promise<Task> {
     const task = this.need(id, true, true);
     this.mine(task, by, "owner", true);
+    if (capacity !== undefined && typeof capacity !== "boolean") throw new PreEffectToolRefusal("capacity must be a boolean. Correct the request and retry hub_task_decline");
+    if (requestedClass !== undefined && !isDeclineClass(requestedClass)) throw new PreEffectToolRefusal("class must be capacity, capability, order or stale. Correct the request and retry hub_task_decline");
+    const declineClass = requestedClass ?? (capacity === true ? "capacity" : undefined);
+    if (capacity === true && declineClass !== "capacity") throw new PreEffectToolRefusal("capacity:true conflicts with the decline class. Correct the request and retry hub_task_decline");
+    if (waitsForValue !== undefined && (!Array.isArray(waitsForValue) || waitsForValue.length > 64 || waitsForValue.some(value => !Number.isSafeInteger(value) || (value as number) < 1 || value === task.id))) throw new PreEffectToolRefusal("waits_for must contain up to 64 other task ids. Correct the request and retry hub_task_decline");
+    if (declineClass === "order" && (!Array.isArray(waitsForValue) || waitsForValue.length === 0)) throw new PreEffectToolRefusal("order declines require waits_for task ids. Correct the request and retry hub_task_decline");
+    if (declineClass !== "order" && waitsForValue !== undefined) throw new PreEffectToolRefusal("waits_for is only valid for order declines. Correct the request and retry hub_task_decline");
+    const waitsFor = Array.isArray(waitsForValue) ? [...new Set(waitsForValue as number[])].sort((a, b) => a - b) : undefined;
     // The owner it is declined for goes on the entry, also when the console declines for it: `excluded()` keeps it out (#207).
     const capacityBefore = this.capacityBefore(task);
     const planned = this.plannerPullRecord(task)?.pull === true;
     const record = this.plannerPullRecord(task);
+    const decliner = task.owner ?? by;
+    const decline = declineClass && { class: declineClass, incarnation: declineIncarnation(task), plan: declinePlanIdentity(task), ...(declineClass === "order" ? { order: declineOrderIdentity(task) } : {}), accepted: declineClass === "capacity" ? this.d.board.list().filter(row => row.id !== task.id && countsAsAccepted(row, decliner)).map(declineIncarnation).sort() : [], ...(waitsFor ? { waitsFor } : {}) };
     // #1626 A3: a capacity decline of a pulled card keeps the planner's reservation and returns the card to backlog; any other decline clears it as before.
-    const keep = planned && capacity === true && !!task.owner && ["proposed", "in_progress"].includes(task.state) && !taskHasWorkEvidence(task);
-    // #1626 A2: the decliner is not offered another task by the hub until it next reports idle. A peer already idle gets no back-off: no later idle edge would end it.
-    if (capacity === true && task.owner && this.d.bus.stateOf(task.owner) !== "idle") this.capacityBackoff.add(task.owner);
-    const back = this.d.board.update(task.id, by, "declined", { ...(["in_progress", "changes_requested"].includes(task.state) ? { state: "proposed" as const } : {}), ...(planned && !keep ? { reserved: null } : {}) }, reason, task.owner ? { from: task.owner, ...(capacity === true ? { capacity: true as const } : {}) } : {});
+    const keep = planned && declineClass === "capacity" && !!task.owner && ["proposed", "in_progress"].includes(task.state) && !taskHasWorkEvidence(task);
+    if (declineClass === "capacity" && task.owner && this.d.bus.stateOf(task.owner) !== "idle") this.capacityBackoff.add(task.owner);
+    const back = this.d.board.update(task.id, by, "declined", { ...(["in_progress", "changes_requested"].includes(task.state) ? { state: "proposed" as const } : {}), ...(planned && !keep ? { reserved: null } : {}) }, reason, { ...(task.owner ? { from: task.owner } : {}), ...(declineClass === "capacity" ? { capacity: true as const } : {}), decline });
     if (planned) this.offered.delete(task.id);
     if (keep) {
       this.d.notify(`task ${this.publicTitle(back)} declined (capacity only) by ${by}${reason && !this.isPii(back) ? `: ${reason}` : ""}; back in backlog with its reservation`);
@@ -6232,11 +6292,11 @@ export class Tasks {
         this.writePlannerNotices(this.d.board.get(task.id) ?? back, capacityBefore);
       }
     }
-    this.d.notify(`task ${this.publicTitle(back)} declined${capacity === true ? " (capacity only)" : ""} by ${by}${reason && !this.isPii(back) ? `: ${reason}` : ""}`);
+    this.d.notify(`task ${this.publicTitle(back)} declined${declineClass === "capacity" ? " (capacity only)" : declineClass ? ` (${declineClass})` : ""} by ${by}${reason && !this.isPii(back) ? `: ${reason}` : ""}`);
     this.releaseHubWorktree(task, task.owner ?? by);
-    // A capacity decline is not in excluded(), so this move's own reroute leaves the decliner out explicitly.
+    // Exclude the decliner on this move even if an order condition has already cleared.
     try {
-      return await this.assignOwner(back, HUB, { event: "reassigned", reason: "declined", clearOnFail: true, ...(capacity === true && task.owner ? { exclude: [task.owner] } : {}), ...(planned ? { planner: true } : {}) });
+      return await this.assignOwner(back, HUB, { event: "reassigned", reason: "declined", clearOnFail: true, ...(task.owner ? { exclude: [task.owner] } : {}), ...(planned ? { planner: true } : {}) });
     } finally {
       this.writePlannerNotices(this.d.board.get(task.id) ?? back, capacityBefore);
     }

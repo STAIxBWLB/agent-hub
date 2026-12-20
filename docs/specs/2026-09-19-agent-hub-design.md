@@ -3037,16 +3037,24 @@ task list polling does not. `hub_status` stays conductor-only.
   clears an agent's reservation, so a later reroute does not hand the task to
   the agent's choice; the conductor's and a proposer's assigns respect the
   exclusions and keep the reservation.
-- A capacity decline is not a lasting exclusion (#531): `hub_task_decline` with
-  `capacity: true` says the owner has no room right now. Its history entry
-  records `from` and `capacity: true`, `excluded()` skips it, and the owner is
-  left out of that move's own reroute only, like the budget relay and the idle
-  sweep, so a later reroute or planner pull may offer the task to it again from
-  its reservation. Entries without the field, all older rows included, read as
-  refusals. A planner pull that finds no owner names the cause (the peers a
-  lasting exclusion keeps out, a peer at its WIP limit with wip/limit, a held
-  queue, needs_review), by peer id and count only, and `hub_backlog_plan`
-  refuses a reservation for a peer `excluded()` returns for that task.
+- `hub_task_decline` records the declining peer. Classified declines also
+  record the task incarnation and supplied class (#531, #2308). `excluded()` reconstructs each peer's holds independently.
+  Unclassified, `capability` and `stale` declines are lasting. An `order` hold
+  clears when all named tasks are approved or cancelled or the planner changes
+  priority, rank, dependencies or planned start. Missing tasks remain unsettled.
+- `capacity: true` maps to the `capacity` class. History records the substantive
+  plan and the identities of the peer's other accepted tasks. An automatic
+  offer requires a material plan change or a recorded task leaving that load.
+  With an empty list the board records the peer's departure counter in the
+  same transaction, after the decline. A later departure of accepted work for
+  that peer allows a fresh check. Idle, restart and an untouched return alone
+  preserve the hold. All offers still pass the WIP and eligibility checks.
+  Legacy boolean-only capacity rows keep their temporary behavior.
+- A planner pull with no owner names the cause by peer id and count only,
+  including temporary and lasting exclusions, WIP limits, held queues and
+  needs_review. Backlog planning and untouched returns may reserve a peer
+  with a capacity hold. A manual pull can honor that reservation. Automatic
+  selectors wait for the hold to clear and preserve the reservation.
 - A named candidate list (console or conductor assign, escalation, budget
   relay, the idle sweep's auto-reassignment of its suggestion) replaces the
   reservation; the idle sweep's step-3 suggestion itself is an `assign()`
