@@ -161,6 +161,16 @@ AREV records the head it reviewed; the person can record an explicit override di
 
 **What the AREV review reads (#1646).** The review request carries the hub's brief of the task head: the changed files of that commit against the work it merges into (the remote default branch), the files left out and why, and the rules that apply to each, with the reviewed head and the merge base as full commit ids. The brief is built from Git objects, so the same pair gives the same brief whatever any checkout holds. An authorized caller can read any file the brief lists at the reviewed head with `hub_review_file`, which serves the immutable commit rather than a working tree; the path must be one the brief lists, and the hub's material caps bound each answer. The verdict records what the review checkout held for those files, as that checkout's head plus the reviewed paths that differ from the reviewed commit or are untracked, and names which checkout it was: the review checkout when the hub knows it, otherwise the project checkout. A known checkout that cannot be read records no evidence rather than a clean one, and in `advise` a difference is recorded and allowed (no refusal is implemented yet).
 
+### Inspect a failed AREV run (#2299)
+
+When `arev run` exits nonzero and leaves output, open the `run/` directory named in the task notice. Look for `reviewer.stdout`, `reviewer.stderr` and `reviewer-response.md`. A changed checkout is separate. Inspect it only if AREV reports that it kept one. If AREV wrote a verdict before exiting, the notice about applying that verdict also identifies the run.
+
+The hub keeps the last three failed runs of each task at `<hub home>/arev-runs/failed/<project hash>/<task>-<task creation ms>-<run ms>-<id>/run/`. The fourth removes the oldest. A reused task number has its own history. If cleanup fails, the notice still gives the new location and reports the pruning problem. Check permissions and available file descriptors before the next run.
+
+The hub deletes successful or interrupted runs and excludes private diffs, private turns and `[pii]` tasks. A timeout reported by AREV with a nonzero code counts as a failure. A process stopped without an exit code leaves no archive. Empty or redirected output trees are discarded.
+
+Treat the files as sensitive. They can contain source, removed values and reviewer transcripts. AREV's own output handling stays in effect. The hub does no additional content screening or model call for retention. See #2352 for the separate screening work.
+
 ### Task approval when the PR author is the only maintainer
 
 By default, task approval requires a GitHub approval from a non-author account.

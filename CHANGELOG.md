@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- After a failed or voided AREV run, the task notice points to the [retained output](docs/sdlc.md#inspect-a-failed-arev-run-2299). The hub keeps up to three failed runs per task. Private tasks and interrupted or successful runs leave no archive. Retained files can contain sensitive source text (Refs #2299).
 - `ahub status` and `ahub watch` separate four clocks for a peer: when its turn started, its last observed activity, the oldest message it has not taken, and the oldest approval request it waits on. A new turn, a reconnect or a late event cannot inherit the previous turn's activity, and an unobserved turn reads `last activity unknown` rather than a stall. Reading status approves no tool and changes no delivery, and elapsed time never cancels, replays or changes a mode (Refs #2274).
 - Task declines now record bounded `capacity`, `capability`, `order` or `stale` classes. Capacity holds persist across idle and restart until a material plan change or an accepted task leaves the peer's load; legacy `capacity: true` remains supported (#2308).
 - An exact instruction in the configured conductor's managed session can cancel another owner's unheld task without recorded work or label their current approved task. The history or research label names the conductor (#2252).
