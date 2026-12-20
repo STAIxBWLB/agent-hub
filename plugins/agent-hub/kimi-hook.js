@@ -1039,7 +1039,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "@staix/agent-hub",
-    version: "0.67.0",
+    version: "0.68.0",
     sessionContract: {
       claude: 1,
       codex: 1
