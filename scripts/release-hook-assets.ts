@@ -65,13 +65,24 @@ function verifyAsset(release: Release, target: Target, root: string): string[] {
     const types = tar(["-tvzf", archive]).toString().replace(/\n$/, "").split("\n");
     if (members.length !== 2 || members[0] !== "manifest.json" || members[1] !== "program" ||
         types.length !== members.length || !types.every(line => line.startsWith("-"))) throw new Error("expected exactly one regular program and one regular manifest.json");
-    const actual = JSON.parse(tar(["-xOzf", archive, "manifest.json"]).toString()) as Record<string, unknown>;
+    const manifestJson = tar(["-xOzf", archive, "manifest.json"]).toString();
+    let actual: Record<string, unknown> | null;
+    try {
+      actual = JSON.parse(manifestJson);
+    } catch {
+      throw new Error("manifest.json is not valid JSON");
+    }
+    if (!actual || typeof actual !== "object" || Array.isArray(actual)) throw new Error("manifest.json must be a JSON object");
     const expected = Object.entries(manifest(release, target));
-    if (!actual || Object.keys(actual).length !== expected.length || expected.some(([field, value]) => actual[field] !== value))
-      throw new Error("manifest version, commit, target, Bun build or format does not match");
+    const mismatched = expected.filter(([field, value]) => actual[field] !== value).map(([field]) => field);
+    if (mismatched.length) throw new Error(`manifest fields missing or mismatched: ${mismatched.join(", ")}`);
+    if (Object.keys(actual).length !== expected.length) throw new Error("manifest.json has unexpected fields");
     return [archive, checksum];
   } catch (error) {
-    throw new Error(`${target}: ${error instanceof Error ? error.message : String(error)}`);
+    const cause = error instanceof Error ? error.message : String(error);
+    throw new Error(`${target}: ${cause}. Rebuild or replace the ${target} archive and checksum together ` +
+      `from v${release.version} (${release.commit}) with Bun ${Bun.version} (${Bun.revision}), then verify both pairs again. ` +
+      "If npm already published, retry only GitHub release attachment.");
   }
 }
 

@@ -54,12 +54,7 @@ test("release attachment refuses missing, corrupt, duplicate and mismatched hook
     ["corrupt archive", f => writeFileSync(f.gnu.archive, "changed after hashing")],
     ["duplicate artifact", f => mkdirSync(join(f.root, `ahub-check-path-${linux}-copy`))],
     ["duplicate member", f => f.write(linux, {}, ["program", "manifest.json", "program"])],
-    ["wrong version", f => f.write(linux, { version: "0.67.0" })],
-    ["wrong tag commit", f => f.write(linux, { commit: "b".repeat(40) })],
-    ["wrong target", f => f.write(linux, { target: mac })],
-    ["wrong Bun version", f => f.write(linux, { bunVersion: "1.5.1" })],
-    ["wrong Bun revision", f => f.write(linux, { bunRevision: "c".repeat(40) })],
-    ["wrong format", f => f.write(linux, { format: "standalone-cli" })],
+    ["unexpected manifest field", f => f.write(linux, { extra: true })],
   ];
   for (const [name, change] of cases) {
     const f = fixture();
@@ -67,6 +62,30 @@ test("release attachment refuses missing, corrupt, duplicate and mismatched hook
     expect(() => f.attach(), name).toThrow(linux);
     expect(f.attached, name).toEqual([]);
   }
+});
+
+test("manifest mismatches name the fields and how to recover before attachment (#2347)", () => {
+  const wrongFields = {
+    version: "0.67.0", commit: "b".repeat(40), target: mac,
+    bunVersion: "0.0.0", bunRevision: "c".repeat(40), format: "standalone-cli",
+  };
+  for (const [field, value] of Object.entries(wrongFields)) {
+    const f = fixture();
+    f.write(linux, { [field]: value });
+    expect(() => f.attach(), field).toThrow(`${linux}: manifest fields missing or mismatched: ${field}.`);
+    expect(f.attached, field).toEqual([]);
+  }
+
+  const f = fixture();
+  f.write(linux, { version: undefined, bunRevision: wrongFields.bunRevision });
+  const script = join(import.meta.dir, "../scripts/release-hook-assets.ts");
+  const result = Bun.spawnSync([process.execPath, script, "verify", tag, commit, f.root]);
+  expect(result.exitCode).toBe(1);
+  expect(result.stdout.toString()).toBe("");
+  const error = result.stderr.toString();
+  expect(error).toContain(`${linux}: manifest fields missing or mismatched: version, bunRevision.`);
+  expect(error).toContain(`Rebuild or replace the ${linux} archive and checksum together from ${tag} (${commit}) with Bun ${Bun.version} (${Bun.revision})`);
+  expect(error).toContain("If npm already published, retry only GitHub release attachment.");
 });
 
 test("native jobs build read-only and only established jobs publish after validation (#2347)", () => {
