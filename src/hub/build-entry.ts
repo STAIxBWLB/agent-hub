@@ -58,11 +58,22 @@ export function entryHold(task: Pick<Task, "id" | "sdlc">, planGap = !task.sdlc?
   if (planGap) return { code: "plan-unreviewed", actor: "planner", command: "hub_plan_review" };
 }
 
-/** An entry episode survives unrelated bookkeeping, including a plan review while waiting for the spec. */
+function entryBoundary(h: Task["history"][number]): boolean {
+  return h.event === "ready held" || h.event === "ready" || h.owner !== undefined
+    || h.event === "backlog pulled" || h.event === "backlog returned" || h.event === "backlog returned untouched";
+}
+
+/** An entry episode survives unrelated bookkeeping and ends at release, ownership or a backlog move. */
 export function heldEntry(task: Pick<Task, "history">): EntryHold["code"] | undefined {
-  const last = task.history.findLast(h => h.event === "ready held" || h.event === "ready" || h.owner !== undefined
-    || h.event === "backlog pulled" || h.event === "backlog returned" || h.event === "backlog returned untouched");
-  return last?.hold?.code;
+  return task.history.findLast(entryBoundary)?.hold?.code;
+}
+
+/** A release can leave a ready card unowned. The same history makes it retryable after restart. */
+export function releasedEntry({ history }: Pick<Task, "history">): boolean {
+  // A later reservation hold still waits on the original release.
+  const ready = history.findLastIndex(entry => entryBoundary(entry) && (entry.event !== "ready held" || !!entry.hold));
+  return history[ready]?.event === "ready"
+    && history.findLast((entry, index) => index < ready && entryBoundary(entry))?.hold !== undefined;
 }
 
 /** Snapshot guidance only; live spec/plan readbacks remain the acceptance gates. */

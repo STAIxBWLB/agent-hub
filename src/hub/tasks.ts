@@ -16,7 +16,7 @@ import { type ReadyToClose, type TreeRollup, type UnplacedResult } from "./roadm
 import { type PublishPlanPart } from "./roadmap-decompose.ts";
 import { type GuidanceProbeStore } from "./guidance-probe-store.ts";
 import { type ProbeStoredState, type ProbeSlot, type GuidanceProbeFakePorts, type ProbeWorkerFramePreparer } from "./guidance-probes.ts";
-import { buildEntryDiagnostic, entryHold, heldEntry, planRevisionChanged, type EntryHold } from "./build-entry.ts";
+import { buildEntryDiagnostic, entryHold, heldEntry, planRevisionChanged, releasedEntry, type EntryHold } from "./build-entry.ts";
 import { EntryHolds } from "./tasks-entry.ts";
 import type { JournalDelivery } from "./delivery-journal.ts";
 import { inventoryBinding, parseSynthesisManifest, synthesisManifestHash, type SynthesisManifestV1, type SynthesisCurrent, type SynthesisReadiness } from "./synthesis-readiness.ts";
@@ -2392,8 +2392,10 @@ export class Tasks {
     try {
       const fresh = this.d.board.get(pick.id);
       if (!fresh || !this.autoPullAdmitted() || !this.fillEligible(fresh, peer, this.d.routing(), this.d.now?.() ?? Date.now(), true)) return;
-      const ready = heldEntry(fresh) || fresh.history.at(-1)?.event === "ready" ? fresh : this.d.board.update(fresh.id, HUB, "ready", {}, `auto_pull: ${cause} for ${peer}`);
-      await this.assignOwner(ready, HUB, { candidates: [peer], current: () => { if (!this.autoPullAdmitted()) throw new PreEffectToolRefusal("auto pull is no longer admitted"); } });
+      const why = `auto_pull: ${cause} for ${peer}`;
+      const episode = heldEntry(fresh);
+      const ready = episode || releasedEntry(fresh) || fresh.history.at(-1)?.event === "ready" ? fresh : this.d.board.update(fresh.id, HUB, "ready", {}, why);
+      await this.assignOwner(ready, HUB, { candidates: [peer], ...(episode ? { readyReason: why } : {}), current: () => { if (!this.autoPullAdmitted()) throw new PreEffectToolRefusal("auto pull is no longer admitted"); } });
     } catch (e) {
       if (e instanceof PreEffectToolRefusal || e instanceof AssignmentUndeliveredError || !this.autoPullAdmitted()) return;
       this.releaseNotice(`task ${this.publicTitle(pick)}: auto_pull for ${peer} could not offer it: ${e instanceof Error ? e.message : String(e)}`);
@@ -3480,7 +3482,7 @@ export class Tasks {
   }
 
   /** `override`: a person's explicit assign, which past refusals do not block and which drops an agent's reservation (#207). */
-  private async assignOwner(task: Task, by: PeerId, opts: { current?: () => void; withdrawPreviousOffer?: true; conductorManual?: true; queueOverride?: "owner"; candidates?: PeerId[]; namedOwner?: PeerId; event?: string; note?: string; reason?: TaskMoveReason; clearOnFail?: boolean; exclude?: PeerId[]; context?: string; contextWithheld?: boolean; claim?: boolean; override?: boolean; roster?: boolean; planner?: boolean; expectedFlowRevision?: number; refuseNamed?: "pre" | "plain"; plannerPull?: { revision: number; note: string; withheld: boolean; guard: () => void } } = {}): Promise<Task> {
+  private async assignOwner(task: Task, by: PeerId, opts: { current?: () => void; readyReason?: string; withdrawPreviousOffer?: true; conductorManual?: true; queueOverride?: "owner"; candidates?: PeerId[]; namedOwner?: PeerId; event?: string; note?: string; reason?: TaskMoveReason; clearOnFail?: boolean; exclude?: PeerId[]; context?: string; contextWithheld?: boolean; claim?: boolean; override?: boolean; roster?: boolean; planner?: boolean; expectedFlowRevision?: number; refuseNamed?: "pre" | "plain"; plannerPull?: { revision: number; note: string; withheld: boolean; guard: () => void } } = {}): Promise<Task> {
     opts.current?.();
     if (by === HUB && !task.owner && ["backlog", "proposed"].includes(task.state) && plannedStartPending(task, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
     if (task.state === "backlog" && !opts.plannerPull) throw new PreEffectToolRefusal(`task #${task.id}: pull backlog work before assigning it`);
@@ -3517,7 +3519,7 @@ export class Tasks {
       if (gap) {
         this.requestIndependentPlanReview(current);
         const entry = mode === "enforce" ? this.entryDiagnostic(current, gap) ?? `${gap}; planner: hub_plan_review` : `${gap}; planner: call hub_planner_groom then hub_plan_review`;
-        this.releaseNotice(`task ${this.publicTitle(current)}: ${entry}`);
+        if (mode !== "enforce" || !opts.readyReason) this.releaseNotice(`task ${this.publicTitle(current)}: ${entry}`);
         if (mode === "enforce") {
           if (opts.claim && opts.namedOwner === by) stagedClaimGap = gap;
           else {
@@ -3536,6 +3538,12 @@ export class Tasks {
       }
     }
     const waits = this.waitsFor(task);
+    const reservationHold = opts.readyReason && !waits.length ? this.reservedHold(task) : undefined;
+    if (opts.readyReason && reservationHold) {
+      const ready = this.endEntryEpisode(task, opts.readyReason);
+      this.holdReady(ready, opts.readyReason, reservationHold);
+      return this.d.board.get(ready.id) ?? ready;
+    }
     const plannedMove = opts.planner || this.plannerPullRecord(task)?.pull === true && (by === HUB || opts.roster) && (opts.reason !== "manual" || opts.roster);
     // #1626 A: an owner choice the hub makes on its own never offers a peer that must refuse it. A person's or conductor's explicit assignment, a claim and a roster move stay as they were.
     const hubOffer = !opts.roster && !opts.override && !opts.claim && !opts.namedOwner && !opts.conductorManual && !opts.queueOverride && !opts.plannerPull && this.plannerPullRecord(task)?.pull !== true && opts.reason !== "budget" && opts.reason !== "offline" && (by === HUB || !opts.candidates); // a pause or offline relay moves work that already has an owner, so it is not an offer
@@ -3559,6 +3567,7 @@ export class Tasks {
         const why = a.refusals?.find(row => row.role === "owner" && row.peer === opts.namedOwner)?.reason ?? "not eligible";
         throw new (opts.refuseNamed === "pre" ? PreEffectToolRefusal : Error)(`cannot assign task #${task.id} to ${opts.namedOwner}: ${why}${/offline|not attached/.test(why) ? "; assign again once it is attached" : ""}`);
       }
+      task = this.endEntryEpisode(task, opts.readyReason);
       this.releaseNotice(opts.roster
         ? `task ${this.publicTitle(task)}: ${task.owner} is off roster and no peer can take it; it stays with ${task.owner} in ${task.state}; assign with: ahub task assign ${task.id} <peer>`
         : `task ${this.publicTitle(task)}: no peer can take it (${a.trace.filter((l) => l.includes("skipped")).length} skipped); assign with: ahub task assign ${task.id} <peer>`);
@@ -3595,6 +3604,7 @@ export class Tasks {
       if (!checked.eligible.includes(a.owner)) return current;
     }
     this.studyDispatchCheck(current, a.owner);
+    if (opts.readyReason) this.endEntryEpisode(current, opts.readyReason);
     const reviewer = a.reviewer ?? (current.reviewer === a.owner ? USER : current.reviewer);
     const next = opts.plannerPull
       ? this.d.board.pullAssigned(task.id, by, a.owner, opts.plannerPull.revision, opts.plannerPull.note, opts.plannerPull.withheld, reviewer ?? null, assignmentNote, assignmentExtra, task.history.length, binding)
@@ -3826,7 +3836,7 @@ export class Tasks {
   private holdReady(task: Task, why: string, reason: string, hold?: Pick<EntryHold, "code">): void {
     const last = heldEntry(task);
     if (hold ? last === hold.code : !last && this.isHeld(task)) return;
-    const ready = task.state === "backlog" || last || task.history.at(-1)?.event === "ready" ? task : this.d.board.update(task.id, HUB, "ready", {}, why);
+    const ready = task.state === "backlog" || last || !hold && releasedEntry(task) || task.history.at(-1)?.event === "ready" ? task : this.d.board.update(task.id, HUB, "ready", {}, why);
     this.d.board.update(ready.id, HUB, "ready held", {}, reason, hold ? { hold } : {}, ready.history.length);
     this.releaseNotice(`task ${this.publicTitle(ready)} is ready but held: ${reason}`);
   }
@@ -4052,6 +4062,14 @@ export class Tasks {
     if (hold.code === "plan-unreviewed") this.requestIndependentPlanReview(task);
     const reason = this.entryDiagnostic(task, hold.code === "plan-unreviewed" ? "plan not reviewed" : undefined);
     this.holdReady(task, "build entry", reason ?? "build entry requires review", { code: hold.code });
+  }
+
+  /** Called after assignment's live plan check. A cleared hold becomes ready even if no owner can take it. */
+  private endEntryEpisode(task: Task, why = "build entry released"): Task {
+    if (task.owner || task.state !== "proposed" || !heldEntry(task) || this.entryBlocked(task)) return task;
+    const ready = this.d.board.update(task.id, HUB, "ready", {}, why, {}, task.history.length);
+    this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
+    return ready;
   }
 
   /** Public guidance stays separate from route selection. */
@@ -4311,7 +4329,9 @@ export class Tasks {
       // #1973: a task its model route held is offered again from its own stall; the stall is the only record of the hold.
       const held = planned ? undefined : this.d.board.stall(t.id)?.cause, routeHeld = held?.code === "route_unavailable";
       const named = routeHeld && held?.kind === "no-eligible-peer" ? held.peer : undefined, retry = named ? { candidates: [named], namedOwner: named } : {};
-      const admission = planned ? this.plannerAssignment(t, true) : assign(t, this.states(), this.d.routing(), { exclude: this.excluded(t), ...this.weights(t.class, t), ...retry });
+      const released = releasedEntry(t);
+      const admission = planned ? this.plannerAssignment(t, true) : assign(t, this.states(), this.d.routing(), { exclude: this.excluded(t),
+        ...(released && !routeHeld ? { excludeOwners: [...this.hubOfferFull(t), ...this.studyExcludedOwners(t)] } : {}), ...this.weights(t.class, t), ...retry });
       if (!admission.owner) {
         // A diagnostic legacy pass is not evidence that an automatic proposal was attempted.
         const cause = this.ownerStallCause(t, admission, this.hasPersonReservation(t));
@@ -4325,7 +4345,7 @@ export class Tasks {
         catch (e) { if (!(e instanceof AssignmentUndeliveredError)) this.releaseNotice(`task ${this.publicTitle(t)}: could not be assigned: ${e instanceof Error ? e.message : String(e)}`); }
         continue;
       }
-      if (!routeHeld && !heldEntry(t) && ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t)))) continue;
+      if (!routeHeld && !released && !heldEntry(t) && ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t)))) continue;
       // ponytail: a reserved owner (#207) that attaches after another peer that can take the task is passed over here like
       // an offline one; hold reserved tasks for a grace period if restarts show that up.
       await this.offerReady(t, "nothing left to wait for");
@@ -4343,21 +4363,23 @@ export class Tasks {
       if (plannedStartPending(t, this.d.now?.() ?? Date.now()) || this.waitsFor(t).length) return;
       const hold = this.entryBlocked(t);
       if (hold) { this.parkEntry(t, hold); return; }
-      if (heldEntry(t) && (t.pinned || t.draft || t.reserved && this.excluded(t).includes(t.reserved)
+      const episode = heldEntry(t), released = releasedEntry(t);
+      if ((episode || released) && (t.pinned || t.draft || t.reserved && this.excluded(t).includes(t.reserved)
         || t.release != null && !["planning", "active"].includes(this.d.board.release(t.release)?.state ?? ""))) return;
       const planned = this.plannerPullRecord(t)?.pull === true;
       const selected = planned ? this.plannerAssignment(t, true).owner : undefined;
       if (planned && !selected) return;
-      const held = planned ? undefined : this.reservedHold(t); // #655: the cap holds before the ready move is offered
+      const held = planned || episode ? undefined : this.reservedHold(t); // #655: the cap holds before the ready move is offered
       if (held) { this.holdReady(t, why, held); return; }
       // The check and the slot are one synchronous step: assignOwner can yield before it writes the owner, and a second offer
       // for the same reserved owner must see this one as taking the last slot.
       if (!planned && t.reserved) { slot = t.reserved; this.readyInFlight.set(t.id, slot); }
       this.offered.add(t.id);
       offering = true;
-      const ready = heldEntry(t) || t.history.at(-1)?.event === "ready" ? t : this.d.board.update(t.id, HUB, "ready", {}, why);
-      if (!heldEntry(ready)) this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
-      await this.assignOwner(ready, HUB, { current, ...(planned ? { candidates: [selected!], namedOwner: selected!, planner: true } : {}) });
+      // A stored plan receipt still needs assignOwner's live read before an entry hold can end.
+      const ready = episode || released || t.history.at(-1)?.event === "ready" ? t : this.d.board.update(t.id, HUB, "ready", {}, why);
+      if (!episode && !released) this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
+      await this.assignOwner(ready, HUB, { current, ...(episode || released ? { readyReason: why } : {}), ...(planned ? { candidates: [selected!], namedOwner: selected!, planner: true } : {}) });
     } catch (e) {
       // A saved move whose delivery failed is not "could not be assigned" (#297); the console notice was printed
       // where the error was thrown. The offer stays consumed by the error's own evidence, without the readback.

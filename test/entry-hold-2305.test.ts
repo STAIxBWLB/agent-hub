@@ -18,19 +18,23 @@ const edit = { lastEditedAt: null, updatedAt: date };
 const reviewed = { planner: "claude", planningRevision: 0, recordedAt: 1,
   issue: { ...link, state: "OPEN" as const, editedAt: date, lastEditedAt: null } };
 const episodes = (task: Task) => task.history.filter(h => h.event === "ready held").map(h => h.hold?.code);
-function rig(mode: "enforce" | "advise" | "off" = "enforce", cwd = mkdtempSync(join(tmpdir(), "entry-2305-"))) {
+function rig(mode: "enforce" | "advise" | "off" = "enforce", cwd = mkdtempSync(join(tmpdir(), "entry-2305-")), implementers?: string[]) {
   const board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 }), notices: string[] = [];
-  const control = { auto: false, reads: 0, limit: 2 };
-  const tasks = new Tasks({ cwd, board, bus, project: "entry", routing: () => loadRouting(cwd),
-    roles: { claude: ["planner"], codex: ["implementer"] }, notify: text => notices.push(text),
-    autoPull: () => control.auto, autoPullUnreserved: () => true, wipLimit: () => control.limit,
+  const control = { auto: false, reads: 0, limit: 2, issueState: "OPEN", now: Date.now() };
+  const tasks = new Tasks({ cwd, board, bus, project: "entry",
+    routing: () => {
+      const routing = loadRouting(cwd);
+      return implementers ? { ...routing, classes: { ...routing.classes, implement: { ...routing.classes.implement, peers: implementers } } } : routing;
+    },
+    roles: { claude: ["planner"], codex: ["implementer"], kimi: ["implementer"] }, notify: text => notices.push(text),
+    autoPull: () => control.auto, autoPullUnreserved: () => true, wipLimit: () => control.limit, now: () => control.now,
     sweep: { ...DEFAULT_TASK_SWEEP, enabled: true, ready_min: 1, auto_reassign: true },
     sdlc: { config: () => sdlcConfig({ mode, required_checks: ["gate"] }), gh: async () => {
       control.reads++;
-      return { code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, state: "OPEN", createdAt: date, ...edit } } } }) };
+      return { code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, state: control.issueState, createdAt: date, ...edit } } } }) };
     } } });
-  const attach = () => {
-    for (const id of ["claude", "codex"]) bus.add({ id, state: "idle", start: async () => {}, stop: async () => {}, deliver: async () => {} });
+  const attach = (ids = ["claude", "codex"]) => {
+    for (const id of ids) bus.add({ id, state: "idle", start: async () => {}, stop: async () => {}, deliver: async () => {} });
   };
   let closed = false;
   const close = () => { if (!closed) { closed = true; tasks.stopCiWatchers(); bus.closeJournal(); board.close(); } };
@@ -210,6 +214,31 @@ test("#2305 a spec hold lets an offline owner move without granting build entry"
   expect(r.row(id).state).toBe("proposed");
 });
 
+test("#2305 a released hold whose offer reaches no owner records readiness, and the same reason later is a new episode", async () => {
+  const r = rig();
+  r.control.limit = 1;
+  const other = r.board.propose("user", { title: "other work", class: "summarize" });
+  r.board.update(other.id, "user", "assigned", { owner: "codex" });
+  const id = r.card(false);
+  r.control.auto = true;
+  r.attach();
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted"]);
+  r.accept(id);
+  await r.flush();
+  expect(r.row(id).owner).toBeNull();
+  expect(r.row(id).history.at(-1)?.event).toBe("ready");
+  expect(r.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(1);
+  const settled = r.notices.length;
+  for (let i = 0; i < 3; i++) await r.tasks.releaseReady();
+  await r.flush();
+  expect(r.notices).toHaveLength(settled);
+  r.board.plan(id, "user", { sdlc: { repo: "owner/other", issue: 8 } }, 0, "relink", false, { stage: "build", repo: "owner/other", issue: 8 });
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted", "spec-unaccepted"]);
+  expect(r.notices.filter(n => n.includes("is ready but held"))).toHaveLength(2);
+});
+
 test("#2305 a missing plan still blocks the next offer after the owner declines", async () => {
   const r = rig(), id = r.card(false);
   r.attach();
@@ -222,4 +251,119 @@ test("#2305 a missing plan still blocks the next offer after the owner declines"
   await r.flush();
   expect(episodes(r.row(id))).toEqual(["spec-unaccepted", "plan-unreviewed"]);
   expect(r.row(id).owner).toBeNull();
+});
+
+test("#2305 a released dependency-free entry retries when capacity returns without auto pull", async () => {
+  const r = rig(), id = r.card(false);
+  const other = r.board.propose("user", { title: "occupies the only slot", class: "summarize" });
+  r.board.update(other.id, "user", "assigned", { owner: "codex" });
+  r.control.limit = 1;
+  r.control.auto = true;
+  r.attach();
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted"]);
+  r.control.auto = false;
+  r.accept(id);
+  await r.flush();
+  expect(r.row(id).owner).toBeNull();
+  expect(r.row(id).history.at(-1)?.event).toBe("ready");
+
+  expect(r.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(1);
+  r.close();
+  const resumed = rig("enforce", r.cwd);
+  resumed.attach();
+  await resumed.tasks.releaseReady();
+  expect(resumed.row(id).owner).toBe("codex");
+  expect(resumed.row(id).history.filter(h => h.event === "ready")).toHaveLength(2);
+  expect(resumed.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(0);
+});
+
+test("#2305 an unchanged live plan gap keeps the same entry hold until the issue reopens", async () => {
+  const r = rig(), id = r.card(false);
+  r.control.auto = true;
+  r.attach();
+  await r.flush();
+  r.control.issueState = "CLOSED";
+  r.accept(id);
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted", "plan-unreviewed"]);
+  const history = r.row(id).history;
+  for (let i = 0; i < 10; i++) await r.tasks.releaseReady();
+  expect(r.row(id).history).toEqual(history);
+  expect(r.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(0);
+
+  r.control.issueState = "OPEN";
+  await r.tasks.releaseReady();
+  expect(r.row(id).owner).toBe("codex");
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted", "plan-unreviewed"]);
+  expect(r.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(1);
+});
+
+test("#2305 a released dependent does not repeat readiness notices while the only owner is full", async () => {
+  const r = rig();
+  const dependency = r.board.propose("user", { title: "finished prerequisite", class: "summarize" });
+  r.board.update(dependency.id, "user", "accepted", { state: "in_progress" });
+  r.board.update(dependency.id, "user", "approved", { state: "approved" });
+  const other = r.board.propose("user", { title: "occupies the only slot", class: "summarize" });
+  r.board.update(other.id, "user", "assigned", { owner: "codex" });
+  const id = r.card(false, undefined, [dependency.id]);
+  r.control.limit = 1;
+  r.control.auto = true;
+  r.attach();
+  await r.flush();
+  r.accept(id);
+  await r.flush();
+  expect(r.row(id).owner).toBeNull();
+  for (let i = 0; i < 3; i++) await r.tasks.releaseReady();
+  expect(r.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(1);
+  expect(r.notices.filter(n => n.includes("no peer can take it"))).toHaveLength(1);
+});
+
+test("#2305 a slot fill announces the release after a future-start card becomes eligible", async () => {
+  const r = rig(), id = r.card(false);
+  r.control.auto = true;
+  r.attach(["claude"]);
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted"]);
+  const scheduled = r.board.plan(id, "user", { plannedStart: r.control.now + 1000 }, 0);
+  r.board.update(id, "user", "lifecycle", { sdlc: { stage: "build", ...link, planReview: { ...reviewed, planningRevision: scheduled.planningRevision ?? 0 } } });
+  r.accept(id);
+  await r.flush();
+  expect(r.row(id).owner).toBeNull();
+  expect(r.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(0);
+
+  r.control.now += 1000;
+  r.attach(["codex"]);
+  await r.flush();
+  expect(r.row(id).owner).toBe("codex");
+  expect(r.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(1);
+});
+
+for (const fullOnRelease of [true, false]) test(`#655 an entry with a reservation waits for its owner's capacity ${fullOnRelease ? "at release" : "on retry"}`, async () => {
+  const r = rig("enforce", undefined, ["codex", "kimi"]), id = r.card(false, "codex");
+  const other = r.board.propose("user", { title: "occupies the reserved owner's slot", class: "summarize" });
+  r.control.limit = 1;
+  r.control.auto = true;
+  if (fullOnRelease) r.board.update(other.id, "user", "assigned", { owner: "codex" });
+  r.attach(fullOnRelease ? ["claude", "codex", "kimi"] : ["claude"]);
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted"]);
+
+  r.control.auto = false;
+  r.accept(id);
+  await r.flush();
+  if (!fullOnRelease) {
+    expect(r.row(id).history.at(-1)?.event).toBe("ready");
+    r.board.update(other.id, "user", "assigned", { owner: "codex" });
+    r.attach(["codex", "kimi"]);
+  }
+  for (let i = 0; i < 3; i++) await r.tasks.releaseReady();
+  expect(r.row(id).owner).toBeNull();
+  expect(r.row(id).reserved).toBe("codex");
+  expect(r.row(id).history.at(-1)?.event).toBe("ready held");
+  expect(r.notices.filter(n => n.includes("reserved owner codex is at its planner WIP cap"))).toHaveLength(1);
+
+  r.control.limit = 2;
+  await r.tasks.releaseReady();
+  expect(r.row(id).owner).toBe("codex");
 });

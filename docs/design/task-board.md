@@ -680,7 +680,12 @@ person spec acceptance, then planner review, each with the actor and command.
 Routing/explain may display it but never read GitHub or change candidate eligibility
 because of it. In enforce, automatic selection reads the stored build prerequisites
 before pulling a card or writing an offer. A waiting card retains its reservation and
-one `ready held` entry per reason (`hold.code`). A person hold pauses the idle
+one `ready held` entry per reason (`hold.code`). The live plan check must clear
+before release records one `ready` entry and notice. If no owner can take the
+card, that history keeps it eligible for a later readiness pass when capacity
+returns, including after restart and with auto-pull disabled. A full reserved
+owner holds the card until its slot frees. A card that returns to the same hold
+reason records a new episode. A person hold pauses the idle
 ladder. A new receipt wakes normal admission, which still checks dependencies,
 reservations, exclusions and capacity. An explicit person assignment and a
 self-claim keep their existing authority. An entry hold applies to unowned offers.
