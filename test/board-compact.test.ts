@@ -100,6 +100,11 @@ test("#2395: a clipped cell never carries half a command, and the console says t
   // The stage cell is clipped to its column, so it says only which read it was; the wrapped rows and the selected row's field
   // line name the command, where nothing cuts it.
   expect(stageCell(prTask("not_read"))).toContain("PR unread");
+  // At the console's narrowest usable width the label itself has to fit the column, so the cell drops the redundant SDLC tag.
+  const narrow = initialConsoleState(true); narrow.panel = 3; narrow.tasks = [prTask("not_read")]; narrow.selection = 0;
+  const narrowRow = renderConsole(narrow, 80, 30, now).find(line => line.includes("#128")) ?? "";
+  expect(narrowRow).toContain("review: PR unread");
+  expect(narrowRow).not.toContain("SDLC");
   expect(stageCell(prTask("not_read"))).not.toContain("ahub sdlc");
   expect(stageCell(prTask("unavailable"))).toContain("PR failed");
   expect(stageCell(prTask("unavailable"))).not.toContain("PR read failed");
