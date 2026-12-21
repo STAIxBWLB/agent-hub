@@ -160,3 +160,27 @@ test("#2400 every direct pick stays selected", () => {
     expect(selectTests(["src/mid.ts", "docs/x.md"], repo)).toEqual(["test/direct.test.ts"]);
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
+
+// Review of #2426 (record 4dd20e91): a commented-out import names no edge, and an escaped specifier or prefix is never read as written.
+test("#2400 comments name no module edge and an escaped specifier or dynamic prefix selects ALL", () => {
+  const files = {
+    "src/real.ts": "export const real = 1;\n",
+    "src/ghost.ts": "export const ghost = 1;\n",
+    "test/real.test.ts": 'import { real } from "../src/real.ts";\n',
+    "test/commented.test.ts": '// import { ghost } from "../src/ghost";\n/*\n import "../src/ghost";\n*/\nimport "../src/real.ts";\n',
+  };
+  const repo = fixtureRepo(files);
+  try {
+    expect(selectTests(["src/ghost.ts"], repo)).toBe("ALL"); // only comments mention it: no test reaches it
+    expect(selectTests(["src/real.ts"], repo)).toEqual(["test/commented.test.ts", "test/real.test.ts"]);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+  for (const [name, text] of [
+    ["escaped prefix", 'export const load = (n: string) => import("..\\/..\\/src\\/" + n);\n'],
+    ["unicode escape prefix", 'export const load = (n: string) => import("../../\\u0073rc/" + n);\n'],
+    ["escaped static specifier", 'import "../../\\u0073rc/real.ts";\n'],
+  ] as const) {
+    const other = fixtureRepo({ ...files, "test/helpers/loader.ts": text });
+    try { expect([name, selectTests(["src/ghost.ts"], other)]).toEqual([name, "ALL"]); }
+    finally { rmSync(other, { recursive: true, force: true }); }
+  }
+});

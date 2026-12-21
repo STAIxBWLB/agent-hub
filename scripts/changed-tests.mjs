@@ -78,18 +78,31 @@ const STATIC_EDGE = [/\bfrom\s*(["'])([^"'\n]+)\1/g, /\bimport\s*(["'])([^"'\n]+
 const ANY_CALL = /(?<![\w$.])(?:import|require)\s*\(\s*/g;
 
 /**
- * Specifiers a module's text names with a literal, and its dynamic edges: each non-literal `import()`/`require()` with
- * the literal prefix its argument starts with (`null` when it starts with anything else, so it can name any file).
+ * The text with whole-line comments and block comments removed, so a commented-out import names no edge. Conservative on
+ * purpose: only a comment that starts its line is dropped (a block comment only when it opens its line, since `/*` also appears in globs and strings), because telling a trailing `//` from one inside
+ * a string or regex needs a real parser, and dropping live code would lose an edge. A trailing comment stays and can only add one.
  */
-function edges(text) {
-  const specifiers = new Set();
-  for (const [index, pattern] of STATIC_EDGE.entries()) for (const match of text.matchAll(pattern)) specifiers.add(index === 3 ? match[1] : match[2]);
-  const dynamic = [];
+function withoutComments(text) {
+  return text.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, match => match.replace(/[^\n]/g, " ")).replace(/^[ \t]*\/\/.*$/gm, "");
+}
+
+/**
+ * Specifiers a module's text names with a literal, and its dynamic edges: each non-literal `import()`/`require()` with
+ * the literal prefix its argument starts with (`null` when it starts with anything else, so it can name any file). A
+ * specifier written with an escape (`\u002e`, `\/`) is not what it reads as, so it is a dynamic edge too, never a resolved one.
+ */
+function edges(source) {
+  const text = withoutComments(source);
+  const specifiers = new Set(), dynamic = [];
+  for (const [index, pattern] of STATIC_EDGE.entries()) for (const match of text.matchAll(pattern)) {
+    const specifier = index === 3 ? match[1] : match[2];
+    if (specifier.includes("\\")) dynamic.push(null); else specifiers.add(specifier);
+  }
   for (const call of text.matchAll(ANY_CALL)) {
     const rest = text.slice(call.index + call[0].length);
-    if (/^(["'])[^"'\n]*\1\s*\)/.test(rest) || /^`[^`$\n]*`\s*\)/.test(rest)) continue; // a closed literal is a static edge
-    const quoted = /^["'`]([^"'`$\n]*)/.exec(rest);
-    dynamic.push(quoted ? quoted[1] : null);
+    if (/^(["'])[^"'\\\n]*\1\s*\)/.test(rest) || /^`[^`$\\\n]*`\s*\)/.test(rest)) continue; // a closed literal is a static edge
+    const quoted = /^["'`]([^"'`$\\\n]*)(.?)/.exec(rest);
+    dynamic.push(quoted && quoted[2] !== "\\" ? quoted[1] : null);
   }
   return { specifiers: [...specifiers], dynamic };
 }
