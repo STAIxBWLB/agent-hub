@@ -2,6 +2,9 @@
 # The shared policy takes effect on the next start. See the rollout decision in docs/dogfood.md.
 mode = "enforce"
 auto_merge = "off"
+# #2391 (person decision 2026-12-21): agents push as the account that would approve, so a ready PR takes
+# an approved AREV record with a passing gate for its PR and head in place of a non-author GitHub approval.
+github_review = "arev"
 required_checks = ["check (ubuntu-latest)", "check (macos-latest)", "seeded guards"]
 # #481 S5: agent-configuration PRs need this check; it reports eval_pass_rate= and eval_suite= (#637 part 1, person decision 2026-10-28).
 eval_check = "routing-eval"

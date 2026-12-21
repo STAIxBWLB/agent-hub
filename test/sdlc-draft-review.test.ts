@@ -76,7 +76,8 @@ test("a cached failed aggregate never supplies the missing draft proof", () => {
   expect(reviewReadinessFromEvidence(evidence, head, names, receipt.repo)).toBeUndefined();
 });
 
-test("the enforce approval gate defers only the draft check and known pending review request", async () => {
+// #2391: the same deferral holds under github_review = "arev" with no AREV record, so an authorized override on a draft is not blocked.
+for (const policy of [undefined, "arev"]) test(`the enforce approval gate defers only the draft check and known pending review request (github_review ${policy ?? "default"})`, async () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-draft-review-"));
   const board = new Board(join(dir, "hub.db")), bus = new Bus({ batchMs: 0 });
   let snapshot = reply(), requests: unknown = [{ requestedReviewer: { __typename: "User" } }], decision: string | null = null;
@@ -92,7 +93,7 @@ test("the enforce approval gate defers only the draft check and known pending re
     return { code: 0, stdout: JSON.stringify(job()) };
   };
   const tasks = new Tasks({ board, bus, cwd: dir, project: "draft-review", repository: receipt.repo, routing: () => loadRouting(dir), notify: () => {},
-    sdlc: { config: () => sdlcConfig({ mode: "enforce", required_checks: names }), gh } });
+    sdlc: { config: () => sdlcConfig({ mode: "enforce", required_checks: names, github_review: policy }), gh } });
   try {
     const proposed = board.propose("user", { title: "draft review", class: "implement", refs: { repo: receipt.repo, commit: head } });
     board.update(proposed.id, "user", "accepted", { owner: "codex", reviewer: "claude", state: "in_progress" });
