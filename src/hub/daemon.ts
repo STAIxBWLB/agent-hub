@@ -248,7 +248,7 @@ import { shellQuote } from "../cli/terminal-recovery.ts";
 import { PEER_START_RETRY_MS, startModeOf, type StartMode } from "./start-mode.ts";
 import { hasKimiHubMcp } from "../cli/kimi-mcp.ts";
 import type { TerminalOpener } from "./terminal-open.ts";
-import { grantablePath, isPermissionMode, permissionBoundary, permissionGrant, PI_EDIT_TOOLS, type PermissionMode } from "./permission-mode.ts";
+import { effectivePermission, grantablePath, isPermissionMode, permissionBoundary, permissionGrant, PI_EDIT_TOOLS, type PermissionMode } from "./permission-mode.ts";
 import { readNativeContext } from "./context-window.ts";
 import { detectTooling } from "./tooling.ts";
 import { CaptureStore, configuredPolicy, recordsEnabled, looksSecret, DEFAULT_LEASE_MS, memoryHome, SUGGESTED, taskKey, type CandidateStore, type GoalView, type Suggested, type View as MemoryView } from "@staix/agent-mem";
@@ -4845,11 +4845,28 @@ export async function startDaemon(opts: DaemonOptions) {
     if (peer?.state === "offline" && !starting.has(id) && isPermissionMode(native)) return permissionMode(id);
     return native ?? permissionMode(id);
   };
+  /**
+   * #2339: what the view may state about this peer's effective tool permission, from its declaration for its real start form
+   * and state. This only reads the row the view already asked for: it approves nothing, changes no process and settles nothing.
+   */
   const permissionStatus = (id: string, peer: PeerAdapter | undefined): Record<string, unknown> => {
-    const note = definitionOf(id)?.permission.unmanagedStatusNote;
-    if (note && peer?.pullOnly === true) return { permissionNote: note };
-    const mode = permissionDisplay(id, peer);
-    return mode === "ask" ? {} : { permissionMode: mode };
+    const display = permissionDisplay(id, peer);
+    // A peer without its own form runs the form its declaration defaults to; an explicit undefined falls through to that default.
+    const form = (peer && "form" in peer ? peer.form : undefined) ?? startModeOf(config.peers, id, declarations, adapterCatalog);
+    const hubUnattended = opts.unattended === true, peerUnattended = nativeUnattended(id);
+    const facts = effectivePermission({ peer: id, definition: definitionOf(id), form, readOnly: readOnlyPeer(id),
+      state: peer && peer.state !== "offline" ? "attached" : "offline", hubUnattended, peerUnattended,
+      ...(isPermissionMode(display) ? { mode: display } : {}) });
+    // An unverified launch keeps the word status already gave it and states no permission; a declared hub ask keeps its empty MODE column.
+    if (display === "unverified") return { permissionMode: display };
+    const declared = facts.mode !== "unmanaged" && facts.mode !== "unknown";
+    if (display === "ask" && declared) return {};
+    // #2339: a form the declaration marks unmanaged has no hub mode, so its reading stands in place of a configured one. Every
+    // other display is the peer's own reported state or the hub's choice, which status already gives it (#625).
+    const shown = facts.mode === "unmanaged" ? "unmanaged" : display;
+    return { ...(shown === "ask" ? {} : { permissionMode: shown }), permissionSource: facts.source, permissionSandbox: facts.sandbox,
+      ...(facts.text === undefined ? {} : { permissionNote: facts.text }),
+      ...(hubUnattended ? { permissionUnattended: "hub" } : peerUnattended ? { permissionUnattended: "peer" } : {}) };
   };
   /** #2274: the oldest request a peer is still waiting on a person for. A count cannot say how long the turn has been waiting, and an expired request never counts. */
   const approvalWaitingSince = (peer: string): number | undefined => {
