@@ -8,6 +8,7 @@ export { SGR_RESET, TONE_SGR, ROLE_SGR, MARKERS, MARKER_COLUMN, SECTION_MARKER, 
 import { PERMISSION_MODES, permissionBoundary } from "../hub/permission-mode.ts";
 import { DECLARATION_PLANNER_PEERS as PLANNER_PEERS, builtinDeclarationOf as definitionOf, createProjectDeclarationCatalog as createProjectAdapterCatalog } from "../adapters/declaration-catalog.ts";
 import { nativeStreamTone } from "../adapters/definitions/native-display.ts";
+import { listNextText } from "../hub/lifecycle-display.ts";
 import { taskProgress } from "../ui/task-progress.ts";
 import type { ProgressStage } from "../ui/task-progress.ts";
 import { sanitize } from "../hub/envelope.ts";
@@ -1010,8 +1011,53 @@ const showPermissionModes = (s: ConsoleState) => Object.values(s.peers).some(pee
 const count = (n: unknown) => typeof n === "number" && n ? String(n) : "-";
 const BACKLOG_COLUMNS = ["ID", "PRI", "RESERVED", "DEPS", "CLASS", "AGE", "TITLE"];
 const waitingDeps = (s: ConsoleState, row: any): number[] => (row.deps ?? []).filter((id: number) => !s.tasks.some(task => task.id === id && task.state === "approved"));
-/** One span per column of a panel row; zero counters and unknown values read `-`. */
-export function cells(s: ConsoleState, row: any, selected: boolean, now: number, stages?: Map<number, ProgressStage>): Span[] {
+/** The three PR-evidence readings a display projection carries (#2395, `src/hub/lifecycle-display.ts`). */
+export type EvidenceRead = "not_read" | "unavailable" | "observed";
+/**
+ * #2395: `ahub board` and the console Tasks list build each row with the PR refresh off, so `current PR evidence unknown` there
+ * says the read was skipped, not that the PR has a problem. `display.evidenceRead` says which, and the wording says it too:
+ * a skipped read names the single-task command that does read it, a failed read says it failed, and only an observed read keeps
+ * the gate's own text. A row that simply has no PR or no spec issue yet says so instead of reading as an error.
+ * `compact` is for a cell a table clips to its column: a command cut in half reads as a promise the person cannot keep, so
+ * there the row says only which read it was, and the surfaces that wrap say the rest.
+ */
+// used-by: test/board-compact.test.ts
+export function listNext(next: string, evidenceRead?: EvidenceRead, id?: number, compact = false): string {
+  const text = listNextText(next, evidenceRead, id);
+  // a clipped cell says which read it was, never half a command; the wrapped rows and the console's next line keep the words
+  if (!compact) return text;
+  if (text === "PR read failed") return "PR failed";
+  return text === "PR not read here" || text.startsWith("PR not read here: ") ? "PR unread" : text;
+}
+/**
+ * #2395: the stage cell's text. Where a table clips the cell the read label has to survive the narrowest column, so the base and
+ * entry/exit detail gives way first and then a long stage name is shortened with an ellipsis; a wrapped row keeps all of it.
+ */
+function stageCellText(meter: string, row: any, wide: boolean, room: number): string {
+  const lifecycle = row.lifecycle, name = String(lifecycle.display?.stage ?? lifecycle.stage);
+  const label = listNext(String(lifecycle.display?.next ?? lifecycle.next ?? ""), lifecycle.display?.evidenceRead, row.id, !wide);
+  const lead = `${lifecycle.workflow ? lifecycle.workflow + " " : ""}${wide ? "SDLC " : ""}`;
+  const detail = lifecycle.definition && (!lifecycle.display || lifecycle.display.actor)
+    ? ` (base ${lifecycle.definition.base}) / next: ${lifecycle.display ? lifecycle.display.actor ?? "none" : lifecycle.actor} / entry: ${lifecycle.entry?.length ? "blocked" : "ready"} / exit: ${lifecycle.exit?.length ? "blocked" : "ready"}`
+    : "";
+  const prefix = `${meter} `, tail = `: ${label}`;
+  if (wide) return `${prefix}${lead}${name}${detail}${tail}`;
+  // #2395: the read label is reserved first, because that is the part a person has to be able to read: the stage name, its
+  // base/readiness detail and the workflow tag get the cells that are left, shortened with an ellipsis or dropped when none are.
+  const units = [...`${lead}${name}`], page = units.join(""), budget = room - Bun.stringWidth(prefix) - Bun.stringWidth(tail);
+  if (Bun.stringWidth(`${page}${detail}`) <= budget) return `${prefix}${page}${detail}${tail}`;
+  // a column with room for the base and readiness detail keeps it, as it always has, and clips its own tail
+  if (detail && Bun.stringWidth(`${page}${detail}`) <= room - Bun.stringWidth(prefix)) return `${prefix}${page}${detail}${tail}`;
+  if (Bun.stringWidth(page) <= budget) return `${prefix}${page}${tail}`;
+  const cut = units.slice(0, Math.max(0, budget - 1)).join("");
+  return cut ? `${prefix}${cut}…${tail}` : `${meter}${tail}`;
+}
+/**
+ * One span per column of a panel row; zero counters and unknown values read `-`. `wide` says the caller gives the row the whole
+ * width, as `ahub board --full` and a piped board do by wrapping it; without it a table clips each cell to its column, and
+ * `columns` is the width it may use.
+ */
+export function cells(s: ConsoleState, row: any, selected: boolean, now: number, stages?: Map<number, ProgressStage>, wide = false, columns?: number): Span[] {
   const id = (text: unknown, tone: Tone | undefined) => span(text, tone && (selected ? "strong" : tone));
   if (s.panel === 8) return [id(row.name, "info"), span(row.link ?? "unknown", row.link ? stateTone(row.link) : "muted"),
     span(row.memberCount === null ? "unknown" : String(row.memberCount), row.memberCount === null ? "muted" : undefined),
@@ -1054,7 +1100,7 @@ export function cells(s: ConsoleState, row: any, selected: boolean, now: number,
     const stage = stages?.get(row.id);
     const meter = stage?.cancelled ? "[----] cancelled" : stage ? "[" + "#".repeat(stage.stage - (stage.changes ? 1 : 0)) + (stage.changes ? "!" : "") + "-".repeat(4 - stage.stage) + "]" : "[----]";
     return [id(`#${row.id}`, "info"), span(`${row.state}${s.attentionFacts?.some(fact => fact.kind === "stall" && fact.id === row.id) ? " stalled" : ""}${failed && row.state !== last.event ? ` ${last.event}` : ""}${row.ready ? " ready" : ""}${stage?.waiting ? " waiting" : ""}`, failed ? "failure" : row.ready || stage?.waiting ? "attention" : stateTone(row.state)),
-      span(row.owner ?? "-"), span(row.reviewer ?? "-"), span(row.profileClass ? `${row.profileClass} (base ${row.class})` : row.class ?? "-"), span(typeof at === "number" ? duration(now - at) : "-", "muted"), span(row.title), span(row.lifecycle ? `${meter} ${row.lifecycle.workflow ? row.lifecycle.workflow + " " : ""}SDLC ${row.lifecycle.display?.stage ?? row.lifecycle.stage}${row.lifecycle.definition && (!row.lifecycle.display || row.lifecycle.display.actor) ? ` (base ${row.lifecycle.definition.base}) / next: ${row.lifecycle.display ? row.lifecycle.display.actor ?? "none" : row.lifecycle.actor} / entry: ${row.lifecycle.entry?.length ? "blocked" : "ready"} / exit: ${row.lifecycle.exit?.length ? "blocked" : "ready"}` : ""}: ${row.lifecycle.display?.next ?? row.lifecycle.next}` : meter, stage?.cancelled ? "muted" : stage?.changes ? "failure" : stateTone(row.state))];
+      span(row.owner ?? "-"), span(row.reviewer ?? "-"), span(row.profileClass ? `${row.profileClass} (base ${row.class})` : row.class ?? "-"), span(typeof at === "number" ? duration(now - at) : "-", "muted"), span(row.title), span(row.lifecycle ? stageCellText(meter, row, wide, Math.max(24, Math.floor((columns ?? 80) / 3))) : meter, stage?.cancelled ? "muted" : stage?.changes ? "failure" : stateTone(row.state))];
   }
   if (s.panel === 6) return [span(row.group), span(row.key, selected ? "strong" : "info"), span(settingValueText(row.value)), span(row.source), span(`${row.applies}${row.pending !== undefined ? ` (file ${settingValueText(row.fileValue)})` : ""}`, row.pending !== undefined ? "attention" : undefined)];
   if (s.panel === 4) return [id(row.id, "info"), span(row.peer), span(row.rostered === false ? `${row.state} off roster` : row.state, stateTone(row.state)), span(row.revision ?? "-"), span(typeof row.createdAt === "number" ? duration(now - row.createdAt) : "-", "muted")];
@@ -1280,7 +1326,12 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
   }
   const progress = taskProgress(s.tasks);
   const bodyHeight = rows - 2 - consoleFooterRows(s, columns, rows);
-  const noticeLines = noticeShown && s.petEnabled && petSize(s.petSize, columns, rows) !== "line" ? wrap(`Notice: ${s.notice}`, columns).slice(0, Math.max(0, bodyHeight - 6)).map(text => [span(text, s.noticeTone ?? "failure")]) : [];
+  /** #2395: a row's next step as the row shows it. The console repeats one that names a command under the selected row. */
+  const stageNextText = (row: any): string => row?.lifecycle ? listNext(String(row.lifecycle.display?.next ?? row.lifecycle.next ?? ""), row.lifecycle.display?.evidenceRead, row.id) : "";
+  // #2395: when the selected row's next step names a command, that row is printed under it, so the notice gives one body line up
+  // instead of pushing the reviewer field and its reason off the body.
+  const commandRow = s.panel === 3 && s.detail === undefined && stageNextText(panelRows(s)[selection(s)]).includes("ahub sdlc status") ? 1 : 0;
+  const noticeLines = noticeShown && s.petEnabled && petSize(s.petSize, columns, rows) !== "line" ? wrap(`Notice: ${s.notice}`, columns).slice(0, Math.max(0, bodyHeight - 6 - commandRow)).map(text => [span(text, s.noticeTone ?? "failure")]) : [];
   const height = bodyHeight - noticeLines.length;
   const lines: Span[][] = [];
   if (s.confirm?.type === "permission_default") lines.push(...fieldLines([["default", `${s.confirm.peer} never-ask`], ["source", s.confirm.source], ["bounds", permissionBoundary(s.confirm.peer, undefined, createProjectAdapterCatalog())], ["decision", "y enables; n cancels for this hub; Esc defers; until then ask"]], columns, now).flat());
@@ -1332,8 +1383,12 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
     const selectedTask = s.panel === 3 ? data[at] : undefined;
     const holders = selectedTask && (selectedTask.planner !== undefined || selectedTask.plannerReason !== undefined)
       ? fieldLines((["planner", "owner", "reviewer"] as const).map((role): [string, unknown] => [role, taskHolderText(selectedTask, role)]), columns, now).flat() : [];
+    // #2395: the stage cell is clipped to its column width, which cuts the command off the end, so the selected row repeats a next
+    // step that names one in full, wrapped like any other field line. Only that case repeats; every other next step stays in its cell.
+    const selectedNext = stageNextText(selectedTask);
+    const nextLines = s.panel === 3 && selectedNext.includes("ahub sdlc status") ? fieldLines([["next", selectedNext]], columns, now).flat() : [];
     const stages = new Map(progress.stages.map(stage => [stage.id, stage]));
-    const cellRows = head ? data.map((row, i) => cells(s, row, i === at, now, stages)) : [];
+    const cellRows = head ? data.map((row, i) => cells(s, row, i === at, now, stages, false, columns)) : [];
     const rowsOf = head ? s.panel === 7 ? optionalTable(head, cellRows, columns, USAGE_DROP) : s.panel === 1 ? optionalTable(head, cellRows, columns) : s.panel === 3 && s.backlogView ? optionalTable(head, cellRows, columns, ["AGE", "CLASS", "DEPS", "PRI"]) : table(head, cellRows, columns) : undefined;
     if (s.panel === 6) {
       const row = selectedPanelRow(s);
@@ -1376,11 +1431,14 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
     }
     // #1607: the row window is what is left after the lines already above the table (panel notes), its header and what
     // follows it, so the selected row is never cut off by the body height.
-    const capacity = Math.max(1, s.panel === 2 ? Math.min(Math.floor(height / 2) - 1, height - 3 - tail.length) : height - lines.length - 1 - (s.panel === 3 ? holders.length : s.panel === 7 ? taskLines.length : 0)); const start = Math.max(0, at - capacity + 1);
+    const capacity = Math.max(1, s.panel === 2 ? Math.min(Math.floor(height / 2) - 1, height - 3 - tail.length) : height - lines.length - 1 - (s.panel === 3 ? holders.length + nextLines.length : s.panel === 7 ? taskLines.length : 0)); const start = Math.max(0, at - capacity + 1);
     lines.push(fitLine([span("  "), ...(rowsOf?.[0] ?? [span(`peer ${s.peerFilter ?? "all"}  kind ${s.kindFilter ?? "all"}`, "info")])], columns));
     for (let i = start; i < Math.min(data.length, start + capacity); i++) {
       const selected = i === at;
       lines.push(fitLine([span(selected ? "> " : "  ", selected ? "strong" : undefined), ...(rowsOf?.[i + 1] ?? cells(s, data[i], selected, now))], columns));
+      // #2395: under its own row, not after the whole loop, and ahead of the holder lines: with more rows below, a command that
+      // followed the loop would sit under the wrong task, and the body slice drops from the bottom, so a long notice would take it.
+      if (selected && nextLines.length) lines.push(...nextLines);
     }
     if (!data.length) lines.push([span("  (empty)")]);
     if (holders.length) lines.push(...holders);

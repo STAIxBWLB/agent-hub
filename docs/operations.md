@@ -1858,7 +1858,11 @@ ahub task show <task-id>
 At a terminal width `ahub board` prints one line per task (#724): TITLE is cut
 with `...`, dependencies are an AFTER column (`#113,+2`), and STAGE is the
 progress meter with the stage and a short next-step code (`intent: issue?`,
-`review: CI?`, `ready`), explained by a legend line. A column that is `-` on
+`review: CI?`, `ready`), explained by a legend line. A list row does not read
+the PR: `PR unread` means the read was skipped and `ahub sdlc status <id>` is
+the command that reads it, `PR failed` means the read failed, and `PR?` or
+`issue?` means the row has no PR or no spec issue yet. The rows below spell the
+same states out. A column that is `-` on
 every row is left out. When TITLE would get fewer than 30 columns (or fewer
 than its longest title), REVIEWER, CLASS and AGE give way in that order, then
 STAGE drops the stage name; at a width still too narrow AFTER goes and OWNER is
