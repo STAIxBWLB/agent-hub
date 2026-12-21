@@ -107,6 +107,17 @@ test("#2395: a clipped cell never carries half a command, and the console says t
   const lines = renderConsole(s, 80, 30, now);
   expect(lines.join("\n")).toContain("next  PR not read here: ahub sdlc status 128");
   for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+  // The exact combination the finding names: 100x24, mini pet, a long wrapped notice, and a selected review task with a planner.
+  // The notice takes body rows, so the next step has to keep its place above the holder lines and the table.
+  const tight = initialConsoleState(true); tight.panel = 3; tight.petEnabled = true; tight.petSize = "mini";
+  tight.tasks = [{ ...prTask("not_read"), planner: "codex", plannerReason: "rotation" }]; tight.selection = 0;
+  // The notice takes every row it may (bodyHeight - 6), so a next step placed after the holder lines is the first row the body
+  // slice drops; 16 repeats is past that cap at 100 columns and is the case that failed before this line moved.
+  tight.notice = "completion refused: the exact head has not been reviewed yet, and the local gate on the current head is missing. ".repeat(16);
+  tight.noticeAt = now; tight.noticeTone = "failure";
+  const cramped = renderConsole(tight, 100, 24, now).join("\n");
+  expect(cramped).toContain("ahub sdlc status 128");
+  for (const line of cramped.split("\n")) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(100);
   // A next step that names no command is not repeated.
   const quiet = initialConsoleState(true); quiet.panel = 3; quiet.tasks = [prTask("unavailable")]; quiet.selection = 0;
   expect(renderConsole(quiet, 80, 30, now).join("\n")).not.toContain("next  PR read failed");

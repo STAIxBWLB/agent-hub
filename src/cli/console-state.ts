@@ -1409,8 +1409,10 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
       lines.push(fitLine([span(selected ? "> " : "  ", selected ? "strong" : undefined), ...(rowsOf?.[i + 1] ?? cells(s, data[i], selected, now))], columns));
     }
     if (!data.length) lines.push([span("  (empty)")]);
-    if (holders.length) lines.push(...holders);
+    // #2395: the body slice drops rows from the bottom, so a next step that names a command sits right under the selected row,
+    // ahead of the holder lines: a long notice then shortens the table, never the command.
     if (nextLines.length) lines.push(...nextLines);
+    if (holders.length) lines.push(...holders);
     if (s.panel === 7) for (const line of taskLines) lines.push(fitLine([span("  " + line.text, line.tone)], columns));
     if (title.length) {
       const room = Math.max(1, height - lines.length - 1 - tail.length);
