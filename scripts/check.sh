@@ -262,12 +262,8 @@ start_suite() { # <slot> <count> [test args...]: one runner with its own filter,
     TMPDIR="$dir" AHUB_CHECK_RUN_ROOT="$dir" AHUB_CHECK_PROCESS_LEDGER="$dir/owned-processes.jsonl"
     GIT_CONFIG_GLOBAL=/dev/null TERM=xterm-256color bun test --timeout 20000)
   if [ "$count" -gt 1 ]; then
-    # Bun's no-orphans monitor runs its cleanup when the runner's parent dies. Target that parent
-    # on cancellation and timeout. Keep terminal interrupts from signalling Bun directly as well.
-    set -m
-    ( "${runner[@]}" --no-orphans "$@" & wait "$!" ) 2> "$fifo" &
+    node scripts/check-shard-runner.mjs "$dir" "$dir/owned-processes.jsonl" "${runner[@]}" "$@" 2> "$fifo" &
     suite_bun[slot]=$!
-    set +m
   else
     "${runner[@]}" "$@" 2> "$fifo" &
     suite_bun[slot]=$!

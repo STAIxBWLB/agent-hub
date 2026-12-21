@@ -190,7 +190,7 @@ test("#548 check.sh refuses a malformed, out-of-range or --changed-combined shar
 function prepareGate(env: Record<string, string>) {
   const repo = mkdtempSync(join(tmpdir(), "ahub-check-shard-run-")), log = join(repo, "steps.log"), bin = join(repo, "bin");
   mkdirSync(join(repo, "scripts")); mkdirSync(bin);
-  for (const real of ["check.sh", "progress-tee.sh", "hang-watch.sh"]) copyFileSync(join(import.meta.dir, "../scripts", real), join(repo, "scripts", real));
+  for (const real of ["check.sh", "progress-tee.sh", "hang-watch.sh", "check-shard-runner.mjs", "process-ownership.mjs"]) copyFileSync(join(import.meta.dir, "../scripts", real), join(repo, "scripts", real));
   if (env.FAKE_BUN_HANG_SHARD) {
     copyFileSync(join(repo, "scripts/hang-watch.sh"), join(repo, "scripts/hang-watch-real.sh"));
     const watchdogs = JSON.stringify(join(repo, "watchdogs.txt"));
@@ -229,11 +229,11 @@ case "$1" in
     echo $$ >> ${JSON.stringify(join(repo, "runners.txt"))}
     case "\${FAKE_BUN_HANG_SHARD:-}" in
       "") ;;
-      *) case "$*" in *--shard=\${FAKE_BUN_HANG_SHARD}/*) case "$*" in *--no-orphans*) exec ${JSON.stringify(process.execPath)} test --no-orphans ./owned-child.test.ts ;; esac; exec ${JSON.stringify(process.execPath)} test ./owned-child.test.ts ;; esac ;;
+      *) case "$*" in *--shard=\${FAKE_BUN_HANG_SHARD}/*) exec ${JSON.stringify(process.execPath)} test ./owned-child.test.ts ;; esac ;;
     esac
     case "\${FAKE_BUN_FAIL_SHARD:-}" in
       "") ;;
-      *) case "$*" in *--shard=\${FAKE_BUN_FAIL_SHARD}/*) echo "test/fake-fail.test.ts:" >&2; echo "(fail) shard \${FAKE_BUN_FAIL_SHARD} breaks [5ms]" >&2; exit 1 ;; esac ;;
+      *) case "$*" in *--shard=\${FAKE_BUN_FAIL_SHARD}/*) echo "test/fake-fail.test.ts:" >&2; echo "(fail) shard \${FAKE_BUN_FAIL_SHARD} breaks [5ms]" >&2; /bin/sleep 10 >/dev/null 2>&1 & echo "failed-shard-child $!" >> ${JSON.stringify(log)}; exit 1 ;; esac ;;
     esac
     echo "test/fake.test.ts:" >&2
     echo "(pass) fake [1ms]" >&2
@@ -402,8 +402,8 @@ test("#2399 a two-way fan-out runs the full suite as two weighted shards under o
   expect(run.code).toBe(0);
   const steps = run.steps.filter(step => !step.startsWith("check-owned"));
   expect(steps.filter(step => step.startsWith("bun test")).sort()).toEqual([
-    "bun test --timeout 20000 --no-orphans --shard=1/2 --timings=scripts/test-timings.json",
-    "bun test --timeout 20000 --no-orphans --shard=2/2 --timings=scripts/test-timings.json",
+    "bun test --timeout 20000 --shard=1/2 --timings=scripts/test-timings.json",
+    "bun test --timeout 20000 --shard=2/2 --timings=scripts/test-timings.json",
   ]);
   for (const once of ONCE) expect(steps.filter(step => step === once), once).toHaveLength(1); // one admission, one set of once-only steps
   expect(steps.filter(step => step === "warm-git --version")).toHaveLength(1); // once, before the first shard
@@ -427,6 +427,11 @@ test("#2399 AC2 one failing shard fails the whole run and is named by its shard,
   expect(run.err).toContain("check: FAILED step 'bun test' (exit 1) [shard 2/2]: 1 failing test(s), first: (fail) shard 2 breaks [5ms]");
   expect(run.err).not.toContain("[shard 1/2]: 1 failing test(s)");
   expect(run.steps.filter(step => step.startsWith("bun test"))).toHaveLength(2);
+  const child = run.steps.find(line => line.startsWith("failed-shard-child "))?.split(" ")[1];
+  expect(child).toMatch(/^\d+$/);
+  const probe = Bun.spawnSync(["ps", "-p", child!, "-o", "stat="]);
+  expect(probe.stderr.toString()).toBe("");
+  expect(probe.exitCode === 1 || /^Z/.test(probe.stdout.toString().trim())).toBe(true);
   expect(run.out).not.toContain("check: OK");
 }, 20_000);
 
@@ -467,8 +472,8 @@ test("#2399 AC2 an interrupt stops every shard, leaves no owned child behind and
     for (const pid of [...read("runners.txt").split("\n"), ...read("watchdogs.txt").split("\n"), child]) {
       await untilExpectDeadlineTimeoutSleep10AsyncP1(async () => {
         const probe = Bun.spawn(["ps", "-p", pid, "-o", "stat="], { stdout: "pipe", stderr: "pipe" });
-        const [code, err] = await Promise.all([probe.exited, new Response(probe.stderr).text()]);
-        return code === 1 && err === "";
+        const [code, out, err] = await Promise.all([probe.exited, new Response(probe.stdout).text(), new Response(probe.stderr).text()]);
+        return err === "" && (code === 1 || /^Z/.test(out.trim()));
       }, `owned process ${pid} exits after the interrupt`);
     }
   } finally {
