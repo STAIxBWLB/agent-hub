@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub doctor` and the `ahub restart`/`ahub upgrade` plan now shape-check only the Orca terminal rows the recovery acts on: a disconnected pane, and a row whose worktree is another project's, no longer refuses this project's upgrade, while a connected row of this project (or one whose project cannot be told) still names its missing field (hub task 1704, Refs #2353).
 - Managed completion receipts keep CI and dependency blockers visible. If the local model fails after a completion that may have committed, the delivery waits for review (Refs #2295).
 - Under `github_review = "arev"`, `ahub sdlc status` now evaluates the AREV substitution at the PR's current head before any hub verdict, and an authorized override verdict on a proven draft is deferred past the missing GitHub approval as it is by default. (Refs #2391).
 - After a failed or voided AREV run, the task notice points to the [retained output](docs/sdlc.md#inspect-a-failed-arev-run-2299). The hub keeps up to three failed runs per task. Private tasks and interrupted or successful runs leave no archive. Retained files can contain sensitive source text (Refs #2299).
@@ -14,8 +15,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - A planner review now remains valid when the hub or a planner pulls a card or the hub returns it untouched after a capacity decline. Explicit reservation edits still need a new review (hub task 1656, Refs #2288).
 - A `status` read with specs now inspects in a worker thread off the daemon's event loop, so a display refresh leaves other sockets and timers free, and a saturated, timed-out, failed or superseded inspection answers one explicit unavailable line instead of a stale count (Refs #2369).
 - Adopt an already linked squash-merged PR when its final head was recorded against that PR or GitHub confirms the task's earlier head is in its commit history (Refs #2343).
-- An idle size-rotation pass over `events.jsonl` reads no task row, and a pass that drops a segment uses one board snapshot to find the oldest event time still needed without hydrating task histories. If stored history is unreadable, rotation keeps the oldest segment and its reviewer-accounting rows. Conflict selection reads only open cards with an owner. Rotation keeps the same segments, and the in-memory reviewer-accounting journal loses exactly the rows of the dropped segments: no history is deleted or archived, no retention threshold moves, no privacy check weakens, and `Board.list` keeps its other callers (hub task 1683, Refs #2375).
 - Opt-in `AHUB_CHECK_SHARDS=2..4` runs a full `scripts/check.sh` test selection concurrently under one admission. The gate names a failing or incomplete shard and cleans up its test processes on interruption (Refs #2399).
+- An idle size-rotation pass over `events.jsonl` reads no task row, and a pass that drops a segment uses one board snapshot to find the oldest event time still needed without hydrating task histories. If stored history is unreadable, rotation keeps the oldest segment and its reviewer-accounting rows. Conflict selection reads only open cards with an owner. Rotation keeps the same segments, and the in-memory reviewer-accounting journal loses exactly the rows of the dropped segments: no history is deleted or archived, no retention threshold moves, no privacy check weakens, and `Board.list` keeps its other callers (hub task 1683, Refs #2375).
+- Review stops survive restart. Escalation keeps the owner and shows one decision when no peer can safely continue. Person assignments get a 24-hour sweep window by default (Refs #2307).
 
 ## 0.68.0
 
