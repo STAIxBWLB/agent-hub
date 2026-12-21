@@ -668,7 +668,8 @@ export function renderBoard(tasks: any[], columns?: number, now = Date.now(), fu
     return [...compactBoard(tasks, data, columns, allTasks !== null), [], ...lines(`${plural(tasks.length, "task")}: ${counts}`, columns), ...(allTasks !== null ? lines(BOARD_LEGEND, columns, "muted") : [])];
   }
   const data = tasks.map(task => {
-    const row = cells(s, task, false, now, stages);
+    // #2395: this row wraps at the width, so its next step may name the command a clipped cell would cut in half.
+    const row = cells(s, task, false, now, stages, true);
     row[2] = span(row[2]!.text, peerTone(task.owner ?? ""));
     row[3] = span(row[3]!.text, peerTone(task.reviewer ?? ""));
     row[6] = span(`${task.title}${handoffMark(task)}${task.deps?.length ? `  after ${task.deps.map((id: number) => `#${id}`).join(", ")}` : ""}${task.signals?.includes("pii") ? `  (ahub task show ${task.id})` : ""}`);

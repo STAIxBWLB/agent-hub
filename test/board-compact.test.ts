@@ -56,17 +56,21 @@ const prTask = (evidenceRead?: "not_read" | "unavailable" | "observed") => ({
   id: 128, state: "in_review", owner: "pi", reviewer: "arev", class: "implement", created: now - 60_000, title: "An Orca row",
   lifecycle: { stage: "review", actor: "reviewer", next: nextPr, ...(evidenceRead ? { display: { stage: "review", actor: "reviewer", next: nextPr, blockers: [nextPr], evidenceRead } } : {}) },
 });
-/** The TUI Tasks stage cell (index 7), which is also the `--full` and piped board row. */
+/** The Tasks stage cell (index 7) as a table clips it: the console panel and the compact board. */
 const stageCell = (task: ReturnType<typeof prTask>) => { const s = initialConsoleState(); s.panel = 3; return cells(s, task, false, now)[7]!.text; };
+/** The same cell where the row wraps instead of clipping, as `ahub board --full` and a piped board do. */
+const wideCell = (task: ReturnType<typeof prTask>) => { const s = initialConsoleState(); s.panel = 3; return cells(s, task, false, now, undefined, true)[7]!.text; };
 
 test("#2395: a row with a recorded PR says the PR was not read here, never current PR evidence unknown", () => {
-  expect(stageCell(prTask("not_read"))).toContain("PR not read here: ahub sdlc status 128");
-  expect(stageCell(prTask("not_read"))).not.toContain(nextPr);
+  expect(wideCell(prTask("not_read"))).toContain("PR not read here: ahub sdlc status 128");
+  expect(wideCell(prTask("not_read"))).not.toContain(nextPr);
   // An older payload without the display projection is still a list row: it reads as not read, never as observed.
-  expect(stageCell(prTask())).toContain("PR not read here: ahub sdlc status 128");
+  expect(wideCell(prTask())).toContain("PR not read here: ahub sdlc status 128");
   const full = text(renderBoard([prTask("not_read")], 400, now, true));
   expect(full).toContain("PR not read here: ahub sdlc status 128");
   expect(full).not.toContain(nextPr);
+  // a piped board wraps too, so it names the command as well
+  expect(text(renderBoard([prTask("not_read")], undefined, now))).toContain("PR not read here: ahub sdlc status 128");
   const compact = text(renderBoard([prTask("not_read")], 200, now));
   expect(compact).toContain("PR unread");
   expect(compact).not.toContain("PR state?");
@@ -74,7 +78,8 @@ test("#2395: a row with a recorded PR says the PR was not read here, never curre
 });
 
 test("#2395: a failed read says it failed, and only an observed read keeps the gate's own text", () => {
-  expect(stageCell(prTask("unavailable"))).toContain("PR read failed");
+  expect(wideCell(prTask("unavailable"))).toContain("PR read failed");
+  expect(wideCell(prTask("observed"))).toContain(nextPr);
   expect(stageCell(prTask("observed"))).toContain(nextPr);
   expect(stageCode(nextPr, "unavailable")).toBe("PR failed");
   expect(stageCode(nextPr, "observed")).toBe("PR state?");
@@ -91,8 +96,13 @@ test("#2395: a row with no PR yet or no spec issue says so instead of reading as
   expect(listNext("required check ci: not successful on current head", "not_read", 7)).toBe("required check ci: not successful on current head");
 });
 
-test("#2395: the console repeats a next step that names a command, whole, under the selected row", () => {
-  // The STAGE cell is clipped to its column, so the command it names cannot be read there; the selected row says it in full.
+test("#2395: a clipped cell never carries half a command, and the console says the whole step under the selected row", () => {
+  // The stage cell is clipped to its column, so it says only which read it was; the wrapped rows and the selected row's field
+  // line name the command, where nothing cuts it.
+  expect(stageCell(prTask("not_read"))).toContain("PR unread");
+  expect(stageCell(prTask("not_read"))).not.toContain("ahub sdlc");
+  expect(stageCell(prTask("unavailable"))).toContain("PR failed");
+  expect(stageCell(prTask("unavailable"))).not.toContain("PR read failed");
   const s = initialConsoleState(true); s.panel = 3; s.tasks = [prTask("not_read")]; s.selection = 0;
   const lines = renderConsole(s, 80, 30, now);
   expect(lines.join("\n")).toContain("next  PR not read here: ahub sdlc status 128");
