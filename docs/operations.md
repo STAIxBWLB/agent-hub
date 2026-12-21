@@ -1916,14 +1916,39 @@ is withheld from the sentence.
 A task reaching `approved` is a board transition. It is not proof that an
 external side effect happened unless the task's refs and a live readback show
 that effect. After `tasks.escalate_after` consecutive `changes_requested` verdicts
-(default 3, `.agenthub/config.json`), the hub moves the task to the next attached
-peer in the class's `escalate_to`. When the task's PR has a recorded AREV round signal
-that says stop (`stop_after` in `REVIEW.md`, default five `changes_requested` heads, and
-the last two heads each naming a new blocking id), the hub does not move it: it asks the
-person (reason `rounds`, round count, blocking id count and paths only) to choose a
-redesign, a narrower spec or a split, and `tasks.escalate_after` leaves the task alone
-until the person reassigns, escalates or approves it (held in memory, so a hub restart
-lets it fire once more).
+(default 3, `.agenthub/config.json`), the hub checks the class's `escalate_to`
+peers for current availability, routing and capacity. A paused peer cannot
+take an escalation even if ordinary routing permits it. A registered
+checkout or uncertain branch handoff keeps the work with the holder.
+The hub never detaches or replaces that checkout.
+
+A public `escalation waiting` entry adds one judgment item to status.
+Read the task's history with `ahub task show` and the task number to see
+each skipped peer and the evidence that blocked the move. Idle and resume
+events retry a pending escalation. The first two sweep reminders still apply.
+The sweep cannot reassign a held task. A budget wait ends when its holder
+returns to idle. If a checkout prevents a safe return, a decline after
+escalation is refused before recording a decline or changing ownership.
+Keep the checkout intact and ask the person to review the handoff.
+
+A person assignment delays automatic owner reassignment for
+`task_sweep.person_owner_min` minutes (default 1440). The earlier reminders
+still apply. An explicit reassignment or release takes effect immediately.
+
+A review stop takes priority. When AREV reports a stop or an outstanding
+latch, the hub records the round, task incarnation, PR and full head before
+asking the person to choose a redesign, narrower scope or split. The board
+hold survives a restart, generic assignment and reopening. The person's
+explicit `ahub task escalate` followed by the task number records the disposition.
+Filing a new head keeps the stop in place. After a new submission on the
+same task and PR, the person can still release the original stop. The
+current head must match the original head or the latest verified filing.
+Changing only a commit field or switching PRs does not qualify. A separate
+AREV latch continues to prevent new runs until its own decision is recorded.
+In the review checkout, the person runs `arev decide` with the PR number in
+`--pr`, chooses `redesign`, `narrow`, `split` or `continue` with `--as`, and
+gives the reason with `--rationale`.
+Legacy history without a typed stop cannot establish a prior decision.
 
 A review request carries a checklist: map the changed signatures and call sites
 to the task's plan (without one, to its detail, which the request then
@@ -3225,7 +3250,7 @@ A guarded file edit that the daemon keeps at its accepted value remains visible 
 | Switches | `research.enabled`, `approvals.notify`, `snapshots.enabled` | `config.local.json` | live, without disturbing an active turn |
 | Switches | `coordination` | `config.local.json` | newly created tasks only |
 | Switches | `worktrees.quiet_days` (0-3650, default 7, 0 never shelves by quiet time), `worktrees.alert_over` (0-100000, default 10, 0 never alerts) ([worktree shelf](#the-worktree-shelf-1057)) | `config.local.json` | live |
-| Switches | `task_sweep.enabled`, `.auto_reassign`, `.interval_s`, `.unaccepted_min`, `.idle_min`, `.review_min`, `.ready_min`, `.ladder_min`, `.no_writes_turns` | `config.local.json` | live; `.no_writes_turns` sets the turn threshold independently; other keys reschedule the sweep timer |
+| Switches | `task_sweep.enabled`, `.auto_reassign`, `.interval_s`, `.unaccepted_min`, `.idle_min`, `.review_min`, `.ready_min`, `.ladder_min`, `.person_owner_min`, `.no_writes_turns` | `config.local.json` | live; `.person_owner_min` sets when the sweep may reassign a person-pinned task, `.no_writes_turns` sets the independent turn threshold; other keys reschedule the sweep timer |
 | Routing | `tasks.wip_limits.<peer>` | `config.local.json` | live |
 | Routing | `tasks.wip_default` (0-32, default 2; the planner WIP limit of a peer without its own `tasks.wip_limits` entry, #2096) | `config.local.json` | live; an explicit per-peer value, including 0, still wins |
 | Routing | `tasks.escalate_after` (1-10, default 3: consecutive `changes_requested` before a task moves to the next `escalate_to` peer) | `config.local.json` | live; the next verdict uses it |

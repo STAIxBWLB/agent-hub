@@ -29,7 +29,6 @@
   "src/hub/routing.ts#PlannerWalk",
   "src/hub/routing.ts#PlannerWalkInput",
   "src/hub/routing.ts#RoutingRefusal",
-  "src/hub/routing.ts#RoutingRefusalCode",
   "src/hub/routing.ts#SPLIT_FAILURE_SHARE",
   "src/hub/routing.ts#SPLIT_MIN",
   "src/hub/routing.ts#Signal",

@@ -1,5 +1,5 @@
-type NeedKind = "approval" | "default" | "storage" | "recovery" | "delivery" | "review" | "message" | "budget" | "offline" | "stall" | "offer" | "question" | "result" | "pane";
-export interface NeedItem { kind: NeedKind; level: "act" | "watch"; peer?: string; id?: string | number; until?: number; since?: number; }
+type NeedKind = "approval" | "default" | "storage" | "recovery" | "delivery" | "review" | "message" | "budget" | "offline" | "stall" | "offer" | "question" | "result" | "pane" | "escalation";
+export interface NeedItem { kind: NeedKind; level: "act" | "watch"; class?: "judgment" | "confirmation" | "housekeeping"; peer?: string; id?: string | number; until?: number; since?: number; }
 export interface NeedsInput {
   approvals?: readonly { id: string; peer?: string; expiresAt: number; since?: number }[];
   defaults?: readonly { peer: string }[];
@@ -7,7 +7,8 @@ export interface NeedsInput {
   storageBlocked?: boolean;
   recovery?: { id?: string; running?: boolean; since?: number };
   tasks?: readonly { id: number; state: string; owner?: string | null; reviewer?: string | null }[];
-  facts?: readonly { kind: "review" | "offline" | "stall" | "offer"; id: number; peer?: string }[];
+  facts?: readonly { kind: "review" | "offline" | "stall" | "offer" | "escalation"; id: number; peer?: string }[];
+  escalations?: readonly { id: number }[];
   messages?: readonly { id?: string; peer?: string; important: boolean; since?: number }[];
   budget?: Readonly<Record<string, { paused?: { since?: number; resetsAt?: number }; warnings?: readonly { window: string; at: number }[] }>>;
   /** #1053: the open questions a peer asked the person: the set id, the asking peer and when it was asked, never a prompt or an option. */
@@ -25,7 +26,8 @@ export function needs(input: NeedsInput, now: number): Needs {
   const id = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
   const agent = (value: unknown): value is string => id(value) && value !== "user" && value !== "hub";
   const time = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-  const add = (kind: NeedKind, level: "act" | "watch", peer?: unknown, identifier?: unknown, until?: unknown, since?: unknown) => items.push({ kind, level, ...(id(peer) ? { peer } : {}), ...(id(identifier) || typeof identifier === "number" && Number.isSafeInteger(identifier) && identifier > 0 ? { id: identifier } : {}), ...(time(until) ? { until } : {}), ...(time(since) ? { since } : {}) });
+  const add = (kind: NeedKind, level: "act" | "watch", peer?: unknown, identifier?: unknown, until?: unknown, since?: unknown) => items.push({ kind, level, ...(kind === "escalation" ? { class: "judgment" as const } : {}), ...(id(peer) ? { peer } : {}), ...(id(identifier) || typeof identifier === "number" && Number.isSafeInteger(identifier) && identifier > 0 ? { id: identifier } : {}), ...(time(until) ? { until } : {}), ...(time(since) ? { since } : {}) });
+  for (const escalation of input.escalations ?? []) if (Number.isSafeInteger(escalation.id) && escalation.id > 0) add("escalation", "act", undefined, escalation.id);
   for (const request of input.approvals ?? []) if (id(request.id) && time(request.expiresAt) && request.expiresAt > now) add("approval", "act", request.peer, request.id, request.expiresAt, request.since);
   for (const pending of input.defaults ?? []) if (id(pending.peer)) add("default", "act", pending.peer);
   for (const question of input.questions ?? []) if (id(question.set)) add("question", "act", question.peer, question.set, undefined, question.since);
@@ -45,7 +47,8 @@ export function needs(input: NeedsInput, now: number): Needs {
     }
   }
   for (const fact of input.facts ?? []) if (Number.isSafeInteger(fact.id) && fact.id > 0) {
-    if (fact.kind === "stall") add("stall", "act", undefined, fact.id);
+    if (fact.kind === "escalation") add("escalation", "act", undefined, fact.id);
+    else if (fact.kind === "stall") add("stall", "act", undefined, fact.id);
     else if (fact.kind === "offer" && agent(fact.peer)) add("offer", "act", fact.peer, fact.id);
     else if (fact.kind === "review") add("review", "act", undefined, fact.id);
     else if (fact.kind === "offline" && agent(fact.peer) && !offline.has(fact.peer)) { offline.add(fact.peer); add("offline", "watch", fact.peer, fact.id); }
@@ -62,11 +65,11 @@ export function needs(input: NeedsInput, now: number): Needs {
   }
   for (const pane of input.panes ?? []) if (agent(pane.peer) && id(pane.handle)) add("pane", "act", pane.peer, pane.handle, undefined, pane.since);
   for (const result of input.results ?? []) if (id(result.id)) add("result", "watch", result.peer, result.id, undefined, result.since);
-  const order: Record<NeedKind, number> = { approval: 0, default: 1, question: 2, storage: 3, recovery: 4, delivery: 5, review: 6, stall: 7, pane: 7.5, offer: 8, message: 9, result: 10, budget: 11, offline: 12 };
+  const order: Record<NeedKind, number> = { approval: 0, default: 1, question: 2, escalation: 2.5, storage: 3, recovery: 4, delivery: 5, review: 6, stall: 7, pane: 7.5, offer: 8, message: 9, result: 10, budget: 11, offline: 12 };
   items.sort((a,b) => (a.level === "act" ? 0 : 1) - (b.level === "act" ? 0 : 1) || order[a.kind] - order[b.kind] || (a.kind === "approval" ? (a.until ?? Infinity) - (b.until ?? Infinity) : 0) || (a.since ?? 0) - (b.since ?? 0));
   const act = items.filter(item => item.level === "act").length, watch = items.length - act;
   const peers = Object.values(input.peers ?? {}), attached = peers.some(peer => peer.attached !== false && ["idle", "busy", "paused"].includes(peer.state ?? ""));
-  const state: Needs["state"] = items.some(item => item.kind === "approval" || item.kind === "default" || item.kind === "question") ? "waiting" : items.some(item => item.level === "act" && ["storage", "delivery", "recovery", "stall"].includes(item.kind)) ? "blocked" : act ? "review" : peers.some(peer => peer.attached !== false && peer.state === "busy") ? "working" : attached ? "idle" : "sleeping";
+  const state: Needs["state"] = items.some(item => item.kind === "approval" || item.kind === "default" || item.kind === "question" || item.kind === "escalation") ? "waiting" : items.some(item => item.level === "act" && ["storage", "delivery", "recovery", "stall"].includes(item.kind)) ? "blocked" : act ? "review" : peers.some(peer => peer.attached !== false && peer.state === "busy") ? "working" : attached ? "idle" : "sleeping";
   return { items, act, watch, state };
 }
 
@@ -74,6 +77,6 @@ export function needs(input: NeedsInput, now: number): Needs {
 // used-by: test/pet-summary-validation.test.ts
 export function summarizeNeeds(input: Omit<NeedsInput, "messages">, now: number): NeedsSummary {
   const value = needs({ approvals: input.approvals, defaults: input.defaults, peers: input.peers,
-    storageBlocked: input.storageBlocked, recovery: input.recovery, tasks: input.tasks, facts: input.facts, budget: input.budget, questions: input.questions, results: input.results, panes: input.panes }, now);
+    storageBlocked: input.storageBlocked, recovery: input.recovery, tasks: input.tasks, facts: input.facts, escalations: input.escalations, budget: input.budget, questions: input.questions, results: input.results, panes: input.panes }, now);
   return { act: value.act, watch: value.watch, state: value.state, ...(value.items[0] ? { first: value.items[0] } : {}) };
 }

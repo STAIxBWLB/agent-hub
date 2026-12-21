@@ -557,6 +557,16 @@ Release-cut refusals name the applicable exits: stop or resume a paused peer, ad
 
 Train history retains at most 256 events. Configuration no-ops retain the revision and history; meaningful configuration reserves the final two slots for cut and shipment. Capacity refusals occur before effects; an already exhausted legacy train requires a person-selected replacement.
 
+## Review rounds on hold (#2307)
+
+An outstanding AREV rounds decision holds automatic escalation and new
+review runs across restart. The board binds the stop to the task instance,
+reviewed head, PR when present, and round. An ordinary reopen, reassignment
+or budget reset keeps it in force. A new filing on the same task and PR also
+keeps the stop. The person may still release it at the latest filed head.
+See [review operations](operations.md#a-task-and-its-arev-review)
+for the person's disposition and the separate provider decision.
+
 ## Structured review findings (#481 S3)
 
 `hub_review` accepts optional `findings`, or the person can pass JSON with `ahub review <id> <verdict> --findings '<json>'`. Each item has a stable `id`, `pass` (`bugs`, `security`, `compliance`), `severity` (`important`, `nit`) and `disposition` (`open`, `fixed`, `false_positive`, `accepted`), with optional `path` and `rationale`. Only the person can use `accepted`, with a non-empty rationale. When the verdict goes to the AREV ledger, an `open` finding without a `rationale` keeps the description the ledger already has for that id; with none, the verdict is refused and names the id (#2143). Reports have at most 64 findings and 64 KiB; ids, paths and rationale have bounded lengths. `max_nits = 5` in `.agenthub/sdlc.toml` sets the report's nit cap (0..64), including in off mode.
