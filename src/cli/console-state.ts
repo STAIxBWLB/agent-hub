@@ -1348,6 +1348,10 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
     const selectedTask = s.panel === 3 ? data[at] : undefined;
     const holders = selectedTask && (selectedTask.planner !== undefined || selectedTask.plannerReason !== undefined)
       ? fieldLines((["planner", "owner", "reviewer"] as const).map((role): [string, unknown] => [role, taskHolderText(selectedTask, role)]), columns, now).flat() : [];
+    // #2395: the stage cell is clipped to its column width, which cuts the command off the end, so the selected row repeats a next
+    // step that names one in full, wrapped like any other field line. Only that case repeats; every other next step stays in its cell.
+    const selectedNext = selectedTask?.lifecycle ? listNext(String(selectedTask.lifecycle.display?.next ?? selectedTask.lifecycle.next ?? ""), selectedTask.lifecycle.display?.evidenceRead, selectedTask.id) : "";
+    const nextLines = s.panel === 3 && selectedNext.includes("ahub sdlc status") ? fieldLines([["next", selectedNext]], columns, now).flat() : [];
     const stages = new Map(progress.stages.map(stage => [stage.id, stage]));
     const cellRows = head ? data.map((row, i) => cells(s, row, i === at, now, stages)) : [];
     const rowsOf = head ? s.panel === 7 ? optionalTable(head, cellRows, columns, USAGE_DROP) : s.panel === 1 ? optionalTable(head, cellRows, columns) : s.panel === 3 && s.backlogView ? optionalTable(head, cellRows, columns, ["AGE", "CLASS", "DEPS", "PRI"]) : table(head, cellRows, columns) : undefined;
@@ -1392,7 +1396,7 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
     }
     // #1607: the row window is what is left after the lines already above the table (panel notes), its header and what
     // follows it, so the selected row is never cut off by the body height.
-    const capacity = Math.max(1, s.panel === 2 ? Math.min(Math.floor(height / 2) - 1, height - 3 - tail.length) : height - lines.length - 1 - (s.panel === 3 ? holders.length : s.panel === 7 ? taskLines.length : 0)); const start = Math.max(0, at - capacity + 1);
+    const capacity = Math.max(1, s.panel === 2 ? Math.min(Math.floor(height / 2) - 1, height - 3 - tail.length) : height - lines.length - 1 - (s.panel === 3 ? holders.length + nextLines.length : s.panel === 7 ? taskLines.length : 0)); const start = Math.max(0, at - capacity + 1);
     lines.push(fitLine([span("  "), ...(rowsOf?.[0] ?? [span(`peer ${s.peerFilter ?? "all"}  kind ${s.kindFilter ?? "all"}`, "info")])], columns));
     for (let i = start; i < Math.min(data.length, start + capacity); i++) {
       const selected = i === at;
@@ -1400,6 +1404,7 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
     }
     if (!data.length) lines.push([span("  (empty)")]);
     if (holders.length) lines.push(...holders);
+    if (nextLines.length) lines.push(...nextLines);
     if (s.panel === 7) for (const line of taskLines) lines.push(fitLine([span("  " + line.text, line.tone)], columns));
     if (title.length) {
       const room = Math.max(1, height - lines.length - 1 - tail.length);

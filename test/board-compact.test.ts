@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderBoard, stageCode } from "../src/cli/output.ts";
-import { cells, initialConsoleState, listNext, paint } from "../src/cli/console-state.ts";
+import { cells, initialConsoleState, listNext, paint, renderConsole } from "../src/cli/console-state.ts";
 
 // #724: `ahub board` at a terminal width is one line per task; --full keeps the wrapped layout.
 const now = Date.parse("2026-10-23T00:00:00Z");
@@ -89,6 +89,17 @@ test("#2395: a row with no PR yet or no spec issue says so instead of reading as
   expect(listNext("issue identity missing: name one issue", "not_read", 7)).toBe("no spec issue");
   // any other next step is a real one and stays as the gate wrote it
   expect(listNext("required check ci: not successful on current head", "not_read", 7)).toBe("required check ci: not successful on current head");
+});
+
+test("#2395: the console repeats a next step that names a command, whole, under the selected row", () => {
+  // The STAGE cell is clipped to its column, so the command it names cannot be read there; the selected row says it in full.
+  const s = initialConsoleState(true); s.panel = 3; s.tasks = [prTask("not_read")]; s.selection = 0;
+  const lines = renderConsole(s, 80, 30, now);
+  expect(lines.join("\n")).toContain("next  PR not read here: ahub sdlc status 128");
+  for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+  // A next step that names no command is not repeated.
+  const quiet = initialConsoleState(true); quiet.panel = 3; quiet.tasks = [prTask("unavailable")]; quiet.selection = 0;
+  expect(renderConsole(quiet, 80, 30, now).join("\n")).not.toContain("next  PR read failed");
 });
 
 test("a long instance id as owner still leaves one line per task at 80 columns (#724)", () => {
