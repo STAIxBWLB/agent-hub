@@ -50,6 +50,7 @@ function fakeDeps(options: { planners?: string[]; fail?: boolean; unqueued?: str
     forget: marker => { recorded.delete(marker); },
     planners: () => options.planners ?? ["claude"],
     isRostered: () => true,
+    reachable: planners => planners,
     publish: env => { if (options.fail) return []; const to = (env.to ?? []).filter(peer => !options.unqueued?.includes(peer)); sent.push({ to, body: env.body }); return to; },
   };
   return { deps, recorded, sent };

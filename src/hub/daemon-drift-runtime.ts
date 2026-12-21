@@ -44,10 +44,12 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
     const executable = probedPins.get(id);
     return executable ? configuredCommands(scope.config)[id]?.[0] !== executable : hubPinnedVerified(id, scope.config);
   });
-  // A planner that is not attached yet gets it from the tick as soon as it is; a recorded marker is never sent twice.
+  // The tick offers pending notices when the planner enters the bus audience.
   const offerAgentDrift = () => noticeDrift(currentAgentDrift(), {
     record: marker => scope.board.recordAgentDriftNotice(marker), forget: marker => scope.board.forgetAgentDriftNotice(marker),
-    planners: scope.plannerPeers, isRostered: peer => scope.bus.isRostered(peer), publish: env => scope.bus.publish(env),
+    planners: scope.plannerPeers, isRostered: peer => scope.bus.isRostered(peer),
+    reachable: planners => scope.bus.audience(newEnvelope(HUB, "", { to: planners, kind: "task" })),
+    publish: env => scope.bus.publish(env),
   });
   const sweepAgentDrift = async () => {
     const probe = scope.opts.agentDrift;
