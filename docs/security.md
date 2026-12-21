@@ -554,7 +554,9 @@ it keeps the conductor as the board actor. `task cancel` remains separately
 available through `hub_task_cancel` only on the caller's own eligible task
 (#933), and for the conductor only on an unaccepted task another project handed
 off (#1175), not as a general conductor operation; `task role`, `task label` and
-`ahub deliverables` retain their own-task checks. `models start|stop` remains
+`ahub deliverables` retain their own-task checks, except that the configured
+conductor can append a research label to another owner's current approved
+public task through one exact instruction typed in its managed session (#2252). `models start|stop` remains
 Console. `restart --yes`,
 `upgrade --yes --to <exact-version>` and `recovery resume|abort` have the
 separate continuity proof described below. Each conductor operation is admitted
