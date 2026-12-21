@@ -59,7 +59,8 @@ export function createDaemonBudgetRuntime(scope: DaemonBudgetRuntimeScope) {
     const cards = [...new Set(taskIds)].map(id => scope.board.get(id)).filter((task): task is Task => !!task && task.owner === peer && memoryReviewTask(task) && !isClosedTaskState(task.state));
     if (!cards.length) return;
     for (const card of cards) {
-      if (card.history.some(entry => entry.event === "escalated" && entry.reason === "budget")) continue;
+      if (card.history.some(entry => entry.reason === "budget" && (entry.event === "escalated"
+        || entry.escalationWaiting && !entry.escalationWaiting.resumeOwner))) continue;
       const spend = reviewSpend(card), stop = reviewBudgetStop(spend, caps);
       if (!stop) continue;
       if (card.owner) scope.bus.publish(newEnvelope(HUB, reviewCheckpointRequest(card.id, stop), { to: [card.owner], kind: "task", priority: "important", refs: { task: String(card.id) } }));

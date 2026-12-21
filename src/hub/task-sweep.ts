@@ -26,9 +26,10 @@ export interface TaskSweepConfig {
   ready_min?: number;
   ladder_min: number;
   auto_reassign: boolean;
+  person_owner_min: number;
 }
 export const DEFAULT_TASK_SWEEP: TaskSweepConfig = {
-  enabled: false, no_writes_turns: 2, ready_min: 60, interval_s: 300, unaccepted_min: 60, idle_min: 120, review_min: 120, ladder_min: 30, auto_reassign: false,
+  enabled: false, no_writes_turns: 2, ready_min: 60, interval_s: 300, unaccepted_min: 60, idle_min: 120, review_min: 120, ladder_min: 30, auto_reassign: false, person_owner_min: 1440,
 };
 
 /** Config cannot silently enable a sweep or reassignment through a truthy string. */
@@ -47,7 +48,7 @@ export function taskSweepConfig(input: unknown): TaskSweepConfig {
     if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0) throw new Error("task_sweep.no_writes_turns must be a safe nonnegative integer");
     out.no_writes_turns = limit;
   }
-  for (const key of ["interval_s", "unaccepted_min", "idle_min", "review_min", "ready_min", "ladder_min"] as const) {
+  for (const key of ["interval_s", "unaccepted_min", "idle_min", "review_min", "ready_min", "ladder_min", "person_owner_min"] as const) {
     if (values[key] === undefined) continue;
     const value = values[key];
     if (typeof value !== "number" || !Number.isFinite(value) || value < 1 || value * (key === "interval_s" ? 1000 : 60_000) > 2_147_483_647) throw new Error(`task_sweep.${key} must be a bounded number of at least 1`);
@@ -91,8 +92,33 @@ export function nextSweep(task: Task, config: TaskSweepConfig, now: number, read
   let previous = task.history.flatMap((h) => h.sweep?.kind === kind && h.sweep.activity === activity ? [h.sweep] : []).at(-1);
   if (questionSettled !== undefined && previous && previous.at <= questionSettled) previous = undefined;
   if (ownerOffline?.observed && previous && previous.at <= ownerOffline.since) previous = undefined;
+  const pin = kind === "review-pending" ? 0 : ownerPinnedUntil(task, config.person_owner_min);
+  // An unaccepted offer may already have received a suggestion while pinned. Permit one action after expiry.
+  if (previous?.step === 3 && previous.at < pin && pin <= now) previous = { ...previous, step: 2 };
   if (previous && (previous.step === 3 || now - previous.at < config.ladder_min * 60_000)) return undefined;
-  return { kind, activity, step: previous ? (previous.step + 1) as 2 | 3 : 1, at: now };
+  const step = previous ? (previous.step + 1) as 2 | 3 : 1;
+  if (kind === "idle-owner" && (step === 3 || ownerOffline) && pin > now) return undefined;
+  return { kind, activity, step, at: now };
+}
+
+/** Only a person assignment or the host's verified instructed-person marker can pin step 3. */
+export function ownerPinnedUntil(task: Task, minutes: number): number {
+  if (!task.owner || task.state === "cancelled") return 0;
+  let owner: string | null | undefined;
+  let pin: { owner: string; at: number } | undefined;
+  for (const entry of task.history) {
+    if (entry.owner === undefined && !["unassigned", "cancelled"].includes(entry.event)) continue;
+    if (entry.owner === undefined) {
+      if (entry.event === "unassigned" || entry.event === "cancelled") { owner = null; pin = undefined; }
+      continue;
+    }
+    if (entry.owner !== owner) { owner = entry.owner; pin = undefined; }
+    if ((entry.event === "assigned" || entry.event === "reassigned") && entry.owner === task.owner) {
+      const instructed = (entry as typeof entry & { personStep?: { instructed?: true } }).personStep?.instructed === true;
+      if (entry.by === "user" || instructed) pin = { owner: entry.owner, at: entry.at };
+    }
+  }
+  return pin?.owner === task.owner ? pin.at + minutes * 60_000 : 0;
 }
 
 /** #1454: the longest a bounded wait may reach ahead of the moment it is recorded. */
