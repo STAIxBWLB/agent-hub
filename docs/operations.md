@@ -2922,14 +2922,19 @@ permission.grants.never-ask`, `from permission.unmanagedForms (tui)`, `from
 instance readOnly`, or `from permission.genericAcp.modes has no <mode>
 mapping`. The status row JSON carries the same facts as `permissionNote`,
 `permissionSource` and `permissionSandbox`, plus `permissionUnattended` (`hub`
-or `peer`) when a launch flag applies. Declared text that already names the
-boundary is not repeated.
+or `peer`) when a launch flag applies. A peer whose launch flag the hub does not
+track carries no `permissionUnattended` field at all, so the view never lends it
+the hub's flag; that silence is not a statement that the peer started without
+one. Declared text that already names the boundary is not repeated. The row's own `permissionMode` follows the same rule:
+it states `unmanaged` for a form the declaration marks unmanaged and states no
+mode where the declaration names nothing, so the hub's configured mode is never
+printed for a form it does not govern.
 
 Where a declaration states nothing for that form and mode, the line says
 `unknown: the declaration names nothing for this form and mode`. It never
 borrows another start form's note, the hub's own grant sentence, or a mapping
-the declaration does not hold: a Kimi in its own TUI reads unmanaged even after
-`ahub permission kimi never-ask`, a declared headless Kimi reads its ACP grant,
+the declaration does not hold: a Kimi in its own TUI reads unmanaged in both the line and the MODE cell even
+after `ahub permission kimi never-ask`, a declared headless Kimi reads its ACP grant,
 and an external ACP adapter whose declaration carries no grant text reads
 unknown. A
 Qwen or other ACP peer at a non-ask mode names that it approves tools natively

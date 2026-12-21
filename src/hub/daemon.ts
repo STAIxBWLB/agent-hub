@@ -4861,7 +4861,9 @@ export async function startDaemon(opts: DaemonOptions) {
     if (display === "unverified") return { permissionMode: display };
     const declared = facts.mode !== "unmanaged" && facts.mode !== "unknown";
     if (display === "ask" && declared) return {};
-    return { ...(display === "ask" ? {} : { permissionMode: display }), permissionSource: facts.source, permissionSandbox: facts.sandbox,
+    // #2339: a hub mode is stated only where the declaration backs it. An unmanaged form says so; an unknown one states no mode.
+    const shown = facts.mode === "unmanaged" ? "unmanaged" : facts.mode === "unknown" ? undefined : display;
+    return { ...(shown === "ask" || shown === undefined ? {} : { permissionMode: shown }), permissionSource: facts.source, permissionSandbox: facts.sandbox,
       ...(facts.text === undefined ? {} : { permissionNote: facts.text }),
       ...(hubUnattended ? { permissionUnattended: "hub" } : peerUnattended ? { permissionUnattended: "peer" } : {}) };
   };

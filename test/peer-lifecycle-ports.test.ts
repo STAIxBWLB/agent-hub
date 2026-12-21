@@ -190,14 +190,17 @@ const spans = (rows: { text: string }[][]) => rows.map(row => row.map(span => sp
 test("#2339 AC1/AC2 case 1: a Kimi in its own TUI states the unmanaged declaration, never a generated grant, in text and JSON", async () => {
   const peer = ports(new PlainPeer("kimi"), { pullOnly: true, form: undefined, permissionModeState: "never-ask" }), f = await fixture(peer);
   const status = (await f.client.request({ t: "status" })).status;
-  expect(status.peers.kimi).toMatchObject({ permissionMode: "never-ask", permissionSource: "permission.unmanagedForms (tui)",
+  expect(status.peers.kimi).toMatchObject({ permissionMode: "unmanaged", permissionSource: "permission.unmanagedForms (tui)",
     permissionSandbox: "none", permissionNote: definitionOf("kimi")!.permission.unmanagedStatusNote });
   const text = spans(renderStatus(status, 120, Date.now(), true));
   expect(text).toContain(definitionOf("kimi")!.permission.unmanagedStatusNote!);
   expect(text).toContain("no hub sandbox; from permission.unmanagedForms");
   // The declaration's own never-ask grant belongs to a form this peer does not run, so the view never shows it.
   expect(text).not.toContain("Kimi's auto mode");
+  // The hub's configured mode is never stated for that form, in the row or in the text view's MODE column.
+  expect(text).not.toMatch(/never-ask/);
 });
+
 
 test("#2339 AC2 case 2: a declared headless Kimi instance shows its own start form's grant, not the TUI note", async () => {
   const peer = ports(new PlainPeer("kimi"), { pullOnly: true, permissionModeState: "never-ask" }), f = await fixture(peer, false, { peers: { kimi: { start_mode: "headless" } } });

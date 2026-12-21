@@ -40,7 +40,7 @@ test("#2339 AC2 case 2: a declared headless Kimi instance keeps its own form and
 test("#2339 AC2 case 3: under --unattended an unmanaged peer names the launch flag beside the declaration", () => {
   const row = at("jcode", { form: "headless", hubUnattended: true });
   expect(row).toMatchObject({ mode: "unmanaged", unattended: true, source: "permission.unmanaged", text: "Jcode native policy is unmanaged; no hub mode mapping" });
-  // A peer the hub does not track keeps its own flag unknown rather than inheriting the hub's.
+  // A peer the hub does not track never inherits the hub's flag: it reports no unattended launch at all.
   expect(at("jcode", { form: "headless" }).unattended).toBe(false);
 });
 
