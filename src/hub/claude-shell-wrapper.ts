@@ -1,3 +1,4 @@
+import { isCompiledCli } from "../cli/self-command.ts";
 import { randomBytes } from "node:crypto";
 import { accessSync, chmodSync, constants, lstatSync, mkdtempSync, rmSync, rmdirSync, unlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -130,7 +131,9 @@ export class HostShellWrapper {
     const directory = mkdtempSync(join(realPath("/tmp"), "ahub-shell-")); chmodSync(directory, 0o700);
     let wrapper: HostShellWrapper | undefined;
     try {
-      const runtime = stamp(process.execPath), entry = stamp(fileURLToPath(new URL("../cli/claude-shell-wrapper.ts", import.meta.url))), envProgram = stamp("/usr/bin/env"), implementation = stamp(fileURLToPath(import.meta.url));
+      const runtime = stamp(process.execPath), envProgram = stamp("/usr/bin/env");
+      const entry = isCompiledCli ? runtime : stamp(fileURLToPath(new URL("../cli/claude-shell-wrapper.ts", import.meta.url)));
+      const implementation = isCompiledCli ? runtime : stamp(fileURLToPath(import.meta.url));
       for (const program of [runtime, envProgram]) accessSync(program.path, constants.X_OK);
       let sandboxExec: Stamp | undefined;
       if (process.platform === "darwin") { try { sandboxExec = stamp("/usr/bin/sandbox-exec"); accessSync(sandboxExec.path, constants.X_OK); } catch { sandboxExec = undefined; } }
@@ -182,7 +185,11 @@ export class HostShellWrapper {
       this.tickets.set(token, ticket); grant.signal.addEventListener("abort", ticket.abort, { once: true });
       if (grant.signal.aborted) { this.forget(token, ticket); return; }
       // env -i alone does not prevent Bun from discovering config/preloads in a persisted native cwd.
-      return { command: [this.envProgram.path, "-i", `HOME=${this.directory.path}`, this.runtime.path, "--config=/dev/null", "--no-env-file", `--cwd=${this.directory.path}`, this.entry.path, this.socket, token].map(shellQuote).join(" ") };
+      const prefix = [this.envProgram.path, "-i", `HOME=${this.directory.path}`];
+      const argv = isCompiledCli
+        ? [this.runtime.path, "__host-shell", this.socket, token]
+        : [this.runtime.path, "--config=/dev/null", "--no-env-file", `--cwd=${this.directory.path}`, this.entry.path, this.socket, token];
+      return { command: [...prefix, ...argv].map(shellQuote).join(" ") };
     } catch { return; }
   }
 

@@ -153,6 +153,7 @@ import { CONFIG_SOURCE_FILES, configFingerprint, configSourceTexts, parseConfigS
 import { recoveryRoutingFallback } from "./recovery-policy.ts";
 import { atomicPrivateJSON } from "./recovery-store.ts";
 import { packageDigest } from "../cli/recovery-package.ts";
+import { isCompiledCli, mcpServerCommand, selfCommand } from "../cli/self-command.ts";
 import { createConfigEditor } from "./config-edit-host.ts";
 import { readEditable } from "./config-edit.ts";
 import { eventLog, turnModelFields, type RoleIdentity, type TurnEdits } from "./events.ts";
@@ -4957,6 +4958,7 @@ export async function startDaemon(opts: DaemonOptions) {
     ...roomCommands.statusSnapshot(),
     version: VERSION,
     pluginBundle: SERVER_JS,
+    ...(isCompiledCli ? { mcpExecutable: process.execPath } : {}),
     pendingRestart: allPendingRestart(),
     retainedConfig,
     ...(() => { const drift = driftRuntime.currentAgentDrift(); return drift.length ? { agentDrift: drift } : {}; })(),
@@ -5617,7 +5619,7 @@ export async function startDaemon(opts: DaemonOptions) {
     const command = `ahub watch ${peer}`;
     if (Date.now() - (watchOpening.get(peer) ?? 0) < PEER_START_RETRY_MS) return { ...result, watch: { command } };
     watchOpening.set(peer, Date.now());
-    const opened = await opener.open(`${peer} watch (agent-hub)`, [process.execPath, CLI_ENTRY, "--project", opts.cwd, "watch", peer]).catch((error: Error) => ({ ok: false as const, why: "the terminal provider failed", detail: error.message }));
+    const opened = await opener.open(`${peer} watch (agent-hub)`, selfCommand(["--project", opts.cwd, "watch", peer], CLI_ENTRY)).catch((error: Error) => ({ ok: false as const, why: "the terminal provider failed", detail: error.message }));
     if (!opened.ok) {
       watchOpening.delete(peer);
       if (opened.detail) log(`terminal provider for ${peer} watch: ${opened.detail}`);
@@ -5698,7 +5700,7 @@ export async function startDaemon(opts: DaemonOptions) {
     // #1811: an extra implementer's terminal lands in the Orca workspace of its own worktree; the base peer, and any peer whose root cannot be resolved, use the project root.
     let terminalRoot: string | undefined;
     try { const root = resolveExecutionCwd(peer, declarations, config.roles[peer] ?? [], adapterCatalog); if (root !== opts.cwd) terminalRoot = root; } catch { /* the opener falls back to the project root */ }
-    const opened = await opener.open(`${peer} (agent-hub)`, [process.execPath, CLI_ENTRY, "--project", opts.cwd, ...words], terminalRoot).catch((error: Error) => ({ ok: false as const, why: "the terminal provider failed", detail: error.message }));
+    const opened = await opener.open(`${peer} (agent-hub)`, selfCommand(["--project", opts.cwd, ...words], CLI_ENTRY), terminalRoot).catch((error: Error) => ({ ok: false as const, why: "the terminal provider failed", detail: error.message }));
     if (!opened.ok) {
       opening.delete(peer); // nothing was opened: the next request may try again at once
       if (opened.detail) log(`terminal provider for ${peer}: ${opened.detail}`);
@@ -5925,7 +5927,7 @@ export async function startDaemon(opts: DaemonOptions) {
       startCurrent?.();
       const tui: QwenDualPeer = adapter.start.createTui({ instance: peer, projectRoot: opts.cwd, stateDir: opts.stateDir, kindConfig: config, permission: permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["qwen-dual"]({
         cwd: executionCwd, stateDir: qwenState, cmd: config.qwen_cmd, qwenHomePreset: args.qwenHomePreset, ...(args.model ? { model: args.model } : {}), ...(args.sessionId ? { sessionId: args.sessionId } : {}),
-        mcpServers: [{ name: "agent-hub", command: "bun", args: ["run", SERVER_JS], env: toolEnv(peer, true) }],
+        mcpServers: [{ name: "agent-hub", ...mcpServerCommand("bun", ["run", SERVER_JS]), env: toolEnv(peer, true) }],
         watchdogMs: config.watchdog_ms, preamble: sessionRoleContract(peer),
         // The hub's own tools only, by their exact `mcp__agent-hub__<name>`; everything else asks the console. Never a prefix, never a title.
         autoApprove: name => !stopping && HUB_TOOL_TITLES.has(name),
@@ -5960,7 +5962,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // Configured ACP definitions own immutable argv and policy; builtins retain their verified launch port.
       const launch = adapter.start.launch({ instance: peer, form: "headless", projectRoot: opts.cwd, stateDir: opts.stateDir, entrypoint: CLI_ENTRY,
         userArgs: [], unattended: false, env: {}, nativeCommand: configuredIds.includes(adapter.kind) ? undefined : config.qwen_cmd, model: args.model });
-      const mcpServers = [{ name: "agent-hub", command: "bun", args: ["run", SERVER_JS], env: Object.entries(toolEnv(peer, true)).map(([name, value]) => ({ name, value })) }];
+      const mcpServers = [{ name: "agent-hub", ...mcpServerCommand("bun", ["run", SERVER_JS]), env: Object.entries(toolEnv(peer, true)).map(([name, value]) => ({ name, value })) }];
       const permission = readOnlyPeer(peer) ? "read-only" as const : permissionMode(peer);
       actionBudgets.revoke(peer); // a new owner never inherits the allowance of the one it replaces, even for the same session id
       const externalBinding = isExternalInstance(peer) ? captureExternalBinding(peer, args.sessionId) : undefined;
@@ -6430,7 +6432,7 @@ export async function startDaemon(opts: DaemonOptions) {
         ...(isFixedBuiltinDefinition(adapter) && adapter.modelOverride && !adapter.modelOverride.acp ? { getModelOverride: () => modelSelection(peer) } : {}),
         backend, cwd: executionCwd,
         maxMinutes: () => config.review.max_minutes ?? DEFAULT_REVIEW_MAX_MINUTES,
-        mcpConfig: JSON.stringify({ mcpServers: { "agent-hub": { command: process.execPath, args: ["run", SERVER_JS], env: toolEnv(peer, true) } } }),
+        mcpConfig: JSON.stringify({ mcpServers: { "agent-hub": { ...mcpServerCommand(process.execPath, ["run", SERVER_JS]), env: toolEnv(peer, true) } } }),
         systemPrompt: sessionRoleContract(peer),
         watchdogMs: config.watchdog_ms,
         privatePaths: [opts.stateDir, ...(config.pii?.paths ?? []), ...config.local.deny],

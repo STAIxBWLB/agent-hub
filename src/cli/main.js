@@ -21,8 +21,28 @@ if (process.argv.length === 4 && process.argv[2] === "check-path" && process.arg
   if (code !== undefined) process.exit(code);
 }
 
-// Shell completion asks on every Tab: answer from the help entries without loading the CLI (#603).
-if (process.argv[2] === "__complete") {
+const compiled = import.meta.dir.startsWith("/$bunfs/");
+if (compiled && process.argv.length === 3 && process.argv[2] === "__claude-instruction-hook") process.argv[2] = "instruction-hook";
+
+// A standalone binary owns the relay and its fallback. The npm launcher still negotiates with Suite.
+if (process.argv.length === 3 && process.argv[2] === "mcp-server" && compiled) {
+  await import("../adapters/claude-relay.ts");
+} else if (compiled && process.argv[2] === "__projection-exec") {
+  await import("../hub/projection-exec.ts");
+} else if (compiled && process.argv[2] === "__runtime-prune") {
+  (await import("../hub/runtime-capture-prune.ts")).runRuntimePruneEntry(process.argv.slice(3));
+} else if (compiled && process.argv[2] === "__smoke-pty") {
+  await (await import("./smoke-pty-bridge.ts")).runPtyBridge(process.argv.slice(3));
+} else if (compiled && process.argv.length === 3 && process.argv[2] === "__claude-profile-hook") {
+  await (await import("./claude-profile-hook.ts")).runClaudeProfileEntry();
+} else if (compiled && process.argv[2] === "__facts-hook" && process.argv.length <= 4) {
+  await (await import("./facts-hook.ts")).runFactsHookEntry(process.argv[3]);
+} else if (compiled && process.argv.length === 3 && process.argv[2] === "__statusline-tee") {
+  await (await import("./statusline-tee.ts")).runStatusLineEntry();
+} else if (compiled && process.argv[2] === "__host-shell") {
+  await (await import("./claude-shell-wrapper.ts")).runHostShellClient(process.argv.slice(3));
+} else if (process.argv[2] === "__complete") {
+  // Shell completion asks on every Tab: answer from the help entries without loading the CLI (#603).
   const { completeWords } = await import("./completion.ts");
   console.log(completeWords(process.argv.slice(process.argv[3] === "--" ? 4 : 3)).join("\n"));
 } else if (!lightEligible() || !await (await import("./light-dispatch.ts")).runLight(process.argv.slice(2), process.env)) await import("./main.ts");

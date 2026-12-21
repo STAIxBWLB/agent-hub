@@ -7,8 +7,8 @@ async function output(stream: NodeJS.WriteStream, data: Buffer): Promise<void> {
   await new Promise<void>((resolve, reject) => stream.write(data, error => error ? reject(error) : resolve()));
 }
 
-async function main(): Promise<number> {
-  const [socket, ticket, ...extra] = process.argv.slice(2);
+async function main(args: readonly string[]): Promise<number> {
+  const [socket, ticket, ...extra] = args;
   if (!socket || !isAbsolute(socket) || socket.length > 4096 || !ticket || !/^[a-f0-9]{64}$/.test(ticket) || extra.length) throw new Error();
   const body = JSON.stringify({ ticket });
   const call = request({ socketPath: socket, path: "/execute", method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), connection: "close" } });
@@ -44,11 +44,14 @@ async function main(): Promise<number> {
   } finally { clearTimeout(opening); clearTimeout(total); response?.destroy(); call.destroy(); }
 }
 
-// The filename fence also keeps this inert if a host imports the protocol constants through a bundle.
-if (import.meta.main && basename(process.argv[1] ?? "") === "claude-shell-wrapper.ts") {
+// used-by: src/cli/main.js
+export async function runHostShellClient(args: readonly string[]): Promise<void> {
   process.stdout.on("error", () => {}); process.stderr.on("error", () => {});
-  void main().then(code => { process.exitCode = code; }, async () => {
+  await main(args).then(code => { process.exitCode = code; }, async () => {
     try { await output(process.stderr, Buffer.from(`${HOST_SHELL_PROTOCOL.refusal}\n`)); } catch { /* broken caller pipe */ }
     process.exitCode = HOST_SHELL_PROTOCOL.failure;
   });
 }
+
+// Source launches keep the existing exact filename fence.
+if (import.meta.main && basename(process.argv[1] ?? "") === "claude-shell-wrapper.ts") await runHostShellClient(process.argv.slice(2));

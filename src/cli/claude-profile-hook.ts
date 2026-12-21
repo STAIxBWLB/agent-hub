@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { factsHook } from "./facts-hook.ts";
 import { replaceJsonValue } from "./json-text-spans.ts";
 import { shellQuote } from "./shell-quote.ts";
+import { isCompiledCli } from "./self-command.ts";
 import { stableBunRuntime, stablePackageRoot } from "./install-paths.ts";
 import type { ClaudeHome } from "./claude-homes.ts";
 import { isRecord as object } from "../primitives.ts";
@@ -37,12 +38,14 @@ function profileCommand(runtime: string, script: string): string {
 }
 
 function hookEntry(options: ClaudeProfileHookOptions): Record<string, unknown> {
+  if (isCompiledCli) return { matcher: "*", hooks: [{ type: "command", command: `${PROFILE_GUARD}${shellQuote(process.execPath)} __claude-profile-hook${PROFILE_GUARD_END}`, timeout: 5 }] };
   const script = options.script ?? join(stablePackageRoot(join(import.meta.dir, "../..")), "src/cli/claude-profile-hook.ts"), runtime = options.runtime ?? stableBunRuntime();
   if (!validPath(script) || !validPath(runtime)) throw new Error("invalid profile hook command");
   return { matcher: "*", hooks: [{ type: "command", command: profileCommand(runtime, script), timeout: 5 }] };
 }
 
 function instructionEntry(options: ClaudeProfileHookOptions): Record<string, unknown> {
+  if (isCompiledCli) return { hooks: [{ type: "command", command: `${shellQuote(process.execPath)} __claude-instruction-hook`, timeout: 5 }] };
   const script = join(stablePackageRoot(join(import.meta.dir, "../..")), "src/cli/main.js"), runtime = options.runtime ?? stableBunRuntime();
   if (!validPath(script) || !validPath(runtime)) throw new Error("invalid instruction hook command");
   return { hooks: [{ type: "command", command: `${shellQuote(runtime)} ${shellQuote(script)} instruction-hook`, timeout: 5 }] };
@@ -52,6 +55,8 @@ function managedInstructionHook(candidate: unknown): ManagedProfileHook | undefi
   if (!object(candidate) || !Array.isArray(candidate.hooks) || candidate.hooks.length !== 1) return;
   const hook = candidate.hooks[0];
   if (!object(hook) || hook.type !== "command" || typeof hook.command !== "string") return;
+  const compiled = managedCompiledHook(candidate, hook, hook.command, "__claude-instruction-hook");
+  if (compiled) return compiled;
   const match = /^'((?:[^']|'\\'')*)' '((?:[^']|'\\'')*)' instruction-hook$/.exec(hook.command);
   if (!match) return;
   const runtime = match[1]!.replace(/'\\''/g, "'"), script = match[2]!.replace(/'\\''/g, "'");
@@ -60,6 +65,13 @@ function managedInstructionHook(candidate: unknown): ManagedProfileHook | undefi
 }
 
 interface ManagedProfileHook { entry: Record<string, unknown>; hook: Record<string, unknown>; runtime: string; script: string }
+function managedCompiledHook(entry: Record<string, unknown>, hook: Record<string, unknown>, command: string, expected: string): ManagedProfileHook | undefined {
+  const match = /^'((?:[^']|'\\'')*)' (__(?:claude-profile-hook|claude-instruction-hook))$/.exec(command);
+  if (!match || match[2] !== expected) return;
+  const runtime = match[1]!.replace(/'\\''/g, "'");
+  if (validPath(runtime) && command === `${shellQuote(runtime)} ${expected}`) return { entry, hook, runtime, script: runtime };
+}
+
 /** Own only the generated command grammar; matcher, timeout and caller metadata remain theirs. */
 function managedProfileHook(candidate: unknown): ManagedProfileHook | undefined {
   if (!object(candidate) || !Array.isArray(candidate.hooks) || candidate.hooks.length !== 1) return;
@@ -67,6 +79,8 @@ function managedProfileHook(candidate: unknown): ManagedProfileHook | undefined 
   if (!object(hook) || hook.type !== "command" || typeof hook.command !== "string") return;
   const guarded = hook.command.startsWith(PROFILE_GUARD) && hook.command.endsWith(PROFILE_GUARD_END);
   const invocation = guarded ? hook.command.slice(PROFILE_GUARD.length, -PROFILE_GUARD_END.length) : hook.command;
+  const compiled = guarded && managedCompiledHook(candidate, hook, invocation, "__claude-profile-hook");
+  if (compiled) return compiled;
   const match = /^'((?:[^']|'\\'')*)' '((?:[^']|'\\'')*)' --run$/.exec(invocation);
   if (!match) return;
   const runtime = match[1]!.replace(/'\\''/g, "'"), script = match[2]!.replace(/'\\''/g, "'");
@@ -210,9 +224,13 @@ export async function runClaudeProfileHook(input: string, env: NodeJS.ProcessEnv
 }
 
 // Managed launches inject their own authoritative session hook; ordinary non-hub sessions have no target.
-if (import.meta.main && process.argv.length === 3 && process.argv[2] === "--run" && claudeProfileHookTarget(process.env)) {
+// used-by: src/cli/main.js
+export async function runClaudeProfileEntry(): Promise<void> {
+  if (!claudeProfileHookTarget(process.env)) return;
   try {
     const output = await runClaudeProfileHook(await Bun.stdin.text(), process.env);
     if (output) console.log(output);
   } catch { /* A profile hook never turns a transport failure into a native permission decision. */ }
 }
+
+if (import.meta.main && process.argv.length === 3 && process.argv[2] === "--run") await runClaudeProfileEntry();

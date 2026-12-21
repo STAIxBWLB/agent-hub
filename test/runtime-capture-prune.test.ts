@@ -61,6 +61,7 @@ function copyPruner(target: string, verifier?: string): string {
   reexport("src/hub/project-runtime-state.ts", "readProjectRuntimeReference, projectRuntimeFile", "../src/hub/project-runtime-state.ts");
   reexport("src/hub/registry.ts", "Registry, REGISTRY_DB_BUSY_TIMEOUT_MS", "../src/hub/registry.ts");
   reexport("src/hub/child-process.ts", "childEnv", "../src/hub/child-process.ts");
+  reexport("src/cli/self-command.ts", "isCompiledCli, selfCommand", "../src/cli/self-command.ts");
   reexport("src/hub/recovery-store.ts", "anyRecoveryHold, retireOperation", "../src/hub/recovery-store.ts");
   return file;
 }

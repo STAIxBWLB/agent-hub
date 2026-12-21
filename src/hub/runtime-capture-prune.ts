@@ -1,3 +1,4 @@
+import { isCompiledCli, selfCommand } from "../cli/self-command.ts";
 import { Database } from "bun:sqlite";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -536,7 +537,8 @@ export function scheduleRuntimeCapturePrune(home?: string): void {
       const env = childEnv(process.env);
       for (const key of Object.keys(env)) if (key.startsWith("ORCA_") || ["AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "CLAUDECODE", "CODEX_THREAD_ID"].includes(key)) delete env[key];
       env.AGENTHUB_HOME = targetHome;
-      const worker = spawn(process.execPath, [import.meta.path, targetHome, id], { detached: true, stdio: "ignore", env });
+      const [executable, ...args] = selfCommand([...(isCompiledCli ? ["__runtime-prune"] : []), targetHome, id], import.meta.path);
+      const worker = spawn(executable, args, { detached: true, stdio: "ignore", env });
       worker.on("error", () => {}); worker.unref();
     } catch { /* Unknown or contended admission does not affect startup and grants no worker. */ }
     finally { pendingSchedules.delete(key); }
@@ -557,11 +559,14 @@ function runScheduledWorker(home: string, id: string): void {
     db.query("UPDATE admission SET phase='complete',outcome=? WHERE slot=1 AND id=? AND phase='running'").run(outcome, id);
   } finally { db.close(); }
 }
-if (import.meta.main) {
-  const [home, id] = process.argv.slice(2);
+// used-by: src/cli/main.js
+export function runRuntimePruneEntry(args: readonly string[]): void {
+  const [home, id] = args;
   try { if (!home || !isAbsolute(home) || !id || !/^[a-f0-9-]{36}$/.test(id)) fail("runtime maintenance worker identity is invalid"); runScheduledWorker(home, id); }
   catch { process.exitCode = 1; }
 }
+
+if (import.meta.main) runRuntimePruneEntry(process.argv.slice(2));
 
 /** #1781: what `ahub releases` reads. The same observation, lock and registry the background worker uses; nothing here parses runtime.json again. */
 export interface RuntimeReferences { observation: Observation; referrers: ReadonlyMap<string, ReadonlySet<string>>; managerRoot?: string }

@@ -33,6 +33,7 @@ import { createInterface as lineReader } from "node:readline";
 import { activeOperation, assertLifecycleAvailable, operationIdPattern, readOperation, writeOperation, recoveryLock, recoveryRunner, signedRunner, stopSignedRunner } from "../hub/recovery-store.ts";
 import { childEnv } from "../hub/child-process.ts";
 import type { RecoveryOperation, Inspection } from "./upgrade.ts";
+import { isCompiledCli, selfCommand } from "./self-command.ts";
 import { exactVersion, latestRelease, newerVersion } from "./recovery-package.ts";
 import { awaitOperationEnd } from "./upgrade-wait.ts";
 import { globalUpdateAdvice } from "./runtime-version-warning.ts";
@@ -695,7 +696,12 @@ async function recoveryEndInspection(op: RecoveryOperation): Promise<Record<stri
 }
 
 function spawnRecovery(operation: RecoveryOperation, quiet = false, presentation?: RecoveryPresentationOptions): void {
-  const child = spawn(process.execPath, [join(operation.sourceRoot, "src/cli/main.js"), ...liveTestArgs, "recovery-run", operation.id], {
+  const runnerArgs = [...liveTestArgs, "recovery-run", operation.id];
+  const retained = operation.plan.sourceExecutable ? preserveSource(operation.plan) : undefined;
+  if (retained && retained !== operation.sourceRoot) fail("compiled coordinator does not match the planned path; inspect ahub recovery status");
+  if (!retained && isCompiledCli) fail("this recovery operation needs the npm package coordinator; run ahub recovery resume with the matching npm CLI");
+  const [command, ...argv] = retained ? [retained, ...runnerArgs] : selfCommand(runnerArgs, join(operation.sourceRoot, "src/cli/main.js"));
+  const child = spawn(command!, argv, {
     cwd, detached: true, stdio: "ignore", env: { ...process.env, AGENTHUB_RECOVERY_OPERATION: operation.id, ...(conductorPeer ? { AGENTHUB_PEER_ID: conductorPeer, AGENTHUB_RECOVERY_CONDUCTOR: conductorPeer } : {}) },
   });
   child.on("error", () => warn("runner launch failed", recoveryCommand(operation, "resume")));
@@ -738,11 +744,13 @@ async function onTerminal(screens: (io: ScreenIO) => Promise<void>, presentation
         // The command owns the terminal while it runs; a reader whose input already ended has nothing to pause.
         if (!ended) rl.pause();
         const done = (code: number) => { if (!ended) rl.resume(); resolve(code); };
-        const formatting = presentation && argv[1] === "recovery" ? recoveryFormatting(argv[0]!, presentation) : [];
+        const formatting = presentation && argv[1] === "recovery" && !isCompiledCli ? recoveryFormatting(argv[0]!, presentation) : [];
         // A capable screen child updates the receipt; its parent owns the human view after the action.
         // Older coordinators keep their existing terminal contract and receive no unsupported JSON flag.
         const quiet = formatting.length > 0;
-        const child = spawn(process.execPath, [argv[0]!, ...liveTestArgs, ...argv.slice(1), ...formatting, ...(quiet ? ["--json"] : [])], {
+        const [command, ...words] = isCompiledCli ? [argv[0]!, ...argv.slice(1)]
+          : selfCommand([...liveTestArgs, ...argv.slice(1), ...formatting, ...(quiet ? ["--json"] : [])], argv[0]!);
+        const child = spawn(command!, words, {
           cwd, stdio: quiet ? ["inherit", "ignore", "inherit"] : "inherit",
         });
         child.on("error", () => done(1));
@@ -836,6 +844,9 @@ async function stoppedUpgrade(to: string, all: boolean, display: ReturnType<type
 }
 
 async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
+  // refusal:by-design operator-knowledge: the Suite installer owns replacement of the compiled executable
+  if (isCompiledCli && kind === "upgrade") fail("this executable is compiled; run asuite update ahub");
+  if (isCompiledCli && liveTest) fail("compiled restart does not support live-test delegation; run ahub restart with the npm CLI");
   const display = recoveryDisplay();
   const { one, rest } = takeFlags(display.args, ["--to"], []);
   if (rest.some((a) => !["--dry-run", "--yes", ...(kind === "upgrade" ? ["--all-stopped", "--recreate"] : [])].includes(a)) || (kind === "restart" && one["--to"])) fail("usage: ahub upgrade [--project <path|id> | --all-stopped] [--to <version>] [--recreate] [--dry-run] [--yes] | ahub restart [--dry-run] [--yes]");

@@ -131,11 +131,12 @@ test("asset CLI reports how to recover from bad release inputs and an incompatib
 });
 
 test("native jobs build read-only and only established jobs publish after validation (#2347)", () => {
-  type Step = { run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
-  type Job = { permissions: Record<string, string>; needs: string | string[]; steps: Step[];
+  type Step = { if?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
+  type Job = { if?: string; permissions: Record<string, string>; needs: string | string[]; steps: Step[];
     strategy?: { matrix: { include: Array<{ runner: string; target: string }> } } };
   const workflow = Bun.YAML.parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8")) as { jobs: Record<string, Job> };
   const native = workflow.jobs["hook-assets"]!, npm = workflow.jobs.publish!, github = workflow.jobs["github-release"]!;
+  const executable = workflow.jobs["build-executable"]!;
   expect(native.permissions).toEqual({ contents: "read" });
   expect(native.needs).toBe("gate");
   expect(native.strategy?.matrix.include).toEqual([{ runner: "macos-latest", target: mac }, { runner: "ubuntu-latest", target: linux }]);
@@ -143,7 +144,15 @@ test("native jobs build read-only and only established jobs publish after valida
   expect(native.steps.some(step => step.with?.["bun-version-file"] === ".bun-version")).toBe(true);
   expect(npm.permissions).toEqual({ contents: "read", "id-token": "write" });
   expect(npm.needs).toEqual(["gate", "hook-assets"]);
-  expect(github.needs).toBe("publish");
+  expect(executable.permissions).toEqual({ contents: "read" });
+  expect(executable.needs).toBe("gate");
+  expect(executable.strategy?.matrix.include).toEqual(native.strategy?.matrix.include);
+  expect(github.needs).toEqual(["publish", "build-executable"]);
+  expect(github.if).toBe("${{ !cancelled() && needs.publish.result == 'success' }}");
+  const executableDownload = github.steps.find(step => step.with?.pattern === "ahub-executable-*");
+  expect(executableDownload?.if).toBe("needs.build-executable.result == 'success'");
+  const executableVerify = github.steps.find(step => step.run?.includes("shasum -a 256"));
+  expect(executableVerify?.if).toBe("needs.build-executable.result == 'success'");
   expect(github.permissions).toEqual({ contents: "write" });
   expect(github.steps.some(step => step.with?.["merge-multiple"] === false)).toBe(true);
   const commands = github.steps.map(step => step.run ?? "").join("\n");

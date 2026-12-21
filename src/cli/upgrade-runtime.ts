@@ -8,6 +8,10 @@ import { resolveAcceptedBinding } from "./recovery-guidance.ts";
 import { planClaudeKeep, targetBridgeWindow, type KeepDecision } from "./upgrade-keep-plan.ts";
 import type { KeptSession } from "../hub/recovery-kept-roster.ts";
 import { readProjectRuntime } from "../hub/project-runtime-state.ts";
+import { verifyProjectRuntime } from "../hub/project-runtime.ts";
+import { isCompiledCli } from "./self-command.ts";
+import { inspectExecutableRuntime } from "./recovery-executable.ts";
+import { SESSION_CONTRACT, VERSION } from "../version.ts";
 import { readSessionContract, type SessionContract } from "../hub/upgrade-session-contract.ts";
 import { isClaudeSessionUuid, claudeStateFile } from "../hub/claude-state.ts";
 import { ADAPTERS, definitionOf } from "../adapters/registry.ts";
@@ -20,7 +24,7 @@ import { isDatabaseBusy, isDatabaseBusyReply, RecoveryDatabaseBusy } from "../hu
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
-import { ControlClient, PROTOCOL, PROTOCOL_MIN, controlProtocolWindow, RECOVERY_SOURCE_PROTOCOLS, readControl } from "../hub/control-client.ts";
+import { ControlClient, DAEMON_FEATURES, PROTOCOL, PROTOCOL_MIN, controlProtocolWindow, RECOVERY_SOURCE_PROTOCOLS, readControl } from "../hub/control-client.ts";
 import { negotiateProtocol, protocolWindow } from "../hub/protocol-window.ts";
 import { awaitStopped, inspectProject } from "../hub/lifecycle.ts";
 import type { Project } from "../hub/registry.ts";
@@ -334,11 +338,12 @@ export async function inspectRecovery(project: Project, targetFeatures?: readonl
 export async function makeUpgradePlan(kind: "restart" | "upgrade", version: string, selectedRoot?: string, run: RunCommand = runCommand, conductorPeer?: string, recreate = false): Promise<UpgradePlan> {
   const projects = registeredProjects();
   const selected = selectedRoot === undefined ? undefined : canonicalPath(selectedRoot);
-  const sourceDigest = packageDigest(PACKAGE_ROOT);
-  const currentVersion = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")).version;
+  const compiled = isCompiledCli ? compiledRestartSource(kind, projects.find(project => project.root === selected), conductorPeer) : undefined;
+  const sourceDigest = compiled?.digest ?? packageDigest(PACKAGE_ROOT);
+  const currentVersion = compiled?.version ?? JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")).version;
   const release = kind === "upgrade" ? await registryRelease(version, run) : undefined;
   const body: Omit<UpgradePlan, "fingerprint"> = { schema: 1, kind, version: kind === "restart" ? currentVersion : version,
-    sourceRoot: PACKAGE_ROOT, sourceDigest, ...(recreate ? { recreate: true } : {}), ...(release ? { integrity: release.integrity } : {}), ...(selected === undefined ? {} : { scope: { projectRoot: selected } }), projects: [], blockers: [] };
+    sourceRoot: compiled?.root ?? PACKAGE_ROOT, sourceDigest, ...(compiled ? { sourceExecutable: compiled.executable } : {}), ...(recreate ? { recreate: true } : {}), ...(release ? { integrity: release.integrity } : {}), ...(selected === undefined ? {} : { scope: { projectRoot: selected } }), projects: [], blockers: [] };
   if (kind === "upgrade" && selected === undefined) {
     try {
       if ((await run([...SHARED_CHANNEL_VERSION_ARGV], { timeoutMs: 10_000 })).code !== 0) body.blockers.push("shared Claude plugin installer is unavailable");
@@ -356,6 +361,10 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
   const loadTargetContract = async () => {
     if (targetContractChecked) return;
     targetContractChecked = true;
+    if (compiled) {
+      body.targetSessionContract = SESSION_CONTRACT;
+      return;
+    }
     if (kind === "restart") {
       packageRoot = PACKAGE_ROOT;
     } else {
@@ -379,6 +388,8 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
         source.sessionContract = selectedRuntime.sessionContract;
     } catch { /* A source without an authenticated selection uses the legacy plan. */ }
     const blockers = [...source.blockers];
+    if (compiled && (source.instanceId !== compiled.instanceId || source.version !== compiled.version))
+      blockers.push("compiled runtime ownership changed; inspect ahub status and make a new restart plan");
     if (!RECOVERY_SOURCE_PROTOCOLS.includes(source.protocol as (typeof RECOVERY_SOURCE_PROTOCOLS)[number]) || source.state !== "running") blockers.push(`manual-bootstrap-required: an authenticated source overlapping protocols ${PROTOCOL_MIN}..${PROTOCOL}, or an explicit recovery protocol 9..15, is required`);
     if (source.recovery?.operationId && source.recovery.phase !== "released") blockers.push(`existing recovery operation ${source.recovery.operationId} must be resolved first`);
     const sessions: Partial<Record<TerminalBinding["peer"], string | SessionRef>> = {};
@@ -508,8 +519,14 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
     if (orca.problems.length) for (const planned of orcaRows) planned.blockers.push(`Orca ${orca.version ?? "(version unreadable)"} answers differently from what the recovery reads (${orca.problems.join("; ")}); its Orca terminals cannot be closed or restored safely; next action: update ahub, or install an Orca whose CLI the recovery supports (ahub doctor shows the same check), then make a new plan`);
     else if (orca.newer) body.notices = [`Orca ${orca.version} is newer than ${orcaLastChecked()}, the last version checked; the commands the recovery reads still have the fields it needs`];
   }
+  if (compiled) for (const planned of body.projects) {
+    if (planned.terminals.length || planned.orphanedTerminals?.length)
+      planned.blockers.push("restoring managed terminals requires the npm recovery launcher; end these sessions before retrying the compiled restart");
+  }
   const gated = body.projects.map(planned => ({ planned, gates: recoveryVersionGates(planned, peer => projectDefinition(peer, planned.project.root), configuredCommands(loadConfig(planned.project.root))) })).filter(item => item.gates.length);
-  if (gated.length) {
+  if (compiled) for (const { planned } of gated)
+    planned.blockers.push("native version preflight requires the npm recovery coordinator; stop the affected peers, then make a new compiled restart plan");
+  else if (gated.length) {
     try {
       const target = kind === "restart" ? { root: PACKAGE_ROOT, digest: verifyPackage(PACKAGE_ROOT, body.version) }
         : await stageRelease(body.version, body.integrity!, run, hubHome(), selected !== undefined);
@@ -553,9 +570,24 @@ export async function reattachPlannedTerminals(planned: PlannedProject, terminal
   return lines;
 }
 
+function compiledRestartSource(kind: "restart" | "upgrade", project: Project | undefined, conductorPeer?: string) {
+  if (kind !== "restart") throw new Error("this executable is compiled; upgrade through asuite");
+  if (conductorPeer) throw new Error("conductor recovery needs the npm package proof; run ahub restart in your terminal");
+  if (!project) throw new Error("compiled restart needs a registered project; run ahub up in the project first");
+  const runtime = readProjectRuntime(project);
+  if (!runtime?.executable || runtime.version !== VERSION)
+    throw new Error("this project does not record a compiled runtime of this version; run the CLI matching its recorded runtime");
+  const retained = verifyProjectRuntime(runtime);
+  if (inspectExecutableRuntime(process.execPath).digest !== retained.digest)
+    throw new Error("this executable differs from the project's recorded runtime; restart with the retained executable shown by the project runtime record");
+  return runtime;
+}
+
 /** Freeze the coordinator/source package before its mutable global installation is replaced. */
 export function preserveSource(plan: UpgradePlan, home = hubHome()): string {
   if (plan.projects?.length === 0) throw new Error("no running projects to recover");
+  if (plan.sourceExecutable) return verifyProjectRuntime({ root: plan.sourceRoot, digest: plan.sourceDigest,
+    version: plan.version, kind: "restart", executable: plan.sourceExecutable }).root;
   if (packageDigest(plan.sourceRoot) !== plan.sourceDigest) throw new Error("source package changed since planning");
   const base = join(home, "releases");
   mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -595,7 +627,8 @@ function makeRecoveryContext(run: RunCommand, liveTestPeer?: string, clock?: Pic
     return value;
   };
   const command = async (op: RecoveryOperation, args: string[], project?: Project, only?: TerminalBinding) => {
-    const result = await run([process.execPath, join(op.targetRoot!, "src/cli/main.js"), ...(project ? ["--project", project.root] : []), ...(liveTestPeer ? ["--live-test"] : []), ...args],
+    const target = op.plan.sourceExecutable ? [op.targetRoot!] : [process.execPath, join(op.targetRoot!, "src/cli/main.js")];
+    const result = await run([...target, ...(project ? ["--project", project.root] : []), ...(liveTestPeer ? ["--live-test"] : []), ...args],
       { env: { ...env(op, project, only), ...(conductorPeer ? { AGENTHUB_RECOVERY_CONDUCTOR: conductorPeer, AGENTHUB_RECOVERY_CONTINUATION: op.id } : {}) }, cwd: project?.root ?? op.plan.projects[0]!.project.root, timeoutMs: 180_000 });
     if (result.code !== 0) throw new Error(`target command ${args[0]} failed; inspect recovery state before retrying`);
     return result;
@@ -826,6 +859,21 @@ type RecoveryCtx = ReturnType<typeof makeRecoveryContext>;
 function recoveryStage(c: RecoveryCtx): RecoveryDriver["stage"] {
   const { run, liveTestPeer, control } = c;
   return async (op) => {
+        if (op.plan.sourceExecutable) {
+          const root = preserveSource(op.plan), digest = op.plan.sourceDigest;
+          if (!isCompiledCli || op.plan.kind !== "restart" || op.plan.version !== VERSION || liveTestPeer
+            || op.plan.projects.some(planned => planned.terminals.length || planned.orphanedTerminals?.length)
+            || inspectExecutableRuntime(process.execPath).digest !== digest
+            || (op.targetRoot !== undefined && op.targetRoot !== root) || (op.targetDigest !== undefined && op.targetDigest !== digest))
+            throw new FinalRefusal("compiled restart cannot prove the exact retained coordinator or terminal recovery; inspect ahub recovery status and use the recorded executable");
+          for (const planned of op.plan.projects) {
+            const refusal = instanceRecoveryTargetRefusal(planned.project.root, DAEMON_FEATURES, planned.source.peers);
+            if (refusal) throw new FinalRefusal(refusal);
+            if (recoveryVersionGates(planned, peer => projectDefinition(peer, planned.project.root), configuredCommands(loadConfig(planned.project.root))).length)
+              throw new FinalRefusal("native version preflight requires the npm package coordinator; stop the affected peers before making a new compiled restart plan");
+          }
+          return { root, digest, targetFeatures: DAEMON_FEATURES };
+        }
         if (packageDigest(op.sourceRoot, { ownDependencies: true }) !== op.plan.sourceDigest) throw new FinalRefusal("preserved source changed");
         const scoped = recoveryScope(op.plan) !== undefined;
         let target: { root: string; digest: string };

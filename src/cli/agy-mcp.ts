@@ -14,6 +14,7 @@ export interface AgyMcpOptions {
   stateDir: string;
   serverJs: string;
   hookScript: string;
+  executable?: string;
   instanceId: string;
   launchId: string;
   peer?: string;
@@ -57,7 +58,7 @@ function shellUnquote(value: string): string | undefined {
 function validateOptions(options: AgyMcpOptions) {
   const peer = options.peer ?? NATIVE_ADAPTER_POLICY.agy.metadata.kind;
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(peer)) throw new Error("agy peer id is invalid");
-  for (const [name, value] of Object.entries({ projectRoot: options.projectRoot, stateDir: options.stateDir, serverJs: options.serverJs, hookScript: options.hookScript })) {
+  for (const [name, value] of Object.entries({ projectRoot: options.projectRoot, stateDir: options.stateDir, serverJs: options.serverJs, hookScript: options.hookScript, ...(options.executable ? { executable: options.executable } : {}) })) {
     if (typeof value !== "string" || !isAbsolute(value) || value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${name} must be an absolute control-free path`);
   }
   for (const [name, value] of Object.entries({ instanceId: options.instanceId, launchId: options.launchId })) {
@@ -108,7 +109,8 @@ function verifyPluginDirectory(plan: Pick<Plan, "root" | "pluginDir" | "canonica
 }
 
 function hookCommand(phase: typeof EVENTS[number], options: AgyMcpOptions, peer: string): string {
-  return `AGENTHUB_HOOK_EVENT='${phase}' AGENTHUB_INSTANCE_ID='${options.instanceId}' AGENTHUB_LAUNCH_ID='${options.launchId}' AGENTHUB_HOOK_PURPOSE='facts' AGENTHUB_PEER_ID=${shellQuote(peer)} AGENTHUB_STATE_DIR=${shellQuote(options.stateDir)} AGENTHUB_PROJECT_DIR=${shellQuote(resolve(options.projectRoot))} bun ${shellQuote(options.hookScript)}`;
+  const hook = options.executable ? `${shellQuote(options.executable)} __facts-hook` : `bun ${shellQuote(options.hookScript)}`;
+  return `AGENTHUB_HOOK_EVENT='${phase}' AGENTHUB_INSTANCE_ID='${options.instanceId}' AGENTHUB_LAUNCH_ID='${options.launchId}' AGENTHUB_HOOK_PURPOSE='facts' AGENTHUB_PEER_ID=${shellQuote(peer)} AGENTHUB_STATE_DIR=${shellQuote(options.stateDir)} AGENTHUB_PROJECT_DIR=${shellQuote(resolve(options.projectRoot))} ${hook}`;
 }
 
 function desired(options: AgyMcpOptions, root: string, peer: string): Record<typeof FILES[number], JsonObject> {
@@ -122,7 +124,7 @@ function desired(options: AgyMcpOptions, root: string, peer: string): Record<typ
   }
   return {
     [MANIFEST_FILE]: { name: PLUGIN_KEY, description: MANAGED_DESCRIPTION },
-    [MCP_FILE]: { mcpServers: { [PLUGIN_KEY]: { command: "bun", args: ["run", options.serverJs], env: { AGENTHUB_PEER_ID: peer, AGENTHUB_STATE_DIR: options.stateDir, AGENTHUB_PROJECT_DIR: root } } } },
+    [MCP_FILE]: { mcpServers: { [PLUGIN_KEY]: { ...(options.executable ? { command: options.executable, args: ["mcp-server"] } : { command: "bun", args: ["run", options.serverJs] }), env: { AGENTHUB_PEER_ID: peer, AGENTHUB_STATE_DIR: options.stateDir, AGENTHUB_PROJECT_DIR: root } } } },
     [HOOKS_FILE]: { [PLUGIN_KEY]: events },
   };
 }
@@ -132,7 +134,7 @@ function parseManagedHookCommand(command: unknown, phase: typeof EVENTS[number],
   const prefix = `AGENTHUB_HOOK_EVENT='${phase}' AGENTHUB_INSTANCE_ID='`;
   const middle = `' AGENTHUB_LAUNCH_ID='`;
   // #1423: the state and project directories are compared by real path, so the hub's own hook from before a project move (old path left as a symlink) is still its own.
-  const suffix = new RegExp(`' AGENTHUB_HOOK_PURPOSE='facts' AGENTHUB_PEER_ID=${shellQuote(peer).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} AGENTHUB_STATE_DIR=('(?:[^']|'\\\\'')*') AGENTHUB_PROJECT_DIR=('(?:[^']|'\\\\'')*') bun `);
+  const suffix = new RegExp(`' AGENTHUB_HOOK_PURPOSE='facts' AGENTHUB_PEER_ID=${shellQuote(peer).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} AGENTHUB_STATE_DIR=('(?:[^']|'\\\\'')*') AGENTHUB_PROJECT_DIR=('(?:[^']|'\\\\'')*') `);
   if (!command.startsWith(prefix)) return undefined;
   const rest = command.slice(prefix.length);
   const launchSplit = rest.indexOf(middle);
@@ -144,8 +146,11 @@ function parseManagedHookCommand(command: unknown, phase: typeof EVENTS[number],
   const pathSplit = found.index;
   const launchId = afterInstance.slice(0, pathSplit);
   if (!sameDirectory(shellUnquote(found[1]!), options.stateDir) || !sameDirectory(shellUnquote(found[2]!), resolve(options.projectRoot))) return undefined;
-  const hookScript = shellUnquote(afterInstance.slice(pathSplit + found[0].length));
-  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(instanceId) || !/^[A-Za-z0-9._:-]{1,128}$/.test(launchId) || !hookScript || !isAbsolute(hookScript) || !hookScript.endsWith("/src/cli/facts-hook.ts")) return undefined;
+  const entry = afterInstance.slice(pathSplit + found[0].length);
+  const hookScript = entry.startsWith("bun ") ? shellUnquote(entry.slice("bun ".length)) : undefined;
+  const managedSource = hookScript && isAbsolute(hookScript) && hookScript.endsWith("/src/cli/facts-hook.ts");
+  const managedExecutable = options.executable && entry === `${shellQuote(options.executable)} __facts-hook`;
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(instanceId) || !/^[A-Za-z0-9._:-]{1,128}$/.test(launchId) || !(managedSource || managedExecutable)) return undefined;
   return { instanceId, launchId };
 }
 
@@ -219,9 +224,11 @@ function internalPlan(options: AgyMcpOptions): Plan {
     if (Object.hasOwn(mcp, "mcpServers") && !object(mcp.mcpServers)) throw new Error(`${MCP_FILE} mcpServers must be an object`);
     const entry = mcp.mcpServers?.[PLUGIN_KEY];
     // #1423: the project and state directories are compared by real path (a project directory renamed with the old path left as a symlink is still this project), and the refusal names the field.
+    const managedSource = entry?.command === "bun" && Array.isArray(entry.args) && entry.args.length === 2 && entry.args[0] === "run" && typeof entry.args[1] === "string" && isAbsolute(entry.args[1]);
+    const managedExecutable = options.executable && entry?.command === options.executable && isDeepStrictEqual(entry.args, ["mcp-server"]);
     const why = entry === undefined ? undefined
       : !object(entry) ? "the entry is not an object"
-      : Object.keys(entry).sort().join(",") !== "args,command,env" || entry.command !== "bun" || !Array.isArray(entry.args) || entry.args.length !== 2 || entry.args[0] !== "run" || typeof entry.args[1] !== "string" || !isAbsolute(entry.args[1]) ? "command or args differ from the managed entry"
+      : Object.keys(entry).sort().join(",") !== "args,command,env" || !(managedSource || managedExecutable) ? "command or args differ from the managed entry"
       : !object(entry.env) || Object.keys(entry.env).sort().join(",") !== "AGENTHUB_PEER_ID,AGENTHUB_PROJECT_DIR,AGENTHUB_STATE_DIR" ? "env differs from the managed entry"
       : entry.env.AGENTHUB_PEER_ID !== peer ? "AGENTHUB_PEER_ID names another peer"
       : !sameDirectory(entry.env.AGENTHUB_PROJECT_DIR, root) ? `AGENTHUB_PROJECT_DIR ${shownValue(entry.env.AGENTHUB_PROJECT_DIR) ?? ""} is not this project (${root})`.replace("  ", " ")

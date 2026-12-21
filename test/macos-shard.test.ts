@@ -268,6 +268,7 @@ appendFileSync(${JSON.stringify(log)}, "unreported-shard-child " + pid + ${JSON.
   writeFileSync(join(bin, "bun"), `#!/bin/sh
 echo "bun $*" >> ${JSON.stringify(log)}
 case "$1" in
+  check) exit "\${FAKE_AOT_EXIT:-0}" ;;
   x) echo "bun-tsc-sees NODE_OPTIONS=\${NODE_OPTIONS-unset}" >> ${JSON.stringify(log)} ;;
   test)
     echo "bun-test-sees AHUB_CHECK_SHARD=\${AHUB_CHECK_SHARD-unset}" >> ${JSON.stringify(log)}
@@ -306,7 +307,7 @@ function runGate(env: Record<string, string>, ...args: string[]) {
     return { code: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString(), steps: all.filter(line => !line.startsWith("bun-test-sees") && !line.startsWith("bun-shards-sees") && !line.startsWith("bun-tsc-sees")), seen: all.filter(line => line.startsWith("bun-test-sees")), shards: all.filter(line => line.startsWith("bun-shards-sees")), tsc: all.filter(line => line.startsWith("bun-tsc-sees")) };
   } finally { rmSync(gate.repo, { recursive: true, force: true }); }
 }
-const ONCE = ["check-docs.mjs", "bun x tsc --noEmit", "bun scripts/check-roles.ts", "bun scripts/inventory-hardcoded-values.ts --check", "bun scripts/unused-exports.ts --check", "bun scripts/check-import-graph.ts --check", "bun scripts/cli-output-inventory.ts --check", "bun scripts/refusal-inventory.ts --check", "bun scripts/readme-facts.ts", "bun scripts/build.mjs --check", "check-package.mjs"];
+const ONCE = ["check-docs.mjs", "bun x tsc --noEmit", "bun check --aot src/cli/main.js", "bun scripts/check-roles.ts", "bun scripts/inventory-hardcoded-values.ts --check", "bun scripts/unused-exports.ts --check", "bun scripts/check-import-graph.ts --check", "bun scripts/cli-output-inventory.ts --check", "bun scripts/refusal-inventory.ts --check", "bun scripts/readme-facts.ts", "bun scripts/build.mjs --check", "check-package.mjs"];
 
 test("#1318 Darwin typecheck alone gets the measured 5120 MiB heap and preserves existing NODE_OPTIONS", () => {
   const darwin = runGate({ FAKE_UNAME_S: "Darwin", NODE_OPTIONS: "--trace-warnings" });
@@ -323,16 +324,24 @@ test("#1318 Darwin typecheck alone gets the measured 5120 MiB heap and preserves
 test("#548 an unsharded gate runs every step once, in order, then the whole suite, and ends `check: OK`, as before", () => {
   const run = runGate({});
   expect(run.code).toBe(0);
-  expect(run.steps.filter(step => !step.startsWith("check-owned"))).toEqual(["check-docs.mjs", "bun install --frozen-lockfile", "bun x tsc --noEmit", "bun scripts/check-roles.ts", "bun scripts/inventory-hardcoded-values.ts --check", "bun scripts/unused-exports.ts --check", "bun scripts/check-import-graph.ts --check", "bun scripts/cli-output-inventory.ts --check", "bun scripts/refusal-inventory.ts --check", "bun scripts/readme-facts.ts", "bun scripts/build.mjs --check", "check-package.mjs", "bun test --timeout 20000"]);
+  expect(run.steps.filter(step => !step.startsWith("check-owned"))).toEqual(["check-docs.mjs", "bun install --frozen-lockfile", "bun x tsc --noEmit", "bun check --aot src/cli/main.js", "bun scripts/check-roles.ts", "bun scripts/inventory-hardcoded-values.ts --check", "bun scripts/unused-exports.ts --check", "bun scripts/check-import-graph.ts --check", "bun scripts/cli-output-inventory.ts --check", "bun scripts/refusal-inventory.ts --check", "bun scripts/readme-facts.ts", "bun scripts/build.mjs --check", "check-package.mjs", "bun test --timeout 20000"]);
   expect(run.out).toContain("check: OK");
   expect(run.out).not.toContain("shard");
+});
+
+test("#2385 an AOT diagnostic error stops the verification before tests", () => {
+  const run = runGate({ FAKE_AOT_EXIT: "7" });
+  expect(run.code).toBe(7);
+  expect(run.err).toContain("check: FAILED step 'ahead-of-time check' (exit 7)");
+  expect(run.steps.at(-1)).toBe("bun check --aot src/cli/main.js");
+  expect(run.steps.some(step => step.startsWith("bun test"))).toBe(false);
 });
 
 test("#548 shard 1 runs the once-only steps and its slice of the suite on the committed timings; its last line names the shard", () => {
   const run = runGate({ AHUB_CHECK_SHARD: "1/4" });
   expect(run.code).toBe(0);
   const steps = run.steps.filter(step => !step.startsWith("check-owned"));
-  expect(steps).toEqual(["check-docs.mjs", "bun install --frozen-lockfile", "bun x tsc --noEmit", "bun scripts/check-roles.ts", "bun scripts/inventory-hardcoded-values.ts --check", "bun scripts/unused-exports.ts --check", "bun scripts/check-import-graph.ts --check", "bun scripts/cli-output-inventory.ts --check", "bun scripts/refusal-inventory.ts --check", "bun scripts/readme-facts.ts", "bun scripts/build.mjs --check", "check-package.mjs", "warm-git --version", "bun test --timeout 20000 --shard=1/4 --timings=scripts/test-timings.json"]);
+  expect(steps).toEqual(["check-docs.mjs", "bun install --frozen-lockfile", "bun x tsc --noEmit", "bun check --aot src/cli/main.js", "bun scripts/check-roles.ts", "bun scripts/inventory-hardcoded-values.ts --check", "bun scripts/unused-exports.ts --check", "bun scripts/check-import-graph.ts --check", "bun scripts/cli-output-inventory.ts --check", "bun scripts/refusal-inventory.ts --check", "bun scripts/readme-facts.ts", "bun scripts/build.mjs --check", "check-package.mjs", "warm-git --version", "bun test --timeout 20000 --shard=1/4 --timings=scripts/test-timings.json"]);
   expect(run.out.trim().split("\n").at(-1)).toBe("check: OK (shard 1/4)");
 });
 

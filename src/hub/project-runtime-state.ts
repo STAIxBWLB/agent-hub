@@ -5,6 +5,7 @@ import type { Project } from "./registry.ts";
 import { configRepositoryPresent } from "./config-trust.ts";
 import { childEnv } from "./child-process.ts";
 import { hubGitSync } from "./git.ts";
+import type { ExecutableRuntimeIdentity } from "../cli/recovery-executable.ts";
 
 export type SessionContract = Readonly<{ claude: number; codex: number }>;
 
@@ -18,7 +19,10 @@ export function parseSessionContract(value: unknown): SessionContract | undefine
 }
 
 export type RuntimeProject = Pick<Project, "id" | "root" | "stateDir">;
-export interface ProjectRuntimeSelection { version: string; root: string; digest: string; kind: "restart" | "upgrade"; sessionContract?: SessionContract }
+export interface ProjectRuntimeSelection {
+  version: string; root: string; digest: string; kind: "restart" | "upgrade"; sessionContract?: SessionContract;
+  executable?: Pick<ExecutableRuntimeIdentity, "mode" | "size">;
+}
 export interface ProjectRuntimeIdentity extends ProjectRuntimeSelection {
   schema: 1; projectId: string; projectRoot: string; stateDir: string; instanceId: string | null;
 }
@@ -31,18 +35,29 @@ const pathText = (v: unknown): v is string => typeof v === "string" && v.length 
 export const projectRuntimeFile = (project: RuntimeProject): string => join(project.stateDir, PROJECT_RUNTIME_FILE);
 const invalid = (): Error => new Error("project runtime record is invalid; inspect runtime.json before starting");
 
+function executableMetadata(value: unknown): ProjectRuntimeSelection["executable"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const { mode, size } = value as Record<string, unknown>;
+  if (Object.keys(value).length !== 2 || typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0
+    || typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0o777 || (mode & constants.S_IXUSR) === 0) return;
+  return { mode, size };
+}
+
 export function parseProjectRuntime(project: RuntimeProject, input: unknown): ProjectRuntimeIdentity {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw invalid();
   const row = input as Record<string, unknown>;
   const sessionContract = parseSessionContract(row.sessionContract);
-  if (Object.keys(row).filter(key => key !== "sessionContract").sort().join(",") !== "digest,instanceId,kind,projectId,projectRoot,root,schema,stateDir,version"
+  const executable = executableMetadata(row.executable);
+  if (Object.keys(row).filter(key => key !== "sessionContract" && key !== "executable").sort().join(",") !== "digest,instanceId,kind,projectId,projectRoot,root,schema,stateDir,version"
     || (Object.hasOwn(row, "sessionContract") && !sessionContract)
+    || (Object.hasOwn(row, "executable") && !executable)
     || row.schema !== 1 || row.projectId !== project.id || row.projectRoot !== project.root || row.stateDir !== project.stateDir
     || !version(row.version) || !pathText(row.root) || typeof row.digest !== "string" || row.digest.length !== 64 || !/^[a-f0-9]{64}$/.test(row.digest)
     || row.kind !== "restart" && row.kind !== "upgrade"
     || row.instanceId !== null && (typeof row.instanceId !== "string" || /^[a-zA-Z0-9-]{1,128}$/.exec(row.instanceId)?.[0] !== row.instanceId)) throw invalid();
   return { schema: 1, projectId: project.id, projectRoot: project.root, stateDir: project.stateDir,
-    version: row.version, root: row.root, digest: row.digest, kind: row.kind, instanceId: row.instanceId as string | null, ...(sessionContract ? { sessionContract } : {}) };
+    version: row.version, root: row.root, digest: row.digest, kind: row.kind, instanceId: row.instanceId as string | null,
+    ...(sessionContract ? { sessionContract } : {}), ...(executable ? { executable } : {}) };
 }
 
 const ACCESS = Symbol("project runtime access");
@@ -160,7 +175,8 @@ export function readProjectRuntimeReference(project: RuntimeProject): ProjectRun
 /** Caller holds the shared runtime-capture lock until publication and its launch/reference effects finish. */
 function writeRuntimeState(project: RuntimeProject, runtime: ProjectRuntimeSelection, instanceId: string | null): ProjectRuntimeIdentity {
   const record = parseProjectRuntime(project, { schema: 1, projectId: project.id, projectRoot: project.root, stateDir: project.stateDir,
-    version: runtime.version, root: runtime.root, digest: runtime.digest, kind: runtime.kind, instanceId, ...(runtime.sessionContract ? { sessionContract: runtime.sessionContract } : {}) });
+    version: runtime.version, root: runtime.root, digest: runtime.digest, kind: runtime.kind, instanceId,
+    ...(runtime.sessionContract ? { sessionContract: runtime.sessionContract } : {}), ...(runtime.executable ? { executable: runtime.executable } : {}) });
   assertExecutableRuntimeRoot(record.root);
   readProjectRuntimeReference(project); // refuse to overwrite an unknown binding or an unsafe file
   const body = JSON.stringify(record);

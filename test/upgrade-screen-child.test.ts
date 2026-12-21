@@ -8,6 +8,7 @@ import ts from "typescript";
 import { operationScreen, type ScreenIO, type UpgradeHost } from "../src/cli/upgrade-interactive.ts";
 import { renderBlocked, renderSummary, type RecoveryPresentationOptions } from "../src/cli/upgrade-presentation.ts";
 import { nextChoices, type RecoveryOperation } from "../src/cli/upgrade.ts";
+import { isCompiledCli, selfCommand } from "../src/cli/self-command.ts";
 import { VERSION } from "../src/version.ts";
 
 const cleanups: (() => void)[] = [];
@@ -37,7 +38,7 @@ function terminal(answers: string[], afterSpawn: (argv: string[]) => string) {
   const script = ts.transpileModule(declarations, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
   let output = "", error = "";
   const calls: { executable: string; argv: string[]; options: Record<string, any> }[] = [];
-  const process_ = Object.assign(new EventEmitter(), { execPath: "/fixture/bun", stdin: {}, stdout: { columns: 120, write: (text: string) => { output += text; } },
+  const process_ = Object.assign(new EventEmitter(), { execPath: process.execPath, stdin: {}, stdout: { columns: 120, write: (text: string) => { output += text; } },
     env: { AGENTHUB_PEER_ID: "codex", CODEX_THREAD_ID: "retained-agent-identity" } });
   const lineReader = () => {
     const reader = Object.assign(new EventEmitter(), { pause() {}, resume() {}, close() { reader.emit("close"); } });
@@ -58,7 +59,7 @@ function terminal(answers: string[], afterSpawn: (argv: string[]) => string) {
     return child;
   };
   const context = { process: process_, console: { log: (...values: unknown[]) => { output += values.join(" ") + "\n"; } },
-    lineReader, spawn, existsSync, join, dirname, cwd: "/fixture/project", liveTestArgs: ["--live-test"], Bun: { sleep: async () => {} } };
+    lineReader, spawn, existsSync, join, dirname, isCompiledCli, selfCommand, cwd: "/fixture/project", liveTestArgs: ["--live-test"], Bun: { sleep: async () => {} } };
   const onTerminal = runInNewContext(`${script}; onTerminal`, context) as (screens: (io: ScreenIO) => Promise<void>, options?: RecoveryPresentationOptions) => Promise<void>;
   return { onTerminal, calls, output: () => output, error: () => error, env: process_.env };
 }
@@ -108,7 +109,7 @@ for (const action of ["dispose", "reattach", "resume"] as const) test(`#466 scre
   expect(childView.length).toBeGreaterThan(0);
   expect(f.output().split(childView)).toHaveLength(2);
   expect(f.output()).not.toContain("scheduled.");
-  expect(child.executable).toBe("/fixture/bun");
+  expect(child.executable).toBe(process.execPath);
   expect(child.argv).toContain("--json");
   expect(child.argv).toContain("--color=never"); expect(child.argv).toContain("--verbose");
   expect(child.options.stdio).toEqual(["inherit", "ignore", "inherit"]);

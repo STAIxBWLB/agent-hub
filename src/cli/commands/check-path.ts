@@ -1,3 +1,4 @@
+import { isCompiledCli } from "../self-command.ts";
 import { claudePeer as defaultChannelPeer } from "../../hub/claude-state.ts";
 import { existsSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -17,6 +18,7 @@ export async function run(context: CommandContext) {
       if (hook) return fail("check-path: run ahub check-path --compile separately from --hook");
       const { operands, flags } = context.splitPresentation(args);
       if (operands.length !== 1 || flags.some(flag => !flag.startsWith("--color="))) return fail("usage: ahub check-path --compile [--color=auto|always|never]");
+      if (isCompiledCli) return fail("this executable is already compiled; use ahub check-path --hook directly");
       const { columns, color } = context.outputOptions(flags);
       const { PACKAGE_ROOT, compileHookProgram, isSourceCheckout } = await import("../hook-program.ts");
       // A checkout changes without a version bump; the hook there keeps running from source.

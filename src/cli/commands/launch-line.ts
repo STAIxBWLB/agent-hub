@@ -1,3 +1,4 @@
+import { selfCommand } from "../self-command.ts";
 import { builtinDeclarationOf } from "../../adapters/declaration-catalog.ts";
 import { join } from "node:path";
 import { projectChildEnv } from "../../hub/project.ts";
@@ -14,7 +15,8 @@ export async function run({ args, caller, cwd, stateDir, connect, fail, outputOp
   if (caller.role !== "console") return fail("launch-line is person-only; run ahub launch-line <kind> --json from your terminal");
   const definition = kind && builtinDeclarationOf(kind);
   if (!kind || !definition || !definition.session.launchRecord || !["claude-channel", "codex-appserver"].includes(definition.transport)) return fail("no companion launch for this kind; use ahub launch-line claude --json or ahub launch-line codex --json");
-  const executable = resolveLaunchExecutable(request.exec, { runtime: process.execPath, entry: join(import.meta.dir, "..", "main.js") });
+  const [runtime, entry] = selfCommand([], join(import.meta.dir, "..", "main.js"));
+  const executable = resolveLaunchExecutable(request.exec, { runtime, entry });
   if ("refusal" in executable) return fail(`${executable.refusal}; see ahub help launch-line`);
   const hub = await connect();
   try {

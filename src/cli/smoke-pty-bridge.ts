@@ -13,53 +13,56 @@ const PARENT_HARD_EXIT_MS = 3_000;
 
 // The caller is whoever started this bridge, read before anything that can take time: a caller that dies while `Bun.spawn` runs has already reparented this process by the
 // time the call returns, and a parent read after it would be launchd and never change.
-const parent = process.ppid;
-const callerGone = (): boolean => process.ppid !== parent;
-const argv = process.argv.slice(2);
-if (!argv.length) {
-  process.exitCode = 125;
-} else {
-  let streamClosed!: () => void;
-  const eof = new Promise<void>(resolve => { streamClosed = resolve; });
-  let watch: ReturnType<typeof setInterval> | undefined;
-  try {
-    const child = Bun.spawn(argv, {
-      cwd: process.cwd(), env: process.env,
-      terminal: {
-        cols: 120, rows: 40, name: "xterm-256color",
-        data: (_terminal, data) => { process.stdout.write(data); },
-        exit: () => streamClosed(),
-      },
-    });
-    const stop = () => { try { child.kill("SIGTERM"); } catch { /* exit readback decides */ } };
-    process.on("SIGINT", stop); process.on("SIGTERM", stop);
-    /** The caller is gone: stop the child now, kill it after a grace period, and exit even if its exit is never reported. */
-    const abandon = () => {
-      clearInterval(watch);
-      stop();
-      setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* already gone */ } }, PARENT_TERM_GRACE_MS).unref();
-      setTimeout(() => process.exit(129), PARENT_HARD_EXIT_MS).unref();
-    };
-    // A caller that died while Bun.spawn ran has its child stopped at once. Abandoning once is enough: the interval below exists only while the caller is still there, and clears itself the first time it is not.
-    if (callerGone()) abandon();
-    else watch = setInterval(() => { if (callerGone()) abandon(); }, PARENT_POLL_MS);
+// used-by: src/cli/main.js
+export async function runPtyBridge(argv: readonly string[]): Promise<void> {
+  const parent = process.ppid;
+  const callerGone = (): boolean => process.ppid !== parent;
+  if (!argv.length) {
+    process.exitCode = 125;
+  } else {
+    let streamClosed!: () => void;
+    const eof = new Promise<void>(resolve => { streamClosed = resolve; });
+    let watch: ReturnType<typeof setInterval> | undefined;
     try {
-      const code = await child.exited;
-      // Drain the PTY before closing it; a descendant holding a slave cannot make the bridge wait forever.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([eof, new Promise<void>(resolve => { timer = setTimeout(resolve, 250); })]);
-      if (timer) clearTimeout(timer);
-      process.exitCode = code;
+      const child = Bun.spawn([...argv], {
+        cwd: process.cwd(), env: process.env,
+        terminal: {
+          cols: 120, rows: 40, name: "xterm-256color",
+          data: (_terminal, data) => { process.stdout.write(data); },
+          exit: () => streamClosed(),
+        },
+      });
+      const stop = () => { try { child.kill("SIGTERM"); } catch { /* exit readback decides */ } };
+      process.on("SIGINT", stop); process.on("SIGTERM", stop);
+      /** The caller is gone: stop the child now, kill it after a grace period, and exit even if its exit is never reported. */
+      const abandon = () => {
+        clearInterval(watch);
+        stop();
+        setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* already gone */ } }, PARENT_TERM_GRACE_MS).unref();
+        setTimeout(() => process.exit(129), PARENT_HARD_EXIT_MS).unref();
+      };
+      // A caller that died while Bun.spawn ran has its child stopped at once. Abandoning once is enough: the interval below exists only while the caller is still there, and clears itself the first time it is not.
+      if (callerGone()) abandon();
+      else watch = setInterval(() => { if (callerGone()) abandon(); }, PARENT_POLL_MS);
+      try {
+        const code = await child.exited;
+        // Drain the PTY before closing it; a descendant holding a slave cannot make the bridge wait forever.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([eof, new Promise<void>(resolve => { timer = setTimeout(resolve, 250); })]);
+        if (timer) clearTimeout(timer);
+        process.exitCode = code;
+      } catch {
+        process.exitCode = 125;
+      } finally {
+        child.terminal?.close();
+        process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop);
+      }
     } catch {
       process.exitCode = 125;
     } finally {
-      child.terminal?.close();
-      process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop);
+      if (watch) clearInterval(watch);
     }
-  } catch {
-    process.exitCode = 125;
-  } finally {
-    if (watch) clearInterval(watch);
   }
 }
-export {};
+
+if (import.meta.main) await runPtyBridge(process.argv.slice(2));

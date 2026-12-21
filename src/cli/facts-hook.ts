@@ -114,19 +114,25 @@ export async function factsHook(stdin: string, stateDir: string, peer: string, t
   }
 }
 
-if (import.meta.main) {
+// used-by: src/cli/main.js
+export async function runFactsHookEntry(nativeEvent?: string): Promise<void> {
   try {
     const stateDir = process.env.AGENTHUB_STATE_DIR;
-    const peer = process.env.AGENTHUB_PEER_ID ?? defaultChannelPeer(undefined);
+    const peer = process.env.AGENTHUB_PEER_ID ?? (nativeEvent === undefined ? defaultChannelPeer(undefined) : undefined);
+    if (!peer) return;
     let out: string | undefined;
-    if (process.env.AGENTHUB_HOOK_PURPOSE === "start-check") {
+    if (nativeEvent === undefined && process.env.AGENTHUB_HOOK_PURPOSE === "start-check") {
       // #1798 T3: this exact purpose runs the session-start Hub check and never reaches `factsHook`, even on an error: it sends no facts or native_facts request.
       const document = stateDir ? await startCheck(await Bun.stdin.text(), stateDir, peer, process.env.AGENTHUB_LAUNCH_ID || undefined) : undefined; // display only: the daemon compares it with the attached socket's own launch id
       out = document ? JSON.stringify(document) : undefined;
-    } else out = stateDir ? await factsHook(await Bun.stdin.text(), stateDir, peer, 2000, process.env.AGENTHUB_HOOK_EVENT) : undefined;
+    } else out = stateDir ? await factsHook(await Bun.stdin.text(), stateDir, peer, 2000, nativeEvent ?? process.env.AGENTHUB_HOOK_EVENT) : undefined;
     if (out) console.log(out);
   } catch {
     // a hook that fails must not get in the way of the tool call
   }
+}
+
+if (import.meta.main) {
+  await runFactsHookEntry();
   process.exit(0);
 }

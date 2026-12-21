@@ -5,6 +5,9 @@ import { Database } from "bun:sqlite";
 import { canonicalPath, hubHome } from "./project.ts";
 import { isDatabaseBusy } from "./recovery-error.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
+import { inspectExecutableRuntime } from "../cli/recovery-executable.ts";
+import { isCompiledCli } from "../cli/self-command.ts";
+import { shellQuote } from "../primitives.ts";
 
 const RUNNER_DB_BUSY_TIMEOUT_MS = 3000;
 /** A startup-path hold check never waits on the event loop: busy counts as held (#1546). */
@@ -179,14 +182,25 @@ export function supportsAction(sourceRoot: string, action: RecoveryAction): bool
   if (action !== "reattach") return true;
   try { return readFileSync(join(sourceRoot, "src/cli/upgrade.ts"), "utf8").includes("export async function reattachRecovery"); } catch { return false; }
 }
-export function recoveryCommand(op: { id: string; sourceRoot?: string }, action: RecoveryAction, flags = ""): string {
+type RecoveryCoordinator = { id: string; sourceRoot?: string; plan?: { sourceDigest?: string; sourceExecutable?: { mode: number; size: number } } };
+
+export function recoveryCommand(op: RecoveryCoordinator, action: RecoveryAction, flags = ""): string {
+  if (op.sourceRoot && op.plan?.sourceExecutable)
+    return `${shellQuote(op.sourceRoot)} recovery ${action} ${op.id}${flags ? ` ${flags}` : ""}`;
   const entry = !op.sourceRoot ? undefined : supportsAction(op.sourceRoot, action) ? join(op.sourceRoot, "src/cli/main.js") : join(import.meta.dir, "../cli/main.js");
   const cli = !entry ? "ahub" : /^[\w./@+-]+$/.test(entry) ? `bun ${entry}` : `bun '${entry.replace(/'/g, `'\\''`)}'`;
   return `${cli} recovery ${action} ${op.id}${flags ? ` ${flags}` : ""}`;
 }
 
 /** #272: the command above as an argv for `bun`, which a screen runs instead of printing; with no coordinator of its own, this release's. */
-export function recoveryArgv(op: { id: string; sourceRoot?: string }, action: RecoveryAction, flags: string[] = []): string[] {
+export function recoveryArgv(op: RecoveryCoordinator, action: RecoveryAction, flags: string[] = []): string[] {
+  if (isCompiledCli) {
+    if (!op.sourceRoot || !op.plan?.sourceExecutable) throw new Error("this recovery needs the npm package coordinator; run ahub recovery with its matching CLI");
+    const { digest, mode, size } = inspectExecutableRuntime(op.sourceRoot);
+    if (digest !== op.plan.sourceDigest || mode !== op.plan.sourceExecutable.mode || size !== op.plan.sourceExecutable.size)
+      throw new Error("the recorded recovery executable changed; inspect the retained recovery operation before retrying");
+    return [op.sourceRoot, "recovery", action, op.id, ...flags];
+  }
   const entry = op.sourceRoot && supportsAction(op.sourceRoot, action) ? join(op.sourceRoot, "src/cli/main.js") : join(import.meta.dir, "../cli/main.js");
   return [entry, "recovery", action, op.id, ...flags];
 }
@@ -202,8 +216,8 @@ export function coordinatorCurrent(sourceRoot: string): boolean {
 
 /** What a lifecycle command refused by the lock says: the operation's own status command, which lists what to do next. */
 export function activeOperation(owner: string, home = hubHome()): string {
-  let op: { id: string; sourceRoot?: string } = { id: owner };
-  try { op = { id: owner, sourceRoot: readOperation<{ sourceRoot?: string }>(owner, home).sourceRoot }; } catch { /* no readable receipt: the bare commands are all there is */ }
+  let op: RecoveryCoordinator = { id: owner };
+  try { const saved = readOperation<RecoveryCoordinator>(owner, home); op = { id: owner, sourceRoot: saved.sourceRoot, plan: saved.plan }; } catch { /* no readable receipt: the bare commands are all there is */ }
   // The choices depend on the operation's state (a partway stop-and-archive refuses resume): status lists them.
   return `recovery operation ${owner} is active; ${recoveryCommand(op, "status")} lists what to do next`;
 }

@@ -1,5 +1,8 @@
 import { resolve } from "node:path";
-import { stageCurrentRuntime, verifyRecoveryTarget, newerVersion, exactVersion } from "../cli/recovery-package.ts";
+import { stageCurrentExecutable, stageCurrentRuntime, verifyRecoveryTarget, newerVersion, exactVersion } from "../cli/recovery-package.ts";
+import { inspectExecutableRuntime } from "../cli/recovery-executable.ts";
+import { currentRuntimeRoot, isCompiledCli } from "../cli/self-command.ts";
+import { SESSION_CONTRACT } from "../version.ts";
 import { hubHome, realPath } from "./project.ts";
 import { Registry, type Project } from "./registry.ts";
 import { readSessionContract } from "./upgrade-session-contract.ts";
@@ -13,6 +16,14 @@ export const projectRuntimeRefusal = (version: string, detail?: string): Error =
 // used-by: test/upgrade-stopped-retarget.test.ts
 export function verifyProjectRuntime(runtime: ProjectRuntimeSelection): ProjectRuntimeSelection {
   assertExecutableRuntimeRoot(runtime.root);
+  if (runtime.executable) {
+    try {
+      const actual = inspectExecutableRuntime(runtime.root);
+      if (realPath(runtime.root) === runtime.root && actual.digest === runtime.digest
+        && actual.mode === runtime.executable.mode && actual.size === runtime.executable.size) return runtime;
+    } catch { /* verification errors use the compiled recovery remedy below */ }
+    throw new Error("recorded executable runtime is missing or changed; reinstall ahub through asuite and inspect the project runtime record");
+  }
   try {
     if (realPath(runtime.root) !== runtime.root || verifyRecoveryTarget(runtime.kind, runtime.root, runtime.version) !== runtime.digest)
       throw new Error("runtime changed");
@@ -30,9 +41,13 @@ export function readProjectRuntimeForCaller(project: Project, invokingVersion: s
 }
 
 /** Selectors first ship in 0.26.0; unmodified earlier published CLIs cannot honor this record. */
-export function resolveProjectRuntime(project: Project, invokingVersion: string, sourceRoot = resolve(import.meta.dir, "../.."), registry?: Registry, access?: ProjectRuntimeAccess): ProjectRuntimeSelection {
+export function resolveProjectRuntime(project: Project, invokingVersion: string, sourceRoot = currentRuntimeRoot(resolve(import.meta.dir, "../..")), registry?: Registry, access?: ProjectRuntimeAccess): ProjectRuntimeSelection {
   const retained = readProjectRuntimeForCaller(project, invokingVersion, access);
   if (retained) return verifyProjectRuntime(retained);
+  if (isCompiledCli) {
+    const { root, version, digest, mode, size } = stageCurrentExecutable(realPath(sourceRoot), invokingVersion, hubHome(), registry);
+    return { root, version, digest, kind: "restart", executable: { mode, size }, sessionContract: SESSION_CONTRACT };
+  }
   const staged = stageCurrentRuntime(sourceRoot, invokingVersion, hubHome(), registry);
   return { ...staged, kind: "restart" };
 }
@@ -46,7 +61,7 @@ export function recordProjectRuntime(project: Project, runtime: ProjectRuntimeSe
       || instanceId === null && current.instanceId && processLiveness(current.pid, current.pidSignature) !== "gone")
       throw new Error("project runtime owner changed; refresh before starting");
     verifyProjectRuntime(runtime);
-    const sessionContract = readSessionContract(runtime.root);
+    const sessionContract = runtime.executable ? runtime.sessionContract : readSessionContract(runtime.root);
     writeProjectRuntimeState(project, { ...runtime, sessionContract }, instanceId, admitted);
   });
 }
@@ -57,6 +72,7 @@ export function confirmProjectRuntime(project: Project, runtime: ProjectRuntimeS
   registry.runtimeCaptureLocked(() => {
     const saved = readProjectRuntime(project, admitted);
     if (!saved || saved.version !== runtime.version || saved.root !== runtime.root || saved.digest !== runtime.digest || saved.kind !== runtime.kind
+      || saved.executable?.mode !== runtime.executable?.mode || saved.executable?.size !== runtime.executable?.size
       || observed.version !== runtime.version || typeof observed.instanceId !== "string" || !observed.instanceId
       || saved.instanceId !== null && saved.instanceId !== observed.instanceId)
       throw projectRuntimeRefusal(saved?.version ?? runtime.version, "runtime selection changed before readiness");

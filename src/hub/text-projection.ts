@@ -1,3 +1,4 @@
+import { isCompiledCli, selfCommand } from "../cli/self-command.ts";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
@@ -144,7 +145,8 @@ export class TextProjections {
         + [...listings].map(dir => "\n(allow file-read-data (literal " + sbplString(dir) + "))").join("")
         + "\n(allow file-read* file-read-data (literal " + sbplString(scratch) + "))";
       const absolute = new Map(resolved.map(p => [p.index, p.file]));
-      const result = spawnSync(process.execPath, [join(import.meta.dir, "projection-exec.ts")], {
+      const [executable, ...args] = selfCommand(isCompiledCli ? ["__projection-exec"] : [], join(import.meta.dir, "projection-exec.ts"));
+      const result = spawnSync(executable, args, {
         cwd: scratch, timeout: deadline === undefined ? 8000 : Math.ceil(Math.max(1, Math.min(8000, deadline - performance.now()))), maxBuffer: MAX_TEXT * 2, encoding: "utf8",
         input: JSON.stringify({ cwd: scratch, sandbox: this.sandbox + projectDeny + "\n(allow file-read* file-read-data (literal " + sbplString(snapshot) + "))" + programs, argv: argv.map((arg, index) => arg === "{input}" ? snapshot : absolute.get(index) ?? arg), ...(deadline === undefined ? {} : { timeoutMs: Math.max(1, Math.min(5000, deadline - performance.now() - 100)) }) }),
         env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), LANG: "en_US.UTF-8", TERM: "dumb" },

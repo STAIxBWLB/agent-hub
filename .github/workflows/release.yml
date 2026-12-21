@@ -83,6 +83,53 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  build-executable:
+    needs: gate
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Verify the moved executable and package the release binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          bun install --frozen-lockfile --linker hoisted
+          bun scripts/aot-check.ts --check
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          mkdir -p "$stage/build" "$stage/relocated" "$RUNNER_TEMP/executable-assets"
+          bun scripts/aot-check.ts --build "$stage/build/ahub"
+          mv "$stage/build/ahub" "$stage/relocated/ahub"
+          test "$(PATH=/usr/bin:/bin "$stage/relocated/ahub" --version)" = "${GITHUB_REF_NAME#v}"
+          stem="ahub-$GITHUB_REF_NAME-$TARGET"
+          cd "$RUNNER_TEMP/executable-assets"
+          tar -C "$stage/relocated" -czf "$stem.tar.gz" ahub
+          test "$(tar -tzf "$stem.tar.gz")" = "ahub"
+          shasum -a 256 "$stem.tar.gz" > "$stem.sha256"
+          shasum -a 256 -c "$stem.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ahub-executable-${{ matrix.target }}
+          path: ${{ runner.temp }}/executable-assets
+          compression-level: 0
+          if-no-files-found: error
+
   # Only this job can mint the npm publish credential (OIDC).
   publish:
     needs: [gate, hook-assets]
@@ -109,7 +156,8 @@ jobs:
 
   # Only this job can write the release; it holds no publish credential.
   github-release:
-    needs: publish
+    needs: [publish, build-executable]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -129,6 +177,26 @@ jobs:
       - name: Verify both hook assets
         shell: bash
         run: bun scripts/release-hook-assets.ts verify "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/verified-hook-assets" > "$RUNNER_TEMP/verified-hook-assets.list"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build-executable.result == 'success'
+        with:
+          pattern: ahub-executable-*
+          path: ${{ runner.temp }}/executable-assets
+          merge-multiple: false
+      - name: Verify the executable assets when both matrix legs passed
+        if: needs.build-executable.result == 'success'
+        shell: bash
+        run: |
+          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu; do
+            directory="$RUNNER_TEMP/executable-assets/ahub-executable-$target"
+            stem="ahub-$GITHUB_REF_NAME-$target"
+            (
+              cd "$directory"
+              [[ "$(shasum -a 256 "$stem.tar.gz")" == "$(cat "$stem.sha256")" ]]
+              [[ "$(tar -tzf "$stem.tar.gz")" == "ahub" ]]
+            )
+            printf '%s\n' "$directory/$stem.tar.gz" "$directory/$stem.sha256" >> "$RUNNER_TEMP/verified-hook-assets.list"
+          done
       - name: Create the GitHub release with verified assets
         shell: bash
         env:

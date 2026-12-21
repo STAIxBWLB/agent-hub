@@ -102,9 +102,9 @@ function splitLaunchCommand(kind: string, command: string): string[] | { refusal
 }
 
 /** The executable words of the printed command. `self` is this process's runtime and entry file, which runs without `ahub` on PATH. */
-export function resolveLaunchExecutable(exec: string | undefined, self: { runtime: string; entry: string }): string[] | { refusal: string } {
+export function resolveLaunchExecutable(exec: string | undefined, self: { runtime: string; entry?: string }): string[] | { refusal: string } {
   if (exec === undefined) return ["ahub"];
-  const target = exec === "self" ? [self.runtime, self.entry] : [exec];
+  const target = exec === "self" ? [self.runtime, ...(self.entry === undefined ? [] : [self.entry])] : [exec];
   for (const path of target) {
     if (!path.trim() || !isAbsolute(path)) return { refusal: "--exec must be an absolute path or self" };
     try {

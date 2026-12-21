@@ -1,3 +1,4 @@
+import { bunCommand } from "../cli/self-command.ts";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -28,9 +29,11 @@ export async function publishPiDependencies(source: string, target: DependencyPu
   if (!current() || !Number.isSafeInteger(target.dev) || !Number.isSafeInteger(target.ino) || !(target.timeoutMs > 0)) return false;
   const privateRoot = dirname(source), config = join(privateRoot, ".hub-publish-bunfig.toml"), home = join(privateRoot, ".hub-publish-home"), script = join(privateRoot, ".hub-publish.ts");
   try {
+    const runtime = bunCommand();
+    if (!runtime) return false;
+    const executable = realPath(runtime);
     writeFileSync(config, "", { flag: "wx", mode: 0o600 }); mkdirSync(home, { mode: 0o700 });
     writeFileSync(script, PUBLISH, { flag: "wx", mode: 0o600 });
-    const executable = realPath(process.execPath);
     return await new Promise<boolean>(resolve => {
       const child = spawn(executable, ["--no-env-file", `--config=${config}`, script, source, String(target.dev), String(target.ino)], {
         cwd: target.cwd, env: { HOME: home }, detached: true, stdio: "ignore",

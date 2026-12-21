@@ -2,7 +2,8 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { hubGitSync } from "../../hub/git.ts";
-import { bundleInStatus } from "../../hub/status-roster.ts";
+import { bundleInStatus, mcpExecutableInStatus } from "../../hub/status-roster.ts";
+import { isCompiledCli, mcpServerCommand } from "../../cli/self-command.ts";
 import { VERSION } from "../../version.ts";
 import { sameDirectory, shownValue } from "../same-directory.ts";
 
@@ -44,15 +45,24 @@ function foreignField(entry: unknown, cwd: string): string | undefined {
 }
 
 /** Status always names server.js. This daemon and the hub-owned home use the relay launcher beside it (#2137). */
-export function jcodeMcpEntry(cwd: string, stateDir: string, bundle: string, format: "server" | "relay" = "relay") {
-  const script = format === "server" ? bundle : join(dirname(bundle), "relay-launcher.js");
-  return { command: "bun", args: ["run", script], shared: false, env: { AGENTHUB_MODE: "tools", AGENTHUB_DELIVERY_ONLY: "true", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd } };
+function entry(cwd: string, stateDir: string, target: { command: string; args: string[] }) {
+  return { ...target, shared: false, env: { AGENTHUB_MODE: "tools", AGENTHUB_DELIVERY_ONLY: "true", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd } };
 }
 
-type JcodeMcpTarget = { version: unknown; pluginBundle: unknown; fallback: string };
+export function jcodeMcpEntry(cwd: string, stateDir: string, bundle: string, format: "server" | "relay" = "relay") {
+  const script = format === "server" ? bundle : join(dirname(bundle), "relay-launcher.js");
+  return entry(cwd, stateDir, mcpServerCommand("bun", ["run", script]));
+}
+
+type JcodeMcpTarget = { version: unknown; pluginBundle: unknown; mcpExecutable?: unknown; fallback: string };
 
 /** #2163: the authenticated daemon status selects the entry it compares exactly. Both scripts can exist in either package. */
 function targetEntry(cwd: string, stateDir: string, target: JcodeMcpTarget, existing: unknown) {
+  const executable = mcpExecutableInStatus(target);
+  if (executable) return entry(cwd, stateDir, { command: executable, args: ["mcp-server"] });
+  if (isCompiledCli || target.mcpExecutable !== undefined) {
+    throw new Error("cannot verify the running hub's MCP executable. The project file was not changed. Retry ahub jcode with the installation that started the daemon.");
+  }
   const { version } = target, bundle = bundleInStatus(target);
   // #502: keep first-time setup for an unversioned hub, but never guess over a working entry.
   if (version === undefined && existing === undefined && (bundle || target.pluginBundle === undefined)) {

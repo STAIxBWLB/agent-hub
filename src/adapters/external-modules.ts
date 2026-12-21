@@ -1,3 +1,4 @@
+import { isCompiledCli } from "../cli/self-command.ts";
 import { sha256Hex as digest } from "../primitives.ts";
 import { randomUUID } from "node:crypto";
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
@@ -250,6 +251,7 @@ export async function loadExternalAdapterDefinitions(cwd: string, layers: readon
   const definitions: AdapterDefinition[] = [];
   for (const [index, declaration] of modules.entries()) {
     try {
+      if (isCompiledCli) return fail("module builds need the npm package runtime; use npm ahub for this project");
       const projectRoot = realPath(cwd);
       if (configRefusal(cwd, "config.local.json")) return fail("module configuration provenance changed");
       const local = regularPath(realPath(cwd), join(realPath(cwd), ".agenthub", "config.local.json"));

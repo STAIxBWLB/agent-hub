@@ -125,7 +125,7 @@ export async function runJcodeEntry(ctx: NativeCliEntryContext): Promise<void> {
       }
     }
     const written = configureJcodeMcp(cwd, stateDir, {
-      version: snapshot.version, pluginBundle: snapshot.pluginBundle, fallback: resolve(cliDir, "../../plugins/agent-hub/server.js"),
+      version: snapshot.version, pluginBundle: snapshot.pluginBundle, mcpExecutable: snapshot.mcpExecutable, fallback: resolve(cliDir, "../../plugins/agent-hub/server.js"),
     });
     if (written.tracked) console.error(".jcode/mcp.json is tracked; review this local machine-path change before committing it");
     const reply = await hub.request({ t: "start", peer, args: { mode, ...options }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION }, 65_000);

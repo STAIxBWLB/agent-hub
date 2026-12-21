@@ -2568,6 +2568,38 @@ by hand. Remove the whole `check-path-hook` directory to clear all builds for
 that hub home. The default hub home is `~/.agenthub`. If an interrupted compile leaves a
 `.compile.lock` file, remove it only after compilation for that key has stopped.
 
+### Compiled CLI assets
+
+Each archive contains one executable named `ahub` at its root. The CLI,
+project host, daemon and MCP relay use the runtime embedded in that file.
+
+| Target | Archive | Checksum |
+| --- | --- | --- |
+| macOS arm64 | `ahub-v<version>-aarch64-apple-darwin.tar.gz` | `ahub-v<version>-aarch64-apple-darwin.sha256` |
+| Linux x64 | `ahub-v<version>-x86_64-unknown-linux-gnu.tar.gz` | `ahub-v<version>-x86_64-unknown-linux-gnu.sha256` |
+
+From the download directory, run `shasum -a 256 -c <checksum-file>` on macOS
+or `sha256sum -c <checksum-file>` on Linux. The checksum contains the
+archive's lowercase SHA-256, two spaces, its basename and a final newline.
+After extraction, `./ahub --version` reports the packaged version. Agent
+Suite shows the artifact it would install with `asuite install ahub --dry-run`.
+
+`ahub restart --dry-run` shows the recorded executable for a project.
+Restart requires its original mode, size and digest. If those checks fail,
+restore the matching release file or reinstall it through Agent Suite and
+start the project from that verified installation. Managed terminal restore,
+source-only version preflight and conductor recovery remain on the npm
+recovery path. Manage compiled upgrades with `asuite update ahub`.
+
+The compiled CLI runs `ahub check-path --hook` in the executable.
+`ahub check-path --compile` exits 1 because there is no separate hook program
+to build. Use the npm build for external adapter modules and the source-based
+local guidance probe. Release preparation and release documentation checks also
+use the npm build in a release checkout. Full `ahub setup` needs the npm
+package tree for the native Claude plugin and Acon registration. Use
+`asuite sync` for Suite-managed registrations. The code-facts subprocess and Pi dependency helpers
+that run Bun directly require Bun on PATH.
+
 ### Release hook assets
 
 Tagged releases publish runtime-free AOT programs for macOS arm64 and Linux x64.
@@ -8127,7 +8159,7 @@ restoration uses the target-owned snapshot through a tools connection.
 
 An unmanaged reconnect-only Claude channel may reattach itself without a native launch. The source keeps a SHA-256 fingerprint of its observed session identity separate from restoration metadata (the raw unmanaged session id is omitted from the plan) and verifies the exact peer, kind and attachment against the live channel. This exception requires no terminal or restoration arguments, no managed launch proof, and an absent or confirmed-ended launcher; unknown launcher evidence refuses. Other peer identities still compare exactly.
 
-When the Claude plugin, the hub-owned Codex app-server or Jcode starts its hub tools, the launcher checks the `asuite` executable on the inherited PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the launcher runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, it runs the bundled Bun relay. No agent-suite installation is required. A Jcode project entry written before 0.62.0 names the bundle instead of the launcher and is stale: run `ahub jcode` once in that project (#2137).
+When the npm launcher starts the Claude plugin, the hub-owned Codex app-server or Jcode hub tools, the launcher checks the `asuite` executable on the inherited PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the launcher runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, it runs the bundled Bun relay. No Agent Suite installation is required. The compiled CLI registers its own hub tools using the executable and the single argument `mcp-server`, which enters its embedded relay directly. A Jcode project entry written before 0.62.0 names the bundle instead of the launcher and is stale: run `ahub jcode` once in that project (#2137).
 
 Claude channel push mode also requires the relay's direct parent process row to begin with the exact `claude --dangerously-load-development-channels <plugin-or-server-target>` argv prefix. The inherited `AGENTHUB_CHANNEL=1` marker alone is insufficient: Claude's `daemon run` and `bg-spare` children inherit it but do not load the development channel, and print forms ignore it. The hub observes the relay and parent for a served socket, while the fallback bridge observes its own parent. The bounded `ps -ww` read is display/attachment evidence, not authentication; unreadable, truncated, changed-parent or unrecognized rows attach tools-only and keep messages for `hub_inbox`. `ahub status` shows the attach mode and the closed evidence label.
 

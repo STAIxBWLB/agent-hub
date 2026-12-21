@@ -492,6 +492,12 @@ var init_configured_adapter_policy = __esm(() => {
   ROLES = ["planner", "implementer", "verifier", "reviewer"];
 });
 
+// src/cli/self-command.ts
+var isCompiledCli;
+var init_self_command = __esm(() => {
+  isCompiledCli = import.meta.dir.startsWith("/$bunfs/");
+});
+
 // src/primitives.ts
 var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value), shellQuote = (value) => `'${value.replace(/'/g, `'\\''`)}'`;
 var init_primitives = () => {};
@@ -632,6 +638,7 @@ function parseProbeVersion(output) {
 }
 var REPOSITORY_ROOT, KIND, BRIDGE_BUNDLE;
 var init_presets = __esm(() => {
+  init_self_command();
   init_shell_quote();
   init_agents();
   REPOSITORY_ROOT = new URL("../../", import.meta.url);

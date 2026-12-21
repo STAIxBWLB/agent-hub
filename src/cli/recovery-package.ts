@@ -9,6 +9,7 @@ import { arevContractOk, arevVersionInRange, isArevFloorRange } from "../hub/are
 import { AGENT_MEM_HOST_API_RANGE, agentMemHostApiOk, agentMemVersionInRange, isAgentMemFloorRange, readHostApiConstants } from "../hub/agent-mem-range.ts";
 import { MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT } from "../hub/runtime-package-assets.ts";
 import { parseSessionContract, type SessionContract } from "../hub/upgrade-session-contract.ts";
+import { inspectExecutableRuntime, preserveExecutableRuntime, type ExecutableRuntimeIdentity } from "./recovery-executable.ts";
 
 type CommandResult = { code: number; stdout: string; stderr: string };
 export type RunCommand = (args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string; pipeExitGraceMs?: number }) => Promise<CommandResult>;
@@ -370,10 +371,7 @@ export function preserveRuntimeSource(sourceRoot: string, destination: string, e
   return destination; // Legacy receipts retain the path spelling their coordinator already bound.
 }
 
-/** Ordinary startup preserves the invoking package, including unpublished builds, below its version namespace. */
-export function stageCurrentRuntime(sourceRoot: string, version: string, home = hubHome(), registry?: Registry): { root: string; digest: string; version: string } {
-  exactVersion(version);
-  const digest = verifyPackage(sourceRoot, version);
+function stageRuntimeArtifact<T>(version: string, home: string, registry: Registry | undefined, stage: (versionRoot: string) => T): T {
   const owner = registry ?? new Registry(join(home, "registry.db"));
   try {
     if (realPath(owner.path) !== realPath(join(home, "registry.db"))) throw new Error("runtime capture registry belongs to another home");
@@ -381,9 +379,28 @@ export function stageCurrentRuntime(sourceRoot: string, version: string, home = 
       mkdirSync(home, { recursive: true, mode: 0o700 });
       const releases = join(realPath(home), "releases"); runtimeDirectory(releases);
       const versionRoot = join(releases, version); runtimeDirectory(versionRoot);
-      return preserveRuntimePackage(sourceRoot, join(versionRoot, `source-${digest}`), digest);
+      return stage(versionRoot);
     });
   } finally { if (!registry) owner.close(); }
+}
+
+/** Ordinary startup preserves the invoking package, including unpublished builds, below its version namespace. */
+export function stageCurrentRuntime(sourceRoot: string, version: string, home = hubHome(), registry?: Registry): { root: string; digest: string; version: string } {
+  exactVersion(version);
+  const digest = verifyPackage(sourceRoot, version);
+  return stageRuntimeArtifact(version, home, registry, versionRoot =>
+    preserveRuntimePackage(sourceRoot, join(versionRoot, `source-${digest}`), digest));
+}
+
+/** Compiled captures consist of one already-running executable, with all runtime assets embedded. */
+export function stageCurrentExecutable(source: string, version: string, home = hubHome(), registry?: Registry): { root: string; version: string } & ExecutableRuntimeIdentity {
+  exactVersion(version);
+  const identity = inspectExecutableRuntime(source);
+  return stageRuntimeArtifact(version, home, registry, versionRoot => {
+    const destination = join(versionRoot, `executable-${identity.digest}`);
+    const preserved = preserveExecutableRuntime(source, destination, identity);
+    return { root: realPath(destination), version, ...preserved };
+  });
 }
 
 /** #1253: npm 12 wraps `npm view --json` output for one package in a one-element array; npm 11 printed the value itself. Anything else is not one release. */

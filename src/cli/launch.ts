@@ -1,3 +1,4 @@
+import { selfCommand } from "./self-command.ts";
 import { claudePeer as defaultChannelPeer } from "../hub/claude-state.ts";
 // Launchers inject only the flags the hub owns and refuse user-supplied duplicates.
 import { claudeStateFile } from "../hub/claude-state.ts";
@@ -294,9 +295,10 @@ export function buildLaunch(
   userArgs: string[],
   ctx: { instance?: string; unattended: boolean; proxyUrl?: string; launchTokenEnv?: string; codexBin?: string; statusLine?: StatusLineTee; facts?: FactsHook; preview?: boolean },
 ): Launch {
+  const [runtime, entrypoint = runtime] = selfCommand([], resolve(import.meta.dir, "main.js"));
   const { metadata: _metadata, ...launch } = nativeWrapperLaunch(tool, {
     instance: ctx.instance ?? tool, form: "tui", projectRoot: process.cwd(), stateDir: ctx.facts?.stateDir ?? ctx.statusLine?.stateDir ?? "",
-    entrypoint: resolve(import.meta.dir, "main.js"), userArgs, env: {}, ...ctx,
+    entrypoint, userArgs, env: {}, ...ctx,
   });
   return launch;
 }

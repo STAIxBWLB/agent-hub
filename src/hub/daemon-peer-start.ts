@@ -1,3 +1,4 @@
+import { mcpServerCommand } from "../cli/self-command.ts";
 import { kimiUsageHome } from "./kimi-usage.ts";
 import { applyCodexSuiteLaunchPlan, applyManagedAcpSuiteLaunchPlan } from "../adapters/definitions/native-suite-launch.ts";
 import type { ModelOverrideLatches } from "./model-overrides.ts";
@@ -321,6 +322,7 @@ export function createDaemonCodexAppserver(scope: CodexAppserverScope) {
     startCurrent?.();
     scope.actionBudgets.revoke(peer);
     startCurrent?.();
+    const mcp = mcpServerCommand("bun", ["run", join(dirname(scope.SERVER_JS), "relay-launcher.js")]);
     const codex: CodexPeer = adapter!.start.create!({ instance: peer, projectRoot: scope.opts.cwd, stateDir: scope.opts.stateDir, kindConfig: scope.config, permission: scope.permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["codex-appserver"]({
       activityServers: codexActivityServers(accountEnv?.CODEX_HOME || scope.ctx.env.CODEX_HOME || process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), executionCwd),
       getModelOverride: () => scope.modelSelection(peer),
@@ -389,8 +391,8 @@ export function createDaemonCodexAppserver(scope: CodexAppserverScope) {
       // The hub spawns this app-server, so it can give Codex the task tools without touching ~/.codex/config.toml
       // (verified: app-server honours -c mcp_servers.* and the server reaches "ready").
       extraArgs: [...plan.args, ...[
-        ["command", '"bun"'],
-        ["args", JSON.stringify(["run", join(dirname(scope.SERVER_JS), "relay-launcher.js")])],
+        ["command", JSON.stringify(mcp.command)],
+        ["args", JSON.stringify(mcp.args)],
         ["env", `{${Object.entries(scope.toolEnv(peer)).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ")}}`],
         ...scope.HUB_TOOLS.map((name) => [`tools.${name}.approval_mode`, '"approve"']),
       ].flatMap(([k, v]) => ["-c", `mcp_servers.agent-hub.${k}=${v}`])],

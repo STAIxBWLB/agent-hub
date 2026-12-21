@@ -13,6 +13,7 @@ import { renderRecoveryStatus } from "../upgrade-output.ts";
 import { LIVE_TEST_PERSON_REFUSAL, liveTestRefusal } from "../identity.ts";
 import { wrap } from "../console-state.ts";
 import type { CommandContext } from "../command-context.ts";
+import { isCompiledCli } from "../self-command.ts";
 
 export async function run(context: CommandContext) {
     const { audit, cliDir, conductorPeer, cwd, delegatedPeer, humanRecovery, onTerminal, parseRecoveryReattach, printRecovery, printRecoveryStatus, recoveryDisplay, recoveryEndInspection, recoveryFormatting, spawnRecovery, takeFlags, upgradeHost, warn } = context;
@@ -21,6 +22,7 @@ export async function run(context: CommandContext) {
     const [action, given, ...more] = display.args;
     const usage = "usage: ahub recovery [status|resume|abort] [<operation-id>] | ahub recovery dispose [<operation-id>] --fresh-session <peer>|--stop-and-archive --reason <text>";
     if (action === "reattach") {
+      if (isCompiledCli) fail("restoring a terminal launcher requires the npm recovery coordinator; inspect ahub recovery status before retrying");
       const selected = parseRecoveryReattach(display.args);
       if (!selected) fail("usage: ahub recovery reattach <operation-id> codex|claude|pi");
       let operation: RecoveryOperation;
@@ -71,6 +73,8 @@ export async function run(context: CommandContext) {
       if (delegatedFresh !== undefined) { audit("refused"); fail(LIVE_TEST_PERSON_REFUSAL); }
       throw error;
     }
+    if (action !== "status" && isCompiledCli && !operation.plan.sourceExecutable)
+      fail("this recovery requires its retained npm package coordinator; run ahub recovery resume with the matching npm CLI");
     if (delegatedFresh !== undefined) {
       const repairedFresh = repairedFreshSession(operation, delegatedFresh);
       if (repairedFresh === undefined || liveTestRefusal("recovery", display.args, { repairedFresh })) {

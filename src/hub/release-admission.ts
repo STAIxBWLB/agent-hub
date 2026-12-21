@@ -1,3 +1,4 @@
+import { isCompiledCli } from "../cli/self-command.ts";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
@@ -11,6 +12,7 @@ const READY = "AHUB_RELEASE_SLOT_READY\n";
 const HOLD = 'process.stdout.write("AHUB_RELEASE_SLOT_READY\\n");process.stdin.resume();process.stdin.on("end",()=>process.exit(0));';
 /** Hold the installed controller's repository lease through the synchronous scope freeze. No caller command. */
 export function readReleaseHostAdmission(cwd: string): Promise<ReleaseHostAdmission> {
+  if (isCompiledCli) return Promise.resolve({ admitted: false, reason: "release preparation requires the npm hub's source-based checks; run the npm build in the release checkout" });
   const common = hubGitSync(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, encoding: "utf8", timeout: 1000, maxBuffer: 4096 });
   const directory = common.stdout?.trim();
   if (common.status !== 0 || !directory) return Promise.resolve({ admitted: false, reason: "repository resource identity unavailable" });
