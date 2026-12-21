@@ -208,6 +208,21 @@ async function fixture(dir: string, cli: string[], compiled: boolean) {
       const setup = call(["setup", "--yes"]);
       if (setup.code !== 1 || setup.out || !setup.err.includes("package tree") || !setup.err.includes("npm CLI"))
         throw new Error("compiled full setup did not refuse before the source-dependent setup steps");
+      check(["down"]);
+      const backup = plan.sourceRoot + ".backup";
+      renameSync(plan.sourceRoot, backup);
+      try {
+        const missing = call(["up"]);
+        if (missing.code !== 1 || !missing.err.includes("restore the exact executable")
+          || !missing.err.includes(plan.sourceRoot) || !missing.err.includes(plan.sourceDigest))
+          throw new Error("compiled startup did not identify how to restore its missing capture: " + missing.err);
+        check(["reset", "--all"]); // The archive alternative is a preview until the person approves it.
+      } finally {
+        renameSync(backup, plan.sourceRoot);
+      }
+      check(["up"]);
+      if (JSON.parse(check(["status", "--json"]).out).mcpExecutable !== plan.sourceRoot)
+        throw new Error("restoring the exact executable did not recover the recorded runtime");
     }
   } finally {
     success("down", call(["down"]));

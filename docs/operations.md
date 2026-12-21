@@ -2585,9 +2585,12 @@ After extraction, `./ahub --version` reports the packaged version. Agent
 Suite shows the artifact it would install with `asuite install ahub --dry-run`.
 
 `ahub restart --dry-run` shows the recorded executable for a project.
-Restart requires its original mode, size and digest. If those checks fail,
-restore the matching release file or reinstall it through Agent Suite and
-start the project from that verified installation. Managed terminal restore,
+Restart requires the recorded mode, size and digest. If the capture is
+missing or changed, restore the matching executable at the capture path
+named in the error and retry the original command. When no verified copy is
+available, preview `ahub reset --all` from the project. Confirming that reset
+archives the project state, including its runtime selection. Run `ahub up`
+with a verified release after the reset to create a fresh selection. Managed terminal restore,
 source-only version preflight and conductor recovery remain on the npm
 recovery path. Manage compiled upgrades with `asuite update ahub`.
 

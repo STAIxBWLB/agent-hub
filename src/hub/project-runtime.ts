@@ -22,7 +22,7 @@ export function verifyProjectRuntime(runtime: ProjectRuntimeSelection): ProjectR
       if (realPath(runtime.root) === runtime.root && actual.digest === runtime.digest
         && actual.mode === runtime.executable.mode && actual.size === runtime.executable.size) return runtime;
     } catch { /* verification errors use the compiled recovery remedy below */ }
-    throw new Error("recorded executable runtime is missing or changed; reinstall ahub through asuite and inspect the project runtime record");
+    throw new Error(`recorded executable runtime is missing or changed; restore the exact executable at ${JSON.stringify(runtime.root)} (SHA-256 ${runtime.digest}, mode ${runtime.executable.mode.toString(8)}, ${runtime.executable.size} bytes). If no verified copy is available, preview ahub reset --all to archive this project's hub state before selecting a fresh runtime`);
   }
   try {
     if (realPath(runtime.root) !== runtime.root || verifyRecoveryTarget(runtime.kind, runtime.root, runtime.version) !== runtime.digest)

@@ -4,7 +4,7 @@ import { renderPlan, renderOperation, renderBlocked, renderSummary, renderStep, 
 import { quoted, wrap } from "./console-state.ts";
 import { operationLines, stepLabel } from "./upgrade-labels.ts";
 export { operationLines, stepLabel } from "./upgrade-labels.ts";
-import { recoveryArgv } from "../hub/recovery-store.ts";
+import { recoveryArgv, recoveryCommand } from "../hub/recovery-store.ts";
 import { cancellableWait, nextChoices, publicOperation, type Inspection, type PlannedProject, type RecoveryOperation, type RecoveryPeer, type UpgradePlan } from "./upgrade.ts";
 import { shellQuote, type OrphanedTerminal } from "./terminal-recovery.ts";
 
@@ -54,7 +54,7 @@ export interface UpgradeHost {
   runnerStoppable(id: string): boolean;
   /** Stop that verified runner and wait until it is gone; false when one still holds the operation. */
   stopRunner(id: string): Promise<boolean>;
-  /** This release's CLI entry, for `reset`. */
+  /** This release's CLI entry or native executable, for `reset`. */
   entry: string;
   /** This CLI's version. */
   version: string;
@@ -92,8 +92,12 @@ const clock = (io: ScreenIO) => io.presentation?.now() ?? Date.now();
 
 const yes = async (io: ScreenIO, question: string): Promise<boolean> => /^y(es)?$/i.test((await ask(io, question)) ?? "");
 /** The way back after Ctrl+C: the operation's own coordinator, since the installed `ahub` may still be the older release (#215). */
-const left = (op: { id: string; sourceRoot?: string }, io: ScreenIO): string => io.presentation && !io.presentation.verbose
-  ? `left: the runner keeps working; ahub recovery status ${op.id} shows the operation (use --verbose for its retained coordinator path)` : `left: the runner keeps working; \`bun ${recoveryArgv(op, "status")[0]} recovery\` shows the operation and what can be done`;
+const left = (op: RecoveryOperation, io: ScreenIO): string => {
+  if (io.presentation && !io.presentation.verbose)
+    return `left: the runner keeps working; ahub recovery status ${op.id} shows the operation (use --verbose for its retained coordinator path)`;
+  const command = op.plan.sourceExecutable ? recoveryCommand(op, "status") : `bun ${recoveryArgv(op, "status")[0]} recovery`;
+  return `left: the runner keeps working; \`${command}\` shows the operation and what can be done`;
+};
 
 /**
  * How an attached peer runs, which decides how it can be ended: a TUI agent in a terminal the plan could bind, a

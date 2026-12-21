@@ -33,7 +33,7 @@ import { createInterface as lineReader } from "node:readline";
 import { activeOperation, assertLifecycleAvailable, operationIdPattern, readOperation, writeOperation, recoveryLock, recoveryRunner, signedRunner, stopSignedRunner } from "../hub/recovery-store.ts";
 import { childEnv } from "../hub/child-process.ts";
 import type { RecoveryOperation, Inspection } from "./upgrade.ts";
-import { isCompiledCli, selfCommand } from "./self-command.ts";
+import { currentRuntimeRoot, isCompiledCli, selfCommand } from "./self-command.ts";
 import { exactVersion, latestRelease, newerVersion } from "./recovery-package.ts";
 import { awaitOperationEnd } from "./upgrade-wait.ts";
 import { globalUpdateAdvice } from "./runtime-version-warning.ts";
@@ -788,7 +788,7 @@ function upgradeHost(kind: "restart" | "upgrade", version: string, recreate = fa
     reattachTerminals: (planned, terminals) => reattachPlannedTerminals(planned, terminals),
     runnerStoppable: (id) => signedRunner(id) !== undefined,
     stopRunner: (id) => stopSignedRunner(id),
-    entry: join(import.meta.dir, "main.js"),
+    entry: currentRuntimeRoot(join(import.meta.dir, "main.js")),
     version: VERSION,
   };
 }
