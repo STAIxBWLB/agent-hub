@@ -114,6 +114,10 @@ Ten cases (`--version`, `--help`, `help task`, `help daemon`, `specs list`, `sta
 
 The daemon legs use a compiled `aot-daemon-entry.ts`, not `ahub up`, so a shipped daemon still needs the `process.execPath` spawn change in AC2.
 
+## #2385 T1: can the retained-runtime store and recovery staging hold an executable
+
+Not as written, and no code change was made here. `src/cli/recovery-package.ts` stages and verifies a package tree: it requires `node_modules`, a scope directory and a `source` directory with `src` (`lstatSync(...).isDirectory()`, refusing symlinks and any entry that is not a file or directory), and copies assets with `cpSync` recursively. A single compiled executable fails that layout check. Holding one needs a second package kind: a regular file with its mode bits, a size and a sha256 digest in place of the tree walk, copied with a temp file and rename, plus the five assets from AC2 beside it. The store itself only keeps bytes under a path, so the change is confined to the layout and inspection steps.
+
 ## Reproduce
 
 `bun scripts/benchmarks/aot-cli-daemon.ts cli|daemon|equiv --exe <ahub-aot> [--daemon-exe <daemon-aot>] [--runs 30] [--idle-seconds 600] [--ops 40]`. The header of the script has the build commands.
