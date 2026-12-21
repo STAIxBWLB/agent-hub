@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { hubGitSync } from "../src/hub/git.ts";
@@ -21,6 +21,7 @@ test("CI reuse reader requires exact tree, eligible event and both platform gate
 });
 
 import * as gates from "../scripts/ci-gates.mjs";
+import * as remote from "../scripts/remote-check.mjs";
 const fullJobs = () => ["check (ubuntu-latest)", "check (macos-latest)", "seeded guards"].map(name => ({ name, conclusion: "success" }));
 const gateRun = (id: number, tree = "expected", status = "in_progress", scope = "full") => ({ id, tree, status, scope, event: "pull_request", conclusion: status === "completed" ? "success" : null, jobs: fullJobs(), jobsComplete: true });
 const admission = (runs: unknown[], complete = true, currentRunId = 99) => {
@@ -516,4 +517,283 @@ test("CLI HTTP failures retain their status: 503 proof failure refuses fresh adm
     expect(result.stderr).toContain("CI admission refused: GitHub full-gate evidence unavailable or incomplete (read 503)");
     expect(readFileSync(output, "utf8")).toBe("run_gate=false\nverified_run=\nadmission=unknown\n");
   } finally { rmSync(root, { recursive: true, force: true }); }
+}, 20_000);
+
+// #2401: scripts/remote-check.mjs coordinates callers of one verification. Every fixture below is a real git repository
+// with a linked worktree of the same tree, so the git-common-dir coordination and the runner's own surfaces are
+// exercised, while the runner is a shell script that counts how often it was actually asked to verify.
+const ROOT = join(import.meta.dir, "..");
+
+const RUNNER_STATUS = { host: "dgx-fixture", runtime: "docker", image: "yjlee-rdev:latest", image_created: "2026-12-21T00:00:00Z", load: { cpus: 16 } };
+const OK_GATE = "#!/bin/bash\nset -eu\necho 'check: OK (changed)'\nexit 0\n";
+const SLOW_GATE = "#!/bin/bash\nset -eu\nsleep 3\necho 'check: OK (changed)'\nexit 0\n";
+const FAIL_GATE = "#!/bin/bash\nset -eu\necho \"check: FAILED step 'fixture' (exit 3)\" >&2\nexit 3\n";
+const FAKE_RUNNER = `#!/bin/bash
+set -eu
+if [ "\${1:-}" = "remote" ] && [ "\${2:-}" = "status" ]; then cat '__BASE__/status.json'; exit 0; fi
+printf 'verify\\n' >> '__BASE__/invocations'
+shift 3
+if [ "\${1:-}" = "--dirty" ]; then shift; fi
+if [ "\${1:-}" = "--wait" ]; then shift 2; fi
+if [ "\${1:-}" = "--" ]; then shift; fi
+exec bash "$@"
+`;
+
+/** The runner's environment without any inherited gate setting: a setting the caller passes is the only one recorded. */
+function runnerEnv(extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !key.startsWith("AHUB_CHECK_")) env[key] = value;
+  return { ...env, ...extra };
+}
+
+function fixtureGit(cwd: string, ...args: string[]): string {
+  const run = hubGitSync(["-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8" });
+  expect(run.status).toBe(0);
+  return String(run.stdout ?? "").trim();
+}
+
+type Fixture = {
+  base: string;
+  repo: string;
+  worktree: string;
+  runner: string;
+  invocations: () => number;
+  setStatus: (status: Record<string, unknown>) => void;
+  receipts: () => string[];
+  start: (dir: string, args?: string[], env?: Record<string, string>) => Run;
+};
+
+type Run = { child: { kill: (signal: NodeJS.Signals) => boolean }; exit: Promise<number>; output: () => { out: string; err: string } };
+
+/**
+ * One repository with two worktrees of the same tree: `repo` at the second commit, `worktree` at the first. Both trees
+ * are byte-identical (`--allow-empty` second commit), so only the commit tells them apart.
+ */
+function fixture(gate = OK_GATE): Fixture {
+  const base = mkdtempSync(join(tmpdir(), "ahub-remote-check-"));
+  const runner = join(base, "runner");
+  const statusFile = join(base, "status.json");
+  const invocationFile = join(base, "invocations");
+  writeFileSync(statusFile, JSON.stringify(RUNNER_STATUS));
+  writeFileSync(invocationFile, "");
+  writeFileSync(runner, FAKE_RUNNER.replaceAll("__BASE__", base));
+  chmodSync(runner, 0o755);
+  const repo = join(base, "repo");
+  mkdirSync(join(repo, "scripts"), { recursive: true });
+  mkdirSync(join(repo, "test"), { recursive: true });
+  writeFileSync(join(repo, "README.md"), "fixture\n");
+  // The real selection resolver walks test/, so the fixture carries one tracked test file for it to find.
+  writeFileSync(join(repo, "test", "fixture.test.ts"), "// fixture\n");
+  writeFileSync(join(repo, "scripts", "check.sh"), gate);
+  copyFileSync(join(ROOT, "scripts", "changed-tests.mjs"), join(repo, "scripts", "changed-tests.mjs"));
+  copyFileSync(join(ROOT, "scripts", "remote-check.mjs"), join(repo, "scripts", "remote-check.mjs"));
+  expect(hubGitSync(["init", "-q", repo], { encoding: "utf8" }).status).toBe(0);
+  fixtureGit(repo, "add", "-A");
+  fixtureGit(repo, "commit", "-qm", "first");
+  const first = fixtureGit(repo, "rev-parse", "HEAD");
+  fixtureGit(repo, "update-ref", "refs/remotes/origin/main", first);
+  fixtureGit(repo, "commit", "--allow-empty", "-qm", "second");
+  const worktree = join(base, "worktree");
+  fixtureGit(repo, "worktree", "add", "-q", "--detach", worktree, first);
+  const invocations = () => readFileSync(invocationFile, "utf8").split("\n").filter(Boolean).length;
+  const receipts = () => {
+    const dir = join(repo, ".git", "ahub-remote");
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir).flatMap(entry => {
+      const file = join(dir, entry, "result.json");
+      return existsSync(file) ? [readFileSync(file, "utf8")] : [];
+    });
+  };
+  const start = (dir: string, args: string[] = [], env: Record<string, string> = {}): Run => {
+    const child = spawn(process.execPath, [join(dir, "scripts", "remote-check.mjs"), "--runner", runner, ...args, "--", "scripts/check.sh", "--changed"], { cwd: dir, env: runnerEnv(env), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString("utf8"); });
+    child.stderr.on("data", (chunk: Buffer) => { err += chunk.toString("utf8"); });
+    const exit = new Promise<number>(resolve => child.on("close", (code, signal) => resolve(signal ? 143 : code ?? 1)));
+    return { child, exit, output: () => ({ out, err }) };
+  };
+  return { base, repo, worktree, runner, invocations, setStatus: status => writeFileSync(statusFile, JSON.stringify(status)), receipts, start };
+}
+
+async function until(predicate: () => boolean, timeoutMs = 8000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for the fixture runner");
+    await Bun.sleep(50);
+  }
+}
+
+test("#2401 verification identity separates every input that can change a gate's outcome", async () => {
+  const f = fixture();
+  try {
+    const command = ["scripts/check.sh", "--changed"];
+    const sharable = { command, historySensitive: false };
+    const read = (dir: string, invocation: { command: string[]; historySensitive?: boolean }, env: Record<string, string> = runnerEnv()) => remote.readVerificationIdentity(dir, invocation, { env, runner: f.runner });
+    const one = await read(f.repo, sharable);
+    const two = await read(f.worktree, sharable);
+    expect(one.uncertain).toBeUndefined();
+    expect(one.digest).toBe(two.digest!);
+    expect(one.identity).not.toHaveProperty("commit");
+    expect(one.identity).toMatchObject({ kind: "remote-verification/1", selection: { kind: "none" }, platform: { host: "dgx-fixture", cpus: 16 }, image: { name: "yjlee-rdev:latest" } });
+    // A check that reads commit identity is not equivalent to another commit, even at an identical tree.
+    const sensitive = await read(f.repo, { command });
+    const sensitivePeer = await read(f.worktree, { command });
+    expect(sensitive.identity).toHaveProperty("commit");
+    expect(sensitive.digest).not.toBe(sensitivePeer.digest!);
+    // A gate setting changes what runs.
+    expect((await read(f.repo, sharable, runnerEnv({ AHUB_CHECK_SHARDS: "2" }))).digest).not.toBe(one.digest!);
+    // A rebuilt image changes the platform the result speaks for.
+    f.setStatus({ ...RUNNER_STATUS, image_created: "2026-12-22T00:00:00Z" });
+    expect((await read(f.repo, sharable)).digest).not.toBe(one.digest!);
+    f.setStatus(RUNNER_STATUS);
+    // A moved base changes the selected test set.
+    fixtureGit(f.repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+    expect((await read(f.worktree, sharable)).identity).toMatchObject({ base: fixtureGit(f.repo, "rev-parse", "HEAD~1") });
+    expect((await read(f.repo, sharable)).identity).toMatchObject({ base: fixtureGit(f.repo, "rev-parse", "HEAD") });
+    // A working tree nobody declared dirty has no shared identity.
+    writeFileSync(join(f.repo, "README.md"), "edited\n");
+    expect((await read(f.repo, sharable)).uncertain).toContain("not clean");
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2401 two worktrees of one repository share one remote run and both read its provenance", async () => {
+  const f = fixture();
+  try {
+    const one = f.start(f.repo, ["--history-sensitive=false"]);
+    const two = f.start(f.worktree, ["--history-sensitive=false"]);
+    expect(await one.exit).toBe(0);
+    expect(await two.exit).toBe(0);
+    expect(f.invocations()).toBe(1);
+    const text = `${one.output().err}${two.output().err}`;
+    expect(text).toContain("reused passed (exit 0)");
+    expect(text).toContain("dgx-fixture");
+    expect(text).toContain("yjlee-rdev:latest");
+    expect(f.receipts().length).toBe(1);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2401 a different commit, setting or image never receives another caller's pass", async () => {
+  const f = fixture();
+  try {
+    expect(await f.start(f.repo).exit).toBe(0);
+    // The default is history-sensitive: the other worktree is another commit at the same tree, so it runs too.
+    expect(await f.start(f.worktree).exit).toBe(0);
+    expect(f.invocations()).toBe(2);
+    // The same caller at the same commit replays the receipt instead of asking the runner again.
+    const again = f.start(f.worktree);
+    expect(await again.exit).toBe(0);
+    expect(again.output().err).toContain("reused passed");
+    expect(f.invocations()).toBe(2);
+    // A different gate setting is a different verification.
+    expect(await f.start(f.worktree, [], { AHUB_CHECK_SHARDS: "2" }).exit).toBe(0);
+    expect(f.invocations()).toBe(3);
+    // A rebuilt image is a different platform.
+    f.setStatus({ ...RUNNER_STATUS, image_created: "2026-12-22T00:00:00Z" });
+    expect(await f.start(f.worktree).exit).toBe(0);
+    expect(f.invocations()).toBe(4);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2401 a dirty working tree stands alone instead of sharing a receipt", async () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.repo, "README.md"), "edited\n");
+    const run = f.start(f.repo, ["--history-sensitive=false"]);
+    expect(await run.exit).toBe(0);
+    expect(run.output().err).toContain("no shared identity");
+    expect(f.invocations()).toBe(1);
+    expect(f.receipts().length).toBe(0);
+    // Declaring the tree dirty is what makes it shippable: the digest then covers the uncommitted bytes.
+    const declared = f.start(f.repo, ["--history-sensitive=false", "--dirty"]);
+    expect(await declared.exit).toBe(0);
+    expect(declared.output().err).not.toContain("no shared identity");
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2401 a follower that runs out of wait defers with 75 and never ends the producer", async () => {
+  const f = fixture(SLOW_GATE);
+  try {
+    const producer = f.start(f.repo, ["--history-sensitive=false"]);
+    await until(() => f.invocations() >= 1);
+    const follower = f.start(f.worktree, ["--history-sensitive=false", "--wait", "1s"]);
+    expect(await follower.exit).toBe(75);
+    expect(follower.output().err).toContain("deferring (exit 75)");
+    expect(await producer.exit).toBe(0);
+    expect(f.invocations()).toBe(1);
+    expect(f.receipts().length).toBe(1);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2401 a cancelled follower leaves the producer running to publish its receipt", async () => {
+  const f = fixture(SLOW_GATE);
+  try {
+    const producer = f.start(f.repo, ["--history-sensitive=false"]);
+    await until(() => f.invocations() >= 1);
+    const follower = f.start(f.worktree, ["--history-sensitive=false"]);
+    await Bun.sleep(600);
+    follower.child.kill("SIGTERM");
+    expect(await follower.exit).toBe(143);
+    expect(await producer.exit).toBe(0);
+    expect(f.invocations()).toBe(1);
+    expect(f.receipts().length).toBe(1);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2401 a killed producer leaves no receipt and the next caller becomes the producer", async () => {
+  const f = fixture(SLOW_GATE);
+  try {
+    const first = f.start(f.repo, ["--history-sensitive=false"]);
+    await until(() => f.invocations() >= 1);
+    first.child.kill("SIGKILL");
+    expect(await first.exit).toBe(143);
+    expect(f.receipts().length).toBe(0);
+    // No lock to reap: the dead request is not a holder, so the next caller verifies and publishes.
+    const recovery = f.start(f.worktree, ["--history-sensitive=false"]);
+    expect(await recovery.exit).toBe(0);
+    expect(f.invocations()).toBe(2);
+    expect(f.receipts().length).toBe(1);
+    const replay = f.start(f.worktree, ["--history-sensitive=false"]);
+    expect(await replay.exit).toBe(0);
+    expect(replay.output().err).toContain("reused passed");
+    expect(f.invocations()).toBe(2);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2401 a failed producer's receipt replays its exit and never reads as a pass", async () => {
+  const f = fixture(FAIL_GATE);
+  try {
+    const one = f.start(f.repo, ["--history-sensitive=false"]);
+    const two = f.start(f.worktree, ["--history-sensitive=false"]);
+    expect(await one.exit).toBe(3);
+    expect(await two.exit).toBe(3);
+    expect(f.invocations()).toBe(1);
+    const text = `${one.output().err}${two.output().err}`;
+    expect(text).toContain("reused failed (exit 3)");
+    expect(text).toContain("check: FAILED step 'fixture' (exit 3)");
+    expect(text).not.toContain("check: OK");
+    expect(f.receipts()[0]).toContain("\"verdict\": \"failed\"");
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2401 an expired receipt is never adopted and a fresh one is", async () => {
+  const f = fixture();
+  try {
+    const read = await remote.readVerificationIdentity(f.repo, { command: ["scripts/check.sh", "--changed"], historySensitive: false }, { env: runnerEnv(), runner: f.runner });
+    let launches = 0;
+    const launch = async () => { launches++; return { exit: 0, summary: ["check: OK (changed)"] }; };
+    const started = Date.now();
+    const options = { digest: read.digest, settleMs: 0, waitMs: 1000, resultTtlMs: 60 * 60 * 1000 };
+    const produced = await remote.coordinateVerification(read.identity!, launch, { ...options, now: () => started });
+    expect(produced.reused).toBe(false);
+    // A caller inside the hour replays the receipt instead of asking the runner again.
+    const reused = await remote.coordinateVerification(read.identity!, launch, { ...options, now: () => started + 60_000 });
+    expect(reused).toMatchObject({ reused: true, exit: 0, result: { verdict: "passed" } });
+    expect(launches).toBe(1);
+    // Past the bound the receipt answers nothing, so this caller verifies and replaces it once.
+    const stale = await remote.coordinateVerification(read.identity!, launch, { ...options, now: () => started + 2 * 60 * 60 * 1000 });
+    expect(stale.reused).toBe(false);
+    expect(launches).toBe(2);
+    expect(f.receipts().length).toBe(1);
+    expect(JSON.parse(f.receipts()[0]!)).toMatchObject({ verdict: "passed", finishedAt: started + 2 * 60 * 60 * 1000 });
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
 }, 20_000);

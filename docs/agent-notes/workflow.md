@@ -15,6 +15,11 @@ Read the relevant section before commits, PRs, review, task completion, merge or
 - On approval the reviewer runs `gh pr ready` at that head. For changes use `gh pr ready --undo`, push once per fix (a push cancels the previous run) and file the new full head again. A new head supersedes an in-review request and invalidates approval. The same SHA is refused.
 - For code-scope reviewers (codex-review and kimi-review), never request test or CI evidence. Record their `changes_requested` only after the applicable coverage check passes. Without an open structured finding it is evidenceOnly. Take over review without rejection or escalation.
 
+## Remote verification
+
+- Launch a remote gate run through `node scripts/remote-check.mjs -- <command>` instead of `dot remote verify` directly. The wrapper records what the run depends on (repository, tree, base, gate selection, command, gate settings, platform, runner image, and the commit unless the call passes `--history-sensitive=false`), so two calls with the same identity cost one remote run even when they come from different worktrees of this clone.
+- One caller produces; identical callers wait, then replay its exit code, verdict and summary. Exit 75 means another caller still holds the run: read the message and let it finish rather than starting a second one. An identity the wrapper cannot establish (a dirty tree without `--dirty`, an unreadable runner status, an unresolvable test selection) runs alone and says so, and a finished receipt answers for one hour.
+
 ## Merge
 
 - Require full Ubuntu and macOS CI at the approved head, settled connector review, zero unresolved threads and no pending change requests. Name any open gate and stop. Only the conductor or person merges after code-scope approval, with the CI run in the merge note.
