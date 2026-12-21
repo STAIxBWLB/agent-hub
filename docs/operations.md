@@ -4744,15 +4744,15 @@ bootstrap floor is raised for runtime selection. Tests of the updated resolver
 are not receipts from those older published binaries.
 
 After a confirmed new startup, a separate, rate-limited maintenance worker keeps
-the newest three source captures per version plus every registered runtime, live
-manager runtime and retained recovery reference. Metadata snapshots and atomic
+the newest three captures per version and runtime kind (source or compiled),
+plus every registered runtime, live manager runtime and retained recovery reference. Metadata snapshots and atomic
 quarantine use short registry writer transactions. Only removal candidates are
 hashed; package verification and recursive deletion run outside that lock and
 outside the startup result. Active recovery, uncertain owners, exhausted
 inventory budgets or an unreadable/incomplete inventory defer deletion.
-Only verified versioned `source-<digest>` directories are eligible;
-registry installs, unversioned coordinator sources, unknown layouts and symlinks
-remain. Reserved `.runtime-prune-*` quarantine paths cannot launch a managed
+Eligible captures are verified versioned `source-<digest>` directories and
+`executable-<digest>` files. Registry installs, unversioned coordinator sources,
+unknown layouts and symlinks remain. Reserved `.runtime-prune-*` quarantine paths cannot launch a managed
 runtime. Changed or unknown quarantined contents remain undeleted for inspection.
 Admission is home-wide, at most once per hour with at most three removals per
 run. A start while a recovery hold exists (or cannot be read) schedules no pass;
@@ -4787,7 +4787,7 @@ record/capture requires inspection or restoration.
 Archiving the record deliberately resets first-use selection; archived copies
 are not active pruning references.
 
-Entries the worker never touches (bare coordinator sources, registry installs, unknown layouts) are the person's to inspect and remove (#1781). `ahub releases list [--json]` classifies each entry under `$AGENTHUB_HOME/releases` as `capture`, `coordinator-source`, `registry-install` or `unknown`, with version, digest, size and what refers to it: a registered project's `runtime.json`, a recovery receipt, the live manager, a running process or the CLI itself. `ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]` previews the removable set and removes nothing without `--apply`. An entry changed within the last hour is kept unless `--older-than 0` is given, because an upgrade or a stage writes its source before its receipt or `runtime.json` exists. With `--apply`, every entry is rechecked immediately before it moves, under the registry writer lock the worker uses, and then removed through a reserved `.runtime-prune-` quarantine name. It reads references through the worker's own observation, so an unreadable registry, project state directory, recovery directory or process table keeps every entry and prints the cause and the next step; `unknown` entries and symlinks are listed and never removed, and a legacy install that holds one (a leftover `.runtime-prune-*` quarantine, a symlinked source, a referenced capture) is kept whole. Each entry's identity and children are compared again under the lock against the listing, so an entry that changed since `list` is skipped. If deleting a quarantined entry fails, the command names the `releases/.runtime-prune-*` path and `ahub doctor` reports it; delete it by hand. Both commands are the person's own: an agent session is refused.
+Entries the worker never touches (bare coordinator sources, registry installs, unknown layouts) are the person's to inspect and remove (#1781). `ahub releases list [--json]` classifies each entry under `$AGENTHUB_HOME/releases` as `capture` (source directory or executable file), `coordinator-source`, `registry-install` or `unknown`, with version, digest, size and what refers to it: a registered project's `runtime.json`, a recovery receipt, the live manager, a running process or the CLI itself. `ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]` previews the removable set and removes nothing without `--apply`. An entry changed within the last hour is kept unless `--older-than 0` is given, because an upgrade or a stage writes its source before its receipt or `runtime.json` exists. With `--apply`, every entry is rechecked immediately before it moves, under the registry writer lock the worker uses, and then removed through a reserved `.runtime-prune-` quarantine name. It reads references through the worker's own observation, so an unreadable registry, project state directory, recovery directory or process table keeps every entry and prints the cause and the next step; `unknown` entries and symlinks are listed and never removed, and a legacy install that holds one (a leftover `.runtime-prune-*` quarantine, a symlinked source, a referenced capture) is kept whole. Executable captures must match their SHA-256 filename. Each entry's identity and layout are compared again under the lock, so a changed entry is skipped. If deleting a quarantined entry fails, the command names the `releases/.runtime-prune-*` path and `ahub doctor` reports it; delete it by hand. Both commands are the person's own: an agent session is refused.
 
 A scoped upgrade leaves the global CLI and shared Claude plugin unchanged.
 Update the CLI separately with `asuite update ahub` for Suite, `dot ai family update ahub` for dotfiles or `bun add --global @staix/agent-hub@<version>` for standalone Bun.

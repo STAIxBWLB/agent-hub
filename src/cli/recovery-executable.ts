@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readSync, unlinkSync, writeSync, type Stats } from "node:fs";
 import { dirname, join } from "node:path";
 
 export interface ExecutableRuntimeIdentity {
@@ -11,14 +11,19 @@ export interface ExecutableRuntimeIdentity {
 const FILE_PERMISSIONS = 0o7777;
 const EXECUTABLE_CHUNK = 1024 * 1024;
 
+export function executableRuntimeMetadata(info: Stats | undefined): Omit<ExecutableRuntimeIdentity, "digest"> | undefined {
+  if (!info?.isFile() || !Number.isSafeInteger(info.size) || info.size <= 0) return;
+  const mode = info.mode & FILE_PERMISSIONS;
+  if ((mode & constants.S_IXUSR) === 0 || mode > 0o777) return;
+  return { mode, size: info.size };
+}
+
 function executableBytes(file: string, write?: (bytes: Buffer) => void): ExecutableRuntimeIdentity {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const initial = fstatSync(fd);
-    const mode = initial.mode & FILE_PERMISSIONS;
-    if (!initial.isFile() || !Number.isSafeInteger(initial.size) || initial.size <= 0
-      || (mode & constants.S_IXUSR) === 0 || mode > 0o777)
-      throw new Error("compiled runtime must be a nonempty regular executable without special mode bits");
+    const identity = executableRuntimeMetadata(initial);
+    if (!identity) throw new Error("compiled runtime must be a nonempty regular executable without special mode bits");
     const hash = createHash("sha256");
     const buffer = Buffer.allocUnsafe(Math.min(initial.size, EXECUTABLE_CHUNK));
     for (let offset = 0; offset < initial.size;) {
@@ -33,7 +38,7 @@ function executableBytes(file: string, write?: (bytes: Buffer) => void): Executa
     if (!named.isFile() || named.dev !== initial.dev || named.ino !== initial.ino || named.size !== initial.size
       || named.mode !== initial.mode || named.mtimeMs !== initial.mtimeMs || named.ctimeMs !== initial.ctimeMs)
       throw new Error("compiled runtime changed during verification");
-    return { digest: hash.digest("hex"), mode, size: initial.size };
+    return { digest: hash.digest("hex"), ...identity };
   } finally {
     closeSync(fd);
   }

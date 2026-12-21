@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { currentRuntimeRoot } from "../cli/self-command.ts";
+import { inspectExecutableRuntime } from "../cli/recovery-executable.ts";
 import { realPath } from "./project.ts";
 import type { Registry } from "./registry.ts";
-import { observeRuntimeReferences, openRuntimeRegistry, underRuntimeReferences, type RuntimeReferences } from "./runtime-capture-prune.ts";
+import { isExecutableCapture, observeRuntimeReferences, openRuntimeRegistry, runtimeCaptureName, underRuntimeReferences, type RuntimeReferences } from "./runtime-capture-prune.ts";
 
 /** #1781: what lives under `$AGENTHUB_HOME/releases`, who refers to it, and the explicit removal of what nothing refers to. */
 export const RELEASE_KINDS = ["capture", "coordinator-source", "registry-install"] as const;
@@ -80,10 +82,11 @@ function scan(home: string): Raw[] {
     const installed = children.includes("verified.json") || children.includes("node_modules");
     const held: string[] = [];
     for (const child of children) {
-      const childPath = join(path, child), childInfo = lstatSync(childPath), match = SOURCE.exec(child);
+      const childPath = join(path, child), childInfo = lstatSync(childPath), match = runtimeCaptureName(child);
       if (match) {
-        if (childInfo.isSymbolicLink() || !childInfo.isDirectory()) add(childPath, `${name}/${child}`, "unknown", name, null, "a symlink is never followed");
-        else { add(childPath, `${name}/${child}`, "capture", name, match[1]!); held.push(child); }
+        const valid = match.kind === "executable" ? isExecutableCapture(childInfo) : childInfo.isDirectory();
+        if (!valid) add(childPath, `${name}/${child}`, "unknown", name, null, childInfo.isSymbolicLink() ? "a symlink is never followed" : "unrecognized capture layout");
+        else { add(childPath, `${name}/${child}`, "capture", name, match.digest); held.push(child); }
       } else if (child === "registry") {
         if (childInfo.isSymbolicLink() || !childInfo.isDirectory()) add(childPath, `${name}/${child}`, "unknown", name, null, "a symlink is never followed");
         else add(childPath, `${name}/${child}`, "registry-install", name, null);
@@ -128,12 +131,12 @@ export function listReleases(homeInput: string, deps: InventoryDeps = {}): Relea
     try { table = (deps.processTable ?? readProcessTable)(); }
     catch (error) { cause = `references could not be read completely: ${(error as Error).message}`; next = "check that ps works for this user, then run the command again"; }
   }
-  const executing = deps.executingRoot ?? resolve(import.meta.dir, "../..");
+  const executing = deps.executingRoot ?? currentRuntimeRoot(resolve(import.meta.dir, "../.."));
   const entries = rows.map((row): ReleaseEntry => {
     const referencedBy = holders(row, references, table, executing);
     let bytes = 0, newest = row.info.mtimeMs, kept: string | undefined = row.note, children: string[] = [];
     try { const measured = measure(row.path); bytes = measured.bytes; newest = measured.newest; } catch (error) { kept ??= `size unreadable: ${(error as Error).message}`; }
-    try { children = readdirSync(row.path).sort(); } catch (error) { kept ??= `entries unreadable: ${(error as Error).message}`; }
+    if (row.info.isDirectory()) try { children = readdirSync(row.path).sort(); } catch (error) { kept ??= `entries unreadable: ${(error as Error).message}`; }
     if (row.kind === "unknown") kept ??= "unknown layout";
     else if (cause) kept ??= cause;
     else if (referencedBy.length) kept ??= `referenced by ${referencedBy.join(", ")}`;
@@ -180,13 +183,20 @@ export function pruneReleases(homeInput: string, options: PruneOptions, deps: In
         // #2245: applying is Console authority, which never carries `skipProcessTable`, so the removal proof always reads the table the preview skipped.
         const table = (deps.processTable ?? readProcessTable)();
         const row: Raw = { path: entry.path, name: entry.name, kind: entry.kind, version: entry.version, digest: entry.digest, info: lstatSync(entry.path) };
-        const now = holders(row, fresh, table, deps.executingRoot ?? resolve(import.meta.dir, "../.."));
+        const now = holders(row, fresh, table, deps.executingRoot ?? currentRuntimeRoot(resolve(import.meta.dir, "../..")));
         if (now.length) { skip(`now referenced by ${now.join(", ")}`); continue; }
+        const executable = entry.kind === "capture" && runtimeCaptureName(basename(entry.path))?.kind === "executable";
+        if (executable && (!isExecutableCapture(row.info) || inspectExecutableRuntime(entry.path).digest !== entry.digest)) {
+          skip("the executable capture failed identity or digest verification"); continue;
+        }
         deps.beforeRecheck?.(entry);
         const staged = underRuntimeReferences(registry, fresh, () => {
           const info = lstatSync(entry.path);
-          if (info.isSymbolicLink() || !info.isDirectory() || info.dev !== entry.identity.dev || info.ino !== entry.identity.ino || info.mtimeMs !== entry.identity.mtimeMs
-            || JSON.stringify(readdirSync(entry.path).sort()) !== JSON.stringify(entry.children)) throw new Error("the entry changed since it was listed; list again");
+          const sameContents = executable
+            ? isExecutableCapture(info) && info.mode === row.info.mode && info.size === row.info.size && info.ctimeMs === row.info.ctimeMs
+            : info.isDirectory() && JSON.stringify(readdirSync(entry.path).sort()) === JSON.stringify(entry.children);
+          if (info.isSymbolicLink() || !sameContents || info.dev !== entry.identity.dev || info.ino !== entry.identity.ino || info.mtimeMs !== entry.identity.mtimeMs)
+            throw new Error("the entry changed since it was listed; list again");
           if (info.mtimeMs > Date.now() - (options.olderThanDays === undefined ? DEFAULT_MIN_AGE_MS : options.olderThanDays * 86_400_000)) throw new Error("the entry is newer than the age floor");
           if (realPath(entry.path) !== entry.path || !contains(releases, entry.path) || entry.path === releases) throw new Error("the entry does not resolve under the releases directory");
           const parent = resolve(entry.path, ".."), container = join(parent, `.runtime-prune-${randomUUID()}`);

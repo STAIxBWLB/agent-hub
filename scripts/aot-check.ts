@@ -165,6 +165,12 @@ async function fixture(dir: string, cli: string[], compiled: boolean) {
       const plan = JSON.parse(check(["restart", "--dry-run", "--json"]).out);
       if (plan.blockers.length || plan.projects.length !== 1 || plan.projects[0].blockers.length || !plan.sourceExecutable)
         throw new Error(`compiled restart could not plan the retained runtime: ${JSON.stringify(plan)}`);
+      const inventory = JSON.parse(check(["releases", "list", "--json"]).out) as {
+        complete: boolean; cause?: string; entries: { path: string; kind: string; removable: boolean; referencedBy: string[] }[];
+      };
+      const retained = inventory.entries.find(entry => entry.path === plan.sourceRoot);
+      if (!inventory.complete || retained?.kind !== "capture" || retained.removable || !retained.referencedBy.includes("project " + project))
+        throw new Error("release inventory did not protect the running compiled project: " + (inventory.cause ?? "retained executable not reported"));
       const operation = JSON.parse(check(["restart", "--yes", "--json"]).out);
       const until = Date.now() + 30_000;
       let progress: { phase?: string; error?: string } = {};

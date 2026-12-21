@@ -67,7 +67,8 @@ function copiedPruner(f: ReturnType<typeof fixture>, held: string, release: stri
   reexport("src/hub/project-runtime-state.ts", "readProjectRuntime, readProjectRuntimeReference, projectRuntimeFile", "../src/hub/project-runtime-state.ts");
   reexport("src/hub/registry.ts", "Registry, REGISTRY_DB_BUSY_TIMEOUT_MS", "../src/hub/registry.ts");
   reexport("src/hub/child-process.ts", "childEnv", "../src/hub/child-process.ts");
-  reexport("src/cli/self-command.ts", "isCompiledCli, selfCommand", "../src/cli/self-command.ts");
+  reexport("src/cli/self-command.ts", "currentRuntimeRoot, isCompiledCli, selfCommand", "../src/cli/self-command.ts");
+  reexport("src/cli/recovery-executable.ts", "executableRuntimeMetadata, inspectExecutableRuntime", "../src/cli/recovery-executable.ts");
   reexport("src/hub/recovery-store.ts", "anyRecoveryHold, retireOperation", "../src/hub/recovery-store.ts");
   put(coordinator, "src/cli/recovery-package.ts", `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
