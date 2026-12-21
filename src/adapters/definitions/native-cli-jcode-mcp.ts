@@ -148,14 +148,14 @@ export function readJcodeMcpServers(home: string): { servers: Record<string, unk
 }
 
 /** Where an extra server is defined (#2271): the Jcode home, the project's Jcode file, the root MCP file or the project Claude file. */
-export type McpSourceCategory = "home" | "project-jcode" | "root-mcp" | "project-claude";
+type McpSourceCategory = "home" | "project-jcode" | "root-mcp" | "project-claude";
 const SOURCES: readonly { category: McpSourceCategory; label: string; root: "home" | "cwd"; parts: string[] }[] = [
   { category: "home", label: "mcp.json (JCODE_HOME)", root: "home", parts: ["mcp.json"] },
   { category: "project-jcode", label: JCODE_MCP_FILE, root: "cwd", parts: [".jcode", "mcp.json"] },
   { category: "root-mcp", label: ".mcp.json", root: "cwd", parts: [".mcp.json"] },
   { category: "project-claude", label: ".claude/mcp.json", root: "cwd", parts: [".claude", "mcp.json"] },
 ];
-export const mcpSourceLabel = (category: McpSourceCategory): string => SOURCES.find(source => source.category === category)!.label;
+const mcpSourceLabel = (category: McpSourceCategory): string => SOURCES.find(source => source.category === category)!.label;
 export interface JcodeMcpInventory { servers: { name: string; sources: McpSourceCategory[] }[]; unreadable: McpSourceCategory[] }
 
 /** Every extra server with ALL the sources that define it, and each source that was unreadable or unsafe. Names only, read-only. */
