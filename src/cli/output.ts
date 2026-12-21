@@ -12,7 +12,7 @@ import { boardColumns, type BoardPeerInput } from "../ui/task-board.ts";
 import { peerStyle } from "../ui/peer-palette.ts";
 import { cells, TABLES, table, fitLine, wrap, duration, relative, plural, terminalText, initialConsoleState, stateTone, Report as LayoutReport, type EvidenceRead, type MarkerName, type Span, type Tone } from "./console-state.ts";
 import { taskProgress } from "../ui/task-progress.ts";
-import { backendLabel, memorySyncLine, reviewInputHealthLine, roomsUnavailableLine } from "./status-lines.ts";
+import { backendLabel, memorySyncLine, permissionLine, reviewInputHealthLine, roomsUnavailableLine } from "./status-lines.ts";
 import { ownerIsolationText } from "./role-holders.ts";
 import { schedulePeriodText, scheduleWhen } from "../hub/schedules.ts";
 import { formatReport, formatTaskReport, type Report, type TaskReport } from "../hub/report.ts";
@@ -37,6 +37,7 @@ export interface StatusOutput {
   roomsOpening?: boolean;
   controlWriteTiming?: { active: number; slowRequests: number; blockedLoopSamples: number; droppedActive: number; droppedRecent: number; droppedLogs: number; droppedSpans?: number; droppedMetadata?: number; expiredRequests?: number };
   specs?: SpecsStatus & { missingBlockHint?: boolean };
+  specsUnavailable?: string;
   queueBackpressure?: QueueBackpressureStatus;
   /** Unresolved failed delivery counts, absent when an older hub or storage cannot answer. */
   deliveryFailures?: Record<string, number>;
@@ -304,7 +305,8 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     out.push(...lines(`control writes: active ${timing.active}, slow ${timing.slowRequests}, loop delays ${timing.blockedLoopSamples}, dropped ${timing.droppedActive + timing.droppedLogs + (timing.droppedSpans ?? 0) + (timing.droppedMetadata ?? 0)}, expired ${timing.expiredRequests ?? 0}; timings in hub.log`, columns, timing.slowRequests || timing.blockedLoopSamples ? "attention" : undefined));
   }
   const specs = data.specs;
-  if (specs && [specs.specCount, specs.documents, specs.errors, specs.stale].every(value => Number.isSafeInteger(value) && value >= 0)
+  if (typeof data.specsUnavailable === "string" && data.specsUnavailable) out.push(...detail("specs", data.specsUnavailable, columns, "attention"));
+  else if (specs && [specs.specCount, specs.documents, specs.errors, specs.stale].every(value => Number.isSafeInteger(value) && value >= 0)
     && (specs.specCount > 0 || specs.documents > 0 || specs.errors > 0)) {
     out.push(...lines(`specs: ${specs.specCount} (errors ${specs.errors}, stale ${specs.stale})`, columns, specs.errors || specs.stale ? "attention" : undefined));
     if (specs.truncated) out.push(...lines("specs: report truncated; narrow specs.roots and run ahub specs check", columns, "attention"));
@@ -416,7 +418,7 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     if (actionPolicy?.note) out.push(...detail(`${id} action policy`, actionPolicy.note, columns, actionPolicy.enforceable ? "muted" : "attention"));
     if (typeof p.reviewerUnavailable === "string" && p.reviewerUnavailable) out.push(...detail("reviewer", flat(p.reviewerUnavailable), columns, "failure")); // #722: the cause class, never a path
     if (p.ownerIsolationNote) out.push(...detail("owner isolation", p.ownerIsolationNote, columns, "attention"));
-    if (p.permissionNote) out.push(...detail("permission", p.permissionNote, columns, "muted"));
+    if (p.permissionNote || p.permissionSource) out.push(...detail("permission", permissionLine(p), columns, "muted"));
     if (typeof p.preset?.id === "string" && (p.preset.status === "verified" || p.preset.status === "untested")) out.push(...detail("preset", `${p.preset.id} (${p.preset.status})`, columns, p.preset.status === "verified" ? "muted" : "attention")); // #1809
     if (typeof p.statusNotice?.message === "string" && p.statusNotice.message) out.push(...detail("status notice", p.statusNotice.message, columns, "attention"));
     if (p.refusedHello && typeof p.refusedHello.at === "number") out.push(...detail("refused hello", `${refusedHelloText(p.refusedHello)}; the owned launch is serving, so ${id} is not detached`, columns, "attention")); // #1795
@@ -546,7 +548,8 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
   if (data.planner) hub.push(["planner", `${data.planner.peers?.join(", ") || "nobody"} (${data.planner.source ?? "unknown"})`]);
   if (data.memoryProfile) hub.push(["memory", `${data.memoryProfile.profile === "generation" ? `generation ${data.memoryProfile.generation?.slice(0, 8) ?? "unknown"}` : data.memoryProfile.profile ?? "unbound"}; ${data.memoryProfile.state ?? "unknown"}`]);
   const specs = data.specs;
-  if (specs && [specs.specCount, specs.documents, specs.errors, specs.stale].every(value => Number.isSafeInteger(value) && value >= 0) && (specs.specCount > 0 || specs.documents > 0 || specs.errors > 0)) hub.push(["specs", `${specs.specCount} (errors ${specs.errors}, stale ${specs.stale})`]);
+  if (typeof data.specsUnavailable === "string" && data.specsUnavailable) hub.push(["specs", data.specsUnavailable]);
+  else if (specs && [specs.specCount, specs.documents, specs.errors, specs.stale].every(value => Number.isSafeInteger(value) && value >= 0) && (specs.specCount > 0 || specs.documents > 0 || specs.errors > 0)) hub.push(["specs", `${specs.specCount} (errors ${specs.errors}, stale ${specs.stale})`]);
   const outside = (data.agentDrift ?? []).filter(row => row.state !== "refused");
   if (outside.length) hub.push(["agent CLIs", `${outside.length} outside the verified version, already accepted (ahub agents)`]);
   if (data.schedules?.length) hub.push(["schedules", plural(data.schedules.length, "schedule")]);
@@ -566,6 +569,8 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
     if (p.flowRoles) facts.push(["flow roles", p.flowRoles.join(", ") || "none"]);
     if (Array.isArray(p.capableRoles)) facts.push(["capable roles", p.capableRoles.join(", ") || "none"]);
     if (p.catalogRoles && Array.isArray(p.catalogRoles.value) && p.catalogRoles.value.length) facts.push(["catalog roles", p.catalogRoles.value.join(", ")]);
+    // #2339: the same declared reading the full view names, so the terse view cannot state a different boundary.
+    if (p.permissionNote || p.permissionSource) facts.push(["permission", permissionLine(p)]);
     if (typeof p.oldestQueuedAt === "number") facts.push(["oldest queued", relative(p.oldestQueuedAt, now)]);
     // #2274 AC1: the turn's clock beside its last observed activity, and its approval wait, so an operator reads a long active turn apart from a silent one.
     if (typeof p.turnStartedAt === "number") facts.push(["active turn", turnProgressText(p, now)]);

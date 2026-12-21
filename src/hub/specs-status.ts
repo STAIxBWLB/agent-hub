@@ -17,7 +17,7 @@ export function specsStatusFields(reply: SpecStatusReply, hintShown: boolean): S
   return { specs: { ...reply.status, ...(missingBlockHint ? { missingBlockHint: true } : {}) } };
 }
 
-/** One sentence for a caller whose inspection did not happen; the CLI text view has no line for it, the JSON does. */
+/** One sentence for CLI text and JSON when a caller cannot get a spec inspection. */
 export function specsUnavailableText(reason: SpecsUnavailableReason): string {
   switch (reason) {
     case "busy": return "another specs inspection is running; run ahub status again";

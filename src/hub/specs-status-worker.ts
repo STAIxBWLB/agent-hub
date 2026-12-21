@@ -8,10 +8,13 @@ import { SpecTaskInspector, type SpecsStatus } from "./specs-task.ts";
 type SpecStatusRequest = { root: string; config: SpecsConfig; generation: number };
 export type SpecStatusReply = { status: SpecsStatus | undefined; missingBlock: boolean | undefined };
 export type SpecStatusUnavailable = "busy" | "timeout" | "failed" | "stopping";
-type SpecStatusOutcome = { ok: true; reply: SpecStatusReply } | { ok: false; reason: SpecStatusUnavailable };
+type FailureCause = "spawn" | "worker-error" | "worker-exit" | "unexpected-output" | "invalid-reply" | "listener-setup";
+type SpecStatusOutcome = { ok: true; reply: SpecStatusReply }
+  | { ok: false; reason: "failed"; cause: FailureCause }
+  | { ok: false; reason: Exclude<SpecStatusUnavailable, "failed"> };
 
 /** The caller's binding: false once the socket, the hub, the request or the config generation it read has changed. */
-interface SpecStatusBinding { current: () => boolean }
+interface SpecStatusBinding { current: () => boolean; signal?: AbortSignal }
 
 export interface SpecsStatusRunner {
   status(request: SpecStatusRequest, bind: SpecStatusBinding): Promise<SpecStatusOutcome>;
@@ -49,9 +52,9 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
   const reclaimers = new Set<(outcome: SpecStatusOutcome) => void>();
   const live = new Map<Worker, Promise<void>>();
 
-  type Job = { request: SpecStatusRequest; bind: SpecStatusBinding; resolve: (outcome: SpecStatusOutcome) => void };
+  type Job = { request: SpecStatusRequest; bind: SpecStatusBinding; resolve: (outcome: SpecStatusOutcome) => void; leaveQueue?: () => void };
 
-  const inspect = (request: SpecStatusRequest): Promise<SpecStatusOutcome> => new Promise<SpecStatusOutcome>(resolve => {
+  const inspect = (request: SpecStatusRequest, signal?: AbortSignal): Promise<SpecStatusOutcome> => new Promise<SpecStatusOutcome>(resolve => {
     const id = ++sequence;
     let settled = false, worker: Worker | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -60,40 +63,47 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
       settled = true;
       reclaimers.delete(settle);
       if (timer !== undefined) clearTimeout(timer);
-      void worker?.terminate();
-      resolve(outcome);
+      signal?.removeEventListener("abort", cancel);
+      const exit = worker && live.get(worker);
+      void worker?.terminate().catch(() => { /* The exit event, not the termination request, releases capacity. */ });
+      if (exit) void exit.then(() => resolve(outcome));
+      else resolve(outcome);
     };
+    const cancel = () => settle(STOPPING);
+    const fail = (cause: FailureCause) => settle({ ok: false, reason: "failed", cause });
     reclaimers.add(settle);
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener("abort", cancel, { once: true });
     const env = workerEnvironment();
     try {
       worker = new Worker(new URL("./specs-status-worker.js", import.meta.url), {
         env, execArgv: [], stdout: true, stderr: true,
         workerData: { id, root: request.root, config: request.config, env: Object.keys(env).sort(), ...(options.gate ? { gate: options.gate } : {}) } satisfies SpecsStatusWorkerData,
       });
-    } catch { return settle({ ok: false, reason: "failed" }); }
+    } catch { return fail("spawn"); }
     const started = worker;
     live.set(started, new Promise<void>(done => started.once("exit", () => { live.delete(started); done(); })));
-    started.on("error", () => settle({ ok: false, reason: "failed" }));
-    started.on("exit", () => settle({ ok: false, reason: "failed" }));
+    started.on("error", () => fail("worker-error"));
+    started.on("exit", () => fail("worker-exit"));
     try {
       // Never inherit or forward worker output: one inspection writes nothing, so any output invalidates the reply.
-      started.stdout?.on("data", () => settle({ ok: false, reason: "failed" }));
-      started.stderr?.on("data", () => settle({ ok: false, reason: "failed" }));
+      started.stdout?.on("data", () => fail("unexpected-output"));
+      started.stderr?.on("data", () => fail("unexpected-output"));
       started.on("message", (message: unknown) => {
-        if (!message || typeof message !== "object" || Array.isArray(message)) return settle({ ok: false, reason: "failed" });
+        if (!message || typeof message !== "object" || Array.isArray(message)) return fail("invalid-reply");
         const reply = message as Record<string, unknown>;
-        if (Object.keys(reply).sort().join() !== "id,missingBlock,status" || reply.id !== id) return settle({ ok: false, reason: "failed" });
-        if (!isSpecsStatus(reply.status) || !(reply.missingBlock === null || typeof reply.missingBlock === "boolean")) return settle({ ok: false, reason: "failed" });
+        if (Object.keys(reply).sort().join() !== "id,missingBlock,status" || reply.id !== id) return fail("invalid-reply");
+        if (!isSpecsStatus(reply.status) || !(reply.missingBlock === null || typeof reply.missingBlock === "boolean")) return fail("invalid-reply");
         settle({ ok: true, reply: { status: reply.status === null ? undefined : reply.status, missingBlock: reply.missingBlock === null ? undefined : reply.missingBlock } });
       });
-    } catch { return settle({ ok: false, reason: "failed" }); } // Return ownership even if runtime stream setup failed.
+    } catch { return fail("listener-setup"); } // Return ownership even if runtime stream setup failed.
     timer = setTimeout(() => settle({ ok: false, reason: "timeout" }), hardTimeoutMs);
   });
 
   const run = (job: Job) => {
     running = job;
     void (async () => {
-      const outcome = stopping || !job.bind.current() ? STOPPING : await inspect(job.request);
+      const outcome = stopping || !job.bind.current() ? STOPPING : await inspect(job.request, job.bind.signal);
       const released = running === job;
       if (released) advance();
       job.resolve(outcome);
@@ -105,18 +115,26 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
     const next = queued;
     queued = undefined;
     if (!next) return;
+    next.leaveQueue?.();
     if (stopping || !next.bind.current()) return void next.resolve(STOPPING);
     run(next);
   };
 
   return {
     status(request, bind) {
-      if (stopping || !bind.current()) return Promise.resolve(STOPPING);
+      if (stopping || bind.signal?.aborted || !bind.current()) return Promise.resolve(STOPPING);
       return new Promise<SpecStatusOutcome>(resolve => {
         const job: Job = { request, bind, resolve };
         if (!running) return run(job);
         if (queued) return resolve({ ok: false, reason: "busy" });
         queued = job;
+        const cancel = () => {
+          if (queued !== job) return;
+          queued = undefined;
+          resolve(STOPPING);
+        };
+        bind.signal?.addEventListener("abort", cancel, { once: true });
+        job.leaveQueue = () => bind.signal?.removeEventListener("abort", cancel);
       });
     },
     stop() {
@@ -125,6 +143,7 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
       const job = running; running = undefined;
       const next = queued; queued = undefined;
       job?.resolve(STOPPING);
+      next?.leaveQueue?.();
       next?.resolve(STOPPING);
       for (const settle of [...reclaimers]) settle(STOPPING);
       const workers = [...live.entries()];
@@ -149,9 +168,11 @@ function prepareSpecsStatusWorker(root: string, config: SpecsConfig): SpecStatus
 
 function workerEnvironment(): Record<string, string> {
   // `env: {}` replaces the worker's whole process.env, and the inspection shells out to git, which needs these to resolve
-  // a binary, a data home and its configuration. Nothing else from the host's environment is inherited.
+  // a binary, a data home and its configuration. Do not project repository redirection,
+  // per-command config injection or tracing. The read uses the same safe Git options as the in-process inspector.
   const env: Record<string, string> = {};
-  for (const key of ["HOME", "PATH"]) {
+  for (const key of ["HOME", "PATH", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
+    "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ"]) {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
   }

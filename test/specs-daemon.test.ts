@@ -11,6 +11,7 @@ import { realPath } from "../src/hub/project.ts";
 import { parseSpecsConfig } from "../src/hub/specs.ts";
 import type { SpecsStatusWorkerOptions } from "../src/hub/specs-status-worker.ts";
 import { SpecTaskInspector } from "../src/hub/specs-task.ts";
+import { untilExpectDeadlineTimeoutSleep10AsyncP1 } from "./helpers/until.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
@@ -302,6 +303,7 @@ test("#2369 a caller that leaves mid-inspection frees the slot, and the caller w
   await entered(gate, 1);
   first.close();
   const queued = person.request({ t: "status", specs: true });
+  await untilExpectDeadlineTimeoutSleep10AsyncP1(() => Atomics.load(gate, 0) === 2, "waiting worker enters before the departed worker's gate is released");
   release(gate);
   // The departed caller's slot was reclaimed and the one wait behind it ran: the queue stayed bounded at one waiter.
   expect((await queued).status.specs).toMatchObject({ specCount: 3 });

@@ -100,13 +100,15 @@ export async function run(context: CommandContext) {
     const settingLines = rows.map(row => `  ${row.key}: ${row.from === undefined ? "(not set)" : JSON.stringify(row.from)} -> ${JSON.stringify(row.to)} (${row.file})`);
     if (actionPolicyPreview) settingLines.push(formatActionPolicyInitPreview(actionPolicyPreview));
     // A machine action-policy preference adds actionPolicy to the JSON object, even without a settings flag.
+    // #2271: the inventory notes are not file actions: JSON keeps its change rows exact and the notes go to stderr.
     if (args.includes("--json")) {
+      if (homePlan?.applicable) for (const line of homePlan.diagnostics) warn(`note:${line}`);
       if (actionPolicyPreview) {
         return console.log(JSON.stringify(asked ? { changes: plan, settings: rows, actionPolicy: actionPolicyPreview } : { changes: plan, actionPolicy: actionPolicyPreview }, null, 2));
       }
       return console.log(JSON.stringify(asked ? { changes: plan, settings: rows } : plan, null, 2));
     }
-    return console.log([...plan.map(change => `${change.action} ${change.path}: ${change.reason}${change.managedBlock ? ` (managed block: ${change.managedBlock})` : ""}`), ...settingLines].join("\n") || "already up to date");
+    return console.log([...plan.map(change => `${change.action} ${change.path}: ${change.reason}${change.managedBlock ? ` (managed block: ${change.managedBlock})` : ""}`), ...settingLines, ...(homePlan?.applicable ? homePlan.diagnostics.map(line => `note:${line}`) : [])].join("\n") || "already up to date");
   }
   assertLifecycleAvailable(cwd);
   if (inheritAutonomy && delegatedPeer && readAutonomyDefaults(hubHome(), [cwd]).enabled) fail("machine autonomy inheritance is person-only; delegated live tests cannot apply it (ahub init --autonomy off skips it)");
@@ -118,7 +120,7 @@ export async function run(context: CommandContext) {
   if (!args.includes("--no-jcode-home")) {
     const homeInit = initJcodeHome();
     if (homeInit.applicable && homeInit.plan) {
-      for (const line of homeInit.lines) console.log(terminalText(line));
+      for (const line of [...homeInit.lines, ...homeInit.diagnostics]) console.log(terminalText(line));
       if (homeInit.switchHome) { try { writeJcodeHomeConfig(cwd, homeInit.plan.home); console.log(`jcode_home now points at ${homeInit.plan.home}`); } catch (error) { warn((error as Error).message); process.exitCode = 1; } }
       if (!homeInit.plan.exists) {
         if (jcodeHomeBlocked(homeInit.plan.home)) warn(`jcode home ${homeInit.plan.home} is not a plain directory: nothing was created there`);

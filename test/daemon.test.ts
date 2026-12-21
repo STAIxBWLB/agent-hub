@@ -1817,7 +1817,8 @@ test("conflicts: a long turn spanning another peer's edit does not make that pee
 // issue #34: the ready queue as agents and the console see it.
 test("backlog tools hide staged rows and refuse peer promotion while console can pull (#263)", async () => {
   const { stateDir, console_ } = await hub({ roles: { claude: ["conductor"] } });
-  const tools = await ControlClient.connect(stateDir, { role: "tools", peer: "claude" });
+  // #2252: the configured conductor runs these decisions as the person's delegate now, so the refusal leg is a peer that is neither the conductor nor the planner.
+  const tools = await ControlClient.connect(stateDir, { role: "tools", peer: "codex" });
   cleanup.push(() => tools.close());
   const op = (client: ControlClient, name: string, args: unknown = {}) => client.request({ t: "task", op: name, args });
   expect(await op(tools, "hub_task_propose", { title: "future marker 263", class: "implement", owner: "claude", backlog: true })).toMatchObject({ ok: true, text: "task #1: backlog, owner none, reviewer none" });
@@ -1826,7 +1827,7 @@ test("backlog tools hide staged rows and refuse peer promotion while console can
     expect(reply.ok).toBe(true); expect(JSON.parse(reply.text)).toEqual({ tasks: [], total: 0 });
   }
   for (const name of ["task_show", "hub_task_show", "route_explain", "backlog_pull", "backlog_return", "hub_task_assign", "hub_task_escalate"]) {
-    const reply = await op(tools, name, { id: 1, peer: "claude" });
+    const reply = await op(tools, name, { id: 1, peer: "codex" });
     expect(reply.ok).toBe(false); expect(reply.error).not.toContain("future marker 263");
   }
   expect(JSON.parse((await op(console_, "hub_task_list", { state: "backlog" })).text)).toEqual([expect.objectContaining({ id: 1, state: "backlog", owner: null, reserved: "claude" })]);

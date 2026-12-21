@@ -469,7 +469,9 @@ test("a queue origin hands off to a plan gate after one GitHub read despite unre
     f.control.policy = { max_queued: 1, max_oldest_s: 0 }; const ids = f.enqueue("codex", 2);
     const row = await f.tasks.propose(HUB, { title: "plan gate after queue hold", class: "implement" });
     await settled(f.tasks); expect(row.owner).toBeNull();
-    f.board.update(row.id, HUB, "lifecycle", { sdlc: { stage: "build", repo: "fixture/project", issue: 1, planReview: { planner: "claude", planningRevision: 0, recordedAt: Date.now(), issue: { repo: "fixture/project", issue: 1, state: "OPEN", editedAt: "2026-10-01T00:00:00Z" } } } });
+    f.board.update(row.id, HUB, "lifecycle", { sdlc: { stage: "build", repo: "fixture/project", issue: 1,
+      acceptance: { repo: "fixture/project", issue: 1, lastEditedAt: "2026-10-02T00:00:00Z", updatedAt: "2026-10-02T00:00:00Z", acceptedAt: Date.now() },
+      planReview: { planner: "claude", planningRevision: 0, recordedAt: Date.now(), issue: { repo: "fixture/project", issue: 1, state: "OPEN", editedAt: "2026-10-01T00:00:00Z" } } } });
     f.control.lifecycle = "enforce";
     for (const id of ids) f.bus.withdraw(id);
     await settled(f.tasks);
@@ -534,7 +536,9 @@ test("a queue origin survives offline or detached eligibility after an awaited n
     f.control.policy = { max_queued: 1, max_oldest_s: 0 }; const ids = f.enqueue("codex", 2);
     const row = await f.tasks.propose(HUB, { title: "transient after plan await", class: "implement" }); await settled(f.tasks);
     expect(row.owner).toBeNull();
-    f.board.update(row.id, HUB, "lifecycle", { sdlc: { stage: "build", repo: "fixture/project", issue: 1, planReview: { planner: "claude", planningRevision: 0, recordedAt: Date.now(), issue: { repo: "fixture/project", issue: 1, state: "OPEN", editedAt: "2026-10-01T00:00:00Z" } } } });
+    f.board.update(row.id, HUB, "lifecycle", { sdlc: { stage: "build", repo: "fixture/project", issue: 1,
+      acceptance: { repo: "fixture/project", issue: 1, lastEditedAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z", acceptedAt: Date.now() },
+      planReview: { planner: "claude", planningRevision: 0, recordedAt: Date.now(), issue: { repo: "fixture/project", issue: 1, state: "OPEN", editedAt: "2026-10-01T00:00:00Z" } } } });
     f.control.lifecycle = "enforce";
     for (const id of ids) f.bus.withdraw(id);
     try {
@@ -569,7 +573,9 @@ test("a plan policy refusal still replaces a queue origin when its peer goes off
     const f = await fixture({ onlyOwner: true, gh }); f.wire();
     f.control.policy = { max_queued: 1, max_oldest_s: 0 }; const ids = f.enqueue("codex", 2);
     const row = await f.tasks.propose(HUB, { title: "policy and offline race", class: "implement" }); await settled(f.tasks);
-    f.board.update(row.id, HUB, "lifecycle", { sdlc: { stage: "build", repo: "fixture/project", issue: 1, planReview: { planner: "claude", planningRevision: 0, recordedAt: Date.now(), issue: { repo: "fixture/project", issue: 1, state: "OPEN", editedAt: "2026-10-01T00:00:00Z" } } } });
+    f.board.update(row.id, HUB, "lifecycle", { sdlc: { stage: "build", repo: "fixture/project", issue: 1,
+      acceptance: { repo: "fixture/project", issue: 1, lastEditedAt: "2026-10-02T00:00:00Z", updatedAt: "2026-10-02T00:00:00Z", acceptedAt: Date.now() },
+      planReview: { planner: "claude", planningRevision: 0, recordedAt: Date.now(), issue: { repo: "fixture/project", issue: 1, state: "OPEN", editedAt: "2026-10-01T00:00:00Z" } } } });
     f.control.lifecycle = "enforce";
     for (const id of ids) f.bus.withdraw(id);
     try { await bounded(entered.promise); await f.peers.codex!.stop(); } finally { release.resolve(); }

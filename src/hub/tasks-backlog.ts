@@ -21,6 +21,7 @@ interface BacklogHost {
   backfillIssueLinks: Tasks["backfillIssueLinks"];
   readonly excluded: Tasks["excluded"];
   explicitQueueAssignment: Tasks["explicitQueueAssignment"];
+  entryBlocked: Tasks["entryBlocked"];
   fillPick: Tasks["fillPick"];
   fillSlot: Tasks["fillSlot"];
   autoBacklogOwner: Tasks["autoBacklogOwner"];
@@ -38,6 +39,8 @@ interface BacklogHost {
   plannerPullRecord: Tasks["plannerPullRecord"];
   plannerRefusal: Tasks["plannerRefusal"];
   reservationRefusal: Tasks["reservationRefusal"];
+  /** #2252: planner authority plus the configured conductor, inside its admitted backlog operation. */
+  backlogAuthority: Tasks["backlogAuthority"];
   planningAuthority: Tasks["planningAuthority"];
   planningRecorded: Tasks["planningRecorded"];
   prerequisiteOf: Tasks["prerequisiteOf"];
@@ -132,7 +135,7 @@ export class BacklogDomain {
         }
         for (const id of change.ready) {
           const card = this.d.board.get(id);
-          if (card?.state === "backlog" && this.host.taskPlanner(card).includes(planner) && !this.host.waitsFor(card).length && !plannedStartPending(card, now)) lines.push(`backlog_ready: #${id}`);
+          if (card?.state === "backlog" && this.host.taskPlanner(card).includes(planner) && !this.host.waitsFor(card).length && !plannedStartPending(card, now) && !this.host.entryBlocked(card)) lines.push(`backlog_ready: #${id}`);
           else change.ready.delete(id);
         }
         for (const id of change.owned) {
@@ -165,7 +168,7 @@ export class BacklogDomain {
 
   private unreservedReady(card: Task): boolean {
     return card.state === "backlog" && !card.owner && !card.reserved && !!this.autoPullPlanner(card)
-      && !this.host.isPii(card) && !this.host.personUnassigned(card)
+      && !this.host.isPii(card) && !this.host.personUnassigned(card) && !this.host.entryBlocked(card)
       && !card.pinned && !card.needsPerson && !card.draft && taskCanPlan(card) && !this.host.waitsFor(card).length
       && !plannedStartPending(card, this.d.now?.() ?? Date.now())
       && (card.release == null || ["planning", "active"].includes(this.d.board.release(card.release)?.state ?? ""));
@@ -278,7 +281,8 @@ export class BacklogDomain {
     // `opts.guard` (the auto pull's own admission, #785 P1c) throws a PreEffectToolRefusal once the pull is no longer wanted; it runs wherever authority is rechecked, so it
     // also runs after the awaited PII screen and right before the assignment write, where a setting turned off or a recovery that began meanwhile must still stop it.
     const instructionCheck = this.host.requestCheck(by);
-    const authorized = () => { instructionCheck(); this.host.planningAuthority(planner); opts.guard?.(); queueAssignment?.current(); };
+    // #2252: the planner's authority, with the admitted conductor admitted beside it; the actor stays `by`, never the person.
+    const authorized = () => { instructionCheck(); this.host.backlogAuthority(planner); opts.guard?.(); queueAssignment?.current(); };
     authorized();
     if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || input.revision < 0 || typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 1000) throw new PreEffectToolRefusal("planner pull needs an id, revision and bounded reason");
     queueAssignment = by !== HUB && opts.onBehalfOf === undefined && this.d.board.get(input.id)?.reserved
@@ -290,7 +294,7 @@ export class BacklogDomain {
       if (!task || (task.planningRevision ?? 0) !== input.revision || task.state !== "backlog" || task.owner || !taskCanPlan(task) || task.pinned) throw new PreEffectToolRefusal("planner pull changed, pinned or already started");
       // #1176: the one gate every agent pull passes (a planner's hub_backlog_pull and the opt-in auto pull alike): a person-run leg is never pulled into an agent's To Do.
       if (task.needsPerson) throw new PreEffectToolRefusal(`task #${task.id} is a person-run leg: it waits on the person (live receipts, their accounts or approvals), so no agent is offered it; the person runs it or clears the mark with ahub backlog plan`);
-      this.host.planningAuthority(planner, task);
+      this.host.backlogAuthority(planner, task);
       const release = task.release == null ? undefined : this.d.board.release(task.release);
       if (task.release != null && (!release || ["frozen", "shipped", "dropped"].includes(release.state))) throw new PreEffectToolRefusal("planner pull requires unfrozen release scope");
       // refusal:by-design world-action: the dependency needs its own approval before this pull can proceed
@@ -306,6 +310,8 @@ export class BacklogDomain {
           return !!competing && (competing.rank < order.rank || competing.rank === order.rank && competing.id < order.id);
         })) throw new PreEffectToolRefusal("a person's P0 backlog order is retained");
       }
+      // refusal:by-design world-action: build entry needs a recorded spec and the current planning evidence before an automatic pull
+      if (by === HUB && this.host.entryBlocked(task)) throw new PreEffectToolRefusal("build entry changed during automatic pull");
       const manualCapacityPeer = by !== HUB && task.reserved ? task.reserved : undefined;
       if (task.reserved && this.host.excluded(task, manualCapacityPeer).includes(task.reserved)) throw new PreEffectToolRefusal(this.host.plannerRefusal(task));
       const assignment = this.host.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? "owner" : undefined, undefined, manualCapacityPeer);
@@ -471,7 +477,8 @@ export class BacklogDomain {
 
   async planBacklog(by: PeerId, input: { id: number; revision: number; fields?: unknown; reason: string }): Promise<Task> {
     const instructionCheck = this.host.requestCheck(by);
-    this.host.planningAuthority(by);
+    // #2252: the admitted conductor plans too. A `fields.release` change below still asks the release's own planner: that decision is not this form's.
+    this.host.backlogAuthority(by);
     if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || input.revision < 0) throw new PreEffectToolRefusal("invalid planning identity or revision");
     if (typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 1000) throw new PreEffectToolRefusal("planning needs a bounded reason");
     let patch: PlanningFields;
@@ -480,7 +487,7 @@ export class BacklogDomain {
       const task = this.d.board.get(input.id);
       // refusal:by-design operator-knowledge: reread the task to select its current planning revision
       if (!task || (task.planningRevision ?? 0) !== input.revision) throw new PreEffectToolRefusal("planning revision changed");
-      this.host.planningAuthority(by, task);
+      this.host.backlogAuthority(by, task);
       if (patch.sdlc !== undefined) {
         if (task.state !== "backlog" || task.owner || taskHasStarted(task)) throw new PreEffectToolRefusal("issue identity changes require unstarted backlog work");
         if (by !== USER && this.host.isPii(task)) throw new PreEffectToolRefusal("private issue identity changes require the person");
@@ -524,7 +531,11 @@ export class BacklogDomain {
       for (const id of new Set([task.release, target])) {
         if (id == null) continue;
         const release = this.d.board.release(id)!;
-        if (Object.hasOwn(patch, "release")) this.host.planningAuthority(by, release);
+        if (Object.hasOwn(patch, "release")) {
+          try { this.host.planningAuthority(by, release); }
+          // refusal:by-design human-authority: a release change belongs to the release's planner or the person, not to the conductor's backlog plan (#2252 review).
+          catch (error) { if (error instanceof PreEffectToolRefusal) throw new PreEffectToolRefusal(`${error.message}; a release change belongs to the release's own planner or the person, not to this caller's backlog plan: ask the person to run ahub backlog plan ${input.id} ${input.revision} with the release change in a terminal`); throw error; }
+        }
         if (["shipped", "dropped"].includes(release.state)) throw new PreEffectToolRefusal("settled release scope is final");
         if (by !== USER && release.state === "frozen") throw new PreEffectToolRefusal("frozen release changes require a person");
       }
@@ -532,7 +543,7 @@ export class BacklogDomain {
     };
     const task = validate(), withheld = await this.host.withholds("note", input.reason, task);
     instructionCheck();
-    this.host.planningAuthority(by); // #455: or moved the planner
+    this.host.backlogAuthority(by); // #455: or moved the planner
     const latest = validate(); // a person may have changed planning or frozen a release while the screen ran
     let receipt: Task["sdlc"];
     try { receipt = patch.sdlc === undefined ? undefined : planningIssueReceipt(patch.sdlc, latest.sdlc, this.d.sdlc?.config() ?? sdlcConfig(undefined)); }
@@ -586,6 +597,8 @@ export class BacklogDomain {
     const blockers: { task: number; code: string }[] = this.d.board.stalls().filter(stall => stall.cause.kind !== "no-writes" || currentNoWrites.has(stall.task)).map(stall => ({ task: stall.task, code: stall.cause.code }));
     const health = this.host.health(), states = this.host.states(), routing = this.d.routing(), hostBlocks = this.d.plannerBlocks?.() ?? {};
     for (const task of visible.filter(task => !isClosedTaskState(task.state)).slice(0, 500)) {
+      const hold = !task.owner && (task.state === "proposed" || task.state === "backlog") && this.host.entryBlocked(task);
+      if (hold) blockers.push({ task: task.id, code: hold.code });
       const owner = task.owner ?? task.reserved;
       if (owner) for (const code of peerEntry(hostBlocks, owner) ?? []) blockers.push({ task: task.id, code });
       const result = assign(task.state === "backlog" ? { ...task, state: "proposed" } : task, states, routing, { ...health, waitsFor: this.host.waitsFor(task), ...(owner ? { candidates: [owner], namedOwner: owner } : {}) });

@@ -1476,7 +1476,7 @@
     {
       "id": "backlog-person-authority",
       "file": "src/hub/tasks.ts",
-      "search": "if (by !== USER) throw new PreEffectToolRefusal(\"backlog pull/return is a console command\");",
+      "search": "if (!this.personOrConductor(by)) throw new PreEffectToolRefusal(\"backlog pull/return is a console command\");",
       "replacement": "if (false) throw new PreEffectToolRefusal(\"backlog pull/return is a console command\");",
       "testFile": "test/backlog.test.ts",
       "testName": "backlog transitions require a person and an ownerless eligible state (#263)"
@@ -3196,7 +3196,7 @@
     {
       "id": "sdlc-done-fence-after-readback",
       "file": "src/hub/tasks.ts",
-      "search": "if (task.state === \"in_review\" && !refresh || isClosedTaskState(task.state) && !(task.state === \"approved\" && refresh)) throw new Error(`task #${task.id} is already ${task.state}`);",
+      "search": "if (task.state === \"in_review\" && !refresh || isClosedTaskState(task.state) && !(task.state === \"approved\" && refresh)) throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(`task #${task.id} is already ${task.state}`);",
       "replacement": "void 0;",
       "testFile": "test/sdlc.test.ts",
       "testName": "advise: overlapping dones record one done after a single readback and one advice notice (#382)"

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -82,10 +82,52 @@ test("a running inspection lets exactly one request wait and answers a third bus
   expect(gate[0]).toBe(2);
 }, 20_000);
 
+test("a queued caller can leave without taking the next caller's worker slot", async () => {
+  const { root } = repo(), { gate, runner } = gated(), request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 };
+  const current = () => true, departed = new AbortController();
+  const active = runner.status(request, { current });
+  await entered(gate, 1);
+  const queued = runner.status(request, { current, signal: departed.signal });
+  departed.abort();
+  expect(await queued).toEqual({ ok: false, reason: "stopping" });
+  const successor = runner.status(request, { current });
+  release(gate);
+  expect(await active).toMatchObject({ ok: true });
+  expect(await successor).toMatchObject({ ok: true });
+  expect(gate[0]).toBe(2);
+}, 20_000);
+
+test("worker projects Git config paths but drops repository and tracing overrides", async () => {
+  const { root } = repo(), config = parseSpecsConfig({ enabled: true }), runner = startSpecsStatusWorker();
+  drops.push(() => runner.stop());
+  const realGit = Bun.which("git");
+  if (!realGit) throw new Error("fixture Git binary unavailable");
+  const bin = join(root, "bin"), log = join(root, "git-environment");
+  mkdirSync(bin);
+  const quote = (text: string) => "'" + text.replaceAll("'", "'\"'\"'") + "'";
+  writeFileSync(join(bin, "git"), `#!/bin/sh
+printf '%s|%s|%s|%s\\n' "$XDG_CONFIG_HOME" "$GIT_CONFIG_GLOBAL" "${"$"}{GIT_DIR-unset}" "${"$"}{GIT_TRACE-unset}" >> ${quote(log)}
+exec ${quote(realGit)} "$@"
+`, { mode: 0o755 });
+  const values = { PATH: `${bin}:${process.env.PATH ?? ""}`, XDG_CONFIG_HOME: join(root, "xdg"),
+    GIT_CONFIG_GLOBAL: join(root, "global"), GIT_DIR: join(root, "wrong-repository"), GIT_TRACE: "1" };
+  const previous = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, values);
+    expect(await runner.status({ root, config, generation: 1 }, { current: () => true })).toMatchObject({ ok: true, reply: { status: { specCount: 1 } } });
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+  const observations = readFileSync(log, "utf8").trim().split("\n");
+  expect(new Set(observations)).toEqual(new Set([`${values.XDG_CONFIG_HOME}|${values.GIT_CONFIG_GLOBAL}|unset|unset`]));
+}, 20_000);
+
 test("a failed inspection answers failed and leaves the next request a live worker", async () => {
   const { root } = repo(), config = parseSpecsConfig({ enabled: true }), runner = startSpecsStatusWorker(); drops.push(() => runner.stop());
   // The worker resolves the root itself, so a root it cannot resolve is one whole inspection failing inside the worker.
-  expect(await runner.status({ root: join(root, "missing"), config, generation: 1 }, { current: () => true })).toEqual({ ok: false, reason: "failed" });
+  expect(await runner.status({ root: join(root, "missing"), config, generation: 1 }, { current: () => true })).toEqual({ ok: false, reason: "failed", cause: "worker-error" });
   expect(await runner.status({ root, config, generation: 1 }, { current: () => true })).toMatchObject({ ok: true, reply: { status: { specCount: 1 } } });
 }, 20_000);
 

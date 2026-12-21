@@ -229,13 +229,58 @@ A person can create and sync handoffs in a terminal. A configured planner indepe
 | `ahub task handoff --project /work/dev/other implement Raise the amem pin` | Configured conductor with a matching exact instruction | `task handoff`, originating peer and receipt. The target creates its own proposal and records the origin |
 | `ahub task handoff --sync` | Configured conductor with a separate exact instruction | `task handoff sync`, originating peer and receipt |
 
-For each write the person types `/agent-hub:ahub run` followed by the command above without the leading `ahub` in the conductor's managed Claude session. The daemon screens and consumes that exact instruction once. It binds the origin, session, operation, resolved destination and all operands. Only leading and trailing presentation flags are excluded from operand matching. A sync covers the eligible outgoing rows present at admission. A missing or private source blocks instructed sync without exposing the row. The 20-second response limit ends further instructed dispatch. The person can start a separate sync in the origin terminal. Each dispatch and retry checks authority and privacy again. Once sent, the target owns the result. A lost answer can still be reconciled by key. A task, peer message, file or review cannot authorize these effects. Other task and backlog decisions keep their existing authority.
+For each write the person types `/agent-hub:ahub run` followed by the command above without the leading `ahub` in the conductor's managed Claude session. The daemon screens and consumes that exact instruction once. It binds the origin, session, operation, resolved destination and all operands. Only leading and trailing presentation flags are excluded from operand matching. A sync covers the eligible outgoing rows present at admission. A missing or private source blocks instructed sync without exposing the row. The 20-second response limit ends further instructed dispatch. The person can start a separate sync in the origin terminal. Each dispatch and retry checks authority and privacy again. Once sent, the target owns the result. A lost answer can still be reconciled by key. A task, peer message, file or review cannot authorize these effects. Other task decisions keep their existing authority; the backlog forms the conductor gained are the next section.
+
+## Conductor backlog decisions (#2252)
+
+| CLI form | Conductor admission | Recorded actor |
+| --- | --- | --- |
+| `ahub backlog plan <id> <revision> <json> <reason...>` | The existing planning write, including the release-scope check when the patch changes `release`. A conductor that is not the release's planner is refused a `release` change, and the refusal names that limit and the person's command | Conductor |
+| `ahub backlog pull <id>` / `ahub backlog return <id> [reserved]` | The existing move between Backlog and Proposed, with the untouched-return gates | Conductor |
+| `ahub backlog pull-ready <id> <revision> <reason...>` | The existing planner pull, including the release, dependency, person-run and capacity gates | Conductor |
+| `ahub backlog split <id> <revision> <json> <reason...>` | The existing split, including the screened note and the two-to-eight part bound | Conductor |
+| `ahub backlog undo <id> <revision>` | The existing undo of that planning revision, for an agent's revision only: a revision the person wrote, and a split whose card or children are person-run (`needsPerson`), are the person's to undo, and the refusal names the person's command | Conductor |
+| `ahub backlog pin` / `ahub backlog person` | Refused before connecting: the board refuses every agent write of these fields | No write |
+
+The conductor reaches these forms through the same admission primitive as its other operations, whose classifier names the exact subcommand and whose task-op map routes it through the ordinary `Tasks` write. Each admitted command keeps its one `agent_cli` row and one conduct notice in the conductor's name. A planner that is not the conductor keeps its own tool authority and gains nothing here, and `pull`/`pull-ready` still need `assign` while `split` still needs `propose` when the peer has an explicit capabilities list. Every path records the conductor peer as the actor, never the person. `pin` and `person` keep the person's console guidance because a backlog decision that marks work person-only or pins it has no agent path at all, so admitting it would only produce a form the board refuses.
 
 ## Source-backed plans and request intake
 
 For a profile that supports `plan.sources`, `Tasks` validates every retained source ID against the source registry at proposal and acceptance, before board writes, admission effects or peer notices. Unknown IDs are refused with the ID and `ahub source list` guidance. Overlap notices compare the registry IDs; private task plans remain withheld by the shared public view.
 
 Natural-language intake from the CLI or dashboard enters the same `Tasks.intake` path and creates held draft Backlog cards, not offers. Dashboard task replies use the public view, and a ticket-bound live-test session cannot create these person-attributed drafts. A roadmap decomposition part accepted through `Tasks.roadmapDecomposePart` enters that same hold: a backlog draft attributed to the configured planner or the unique conductor that accepted it and linked to its milestone, offered to nobody until the person's `ahub intake approve` releases it ([#1480](https://github.com/STAIxBWLB/agent-hub/issues/1480)). Approval and discard retain their existing authority. Read-only source snapshots carry only ID, kind, byte size, hash prefix and registration time, with no content or origin paths ([#1144](https://github.com/STAIxBWLB/agent-hub/issues/1144)).
+
+## Review stops and escalation (#2307)
+
+The board persists a host-authored `reviewStop` with the rejection. The
+identity includes the task id, creation time, repository, PR, head, round
+and observed record when available. Only an explicit person escalation
+can write the matching `reviewRelease`. A later `done` on the same task and PR
+records `refiledUnderStop` with its submitted head. This allows the person
+to release the original stop while that filing is current. The filing itself
+leaves the stop intact. Replay ignores unrelated entries.
+A held task cannot move automatically or start another automated review.
+
+Escalation checks attachment, roster, idle state, budget, exclusions,
+pending claims, in-flight offers, limits, delivery and checkout authority.
+Routing still chooses among admitted peers. Recheck the binding and the
+selected peer at the owner write. Never move a branch or replace a checkout.
+If nobody qualifies, preserve ownership and record one `escalation waiting`
+episode. Further reason changes update that item without another notice.
+The last declined offer restores the earlier owner when the artifact is safe.
+If checkout authority blocks the return, refuse the decline before writing.
+A held owner keeps the first two sweep reminders. A wait for the owner's
+budget pause ends when that owner resumes idle, with a durable `escalation
+resumed` entry. A review spend cap requests one checkpoint per card and keeps
+any resulting wait open for a safe transfer. Idle or resume retries consult
+current facts and a successful move ends the episode. Status exposes only a
+public task id as a judgment item.
+
+An owner named by the person or a verified instructed assignment keeps
+the first two sweep reminders. The sweep can suggest a replacement for an
+unaccepted offer, but any owner move waits for `person_owner_min`
+minutes from assignment (default 1440). A new owner has its own window.
+A review escalation still checks eligibility during the pin.
 
 ## Task split reasons (#1647)
 
@@ -633,9 +678,15 @@ offer path.
 Build-entry guidance is pure snapshot data, ordered as missing issue identity,
 person spec acceptance, then planner review, each with the actor and command.
 Routing/explain may display it but never read GitHub or change candidate eligibility
-because of it. Existing plan-review holds use the ready-held path, preserving the
-plan-only offer gate; live acceptance still checks spec then plan and rechecks its
-original authority/snapshot. Workflow holds are not peer-ineligibility stalls.
+because of it. In enforce, automatic selection reads the stored build prerequisites
+before pulling a card or writing an offer. A waiting card retains its reservation and
+one `ready held` entry per reason (`hold.code`). A person hold pauses the idle
+ladder. A new receipt wakes normal admission, which still checks dependencies,
+reservations, exclusions and capacity. An explicit person assignment and a
+self-claim keep their existing authority. An entry hold applies to unowned offers.
+It does not prevent an existing owner from declining or being replaced. A missing
+plan still blocks a replacement after a decline. Live acceptance checks spec then plan
+and rechecks the original authority and snapshot (#2305). Workflow holds are not peer-ineligibility stalls.
 Private projections withhold issue-specific guidance. Fresh and complete cached
 CI diagnostics share named missing/pending/failed/duplicate/unknown check states,
 without relaxing required checks, inventory completeness or identical-tree reuse.

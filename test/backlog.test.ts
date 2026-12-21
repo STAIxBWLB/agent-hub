@@ -134,7 +134,11 @@ test("backlog progress and supervision expose no executable assignment (#263)", 
   expect(p.counts.backlog).toBe(1); expect(p.counts.proposed).toBe(0);
   expect(p.stages[0]).toEqual({ id: t.id, stage: 0, waiting: false, changes: false, label: "backlog (not offered)" });
   expect(taskProgress([]).counts).not.toHaveProperty("backlog");
-  expect(classifyPeerCommand("backlog", ["pull", "1"])).toBe("console");
+  // #2252: the backlog decisions are the configured conductor's; the person-run mark, pinned planning and the `--as-user` override stay the person's.
+  expect(classifyPeerCommand("backlog", ["pull", "1"])).toBe("conductor");
+  expect(classifyPeerCommand("backlog", ["pull", "1", "--as-user"])).toBe("console");
+  expect(classifyPeerCommand("backlog", ["person", "1", "0", "true", "reason"])).toBe("console");
+  expect(classifyPeerCommand("backlog", ["pin", "1", "0", "false", "reason"])).toBe("console");
 });
 
 test("backlog pull keeps a saved assignment when its delivery is unconfirmed (#263)", async () => {
