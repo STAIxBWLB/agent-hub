@@ -218,6 +218,8 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+// ponytail: one directory per identity accumulates in the git common dir and nothing prunes it. Move it under the hub's
+// state dir, or prune directories older than the request age bound, if a long-lived clone collects enough to matter.
 function identityDir(identity) {
   return join(identity.repository, "ahub-remote", sha256(JSON.stringify(canonical(identity))).slice(0, 16));
 }
