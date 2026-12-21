@@ -235,11 +235,11 @@ For each write the person types `/agent-hub:ahub run` followed by the command ab
 
 | CLI form | Conductor admission | Recorded actor |
 | --- | --- | --- |
-| `ahub backlog plan <id> <revision> <json> <reason...>` | The existing planning write, including the release-scope check when the patch changes `release` | Conductor |
+| `ahub backlog plan <id> <revision> <json> <reason...>` | The existing planning write, including the release-scope check when the patch changes `release`. A conductor that is not the release's planner is refused a `release` change, and the refusal names that limit and the person's command | Conductor |
 | `ahub backlog pull <id>` / `ahub backlog return <id> [reserved]` | The existing move between Backlog and Proposed, with the untouched-return gates | Conductor |
 | `ahub backlog pull-ready <id> <revision> <reason...>` | The existing planner pull, including the release, dependency, person-run and capacity gates | Conductor |
 | `ahub backlog split <id> <revision> <json> <reason...>` | The existing split, including the screened note and the two-to-eight part bound | Conductor |
-| `ahub backlog undo <id> <revision>` | The existing undo of that planning revision | Conductor |
+| `ahub backlog undo <id> <revision>` | The existing undo of that planning revision, for an agent's revision only: a revision the person wrote, and a split whose card or children are person-run (`needsPerson`), are the person's to undo, and the refusal names the person's command | Conductor |
 | `ahub backlog pin` / `ahub backlog person` | Refused before connecting: the board refuses every agent write of these fields | No write |
 
 The conductor reaches these forms through the same admission primitive as its other operations, whose classifier names the exact subcommand and whose task-op map routes it through the ordinary `Tasks` write. Each admitted command keeps its one `agent_cli` row and one conduct notice in the conductor's name. A planner that is not the conductor keeps its own tool authority and gains nothing here, and `pull`/`pull-ready` still need `assign` while `split` still needs `propose` when the peer has an explicit capabilities list. Every path records the conductor peer as the actor, never the person. `pin` and `person` keep the person's console guidance because a backlog decision that marks work person-only or pins it has no agent path at all, so admitting it would only produce a form the board refuses.

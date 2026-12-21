@@ -2490,8 +2490,12 @@ export class Tasks {
     const task = this.d.board.get(id), entry = task ? planningUndoEntry(task) : undefined;
     // #2252: the person and the admitted conductor undo any planner's revision; a planner still undoes only its own.
     if (!task || !entry?.planning || entry.planning.revision !== revision || (task.planningRevision ?? 0) !== revision || by !== USER && !this.personOrConductor(by) && entry.by !== by) throw new PreEffectToolRefusal("planning undo is stale or not owned");
+    // refusal:by-design human-authority: the conductor's undo covers an agent's revision, never an entry the person wrote (#2252 review).
+    if (by !== USER && entry.by === USER) throw new PreEffectToolRefusal(`revision ${revision} of task #${id} is the person's own planning entry; ask the person to run ahub backlog undo ${id} ${revision} in a terminal`);
     this.backlogAuthority(by, task);
     if (entry.planning.split) {
+      // refusal:by-design human-authority: person-run (needsPerson) cards and their children are the person's to remove (#1176).
+      if (by !== USER && (task.needsPerson || entry.planning.split.children.some(saved => this.d.board.get(saved.id)?.needsPerson))) throw new PreEffectToolRefusal(`a person-run split is the person's to undo; ask the person to run ahub backlog undo ${id} ${revision} in a terminal`);
       const release = task.release == null ? undefined : this.d.board.release(task.release);
       if (task.state !== "backlog" || task.owner || taskHasStarted(task) || release && ["shipped", "dropped"].includes(release.state) || by !== USER && (task.pinned || release?.state === "frozen")) throw new PreEffectToolRefusal("split undo is no longer eligible");
       if (entry.planning.split.children.some(saved => this.d.board.get(saved.id)?.history.some(item => item.event === "memory reference started"))) throw new PreEffectToolRefusal("split children are referenced by persistent long-term memory");
