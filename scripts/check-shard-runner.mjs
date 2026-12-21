@@ -23,9 +23,14 @@ const exited = new Promise(resolve => {
   runner.once("exit", (code, signal) => resolve(code ?? 128 + (constants.signals[signal] ?? 0)));
 });
 let stopping;
-const snapshot = () => parseProcessSnapshot(execFileSync("ps", ["-axo", "pid=,ppid=,pgid=,lstart=,args="], {
+const readSnapshot = ps => parseProcessSnapshot(execFileSync(ps, ["-axo", "pid=,ppid=,pgid=,lstart=,args="], {
   encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 1000,
 }));
+
+function snapshot() {
+  try { return readSnapshot("ps"); }
+  catch { return readSnapshot("/bin/ps"); }
+}
 
 async function stop(signal, exitStatus = 128 + constants.signals[signal]) {
   const known = new Set();
@@ -33,9 +38,19 @@ async function stop(signal, exitStatus = 128 + constants.signals[signal]) {
   let births = [];
   try { births = readFileSync(ledger, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(row => typeof row?.root === "string"); }
   catch { console.error("check: shard cancellation could not read its ownership ledger"); }
+  let inventoryError;
   try {
     for (const attempt of [0, 1, 2, 3]) {
-      const rows = snapshot();
+      let rows;
+      try {
+        rows = snapshot();
+        inventoryError = undefined;
+      } catch (error) {
+        // Keep the runner alive for the next pass so its detached children
+        // can still be identified through their parent chain.
+        inventoryError = error;
+        continue;
+      }
       const leader = rows.find(row => row.pid === pid);
       const owned = ownedProcesses(rows, root, births);
       const pids = new Set(owned.map(row => row.pid));
@@ -65,9 +80,20 @@ async function stop(signal, exitStatus = 128 + constants.signals[signal]) {
   } catch (error) {
     console.error(`check: could not finish shard cancellation: ${error.code ?? "process inventory unavailable"}`);
   } finally {
-    // The child handle must still be live. A failed inventory must not allow
-    // the watchdog to strand the runner waiting on its supervisor.
-    if (runner.exitCode === null && runner.signalCode === null) runner.kill("SIGKILL");
+    if (inventoryError) {
+      console.error(`check: shard process inventory unavailable: ${inventoryError.code ?? "unknown error"}`);
+    }
+    if (runner.exitCode === null && runner.signalCode === null) {
+      if (inventoryError && runner.pid) {
+        // The live child handle anchors the private group created by spawn.
+        // Without a process snapshot there is no witness for other groups.
+        try { process.kill(-runner.pid, "SIGKILL"); }
+        catch (error) {
+          if (error.code !== "ESRCH") console.error(`check: could not stop shard process group: ${error.code}`);
+        }
+      }
+      runner.kill("SIGKILL");
+    }
   }
   return exitStatus;
 }

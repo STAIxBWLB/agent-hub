@@ -191,6 +191,15 @@ function prepareGate(env: Record<string, string>) {
   const repo = mkdtempSync(join(tmpdir(), "ahub-check-shard-run-")), log = join(repo, "steps.log"), bin = join(repo, "bin");
   mkdirSync(join(repo, "scripts")); mkdirSync(bin);
   for (const real of ["check.sh", "progress-tee.sh", "hang-watch.sh", "check-shard-runner.mjs", "process-ownership.mjs"]) copyFileSync(join(import.meta.dir, "../scripts", real), join(repo, "scripts", real));
+  if (env.FAIL_SHARD_INVENTORY) {
+    writeFileSync(join(bin, "ps"), `#!/bin/sh
+if [ "$1" = "-axo" ] && [ "$2" = "pid=,ppid=,pgid=,lstart=,args=" ]; then
+  echo failed >> ${JSON.stringify(join(repo, "ps-failed.txt"))}
+  exit 1
+fi
+exec /bin/ps "$@"
+`, { mode: 0o755 });
+  }
   if (env.FAKE_BUN_HANG_SHARD) {
     copyFileSync(join(repo, "scripts/hang-watch.sh"), join(repo, "scripts/hang-watch-real.sh"));
     const watchdogs = JSON.stringify(join(repo, "watchdogs.txt"));
@@ -451,8 +460,8 @@ test("#2399 AC2 a shard that exits clean without the runner's completion line is
   expect(run.out).not.toContain("check: OK");
 }, 20_000);
 
-test("#2399 AC2 an interrupt stops every shard, leaves no owned child behind and never prints a verdict", async () => {
-  const gate = prepareGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_HANG_SHARD: "1" });
+for (const inventoryFails of [false, true]) test(`#2399 AC2 an interrupt reaps every owned child and gives no verdict${inventoryFails ? " after the process inventory fails" : ""}`, async () => {
+  const gate = prepareGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_HANG_SHARD: "1", FAIL_SHARD_INVENTORY: inventoryFails ? "1" : "" });
   const proc = Bun.spawn(["bash", "scripts/check.sh"], { cwd: gate.repo, env: gate.env, stdout: "pipe", stderr: "pipe" });
   const output = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   try {
@@ -469,6 +478,7 @@ test("#2399 AC2 an interrupt stops every shard, leaves no owned child behind and
     proc.kill("SIGTERM");
     expect(await proc.exited).toBe(143);
     expect((await output).join("\n")).not.toContain("check: OK");
+    if (inventoryFails) expect(read("ps-failed.txt")).toContain("failed");
     for (const pid of [...read("runners.txt").split("\n"), ...read("watchdogs.txt").split("\n"), child]) {
       await untilExpectDeadlineTimeoutSleep10AsyncP1(async () => {
         const probe = Bun.spawn(["ps", "-p", pid, "-o", "stat="], { stdout: "pipe", stderr: "pipe" });
