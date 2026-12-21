@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { assessVersion, COMPAT, configuredCommands, isCompatId, type CompatId } from "../compat.ts";
 import { applyJcodeHome, hubJcodeHomePath, jcodeLoginCommand, jcodeOwnHome, planJcodeHome, sameJcodeHome, type JcodeHomePlan } from "./native-cli-jcode-home.ts";
-import { jcodeMcpReport, safeName } from "./native-cli-jcode-mcp.ts";
+import { jcodeMcpReport, readJcodeMcpServers, safeName } from "./native-cli-jcode-mcp.ts";
 import { agentVersions } from "../../cli/agents.ts";
 import { editJsonText } from "../../cli/init-settings.ts";
 import { applySkillPlan, applySkillUndo, skillHostStates, skillInstallPlan, skillUndoPlan, type SkillEntry, type SkillHostState } from "../../cli/skills-install.ts";
@@ -20,7 +20,14 @@ export function jcodeHomeApplicable(config: Pick<HubConfig, "jcode_home" | "rost
   return sameJcodeHome(config.jcode_home, jcodeOwnHome(env, user));
 }
 
-export interface JcodeHomeInit { applicable: boolean; plan?: JcodeHomePlan; lines: string[]; /** Write `jcode_home` now: the hub-owned home exists, holds a login, and the project still points at the person's own home. */ switchHome?: boolean }
+export interface JcodeHomeInit { applicable: boolean; plan?: JcodeHomePlan; lines: string[]; /** Read-only inventory notes: never a file action, so a change plan lists only what init would write. */ diagnostics: string[]; /** Write `jcode_home` now: the hub-owned home exists, holds a login, and the project still points at the person's own home. */ switchHome?: boolean }
+
+/** A drift line names the missing entries by their raw key: show them through the bounded label instead. */
+function driftLabel(line: string, servers: Record<string, unknown>, config: Pick<HubConfig, "jcode_mcp_allow">): string {
+  let out = line;
+  for (const name of new Set([...Object.keys(servers), ...(config.jcode_mcp_allow ?? [])])) if (safeName(name) !== name) out = out.split(name).join(safeName(name));
+  return out;
+}
 
 /** What `ahub init` would do for the hub-owned jcode home. Reads only; never writes the person's home. */
 export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle: string; hubHome: string; config: HubConfig; env: NodeJS.ProcessEnv; installed: boolean; user?: string }): JcodeHomeInit {
@@ -28,20 +35,21 @@ export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle
   const own = jcodeOwnHome(env, user);
   const configured = !sameJcodeHome(config.jcode_home, own);
   // A project that already names a separate home keeps it: init checks that home for drift and creates nothing.
-  if (!configured && !jcodeHomeApplicable(config, env, installed, user)) return { applicable: false, lines: [] };
+  if (!configured && !jcodeHomeApplicable(config, env, installed, user)) return { applicable: false, lines: [], diagnostics: [] };
   const home = configured ? config.jcode_home : hubJcodeHomePath(hubHome, idFor(projectRoot(cwd)));
   const plan = planJcodeHome({ home, own, cwd, stateDir, bundle, allow: config.jcode_mcp_allow ?? [] });
-  const lines: string[] = [];
+  const lines: string[] = [], diagnostics: string[] = [];
   const loggedIn = !!lstatSync(join(home, "auth.json"), { throwIfNoEntry: false });
   const switchHome = plan.exists && !configured && loggedIn;
   if (plan.exists) {
     lines.push(`jcode home ${home}: ${plan.drift.length ? "drift" : "up to date"}`);
-    for (const drift of plan.drift) lines.push(`  ${drift}`);
+    for (const drift of plan.drift) lines.push(`  ${driftLabel(drift, plan.servers, config)}`);
     if (switchHome) lines.push(`  modify .agenthub/config.local.json: jcode_home -> ${home} (it now holds a login)`);
     else if (!configured) lines.push(`  jcode_home stays your own home until ${home} holds a login; then run: cd ${shellQuote(cwd)} && ahub init`);
   } else {
     lines.push(`create ${home}: hub-owned jcode home (mcp.json with agent-hub-jcode${Object.keys(plan.servers).length > 1 ? ` and ${Object.keys(plan.servers).filter(name => name !== "agent-hub-jcode").map(safeName).join(", ")}` : ""}; no sessions, history or login copied)`);
-    if (plan.absentAllowed.length) lines.push(`  jcode_mcp_allow names ${plan.absentAllowed.map(safeName).join(", ")}, which ${join(own, "mcp.json")} does not define: nothing to copy`);
+    if (plan.absentAllowed.length && readJcodeMcpServers(own).unreadable) lines.push(`  jcode_mcp_allow names entries, but your own mcp.json is unreadable or unsafe, so nothing can be copied: inspect it (replace a link or repair its JSON) and rerun`);
+    else if (plan.absentAllowed.length) lines.push(`  jcode_mcp_allow names ${plan.absentAllowed.map(safeName).join(", ")}, which ${join(own, "mcp.json")} does not define: nothing to copy`);
     lines.push(`  jcode_home is left unchanged: a new home has no login, and switching would break a working jcode`);
     lines.push(`  person steps: ${jcodeLoginCommand(home)}  then: cd ${shellQuote(cwd)} && ahub init`);
     lines.push(`  provider and model defaults live in your own config.toml ([provider], [providers.*]); they are not copied, so set them in ${join(home, "config.toml")} or pass --provider-profile`);
@@ -49,8 +57,8 @@ export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle
   // #2271 AC2: what the target home would keep, and what a project file defines that a clean home does not remove. Read-only; names and origins only.
   const planned = plan.exists ? [] : Object.keys(plan.servers);
   const preview = jcodeMcpReport(cwd, home, { allow: config.jcode_mcp_allow ?? [], planned });
-  for (const line of preview.lines) lines.push(`  ${line}`);
-  return { applicable: true, plan, lines, switchHome };
+  for (const line of preview.lines) diagnostics.push(`  ${line}`);
+  return { applicable: true, plan, lines, diagnostics, switchHome };
 }
 
 /** Set `jcode_home` in the untracked local config, keeping every other byte. Refuses a tracked or unreadable file. */

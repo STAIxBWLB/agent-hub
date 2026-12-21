@@ -220,3 +220,20 @@ test("a new home's planned copies merge with project origins and print only boun
   expect(dry).not.toContain("/private/odd name");
   expect(dry).toContain("<unsafe name>");
 });
+
+test("inventory notes stay out of the change plan, and an unsafe personal mcp.json and a raw missing name are reported safely (#2271 review)", () => {
+  const f = fixture(); stageJcode(f.project, { jcode_mcp_allow: ["/private/odd name"] });
+  writeFileSync(join(f.project, ".mcp.json"), JSON.stringify({ mcpServers: { "project-extra": {} } }));
+  mkdirSync(f.home, { recursive: true });
+  writeFileSync(join(f.home, "mcp.json"), JSON.stringify({ servers: { "agent-hub-jcode": { command: "bun" } } }));
+  const json = f.run(["init", "--dry-run", "--json"]);
+  const changes = JSON.parse(json.stdout.toString()) as { path: string; reason: string }[];
+  expect(JSON.stringify(changes)).not.toContain("a clean home would not remove");
+  expect(json.stderr.toString()).toContain("a clean home would not remove: project-extra (.mcp.json)");
+  expect(JSON.stringify(changes)).not.toContain("/private/odd name");
+  rmSync(f.home, { recursive: true, force: true });
+  rmSync(join(f.own, "mcp.json")); symlinkSync(join(f.root, "elsewhere.json"), join(f.own, "mcp.json"));
+  const unsafe = text(f.run(["init", "--dry-run"]));
+  expect(unsafe).toContain("unreadable or unsafe, so nothing can be copied");
+  expect(unsafe).not.toContain("nothing to copy");
+});
