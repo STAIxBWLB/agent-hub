@@ -264,11 +264,14 @@ test("#2305 a released dependency-free entry retries when capacity returns witho
   expect(r.row(id).owner).toBeNull();
   expect(r.row(id).history.at(-1)?.event).toBe("ready");
 
-  r.control.limit = 2;
-  await r.tasks.releaseReady();
-  expect(r.row(id).owner).toBe("codex");
-  expect(r.row(id).history.filter(h => h.event === "ready")).toHaveLength(2);
   expect(r.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(1);
+  r.close();
+  const resumed = rig("enforce", r.cwd);
+  resumed.attach();
+  await resumed.tasks.releaseReady();
+  expect(resumed.row(id).owner).toBe("codex");
+  expect(resumed.row(id).history.filter(h => h.event === "ready")).toHaveLength(2);
+  expect(resumed.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(0);
 });
 
 test("#2305 an unchanged live plan gap keeps the same entry hold until the issue reopens", async () => {
@@ -319,7 +322,7 @@ test("#2305 a slot fill announces the release after a future-start card becomes 
   await r.flush();
   expect(episodes(r.row(id))).toEqual(["spec-unaccepted"]);
   const scheduled = r.board.plan(id, "user", { plannedStart: r.control.now + 1000 }, 0);
-  r.board.update(id, "user", "lifecycle", { sdlc: { ...scheduled.sdlc, planReview: { ...reviewed, planningRevision: 1 } } });
+  r.board.update(id, "user", "lifecycle", { sdlc: { stage: "build", ...link, planReview: { ...reviewed, planningRevision: scheduled.planningRevision ?? 0 } } });
   r.accept(id);
   await r.flush();
   expect(r.row(id).owner).toBeNull();
