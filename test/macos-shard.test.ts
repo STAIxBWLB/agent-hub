@@ -191,7 +191,28 @@ function prepareGate(env: Record<string, string>) {
   const repo = mkdtempSync(join(tmpdir(), "ahub-check-shard-run-")), log = join(repo, "steps.log"), bin = join(repo, "bin");
   mkdirSync(join(repo, "scripts")); mkdirSync(bin);
   for (const real of ["check.sh", "progress-tee.sh", "hang-watch.sh", "check-shard-runner.mjs", "process-ownership.mjs"]) copyFileSync(join(import.meta.dir, "../scripts", real), join(repo, "scripts", real));
-  if (env.FAIL_SHARD_INVENTORY) {
+  if (env.FAIL_SHARD_INVENTORY === "both") {
+    const node = Bun.which("node");
+    expect(node).toBeTruthy();
+    const preload = join(repo, "inventory-failure.cjs");
+    writeFileSync(preload, `
+const { appendFileSync } = require("node:fs");
+const childProcess = require("node:child_process");
+const exec = childProcess.execFileSync;
+childProcess.execFileSync = (file, args, options) => {
+  if (args[0] === "-axo" && args[1] === "pid=,ppid=,pgid=,lstart=,args=") {
+    appendFileSync(${JSON.stringify(join(repo, "ps-failed.txt"))}, file + ${JSON.stringify("\n")});
+    throw Object.assign(new Error("fixture inventory timeout"), { code: "ETIMEDOUT" });
+  }
+  return exec(file, args, options);
+};
+require("node:module").syncBuiltinESMExports();
+`);
+    writeFileSync(join(bin, "node"), `#!/bin/sh
+if [ "$1" = "scripts/check-shard-runner.mjs" ]; then exec ${JSON.stringify(node)} --require ${JSON.stringify(preload)} "$@"; fi
+exec ${JSON.stringify(node)} "$@"
+`, { mode: 0o755 });
+  } else if (env.FAIL_SHARD_INVENTORY) {
     writeFileSync(join(bin, "ps"), `#!/bin/sh
 if [ "$1" = "-axo" ] && [ "$2" = "pid=,ppid=,pgid=,lstart=,args=" ]; then
   echo failed >> ${JSON.stringify(join(repo, "ps-failed.txt"))}
@@ -225,6 +246,18 @@ test("owns a detached child", async () => {
   await child.exited;
 });
 `);
+  if (env.FAKE_BUN_NO_REPORT) writeFileSync(join(repo, "unreported-child.cjs"), `
+const { execFileSync, spawn } = require("node:child_process");
+const { appendFileSync } = require("node:fs");
+const child = spawn("/bin/sleep", ["10"], { detached: true, stdio: "ignore" });
+child.unref();
+const pid = String(child.pid);
+const started = execFileSync("/bin/ps", ["-p", pid, "-o", "lstart="], { encoding: "utf8" }).trim();
+appendFileSync(process.env.AHUB_CHECK_PROCESS_LEDGER, JSON.stringify({
+  kind: "owned_process", pid, pgid: pid, started, root: process.env.AHUB_CHECK_RUN_ROOT, runtime: "sleep", exclusive: true,
+}) + ${JSON.stringify("\n")});
+appendFileSync(${JSON.stringify(log)}, "unreported-shard-child " + pid + ${JSON.stringify("\n")});
+`);
   // the fake bun: logs `bun <args>`; a `test` run prints a file header and one result line on stderr, which check.sh routes through its progress filter,
   // then the runner's own completion line. FAKE_BUN_NO_REPORT drops that line (#2399: a shard without it is not a pass), FAKE_BUN_FAIL_SHARD fails one
   // shard's slice, and FAKE_BUN_HANG_SHARD runs a real Bun fixture with a detached descendant.
@@ -246,7 +279,11 @@ case "$1" in
     esac
     echo "test/fake.test.ts:" >&2
     echo "(pass) fake [1ms]" >&2
-    if [ -z "\${FAKE_BUN_NO_REPORT:-}" ]; then echo "Ran 1 test across 1 file. [1.00ms]" >&2; fi
+    if [ -z "\${FAKE_BUN_NO_REPORT:-}" ]; then
+      echo "Ran 1 test across 1 file. [1.00ms]" >&2
+    else
+      node ./unreported-child.cjs
+    fi
     ;;
 esac
 exit 0
@@ -430,8 +467,8 @@ test("#2399 AC1 a changed-file subset stays serial even when a fan-out is asked 
   expect(run.out.trim().split("\n").at(-1)).toBe("check: OK (changed)");
 });
 
-test("#2399 AC2 one failing shard fails the whole run and is named by its shard, while the other shard still ran its slice", () => {
-  const run = runGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_FAIL_SHARD: "2" });
+for (const inventoryFailure of ["", "both"]) test(`#2399 AC2 one failing shard fails the whole run, is named and reaped${inventoryFailure ? " when both inventories fail" : ""}`, () => {
+  const run = runGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_FAIL_SHARD: "2", FAIL_SHARD_INVENTORY: inventoryFailure });
   expect(run.code).toBe(1);
   expect(run.err).toContain("check: FAILED step 'bun test' (exit 1) [shard 2/2]: 1 failing test(s), first: (fail) shard 2 breaks [5ms]");
   expect(run.err).not.toContain("[shard 1/2]: 1 failing test(s)");
@@ -452,18 +489,26 @@ test("#2399 AC2 a shard that stops printing is stopped by its own watchdog and n
   expect(run.out).not.toContain("check: OK");
 }, 20_000); // hang-watch.sh samples the stopped process on macOS before it signals it
 
-test("#2399 AC2 a shard that exits clean without the runner's completion line is unaccounted, not a pass", () => {
-  const run = runGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_NO_REPORT: "1" });
+for (const inventoryFailure of ["", "both"]) test(`#2399 AC2 an unreported shard fails and reaps its ledgered detached child${inventoryFailure ? " when both inventories fail" : ""}`, () => {
+  const run = runGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_NO_REPORT: "1", FAIL_SHARD_INVENTORY: inventoryFailure });
   expect(run.code).toBe(1);
   for (const index of [1, 2]) expect(run.err).toContain(`check: FAILED step 'bun test' (exit 0) [shard ${index}/2]: no completion report`);
   expect(run.err).toContain("completion report missing");
   expect(run.out).not.toContain("check: OK");
+  const children = run.steps.filter(line => line.startsWith("unreported-shard-child ")).map(line => line.split(" ")[1]!);
+  expect(children).toHaveLength(2);
+  for (const pid of children) {
+    const probe = Bun.spawnSync(["ps", "-p", pid, "-o", "stat="]);
+    expect(probe.stderr.toString()).toBe("");
+    expect(probe.exitCode === 1 || /^Z/.test(probe.stdout.toString().trim()), `unreported shard child ${pid} is stopped`).toBe(true);
+  }
 }, 20_000);
 
-for (const inventoryFails of [false, true]) test(`#2399 AC2 an interrupt reaps every owned child and gives no verdict${inventoryFails ? " after the process inventory fails" : ""}`, async () => {
-  const gate = prepareGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_HANG_SHARD: "1", FAIL_SHARD_INVENTORY: inventoryFails ? "1" : "" });
+for (const inventoryFailure of ["", "path", "both"]) test(`#2399 AC2 an interrupt reaps every owned child and gives no verdict${inventoryFailure ? ` (${inventoryFailure} inventory failure)` : ""}`, async () => {
+  const gate = prepareGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_HANG_SHARD: "1", FAIL_SHARD_INVENTORY: inventoryFailure });
   const proc = Bun.spawn(["bash", "scripts/check.sh"], { cwd: gate.repo, env: gate.env, stdout: "pipe", stderr: "pipe" });
   const output = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  const outside = Bun.spawn(["/bin/sleep", "19"], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   try {
     const read = (name: string) => {
       try { return readFileSync(join(gate.repo, name), "utf8").trim(); }
@@ -478,7 +523,8 @@ for (const inventoryFails of [false, true]) test(`#2399 AC2 an interrupt reaps e
     proc.kill("SIGTERM");
     expect(await proc.exited).toBe(143);
     expect((await output).join("\n")).not.toContain("check: OK");
-    if (inventoryFails) expect(read("ps-failed.txt")).toContain("failed");
+    if (inventoryFailure === "path") expect(read("ps-failed.txt")).toContain("failed");
+    if (inventoryFailure === "both") expect(read("ps-failed.txt").split("\n")).toEqual(expect.arrayContaining(["ps", "/bin/ps"]));
     for (const pid of [...read("runners.txt").split("\n"), ...read("watchdogs.txt").split("\n"), child]) {
       await untilExpectDeadlineTimeoutSleep10AsyncP1(async () => {
         const probe = Bun.spawn(["ps", "-p", pid, "-o", "stat="], { stdout: "pipe", stderr: "pipe" });
@@ -486,7 +532,10 @@ for (const inventoryFails of [false, true]) test(`#2399 AC2 an interrupt reaps e
         return err === "" && (code === 1 || /^Z/.test(out.trim()));
       }, `owned process ${pid} exits after the interrupt`);
     }
+    expect(outside.exitCode).toBeNull();
   } finally {
+    outside.kill();
+    await outside.exited;
     proc.kill("SIGTERM");
     await proc.exited;
     rmSync(gate.repo, { recursive: true, force: true });

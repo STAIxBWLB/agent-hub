@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { constants } from "node:os";
-import { ownedProcesses, parseProcessSnapshot, processIdentity } from "./process-ownership.mjs";
+import { ownedProcesses, parseProcessSnapshot, processIdentity, scopedProcessSnapshot } from "./process-ownership.mjs";
 
-const [root, ledger, command, ...args] = process.argv.slice(2);
-if (!root || !ledger || !command) {
-  console.error("usage: node scripts/check-shard-runner.mjs <suite-root> <ledger> <runner> [args...]");
+const [root, ledger, summary, command, ...args] = process.argv.slice(2);
+if (!root || !ledger || !summary || !command) {
+  console.error("usage: node scripts/check-shard-runner.mjs <suite-root> <ledger> <summary> <runner> [args...]");
   process.exit(2);
 }
 
@@ -24,7 +24,7 @@ const exited = new Promise(resolve => {
 });
 let stopping;
 const readSnapshot = ps => parseProcessSnapshot(execFileSync(ps, ["-axo", "pid=,ppid=,pgid=,lstart=,args="], {
-  encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 1000,
+  encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 1000, killSignal: "SIGKILL",
 }));
 
 function snapshot() {
@@ -33,17 +33,22 @@ function snapshot() {
 }
 
 async function stop(signal, exitStatus = 128 + constants.signals[signal]) {
-  const known = new Set();
+  const known = new Map();
   const pid = String(runner.pid);
   let births = [];
   try { births = readFileSync(ledger, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(row => typeof row?.root === "string"); }
   catch { console.error("check: shard cancellation could not read its ownership ledger"); }
   let inventoryError;
+  let useScopedInventory = false;
   try {
     for (const attempt of [0, 1, 2, 3]) {
       let rows;
       try {
-        rows = snapshot();
+        if (!useScopedInventory) {
+          try { rows = snapshot(); }
+          catch { useScopedInventory = true; }
+        }
+        rows ??= scopedProcessSnapshot(pid, births, known.keys(), process.pid);
         inventoryError = undefined;
       } catch (error) {
         // Keep the runner alive for the next pass so its detached children
@@ -61,7 +66,7 @@ async function stop(signal, exitStatus = 128 + constants.signals[signal]) {
       }
       // Retain exact process identities when a signalled parent exits and its
       // detached children are reparented. Start with the live group and ledger.
-      for (const row of rows) if (known.has(processIdentity(row))) pids.add(row.pid);
+      for (const row of rows) if (known.get(row.pid) === processIdentity(row)) pids.add(row.pid);
       for (let size = -1; size !== pids.size;) {
         size = pids.size;
         for (const row of rows) if (pids.has(row.ppid)) pids.add(row.pid);
@@ -71,7 +76,7 @@ async function stop(signal, exitStatus = 128 + constants.signals[signal]) {
       const termination = attempt === 0 ? signal : "SIGKILL";
       for (const row of rows) {
         if (!pids.has(row.pid)) continue;
-        known.add(processIdentity(row));
+        known.set(row.pid, processIdentity(row));
         try { process.kill(Number(row.pid), termination); }
         catch (error) { if (error.code !== "ESRCH") throw error; }
       }
@@ -98,7 +103,33 @@ async function stop(signal, exitStatus = 128 + constants.signals[signal]) {
   return exitStatus;
 }
 
+async function completionReported() {
+  // The filter drains the runner's last output independently. Give it a
+  // bounded window even if an inherited FIFO writer never closes.
+  try {
+    for (let attempt = 0; attempt < 10 && !stopping; attempt++) {
+      if (/^R /m.test(readFileSync(summary, "utf8"))) return true;
+      await delay(100);
+    }
+    return /^R /m.test(readFileSync(summary, "utf8"));
+  } catch {
+    console.error("check: shard completion summary unavailable");
+    return false;
+  }
+}
+
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { stopping ??= stop(signal); });
 const status = await exited;
-if (!stopping && status !== 0 && runner.pid) stopping = stop("SIGTERM", status);
+if (!stopping && runner.pid) {
+  if (status !== 0) stopping = stop("SIGTERM", status);
+  else if (!(await completionReported()) && !stopping) {
+    let incompleteStatus = status;
+    try { appendFileSync(summary, "M\n"); }
+    catch {
+      console.error("check: could not mark shard completion missing");
+      incompleteStatus = 1;
+    }
+    stopping = stop("SIGTERM", incompleteStatus);
+  }
+}
 process.exitCode = stopping ? await stopping : status;

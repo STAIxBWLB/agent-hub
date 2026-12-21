@@ -262,7 +262,7 @@ start_suite() { # <slot> <count> [test args...]: one runner with its own filter,
     TMPDIR="$dir" AHUB_CHECK_RUN_ROOT="$dir" AHUB_CHECK_PROCESS_LEDGER="$dir/owned-processes.jsonl"
     GIT_CONFIG_GLOBAL=/dev/null TERM=xterm-256color bun test --timeout 20000)
   if [ "$count" -gt 1 ]; then
-    node scripts/check-shard-runner.mjs "$dir" "$dir/owned-processes.jsonl" "${runner[@]}" "$@" 2> "$fifo" &
+    node scripts/check-shard-runner.mjs "$dir" "$dir/owned-processes.jsonl" "${suite_summary[slot]}" "${runner[@]}" "$@" 2> "$fifo" &
     suite_bun[slot]=$!
   else
     "${runner[@]}" "$@" 2> "$fifo" &
@@ -337,7 +337,7 @@ for ((slot=1; slot<=suites; slot++)); do
   files=$(grep -c '^H ' "${suite_summary[slot]}" 2>/dev/null || true)
   failed=$(grep '^F ' "${suite_summary[slot]}" 2>/dev/null | sort -u | wc -l | tr -d '[:space:]' || true)
   reported=1
-  if ! grep -q '^R ' "${suite_summary[slot]}" 2>/dev/null; then reported=0; fi
+  if grep -q '^M$' "${suite_summary[slot]}" 2>/dev/null || ! grep -q '^R ' "${suite_summary[slot]}" 2>/dev/null; then reported=0; fi
   if [ "$suites" -gt 1 ]; then
     echo "check: shard $slot/$suites: ${files:-0} test files, ${failed:-0} failing, $((SECONDS - suite_started[slot]))s, completion report $([ "$reported" -eq 1 ] && echo printed || echo missing)" >&2
   fi

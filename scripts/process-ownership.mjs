@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { basename, resolve, sep } from "node:path";
 
 export function daemonProjectRootFromArgv(argv, executable) {
@@ -42,6 +43,50 @@ export function parseProcessSnapshot(snapshot) {
     const [, pid, ppid, pgid, started, command] = match;
     rows.push({ pid, ppid, pgid, started: started.trim(), command });
   }
+  return rows;
+}
+
+/**
+ * A full ps with arguments can fail on a busy host. Query just the runner's
+ * group, ledger groups and their descendants, then obtain the same identity
+ * fields as the full scan. pgrep only chooses candidates; it grants no ownership.
+ */
+export function scopedProcessSnapshot(runnerPid, births, knownPids, supervisorPid) {
+  const deadline = performance.now() + 1000;
+  const supervisor = String(supervisorPid);
+  const pid = value => typeof value === "string" && /^[1-9]\d*$/.test(value);
+  const groups = new Set([runnerPid]);
+  const candidates = new Set([runnerPid, ...knownPids]);
+  for (const birth of births) {
+    if (pid(birth.pid)) candidates.add(birth.pid);
+    if (birth.exclusive && pid(birth.pgid)) groups.add(birth.pgid);
+  }
+
+  function query(command, args) {
+    const timeout = Math.floor(deadline - performance.now());
+    if (timeout <= 0) throw new Error("scoped process inventory timed out");
+    return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout, killSignal: "SIGKILL" });
+  }
+
+  function discover(option, ids) {
+    try {
+      return query("/usr/bin/pgrep", [option, [...ids].join(","), "."]).split(/\s+/).filter(pid);
+    } catch (error) {
+      if (error.status === 1 && !error.stderr) return [];
+      throw error;
+    }
+  }
+
+  for (const member of discover("-g", groups)) candidates.add(member);
+  candidates.delete(supervisor);
+  for (let parents = [...candidates]; parents.length;) {
+    const children = discover("-P", parents).filter(child => child !== supervisor && !candidates.has(child));
+    for (const child of children) candidates.add(child);
+    parents = children;
+  }
+  candidates.add(supervisor);
+  const rows = parseProcessSnapshot(query("/bin/ps", ["-p", [...candidates].join(","), "-o", "pid=,ppid=,pgid=,lstart=,args="]));
+  if (!rows.some(row => row.pid === supervisor)) throw new Error("scoped process inventory omitted the supervisor");
   return rows;
 }
 
