@@ -1010,6 +1010,22 @@ const showPermissionModes = (s: ConsoleState) => Object.values(s.peers).some(pee
 const count = (n: unknown) => typeof n === "number" && n ? String(n) : "-";
 const BACKLOG_COLUMNS = ["ID", "PRI", "RESERVED", "DEPS", "CLASS", "AGE", "TITLE"];
 const waitingDeps = (s: ConsoleState, row: any): number[] => (row.deps ?? []).filter((id: number) => !s.tasks.some(task => task.id === id && task.state === "approved"));
+/** The three PR-evidence readings a display projection carries (#2395, `src/hub/lifecycle-display.ts`). */
+export type EvidenceRead = "not_read" | "unavailable" | "observed";
+/**
+ * #2395: `ahub board` and the console Tasks list build each row with the PR refresh off, so `current PR evidence unknown` there
+ * says the read was skipped, not that the PR has a problem. `display.evidenceRead` says which, and the wording says it too:
+ * a skipped read names the single-task command that does read it, a failed read says it failed, and only an observed read keeps
+ * the gate's own text. A row that simply has no PR or no spec issue yet says so instead of reading as an error.
+ */
+// used-by: test/board-compact.test.ts
+export function listNext(next: string, evidenceRead?: EvidenceRead, id?: number): string {
+  if (next.startsWith("PR identity missing")) return "no PR yet";
+  if (next.startsWith("issue identity missing")) return "no spec issue";
+  if (!next.startsWith("current PR evidence unknown") || evidenceRead === "observed") return next;
+  if (evidenceRead === "unavailable") return "PR read failed";
+  return id === undefined ? "PR not read here" : `PR not read here: ahub sdlc status ${id}`;
+}
 /** One span per column of a panel row; zero counters and unknown values read `-`. */
 export function cells(s: ConsoleState, row: any, selected: boolean, now: number, stages?: Map<number, ProgressStage>): Span[] {
   const id = (text: unknown, tone: Tone | undefined) => span(text, tone && (selected ? "strong" : tone));
@@ -1054,7 +1070,7 @@ export function cells(s: ConsoleState, row: any, selected: boolean, now: number,
     const stage = stages?.get(row.id);
     const meter = stage?.cancelled ? "[----] cancelled" : stage ? "[" + "#".repeat(stage.stage - (stage.changes ? 1 : 0)) + (stage.changes ? "!" : "") + "-".repeat(4 - stage.stage) + "]" : "[----]";
     return [id(`#${row.id}`, "info"), span(`${row.state}${s.attentionFacts?.some(fact => fact.kind === "stall" && fact.id === row.id) ? " stalled" : ""}${failed && row.state !== last.event ? ` ${last.event}` : ""}${row.ready ? " ready" : ""}${stage?.waiting ? " waiting" : ""}`, failed ? "failure" : row.ready || stage?.waiting ? "attention" : stateTone(row.state)),
-      span(row.owner ?? "-"), span(row.reviewer ?? "-"), span(row.profileClass ? `${row.profileClass} (base ${row.class})` : row.class ?? "-"), span(typeof at === "number" ? duration(now - at) : "-", "muted"), span(row.title), span(row.lifecycle ? `${meter} ${row.lifecycle.workflow ? row.lifecycle.workflow + " " : ""}SDLC ${row.lifecycle.display?.stage ?? row.lifecycle.stage}${row.lifecycle.definition && (!row.lifecycle.display || row.lifecycle.display.actor) ? ` (base ${row.lifecycle.definition.base}) / next: ${row.lifecycle.display ? row.lifecycle.display.actor ?? "none" : row.lifecycle.actor} / entry: ${row.lifecycle.entry?.length ? "blocked" : "ready"} / exit: ${row.lifecycle.exit?.length ? "blocked" : "ready"}` : ""}: ${row.lifecycle.display?.next ?? row.lifecycle.next}` : meter, stage?.cancelled ? "muted" : stage?.changes ? "failure" : stateTone(row.state))];
+      span(row.owner ?? "-"), span(row.reviewer ?? "-"), span(row.profileClass ? `${row.profileClass} (base ${row.class})` : row.class ?? "-"), span(typeof at === "number" ? duration(now - at) : "-", "muted"), span(row.title), span(row.lifecycle ? `${meter} ${row.lifecycle.workflow ? row.lifecycle.workflow + " " : ""}SDLC ${row.lifecycle.display?.stage ?? row.lifecycle.stage}${row.lifecycle.definition && (!row.lifecycle.display || row.lifecycle.display.actor) ? ` (base ${row.lifecycle.definition.base}) / next: ${row.lifecycle.display ? row.lifecycle.display.actor ?? "none" : row.lifecycle.actor} / entry: ${row.lifecycle.entry?.length ? "blocked" : "ready"} / exit: ${row.lifecycle.exit?.length ? "blocked" : "ready"}` : ""}: ${listNext(String(row.lifecycle.display?.next ?? row.lifecycle.next ?? ""), row.lifecycle.display?.evidenceRead, row.id)}` : meter, stage?.cancelled ? "muted" : stage?.changes ? "failure" : stateTone(row.state))];
   }
   if (s.panel === 6) return [span(row.group), span(row.key, selected ? "strong" : "info"), span(settingValueText(row.value)), span(row.source), span(`${row.applies}${row.pending !== undefined ? ` (file ${settingValueText(row.fileValue)})` : ""}`, row.pending !== undefined ? "attention" : undefined)];
   if (s.panel === 4) return [id(row.id, "info"), span(row.peer), span(row.rostered === false ? `${row.state} off roster` : row.state, stateTone(row.state)), span(row.revision ?? "-"), span(typeof row.createdAt === "number" ? duration(now - row.createdAt) : "-", "muted")];

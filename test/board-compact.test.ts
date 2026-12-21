@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderBoard, stageCode } from "../src/cli/output.ts";
-import { paint } from "../src/cli/console-state.ts";
+import { cells, initialConsoleState, listNext, paint } from "../src/cli/console-state.ts";
 
 // #724: `ahub board` at a terminal width is one line per task; --full keeps the wrapped layout.
 const now = Date.parse("2026-10-23T00:00:00Z");
@@ -32,11 +32,14 @@ for (const columns of [80, 120, 200]) test(`every task is one line at ${columns}
 test("--full and piped output keep the wrapped layout with the whole advice (#724)", () => {
   const full = text(renderBoard(tasks, 80, now, true));
   expect(full.replace(/\s/g, "")).toContain("after#113,#114,#115");
-  expect(text(renderBoard(tasks, 400, now, true))).toContain(next);
+  // #2395: a list row says what its next step is, not the gate's blocker text; that text stays in ahub sdlc status and gate refusals.
+  expect(text(renderBoard(tasks, 400, now, true))).toContain("no spec issue");
+  expect(text(renderBoard(tasks, 400, now, true))).not.toContain("name one issue");
   expect(full.split("\n").length).toBeGreaterThan(40);
   const piped = text(renderBoard(tasks, undefined, now));
   expect(piped).toContain(tasks[0]!.title);
-  expect(piped).toContain(next);
+  expect(piped).toContain("no spec issue");
+  expect(piped).not.toContain("name one issue");
 });
 
 test("stage codes are short and an unknown blocker is cut (#724)", () => {
@@ -44,6 +47,48 @@ test("stage codes are short and an unknown blocker is cut (#724)", () => {
   expect(stageCode("required check ci: not successful on current head")).toBe("CI?");
   expect(stageCode("person may inspect merge readiness; no automatic merge")).toBe("ready");
   expect(stageCode("lifecycle stage definition unknown")).toBe("lifecycle...");
+});
+
+// #2395: a list row is built with the PR refresh off, so `current PR evidence unknown` there means the read was skipped.
+// The row says which of the three reads it was, and names the single-task command that does read the PR.
+const nextPr = "current PR evidence unknown";
+const prTask = (evidenceRead?: "not_read" | "unavailable" | "observed") => ({
+  id: 128, state: "in_review", owner: "pi", reviewer: "arev", class: "implement", created: now - 60_000, title: "An Orca row",
+  lifecycle: { stage: "review", actor: "reviewer", next: nextPr, ...(evidenceRead ? { display: { stage: "review", actor: "reviewer", next: nextPr, blockers: [nextPr], evidenceRead } } : {}) },
+});
+/** The TUI Tasks stage cell (index 7), which is also the `--full` and piped board row. */
+const stageCell = (task: ReturnType<typeof prTask>) => { const s = initialConsoleState(); s.panel = 3; return cells(s, task, false, now)[7]!.text; };
+
+test("#2395: a row with a recorded PR says the PR was not read here, never current PR evidence unknown", () => {
+  expect(stageCell(prTask("not_read"))).toContain("PR not read here: ahub sdlc status 128");
+  expect(stageCell(prTask("not_read"))).not.toContain(nextPr);
+  // An older payload without the display projection is still a list row: it reads as not read, never as observed.
+  expect(stageCell(prTask())).toContain("PR not read here: ahub sdlc status 128");
+  const full = text(renderBoard([prTask("not_read")], 400, now, true));
+  expect(full).toContain("PR not read here: ahub sdlc status 128");
+  expect(full).not.toContain(nextPr);
+  const compact = text(renderBoard([prTask("not_read")], 200, now));
+  expect(compact).toContain("PR unread");
+  expect(compact).not.toContain("PR state?");
+  expect(compact).toContain("PR unread PR not read here"); // the legend names the new codes
+});
+
+test("#2395: a failed read says it failed, and only an observed read keeps the gate's own text", () => {
+  expect(stageCell(prTask("unavailable"))).toContain("PR read failed");
+  expect(stageCell(prTask("observed"))).toContain(nextPr);
+  expect(stageCode(nextPr, "unavailable")).toBe("PR failed");
+  expect(stageCode(nextPr, "observed")).toBe("PR state?");
+  expect(stageCode(nextPr, "not_read")).toBe("PR unread");
+  expect(stageCode(nextPr)).toBe("PR unread");
+});
+
+test("#2395: a row with no PR yet or no spec issue says so instead of reading as an error", () => {
+  const nextNoPr = "PR identity missing";
+  const noPr = { ...prTask("not_read"), lifecycle: { stage: "intent", actor: "owner/planner", next: nextNoPr, display: { stage: "intent", actor: "owner/planner", next: nextNoPr, blockers: [nextNoPr], evidenceRead: "not_read" as const } } };
+  expect(stageCell(noPr)).toContain("no PR yet");
+  expect(listNext("issue identity missing: name one issue", "not_read", 7)).toBe("no spec issue");
+  // any other next step is a real one and stays as the gate wrote it
+  expect(listNext("required check ci: not successful on current head", "not_read", 7)).toBe("required check ci: not successful on current head");
 });
 
 test("a long instance id as owner still leaves one line per task at 80 columns (#724)", () => {

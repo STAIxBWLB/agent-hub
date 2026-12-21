@@ -10,7 +10,7 @@ import { builtinDeclarationOf as definitionOf } from "../adapters/declaration-ca
 import { windowKind } from "../hub/window-kind.ts";
 import { boardColumns, type BoardPeerInput } from "../ui/task-board.ts";
 import { peerStyle } from "../ui/peer-palette.ts";
-import { cells, TABLES, table, fitLine, wrap, duration, relative, plural, terminalText, initialConsoleState, stateTone, Report as LayoutReport, type MarkerName, type Span, type Tone } from "./console-state.ts";
+import { cells, TABLES, table, fitLine, wrap, duration, relative, plural, terminalText, initialConsoleState, stateTone, Report as LayoutReport, type EvidenceRead, type MarkerName, type Span, type Tone } from "./console-state.ts";
 import { taskProgress } from "../ui/task-progress.ts";
 import { backendLabel, memorySyncLine, reviewInputHealthLine, roomsUnavailableLine } from "./status-lines.ts";
 import { ownerIsolationText } from "./role-holders.ts";
@@ -586,11 +586,13 @@ const STAGE_CODES: [string, string][] = [["issue identity missing", "issue?"], [
   ["required check", "CI?"], ["local gate", "gate?"], ["current head has not been reviewed", "review?"], ["GitHub review approval", "approval?"], ["review requests", "requests?"],
   ["review threads", "threads?"], ["open important review findings", "findings"], ["person may inspect merge readiness", "ready"]];
 // used-by: test/board-compact.test.ts
-export function stageCode(next: string): string {
+// #2395: a list row's blocker text is not evidence about the PR, so the code says which read it was: not read here, or the read failed. An observed read keeps the gate's own code.
+export function stageCode(next: string, evidenceRead?: EvidenceRead): string {
+  if (evidenceRead !== "observed" && next.startsWith("current PR evidence unknown")) return evidenceRead === "unavailable" ? "PR failed" : "PR unread";
   const known = STAGE_CODES.find(([prefix]) => next.startsWith(prefix));
   return known ? known[1] : width(next) <= 12 ? next : characters(next).slice(0, 9).join("") + "...";
 }
-const BOARD_LEGEND = "STAGE: [#---] SDLC progress, stage: next step. issue? no issue, PR? no PR, CI? checks, review? not reviewed, threads? open threads. Full advice: ahub board --full.";
+const BOARD_LEGEND = "STAGE: [#---] SDLC progress, stage: next step. issue? no issue, PR? no PR, PR unread PR not read here (ahub sdlc status <id> reads it), PR failed PR read failed, CI? checks, review? not reviewed, threads? open threads. Full advice: ahub board --full.";
 const ellipsis = (text: string, room: number) => width(text) <= room ? text : room <= 3 ? ".".repeat(Math.max(0, room)) : (() => { let out = ""; for (const unit of characters(text)) { if (width(out + unit) > room - 3) break; out += unit; } return out + "..."; })();
 /**
  * #399: `ahub backlog list` as a table: one line per card, by rank (unranked last) then id. With a width, TITLE goes last and is
@@ -632,8 +634,9 @@ function compactBoard(tasks: any[], data: OutputCell[][], columns: number, stage
     const meter = /^\[[^\]]*\](?: cancelled)?/.exec(row[7]?.text ?? "")?.[0] ?? "[----]";
     const displayStage = task.lifecycle?.display?.stage ?? task.lifecycle?.stage;
     const displayNext = task.lifecycle?.display?.next ?? task.lifecycle?.next;
-    const stage = task.lifecycle ? `${meter} ${displayStage}: ${stageCode(String(displayNext ?? ""))}` : meter;
-    const short = task.lifecycle ? `${meter} ${stageCode(String(displayNext ?? ""))}` : meter;
+    const evidenceRead = task.lifecycle?.display?.evidenceRead;
+    const stage = task.lifecycle ? `${meter} ${displayStage}: ${stageCode(String(displayNext ?? ""), evidenceRead)}` : meter;
+    const short = task.lifecycle ? `${meter} ${stageCode(String(displayNext ?? ""), evidenceRead)}` : meter;
     return [row[0]!, row[1]!, row[2]!, row[3]!, row[4]!, row[5]!, span(after, undefined, true), ...(staged ? [{ ...span(stage, row[7]!.tone, true), short }] : []), span(`${flat(task.title)}${handoffMark(task)}`)];
   });
   let names = [...head];
