@@ -110,7 +110,7 @@ Check that only the intended managed ranges changed. Text you keep inside the ma
 
 ## Upgrading to 0.69.0
 
-Run `ahub upgrade --to 0.69.0` in the project and verify the running version with `ahub status --json`. Nothing changes until you use something new. Agent CLI drift notices now wait until a rostered planner can receive them, and an Orca pane of another project no longer blocks this project's recovery or upgrade.
+Run `ahub upgrade --to 0.69.0` in the project and verify the running version with `ahub status --json`. Nothing changes until you use something new, with one exception that applies on upgrade: after a failed or voided AREV run of a public task, the hub now keeps that run's output under the hub home, up to three runs per task. It can hold source text; see [security](security.md) and [inspect a failed AREV run](sdlc.md#inspect-a-failed-arev-run-2299). Agent CLI drift notices now wait until a rostered planner can receive them, and an Orca pane of another project no longer blocks this project's recovery or upgrade.
 
 Upgrade the hub before the global CLI if the configured conductor will run backlog decisions (`ahub backlog plan`, `pull`, `pull-ready`, `split`, `return`, `undo`) or an exact cross-owner cancel: a 0.68.0 daemon refuses them from the conductor, as before. Rolling back to 0.68.0 keeps the board readable. It ignores the new `accepted_departures` table and the decline classes and review stops recorded in task history, so capacity holds and review stops written by 0.69.0 no longer apply.
 
