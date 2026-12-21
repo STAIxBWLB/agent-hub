@@ -181,29 +181,44 @@ suite_status=()
 suite_leaks=()
 suite_started=()
 preserve_tmp=1
+starting_suite=0
+pending_signal=0
+interrupt_check() {
+  # Defer an interrupt until the new shard's PIDs have been recorded for cleanup.
+  if [ "$starting_suite" -eq 1 ]; then pending_signal=$1; else exit "$1"; fi
+}
 cleanup_check() {
-  status=$?
-  local slot
+  local status=$? slot
   trap - EXIT INT TERM
-  for ((slot=1; slot<=${#suite_tee[@]}; slot++)); do
-    if [ -n "${suite_tee[slot]:-}" ]; then kill "${suite_tee[slot]}" 2>/dev/null || true; fi
-  done
-  for ((slot=1; slot<=${#suite_bun[@]}; slot++)); do
-    if [ -n "${suite_bun[slot]:-}" ]; then
-      kill -TERM "${suite_bun[slot]}" 2>/dev/null || true
-      wait "${suite_bun[slot]}" 2>/dev/null || true
-    fi
-  done
-  for ((slot=1; slot<=${#suite_watch[@]}; slot++)); do
-    if [ -n "${suite_watch[slot]:-}" ]; then kill "${suite_watch[slot]}" 2>/dev/null || true; fi
-  done
+  if [ "$suites" -gt 1 ]; then
+    for ((slot=1; slot<=suites; slot++)); do
+      if [ -n "${suite_watch[slot]:-}" ]; then kill "${suite_watch[slot]}" 2>/dev/null || true; fi
+      if [ -n "${suite_bun[slot]:-}" ]; then kill -TERM "${suite_bun[slot]}" 2>/dev/null || true; fi
+    done
+    for ((slot=1; slot<=suites; slot++)); do
+      if [ -n "${suite_dir[slot]:-}" ] && [ -n "${suite_tee[slot]:-}" ]; then stop_suite "$slot"; fi
+    done
+  else
+    for ((slot=1; slot<=${#suite_tee[@]}; slot++)); do
+      if [ -n "${suite_tee[slot]:-}" ]; then kill "${suite_tee[slot]}" 2>/dev/null || true; fi
+    done
+    for ((slot=1; slot<=${#suite_bun[@]}; slot++)); do
+      if [ -n "${suite_bun[slot]:-}" ]; then
+        kill -TERM "${suite_bun[slot]}" 2>/dev/null || true
+        wait "${suite_bun[slot]}" 2>/dev/null || true
+      fi
+    done
+    for ((slot=1; slot<=${#suite_watch[@]}; slot++)); do
+      if [ -n "${suite_watch[slot]:-}" ]; then kill "${suite_watch[slot]}" 2>/dev/null || true; fi
+    done
+  fi
   if [ "$preserve_tmp" -eq 0 ]; then rm -rf "$check_tmp"; fi
   release_heavy
   exit "$status"
 }
 trap cleanup_check EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'interrupt_check 130' INT
+trap 'interrupt_check 143' TERM
 
 # 20 s per test, not Bun's 5 s: in Bun 1.3.14 a test timeout that fires while Bun.spawnSync runs can start the next
 # test inside spawnSync's own event loop, where a spawnSync then spins at full CPU for good (#115: the stacks of two
@@ -224,6 +239,7 @@ trap 'exit 143' TERM
 # keeps the output open must not hold the gate before the leak scan names it.
 start_suite() { # <slot> <count> [test args...]: one runner with its own filter, watchdog and leak ledger
   local slot=$1 count=$2 dir fifo
+  local runner=()
   shift 2
   if [ "$count" -eq 1 ]; then dir=$check_tmp
   else
@@ -241,11 +257,21 @@ start_suite() { # <slot> <count> [test args...]: one runner with its own filter,
   mkfifo "$fifo"
   scripts/progress-tee.sh "${suite_progress[slot]}" "${suite_summary[slot]}" < "$fifo" >&2 &
   suite_tee[slot]=$!
-  env -u AGENTHUB_PEER_ID -u AGENTHUB_DELIVERY_ONLY -u AGENTHUB_CHANNEL -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID \
-    -u AGENTHUB_PROJECT_DIR -u AGENTHUB_STATE_DIR -u AGENTHUB_INSTANCE_ID -u AGENTHUB_LAUNCH_ID -u NO_COLOR \
-    TMPDIR="$dir" AHUB_CHECK_RUN_ROOT="$dir" AHUB_CHECK_PROCESS_LEDGER="$dir/owned-processes.jsonl" \
-    GIT_CONFIG_GLOBAL=/dev/null TERM=xterm-256color bun test --timeout 20000 "$@" 2> "$fifo" &
-  suite_bun[slot]=$!
+  runner=(env -u AGENTHUB_PEER_ID -u AGENTHUB_DELIVERY_ONLY -u AGENTHUB_CHANNEL -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID
+    -u AGENTHUB_PROJECT_DIR -u AGENTHUB_STATE_DIR -u AGENTHUB_INSTANCE_ID -u AGENTHUB_LAUNCH_ID -u NO_COLOR
+    TMPDIR="$dir" AHUB_CHECK_RUN_ROOT="$dir" AHUB_CHECK_PROCESS_LEDGER="$dir/owned-processes.jsonl"
+    GIT_CONFIG_GLOBAL=/dev/null TERM=xterm-256color bun test --timeout 20000)
+  if [ "$count" -gt 1 ]; then
+    # Bun's no-orphans monitor runs its cleanup when the runner's parent dies. Target that parent
+    # on cancellation and timeout. Keep terminal interrupts from signalling Bun directly as well.
+    set -m
+    ( "${runner[@]}" --no-orphans "$@" & wait "$!" ) 2> "$fifo" &
+    suite_bun[slot]=$!
+    set +m
+  else
+    "${runner[@]}" "$@" 2> "$fifo" &
+    suite_bun[slot]=$!
+  fi
   # A suite still printing test results is slow, not hung (hosted ubuntu runs of 14-17 minutes were cut at 1080 s while passing tests line
   # by line): the quiet bound (AHUB_CHECK_QUIET_S, 300 s without a result line or file header) is the hang detector and AHUB_CHECK_HANG_S the backstop.
   # #1086: the backstop is sized from measured runs, not guessed. The full suite on the dgx02 Linux host takes 1487 s of test time (1519 s wall, two runs 1483 s and 1487 s
@@ -258,12 +284,15 @@ start_suite() { # <slot> <count> [test args...]: one runner with its own filter,
 }
 stop_suite() { # <slot>: let its runner finish, stop its watchdog and filter, then scan for the processes it leaked
   local slot=$1 status=0
-  wait "${suite_bun[slot]}" || status=$?
+  if [ -n "${suite_bun[slot]:-}" ]; then wait "${suite_bun[slot]}" || status=$?
+  else kill "${suite_tee[slot]}" 2>/dev/null || true; fi
   suite_status[slot]=$status
   suite_bun[slot]=""
-  kill "${suite_watch[slot]}" 2>/dev/null || true # its work is done: never let it watch a pid that may be reused
-  wait "${suite_watch[slot]}" 2>/dev/null || true
-  suite_watch[slot]=""
+  if [ -n "${suite_watch[slot]:-}" ]; then
+    kill "${suite_watch[slot]}" 2>/dev/null || true # its work is done: never let it watch a pid that may be reused
+    wait "${suite_watch[slot]}" 2>/dev/null || true
+    suite_watch[slot]=""
+  fi
   # The filter ends when every writer has closed the fifo: wait a bounded time for the last lines, then let it go (a leaked child still holds it,
   # and the leak scan below reports that).
   for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "${suite_tee[slot]}" 2>/dev/null || break; sleep 0.5; done
@@ -297,7 +326,12 @@ report_suite() { # <slot>: one line that says which step ended it and what was r
 while IFS= read -r orca_var; do unset "$orca_var"; done < <(compgen -e | grep '^ORCA_' || true)
 for ((slot=1; slot<=suites; slot++)); do
   if [ "$suites" -eq 1 ]; then start_suite "$slot" 1 ${test_args[@]+"${test_args[@]}"}
-  else start_suite "$slot" "$suites" "--shard=$slot/$suites" "--timings=scripts/test-timings.json"; fi
+  else
+    starting_suite=1
+    start_suite "$slot" "$suites" "--shard=$slot/$suites" "--timings=scripts/test-timings.json"
+    starting_suite=0
+    if [ "$pending_signal" -ne 0 ]; then exit "$pending_signal"; fi
+  fi
 done
 for ((slot=1; slot<=suites; slot++)); do stop_suite "$slot"; done
 

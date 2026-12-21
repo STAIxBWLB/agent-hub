@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { untilExpectDeadlineTimeoutSleep10AsyncP1 } from "./helpers/until.ts";
 
 // #548: both OS CI legs are shards of the full suite. The partition itself is Bun's (`bun test --shard=i/n --timings=...`); what the repository owns, and what is pinned here, is that
 // the workflow keeps the names the merge gate reads, that every shard runs under the Linux hang bound, that the once-only steps run exactly once, and that check.sh refuses a bad shard.
@@ -190,6 +191,14 @@ function prepareGate(env: Record<string, string>) {
   const repo = mkdtempSync(join(tmpdir(), "ahub-check-shard-run-")), log = join(repo, "steps.log"), bin = join(repo, "bin");
   mkdirSync(join(repo, "scripts")); mkdirSync(bin);
   for (const real of ["check.sh", "progress-tee.sh", "hang-watch.sh"]) copyFileSync(join(import.meta.dir, "../scripts", real), join(repo, "scripts", real));
+  if (env.FAKE_BUN_HANG_SHARD) {
+    copyFileSync(join(repo, "scripts/hang-watch.sh"), join(repo, "scripts/hang-watch-real.sh"));
+    const watchdogs = JSON.stringify(join(repo, "watchdogs.txt"));
+    writeFileSync(join(repo, "scripts/hang-watch.sh"), `#!/bin/sh
+echo $$ >> ${watchdogs}
+exec scripts/hang-watch-real.sh "$@"
+`, { mode: 0o755 });
+  }
   writeFileSync(join(repo, "scripts/test-timings.json"), JSON.stringify({ version: 1, files: {} }));
   for (const name of ["check-docs.mjs", "check-package.mjs", "check-owned-processes.mjs"]) writeFileSync(join(repo, "scripts", name), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(`${name}\n`)});\n`);
   writeFileSync(join(repo, "scripts/record-test-process.mjs"), "");
@@ -197,9 +206,19 @@ function prepareGate(env: Record<string, string>) {
   writeFileSync(join(repo, "scripts/changed-tests.mjs"), `console.log("test/one.test.ts");\nconsole.log("test/two.test.ts");\n`);
   writeFileSync(join(bin, "warm-git"), `#!/bin/sh\necho "warm-git $*" >> ${JSON.stringify(log)}\nexit ${env.WARM_GIT_EXIT ?? "0"}\n`, { mode: 0o755 });
   writeFileSync(join(bin, "uname"), `#!/bin/sh\necho "\${FAKE_UNAME_S:-Linux}"\n`, { mode: 0o755 });
+  const ownedFixture = join(repo, "owned-child.test.ts");
+  writeFileSync(ownedFixture, `
+import { test } from "bun:test";
+import { writeFileSync } from "node:fs";
+test("owns a detached child", async () => {
+  const child = Bun.spawn(["/bin/sleep", "10"], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  writeFileSync(${JSON.stringify(join(repo, "child.pid"))}, String(child.pid));
+  await child.exited;
+});
+`);
   // the fake bun: logs `bun <args>`; a `test` run prints a file header and one result line on stderr, which check.sh routes through its progress filter,
   // then the runner's own completion line. FAKE_BUN_NO_REPORT drops that line (#2399: a shard without it is not a pass), FAKE_BUN_FAIL_SHARD fails one
-  // shard's slice, and FAKE_BUN_HANG_SHARD execs a sleep so the watchdog has something to stop.
+  // shard's slice, and FAKE_BUN_HANG_SHARD runs a real Bun fixture with a detached descendant.
   writeFileSync(join(bin, "bun"), `#!/bin/sh
 echo "bun $*" >> ${JSON.stringify(log)}
 case "$1" in
@@ -210,7 +229,7 @@ case "$1" in
     echo $$ >> ${JSON.stringify(join(repo, "runners.txt"))}
     case "\${FAKE_BUN_HANG_SHARD:-}" in
       "") ;;
-      *) case "$*" in *--shard=\${FAKE_BUN_HANG_SHARD}/*) echo "test/fake-hang.test.ts:" >&2; exec sleep 30 ;; esac ;;
+      *) case "$*" in *--shard=\${FAKE_BUN_HANG_SHARD}/*) case "$*" in *--no-orphans*) exec ${JSON.stringify(process.execPath)} test --no-orphans ./owned-child.test.ts ;; esac; exec ${JSON.stringify(process.execPath)} test ./owned-child.test.ts ;; esac ;;
     esac
     case "\${FAKE_BUN_FAIL_SHARD:-}" in
       "") ;;
@@ -382,9 +401,9 @@ test("#2399 a two-way fan-out runs the full suite as two weighted shards under o
   const run = runGate({ AHUB_CHECK_SHARDS: "2" });
   expect(run.code).toBe(0);
   const steps = run.steps.filter(step => !step.startsWith("check-owned"));
-  expect(steps.filter(step => step.startsWith("bun test"))).toEqual([
-    "bun test --timeout 20000 --shard=1/2 --timings=scripts/test-timings.json",
-    "bun test --timeout 20000 --shard=2/2 --timings=scripts/test-timings.json",
+  expect(steps.filter(step => step.startsWith("bun test")).sort()).toEqual([
+    "bun test --timeout 20000 --no-orphans --shard=1/2 --timings=scripts/test-timings.json",
+    "bun test --timeout 20000 --no-orphans --shard=2/2 --timings=scripts/test-timings.json",
   ]);
   for (const once of ONCE) expect(steps.filter(step => step === once), once).toHaveLength(1); // one admission, one set of once-only steps
   expect(steps.filter(step => step === "warm-git --version")).toHaveLength(1); // once, before the first shard
@@ -417,7 +436,7 @@ test("#2399 AC2 a shard that stops printing is stopped by its own watchdog and n
   expect(run.err).toContain("check: FAILED step 'bun test' (exit 143) [shard 1/2]: the test runner was stopped by signal 15");
   expect(run.err).toContain("check: shard 1/2: 1 test files, 0 failing, ");
   expect(run.out).not.toContain("check: OK");
-}, 40_000); // hang-watch.sh samples the stopped process on macOS before it signals it
+}, 20_000); // hang-watch.sh samples the stopped process on macOS before it signals it
 
 test("#2399 AC2 a shard that exits clean without the runner's completion line is unaccounted, not a pass", () => {
   const run = runGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_NO_REPORT: "1" });
@@ -429,37 +448,35 @@ test("#2399 AC2 a shard that exits clean without the runner's completion line is
 
 test("#2399 AC2 an interrupt stops every shard, leaves no owned child behind and never prints a verdict", async () => {
   const gate = prepareGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_HANG_SHARD: "1" });
+  const proc = Bun.spawn(["bash", "scripts/check.sh"], { cwd: gate.repo, env: gate.env, stdout: "pipe", stderr: "pipe" });
+  const output = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   try {
-    const proc = Bun.spawn(["bash", "scripts/check.sh"], { cwd: gate.repo, env: gate.env, stdout: "pipe", stderr: "pipe" });
-    // both shards running: the fake records its pid before shard 1 settles into its sleep
-    for (let waited = 0; waited < 400; waited++) {
-      let started = "";
-      try { started = readFileSync(join(gate.repo, "runners.txt"), "utf8"); } catch { /* not written yet */ }
-      if (started.split("\n").filter(Boolean).length >= 2) break;
-      await Bun.sleep(50);
-    }
+    const read = (name: string) => {
+      try { return readFileSync(join(gate.repo, name), "utf8").trim(); }
+      catch { return ""; }
+    };
+    await untilExpectDeadlineTimeoutSleep10AsyncP1(
+      () => read("runners.txt").split("\n").length === 2 &&
+        read("watchdogs.txt").split("\n").length === 2 && /^\d+$/.test(read("child.pid")),
+      "both runners, their watchdogs and the detached fixture child start",
+    );
+    const child = read("child.pid");
     proc.kill("SIGTERM");
     expect(await proc.exited).toBe(143);
-    // this returns only once every holder of the gate's stderr has closed it, a surviving filter or fixture included
-    const err = await new Response(proc.stderr).text();
-    expect(err).not.toContain("check: OK");
-    const runners = readFileSync(join(gate.repo, "runners.txt"), "utf8").split("\n").filter(Boolean);
-    expect(runners.length).toBe(2);
-    // a status the probe could not read counts as "still there", never as the zero that reads as gone
-    const probe = (cmd: string[]) => Bun.spawnSync(cmd).exitCode ?? 1;
-    for (const pid of runners) {
-      let alive = 1, watched = 0;
-      for (let tries = 0; tries < 40 && (alive === 0 || watched === 0); tries++) {
-        alive = probe(["kill", "-0", pid]);
-        watched = probe(["pgrep", "-f", `hang-watch.sh ${pid} `]);
-        if (alive !== 0 && watched !== 0) break;
-        await Bun.sleep(50);
-      }
-      expect(alive, `runner ${pid} survived the interrupt`).not.toBe(0);
-      expect(watched, `a watchdog for runner ${pid} survived the interrupt`).not.toBe(0);
+    expect((await output).join("\n")).not.toContain("check: OK");
+    for (const pid of [...read("runners.txt").split("\n"), ...read("watchdogs.txt").split("\n"), child]) {
+      await untilExpectDeadlineTimeoutSleep10AsyncP1(async () => {
+        const probe = Bun.spawn(["ps", "-p", pid, "-o", "stat="], { stdout: "pipe", stderr: "pipe" });
+        const [code, err] = await Promise.all([probe.exited, new Response(probe.stderr).text()]);
+        return code === 1 && err === "";
+      }, `owned process ${pid} exits after the interrupt`);
     }
-  } finally { rmSync(gate.repo, { recursive: true, force: true }); }
-}, 40_000);
+  } finally {
+    proc.kill("SIGTERM");
+    await proc.exited;
+    rmSync(gate.repo, { recursive: true, force: true });
+  }
+}, 20_000);
 
 test("#2399 the fan-out count is the gate's own, never inherited by the runners it starts", () => {
   const fanout = runGate({ AHUB_CHECK_SHARDS: "2" });
