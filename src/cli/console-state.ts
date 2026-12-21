@@ -8,6 +8,7 @@ export { SGR_RESET, TONE_SGR, ROLE_SGR, MARKERS, MARKER_COLUMN, SECTION_MARKER, 
 import { PERMISSION_MODES, permissionBoundary } from "../hub/permission-mode.ts";
 import { DECLARATION_PLANNER_PEERS as PLANNER_PEERS, builtinDeclarationOf as definitionOf, createProjectDeclarationCatalog as createProjectAdapterCatalog } from "../adapters/declaration-catalog.ts";
 import { nativeStreamTone } from "../adapters/definitions/native-display.ts";
+import { listNextText } from "../hub/lifecycle-display.ts";
 import { taskProgress } from "../ui/task-progress.ts";
 import type { ProgressStage } from "../ui/task-progress.ts";
 import { sanitize } from "../hub/envelope.ts";
@@ -1022,13 +1023,11 @@ export type EvidenceRead = "not_read" | "unavailable" | "observed";
  */
 // used-by: test/board-compact.test.ts
 export function listNext(next: string, evidenceRead?: EvidenceRead, id?: number, compact = false): string {
-  // terse only where a table clips the cell; the wrapped rows and the console's next line keep the words
-  if (next.startsWith("PR identity missing")) return compact ? "no PR" : "no PR yet";
-  if (next.startsWith("issue identity missing")) return compact ? "no issue" : "no spec issue";
-  if (!next.startsWith("current PR evidence unknown") || evidenceRead === "observed") return next;
-  if (evidenceRead === "unavailable") return compact ? "PR failed" : "PR read failed";
-  if (compact) return "PR unread";
-  return id === undefined ? "PR not read here" : `PR not read here: ahub sdlc status ${id}`;
+  const text = listNextText(next, evidenceRead, id);
+  // a clipped cell says which read it was, never half a command; the wrapped rows and the console's next line keep the words
+  if (!compact) return text;
+  if (text === "PR read failed") return "PR failed";
+  return text === "PR not read here" || text.startsWith("PR not read here: ") ? "PR unread" : text;
 }
 /**
  * #2395: the stage cell's text. Where a table clips the cell the read label has to survive the narrowest column, so the base and
@@ -1041,15 +1040,17 @@ function stageCellText(meter: string, row: any, wide: boolean, room: number): st
   const detail = lifecycle.definition && (!lifecycle.display || lifecycle.display.actor)
     ? ` (base ${lifecycle.definition.base}) / next: ${lifecycle.display ? lifecycle.display.actor ?? "none" : lifecycle.actor} / entry: ${lifecycle.entry?.length ? "blocked" : "ready"} / exit: ${lifecycle.exit?.length ? "blocked" : "ready"}`
     : "";
-  const head = `${meter} ${lead}${name}`, withDetail = `${head}${detail}`, plain = `${head}: ${label}`, full = `${withDetail}: ${label}`;
-  if (wide || Bun.stringWidth(full) <= room) return full;
-  // a column wide enough to show the base and readiness detail keeps it, exactly as it always has, and clips its own tail
-  if (detail && Bun.stringWidth(withDetail) <= room) return full;
-  // otherwise the read label is what has to be readable, so the detail goes and a long stage name is shortened for it
-  if (Bun.stringWidth(plain) <= room) return plain;
-  const units = [...name], fixed = Bun.stringWidth(`${meter} ${lead}…: ${label}`);
-  const keep = Math.max(0, room - fixed), cut = units.slice(0, keep).join("");
-  return `${meter} ${lead}${cut}${cut.length < units.length ? "…" : ""}: ${label}`;
+  const prefix = `${meter} `, tail = `: ${label}`;
+  if (wide) return `${prefix}${lead}${name}${detail}${tail}`;
+  // #2395: the read label is reserved first, because that is the part a person has to be able to read: the stage name, its
+  // base/readiness detail and the workflow tag get the cells that are left, shortened with an ellipsis or dropped when none are.
+  const units = [...`${lead}${name}`], page = units.join(""), budget = room - Bun.stringWidth(prefix) - Bun.stringWidth(tail);
+  if (Bun.stringWidth(`${page}${detail}`) <= budget) return `${prefix}${page}${detail}${tail}`;
+  // a column with room for the base and readiness detail keeps it, as it always has, and clips its own tail
+  if (detail && Bun.stringWidth(`${page}${detail}`) <= room - Bun.stringWidth(prefix)) return `${prefix}${page}${detail}${tail}`;
+  if (Bun.stringWidth(page) <= budget) return `${prefix}${page}${tail}`;
+  const cut = units.slice(0, Math.max(0, budget - 1)).join("");
+  return cut ? `${prefix}${cut}…${tail}` : `${meter}${tail}`;
 }
 /**
  * One span per column of a panel row; zero counters and unknown values read `-`. `wide` says the caller gives the row the whole

@@ -4,6 +4,32 @@ type DisplayTask = { state: string; adopted?: boolean; reviewRequired?: boolean;
 const fullHead = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const repoName = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
 
+/**
+ * #2395: a list row is built with the PR refresh off, so `current PR evidence unknown` there says the read was skipped, not that
+ * the PR has a problem. `display.evidenceRead` says which, and the wording says it too: only an observed read keeps the gate's
+ * own text, and a row that simply has no PR or no spec issue yet says so instead of reading as an error.
+ */
+export function listNextText(next: string, evidenceRead?: "not_read" | "unavailable" | "observed", id?: number): string {
+  if (next.startsWith("PR identity missing")) return "no PR yet";
+  if (next.startsWith("issue identity missing")) return "no spec issue";
+  if (!next.startsWith("current PR evidence unknown") || evidenceRead === "observed") return next;
+  if (evidenceRead === "unavailable") return "PR read failed";
+  return id === undefined ? "PR not read here" : `PR not read here: ahub sdlc status ${id}`;
+}
+
+/**
+ * #2395: the display projection `hub_task_list` returns for a detail or ids query. A list row is built with the PR refresh off, so
+ * `display.next` says the read was skipped rather than `current PR evidence unknown`; blockers and every gate field stay as they
+ * were computed, and the compact response is not touched.
+ */
+export function listDisplayNext(view: Record<string, unknown>): Record<string, unknown> {
+  const lifecycle = view.lifecycle as { display?: { next?: unknown; evidenceRead?: unknown } } | undefined;
+  const next = lifecycle?.display?.next;
+  if (!lifecycle?.display || typeof next !== "string") return view;
+  const read = lifecycle.display.evidenceRead;
+  return { ...view, lifecycle: { ...lifecycle, display: { ...lifecycle.display, next: listNextText(next, read === "unavailable" || read === "observed" ? read : "not_read", typeof view.id === "number" ? view.id : undefined) } } };
+}
+
 /** Display-only task lifecycle projection. Gate fields remain exactly as computed from live evidence. */
 export function lifecycleDisplay(task: DisplayTask, receipt: SdlcReceipt | undefined, status: SdlcStatus, evidenceRead: "not_read" | "unavailable" | "observed" = "not_read", live?: Pick<PrEvidence, "head" | "state" | "mergeCommit">): SdlcStatus {
   if (task.state === "cancelled") return { ...status, display: { stage: "cancelled", next: "none", blockers: [] } };

@@ -15,6 +15,7 @@ import { CONDUCTOR_TASK_OPS } from "../operational-authority.ts";
 import { MEMORY_READ_TOOLS, memoryRead, sourceRead, validateMemoryRead, validateSourceRead } from "../read-tools.ts";
 import { sdlcGh } from "../sdlc.ts";
 import { fetchSpec, specRefs } from "../spec-read.ts";
+import { listDisplayNext } from "../lifecycle-display.ts";
 import { compactRow, pageTasks, parseListQuery } from "../task-list-page.ts";
 import { PostEffectFailure, PreEffectToolRefusal } from "../tool-refusal.ts";
 import { createHash } from "node:crypto";
@@ -557,7 +558,8 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       if (!listQuery) return JSON.stringify(scope.board.mapTaskList(state, include, listRow));
       const shown = () => (listQuery.ids ? scope.board.listByIds(listQuery.ids, state) : scope.board.list(state)).filter(include);
       const page = listQuery.ids || a.ready === true ? pageTasks(shown(), listQuery) : scope.board.taskPage(listQuery, state, visible);
-      return JSON.stringify({ tasks: page.rows.map(t => listQuery.detail ? listRow(t) : compactRow(listRow(t))), total: page.total, ...(page.next ? { next: page.next } : {}) });
+      const detailed = listQuery.detail || Boolean(listQuery.ids);
+      return JSON.stringify({ tasks: page.rows.map(t => detailed ? listDisplayNext(listRow(t)) : compactRow(listRow(t))), total: page.total, ...(page.next ? { next: page.next } : {}) });
     }
   }
   if (op === "task_show" && by !== USER) {

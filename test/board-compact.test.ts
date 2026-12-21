@@ -90,7 +90,7 @@ test("#2395: a failed read says it failed, and only an observed read keeps the g
 test("#2395: a row with no PR yet or no spec issue says so instead of reading as an error", () => {
   const nextNoPr = "PR identity missing";
   const noPr = { ...prTask("not_read"), lifecycle: { stage: "intent", actor: "owner/planner", next: nextNoPr, display: { stage: "intent", actor: "owner/planner", next: nextNoPr, blockers: [nextNoPr], evidenceRead: "not_read" as const } } };
-  expect(stageCell(noPr)).toContain("no PR"); // the clipped cell keeps it short; the wrapped rows say it in full
+  expect(stageCell(noPr)).toContain("no PR yet");
   expect(wideCell(noPr)).toContain("no PR yet");
   expect(listNext("issue identity missing: name one issue", "not_read", 7)).toBe("no spec issue");
   // any other next step is a real one and stays as the gate wrote it
@@ -156,9 +156,9 @@ test("#2395: with two rows in view the command stays under its own row, and the 
   for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(100);
 });
 
-test("#2395: the read label survives the clipped cell whatever the stage name is", () => {
-  // bugs:pr-read-label-clips-on-implement-stage: `implement` and `evidence-only` are longer than `review`, and the column cap at
-  // 80 columns is 26 cells, so the stage name gives way with an ellipsis before the label does.
+test("#2395: the read label is fitted first, so the stage name and its metadata give way", () => {
+  // bugs:pr-read-label-clips-on-implement-stage: the built-in `implement` stage and `evidence-only` are longer than `review`, and
+  // the column cap at 80 columns is 26 cells, so the label is reserved first and the stage name is ellipsized for it.
   const rowAt = (stage: string, id: number, next: string, read: "not_read" | "unavailable" | "observed") => {
     const task = { ...prTask(read), id, state: "in_progress", lifecycle: { stage, actor: "owner", next, display: { stage, actor: "owner", next, blockers: [next], evidenceRead: read } } };
     const s = initialConsoleState(true); s.panel = 3; s.tasks = [task]; s.selection = 0;
@@ -166,10 +166,18 @@ test("#2395: the read label survives the clipped cell whatever the stage name is
     for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
     return lines.find(line => line.includes(`#${id}`)) ?? "";
   };
-  for (const stage of ["implement", "evidence-only", "review", "maintain"]) expect(rowAt(stage, 150, nextPr, "not_read")).toContain("PR unread");
-  expect(rowAt("implement", 151, nextPr, "unavailable")).toContain("PR failed");
-  // the spec-issue label is longer than the PR one, so the clipped cell says the short form and the wrapped rows keep the words.
-  expect(rowAt("intent", 152, "issue identity missing", "not_read")).toContain("no issue");
+  for (const stage of ["implement", "evidence-only", "review", "maintain"]) expect(rowAt(stage, 150, nextPr, "not_read")).toEndWith(": PR unread");
+  expect(rowAt("implement", 151, nextPr, "unavailable")).toEndWith(": PR failed");
+  // a selected row keeps the label too, there being no next line to recover it, and a long custom stage with metadata cannot hide it
+  const selected = (stage: string, id: number, read: "not_read" | "unavailable", extra: any = {}) => {
+    const task = { ...prTask(read), id, state: "in_progress", lifecycle: { stage, actor: "owner", next: nextPr, display: { stage, actor: "owner", next: nextPr, blockers: [nextPr], evidenceRead: read }, ...extra } };
+    const s = initialConsoleState(true); s.panel = 3; s.tasks = [task]; s.selection = 0;
+    return (renderConsole(s, 80, 24, now).find(line => line.startsWith("> ")) ?? "").trimEnd();
+  };
+  expect(selected("implement", 154, "unavailable")).toEndWith("[##--] impleme…: PR failed");
+  expect(selected("custom-delivery-gate", 155, "not_read", { definition: { base: "implement" }, entry: [], exit: ["local gate missing"] })).toEndWith(": PR unread");
+  // the spec-issue label is longer than the PR one and still keeps every cell it needs; the stage name gives way instead.
+  expect(rowAt("intent", 152, "issue identity missing", "not_read")).toContain("no spec issue");
   const noIssue = { ...prTask("not_read"), id: 153, lifecycle: { stage: "intent", actor: "owner", next: "issue identity missing", display: { stage: "intent", actor: "owner", next: "issue identity missing", blockers: ["issue identity missing"], evidenceRead: "not_read" as const } } };
   expect(text(renderBoard([noIssue], undefined, now))).toContain("no spec issue");
 });
