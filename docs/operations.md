@@ -7988,6 +7988,8 @@ The card's effective planner or the person can relink an unstarted backlog card 
 
 Omit tool `fields`, or use `{}`, to record only the bounded reason as a new revision. The person CLI retains its JSON argument: `ahub backlog plan <id> <revision> '{}' '<reason>'`. Existing planner scope, pins, frozen releases and stale-revision checks still apply. Undo restores identity members without restoring old consent; null members represent an absent previous repo or issue.
 
+The configured conductor's `ahub backlog undo` covers an agent's planning revision only (#2252): a revision the person wrote, and the split of a person-run (`needsPerson`) card or one with person-run children, are refused with the person's own `ahub backlog undo <id> <revision>` command to run in a terminal. A conductor that is not the release's planner is also refused a `ahub backlog plan` patch that changes `release`: the refusal says a release change belongs to the release's planner or the person, and the refusal names the command to ask the person to run.
+
 The grooming digest no longer calls ordered dependency phases duplicate merely because they share a design issue. It still reports path/symbol overlap, unrelated same-issue cards and references requiring attention. It uses dependency edges only, including bounded public context for approved intermediate phases.
 
 ## Inspecting memory symbol anchors
@@ -8026,6 +8028,7 @@ The selected project's configured conductor may run the commands below through i
 | research backfill / bench run / source add / goal link | Existing bounded CLI or daemon paths, with fixed audit labels |
 | start Jcode | Launcher-only peer the conductor is configured to start |
 | task unassign <id> [--role owner\|reviewer] [--revision N] | The actual conductor is recorded; no replacement is routed and no native work is stopped |
+| backlog plan\|pull\|pull-ready\|split\|return\|undo | Existing planning, pin, release, dependency and capacity gates, with the conductor as the recorded actor. `pin` and `person` stay the person's because the board refuses every agent write of them (#2252) |
 | guidance probe register/start/show/receipts/cancel | Bounded private probe declaration and read-only sealed-receipt export through Tasks (#1226). Live start is off by default. The hub process may select one exact content ID with `AGENTHUB_LIVE_GUIDANCE_PROBE_ID`. Only the configured conductor's authenticated native session can start it. Delegated `--live-test` is refused. |
 | restart --yes | Only with a source-issued continuation proof for this project's own operation |
 | upgrade --yes --to <exact-version> | Only with proof for this project's supported exact-version upgrade; newer coordinator handoff is person-only |

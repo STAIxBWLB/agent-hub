@@ -328,7 +328,7 @@ const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = 
   ["backlog", ["list"], "console"],
   ["backlog", ["list", "--json", "--full", "--color=always"], "console"],
   ["backlog", ["add", "implement", "a title"], "console"],
-  ["backlog", ["pull", "42"], "console"],
+  ["backlog", ["pull", "42"], "conductor"],
   ["release", ["list"], "console"],
   ["release", ["show", "0.18.0"], "allowed"],
   ["release", ["new", "0.18.0", "goal", "1"], "console"],
