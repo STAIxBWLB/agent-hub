@@ -8,6 +8,7 @@ import { asciiMarkers } from "../console-state.ts";
 import { daemonRestart, globalCliVersion } from "../console-versions.ts";
 import { renderStatus, renderStatusDefault } from "../output.ts";
 import { launcherOf } from "../terminal-recovery.ts";
+import { definitionOf } from "../../adapters/registry.ts";
 import type { CommandContext } from "../command-context.ts";
 
 export async function run({ args, caller, connect, cwd, stateDir, outputOptions, printOutput, printProjects }: CommandContext) {
@@ -17,6 +18,12 @@ export async function run({ args, caller, connect, cwd, stateDir, outputOptions,
     try {
       const companion = options.json && caller.role === "console";
       const { status } = await hub.request({ t: "status", specs: true, ...(companion ? { companion: true } : {}) });
+      // #2272: the recovery plan as the adapter's own policy reads it, projected for display. Read-only: it asks the hub nothing more
+      // and carries no session id, path or work, so a connected, trusted Jcode shows blocked recovery and never a positive claim.
+      for (const [peer, row] of Object.entries(status.peers ?? {})) {
+        const readiness = row && typeof row === "object" ? definitionOf(peer)?.session.readiness?.({ id: peer, state: "offline" } as never) : undefined;
+        if (readiness) Object.assign(row as object, { recoveryReadiness: readiness });
+      }
       if (options.json) {
         if (companion && typeof status.instanceId === "string") {
           await Promise.all(Object.entries(status.peers ?? {}).map(async ([peer, row]) => {

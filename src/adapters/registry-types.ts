@@ -1,5 +1,7 @@
 import type { ConfiguredPrintOptions } from "./configured-print.ts";
 /** One host-latched runtime choice; applied binds the captured revision and boundary, never a later value. */
+/** What status shows of a peer's recovery before any restart: fixed words, no session id, path or work. */
+export interface RecoveryReadiness { state: "blocked" | "no-recovery-claim"; reason: string; crash: string; planned: string }
 export interface ModelOverrideSelection {
   readonly model: string | undefined;
   applied(nativeModel?: string): void;
@@ -310,6 +312,8 @@ export interface AdapterDefinition {
     zeroTurn?(ctx: { stateDir: string; binding: TerminalBinding; phase: "plan" | "attach" | "verify" }): boolean;
     restoreArgs?(peer: RecoveryPeer): Record<string, string>;
     recoveryRefusal?(peer: RecoveryPeer, phase?: "plan" | "restore"): string | undefined;
+    /** Read-only projection of the recovery plan for status (#2272): derived from this policy's own refusal, never a positive claim from version trust. */
+    readiness?(peer: RecoveryPeer): RecoveryReadiness;
     personFresh?: boolean;
     missingEvidence?: "rollout" | "transcript";
     /** Native release contract key for sessions that may be affected by an upgrade. */

@@ -377,6 +377,8 @@ the local worker's name lives only with that worker's in-memory session. The
 native setter/readback probe is separate from the still-pending live restart
 receipt tracked in #1143 and `docs/smoke.md`.
 
+Jcode recovery readiness (#2272): `ahub status --verbose` (and `--json`, field `recoveryReadiness`) shows, for a Jcode peer, a read-only prediction taken from the same refusal the recovery planner applies. A connected or locally trusted Jcode, at any version or none, still reads `blocked`: version admission and conversation restoration are separate, and only a native proof of the restored conversation id could change that. Two next steps are shown. After a crash, reopen the original conversation with its native client; the hub starts no fresh replacement and never presents one as the old conversation. Before a planned restart, run `ahub stop jcode` and reopen the original conversation the same way afterwards. Reading status changes no task ownership, pending delivery or native process, and shows no session id, path or work. Only an explicit exact-id load restores a conversation, and it never enables automatic recovery. The outstanding native proof stays under #1143.
+
 In Peers, select a row and press `w` to edit `tasks.wip_limits.<peer>`, prefilled
 with its current limit. The editor stays on Peers and uses the existing Settings
 value, daemon preview, nonempty reason and `y` confirmation flow; Esc cancels without writing. The
