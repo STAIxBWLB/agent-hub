@@ -241,7 +241,8 @@ export async function run(context: CommandContext) {
       if (piInstall.command) row(undefined, "Pi install command", piInstall.command);
       // #1808 T4: when Orca is installed, a read-only shape check of the answers the upgrade recovery reads (names and types, never a value); it never refuses anything.
       const orca = Bun.which(orcaExecutable());
-      if (orca) { const found = orcaDoctorRow(await readOrcaProbe(orcaProbeRunner(orca))); row(found.ok, found.name, found.detail); }
+      // #2353: the shape check covers only this project's rows; a pane of another project cannot block this one.
+      if (orca) { const found = orcaDoctorRow(await readOrcaProbe(orcaProbeRunner(orca), [cwd])); row(found.ok, found.name, found.detail); }
       // #1809 AC6: a pull kind written from a preset needs the hub's bridge registered in that CLI; the check reads that CLI's settings file and never writes it.
       for (const pull of pullRegistrationChecks(config.adapters, homedir())) row(pull.state === "present" ? true : pull.state === "missing" ? false : undefined, `${pull.kind} bridge registration`, pull.state === "present" ? "the hub's bridge is registered" : pull.state === "missing" ? `not registered in ${pull.preset}'s settings; run this yourself: ${pull.command}` : "the settings file could not be read");
       const omni = new OmniRoute(config.omniroute);
