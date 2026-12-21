@@ -1,3 +1,4 @@
+import { sep } from "node:path";
 import { COMPAT } from "../adapters/compat.ts";
 
 /**
@@ -38,11 +39,12 @@ function orcaVersionIsNewer(version: string | undefined): boolean {
   return !!seen && !!known && (seen[0]! - known[0]! || seen[1]! - known[1]! || seen[2]! - known[2]!) > 0;
 }
 
-/** `path` is `root` or inside it: `/p/x` is inside `/p`, and the sibling `/p2` is not. Both separators are read, so a host that answers with either is compared the same way. */
+/** Only this host's separator is read, and only trailing ones are dropped: `/p/x` is inside `/p`, the sibling `/p2` is not, and a backslash in a POSIX name (`/p\2`) is a character, not a separator. */
+const TRAILING_SEPARATOR = sep === "/" ? /\/+$/ : /[\\/]+$/;
 function withinProject(path: string, roots: readonly string[]): boolean {
   return roots.some(root => {
-    const at = root.replace(/[\\/]+$/, ""), value = path.replace(/[\\/]+$/, "");
-    return value === at || value.startsWith(`${at}/`) || value.startsWith(`${at}\\`);
+    const at = root.replace(TRAILING_SEPARATOR, ""), value = path.replace(TRAILING_SEPARATOR, "");
+    return value === at || value.startsWith(`${at}${sep}`);
   });
 }
 

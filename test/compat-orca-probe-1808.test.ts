@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { COMPAT } from "../src/adapters/compat.ts";
 import { orcaDoctorRow, orcaLastChecked, readOrcaProbe } from "../src/cli/orca-probe.ts";
 import { realPath } from "../src/hub/project.ts";
@@ -76,7 +76,9 @@ test("an empty list, optional fields and extra fields are not problems", async (
 // neither the project root nor inside it, is never closed or restored. The fixture is shaped like an Orca 1.4.315
 // `terminal list` answer, which leaves `incarnationId` out of a pane that is no longer connected.
 const otherProject = "/q";
-const instanceWorktree = `${terminal.worktreePath}/.worktrees/impl`;
+const instanceWorktree = `${terminal.worktreePath}${sep}.worktrees${sep}impl`;
+// The separator this host does not use: a backslash is a separator on Windows and a plain character in a POSIX name.
+const foreignSeparator = sep === "/" ? "\\" : "/";
 const deadPane = { handle: "term-dead", worktreeId: "wt-dead", worktreePath: otherProject, connected: false };
 const terminalsOf = (rows: unknown[]) => ({ ok: true, result: { terminals: rows } });
 
@@ -91,6 +93,15 @@ test("#2353 AC2: a row of another project is not checked, whatever it lacks", as
     // `/p2` is the sibling of `/p`, not inside it.
     expect([row, await orcaShapeProblems(terminalsOf([row]), undefined)]).toEqual([row, []]);
   }
+});
+
+test("#2353 review: only this host's separator makes a path inside the root, so a name that merely starts with the root is a sibling", async () => {
+  // `/p<sep>2` is the sibling `/p2`; `/p\2` is a sibling on POSIX, where a backslash is an ordinary file-name character.
+  for (const sibling of [`${terminal.worktreePath}${foreignSeparator}2`, `${terminal.worktreePath}2`]) {
+    expect([sibling, await orcaShapeProblems(terminalsOf([{ handle: "h", worktreeId: "w", worktreePath: sibling, connected: true }]), undefined)]).toEqual([sibling, []]);
+  }
+  // The reverse direction is unchanged: this host's own separator still makes a child worktree part of the project.
+  expect(await orcaShapeProblems(terminalsOf([{ handle: "h", worktreeId: "w", worktreePath: instanceWorktree, connected: true }]), undefined)).toEqual(["orca terminal list --json: field incarnationId is missing or not text on 1 of 1 rows"]);
 });
 
 test("#2353 AC3: a connected row of this project is still a problem when it lacks a field the recovery reads", async () => {
