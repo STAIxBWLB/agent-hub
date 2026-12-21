@@ -221,6 +221,9 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   Pi can checkpoint and continue after a tool-step ceiling, within a configured
   continuation allowance; exhausted ceilings and model failures have distinct
   task-move reasons ([Pi operations](docs/operations.md#pi-with-dgx-and-mlx)).
+  For Pi or local-worker completion refusals after a managed commit, see
+  [tool refusal diagnostics](docs/operations.md#pi-tool-refusals-exit-causes-and-idle-automatic-restart)
+  and check the task and pull request before re-filing.
 - **Guard rails.** The local worker and Pi run in a sandbox, and peer-issued writes
   and shell commands wait for your approval unless you choose a looser permission mode.
   Peer-issued publish, external-write, destroy and install calls ask a person in every mode for

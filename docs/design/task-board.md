@@ -145,6 +145,13 @@ The generated PR body contains only the task number and a `Refs` link to the
 same-repository spec issue when known. Untrusted or absent origins do not grant
 GitHub write authority.
 
+For a refused managed completion (#2295), a verified public owner can read a
+bounded hub-authored guard explanation. Lead review readiness explanations with
+the blocker so a long title cannot push it out of the receipt. Recheck dependency
+approval after readiness readback. An arbitrary error leaves no guard detail.
+If the local model fails after a completion with a possible effect, the delivery
+requires review. A refusal proven before any effect still permits safe replay.
+
 Pressure checkpoints remain peer/session operations, including for taskless peers.
 A host waiter additionally captures its owned-work task ids, creation identities
 and actual owner-history epochs (#1447 T4). Move, unassign, cancellation or a

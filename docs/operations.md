@@ -3657,8 +3657,11 @@ are cached by object id across submitted heads. PII tasks and private turns do n
 notices. Completion snapshots skip Git symlinks and cap each committed spec
 body at 4 MiB; an incomplete read stays unknown. Status shows a specs count,
 error count and stale count only when specs or stamped documents exist, with
-one hint when the specs instruction block is missing. Empty projects stay
-silent.
+one hint when the specs instruction block is missing. The inspection itself runs
+in a worker thread, off the daemon's event loop, so a refresh never holds another
+request; an inspection that is already running, or that runs out of time, fails
+or is overtaken by a configuration change, answers one `specsUnavailable` line
+asking for `ahub status` again instead of a count. Empty projects stay silent.
 
 ## Start modes: TUI by default, headless as opt-in
 
