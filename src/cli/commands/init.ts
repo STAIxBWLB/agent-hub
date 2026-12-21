@@ -102,7 +102,7 @@ export async function run(context: CommandContext) {
     // A machine action-policy preference adds actionPolicy to the JSON object, even without a settings flag.
     // #2271: the inventory notes are not file actions: JSON keeps its change rows exact and the notes go to stderr.
     if (args.includes("--json")) {
-      if (homePlan?.applicable) for (const line of homePlan.diagnostics) console.error(`note:${line}`);
+      if (homePlan?.applicable) for (const line of homePlan.diagnostics) warn(`note:${line}`);
       if (actionPolicyPreview) {
         return console.log(JSON.stringify(asked ? { changes: plan, settings: rows, actionPolicy: actionPolicyPreview } : { changes: plan, actionPolicy: actionPolicyPreview }, null, 2));
       }
