@@ -229,6 +229,10 @@ echo $$ >> ${watchdogs}
 exec scripts/hang-watch-real.sh "$@"
 `, { mode: 0o755 });
   }
+  if (env.FAKE_SLOW_SAMPLE) writeFileSync(join(bin, "sample"), `#!/bin/sh
+sleep 5
+printf '%s\\n' 'Call graph:' 'Total number in stack' > "$4"
+`, { mode: 0o755 });
   writeFileSync(join(repo, "scripts/test-timings.json"), JSON.stringify({ version: 1, files: {} }));
   for (const name of ["check-docs.mjs", "check-package.mjs", "check-owned-processes.mjs"]) writeFileSync(join(repo, "scripts", name), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(`${name}\n`)});\n`);
   writeFileSync(join(repo, "scripts/record-test-process.mjs"), "");
@@ -271,7 +275,7 @@ case "$1" in
     echo $$ >> ${JSON.stringify(join(repo, "runners.txt"))}
     case "\${FAKE_BUN_HANG_SHARD:-}" in
       "") ;;
-      *) case "$*" in *--shard=\${FAKE_BUN_HANG_SHARD}/*) exec ${JSON.stringify(process.execPath)} test ./owned-child.test.ts ;; esac ;;
+      *) case "$*" in *--shard=\${FAKE_BUN_HANG_SHARD}/*) exec ${JSON.stringify(process.execPath)} test "$2" "$3" ./owned-child.test.ts ;; esac ;;
     esac
     case "\${FAKE_BUN_FAIL_SHARD:-}" in
       "") ;;
@@ -482,12 +486,15 @@ for (const inventoryFailure of ["", "both"]) test(`#2399 AC2 one failing shard f
 }, 20_000);
 
 test("#2399 AC2 a shard that stops printing is stopped by its own watchdog and named, and the run fails", () => {
-  const run = runGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_HANG_SHARD: "1", AHUB_CHECK_QUIET_S: "1", AHUB_CHECK_HANG_S: "20" });
-  expect(run.code).toBe(143); // SIGTERM from hang-watch.sh, as a silent shard would end a hosted one
+  // A macOS stack sample can carry the watchdog past Bun's own 5 s default.
+  // The fixture runner must inherit the gate's timeout and leave the watchdog in control.
+  const run = runGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_HANG_SHARD: "1", FAKE_SLOW_SAMPLE: "1", AHUB_CHECK_QUIET_S: "1", AHUB_CHECK_HANG_S: "20" });
+  expect(run.code, run.err).toBe(143);
+  expect(run.err).toContain("check: hang-watch: cause=quiet");
   expect(run.err).toContain("check: FAILED step 'bun test' (exit 143) [shard 1/2]: the test runner was stopped by signal 15");
   expect(run.err).toContain("check: shard 1/2: 1 test files, 0 failing, ");
   expect(run.out).not.toContain("check: OK");
-}, 20_000); // hang-watch.sh samples the stopped process on macOS before it signals it
+}, 20_000);
 
 for (const inventoryFailure of ["", "both"]) test(`#2399 AC2 an unreported shard fails and reaps its ledgered detached child${inventoryFailure ? " when both inventories fail" : ""}`, () => {
   const run = runGate({ AHUB_CHECK_SHARDS: "2", FAKE_BUN_NO_REPORT: "1", FAIL_SHARD_INVENTORY: inventoryFailure });
