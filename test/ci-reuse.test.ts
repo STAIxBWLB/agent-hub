@@ -517,3 +517,181 @@ test("CLI HTTP failures retain their status: 503 proof failure refuses fresh adm
     expect(readFileSync(output, "utf8")).toBe("run_gate=false\nverified_run=\nadmission=unknown\n");
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 20_000);
+
+// #2401: local coordination of equivalent remote verifications (scripts/remote-check.mjs), with a counting runner.
+import * as remote from "../scripts/remote-check.mjs";
+import { mkdirSync, readdirSync } from "node:fs";
+
+const DIGEST = `sha256:${"a".repeat(64)}`;
+const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+const sh = (cwd: string, ...args: string[]) => { const r = spawnSync("git", args, { cwd, env: gitEnv, encoding: "utf8" }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+function repoWithWorktrees() {
+  const root = mkdtempSync(join(tmpdir(), "remote-check-"));
+  const main = join(root, "main");
+  mkdirSync(main);
+  sh(main, "init", "-q", "-b", "main");
+  writeFileSync(join(main, "a.txt"), "one\n");
+  sh(main, "add", "."); sh(main, "commit", "-qm", "one");
+  sh(main, "update-ref", "refs/remotes/origin/main", "HEAD");
+  const a = join(root, "wa"), b = join(root, "wb");
+  sh(main, "worktree", "add", "-q", "--detach", a); sh(main, "worktree", "add", "-q", "--detach", b);
+  return { root, main, a, b, state: join(root, "state") };
+}
+const deps = (over: Record<string, unknown> = {}) => ({ readImage: () => DIGEST, readSelection: () => "ALL", ...over });
+const gate = () => { let release!: (v: { code: number | undefined; signal?: string }) => void; const done = new Promise<{ code: number | undefined; signal?: string }>(r => { release = r; }); return { done, release }; };
+const run = (cwd: string, state: string, launch: (a?: unknown) => Promise<unknown>, over: Record<string, unknown> = {}, invocation: Record<string, unknown> = {}) =>
+  (remote.runRemoteVerification as Function)({ cwd, env: {}, ...invocation }, { launch, stateDir: state, pollMs: 5, heartbeatMs: 20, staleMs: 400, graceMs: 2000, ...over, deps: deps(over.deps as object) });
+const nowSeen = () => new Promise(r => setTimeout(r, 40));
+
+test("AC1: two equivalent callers in separate worktrees start one job and both see its real result and provenance", async () => {
+  const w = repoWithWorktrees();
+  try {
+    let starts = 0; const g = gate();
+    const launch = async () => { starts++; return g.done; };
+    const first = run(w.a, w.state, launch), second = run(w.b, w.state, launch);
+    await nowSeen(); g.release({ code: 0 });
+    const [x, y] = await Promise.all([first, second]);
+    expect(starts).toBe(1);
+    expect([x.role, y.role].sort()).toEqual(["follower", "producer"]);
+    for (const r of [x, y]) expect(r).toMatchObject({ status: "passed", exitCode: 0, generation: 1 });
+    expect(x.ownerPid).toBe(y.ownerPid);
+    expect(JSON.stringify([x, y])).not.toContain(process.env.PATH ?? "\u0000");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("AC4: a controlled pair costs one invocation with coordination and two without", async () => {
+  const w = repoWithWorktrees();
+  try {
+    const timed = async (coordinate: boolean) => {
+      let starts = 0; const launch = async () => { starts++; await new Promise(r => setTimeout(r, 150)); return { code: 0 }; };
+      const began = Date.now();
+      if (coordinate) await Promise.all([run(w.a, w.state, launch), run(w.b, w.state, launch)]);
+      else await Promise.all([launch(), launch()]);
+      return { starts, ms: Date.now() - began };
+    };
+    const before = await timed(false), after = await timed(true);
+    console.log(`#2401 controlled pair: invocations ${before.starts} -> ${after.starts}, wall ${before.ms} ms -> ${after.ms} ms`);
+    expect([before.starts, after.starts]).toEqual([2, 1]);
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("AC2: a different tree, base, timeout, image, dirty input, selection or history-sensitive head is a different identity", async () => {
+  const w = repoWithWorktrees();
+  try {
+    const id = (cwd: string, invocation: Record<string, unknown> = {}, d: Record<string, unknown> = {}) => (remote.readVerificationIdentity as Function)(cwd, { env: {}, ...invocation }, deps(d));
+    const base = await id(w.a);
+    expect(base.eligible).toBe(true);
+    expect((await id(w.b)).hash).toBe(base.hash);                                            // same inputs, other worktree
+    expect((await id(w.a, { env: { AHUB_CHECK_HANG_S: "5400" } })).hash).not.toBe(base.hash);  // effective timeout
+    expect((await id(w.a, { env: { UNRELATED: "x" } })).hash).toBe(base.hash);                 // unrelated environment
+    expect((await id(w.a, {}, { readImage: () => `sha256:${"b".repeat(64)}` })).hash).not.toBe(base.hash);
+    expect((await id(w.a, {}, { readSelection: () => "test/a.test.ts" })).hash).not.toBe(base.hash);
+    expect((await id(w.a, { base: "0".repeat(40) })).hash).not.toBe(base.hash);
+    expect((await id(w.a, { command: ["scripts/check.sh"] })).hash).not.toBe(base.hash);
+    writeFileSync(join(w.a, "new.txt"), "dirty\n");
+    expect((await id(w.a, { dirty: true })).hash).not.toBe(base.hash);                        // dirty input
+    expect((await id(w.a)).hash).toBe(base.hash);                                             // HEAD only: dirt is not verified
+    rmSync(join(w.a, "new.txt"));
+    sh(w.a, "commit", "-q", "--allow-empty", "-m", "same tree, new commit");
+    expect((await id(w.a)).hash).toBe(base.hash);
+    expect((await id(w.a, { historySensitive: true })).hash).not.toBe((await id(w.b, { historySensitive: true })).hash);
+    writeFileSync(join(w.a, "a.txt"), "two\n"); sh(w.a, "commit", "-qam", "two");
+    expect((await id(w.a)).hash).not.toBe(base.hash);                                         // different tree
+    expect(await id(join(w.root, "nowhere-" + Math.random()))).toBeUndefined();
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("AC2: an unknown input runs independently, one job per caller, and never joins a shared receipt", async () => {
+  const w = repoWithWorktrees();
+  try {
+    let starts = 0; const launch = async () => { starts++; await new Promise(r => setTimeout(r, 30)); return { code: 0 }; };
+    const noImage = { deps: { readImage: () => { throw new Error("unknown"); } } };
+    const [x, y] = await Promise.all([run(w.a, w.state, launch, noImage), run(w.b, w.state, launch, noImage)]);
+    expect(starts).toBe(2);
+    expect([x.provenance, y.provenance]).toEqual(["independent", "independent"]);
+    expect(await (remote.readVerificationIdentity as Function)(w.a, { env: {} }, { readSelection: () => "ALL" })).toMatchObject({ eligible: false, missing: ["image digest"] });
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("AC2: an image that changes while the job runs makes its result unverified", async () => {
+  const w = repoWithWorktrees();
+  try {
+    let reads = 0;
+    const r = await run(w.a, w.state, async () => ({ code: 0 }), { deps: { readImage: () => (++reads > 1 ? `sha256:${"c".repeat(64)}` : DIGEST) } });
+    expect(r.status).toBe("incomplete");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("AC3: a failed owner gives followers the real failure, and an incomplete or cancelled owner never produces a pass", async () => {
+  const w = repoWithWorktrees();
+  try {
+    const g = gate(); let starts = 0;
+    const launch = async () => { starts++; return g.done; };
+    const first = run(w.a, w.state, launch), second = run(w.b, w.state, launch);
+    await nowSeen(); g.release({ code: 3 });
+    const [x, y] = await Promise.all([first, second]);
+    expect([x.status, y.status]).toEqual(["failed", "failed"]);
+    expect([x.exitCode, y.exitCode]).toEqual([3, 3]);
+    expect(starts).toBe(1);
+    // an owner lost to a signal: the follower receives no pass and runs its own job in a new generation
+    const state2 = join(w.root, "state2"), lost = gate(); let n = 0;
+    const launch2 = async () => (++n === 1 ? lost.done : { code: 0 });
+    const owner = run(w.a, state2, launch2), follower = run(w.b, state2, launch2);
+    await nowSeen(); lost.release({ code: undefined, signal: "SIGKILL" });
+    const [o, f] = await Promise.all([owner, follower]);
+    expect(o.status).toBe("incomplete");
+    expect(f).toMatchObject({ status: "passed", role: "producer", generation: 2 });
+    expect(n).toBe(2);
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("AC3: a killed owner, a stale record and a forged receipt cannot create a pass, and a new run recovers", async () => {
+  const w = repoWithWorktrees();
+  try {
+    const identity = await (remote.readVerificationIdentity as Function)(w.a, { env: {} }, deps());
+    const dir = join(w.state, identity.hash);
+    mkdirSync(join(dir, "gen-1"), { recursive: true });
+    writeFileSync(join(dir, "gen-1", "owner.json"), JSON.stringify({ pid: 999999, host: require("node:os").hostname(), token: "t1", generation: 1, startedAt: 1 }));
+    writeFileSync(join(dir, "gen-1", "heartbeat"), "");
+    // a forged "passed" receipt that does not carry the owner's token
+    writeFileSync(join(dir, "gen-1", "receipt.json"), JSON.stringify({ version: 1, identity: identity.hash, generation: 1, token: "forged", status: "passed", exitCode: 0, finishedAt: Date.now() }));
+    let starts = 0;
+    const r = await run(w.a, w.state, async () => { starts++; return { code: 1 }; });
+    expect(starts).toBe(1);
+    expect(r).toMatchObject({ status: "failed", role: "producer", generation: 2 });
+    expect(readdirSync(join(dir, "gen-1")).sort()).toEqual(["heartbeat", "owner.json", "receipt.json"]);   // the old generation is never unlinked
+    // a receipt older than the grace window is not delivered: a new eligible run starts
+    const later = await run(w.b, w.state, async () => { starts++; return { code: 0 }; }, { graceMs: 0 });
+    expect(later).toMatchObject({ status: "passed", role: "producer", generation: 3 });
+    expect(starts).toBe(2);
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("AC3: a cancelled follower stops waiting and leaves the producer running to its own result", async () => {
+  const w = repoWithWorktrees();
+  try {
+    const g = gate(); let aborted = false;
+    const launch = async ({ signal }: { signal?: AbortSignal } = {}) => { signal?.addEventListener("abort", () => { aborted = true; }); return g.done; };
+    const producer = run(w.a, w.state, launch);
+    await nowSeen();
+    const stop = new AbortController();
+    const follower = run(w.b, w.state, launch, { signal: stop.signal });
+    await nowSeen(); stop.abort();
+    expect(await follower).toMatchObject({ status: "cancelled", role: "follower" });
+    expect(aborted).toBe(false);
+    g.release({ code: 0 });
+    expect(await producer).toMatchObject({ status: "passed", role: "producer" });
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("AC1: racing callers claim exactly one generation and all see one result", async () => {
+  const w = repoWithWorktrees();
+  try {
+    let starts = 0;
+    const launch = async () => { starts++; await new Promise(r => setTimeout(r, 120)); return { code: 0 }; };
+    const results = await Promise.all([w.a, w.b, w.a, w.b, w.a, w.b].map(cwd => run(cwd, w.state, launch)));
+    expect(starts).toBe(1);
+    expect(results.filter(r => r.role === "producer")).toHaveLength(1);
+    expect(new Set(results.map(r => r.status))).toEqual(new Set(["passed"]));
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
