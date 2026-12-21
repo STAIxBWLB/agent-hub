@@ -503,7 +503,8 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
   // the recovery uses blocks those rows; a newer Orca than the last one checked is a note and blocks nothing. A plan with no Orca rows runs no Orca command here.
   const orcaRows = body.projects.filter(planned => orcaProjects.has(planned.project.id));
   if (orcaRows.length) {
-    const orca = await readOrcaProbe(async argv => { const result = await run([orcaExecutable(), ...argv], { timeoutMs: 15_000 }); return { code: result.code, stdout: result.stdout }; });
+    // #2353: the shape check reads only the rows of the projects this plan acts on; a disconnected pane of another project is not one of them.
+    const orca = await readOrcaProbe(async argv => { const result = await run([orcaExecutable(), ...argv], { timeoutMs: 15_000 }); return { code: result.code, stdout: result.stdout }; }, [...new Set(orcaRows.map(planned => planned.project.root))]);
     if (orca.problems.length) for (const planned of orcaRows) planned.blockers.push(`Orca ${orca.version ?? "(version unreadable)"} answers differently from what the recovery reads (${orca.problems.join("; ")}); its Orca terminals cannot be closed or restored safely; next action: update ahub, or install an Orca whose CLI the recovery supports (ahub doctor shows the same check), then make a new plan`);
     else if (orca.newer) body.notices = [`Orca ${orca.version} is newer than ${orcaLastChecked()}, the last version checked; the commands the recovery reads still have the fields it needs`];
   }

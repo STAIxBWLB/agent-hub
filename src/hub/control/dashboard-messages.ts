@@ -5,6 +5,7 @@ import { conductorPeer } from "../conductor.ts";
 import { OPERATIONAL_PERSON_GUIDANCE, OperationalAuthorityError, operationalRosterSetting, operationalSetting } from "../operational-authority.ts";
 import { loadSdlc } from "../sdlc.ts";
 import { NEVER_EDITABLE } from "../settings.ts";
+import { specsStatusFields, specsUnavailableText, type SpecsStatusFields } from "../specs-status.ts";
 import { dashboardView, startDashboard } from "../ui.ts";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
 
@@ -96,7 +97,7 @@ export function uiMessage(scope: DaemonScope, m: ControlMessage): void {
 
 export function statusMessage(scope: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
-  const sendStatus = () => {
+  const sendStatus = (fields: SpecsStatusFields = {}) => {
     const current = scope.status(c.role === "console", false, true, c.role === "console" || (c.role === "tools" || c.role === "peer") && c.peer === conductorPeer(scope.config.roles), c.role === "console");
     if (c.role === "console" && msg.companion === true) for (const [id, row] of Object.entries(current.peers)) {
       const label = scope.peerAccountLabel(id);
@@ -108,21 +109,37 @@ export function statusMessage(scope: DaemonScope, m: ControlMessage): void {
     // other requester: a console, a minted session, a hub-owned tools child, a connection with no launch id, or a peer that is not a Claude channel.
     const thisLaunch = c.role === "tools" && !c.session && !c.toolsOwner && c.peer && c.launchId && scope.definitionOf(c.peer)?.transport === "claude-channel"
       ? { thisLaunch: (scope.bus.peers.get(c.peer) as { managedLaunchId?: unknown } | undefined)?.managedLaunchId === c.launchId } : {};
-    if ((c.role === "console" || c.role === "tools") && msg.specs === true) {
-      const summary = scope.projectSpecs.status();
-      if (summary) {
-        const missingBlockHint = !scope.specsMissingBlockHintShown && scope.projectSpecs.missingBlock() === true;
-        if (missingBlockHint) scope.specsMissingBlockHintShown = true;
-        return void reply({ t: "status", status: { ...current, ...thisLaunch, specs: { ...summary, ...(missingBlockHint ? { missingBlockHint: true } : {}) } } });
-      }
-    }
-    return void reply({ t: "status", status: { ...current, ...thisLaunch } });
+    return void reply({ t: "status", status: { ...current, ...thisLaunch, ...(fields.specs ? { specs: fields.specs } : {}), ...(fields.unavailable ? { specsUnavailable: specsUnavailableText(fields.unavailable) } : {}) } });
   };
-  if (scope.orphanChecks && !scope.startupSpecPending()) return sendStatus();
-  void Promise.all([scope.orphanSweep, scope.firstSpecProbe]).then(() => {
+  const wantsSpecs = (c.role === "console" || c.role === "tools") && msg.specs === true;
+  // #2369: the live spec inspection runs off this loop, so a display refresh lets every other socket and timer run.
+  // One request is answered exactly once, after re-reading the socket, the hub and the config generation it started
+  // under; a saturated, timed-out, failed or reclaimed job answers with an explicit unavailable outcome.
+  const inspect = async (ready: boolean) => {
+    if (!ready) await Promise.all([scope.orphanSweep, scope.firstSpecProbe]);
     if (scope.stopping) return void reply({ ok: false, error: "hub stopping; run ahub status again after it restarts" });
-    sendStatus();
-  }).catch(error => scope.controlOperationFailed(sock, msg, error));
+    // Every other request keeps the plain reply it always got: no inspection, and no waiting behind one.
+    if (!wantsSpecs) return sendStatus();
+    const generation = scope.configRevision;
+    const outcome = await scope.specsStatus.status({ root: scope.opts.cwd, config: scope.config.specs, generation }, {
+      current: () => sock.data === c && !c.closed && sock.readyState === WebSocket.OPEN && !scope.stopping && scope.configRevision === generation,
+    });
+    // The caller left while the inspection ran: the runner reclaimed the job and there is no socket left to answer.
+    if (sock.data !== c || c.closed || sock.readyState !== WebSocket.OPEN) return;
+    if (scope.stopping) return void reply({ ok: false, error: "hub stopping; run ahub status again after it restarts" });
+    if (scope.configRevision !== generation) return sendStatus({ unavailable: "changed" });
+    if (!outcome.ok) {
+      if (outcome.reason === "stopping") return;
+      if (outcome.reason !== "busy") scope.log(`specs status unavailable: ${outcome.reason}`);
+      return sendStatus({ unavailable: outcome.reason });
+    }
+    const fields = specsStatusFields(outcome.reply, scope.specsMissingBlockHintShown);
+    if (fields.specs?.missingBlockHint) scope.specsMissingBlockHintShown = true;
+    sendStatus(fields);
+  };
+  const ready = !!scope.orphanChecks && !scope.startupSpecPending();
+  if (ready && !wantsSpecs) return sendStatus();
+  void inspect(ready).catch(error => scope.controlOperationFailed(sock, msg, error));
   return;
 }
 

@@ -89,7 +89,8 @@ export function createDaemonConflictTracking(scope: DaemonConflictTrackingScope)
     }
   };
   const detectConflicts = (peer: PeerId, turnId: string, since: number, changed: string[]) => {
-    const open = scope.board.list().filter((t) => t.owner && CONFLICT_STATES.includes(t.state));
+    // Candidates are owned cards in those states, selected without decoding any other row's history (#2375).
+    const open = scope.board.ownedInStates(CONFLICT_STATES);
     const mine = (turnTasks.get(turnId) ?? []).flatMap((id) => { const task = scope.board.get(id); return task ? [task] : []; });
     if (mine.some((t) => scope.tasks.isPii(t))) return; // a PII turn's files are nobody else's business
     const visible = open.filter((t) => !scope.tasks.isPii(t));

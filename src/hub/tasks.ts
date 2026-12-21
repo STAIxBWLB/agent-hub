@@ -3725,9 +3725,9 @@ export class Tasks {
   }
 
   /** Nobody, the console user included, works on a task before what it waits for is approved. */
-  private ready(task: Task, preEffect = false): void {
+  private ready(task: Task, phase: boolean | "completion" = false): void {
     const waits = this.waitsFor(task);
-    if (waits.length) throw new (preEffect ? PreEffectToolRefusal : Error)(`task #${task.id} waits for ${waits.map((id) => `#${id}`).join(", ")}, not approved yet`);
+    if (waits.length) throw new (phase === "completion" ? HubGuardRefusal : phase ? PreEffectToolRefusal : Error)(`task #${task.id} waits for ${waits.map((id) => `#${id}`).join(", ")}, not approved yet`);
   }
 
   /** Ready offers between their cap check and the owner write (#655): task id -> reserved owner whose slot it takes. */
@@ -5281,7 +5281,7 @@ export class Tasks {
     if (!Number.isSafeInteger(id) || (id as number) <= 0) throw new PreEffectToolRefusal("merge adoption needs a positive task id; run ahub sdlc adopt-merge <task> --pr <n>");
     const task = this.d.board.get(id as number);
     if (!task) throw new PreEffectToolRefusal("merge adoption task does not exist; inspect ahub task list and choose the task to adopt");
-    const config = this.d.sdlc?.config() ?? sdlcConfig(undefined), head = this.reviewHead(task);
+    const config = this.d.sdlc?.config() ?? sdlcConfig(undefined), recordedHead = this.reviewHead(task);
     const identity = (row: Task) => JSON.stringify([row, this.isPii(row)]);
     const before = identity(task), policy = JSON.stringify(config);
     const current = () => {
@@ -5296,13 +5296,16 @@ export class Tasks {
     if (task.draft) throw new PreEffectToolRefusal(`task #${task.id} is a ${task.state} intake draft; approve the intake through ahub intake approve before retrying ahub sdlc adopt-merge`);
     if (task.state === "proposed" || task.state === "backlog") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}; assign and accept it first, then retry ahub sdlc adopt-merge`);
     if (task.state === "approved" || task.state === "cancelled") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state} and already closed; inspect ahub task show ${task.id} and choose an active task instead`);
-    if (!head || !/^[a-f0-9]{40}$/.test(head)) throw new PreEffectToolRefusal("the task has no recorded full head; record its full commit SHA before retrying ahub sdlc adopt-merge");
+    if (!recordedHead || !/^[a-f0-9]{40}$/.test(recordedHead)) throw new PreEffectToolRefusal("the task has no recorded full head; record its full commit SHA before retrying ahub sdlc adopt-merge");
     const scope = this.repositories.scope(task.refs), repo = task.sdlc?.repo ?? (scope.key.startsWith("repo:") ? scope.key.slice("repo:".length) : undefined);
     if (!repo || this.repositories.scope({ repo }).key !== scope.key || task.sdlc?.pr !== undefined && task.sdlc.pr !== pr)
       throw new PreEffectToolRefusal("PR repository or number differs from the task's recorded artifact, or its repository is unknown; record its correct repository and PR before retrying ahub sdlc adopt-merge");
-    const receipt = { ...task.sdlc, stage: lifecycleStage(config, "merge"), repo, pr: pr as number, head };
-    const important = () => findingTally(findingsForHead(this.reviewFindingSets(current()), head)).openImportant > 0;
-    if (important()) throw new PreEffectToolRefusal("open Important finding blocks merge adoption; resolve the finding and record its disposition before retrying ahub sdlc adopt-merge");
+    const receipt = { ...task.sdlc, stage: lifecycleStage(config, "merge"), repo, pr: pr as number };
+    const requireSettledFindings = (head: string) => {
+      if (findingTally(findingsForHead(this.reviewFindingSets(current()), head)).openImportant > 0)
+        throw new PreEffectToolRefusal("open Important finding blocks merge adoption; resolve the finding and record its disposition before retrying ahub sdlc adopt-merge");
+    };
+    requireSettledFindings(recordedHead);
     const deadline = performance.now() + 20_000;
     const run: SdlcGh = async (args, timeout, cwd, cap) => {
       current();
@@ -5314,8 +5317,14 @@ export class Tasks {
     };
     const evidence = await readAdoptMergeEvidence(receipt, run);
     current();
+    // A new link still requires an exact match. An already linked PR can prove continuity through
+    // its commit list or an exact head recorded on that artifact before this adoption.
+    const linkedHeads = [task.sdlc?.head, task.sdlc?.localHead, task.sdlc?.reviewedHead];
+    const head = task.sdlc?.pr === pr && evidence?.matchedPr && /^[a-f0-9]{40}$/.test(evidence.head)
+      && (linkedHeads.includes(evidence.head) || evidence.commitHeads?.includes(recordedHead)) ? evidence.head : recordedHead;
     const gates = adoptMergeGates(evidence, head, requiredChecksFor(config, repo));
     if (gates.length) throw new PreEffectToolRefusal(gates.join("; "));
+    if (head !== recordedHead) requireSettledFindings(head);
     const costDeadline = performance.now() + INLINE_MERGE_READBACK_DEADLINE_MS;
     const cost = evidence?.costSnapshot ? await readPrCostHistory(repo, pr as number, (args, timeout, cwd, cap) => {
       const remaining = costDeadline - performance.now();
@@ -5323,10 +5332,12 @@ export class Tasks {
       return remaining > 0 ? (this.d.sdlc?.gh ?? sdlcGh)(args, Math.min(timeout ?? remaining, remaining), cwd, cap).then(result => { current(); return result; }) : Promise.resolve({ code: 1, stdout: "" });
     }, evidence.costSnapshot, head, task.history.find(entry => entry.event === "done")?.requestHead).then(pr => pr?.complete ? mergeCostFrom(pr) : undefined, () => undefined) : undefined;
     const latest = current();
-    const merge: ReadbackMergeRecord = { repo, pr: pr as number, head, at: Date.now(), state: "merged", ...(evidence?.mergeCommit ? { mergeCommit: evidence.mergeCommit } : {}), ...(cost ? { cost } : {}) };
+    const merge: ReadbackMergeRecord = { repo, pr: pr as number, head, at: Date.now(), state: "merged",
+      ...(task.refs.commit && head !== recordedHead ? { adoptedFromHead: recordedHead } : {}),
+      ...(evidence?.mergeCommit ? { mergeCommit: evidence.mergeCommit } : {}), ...(cost ? { cost } : {}) };
     const capacity = this.capacityBefore(latest);
     current(); // No await between the last authority/privacy/flow check and the sole approval write.
-    const next = this.d.board.adoptMerge(latest.id, by, { ...receipt, mergeReadback: merge }, head, latest.history.length, HOST_MERGE_ADOPTION);
+    const next = this.d.board.adoptMerge(latest.id, by, { ...receipt, head, mergeReadback: merge }, head, latest.history.length, HOST_MERGE_ADOPTION);
     // #2187: the class settled, but nobody gave a verdict, so #554 H4a's accepted/rejected label is not reported.
     this.settleTriage(next);
     this.cohorts.closed(next.id);
@@ -5416,9 +5427,13 @@ export class Tasks {
   /** Observe one eligible externally merged approved PR without mutating GitHub. */
   async captureExternalMerge(id: number): Promise<"merged" | "closed" | "retry" | "skip"> {
     const task = this.d.board.get(id), config = this.d.sdlc?.config(), receipt = task?.sdlc;
-    const repo = receipt?.repo, pr = receipt?.pr, head = task && this.reviewHead(task);
+    const adopted = task && this.lastLifecycleDecision(task)?.event === "merged outside the hub";
+    const repo = receipt?.repo, pr = receipt?.pr;
+    const adoptedFromHead = adopted && receipt?.mergeReadback?.adoptedFromHead;
+    const head = adoptedFromHead ? receipt?.head : task && this.reviewHead(task);
     const recorded = receipt?.merge?.state === "merged" ? receipt.merge : receipt?.mergeReadback?.state === "merged" ? receipt.mergeReadback : undefined;
     if (!task || task.state !== "approved" || this.isPii(task) || (task.owner && this.d.privateTurn?.(task.owner)) || !config || !repo || !pr || !head || !/^[a-f0-9]{40}$/.test(head)
+      || (adopted && (!recorded || recorded !== receipt?.mergeReadback || adoptedFromHead && task.refs.commit !== adoptedFromHead))
       || this.repositories.scope(task.refs).key !== this.repositories.scope({ repo }).key || (recorded ? recorded.cost?.ciRuns != null || recorded.repo !== repo || recorded.pr !== pr || recorded.head !== head : mergeModeFor(config, repo) !== "off") || this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) return "skip";
     const identity = JSON.stringify([task.history.length, task.updated, task.owner, receipt, config]);
     const current = () => {
@@ -5722,9 +5737,13 @@ export class Tasks {
     this.invalidatedPlanDepartures.delete(current.id);
     return next;
   }
+  private lastLifecycleDecision(task: Task): HistoryEntry | undefined {
+    return task.history.findLast(h => h.event === "approved" || h.event === "merged outside the hub" || h.event === "done");
+  }
+
   private displayLifecycle(task: Task, status: SdlcStatus, attempted = false, live?: PrEvidence): SdlcStatus {
     if (this.isPii(task)) return status;
-    const decision = task.history.findLast(h => h.event === "approved" || h.event === "merged outside the hub" || h.event === "done");
+    const decision = this.lastLifecycleDecision(task);
     const direct = decision?.event === "done" && !task.reviewer;
     // Adoption is a host-observed settlement, and can follow a withdrawn approval for a different head.
     const adopted = decision?.event === "merged outside the hub";
@@ -5755,7 +5774,8 @@ export class Tasks {
     this.capturePlanRead(current, evidence);
     return this.displayLifecycle(current, sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
       config.mode !== "off" ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, integrity, evalResult, this.securityView(current, evidence), this.readbackView(current, edit),
-      this.arevApproved(current, config, current.sdlc, evidence)), !!task.sdlc?.pr && !!task.sdlc.repo && refresh && config.mode !== "off", evidence);
+      // #2391: judge the AREV substitution at the observed head so status shows it before a hub verdict; the stored receipt still yields "current head has not been reviewed".
+      this.arevApproved(current, config, current.sdlc && evidence ? { ...current.sdlc, reviewedHead: evidence.head } : current.sdlc, evidence)), !!task.sdlc?.pr && !!task.sdlc.repo && refresh && config.mode !== "off", evidence);
   }
 
   /** #481 S1: only build work starts from an accepted spec. */
@@ -5838,8 +5858,9 @@ export class Tasks {
     const approvalDeferral = draftApproval?.ready === true && draftApproval.draftApprovalEligible === true && evidence?.unresolved === 0;
     const blockers = transition === "review" ? [...new Set([...status.blockers.filter(blocker => ["lifecycle stage definition unknown", "issue identity missing", "PR identity missing", "current PR evidence unknown", "PR is not open", "local gate on current head missing or failed"].includes(blocker) || blocker.startsWith("test integrity:") || evalBlocker(blocker)), ...(status.entry ?? []), ...(status.exit ?? [])])] : status.blockers.filter(blocker => !approvalDeferral || !(
       blocker === "required check check (macos-latest): not successful on current head"
-      || config.githubReview !== "arev" && blocker.startsWith("GitHub review ") && evidence?.review !== "changes_requested"
-      || config.githubReview !== "arev" && blocker === "review requests pending or unknown" && evidence?.pendingReviews !== null
+      // #2391: the proven-draft deferral holds under either github_review policy, so an authorized override on a draft keeps working under "arev".
+      || blocker.startsWith("GitHub review ") && evidence?.review !== "changes_requested"
+      || blocker === "review requests pending or unknown" && evidence?.pendingReviews !== null
     ));
     if (config.mode === "enforce" && blockers.length) throw new PreEffectToolRefusal(`task #${task.id}: SDLC ${transition} blocked: ${blockers.join("; ")}`);
     // #481 S5: the recorded pass rate and suite version ride the approval note; a code-only PR, an unconfigured gate or an unreported value records nothing.
@@ -6457,7 +6478,7 @@ export class Tasks {
     return { ...task, sdlc };
   }
 
-  private completionCurrent(id: unknown, by: PeerId, preEffect: boolean, refresh?: CompletionRefresh): Task {
+  private completionCurrent(id: unknown, by: PeerId, preEffect: boolean, refresh?: CompletionRefresh, managed = false): Task {
     const task = this.need(id, false, preEffect);
     this.mine(task, by, "owner", preEffect);
     if (refresh && (task.state !== refresh.state || task.history.length !== refresh.revision))
@@ -6468,7 +6489,7 @@ export class Tasks {
       if (task.state === "in_review" && !refresh || isClosedTaskState(task.state) && !(task.state === "approved" && refresh)) throw new Error(`task #${task.id} is already ${task.state}`);
     }
     if (task.sdlc?.merge?.state === "merged") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(`task #${task.id}: PR is merged`);
-    this.ready(task, preEffect);
+    this.ready(task, preEffect || (managed ? "completion" : false));
     if (task.state === "proposed" || task.state === "changes_requested") this.acceptanceCapacity(task);
     if (this.checking.has(task.id)) {
       // The result goes only to the owner the check was started for: anyone who took the task since hears nothing.
@@ -6826,6 +6847,7 @@ export class Tasks {
     // A check's completion carries the records its `done (checking)` bound: the same bytes the owner delivered, not a later read.
     records ??= latestPendingDeliverables(task);
     const submittedCommit = cleanRefs(refs).commit;
+    const managed = !!(refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
     const draft = refresh ?? (submittedCommit && /^[a-f0-9]{40}$/.test(submittedCommit) ? { commit: submittedCommit } : undefined);
     task = this.completionDraft(task, draft);
     let reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined), reviewEvidence: PrEvidence | undefined;
@@ -6833,7 +6855,7 @@ export class Tasks {
       // #1435: the head this done submits is the head the gate compares with the PR. `refs.commit` still holds the earlier head until the done is written, so an approval-path gate (no reviewer after an escalation) would refuse the very head its refusal names.
       reviewEvidence = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval");
       requestCheck();
-      task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh), draft), link, refs);
+      task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
       reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined);
     }
@@ -6841,7 +6863,7 @@ export class Tasks {
     if (!admission && ((reviewer && (this.d.sdlc?.config().mode ?? "off") !== "off") || this.d.prepareReviewBrief)) {
       admission = await this.reviewRequestAdmission(task, refs, false, by, reviewEvidence, undefined, staged => this.withLink(this.completionDraft(staged, draft), link, refs), !reviewer);
       requestCheck();
-      task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh), draft), link, refs);
+      task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
     }
     reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined);
@@ -7070,7 +7092,8 @@ export class Tasks {
     if (!admitted.ready) {
       const message = `task ${this.publicTitle(current)}: premature review: ${admitted.blockers.join("; ")}`;
       // #2295: the receipt cuts a long detail in the middle, so this one leads with the label and the blockers and leaves the title out.
-      if (mode === "enforce") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(preEffect ? message : `premature review: ${admitted.blockers.join("; ")} (task #${current.id})`);
+      const managed = (refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
+      if (mode === "enforce") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(preEffect && !managed ? message : `premature review: ${admitted.blockers.join("; ")} (task #${current.id})`);
       this.releaseNotice(message);
     }
     if (anchored) {
