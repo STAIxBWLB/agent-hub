@@ -3538,6 +3538,12 @@ export class Tasks {
       }
     }
     const waits = this.waitsFor(task);
+    const reservationHold = opts.readyReason && !waits.length ? this.reservedHold(task) : undefined;
+    if (opts.readyReason && reservationHold) {
+      const ready = this.endEntryEpisode(task, opts.readyReason);
+      this.holdReady(ready, opts.readyReason, reservationHold);
+      return this.d.board.get(ready.id) ?? ready;
+    }
     const plannedMove = opts.planner || this.plannerPullRecord(task)?.pull === true && (by === HUB || opts.roster) && (opts.reason !== "manual" || opts.roster);
     // #1626 A: an owner choice the hub makes on its own never offers a peer that must refuse it. A person's or conductor's explicit assignment, a claim and a roster move stay as they were.
     const hubOffer = !opts.roster && !opts.override && !opts.claim && !opts.namedOwner && !opts.conductorManual && !opts.queueOverride && !opts.plannerPull && this.plannerPullRecord(task)?.pull !== true && opts.reason !== "budget" && opts.reason !== "offline" && (by === HUB || !opts.candidates); // a pause or offline relay moves work that already has an owner, so it is not an offer
@@ -3830,7 +3836,7 @@ export class Tasks {
   private holdReady(task: Task, why: string, reason: string, hold?: Pick<EntryHold, "code">): void {
     const last = heldEntry(task);
     if (hold ? last === hold.code : !last && this.isHeld(task)) return;
-    const ready = task.state === "backlog" || last || task.history.at(-1)?.event === "ready" ? task : this.d.board.update(task.id, HUB, "ready", {}, why);
+    const ready = task.state === "backlog" || last || !hold && releasedEntry(task) || task.history.at(-1)?.event === "ready" ? task : this.d.board.update(task.id, HUB, "ready", {}, why);
     this.d.board.update(ready.id, HUB, "ready held", {}, reason, hold ? { hold } : {}, ready.history.length);
     this.releaseNotice(`task ${this.publicTitle(ready)} is ready but held: ${reason}`);
   }
@@ -4363,7 +4369,7 @@ export class Tasks {
       const planned = this.plannerPullRecord(t)?.pull === true;
       const selected = planned ? this.plannerAssignment(t, true).owner : undefined;
       if (planned && !selected) return;
-      const held = planned || episode || released ? undefined : this.reservedHold(t); // #655: the cap holds before the ready move is offered
+      const held = planned || episode ? undefined : this.reservedHold(t); // #655: the cap holds before the ready move is offered
       if (held) { this.holdReady(t, why, held); return; }
       // The check and the slot are one synchronous step: assignOwner can yield before it writes the owner, and a second offer
       // for the same reserved owner must see this one as taking the last slot.
@@ -4373,7 +4379,7 @@ export class Tasks {
       // A stored plan receipt still needs assignOwner's live read before an entry hold can end.
       const ready = episode || released || t.history.at(-1)?.event === "ready" ? t : this.d.board.update(t.id, HUB, "ready", {}, why);
       if (!episode && !released) this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
-      await this.assignOwner(ready, HUB, { current, ...(episode ? { readyReason: why } : {}), ...(planned ? { candidates: [selected!], namedOwner: selected!, planner: true } : {}) });
+      await this.assignOwner(ready, HUB, { current, ...(episode || released ? { readyReason: why } : {}), ...(planned ? { candidates: [selected!], namedOwner: selected!, planner: true } : {}) });
     } catch (e) {
       // A saved move whose delivery failed is not "could not be assigned" (#297); the console notice was printed
       // where the error was thrown. The offer stays consumed by the error's own evidence, without the readback.

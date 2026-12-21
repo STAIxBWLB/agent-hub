@@ -70,7 +70,8 @@ export function heldEntry(task: Pick<Task, "history">): EntryHold["code"] | unde
 
 /** A release can leave a ready card unowned. The same history makes it retryable after restart. */
 export function releasedEntry({ history }: Pick<Task, "history">): boolean {
-  const ready = history.findLastIndex(entryBoundary);
+  // A later reservation hold still waits on the original release.
+  const ready = history.findLastIndex(entry => entryBoundary(entry) && (entry.event !== "ready held" || !!entry.hold));
   return history[ready]?.event === "ready"
     && history.findLast((entry, index) => index < ready && entryBoundary(entry))?.hold !== undefined;
 }
