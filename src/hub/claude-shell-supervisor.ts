@@ -15,6 +15,7 @@ function hasOwnerPipes(): boolean {
 
 // Private child entry. The host owns stdin and sends the descriptor on fd4, never argv or env.
 // Keep the original detached group leader alive until the host verifies and cleans the group.
+// used-by: src/cli/main.js
 export async function runHostShellSupervisor(): Promise<void> {
   if (!hasOwnerPipes()) process.exit(125);
   let finished = false;
