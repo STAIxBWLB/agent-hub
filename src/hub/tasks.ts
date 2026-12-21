@@ -3701,9 +3701,9 @@ export class Tasks {
   }
 
   /** Nobody, the console user included, works on a task before what it waits for is approved. */
-  private ready(task: Task, preEffect = false): void {
+  private ready(task: Task, phase: boolean | "completion" = false): void {
     const waits = this.waitsFor(task);
-    if (waits.length) throw new (preEffect ? PreEffectToolRefusal : Error)(`task #${task.id} waits for ${waits.map((id) => `#${id}`).join(", ")}, not approved yet`);
+    if (waits.length) throw new (phase === "completion" ? HubGuardRefusal : phase ? PreEffectToolRefusal : Error)(`task #${task.id} waits for ${waits.map((id) => `#${id}`).join(", ")}, not approved yet`);
   }
 
   /** Ready offers between their cap check and the owner write (#655): task id -> reserved owner whose slot it takes. */
@@ -6454,7 +6454,7 @@ export class Tasks {
     return { ...task, sdlc };
   }
 
-  private completionCurrent(id: unknown, by: PeerId, preEffect: boolean, refresh?: CompletionRefresh): Task {
+  private completionCurrent(id: unknown, by: PeerId, preEffect: boolean, refresh?: CompletionRefresh, managed = false): Task {
     const task = this.need(id, false, preEffect);
     this.mine(task, by, "owner", preEffect);
     if (refresh && (task.state !== refresh.state || task.history.length !== refresh.revision))
@@ -6465,7 +6465,7 @@ export class Tasks {
       if (task.state === "in_review" && !refresh || isClosedTaskState(task.state) && !(task.state === "approved" && refresh)) throw new Error(`task #${task.id} is already ${task.state}`);
     }
     if (task.sdlc?.merge?.state === "merged") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(`task #${task.id}: PR is merged`);
-    this.ready(task, preEffect);
+    this.ready(task, preEffect || (managed ? "completion" : false));
     if (task.state === "proposed" || task.state === "changes_requested") this.acceptanceCapacity(task);
     if (this.checking.has(task.id)) {
       // The result goes only to the owner the check was started for: anyone who took the task since hears nothing.
@@ -6823,6 +6823,7 @@ export class Tasks {
     // A check's completion carries the records its `done (checking)` bound: the same bytes the owner delivered, not a later read.
     records ??= latestPendingDeliverables(task);
     const submittedCommit = cleanRefs(refs).commit;
+    const managed = !!(refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
     const draft = refresh ?? (submittedCommit && /^[a-f0-9]{40}$/.test(submittedCommit) ? { commit: submittedCommit } : undefined);
     task = this.completionDraft(task, draft);
     let reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined), reviewEvidence: PrEvidence | undefined;
@@ -6830,7 +6831,7 @@ export class Tasks {
       // #1435: the head this done submits is the head the gate compares with the PR. `refs.commit` still holds the earlier head until the done is written, so an approval-path gate (no reviewer after an escalation) would refuse the very head its refusal names.
       reviewEvidence = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval");
       requestCheck();
-      task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh), draft), link, refs);
+      task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
       reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined);
     }
@@ -6838,7 +6839,7 @@ export class Tasks {
     if (!admission && ((reviewer && (this.d.sdlc?.config().mode ?? "off") !== "off") || this.d.prepareReviewBrief)) {
       admission = await this.reviewRequestAdmission(task, refs, false, by, reviewEvidence, undefined, staged => this.withLink(this.completionDraft(staged, draft), link, refs), !reviewer);
       requestCheck();
-      task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh), draft), link, refs);
+      task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
     }
     reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined);
@@ -7067,7 +7068,8 @@ export class Tasks {
     if (!admitted.ready) {
       const message = `task ${this.publicTitle(current)}: premature review: ${admitted.blockers.join("; ")}`;
       // #2295: the receipt cuts a long detail in the middle, so this one leads with the label and the blockers and leaves the title out.
-      if (mode === "enforce") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(preEffect ? message : `premature review: ${admitted.blockers.join("; ")} (task #${current.id})`);
+      const managed = (refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
+      if (mode === "enforce") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(preEffect && !managed ? message : `premature review: ${admitted.blockers.join("; ")} (task #${current.id})`);
       this.releaseNotice(message);
     }
     if (anchored) {
