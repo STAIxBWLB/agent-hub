@@ -1,6 +1,7 @@
 import type { RecoveryLaunchFailure } from "./recovery-launch.ts";
 import { shellQuote } from "./shell-quote.ts";
 export { shellQuote } from "./shell-quote.ts";
+import { scopedTerminalInventory } from "./orca-probe.ts";
 import { ORCA_PANE_ENV } from "../hub/orca-env.ts";
 import { builtinDeclarationOf } from "../adapters/declaration-catalog.ts";
 import type { ProjectAdapterCatalog, KindMap } from "../adapters/registry-types.ts";
@@ -793,8 +794,9 @@ export async function inspectSavedTerminal(binding: TerminalBinding, options?: C
   const unknown = (): SavedTerminalInspection => ({ state: "unknown", blocker: blocker("command-error", "saved terminal evidence is unavailable or inconsistent", binding.peer, binding.handle) });
   const completeIdentity = (value: Record<string, unknown>) =>
     [nestedString(value, ["handle"]), nestedString(value, ["incarnationId"]), nestedString(value, ["worktreeId"]), nestedString(value, ["worktreePath", "projectRoot"])].every(Boolean);
+  let terminalRoot: string | undefined;
   try {
-    savedTerminalRoot(binding);
+    terminalRoot = savedTerminalRoot(binding);
     const shown = terminalObject(await run(config.runner, ["terminal", "show", "--terminal", binding.handle, "--json"]));
     if (!completeIdentity(shown)) return unknown();
     const issue = verifyBindingData(shown, binding);
@@ -804,22 +806,14 @@ export async function inspectSavedTerminal(binding: TerminalBinding, options?: C
     if (shown.connected === false) return unknown();
     return { state: "present" };
   } catch (error) {
-    if (!(error instanceof OrcaCommandError) || error.blocker.code !== "terminal-gone") return unknown();
+    if (terminalRoot === undefined || !(error instanceof OrcaCommandError) || error.blocker.code !== "terminal-gone") return unknown();
   }
   try {
     const result = responseResult(await run(config.runner, ["terminal", "list", "--json"]));
-    const rows = result.terminals ?? result.items;
-    if (result.truncated === true || !Array.isArray(rows)) return unknown();
-    const handles = new Set<string>(), incarnations = new Set<string>();
-    for (const raw of rows) {
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return unknown();
-      const row = raw as Record<string, unknown>;
-      if (!completeIdentity(row)) return unknown();
-      const handle = nestedString(row, ["handle"])!, incarnation = nestedString(row, ["incarnationId"])!;
-      if (handles.has(handle) || incarnations.has(incarnation)) return unknown();
-      handles.add(handle); incarnations.add(incarnation);
-    }
-    const retained = (rows as Record<string, unknown>[]).find(row => row.handle === binding.handle || row.incarnationId === binding.incarnationId);
+    if (result.truncated === true) return unknown();
+    const inventory = scopedTerminalInventory(result.terminals ?? result.items, [binding.projectRoot, terminalRoot], binding);
+    if (!inventory) return unknown();
+    const { retained } = inventory;
     if (retained) {
       const issue = verifyBindingData(retained, binding);
       return issue ? { state: "changed", blocker: issue } : unknown();
@@ -877,9 +871,12 @@ export async function inspectTerminals(projectRoot: string, sessions: Partial<Re
       blockers.push(blocker("ownership-unknown", `${recordPath(config.stateDir)} holds a launch record that cannot be evaluated and may be this ${peer} launcher's, so no terminal can be bound to its launch; next action: inspect that row and fix it, or end that launcher and remove its row, then plan or resume again`, peer));
       continue;
     }
-    const candidates = listed.filter((terminal) => rootMatches(terminal.worktreePath ?? terminal.projectRoot, expectedTerminalRoot));
+    const candidates = listed.filter((terminal) => rootMatches(terminal.worktreePath ?? terminal.projectRoot, expectedTerminalRoot))
+      .sort((a, b) => Number(a.connected === false) - Number(b.connected === false));
     const peerCandidates: Record<string, unknown>[] = [];
     for (const listedTerminal of candidates) {
+      // Keep the existing guidance for a disconnected candidate only when no connected pane bound.
+      if (listedTerminal.connected === false && peerCandidates.some(terminal => terminal.connected !== false && terminal.orphaned !== true)) break;
       const handle = nestedString(listedTerminal, ["handle"]);
       if (!handle) continue;
       let terminal: Record<string, unknown>;

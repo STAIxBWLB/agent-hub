@@ -100,6 +100,14 @@ found and verified, or the operation stays blocked for manual recovery.
   metadata when Orca omits session identity. Only account-home references are
   retained from their launch environment; credentials and arbitrary environment
   values are excluded.
+- Orca preflight and saved-terminal absence checks share the row scope (#2403).
+  A disconnected pane outside the saved identity is skipped, and a preferred
+  absolute worktree path can establish that a row belongs to another project.
+  An unplaceable connected row is checked. The saved handle or incarnation
+  always needs full identity, and duplicates among checked rows prevent an
+  absence proof. A multi-project plan reports shape blockers only for the
+  scopes that include the malformed rows. A connected pane that binds takes
+  priority over disconnected candidates for the same session.
 - Other terminals or unverifiable bindings are `manual-required`. No terminal
   title, generic process-name match or shell-input guess authorizes a restart.
 
