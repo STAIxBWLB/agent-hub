@@ -158,6 +158,7 @@ test("a capacity decline queues one pull when the peer next reports idle", async
 
 test("a swept offer is withdrawn before the detached former owner reconnects", async () => {
   const f = await fixture(false);
+  f.tasks.configureSweep({ ...DEFAULT_TASK_SWEEP, enabled: true, auto_reassign: true, unaccepted_min: 1, idle_min: 1, ladder_min: 1, person_owner_min: 1 });
   await f.codex.start();
   await f.kimi.start();
   f.codex.busy();
@@ -240,6 +241,7 @@ test("offline sweep rechecks capacity backoff after awaiting plan admission", as
 
 test("offline reassignment delivers the committed offer when the former owner reattaches during the brief", async () => {
   const f = await fixture(false, false);
+  f.tasks.configureSweep({ ...DEFAULT_TASK_SWEEP, enabled: true, auto_reassign: true, unaccepted_min: 1, idle_min: 1, ladder_min: 1, person_owner_min: 1 });
   await f.codex.start();
   await f.kimi.start();
   const offered = await f.tasks.propose(USER, { title: "reattachment during delivery", class: "implement", owner: "codex" });
