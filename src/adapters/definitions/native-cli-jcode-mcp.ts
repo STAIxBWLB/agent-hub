@@ -156,7 +156,7 @@ const SOURCES: readonly { category: McpSourceCategory; label: string; root: "hom
   { category: "project-claude", label: ".claude/mcp.json", root: "cwd", parts: [".claude", "mcp.json"] },
 ];
 const mcpSourceLabel = (category: McpSourceCategory): string => SOURCES.find(source => source.category === category)!.label;
-export interface JcodeMcpInventory { servers: { name: string; sources: McpSourceCategory[] }[]; unreadable: McpSourceCategory[] }
+interface JcodeMcpInventory { servers: { name: string; sources: McpSourceCategory[] }[]; unreadable: McpSourceCategory[] }
 
 /** Every extra server with ALL the sources that define it, and each source that was unreadable or unsafe. Names only, read-only. */
 export function jcodeMcpInventory(cwd: string, home: string): JcodeMcpInventory {
@@ -182,7 +182,7 @@ export function jcodeExtraMcpServers(cwd: string, home: string): { servers: stri
 const safeName = (name: string): string => (/^[\w.@+-]{1,64}$/.test(name) ? name : "<unsafe name>");
 const origin = (sources: readonly McpSourceCategory[]): string => sources.map(mcpSourceLabel).join(" + ");
 
-export interface JcodeMcpReport { clear: boolean; refused: string[]; allowed: string[]; /** Servers that a clean home would NOT remove: they come from a project file too. */ survivesHomeSwitch: string[]; lines: string[] }
+interface JcodeMcpReport { clear: boolean; refused: string[]; allowed: string[]; /** Servers that a clean home would NOT remove: they come from a project file too. */ survivesHomeSwitch: string[]; lines: string[] }
 /**
  * One read for `ahub doctor` and the home-init preflight (#2271). `clear` is true only when every source was readable and
  * no extra server remains: an unreadable or unsafe source is never an all-clear, and an allowance never hides an origin.
