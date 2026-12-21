@@ -249,10 +249,12 @@ If nobody qualifies, preserve ownership and record one `escalation waiting`
 episode. Further reason changes update that item without another notice.
 The last declined offer restores the earlier owner when the artifact is safe.
 If checkout authority blocks the return, refuse the decline before writing.
-A held owner keeps the first two sweep reminders. A budget wait ends when
-that owner resumes idle, with a durable `escalation resumed` entry.
-Idle or resume retries consult current facts and a successful move ends the
-episode. Status exposes only a public task id as a judgment item.
+A held owner keeps the first two sweep reminders. A wait for the owner's
+budget pause ends when that owner resumes idle, with a durable `escalation
+resumed` entry. A review spend cap requests one checkpoint per card and keeps
+any resulting wait open for a safe transfer. Idle or resume retries consult
+current facts and a successful move ends the episode. Status exposes only a
+public task id as a judgment item.
 
 An owner named by the person or a verified instructed assignment keeps
 the first two sweep reminders. The sweep can suggest a replacement for an

@@ -21,6 +21,7 @@ interface EscalationWait {
   repo?: string;
   round: number;
   skipped: EscalationEligibility["skipped"];
+  resumeOwner?: true;
 }
 
 export interface ReviewHistory {
@@ -119,8 +120,9 @@ export function reviewHistory(task: Task, by: PeerId, event: string, patch: Part
       return { reviewRelease: active };
     }
   } else if ("resumed" in control) {
+    const wait = waitingEscalation(task);
     if (by === HUB && !active && event === "escalation resumed" && !Object.keys(patch).length
-      && waitingEscalation(task)?.owner === control.resumed && task.history.findLast(h => h.escalationWaiting)?.reason === "budget") return {};
+      && wait?.owner === control.resumed && wait.resumeOwner === true) return {};
   } else if (by === HUB && !active && (event === "escalation waiting" || event === "escalation reasons")
     && control.waiting.owner === (patch.owner ?? task.owner)) return { escalationWaiting: control.waiting };
   throw new Error("review control does not match the task, PR, head or round");

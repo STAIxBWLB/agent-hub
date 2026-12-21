@@ -104,6 +104,23 @@ test("#2307 an eligible idle candidate receives a retry for branchless work and 
   expect(result.history.filter(entry => entry.event === "escalated")).toHaveLength(1);
 });
 
+test("#2307 a review spend cap waits for a candidate after the owner becomes idle", async () => {
+  const f = await fixture({ escalation: ["codex"] });
+  const task = f.task();
+  f.peers.claude.set("busy");
+  f.bus.pause("codex");
+  await f.tasks.escalate(HUB, task.id, "memory review spend cap", "budget");
+
+  f.peers.claude.set("idle");
+  expect(f.tasks.escalationNeeds()).toEqual([{ id: task.id }]);
+  expect(f.board.get(task.id)?.owner).toBe("claude");
+
+  f.bus.resume("codex");
+  await until(() => f.board.get(task.id)?.owner === "codex", "spend cap transfers when candidate resumes");
+  expect(f.board.get(task.id)?.history.findLast(entry => entry.event === "escalated")?.reason).toBe("budget");
+  expect(f.tasks.escalationNeeds()).toEqual([]);
+});
+
 test("#2307 the last decline after escalation restores the former owner instead of unassigning the task", async () => {
   const f = await fixture({ escalation: ["codex"] });
   f.peers.kimi.set("offline");

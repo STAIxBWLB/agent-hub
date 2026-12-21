@@ -8011,7 +8011,7 @@ export class Tasks {
       const wait = row && waitingEscalation(row);
       if (!row || !wait) { this.escalationWaits.delete(id); continue; }
       if (activeReviewStop(row) || this.d.bus.isRecoveryHeld || this.d.bus.storageError) continue;
-      if (row.history.findLast(h => h.escalationWaiting)?.reason === "budget") {
+      if (wait.resumeOwner) {
         // The holder can continue the same work when its pause ends. No checkout transfer is needed.
         if (wait.owner === peer && this.d.bus.stateOf(peer) === "idle" && !this.d.bus.isPaused(peer)) {
           this.d.board.update(id, HUB, "escalation resumed", {}, undefined, {}, row.history.length,
@@ -8023,7 +8023,8 @@ export class Tasks {
       // Idle edges retry a possible transfer. Transient refusals must not reset the owner's idle clock.
       if (!wait.skipped.some(s => s.peer === peer) || !this.escalationChoices(row).eligible.length) continue;
       this.retryingEscalations.add(id);
-      void this.escalate(HUB, id, "previous escalation waiting", "rejections")
+      const reason = row.history.findLast(h => h.escalationWaiting)?.reason === "budget" ? "budget" : "rejections";
+      void this.escalate(HUB, id, "previous escalation waiting", reason)
         .catch(() => { /* The durable episode or the committed handoff survives a failed notification. */ })
         .finally(() => this.retryingEscalations.delete(id));
     }
@@ -8081,14 +8082,15 @@ export class Tasks {
     return choices.skipped.map(s => `${s.peer} (${s.reason})`).join(", ") || "no eligible route";
   }
 
-  private holdEscalation(task: Task, choices: EscalationEligibility, reason?: TaskMoveReason, restore?: PeerId): Task {
+  private holdEscalation(task: Task, choices: EscalationEligibility, reason?: TaskMoveReason, restore?: PeerId, resumeOwner?: true): Task {
     const current = this.d.board.get(task.id);
     if (!current || !this.sameEscalation(task, current) || activeReviewStop(current)) return current ?? task;
     const owner = restore ?? current.owner;
     if (!owner || !OPEN.includes(current.state)) return current;
     const prior = waitingEscalation(current);
     const waiting = { owner, head: this.reviewHead(current), branch: current.refs.branch, pr: current.sdlc?.pr,
-      repo: current.sdlc?.repo ?? current.refs.repo, round: current.rejections, skipped: choices.skipped };
+      repo: current.sdlc?.repo ?? current.refs.repo, round: current.rejections, skipped: choices.skipped,
+      ...(resumeOwner ? { resumeOwner } : {}) };
     this.escalationWaits.add(task.id);
     if (prior && JSON.stringify(prior) === JSON.stringify(waiting)) return current;
     const why = this.skippedText(choices);
@@ -8355,7 +8357,7 @@ export class Tasks {
       if (task.owner === peer && (OPEN.includes(task.state) || roster && task.state === "in_review")) {
         if (activeReviewStop(task) || waitingEscalation(task)) continue;
         if (!roster && this.checkoutBlocked(task)) {
-          this.holdEscalation(task, this.escalationChoices(task), "budget");
+          this.holdEscalation(task, this.escalationChoices(task), "budget", undefined, true);
           continue;
         }
         const pii = this.isPii(task);
