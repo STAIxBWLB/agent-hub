@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { assessVersion, COMPAT, configuredCommands, isCompatId, type CompatId } from "../compat.ts";
 import { applyJcodeHome, hubJcodeHomePath, jcodeLoginCommand, jcodeOwnHome, planJcodeHome, sameJcodeHome, type JcodeHomePlan } from "./native-cli-jcode-home.ts";
-import { jcodeExtraMcpServers, splitJcodeMcpServers } from "./native-cli-jcode-mcp.ts";
+import { jcodeMcpReport } from "./native-cli-jcode-mcp.ts";
 import { agentVersions } from "../../cli/agents.ts";
 import { editJsonText } from "../../cli/init-settings.ts";
 import { applySkillPlan, applySkillUndo, skillHostStates, skillInstallPlan, skillUndoPlan, type SkillEntry, type SkillHostState } from "../../cli/skills-install.ts";
@@ -46,6 +46,9 @@ export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle
     lines.push(`  person steps: ${jcodeLoginCommand(home)}  then: cd ${shellQuote(cwd)} && ahub init`);
     lines.push(`  provider and model defaults live in your own config.toml ([provider], [providers.*]); they are not copied, so set them in ${join(home, "config.toml")} or pass --provider-profile`);
   }
+  // #2271 AC2: a clean home does not remove what a project file defines. Read-only; names and origins only.
+  const preview = jcodeMcpReport(cwd, home, { allow: config.jcode_mcp_allow ?? [] });
+  for (const line of preview.lines.filter(line => line.startsWith("a clean home") || line.startsWith("unreadable"))) lines.push(`  ${line}`);
   return { applicable: true, plan, lines, switchHome };
 }
 
@@ -141,11 +144,10 @@ export function rosterPreflight(peer: string, kind: string, cwd: string, config:
     const home = instance?.jcode_home ?? config.jcode_home, own = jcodeOwnHome(env, user);
     if (sameJcodeHome(home, own)) out.push({ text: `jcode home ${home} is your own: every MCP server and config change you make there reaches the hub-owned jcode`, fix: `${cd} && ahub init` });
     else out.push({ text: `jcode home ${home} is separate from your own (${own})` });
-    const found = jcodeExtraMcpServers(cwd, home);
-    const { allowed, refused } = splitJcodeMcpServers(found.servers, instance?.jcode_mcp_allow ?? config.jcode_mcp_allow ?? []);
-    if (allowed.length) out.push({ text: `MCP servers allowed by you: ${allowed.join(", ")}` });
-    if (refused.length) out.push({ text: `MCP servers that would load and are not allowed: ${refused.join(", ")}`, fix: `remove them from ${join(home, "mcp.json")}, or allow them by adding "jcode_mcp_allow": [${refused.map(name => JSON.stringify(name)).join(", ")}] to ${join(cwd, ".agenthub", "config.local.json")}` });
-    if (found.unreadable.length) out.push({ text: `unreadable or unsafe MCP files: ${found.unreadable.join(", ")}`, fix: "fix them in your editor" });
+    const report = jcodeMcpReport(cwd, home, { allow: instance?.jcode_mcp_allow ?? config.jcode_mcp_allow ?? [] });
+    const unreadable = report.lines.find(line => line.startsWith("unreadable")), listed = report.lines.filter(line => !line.startsWith("unreadable"));
+    for (const line of listed) out.push({ text: `MCP servers: ${line}`, ...(report.refused.length && line.includes("would load") ? { fix: `remove them from the file named, or allow them by adding "jcode_mcp_allow": [${report.refused.map(name => JSON.stringify(name)).join(", ")}] to ${join(cwd, ".agenthub", "config.local.json")}` } : {}) });
+    if (unreadable) out.push({ text: unreadable, fix: "fix them in your editor" });
   }
   return out;
 }

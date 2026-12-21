@@ -107,3 +107,65 @@ test("jcode_mcp_allow is machine-local: tracked or shared config is ignored, a b
     expect(() => loadConfig(dir)).toThrow(/jcode_mcp_allow/);
   }
 });
+
+// #2271: a source-aware inventory, one report for doctor and the home-init preflight.
+import { jcodeMcpInventory, jcodeMcpReport } from "../src/adapters/definitions/native-cli-jcode-mcp.ts";
+
+test("AC1: home-only, project-only, mixed and duplicate-name fixtures name every contributing source (#2271)", () => {
+  const project = root(), home = root();
+  write(join(home, "mcp.json"), { mcpServers: { "home-only": {}, shared: {}, dup: {} } });
+  write(join(project, ".jcode", "mcp.json"), { servers: { "agent-hub-jcode": {}, "project-only": {}, shared: {}, dup: {} } });
+  write(join(project, ".mcp.json"), { mcpServers: { dup: {} } });
+  write(join(project, ".claude", "mcp.json"), { mcpServers: { "claude-only": {}, dup: {} } });
+  const by = Object.fromEntries(jcodeMcpInventory(project, home).servers.map(server => [server.name, server.sources]));
+  expect(by["home-only"]).toEqual(["home"]);
+  expect(by["project-only"]).toEqual(["project-jcode"]);
+  expect(by["claude-only"]).toEqual(["project-claude"]);
+  expect(by.shared).toEqual(["home", "project-jcode"]);
+  expect(by.dup).toEqual(["home", "project-jcode", "root-mcp", "project-claude"]);
+  expect(by["agent-hub-jcode"]).toBeUndefined();
+});
+
+test("AC1: a clean dedicated home with only the hub bridge and clean project inputs passes (#2271)", () => {
+  const project = root(), home = root();
+  write(join(home, "mcp.json"), { mcpServers: { "agent-hub-jcode": { command: "bun" } } });
+  write(join(project, ".jcode", "mcp.json"), { mcpServers: { "agent-hub-jcode": { command: "bun" } } });
+  expect(jcodeMcpReport(project, home)).toMatchObject({ clear: true, lines: [], refused: [], survivesHomeSwitch: [] });
+});
+
+test("AC2: a home switch still lists project extras, and unreadable or unsafe input is never an all-clear (#2271)", () => {
+  const project = root(), home = root(), clean = root();
+  write(join(home, "mcp.json"), { mcpServers: { "home-only": {}, both: {} } });
+  write(join(project, ".mcp.json"), { mcpServers: { both: {}, "project-only": {} } });
+  const report = jcodeMcpReport(project, home);
+  expect(report.survivesHomeSwitch).toEqual(["both", "project-only"]);
+  expect(jcodeMcpReport(project, clean).survivesHomeSwitch).toEqual(["both", "project-only"]);   // the switch target is clean and the extras remain
+  expect(report.lines.join("\n")).toContain("project-only (.mcp.json)");
+  const unsafe = root();
+  write(join(unsafe, "mcp.json"), "{ not json");
+  expect(jcodeMcpReport(root(), unsafe)).toMatchObject({ clear: false });
+  expect(jcodeMcpReport(root(), unsafe).lines.join()).toContain("not an all-clear");
+});
+
+test("AC3: a name-only allowance never hides the origin or claims enforcement, and output carries no path, command or value (#2271)", () => {
+  const project = root(), home = root();
+  write(join(home, "mcp.json"), { mcpServers: { amem: { command: "SECRET-CMD", env: { TOKEN: "SECRET-TOKEN" } }, "bad name /with/path": {} } });
+  write(join(project, ".mcp.json"), { mcpServers: { amem: {} } });
+  const report = jcodeMcpReport(project, home, { allow: ["amem"] });
+  const out = report.lines.join("\n");
+  expect(report.allowed).toEqual(["amem"]);
+  expect(report.clear).toBe(false);
+  expect(out).toContain("amem (mcp.json (JCODE_HOME) + .mcp.json)");
+  expect(out).toContain("diagnostic preference by name only");
+  expect(out).toContain("<unsafe name>");
+  for (const leak of ["SECRET", "/with/path", project, home]) expect(out).not.toContain(leak);
+});
+
+test("AC3: a read of the inventory leaves every file unchanged (#2271)", () => {
+  const project = root(), home = root();
+  write(join(home, "mcp.json"), { mcpServers: { a: {} } }); write(join(project, ".jcode", "mcp.json"), { mcpServers: { b: {} } });
+  const snapshot = () => [join(home, "mcp.json"), join(project, ".jcode", "mcp.json")].map(file => `${require("node:fs").readFileSync(file, "utf8")}${require("node:fs").statSync(file).mtimeMs}`).join("|");
+  const before = snapshot();
+  jcodeMcpReport(project, home, { allow: ["a"], inheritedHome: true }); jcodeMcpInventory(project, home);
+  expect(snapshot()).toBe(before);
+});

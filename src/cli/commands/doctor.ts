@@ -11,7 +11,8 @@ import { autonomyHomeStatus } from "../autonomy-homes.ts";
 import { shellQuote } from "../shell-quote.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles } from "../../hub/roles.ts";
 import { verifiedJcodeCommand } from "../../adapters/jcode.ts";
-import { jcodeExtraMcpServers, splitJcodeMcpServers } from "../jcode-mcp.ts";
+import { jcodeMcpReport } from "../jcode-mcp.ts";
+import { jcodeOwnHome, sameJcodeHome } from "../../adapters/definitions/native-cli-jcode-home.ts";
 import { rolesRow, reviewerRoleRow } from "../role-doctor.ts";
 import { isSuiteMemoryMcp } from "../doctor-memory-mcp.ts";
 import { peerPreviewAlternative } from "../identity.ts";
@@ -221,12 +222,9 @@ export async function run(context: CommandContext) {
       for (const probe of nativeDoctorOptionalProbes(config)) {
         if (probe.kind === "source-identity") row(verifiedJcodeCommand(probe.command, cwd), probe.name, probe.detail);
         else if (probe.kind === "jcode-mcp") {
-          const { servers, unreadable } = jcodeExtraMcpServers(cwd, probe.home);
-          const { allowed, refused } = splitJcodeMcpServers(servers, probe.allow ?? []);
-          row(refused.length || unreadable.length ? false : true, probe.name,
-            [refused.length ? `${refused.length} besides the hub's own would load in the hub-owned jcode and are not allowed (${refused.join(", ")}); jcode has no switch to choose them, so remove them from its config, use another JCODE_HOME, or accept them by name in jcode_mcp_allow in .agenthub/config.local.json` : "",
-              allowed.length ? `allowed by the person: ${allowed.join(", ")}` : "",
-              unreadable.length ? `unreadable or unsafe, not listed: ${unreadable.join(", ")}` : ""].filter(Boolean).join("; ") || "none besides the hub's own");
+          const report = jcodeMcpReport(cwd, probe.home, { allow: probe.allow ?? [], inheritedHome: sameJcodeHome(probe.home, jcodeOwnHome(process.env)) });
+          row(report.refused.length || report.lines.some(line => line.startsWith("unreadable")) ? false : true, probe.name,
+            report.lines.length ? [...report.lines, ...(report.refused.length ? ["jcode has no switch to choose them: remove them from the file named, use another JCODE_HOME, or accept them by name in jcode_mcp_allow in .agenthub/config.local.json"] : [])].join("; ") : "none besides the hub's own");
         } else {
           const verdict = assessVersion(probe.compat, COMPAT[probe.compat].parse(version(probe.command[0]!) ?? ""));
           row(verdict.ok ? verdict.state === "verified" || undefined : false, probe.name, verdict.ok ? verdict.note ?? probe.confirmed : `${probe.unconfirmed}: ${verdict.reason}`);
