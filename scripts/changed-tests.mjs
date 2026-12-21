@@ -3,7 +3,7 @@
 // one test file per line (possibly none: a docs-only change runs no tests). The full suite stays CI's gate.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -37,27 +37,133 @@ function allTests(root) {
   return out;
 }
 
+const CODE = /\.(?:ts|tsx|mts|cts|mjs|cjs|js)$/;
+const TEST_FILE = /^test\/.*\.test\.ts$/;
+
+/** Every code file under src/, scripts/ and test/ (the roots a module can import from), repo-relative. */
+function codeFiles(root) {
+  const out = [];
+  const walk = dir => {
+    if (!existsSync(join(root, dir))) return;
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) { if (entry.name !== "node_modules") walk(rel); }
+      else if (CODE.test(entry.name)) out.push(rel);
+    }
+  };
+  for (const dir of ["src", "scripts", "test"]) walk(dir);
+  return out;
+}
+
+/**
+ * Repo-relative paths a relative `specifier` written in `fromFile` can name: exact, then the extensions and index
+ * files the runtime tries, and a `.js` spelling of a `.ts` file. Bare specifiers (packages, `node:`) name no repo
+ * file and give none. The candidates are not checked for existence, so an import of a deleted file still maps.
+ */
+export function resolveSpecifier(fromFile, specifier, root = ".") {
+  if (!specifier.startsWith(".")) return [];
+  void root;
+  const base = normalize(join(dirname(fromFile), specifier)).replaceAll("\\", "/");
+  if (base.startsWith("..")) return [];
+  const swapped = base.replace(/\.(?:js|mjs|cjs)$/, "");
+  const out = [base];
+  for (const ext of [".ts", ".mjs", ".js", ".tsx"]) out.push(base + ext);
+  for (const ext of [".ts", ".mts"]) if (swapped !== base) out.push(swapped + ext);
+  for (const index of ["index.ts", "index.mjs", "index.js"]) out.push(`${base}/${index}`);
+  return out;
+}
+
+const STATIC_EDGE = [/\bfrom\s*(["'])([^"'\n]+)\1/g, /\bimport\s*(["'])([^"'\n]+)\1/g, /\b(?:import|require)\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g,
+  /\b(?:import|require)\s*\(\s*`([^`$\n]+)`\s*\)/g];
+const ANY_CALL = /(?<![\w$.])(?:import|require)\s*\(/g;
+
+/** Specifiers a module's text names with a literal, and whether it has an edge no literal bounds (non-literal import()/require()). */
+function edges(text) {
+  const specifiers = new Set();
+  for (const [index, pattern] of STATIC_EDGE.entries()) for (const match of text.matchAll(pattern)) specifiers.add(index === 3 ? match[1] : match[2]);
+  const literalCalls = [...text.matchAll(STATIC_EDGE[2]), ...text.matchAll(STATIC_EDGE[3])].length;
+  const unbounded = [...text.matchAll(ANY_CALL)].length > literalCalls;
+  return { specifiers: [...specifiers], unbounded };
+}
+
+/** One reverse module graph from module text: target candidate path to importing files, plus the files with an unbounded edge. */
+function moduleGraph(root) {
+  const importers = new Map();
+  const unbounded = new Set();
+  for (const file of codeFiles(root)) {
+    const { specifiers, unbounded: open } = edges(readFileSync(join(root, file), "utf8"));
+    if (open) unbounded.add(file);
+    for (const specifier of specifiers) for (const target of resolveSpecifier(file, specifier, root)) {
+      const list = importers.get(target) ?? [];
+      if (!list.includes(file)) list.push(file);
+      importers.set(target, list);
+    }
+  }
+  return { importers, unbounded };
+}
+
+/**
+ * The tests that reach `entry` through static imports (`reason` null), or why the walk cannot bound it: a module on
+ * the way has a non-literal dynamic import, or no test is reached at all.
+ */
+export function closure(entry, importers, root = ".", unbounded = new Set()) {
+  void root;
+  const seen = new Set([entry]);
+  const tests = new Set();
+  const queue = [entry];
+  while (queue.length) {
+    const file = queue.shift();
+    if (unbounded.has(file)) return { tests: [], reason: `dynamic import in ${file}` };
+    for (const importer of importers.get(file) ?? []) {
+      if (seen.has(importer)) continue;
+      seen.add(importer);
+      if (TEST_FILE.test(importer)) tests.add(importer);
+      else queue.push(importer);
+    }
+  }
+  return tests.size ? { tests: [...tests].sort(), reason: null } : { tests: [], reason: "no test reaches it" };
+}
+
 /**
  * `ALL`, or the test files to run: changed tests plus every test that names a changed file directly (an import or a
- * path it reads). Docs need no test; any other changed file that no test names is unknown, so everything runs.
+ * path it reads). Docs need no test. A changed module no test names is followed through static imports (including
+ * re-exports) to the tests that import it indirectly; a non-literal import()/require() on that path, a file with no
+ * importing test, or a non-code file stays unknown, so everything runs. `reasons`, when given, receives one line per changed file.
  */
-// ponytail: direct references only; a change reached through another module runs in CI's full gate, or add a
-// transitive import walk if the selection misses too often.
-export function selectTests(changed, root = ".") {
-  if (changed.some(file => FULL.some(pattern => pattern.test(file)))) return "ALL";
+// ponytail: static literal imports only; a test that reaches a module through a path it reads, or a non-literal
+// dynamic import, is unbounded and runs ALL. Ceiling: no type checker, so no tsconfig paths. Upgrade path: resolve those.
+export function selectTests(changed, root = ".", reasons = []) {
+  const why = (file, text) => reasons.push(`${file}: ${text}`);
+  const full = changed.find(file => FULL.some(pattern => pattern.test(file)));
+  if (full) { why(full, "full-suite trigger"); return "ALL"; }
   const tests = allTests(root).map(test => ({ test, text: readFileSync(join(root, test), "utf8") }));
-  const picked = new Set(changed.filter(file => /^test\/.*\.test\.ts$/.test(file) && existsSync(join(root, file))));
+  const picked = new Set(changed.filter(file => TEST_FILE.test(file) && existsSync(join(root, file))));
   if (changed.some(file => STRUCTURE_PATH.test(file)) && existsSync(join(root, STRUCTURE_TEST))) picked.add(STRUCTURE_TEST);
+  let graph;
   for (const file of changed) {
-    if (DOCS.test(file) || /^test\/.*\.test\.ts$/.test(file)) continue;
+    if (DOCS.test(file)) { why(file, "docs"); continue; }
+    if (TEST_FILE.test(file)) { why(file, "test"); continue; }
     const users = tests.filter(({ text }) => text.includes(`/${file}"`) || text.includes(`/${file}'`) || text.includes(`/${file}\``));
-    if (!users.length) return "ALL";
-    for (const { test } of users) picked.add(test);
+    if (users.length) {
+      for (const { test } of users) picked.add(test);
+      why(file, `direct: ${users.length} test(s)`);
+      continue;
+    }
+    if (!CODE.test(file)) { why(file, "unmapped: not a code file"); return "ALL"; }
+    graph ??= moduleGraph(root);
+    const reached = closure(file, graph.importers, root, graph.unbounded);
+    if (reached.reason) { why(file, `unmapped: ${reached.reason}`); return "ALL"; }
+    for (const test of reached.tests) picked.add(test);
+    why(file, `closure: ${reached.tests.length} test(s)`);
   }
   return [...picked].sort();
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const selected = selectTests(changedFiles(process.argv[2]));
+  const args = process.argv.slice(2);
+  const explain = args.includes("--explain") || process.env.AHUB_CHANGED_EXPLAIN === "1";
+  const reasons = [];
+  const selected = selectTests(changedFiles(args.find(arg => arg !== "--explain")), ".", reasons);
+  if (explain) for (const line of reasons) console.error(line);
   console.log(selected === "ALL" ? "ALL" : selected.join("\n"));
 }

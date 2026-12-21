@@ -64,3 +64,49 @@ for (const file of ["src/adapters/conformance/kit.ts", "src/adapters/conformance
     expect(selectTests([file], repo)).toBe("ALL");
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
+
+// #2400: a changed module no test names is followed through static imports before the selection falls back to ALL.
+test("#2400 indirect selection: import chain, barrel, cycle, deletion, unbounded edges and reasons", () => {
+  const repo = mkdtempSync(join(tmpdir(), "ahub-changed-closure-"));
+  const put = (file: string, text: string) => { mkdirSync(dirname(join(repo, file)), { recursive: true }); writeFileSync(join(repo, file), text); };
+  try {
+    put("src/leaf.ts", "export const leaf = 1;\n");
+    put("src/mid.ts", 'import { leaf } from "./leaf.ts";\nexport const mid = leaf;\n');
+    put("src/top.ts", 'import { mid } from "./mid.js";\nexport const top = mid;\n');
+    put("test/chain.test.ts", 'import { top } from "../src/top.ts";\n');
+    put("src/lib/a.ts", "export const a = 1;\n");
+    put("src/lib/index.ts", 'export * from "./a.ts";\n');
+    put("test/barrel.test.ts", 'import { a } from "../src/lib";\n');
+    put("src/cyc1.ts", 'import "./cyc2.ts";\nexport const c1 = 1;\n');
+    put("src/cyc2.ts", 'import "./cyc1.ts";\nexport const c2 = 1;\n');
+    put("test/cycle.test.ts", 'import "../src/cyc1.ts";\n');
+    put("src/dyn.ts", "export const d = 1;\n");
+    put("src/loader.ts", 'import "./dyn.ts";\nexport const load = (name: string) => import(name);\n');
+    put("test/dyn.test.ts", 'import "../src/loader.ts";\n');
+    put("src/orphan.ts", "export const o = 1;\n");
+    put("src/side.ts", 'export const s = () => import("./late.ts");\n');
+    put("src/late.ts", "export const late = 1;\n");
+    put("test/side.test.ts", 'import "../src/side.ts";\n');
+    put("test/fixtures/data.json", "{}\n");
+
+    expect(selectTests(["src/leaf.ts"], repo)).toEqual(["test/chain.test.ts"]); // depth 3, one .js spelling
+    expect(selectTests(["src/lib/a.ts"], repo)).toEqual(["test/barrel.test.ts"]); // barrel re-export, index resolution
+    expect(selectTests(["src/cyc2.ts"], repo)).toEqual(["test/cycle.test.ts"]);
+    rmSync(join(repo, "src/leaf.ts")); // a deleted module still selects the tests that imported it
+    expect(selectTests(["src/leaf.ts"], repo)).toEqual(["test/chain.test.ts"]);
+    expect(selectTests(["src/dyn.ts"], repo)).toBe("ALL"); // non-literal import() on the path is unbounded
+    expect(selectTests(["src/late.ts"], repo)).toEqual(["test/side.test.ts"]); // a literal import() is an edge
+    expect(selectTests(["src/orphan.ts"], repo)).toBe("ALL"); // nothing reaches it
+    expect(selectTests(["test/fixtures/data.json"], repo)).toBe("ALL"); // shared fixture, a full trigger
+    expect(selectTests(["src/mid.ts", "src/orphan.ts"], repo)).toBe("ALL");
+
+    const reasons: string[] = [];
+    expect(selectTests(["docs/x.md", "src/lib/a.ts"], repo, reasons)).toEqual(["test/barrel.test.ts"]);
+    expect(reasons).toEqual(["docs/x.md: docs", "src/lib/a.ts: closure: 1 test(s)"]);
+    const explained: string[] = [];
+    selectTests(["src/orphan.ts"], repo, explained);
+    expect(explained).toEqual(["src/orphan.ts: unmapped: no test reaches it"]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
