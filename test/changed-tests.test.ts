@@ -108,6 +108,30 @@ test("#2400 a re-export barrel and a cycle still select the importing test once"
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
 
+// A wrapped import list is still one statement: the walk reads it, so the chain behind it is followed.
+test("#2400 a multi-line import list carries the change it names", () => {
+  const repo = scratchRepo({
+    "src/hub/deep.ts": "export const deep = 1;\n",
+    "src/hub/wrapped.ts": 'import {\n  deep,\n} from "./deep.ts";\nexport const wrapped = deep;\n',
+    "test/wrapped.test.ts": 'import { wrapped } from "../src/hub/wrapped.ts";\n',
+  });
+  try {
+    expect(selectTests(["src/hub/deep.ts"], repo)).toEqual(["test/wrapped.test.ts"]);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+// A test may reach a module through the package's own subpath export instead of a relative path.
+test("#2400 a package subpath import reaches the file package.json maps it to", () => {
+  const repo = scratchRepo({
+    "package.json": JSON.stringify({ name: "@staix/agent-hub", exports: { "./adapter": "./src/adapters/public.ts" } }),
+    "src/adapters/public.ts": "export const adapter = 1;\n",
+    "test/subpath.test.ts": 'import { adapter } from "@staix/agent-hub/adapter";\n',
+  });
+  try {
+    expect(selectTests(["src/adapters/public.ts"], repo)).toEqual(["test/subpath.test.ts"]);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
 test("#2400 a directly named change and an indirectly reached one are both selected", () => {
   const repo = scratchRepo({
     "src/hub/a.ts": "export const a = 1;\n",
