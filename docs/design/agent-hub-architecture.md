@@ -114,6 +114,8 @@ view owns the composer through its established `send` action (#935).
 
 ## Board, assignment, and delivery
 
+For [instructed task role changes and escalation](task-board.md#instructed-task-decisions-2252), the daemon binds the actual conductor to the project, session, task incarnation, flow revision and operation. Tasks checks the operands again and the board rechecks the live receipt before writing. Escalation records a failed outcome only after a delegated move succeeds. A raw control message cannot supply this authority.
+
 `Tasks` is the task state machine and policy boundary; `Board` is its SQLite persistence. Proposals, assignments, acceptance, completion, and review flow through `Tasks`, which checks roles, state, privacy, and revisions before writes. Pure candidate selection keeps route explanations aligned with actual assignment. This prevents adapters or CLIs bypassing invariants with direct board writes ([#424](https://github.com/STAIxBWLB/agent-hub/issues/424), [#481](https://github.com/STAIxBWLB/agent-hub/issues/481)).
 
 The message bus is separate from task state. `Bus` frames and routes envelopes; `DeliveryJournal` records transport attempts, acknowledgements, and uncertain outcomes. A delivery receipt does not mean its task was accepted, completed, or approved. Uncertain sends remain inspectable rather than silently replayed, and an explicit inbox pull records returned messages. This prevents transport retry from becoming a task transition ([#37](https://github.com/STAIxBWLB/agent-hub/issues/37), [#493](https://github.com/STAIxBWLB/agent-hub/issues/493)).

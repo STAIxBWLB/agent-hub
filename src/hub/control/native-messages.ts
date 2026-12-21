@@ -24,7 +24,7 @@ import { HandoffRefusal } from "../handoff.ts";
 import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, instructedTaskOperation, parseExactInstruction } from "../instructed-exact.ts";
 import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-intent.ts";
 import { instructedOwnerOperation } from "../operational-authority.ts";
-import { instructedRuntimeAllowed } from "../instructed-runtime.ts";
+import { instructedRuntimeReady } from "../instructed-runtime.ts";
 import { MAX_PROMPT_BYTES } from "../instruction-receipt.ts";
 import { reviewCaptureExcluded } from "../memory-policy.ts";
 import { nativeProtectedWriteReason } from "../native-write-policy.ts";
@@ -32,7 +32,6 @@ import { eventTurnId } from "../turn-attribution.ts";
 import { ClaudeTodoSource, readAiTitle } from "../peer-doing.ts";
 import { normalizeClaudeObservation } from "../progress.ts";
 import { projectChildEnv, realPath } from "../project.ts";
-import { Registry } from "../registry.ts";
 import { readClaudeTranscriptCompletion, waitForClaudeCompletion } from "../usage.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, closeSync, openSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -132,17 +131,6 @@ const readbacks = (scope: DaemonScope, peer: PeerId, transcript: string | undefi
   readTranscript(scope, transcript);
   for (const o of pending) if (scope.injected.get(o.toolUseId!)?.includes(`[${o.id}]`)) scope.acked(peer, o.id, "hook");
 };
-
-function instructedRuntimeReady(scope: DaemonScope): boolean {
-  if (!scope.instructedRuntime) return false;
-  let registry: Registry | undefined;
-  try {
-    registry = new Registry();
-    const roots = [scope.opts.cwd, ...registry.list().map(project => project.root), ...scope.executionRoots.values(), ...Object.values(scope.declarations).flatMap(instance => instance.worktree ? [resolve(scope.opts.cwd, instance.worktree)] : [])];
-    return instructedRuntimeAllowed(scope.instructedRuntime.root, roots);
-  } catch { return false; }
-  finally { registry?.close(); }
-}
 
 const readTranscript = (scope: DaemonScope, path: string) => {
   try {
@@ -449,7 +437,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       }
       if (!form && argv[0] === "specs" && argv[1] === "stamp") return { ok: false, error: "unsupported stamp instruction. Review the documents and use ordinary ahub specs stamp in your own terminal" };
       // These native commands are also available to owners. Only their closed, person-typed forms enter the host writer.
-      const operation = typedExact ? instructedTaskOperation(argv) : undefined;
+      const candidateOperation = instructedTaskOperation(argv);
+      const operation = typedExact || candidateOperation?.op === "assign" ? candidateOperation : undefined;
       const taskChange = instructedOwnerOperation(operation);
       if (!form || (typedExact || initialMode === "exact") && !(taskChange ? ["allowed"] : ["console", "conductor"]).includes(classifyPeerCommand(argv[0]!, argv.slice(1), scope.adapterCatalog))) return { ok: false, error: `${typedExact || initialMode === "exact" ? "this form is not proven for instructed exact mode" : intentRefusal(argv)}. The person runs the same command in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.` };
       if ("verdictIds" in form && Array.isArray(form.verdictIds) && !literalInstructionIds(receipt.args, form.verdictIds)) return { ok: false, error: "the verdict's item id or slot is not written in the person's instruction; type it in a new instruction" };
@@ -497,11 +486,11 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
           guarded();
         }
       } catch (error) {
-        retireRefusedNativeOperation(scope, operation, receipt.id);
+        retireRefusedNativeOperation(scope, operation, receipt.id, typedExact);
         throw error;
       }
       if (operation) {
-        const decision = await executeInstructedTask(scope, sock, peer, operation, taskOrigin, receipt.id, guarded, receiptRefusal);
+        const decision = await executeInstructedTask(scope, sock, peer, operation, taskOrigin, receipt.id, guarded, receiptRefusal, typedExact);
         if (decision) return decision;
       }
       if (!(initialMode === "intent" && !typedExact ? scope.instructionReceipts.consumeIntent(receipt.id, Date.now()) : scope.instructionReceipts.consumeExact(receipt.id, Date.now()))) return { ok: false, error: receiptRefusal };

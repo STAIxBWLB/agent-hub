@@ -149,6 +149,9 @@ test("the exact form policy closes unknown forms and detects task scope", async 
   expect(exactForm(["study", "approve", "rc-0123456789ab", "1", "extra"])).toBeUndefined();
   for (const args of [["task", "claim", "1055", "0", "supported"], ["task", "claim", "1055", "2", "unknown"], ["task", "claim", "1055", "2", "supported", "--manifest", "input.json", "--disposition", "resolved"], ["task", "claim", "1055", "2", "supported", "--model", "label"]]) expect(exactForm(args)).toBeUndefined();
   expect(exactForm(["task", "unassign", "1055", "--role", "reviewer", "--revision", "3"])?.taskId).toBe(1055);
+  expect(exactForm(["task", "escalate", "1055"])?.taskId).toBe(1055);
+  for (const tail of [[], ["0"], ["2", "extra"], ["2", "--revision", "1"], ["9007199254740992"]])
+    expect(exactForm(["task", "escalate", ...tail])).toBeUndefined();
   expect(exactForm(["settings", "set", "tasks.auto_pull", "true", "--yes"])).toBeDefined();
   expect(exactForm(["settings", "set", "tasks.wip_limits.claude", "2"])).toBeDefined();
   expect(exactForm(["settings", "set", "tasks.queue_backpressure.max_queued", "4"])).toBeDefined();
@@ -302,16 +305,34 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
       expect(managedPeer?.setState).toBeFunction();
       managedPeer.setState!("busy");
       const result = await tools.request({ t: "instruction_execute", session }, 35_000);
-      expect(result).toMatchObject({ ok: true });
-      expect(result.exitCode).toBe(0);
+      if (mode === "conductor") {
+        expect(result.ok).toBe(false);
+        expect(result.error).toContain("requires the configured conductor");
+      } else {
+        expect(result).toMatchObject({ ok: true, exitCode: 0 });
+      }
+      const assigned = new Board(join(stateDir, "hub.db"));
+      try {
+        const entry = assigned.get(task.id)!.history.findLast(entry => entry.event === "reassigned");
+        if (mode === "conductor") expect(entry).toBeUndefined();
+        else {
+          const actor = mode === "stamp" || mode === "handoff" || mode === "import" ? "claude" : "user";
+          expect(entry).toMatchObject({ by: actor, instructed: true, instructedPeer: "claude", owner: "claude" });
+        }
+      } finally { assigned.close(); }
       expect((await tools.request({ t: "instruction_execute", session })).ok).toBe(false);
       const audit = readFileSync(join(stateDir, "events.jsonl"), "utf8");
-      expect(audit).toContain('"instructed":true'); expect(audit).toContain('"instructionReceipt":'); expect(audit).not.toContain(args);
+      expect(audit).not.toContain(args);
       const eventRows = audit.trim().split("\n").map(line => JSON.parse(line) as { type?: string; peer?: string; turn?: string; instructed?: boolean });
       const turnStart = eventRows.find(event => event.type === "turn_start" && event.peer === "claude");
       const instructionAudit = eventRows.find(event => event.type === "agent_cli" && event.instructed === true);
       expect(turnStart?.turn).toBeString();
-      expect(instructionAudit?.turn).toBe(turnStart?.turn);
+      if (mode === "conductor") expect(instructionAudit).toBeUndefined();
+      else {
+        expect(audit).toContain('"instructed":true');
+        expect(audit).toContain('"instructionReceipt":');
+        expect(instructionAudit?.turn).toBe(turnStart?.turn);
+      }
       expect(readFileSync(join(stateDir, "hub.log"), "utf8")).not.toContain(args);
       expect(JSON.stringify(await tools.request({ t: "status" }))).not.toContain(args);
       expect(JSON.stringify(pushes)).not.toContain(args);

@@ -214,6 +214,16 @@ Untouched returns may atomically update `reserved` while moving eligible propose
 | `/agent-hub:ahub run task cancel 7 --reason duplicate --revision 2` | One exact instruction for another owner's unheld task without recorded work or a PR | Conductor, reason and receipt in task history |
 | `/agent-hub:ahub run task label 8 regressed` | One exact instruction for another owner's current public approval, with research enabled | Conductor and receipt on the research label |
 | Direct peer call to `claim_verdict` | Refused even for the conductor | No write |
+| `/agent-hub:ahub run task assign 7 kimi` | Exact owner assignment, or a reservation while dependencies are open | Conductor and receipt |
+| `/agent-hub:ahub run task assign 7 codex --role planner --revision 3` | Exact choice of a rostered planner at flow revision 3 | Conductor and receipt |
+| `/agent-hub:ahub run task assign 7 kimi --role reviewer` | Existing reviewer eligibility and independence checks | Conductor and receipt |
+| `/agent-hub:ahub run task unassign 7 --role owner --revision 4` | Remove the named role at flow revision 4. Owner removal also clears the reservation. | Conductor and receipt |
+| `/agent-hub:ahub run task unassign 7 --role reviewer` | Remove only the reviewer | Conductor and receipt |
+| `/agent-hub:ahub run task escalate 7` | Route to an eligible alternative under the class policy | Conductor and receipt |
+
+Each example assumes a separate instruction in the configured conductor's managed session. For assignment and removal, use the current `flowRevision` from `ahub task show` when supplying `--revision`. The daemon also checks the revision it observed during admission, even when the flag is absent. A changed task, expired receipt or revoked role requires a fresh instruction. A successful escalation reopens work in `changes_requested` in the same write that records the new owner. An assignment grants no permission to take over a checkout.
+
+Ordinary console commands record the person. Native conductor owner and reviewer assignment, unassignment and escalation keep their existing authority and record the peer. A handoff grants none of these rights. A planner choice in a conductor session requires the exact command. Agent-selected intent retains its bounded receipt for owner and reviewer assignments and records the conductor in that session.
 
 The daemon binds the confirmed operands to the current project and session. A board change during the transcript read requires a fresh instruction because the target is still unknown during that read. The conductor cannot judge its own task or private work. The writer checks the task incarnation, flow revision, filed commit, ordered claim list, slot, verdict and live authority. The decision is a quiet history entry. It confers no review, planning, assignment or cancellation authority. The existing instructed path without a configured conductor and ordinary intent commands retain their prior checks.
 

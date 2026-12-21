@@ -244,6 +244,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   A managed Claude session can run hub commands on the person's typed instruction
   (`/agent-hub:ahub`); a project with no retained choice starts in `intent` mode, and the
   person changes it from a terminal with `ahub settings set instructed.mode off|exact|intent`.
+  The configured conductor needs an exact `task assign <id> <peer> --role planner`,
+  `task unassign <id>` or `task escalate <id>` instruction for those operations.
+  If a move was saved but delivery is unconfirmed, inspect the task and queue before
+  issuing another instruction. See the [instructed task examples](docs/design/task-board.md#instructed-task-decisions-2252).
   Budgets forecast when each quota window would reach its limit (`ahub budget`) and pause an
   agent before it runs out of quota (at 99% of a window by default, the
   `budget.gate` setting; the opt-in `budget.rotate` for hub-owned sessions is off by default, and its `shadow` mode only reports when a session would rotate). AREV reviews PRs; a peer reviews only after explicit assignment, and `review.max_minutes` caps its native review child. The former reviewer-pool quota filter is no longer used. Recovery never
