@@ -210,6 +210,31 @@ test("#2305 a spec hold lets an offline owner move without granting build entry"
   expect(r.row(id).state).toBe("proposed");
 });
 
+test("#2305 a released hold whose offer reaches no owner records readiness, and the same reason later is a new episode", async () => {
+  const r = rig();
+  r.control.limit = 1;
+  const other = r.board.propose("user", { title: "other work", class: "summarize" });
+  r.board.update(other.id, "user", "assigned", { owner: "codex" });
+  const id = r.card(false);
+  r.control.auto = true;
+  r.attach();
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted"]);
+  r.accept(id);
+  await r.flush();
+  expect(r.row(id).owner).toBeNull();
+  expect(r.row(id).history.at(-1)?.event).toBe("ready");
+  expect(r.notices.filter(n => n.includes("is ready: what it waited for is approved"))).toHaveLength(1);
+  const settled = r.notices.length;
+  for (let i = 0; i < 3; i++) await r.tasks.releaseReady();
+  await r.flush();
+  expect(r.notices).toHaveLength(settled);
+  r.board.plan(id, "user", { sdlc: { repo: "owner/other", issue: 8 } }, 0, "relink", false, { stage: "build", repo: "owner/other", issue: 8 });
+  await r.flush();
+  expect(episodes(r.row(id))).toEqual(["spec-unaccepted", "spec-unaccepted"]);
+  expect(r.notices.filter(n => n.includes("is ready but held"))).toHaveLength(2);
+});
+
 test("#2305 a missing plan still blocks the next offer after the owner declines", async () => {
   const r = rig(), id = r.card(false);
   r.attach();
