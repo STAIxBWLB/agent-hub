@@ -1,4 +1,5 @@
 import type { Activity } from "../hub/activity.ts";
+import { permissionLine } from "./status-lines.ts";
 import { paint, relative, stateTone, terminalText, wrap } from "./console-state.ts";
 
 export function renderActivity(peer: string, item: Activity, columns: number, color: boolean, noThoughts = false): string[] {
@@ -30,6 +31,8 @@ function watchFacts(row: Record<string, any>, now: number): string[] {
     facts.push(`active turn ${relative(row.turnStartedAt, now)}; ${activity}`);
   }
   if (typeof row.approvalWaitingSince === "number") facts.push(`approval waiting ${relative(row.approvalWaitingSince, now)}`);
+  // #2339: the declaration's own reading, from the same status row: watch states no boundary it was not handed.
+  if (row.permissionNote || row.permissionSource) facts.push(`permission ${permissionLine(row)}`);
   if (typeof row.oldestQueuedAt === "number") facts.push(`work queued ${relative(row.oldestQueuedAt, now)}`);
   return facts;
 }

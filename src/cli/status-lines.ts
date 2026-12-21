@@ -3,7 +3,7 @@ import type { ContextView } from "../hub/context-window.ts";
 import { MEMORY_SYNC_FAILURE_CATEGORIES, MEMORY_SYNC_GUIDANCE, MEMORY_SYNC_PHASES, memorySyncBound, memorySyncGuidance, memorySyncProgressLine, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
 // What `ahub status` prints for a peer and for a model backend, kept pure so it can be checked.
 
-export interface PeerRow { permissionMode?: string; context?: ContextView; state?: string; queued?: number; queuedImportant?: number; needsReview?: number; heldBy?: string; holdNote?: string; reviewObserverHoldNote?: string; liveAccepted?: string[]; oldestQueuedAt?: number; importantWaitingSince?: number; importantWaitingNote?: string; attached?: boolean; attachMode?: "channel" | "tools-only"; attachEvidence?: string; toolsOnly?: string; pullOnly?: boolean; lastInboxAt?: number | null; permissionNote?: string; reviewerUnavailable?: string; paused?: string; servedBy?: string; requestedModel?: string }
+export interface PeerRow { permissionMode?: string; context?: ContextView; state?: string; queued?: number; queuedImportant?: number; needsReview?: number; heldBy?: string; holdNote?: string; reviewObserverHoldNote?: string; liveAccepted?: string[]; oldestQueuedAt?: number; importantWaitingSince?: number; importantWaitingNote?: string; attached?: boolean; attachMode?: "channel" | "tools-only"; attachEvidence?: string; toolsOnly?: string; pullOnly?: boolean; lastInboxAt?: number | null; permissionNote?: string; permissionSource?: string; permissionSandbox?: string; permissionUnattended?: "hub" | "peer"; reviewerUnavailable?: string; paused?: string; servedBy?: string; requestedModel?: string }
 interface BackendRow { kind?: string; alias?: string; state?: string; active?: number; requestedModel?: string; actualModel?: string; provider?: string; coolingUntil?: string; failures?: number; failingUntil?: string }
 interface MemorySyncRow {
   blocked?: true; retryAt?: number;
@@ -100,4 +100,20 @@ export function reviewInputHealthLine(health: ReviewInputHealthRow): string | un
 export function roomsUnavailableLine(value: unknown): string {
   const unavailable = projectRoomUnavailable(value);
   return `rooms: unavailable (${unavailable?.code ?? "unknown"}); next: ${unavailable?.nextStep ?? "Run ahub room status to inspect room storage and broker availability."}`;
+}
+
+/**
+ * #2339: one peer's effective permission as its own declaration states it for the form and state it runs in. The boundary comes
+ * from the declared trust block and `source` names the field that decided the reading, so a silent declaration reads unknown
+ * instead of borrowing the hub's wording or another start form's note.
+ */
+export function permissionLine(row: Pick<PeerRow, "permissionNote" | "permissionSource" | "permissionSandbox" | "permissionUnattended">): string {
+  const one = (value: string) => value.replace(/[\n\r\t]/g, " ").trim();
+  const declared = row.permissionNote ? one(row.permissionNote) : "unknown: the declaration names nothing for this form and mode";
+  const boundary = row.permissionSandbox === "hub" ? "hub sandbox and path guard" : row.permissionSandbox === "none" ? "no hub sandbox" : "sandbox unknown";
+  // Declared text that already names the boundary is not repeated: the declaration wins where it speaks.
+  const sandbox = declared.toLowerCase().includes(boundary) ? "" : `; ${boundary}`;
+  const source = row.permissionSource ? `; from ${one(row.permissionSource)}` : "";
+  const unattended = row.permissionUnattended === "hub" ? "; the hub runs --unattended" : row.permissionUnattended === "peer" ? "; started with --unattended" : "";
+  return `${declared}${sandbox}${source}${unattended}`;
 }

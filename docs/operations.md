@@ -2909,6 +2909,36 @@ permission_mode (peer/from/to) with no tool arguments under events schema 1.
 The optional control requests preserve PROTOCOL; an older hub answers unknown
 and the CLI advises upgrading.
 
+### What a view may say about one peer's permission (#2339)
+
+`ahub status` (text and `--json`) and `ahub watch` read one peer's effective
+tool permission from its adapter declaration, for the start form and state that
+peer actually runs in: its declared `start_mode` or the declaration's default
+form, attached or offline, and a hub or peer `--unattended` launch. The
+`permission` line names the declared text for that form and mode, the boundary
+from the declaration's trust block (`hub sandbox and path guard`, `no hub
+sandbox`, or `sandbox unknown`), and the field that decided the reading: `from
+permission.grants.never-ask`, `from permission.unmanagedForms (tui)`, `from
+instance readOnly`, or `from permission.genericAcp.modes has no <mode>
+mapping`. The status row JSON carries the same facts as `permissionNote`,
+`permissionSource` and `permissionSandbox`, plus `permissionUnattended` (`hub`
+or `peer`) when a launch flag applies. Declared text that already names the
+boundary is not repeated.
+
+Where a declaration states nothing for that form and mode, the line says
+`unknown: the declaration names nothing for this form and mode`. It never
+borrows another start form's note, the hub's own grant sentence, or a mapping
+the declaration does not hold: a Kimi in its own TUI reads unmanaged even after
+`ahub permission kimi never-ask`, a declared headless Kimi reads its ACP grant,
+and an external ACP adapter whose declaration carries no grant text reads
+unknown. A
+Qwen or other ACP peer at a non-ask mode names that it approves tools natively
+and whether the hub sandbox applies.
+
+Inspection is read only. Status and watch change no permission, approve no
+tool, start or stop no process and settle no delivery; they ask the hub for the
+status row they already read and render it.
+
 ### Where a person is asked to confirm: the inventory (#999 T0)
 
 `templates/presets/confirmation-matrix.json` lists every place a person is asked to confirm during a standard task, for each agent kind (claude, codex, kimi, qwen, jcode, pi, local, agy) and each environment (plain terminal, Orca, headless). Each row names what is asked, which keys control it today (`permission_modes.<peer>`, `permission.<peer>`, `action_policy`, `tasks.auto_pull`, `task_sweep.auto_reassign`, `peers.<peer>.start_mode`, `terminal.open`, the peer's native config, and the launch and merge keys), whether the hub sees the call before it runs (`yes`, `partial`, `no`, `unknown`) and who asks (the hub console, the native TUI, both, or nobody). The data is model-free: it was read from the code and from this guide, and a fact that could not be established is the word `unknown` in the structured field (`hubSeesBeforeRun` or `askedBy`) and in the row's `unknowns` list, never in prose alone. A native TUI asker is claimed only on a row that is TUI-only. Qwen's dual-output TUI has separate rows for a turn the hub delivered (the hub asks) and a turn the person typed (only Qwen's own prompt).
