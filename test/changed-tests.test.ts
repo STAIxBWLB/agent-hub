@@ -66,36 +66,39 @@ for (const file of ["src/adapters/conformance/kit.ts", "src/adapters/conformance
 });
 
 // #2400: a changed module no test names is followed through static imports before the selection falls back to ALL.
-test("#2400 indirect selection: import chain, barrel, cycle, deletion, unbounded edges and reasons", () => {
+function fixtureRepo(files: Record<string, string>) {
   const repo = mkdtempSync(join(tmpdir(), "ahub-changed-closure-"));
-  const put = (file: string, text: string) => { mkdirSync(dirname(join(repo, file)), { recursive: true }); writeFileSync(join(repo, file), text); };
-  try {
-    put("src/leaf.ts", "export const leaf = 1;\n");
-    put("src/mid.ts", 'import { leaf } from "./leaf.ts";\nexport const mid = leaf;\n');
-    put("src/top.ts", 'import { mid } from "./mid.js";\nexport const top = mid;\n');
-    put("test/chain.test.ts", 'import { top } from "../src/top.ts";\n');
-    put("src/lib/a.ts", "export const a = 1;\n");
-    put("src/lib/index.ts", 'export * from "./a.ts";\n');
-    put("test/barrel.test.ts", 'import { a } from "../src/lib";\n');
-    put("src/cyc1.ts", 'import "./cyc2.ts";\nexport const c1 = 1;\n');
-    put("src/cyc2.ts", 'import "./cyc1.ts";\nexport const c2 = 1;\n');
-    put("test/cycle.test.ts", 'import "../src/cyc1.ts";\n');
-    put("src/dyn.ts", "export const d = 1;\n");
-    put("src/loader.ts", 'import "./dyn.ts";\nexport const load = (name: string) => import(name);\n');
-    put("test/dyn.test.ts", 'import "../src/loader.ts";\n');
-    put("src/orphan.ts", "export const o = 1;\n");
-    put("src/side.ts", 'export const s = () => import("./late.ts");\n');
-    put("src/late.ts", "export const late = 1;\n");
-    put("test/side.test.ts", 'import "../src/side.ts";\n');
-    put("test/fixtures/data.json", "{}\n");
+  for (const [file, text] of Object.entries(files)) { mkdirSync(dirname(join(repo, file)), { recursive: true }); writeFileSync(join(repo, file), text); }
+  return repo;
+}
 
+const STATIC_FILES = {
+  "src/leaf.ts": "export const leaf = 1;\n",
+  "src/mid.ts": 'import { leaf } from "./leaf.ts";\nexport const mid = leaf;\n',
+  "src/top.ts": 'import { mid } from "./mid.js";\nexport const top = mid;\n',
+  "test/chain.test.ts": 'import { top } from "../src/top.ts";\n',
+  "src/lib/a.ts": "export const a = 1;\n",
+  "src/lib/index.ts": 'export * from "./a.ts";\n',
+  "test/barrel.test.ts": 'import { a } from "../src/lib";\n',
+  "src/cyc1.ts": 'import "./cyc2.ts";\nexport const c1 = 1;\n',
+  "src/cyc2.ts": 'import "./cyc1.ts";\nexport const c2 = 1;\n',
+  "test/cycle.test.ts": 'import "../src/cyc1.ts";\n',
+  "src/orphan.ts": "export const o = 1;\n",
+  "src/side.ts": 'export const s = () => import("./late.ts");\n',
+  "src/late.ts": "export const late = 1;\n",
+  "test/side.test.ts": 'import "../src/side.ts";\n',
+  "test/fixtures/data.json": "{}\n",
+};
+
+test("#2400 indirect selection: import chain, barrel, cycle, deletion, literal import(), orphan and reasons", () => {
+  const repo = fixtureRepo(STATIC_FILES);
+  try {
     expect(selectTests(["src/leaf.ts"], repo)).toEqual(["test/chain.test.ts"]); // depth 3, one .js spelling
     expect(selectTests(["src/lib/a.ts"], repo)).toEqual(["test/barrel.test.ts"]); // barrel re-export, index resolution
     expect(selectTests(["src/cyc2.ts"], repo)).toEqual(["test/cycle.test.ts"]);
+    expect(selectTests(["src/late.ts"], repo)).toEqual(["test/side.test.ts"]); // a literal import() is an edge
     rmSync(join(repo, "src/leaf.ts")); // a deleted module still selects the tests that imported it
     expect(selectTests(["src/leaf.ts"], repo)).toEqual(["test/chain.test.ts"]);
-    expect(selectTests(["src/dyn.ts"], repo)).toBe("ALL"); // non-literal import() on the path is unbounded
-    expect(selectTests(["src/late.ts"], repo)).toEqual(["test/side.test.ts"]); // a literal import() is an edge
     expect(selectTests(["src/orphan.ts"], repo)).toBe("ALL"); // nothing reaches it
     expect(selectTests(["test/fixtures/data.json"], repo)).toBe("ALL"); // shared fixture, a full trigger
     expect(selectTests(["src/mid.ts", "src/orphan.ts"], repo)).toBe("ALL");
@@ -106,7 +109,54 @@ test("#2400 indirect selection: import chain, barrel, cycle, deletion, unbounded
     const explained: string[] = [];
     selectTests(["src/orphan.ts"], repo, explained);
     expect(explained).toEqual(["src/orphan.ts: unmapped: no test reaches it"]);
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+// The coverage loss codex reproduced at bbe46abae: a module reached statically through a barrel by one test and
+// through a computed dynamic import by another. Base selects ALL (no test names it), so a narrowed pick would skip the second.
+test("#2400 a dynamic import that could name the changed module selects ALL, even when a static test also reaches it", () => {
+  const repo = fixtureRepo({
+    "src/shared/thing.ts": "export const thing = 1;\n",
+    "src/shared/index.ts": 'export * from "./thing.ts";\n',
+    "test/static.test.ts": 'import { thing } from "../src/shared/index.ts";\n',
+    "test/computed.test.ts": "const name = process.env.WHICH ?? 'thing';\nawait import(`../src/shared/${name}.ts`);\n",
+  });
+  try {
+    expect(selectTests(["src/shared/thing.ts"], repo)).toBe("ALL");
+    const reasons: string[] = [];
+    selectTests(["src/shared/thing.ts"], repo, reasons);
+    expect(reasons).toEqual(["src/shared/thing.ts: unmapped: dynamic import in test/computed.test.ts may reach it"]);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test("#2400 dynamic import bounds: a fully computed or unresolvable specifier selects ALL, a literal prefix elsewhere does not", () => {
+  const base = { ...STATIC_FILES };
+  const cases: [string, string, "ALL" | string[]][] = [
+    ["variable", "export const load = (name: string) => import(name);\n", "ALL"],
+    ["require variable", "export const load = (name: string) => require(name);\n", "ALL"],
+    ["absolute prefix", "export const load = (dir: string) => import(`/${dir}/x.ts`);\n", "ALL"],
+    ["prefix over the changed directory", 'export const load = (n: string) => import("../../src/" + n);\n', "ALL"],
+    ["prefix in another directory", 'export const load = (n: string) => import("../fixtures-elsewhere/" + n);\n', ["test/chain.test.ts"]],
+    ["package specifier", 'export const load = (n: string) => import("node:" + n);\n', ["test/chain.test.ts"]],
+  ];
+  for (const [name, text, expected] of cases) {
+    const repo = fixtureRepo({ ...base, "test/helpers/loader.ts": text });
+    try { expect([name, selectTests(["src/leaf.ts"], repo)]).toEqual([name, expected]); }
+    finally { rmSync(repo, { recursive: true, force: true }); }
   }
+});
+
+// No test the base selector picked may drop out: for every changed file a test names directly, the pick contains
+// exactly those direct tests (as at base), with or without an unrelated dynamic edge elsewhere.
+test("#2400 every direct pick stays selected", () => {
+  const files = { ...STATIC_FILES, "test/direct.test.ts": 'import "../src/mid.ts";\n', "test/helpers/loader.ts": "export const load = (name: string) => import(name);\n" };
+  const repo = fixtureRepo(files);
+  try {
+    for (const file of Object.keys(files).filter(name => name.startsWith("src/"))) {
+      const direct = Object.entries(files).filter(([name, text]) => /^test\/.*\.test\.ts$/.test(name) && text.includes(`/${file}"`)).map(([name]) => name).sort();
+      if (!direct.length) continue;
+      expect([file, selectTests([file], repo)]).toEqual([file, direct]);
+    }
+    expect(selectTests(["src/mid.ts", "docs/x.md"], repo)).toEqual(["test/direct.test.ts"]);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
 });

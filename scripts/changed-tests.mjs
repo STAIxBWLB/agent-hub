@@ -75,45 +75,56 @@ export function resolveSpecifier(fromFile, specifier, root = ".") {
 
 const STATIC_EDGE = [/\bfrom\s*(["'])([^"'\n]+)\1/g, /\bimport\s*(["'])([^"'\n]+)\1/g, /\b(?:import|require)\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g,
   /\b(?:import|require)\s*\(\s*`([^`$\n]+)`\s*\)/g];
-const ANY_CALL = /(?<![\w$.])(?:import|require)\s*\(/g;
+const ANY_CALL = /(?<![\w$.])(?:import|require)\s*\(\s*/g;
 
-/** Specifiers a module's text names with a literal, and whether it has an edge no literal bounds (non-literal import()/require()). */
+/**
+ * Specifiers a module's text names with a literal, and its dynamic edges: each non-literal `import()`/`require()` with
+ * the literal prefix its argument starts with (`null` when it starts with anything else, so it can name any file).
+ */
 function edges(text) {
   const specifiers = new Set();
   for (const [index, pattern] of STATIC_EDGE.entries()) for (const match of text.matchAll(pattern)) specifiers.add(index === 3 ? match[1] : match[2]);
-  const literalCalls = [...text.matchAll(STATIC_EDGE[2]), ...text.matchAll(STATIC_EDGE[3])].length;
-  const unbounded = [...text.matchAll(ANY_CALL)].length > literalCalls;
-  return { specifiers: [...specifiers], unbounded };
+  const dynamic = [];
+  for (const call of text.matchAll(ANY_CALL)) {
+    const rest = text.slice(call.index + call[0].length);
+    if (/^(["'])[^"'\n]*\1\s*\)/.test(rest) || /^`[^`$\n]*`\s*\)/.test(rest)) continue; // a closed literal is a static edge
+    const quoted = /^["'`]([^"'`$\n]*)/.exec(rest);
+    dynamic.push(quoted ? quoted[1] : null);
+  }
+  return { specifiers: [...specifiers], dynamic };
 }
 
-/** One reverse module graph from module text: target candidate path to importing files, plus the files with an unbounded edge. */
+/** Could a dynamic edge written in `file` with literal `prefix` name the repo file `target` at runtime? Unknown means yes. */
+function mayReach(file, prefix, target) {
+  if (prefix === null || prefix === "" || prefix.startsWith("/")) return true;
+  if (!prefix.startsWith(".")) return false; // a package or `node:` specifier names no repo file
+  return target.startsWith(normalize(join(dirname(file), prefix)).replaceAll("\\", "/"));
+}
+
+/** One reverse module graph from module text: target candidate path to importing files, plus every dynamic edge. */
 function moduleGraph(root) {
   const importers = new Map();
-  const unbounded = new Set();
+  const dynamic = [];
   for (const file of codeFiles(root)) {
-    const { specifiers, unbounded: open } = edges(readFileSync(join(root, file), "utf8"));
-    if (open) unbounded.add(file);
-    for (const specifier of specifiers) for (const target of resolveSpecifier(file, specifier, root)) {
+    const found = edges(readFileSync(join(root, file), "utf8"));
+    for (const prefix of found.dynamic) dynamic.push({ file, prefix });
+    for (const specifier of found.specifiers) for (const target of resolveSpecifier(file, specifier, root)) {
       const list = importers.get(target) ?? [];
       if (!list.includes(file)) list.push(file);
       importers.set(target, list);
     }
   }
-  return { importers, unbounded };
+  return { importers, dynamic };
 }
 
-/**
- * The tests that reach `entry` through static imports (`reason` null), or why the walk cannot bound it: a module on
- * the way has a non-literal dynamic import, or no test is reached at all.
- */
-export function closure(entry, importers, root = ".", unbounded = new Set()) {
+/** The tests that reach `entry` through static imports (`reason` null), or why none does. */
+export function closure(entry, importers, root = ".") {
   void root;
   const seen = new Set([entry]);
   const tests = new Set();
   const queue = [entry];
   while (queue.length) {
     const file = queue.shift();
-    if (unbounded.has(file)) return { tests: [], reason: `dynamic import in ${file}` };
     for (const importer of importers.get(file) ?? []) {
       if (seen.has(importer)) continue;
       seen.add(importer);
@@ -127,11 +138,11 @@ export function closure(entry, importers, root = ".", unbounded = new Set()) {
 /**
  * `ALL`, or the test files to run: changed tests plus every test that names a changed file directly (an import or a
  * path it reads). Docs need no test. A changed module no test names is followed through static imports (including
- * re-exports) to the tests that import it indirectly; a non-literal import()/require() on that path, a file with no
+ * re-exports) to the tests that import it indirectly; a non-literal import()/require() anywhere that could name it (computed at runtime, so unresolvable), a file with no
  * importing test, or a non-code file stays unknown, so everything runs. `reasons`, when given, receives one line per changed file.
  */
-// ponytail: static literal imports only; a test that reaches a module through a path it reads, or a non-literal
-// dynamic import, is unbounded and runs ALL. Ceiling: no type checker, so no tsconfig paths. Upgrade path: resolve those.
+// ponytail: static literal imports only; a test that reaches a module through a path it reads, or any non-literal
+// dynamic import whose literal prefix could name it, is unbounded and runs ALL (#2400). Ceiling: no type checker, so no tsconfig paths. Upgrade path: resolve those.
 export function selectTests(changed, root = ".", reasons = []) {
   const why = (file, text) => reasons.push(`${file}: ${text}`);
   const full = changed.find(file => FULL.some(pattern => pattern.test(file)));
@@ -151,7 +162,9 @@ export function selectTests(changed, root = ".", reasons = []) {
     }
     if (!CODE.test(file)) { why(file, "unmapped: not a code file"); return "ALL"; }
     graph ??= moduleGraph(root);
-    const reached = closure(file, graph.importers, root, graph.unbounded);
+    const open = graph.dynamic.find(edge => mayReach(edge.file, edge.prefix, file));
+    if (open) { why(file, `unmapped: dynamic import in ${open.file} may reach it`); return "ALL"; }
+    const reached = closure(file, graph.importers, root);
     if (reached.reason) { why(file, `unmapped: ${reached.reason}`); return "ALL"; }
     for (const test of reached.tests) picked.add(test);
     why(file, `closure: ${reached.tests.length} test(s)`);
