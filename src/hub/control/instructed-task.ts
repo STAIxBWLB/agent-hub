@@ -23,8 +23,10 @@ export async function executeInstructedTask(
   receipt: string, guarded: () => void, receiptRefusal: string, typedExact: boolean,
 ) {
   if (!typedExact && operation.op !== "assign") return;
-  // No-conductor projects keep the installed CLI for pre-existing forms. Never fall back for escalation.
-  if (!origin.conductor && !conductorPeer(scope.config.roles) && (operation.op === "assign" || operation.op === "unassign" || operation.op === "claim_verdict")) return;
+  const conductor = conductorPeer(scope.config.roles);
+  // The verified person's existing assignment path uses the installed CLI in other sessions.
+  if ((operation.op === "assign" || operation.op === "unassign") && conductor === origin.conductor && peer !== conductor) return;
+  if (operation.op === "claim_verdict" && !origin.conductor && !conductor) return;
   if (!typedExact && operation.op === "assign" && operation.role === "planner")
     throw new TaskInstructionRefusal("type an exact task assign command to name a planner");
   // A confirmed exact command is single-use even in intent mode. Retire it before
@@ -66,7 +68,7 @@ async function dispatch(
     if (origin.conductor !== peer || conductorPeer(scope.config.roles) !== peer)
       throw new TaskInstructionRefusal("this task command requires the configured conductor in its own session");
     if ((operation.op === "assign" || operation.op === "escalate") && !scope.may(peer, "assign"))
-      throw new TaskInstructionRefusal("this task command requires the assign capability");
+      throw new TaskInstructionRefusal(`${peer} lacks the assign capability in this project. Check ahub task show ${taskId} in a terminal before issuing a new instruction or assigning it there`);
     if (scope.board !== origin.board || scope.projectId !== origin.project || scope.opts.cwd !== origin.root || scope.opts.stateDir !== origin.stateDir) throw changed();
   };
   guard();

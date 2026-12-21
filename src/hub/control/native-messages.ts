@@ -12,6 +12,7 @@ import { isClosedTaskState } from "../board.ts";
 import { personEnv } from "../child-process.ts";
 import { readClaudeLaunchProof } from "../claude-launch-proof.ts";
 import { claudeStateFile } from "../claude-state.ts";
+import { conductorPeer } from "../conductor-peer.ts";
 import { USER } from "../envelope.ts";
 import { SCREEN_MAX_BYTES } from "../inference.ts";
 import { InstructionRefusal, screenInstruction } from "./instructed-screen.ts";
@@ -466,6 +467,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const roadmapImport = (form as ExactForm).importApply ? instructedRoadmapImport(scope, peer, argv) : undefined;
       const guarded = () => {
         current();
+        if ((operation?.op === "assign" || operation?.op === "unassign") && conductorPeer(scope.config.roles) !== taskOrigin.conductor)
+          throw new InstructionRefusal("the configured conductor changed during the task instruction. Check ahub status and type a fresh instruction");
         conductor?.current();
         targets?.();
         const roadmapRefusal = roadmapImport?.refusal();

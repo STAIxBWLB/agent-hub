@@ -305,20 +305,12 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
       expect(managedPeer?.setState).toBeFunction();
       managedPeer.setState!("busy");
       const result = await tools.request({ t: "instruction_execute", session }, 35_000);
-      if (mode === "conductor") {
-        expect(result.ok).toBe(false);
-        expect(result.error).toContain("requires the configured conductor");
-      } else {
-        expect(result).toMatchObject({ ok: true, exitCode: 0 });
-      }
+      expect(result).toMatchObject({ ok: true, exitCode: 0 });
       const assigned = new Board(join(stateDir, "hub.db"));
       try {
         const entry = assigned.get(task.id)!.history.findLast(entry => entry.event === "reassigned");
-        if (mode === "conductor") expect(entry).toBeUndefined();
-        else {
-          const actor = mode === "stamp" || mode === "handoff" || mode === "import" ? "claude" : "user";
-          expect(entry).toMatchObject({ by: actor, instructed: true, instructedPeer: "claude", owner: "claude" });
-        }
+        const actor = mode === "stamp" || mode === "handoff" || mode === "import" ? "claude" : "user";
+        expect(entry).toMatchObject({ by: actor, instructed: true, instructedPeer: "claude", owner: "claude" });
       } finally { assigned.close(); }
       expect((await tools.request({ t: "instruction_execute", session })).ok).toBe(false);
       const audit = readFileSync(join(stateDir, "events.jsonl"), "utf8");
@@ -327,12 +319,9 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
       const turnStart = eventRows.find(event => event.type === "turn_start" && event.peer === "claude");
       const instructionAudit = eventRows.find(event => event.type === "agent_cli" && event.instructed === true);
       expect(turnStart?.turn).toBeString();
-      if (mode === "conductor") expect(instructionAudit).toBeUndefined();
-      else {
-        expect(audit).toContain('"instructed":true');
-        expect(audit).toContain('"instructionReceipt":');
-        expect(instructionAudit?.turn).toBe(turnStart?.turn);
-      }
+      expect(audit).toContain('"instructed":true');
+      expect(audit).toContain('"instructionReceipt":');
+      expect(instructionAudit?.turn).toBe(turnStart?.turn);
       expect(readFileSync(join(stateDir, "hub.log"), "utf8")).not.toContain(args);
       expect(JSON.stringify(await tools.request({ t: "status" }))).not.toContain(args);
       expect(JSON.stringify(pushes)).not.toContain(args);
@@ -498,6 +487,21 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
         expect(refused.error).toContain("cd '");
         expect(refused.error).toContain("Success:");
         expect(milestoneCount()).toBe(0);
+        const personBoard = new Board(join(stateDir, "hub.db"));
+        const intentTask = personBoard.propose("user", { title: "independent instructed assignment", class: "implement" });
+        try {
+          personBoard.update(task.id, "user", "reviewer changed", { reviewer: "claude" });
+          await typed(`run task unassign ${task.id} --role reviewer`);
+          expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+          expect(personBoard.get(task.id)).toMatchObject({ owner: "claude", reviewer: null });
+          expect(personBoard.get(task.id)!.history.at(-1)).toMatchObject({ by: "user", instructedPeer: "claude", instructed: true });
+          captured!.setMode("intent");
+          await typed(`please assign task ${intentTask.id} to claude`);
+          const intent = { t: "instruction_execute", session, argv: ["task", "assign", String(intentTask.id), "claude"] };
+          expect(await tools.request(intent, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+          expect(personBoard.get(intentTask.id)!.history.at(-1)).toMatchObject({ event: "reassigned", by: "user", instructedPeer: "claude", instructed: true });
+          captured!.setMode("exact");
+        } finally { personBoard.close(); }
         await typed("run backlog add implement conductor ordinary form");
         expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
         const ordinaryBoard = new Board(join(stateDir, "hub.db"));

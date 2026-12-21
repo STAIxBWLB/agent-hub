@@ -329,11 +329,32 @@ test("#2252 assignment admission rejects wrong actors, held work and lost author
         if (change === "capability") f.state.assign = false;
         return original(...args);
       };
-      expect((await f.execute()).ok, change).toBe(false);
+      const result = await f.execute();
+      expect(result.ok, change).toBe(false);
+      if (change === "capability") {
+        expect(result.error).toContain("claude lacks the assign capability");
+        expect(result.error).toContain(`ahub task show ${f.id}`);
+      }
       expect(f.board.get(f.id)!.history).toEqual(before.history);
       expect(f.bus.pendingEnvelopes("kimi")).toHaveLength(0);
     } finally { f.close(); }
   }
+});
+
+test("#2252 a conductor change during an assignment cannot switch it to the person path", async () => {
+  const f = await assignmentFixture("run task assign 1 kimi");
+  try {
+    f.state.onRead = () => {
+      f.state.roles.claude.length = 0;
+      f.state.roles.codex.push("conductor");
+    };
+    const before = f.board.get(f.id)!;
+    const result = await f.execute();
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("configured conductor changed");
+    expect(f.state.events).toEqual([]);
+    expect(f.board.get(f.id)!.history).toEqual(before.history);
+  } finally { f.close(); }
 });
 
 test("#2252 no eligible escalation target leaves the owner and outcome intact and names the routing check", async () => {
