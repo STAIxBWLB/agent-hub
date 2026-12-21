@@ -293,7 +293,6 @@
   "src/hub/ci-watch.ts:SETTLED_CAP:constant:SETTLED_CAP=256#0",
   "src/hub/ci-watch.ts:delay:inline:Math.max=0#0",
   "src/hub/claude-shell-wrapper.ts:<anonymous>:inline:proc.stdio[3]=3#0",
-  "src/hub/claude-shell-wrapper.ts:MAX_EXECUTION_PAYLOAD:constant:MAX_EXECUTION_PAYLOAD=256 * 1024#0",
   "src/hub/claude-shell-wrapper.ts:MAX_PEER:constant:MAX_PEER=8#0",
   "src/hub/claude-shell-wrapper.ts:MAX_TICKETS:constant:MAX_TICKETS=64#0",
   "src/hub/claude-shell-wrapper.ts:body:inline:bytes > 256=256#0",

@@ -39,6 +39,8 @@ if (process.argv.length === 3 && process.argv[2] === "mcp-server" && compiled) {
   await (await import("./facts-hook.ts")).runFactsHookEntry(process.argv[3]);
 } else if (compiled && process.argv.length === 3 && process.argv[2] === "__statusline-tee") {
   await (await import("./statusline-tee.ts")).runStatusLineEntry();
+} else if (compiled && process.argv.length === 3 && process.argv[2] === "__host-shell-supervisor") {
+  await (await import("../hub/claude-shell-supervisor.ts")).runHostShellSupervisor();
 } else if (compiled && process.argv[2] === "__host-shell") {
   await (await import("./claude-shell-wrapper.ts")).runHostShellClient(process.argv.slice(3));
 } else if (process.argv[2] === "__complete") {

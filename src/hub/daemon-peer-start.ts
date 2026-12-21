@@ -213,7 +213,7 @@ export function createDaemonPeerStart(scope: DaemonPeerStartScope) {
         if (reading) scope.contexts.report(peer, reading, current);
       },
       onTurnFailure: () => { scope.supervisionTurns.delete(peer); scope.runFailed(peer); },
-      mcpServers: [{ name: "agent-hub", command: "bun", args: ["run", scope.SERVER_JS], env: Object.entries(scope.toolEnv(peer, true)).map(([name, value]) => ({ name, value })) }],
+      mcpServers: [{ name: "agent-hub", ...mcpServerCommand("bun", ["run", scope.SERVER_JS]), env: Object.entries(scope.toolEnv(peer, true)).map(([name, value]) => ({ name, value })) }],
       preamble: scope.sessionRoleContract(peer),
     }) }) as AcpPeer;
     if (isFixedBuiltinDefinition(adapter)) scope.modelAcpOwners.set(kimi, kimi);
