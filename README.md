@@ -274,6 +274,8 @@ required step when either is older than the daemon it installed. Read the notes 
 the [Quickstart](docs/quickstart.md) ("Upgrading to ...") and the
 [Changelog](CHANGELOG.md) first: some releases need a one-time step, such as
 refreshing an agent's MCP entry.
+The Orca preflight checks connected panes within the selected projects and
+reports malformed inventory on the projects it affects.
 
 The Claude plugin and the Codex and Jcode hub tools prefer a native agent-suite
 relay that advertises MCP relay contract v1 and fall back to the bundled relay

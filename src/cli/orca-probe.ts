@@ -1,10 +1,9 @@
-import { sep } from "node:path";
+import { isAbsolute, sep } from "node:path";
 import { COMPAT } from "../adapters/compat.ts";
 
 /**
  * #1808 T4: a read-only check of the Orca CLI answers the upgrade recovery depends on (`src/cli/terminal-recovery.ts`, `src/cli/upgrade-runtime.ts`).
- * It runs `orca --version`, `orca terminal list --json` and `orca worktree list --json` and compares field NAMES and types only: a handle, a path or an id never
- * appears in a result, a message or a log. It changes nothing in Orca and decides nothing by itself: a caller turns a shape problem into a doctor row or a plan blocker.
+ * It runs `orca --version`, `orca terminal list --json` and `orca worktree list --json` and compares field names and types only. Its diagnostics never include an inventory handle, path or id. It changes nothing in Orca and decides nothing by itself: a caller turns a shape problem into a doctor row or a plan blocker.
  * A command that failed, or an answer that is not Orca's `ok: true` JSON, is `unreadable`, never a shape problem: the recovery's own Orca calls report that.
  * #2353: only the rows the recovery would act on are checked. A disconnected pane, and a row whose worktree is neither a project root nor inside one, is never
  * closed or restored by the recovery, so its fields cannot wrongly be read: Orca 1.4.315 leaves `incarnationId` out of panes that are no longer connected, and one
@@ -19,10 +18,13 @@ interface OrcaProbeResult {
   problems: string[];
   /** Commands that did not answer with Orca's JSON; they are not shape problems. */
   unreadable: string[];
+  /** The same inventory checked separately for each root in a multi-project plan. */
+  problemsByRoot?: ReadonlyMap<string, string[]>;
 }
 type OrcaProbeRunner = (argv: string[]) => Promise<{ code: number | null | undefined; stdout: string | undefined }>;
 
 const MAX_ROWS = 2000;
+const TERMINAL_PATH_FIELDS = ["worktreePath", "projectRoot"] as const;
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const triple = (version: string): number[] | undefined => /^(\d+)\.(\d+)\.(\d+)$/.exec(version)?.slice(1).map(Number);
@@ -48,16 +50,31 @@ function withinProject(path: string, roots: readonly string[]): boolean {
   });
 }
 
-/**
- * #2353: whether the recovery would act on this row, which is what decides if its fields must be there.
- * A disconnected pane is never closed or restored, and a row whose worktree is neither a project root nor inside one belongs to another project.
- * A row the probe cannot read, and a row whose worktree path cannot be told, is still checked: fail closed.
- */
-function actedOn(row: unknown, pathFields: readonly string[], roots: readonly string[]): boolean {
+/** Check disconnected rows separately from rows whose preferred path cannot establish ownership (#2403). */
+function orcaRowInScope(row: unknown, pathFields: readonly string[], roots: readonly string[]): boolean {
   if (!plain(row)) return true;
   if (row.connected === false) return false;
   const path = pathFields.map(name => row[name]).find(text);
-  return path === undefined || withinProject(path, roots);
+  return path === undefined || !isAbsolute(path) || withinProject(path, roots);
+}
+
+/** A matching saved identity is checked even if the pane appears foreign or disconnected. */
+export function scopedTerminalInventory(rows: unknown, roots: readonly string[], saved: { handle: string; incarnationId: string }): { retained?: Record<string, unknown> } | undefined {
+  if (!Array.isArray(rows)) return undefined;
+  const handles = new Set<string>(), incarnations = new Set<string>();
+  let retained: Record<string, unknown> | undefined;
+  for (const row of rows) {
+    if (!plain(row)) return undefined;
+    const { handle, incarnationId, worktreeId } = row;
+    const matches = handle === saved.handle || incarnationId === saved.incarnationId;
+    if (!matches && !orcaRowInScope(row, TERMINAL_PATH_FIELDS, roots)) continue;
+    if (!text(handle) || !text(incarnationId) || !text(worktreeId) || !TERMINAL_PATH_FIELDS.some(name => text(row[name]))) return undefined;
+    if (handles.has(handle) || incarnations.has(incarnationId)) return undefined;
+    handles.add(handle);
+    incarnations.add(incarnationId);
+    if (matches) retained ??= row;
+  }
+  return { retained };
 }
 
 /** `answer` is a parsed `--json` answer; undefined means the command was not read, and nothing is checked for it. */
@@ -68,7 +85,7 @@ function rowProblems(command: string, list: unknown, names: readonly string[], l
   // ponytail: `worktree list` is read by the start path only, and fakes of it in older tests answer with another list, so a missing list is a problem for `terminal list` alone; a row field is checked on both.
   if (key === undefined) return listRequired ? [`orca ${command}: the answer has no ${names.join(" or ")} list`] : [];
   // #2353: filter before the cap, so a very long answer cannot hide an acted-on row behind the first MAX_ROWS rows.
-  const rows = (result[key] as unknown[]).filter(row => actedOn(row, pathFields, roots)).slice(0, MAX_ROWS);
+  const rows = (result[key] as unknown[]).filter(row => orcaRowInScope(row, pathFields, roots)).slice(0, MAX_ROWS);
   const problems: string[] = [];
   for (const alternatives of rowFields) {
     const missing = rows.filter(row => !plain(row) || !alternatives.some(name => text(row[name]))).length;
@@ -84,7 +101,7 @@ function rowProblems(command: string, list: unknown, names: readonly string[], l
  */
 function orcaShapeProblems(terminalList: unknown, worktreeList: unknown, roots: readonly string[]): string[] {
   return [
-    ...rowProblems("terminal list --json", terminalList, ["terminals", "items"], ["terminals", "items"], [["handle"], ["incarnationId"], ["worktreeId"], ["worktreePath", "projectRoot"]], true, roots, ["worktreePath", "projectRoot"]),
+    ...rowProblems("terminal list --json", terminalList, ["terminals", "items"], ["terminals", "items"], [["handle"], ["incarnationId"], ["worktreeId"], TERMINAL_PATH_FIELDS], true, roots, TERMINAL_PATH_FIELDS),
     ...rowProblems("worktree list --json", worktreeList, ["worktrees"], ["worktrees"], [["id"], ["path"]], false, roots, ["path"]),
   ];
 }
@@ -109,7 +126,23 @@ export async function readOrcaProbe(run: OrcaProbeRunner, roots: readonly string
   };
   const terminals = await read(["terminal", "list", "--json"]);
   const worktrees = await read(["worktree", "list", "--json"]);
-  return { ...(version === undefined ? {} : { version }), newer: orcaVersionIsNewer(version), problems: orcaShapeProblems(terminals, worktrees, roots), unreadable };
+  const problemsFor = (selected: readonly string[]) => orcaShapeProblems(terminals, worktrees, selected);
+  return {
+    ...(version === undefined ? {} : { version }), newer: orcaVersionIsNewer(version), problems: problemsFor(roots), unreadable,
+    ...(roots.length > 1 ? { problemsByRoot: new Map(roots.map(root => [root, problemsFor([root])])) } : {}),
+  };
+}
+
+/** Append the shape refusal only to projects whose recovery depends on the bad rows. */
+export function applyOrcaPlanPreflight(orca: OrcaProbeResult, projects: readonly { project: { root: string }; blockers: string[] }[]): boolean {
+  let blocked = false;
+  for (const planned of projects) {
+    const problems = orca.problemsByRoot?.get(planned.project.root) ?? orca.problems;
+    if (!problems.length) continue;
+    blocked = true;
+    planned.blockers.push(`Orca ${orca.version ?? "(version unreadable)"} answers differently from what the recovery reads (${problems.join("; ")}); its Orca terminals cannot be closed or restored safely; next action: update ahub, or install an Orca whose CLI the recovery supports (ahub doctor shows the same check), then make a new plan`);
+  }
+  return blocked;
 }
 
 const PROBE_OUTPUT_CAP = 4 * 1024 * 1024;

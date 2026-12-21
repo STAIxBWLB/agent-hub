@@ -26,7 +26,7 @@ import { awaitStopped, inspectProject } from "../hub/lifecycle.ts";
 import type { Project } from "../hub/registry.ts";
 import { canonicalPath, hubHome, realPath } from "../hub/project.ts";
 import { packageDigest, recoveryTargetDigest, preserveRuntimePackage, preserveRuntimeSource, stageCurrentRuntime, registryRelease, runCommand, stageRelease, verifyPackage, type RunCommand } from "./recovery-package.ts";
-import { orcaLastChecked, readOrcaProbe } from "./orca-probe.ts";
+import { applyOrcaPlanPreflight, orcaLastChecked, readOrcaProbe } from "./orca-probe.ts";
 import { inspectSavedTerminal, inspectTerminals, closeTerminal, createTerminal, launcherOf, recordPath, reattachOrphanedTerminal, REATTACH_BOUND_MS, waitForIdle, shellQuote, type OrphanedTerminal, type SessionRef, type TerminalBinding, type TerminalRecoveryOptions } from "./terminal-recovery.ts";
 import { ReattachmentRequired, MissingRecordedSession, FinalRefusal, planFingerprint, recoveryScope, registeredProjects, targetReadsWaivers, type Inspection, type PlannedProject, type ProjectProgress, type RecoveryDriver, type RecoveryOperation, type RecoveryPeer, type UpgradePlan } from "./upgrade.ts";
 import { SHARED_CHANNEL_VERSION_ARGV, nativeRecordedSessionState } from "../adapters/definitions/native-recovery.ts";
@@ -499,14 +499,11 @@ export async function makeUpgradePlan(kind: "restart" | "upgrade", version: stri
     body.projects.push({ project, source, terminals: terminals.bindings, blockers, ...(keptRoster.length || recreate ? { keptRoster } : {}),
       ...(source.sessionContract || recreate ? { peerActions } : {}), ...(reconnectOnly.length ? { reconnectOnly } : {}), ...(unrecordedTerminals.length ? { unrecordedTerminals } : {}), ...(freshStart.length ? { freshStart } : {}), ...(terminals.orphaned?.length ? { orphanedTerminals: terminals.orphaned } : {}) });
   }
-  // #1808 T4: only a plan with Orca rows (a project with a peer whose terminal the recovery looks up) reads Orca's own answers, and only before anything is closed. A failed shape check of the commands
-  // the recovery uses blocks those rows; a newer Orca than the last one checked is a note and blocks nothing. A plan with no Orca rows runs no Orca command here.
   const orcaRows = body.projects.filter(planned => orcaProjects.has(planned.project.id));
   if (orcaRows.length) {
-    // #2353: the shape check reads only the rows of the projects this plan acts on; a disconnected pane of another project is not one of them.
-    const orca = await readOrcaProbe(async argv => { const result = await run([orcaExecutable(), ...argv], { timeoutMs: 15_000 }); return { code: result.code, stdout: result.stdout }; }, [...new Set(orcaRows.map(planned => planned.project.root))]);
-    if (orca.problems.length) for (const planned of orcaRows) planned.blockers.push(`Orca ${orca.version ?? "(version unreadable)"} answers differently from what the recovery reads (${orca.problems.join("; ")}); its Orca terminals cannot be closed or restored safely; next action: update ahub, or install an Orca whose CLI the recovery supports (ahub doctor shows the same check), then make a new plan`);
-    else if (orca.newer) body.notices = [`Orca ${orca.version} is newer than ${orcaLastChecked()}, the last version checked; the commands the recovery reads still have the fields it needs`];
+    const roots = [...new Set(orcaRows.map(planned => planned.project.root))];
+    const probe = await readOrcaProbe(async argv => { const result = await run([orcaExecutable(), ...argv], { timeoutMs: 15_000 }); return { code: result.code, stdout: result.stdout }; }, roots);
+    if (!applyOrcaPlanPreflight(probe, orcaRows) && probe.newer) body.notices = [`Orca ${probe.version} is newer than ${orcaLastChecked()}, the last version checked; the commands the recovery reads still have the fields it needs`];
   }
   const gated = body.projects.map(planned => ({ planned, gates: recoveryVersionGates(planned, peer => projectDefinition(peer, planned.project.root), configuredCommands(loadConfig(planned.project.root))) })).filter(item => item.gates.length);
   if (gated.length) {
