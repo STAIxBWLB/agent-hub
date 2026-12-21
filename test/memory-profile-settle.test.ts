@@ -38,8 +38,8 @@ type Host = { dir: string; home: string; project: string; board: Board; bus: Bus
 function mount(host: Host) {
   const opened = openStore(host.dir, host.home, host.project);
   const notices: string[] = [], counts = { settles: 0, checks: 0 };
-  const settle = opened.store.settle.bind(opened.store);
-  opened.store.settle = (...args) => { counts.settles += 1; return settle(...args); };
+  const settle = opened.store.settleWithOutcome.bind(opened.store);
+  opened.store.settleWithOutcome = (...args) => { counts.settles += 1; return settle(...args); };
   const tasks = new Tasks({ board: host.board, bus: host.bus, cwd: host.dir, project: host.project, routing: () => loadRouting(host.dir),
     notify: line => notices.push(line), memoryCheck: () => { counts.checks += 1; opened.binding.assertCurrent(); },
     store: { store: opened.store, project: host.project, repo: host.project } });
@@ -153,11 +153,12 @@ test("a restart reconciles the note a fenced settlement left short, once and unr
 
 function queue(ports: Partial<Parameters<typeof createMemorySettlement>[0]> = {}) {
   const settledKeys: string[] = [], notices: string[] = [];
-  const store: SettlementStore = { settle: key => { settledKeys.push(key); return 1; }, settled: () => false };
-  const settlement = createMemorySettlement({ store: () => store, fence: () => {}, task: () => subject(), key: () => "p#7@1700000000000",
+  const store: SettlementStore = { settleWithOutcome: key => { settledKeys.push(key); return { status: "complete", promoted: 1 }; }, settlementStatus: () => ({ status: "none" }) };
+  let clock = 0;
+  const settlement = createMemorySettlement({ now: () => clock, store: () => store, fence: () => {}, task: () => subject(), key: () => "p#7@1700000000000",
     refused: () => false, actor: () => "hub", notify: line => notices.push(line), ...ports });
   /** Every synchronous wake the queue owns, so a bounded case proves it stops instead of idling forever. */
-  const drain = () => { for (let pass = 0; pass < 8 && settlement.snapshot().pending > 0; pass++) settlement.drive(); return settlement.snapshot(); };
+  const drain = () => { for (let pass = 0; pass < 8 && settlement.snapshot().pending > 0; pass++) { clock += 1000; settlement.drive(); } return settlement.snapshot(); };
   return { settlement, settledKeys, notices, store, drain };
 }
 
@@ -185,25 +186,56 @@ test("a fence that keeps refusing ends failed after three bounded attempts", () 
   } finally { settlement.stop(); }
 });
 
-test("a settle whose outcome the store cannot prove is unresolved and never replayed", () => {
-  const { settlement, notices, drain } = queue({ store: () => ({ settle: () => { throw new Error("database is locked"); }, settled: () => false }) });
+test("a settle the store proves was not written retries three times then fails and can be enqueued again", () => {
+  let calls = 0;
+  const { settlement, notices, drain } = queue({ store: () => ({ settleWithOutcome: () => { calls += 1; return { status: "not-written", stage: "primary-append" }; }, settlementStatus: () => ({ status: "none" }) }) });
   try {
     expect(settlement.enqueue({ id: 7, key: "p#7@1700000000000" })).toBe(true);
-    expect(drain()).toMatchObject({ pending: 0, settled: 0, failed: 0, unresolved: 1 });
-    expect(drain().entries[0]?.attempts).toBe(3);
-    expect(notices).toEqual(["task #7: hub memory could not settle its notes (database is locked)"]);
-    expect(settlement.enqueue({ id: 7, key: "p#7@1700000000000" })).toBe(false);
+    expect(drain()).toMatchObject({ pending: 0, settled: 0, failed: 1, unresolved: 0 });
+    expect(calls).toBe(3);
+    expect(notices).toEqual(["task #7: hub memory could not settle its notes (settlement not written at primary-append)"]);
+    expect(settlement.enqueue({ id: 7, key: "p#7@1700000000000" })).toBe(true);
   } finally { settlement.stop(); }
 });
 
-test("a settle that throws after its row landed counts as settled", () => {
-  let landed = false;
-  const { settlement, notices } = queue({ store: () => ({ settle: () => { landed = true; throw new Error("user overlay append failed"); }, settled: () => landed }) });
+test("an unresolved settle whose durable status is not complete is unresolved at once and never replayed", () => {
+  let calls = 0;
+  for (const status of [{ status: "none" }, { status: "unresolved", reason: "transition" }] as const) {
+    calls = 0;
+    const { settlement, notices, drain } = queue({ store: () => ({ settleWithOutcome: () => { calls += 1; return { status: "unresolved", stage: "overlay-append" }; }, settlementStatus: () => status }) });
+    try {
+      expect(settlement.enqueue({ id: 7, key: "p#7@1700000000000" })).toBe(true);
+      expect(drain()).toMatchObject({ pending: 0, settled: 0, failed: 0, unresolved: 1 });
+      expect(calls).toBe(1); // a partial overlay append is never counted settled and never retried
+      expect(notices).toEqual(["task #7: hub memory could not settle its notes (settlement unresolved at overlay-append)"]);
+      expect(settlement.enqueue({ id: 7, key: "p#7@1700000000000" })).toBe(false);
+    } finally { settlement.stop(); }
+  }
+});
+
+test("an unresolved settle that the store then reports complete counts as settled", () => {
+  const { settlement, notices } = queue({ store: () => ({ settleWithOutcome: () => ({ status: "unresolved", stage: "promotion" }), settlementStatus: () => ({ status: "complete" }) }) });
   try {
     settlement.enqueue({ id: 7, key: "p#7@1700000000000" });
     settlement.drive();
     expect(settlement.snapshot()).toMatchObject({ settled: 1, failed: 0, unresolved: 0 });
     expect(notices).toEqual([]);
+  } finally { settlement.stop(); }
+});
+
+test("a drive never retries an entry that is waiting out its backoff", () => {
+  let calls: string[] = [];
+  const keys = new Map([[7, "p#7@1700000000000"], [8, "p#8@1700000000000"]]);
+  const store: SettlementStore = { settleWithOutcome: key => { calls.push(key); return key.startsWith("p#7") ? { status: "not-written", stage: "primary-append" } : { status: "complete", promoted: 0 }; }, settlementStatus: () => ({ status: "none" }) };
+  const { settlement } = queue({ store: () => store, task: id => subject({ id }), key: task => keys.get(task.id)! });
+  try {
+    settlement.enqueue({ id: 7, key: "p#7@1700000000000" });
+    settlement.drive(); // first attempt on #7 fails and waits out its backoff
+    settlement.enqueue({ id: 8, key: "p#8@1700000000000" });
+    calls = [];
+    settlement.drive(); // the startup walk brings only the fresh entry forward
+    expect(calls).toEqual(["p#8@1700000000000"]);
+    expect(settlement.snapshot().entries.find(entry => entry.id === 7)).toMatchObject({ state: "pending", attempts: 1 });
   } finally { settlement.stop(); }
 });
 

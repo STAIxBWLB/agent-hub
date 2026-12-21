@@ -3887,7 +3887,7 @@ test("startup memory reconciliation reads outstanding keys and repairs only appr
     const boardList = spyOn(board, "list");
     const lookup = spyOn(board, "get");
     const hasTask = spyOn(store, "hasTask");
-    const settle = spyOn(store, "settle");
+    const settle = spyOn(store, "settleWithOutcome");
     try {
       expect(tasks.reconcileMemory()).toBe(fullPass.length);
       expect(boardList).not.toHaveBeenCalled();

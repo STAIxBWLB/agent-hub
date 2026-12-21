@@ -8,7 +8,7 @@
 // window when another writer holds it. The quiet period only keeps that wait off an approval that is still being
 // written; a held lock can still stall other requests for one window per attempt. Upgrade path: run `settle` in a
 // worker thread over the same supported API so no attempt ever occupies the daemon's loop.
-import type { MemoryStore } from "@staix/agent-mem";
+import type { MemoryStore, TaskSettlementOutcome } from "@staix/agent-mem";
 import type { Task } from "./board-types.ts";
 import type { PeerId } from "./envelope.ts";
 
@@ -21,7 +21,7 @@ const BACKOFF_MS = [100, 400];
 const QUIET_MS = 250;
 
 // used-by: test/memory-profile-settle.test.ts
-export type SettlementStore = Pick<MemoryStore, "settle" | "settled">;
+export type SettlementStore = Pick<MemoryStore, "settleWithOutcome" | "settlementStatus">;
 /** What the queue reads of a task at attempt time: the board is the truth, the enqueued target is only a claim. */
 // used-by: test/memory-profile-settle.test.ts
 export type SettlementSubject = Pick<Task, "id" | "created" | "owner" | "reviewer" | "signals" | "state">;
@@ -84,21 +84,29 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
     // A task that was replaced, un-approved or became PII stops here: the enqueued key is only a claim about the board.
     if (!store || !task || ports.key(task) !== entry.key || ports.refused(task) || task.state !== "approved") { entries.delete(entry.key); dropped += 1; return; }
     entry.attempts += 1;
-    let error: unknown, fenced = false;
-    try { ports.fence(); } catch (failure) { error = failure; fenced = true; }
+    let error: string | undefined, fenced = false, proven = false;
+    try { ports.fence(); } catch (failure) { error = (failure as Error | undefined)?.message ?? String(failure); fenced = true; }
     if (!fenced) {
-      try { store.settle(entry.key, ports.actor(task)); entries.delete(entry.key); settled += 1; return; }
-      catch (failure) { error = failure; }
-      // The store writes the project row and the user overlay separately and hands back no receipt, so only a positive
-      // answer here proves the outcome; `unresolved` below is the documented gap (agent-hub#2371, amem#1106).
-      let known: boolean | undefined;
-      try { known = store.settled(entry.key, { includeLegacy: true }); } catch { known = undefined; }
-      if (known === true) { entries.delete(entry.key); settled += 1; return; }
+      // The store reports what this call proved (agent-mem 0.65): `complete` settles, `not-written` proves nothing landed
+      // so a bounded retry is safe, and `unresolved` means a row may have landed. Only a positive `complete` from the
+      // store's own durable status turns an unresolved call into settled; a project row without its overlay never does.
+      let outcome: TaskSettlementOutcome | undefined;
+      try { outcome = store.settleWithOutcome(entry.key, ports.actor(task)); } catch (failure) { error = (failure as Error | undefined)?.message ?? String(failure); }
+      if (outcome?.status === "complete") { entries.delete(entry.key); settled += 1; return; }
+      if (outcome?.status === "unresolved") {
+        let status: ReturnType<SettlementStore["settlementStatus"]> | undefined;
+        try { status = store.settlementStatus(entry.key); } catch { status = undefined; }
+        if (status?.status === "complete") { entries.delete(entry.key); settled += 1; return; }
+        error = `settlement unresolved at ${outcome.stage}`;
+        proven = true; // a write may have started: never replayed by this queue
+      } else if (outcome) error = `settlement not written at ${outcome.stage}`;
+      else error ??= "settlement outcome unknown";
+      if (!outcome) proven = true; // an exception is not evidence that nothing landed
     }
-    entry.error = (error as Error | undefined)?.message ?? String(error);
-    if (entry.attempts < SETTLEMENT_ATTEMPTS) { entry.at = now() + (BACKOFF_MS[entry.attempts - 1] ?? 0); return; }
-    entry.state = fenced ? "failed" : "unresolved";
-    // The host that would carry the line can be gone as well; the record still reads unresolved in the snapshot.
+    entry.error = error;
+    if (!proven && entry.attempts < SETTLEMENT_ATTEMPTS) { entry.at = now() + (BACKOFF_MS[entry.attempts - 1] ?? 0); return; }
+    entry.state = proven ? "unresolved" : "failed";
+    // The host that would carry the line can be gone as well; the record still reads as it ended in the snapshot.
     try { ports.notify(`task #${entry.id}: hub memory could not settle its notes (${entry.error})`); } catch { /* no carrier */ }
   }
 
@@ -118,7 +126,9 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
     drive() {
       if (stopped || running) return;
       let entry: Entry | undefined;
-      for (const candidate of entries.values()) if (candidate.state === "pending") { entry = candidate; break; }
+      // Only an entry nobody has tried yet, or one whose backoff has run out, is brought forward: one still waiting keeps its wait, so a startup walk never
+      // retries an earlier failure ahead of its schedule.
+      for (const candidate of entries.values()) if (candidate.state === "pending" && (candidate.attempts === 0 || candidate.at <= now())) { entry = candidate; break; }
       if (!entry) return;
       entry.at = 0;
       running = true;
