@@ -5,6 +5,9 @@ import { COMPAT } from "../adapters/compat.ts";
  * It runs `orca --version`, `orca terminal list --json` and `orca worktree list --json` and compares field NAMES and types only: a handle, a path or an id never
  * appears in a result, a message or a log. It changes nothing in Orca and decides nothing by itself: a caller turns a shape problem into a doctor row or a plan blocker.
  * A command that failed, or an answer that is not Orca's `ok: true` JSON, is `unreadable`, never a shape problem: the recovery's own Orca calls report that.
+ * #2353: only the rows the recovery would act on are checked. A disconnected pane, and a row whose worktree is neither a project root nor inside one, is never
+ * closed or restored by the recovery, so its fields cannot wrongly be read: Orca 1.4.315 leaves `incarnationId` out of panes that are no longer connected, and one
+ * dead pane of another project must not refuse every project's upgrade.
  */
 interface OrcaProbeResult {
   /** `orca --version` as plain semver, or undefined when it could not be read. */
@@ -20,7 +23,7 @@ type OrcaProbeRunner = (argv: string[]) => Promise<{ code: number | null | undef
 
 const MAX_ROWS = 2000;
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-const text = (value: unknown): boolean => typeof value === "string" && value.length > 0;
+const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const triple = (version: string): number[] | undefined => /^(\d+)\.(\d+)\.(\d+)$/.exec(version)?.slice(1).map(Number);
 
 /** The newest version a receipt covers. */
@@ -35,14 +38,35 @@ function orcaVersionIsNewer(version: string | undefined): boolean {
   return !!seen && !!known && (seen[0]! - known[0]! || seen[1]! - known[1]! || seen[2]! - known[2]!) > 0;
 }
 
+/** `path` is `root` or inside it: `/p/x` is inside `/p`, and the sibling `/p2` is not. Both separators are read, so a host that answers with either is compared the same way. */
+function withinProject(path: string, roots: readonly string[]): boolean {
+  return roots.some(root => {
+    const at = root.replace(/[\\/]+$/, ""), value = path.replace(/[\\/]+$/, "");
+    return value === at || value.startsWith(`${at}/`) || value.startsWith(`${at}\\`);
+  });
+}
+
+/**
+ * #2353: whether the recovery would act on this row, which is what decides if its fields must be there.
+ * A disconnected pane is never closed or restored, and a row whose worktree is neither a project root nor inside one belongs to another project.
+ * A row the probe cannot read, and a row whose worktree path cannot be told, is still checked: fail closed.
+ */
+function actedOn(row: unknown, pathFields: readonly string[], roots: readonly string[]): boolean {
+  if (!plain(row)) return true;
+  if (row.connected === false) return false;
+  const path = pathFields.map(name => row[name]).find(text);
+  return path === undefined || withinProject(path, roots);
+}
+
 /** `answer` is a parsed `--json` answer; undefined means the command was not read, and nothing is checked for it. */
-function rowProblems(command: string, list: unknown, names: readonly string[], listKeys: readonly string[], rowFields: readonly (readonly [string, ...string[]])[], listRequired: boolean): string[] {
+function rowProblems(command: string, list: unknown, names: readonly string[], listKeys: readonly string[], rowFields: readonly (readonly [string, ...string[]])[], listRequired: boolean, roots: readonly string[], pathFields: readonly string[]): string[] {
   if (!plain(list) || list.ok !== true) return [];
   const result = plain(list.result) ? list.result : {};
   const key = listKeys.find(name => Array.isArray(result[name]));
   // ponytail: `worktree list` is read by the start path only, and fakes of it in older tests answer with another list, so a missing list is a problem for `terminal list` alone; a row field is checked on both.
   if (key === undefined) return listRequired ? [`orca ${command}: the answer has no ${names.join(" or ")} list`] : [];
-  const rows = (result[key] as unknown[]).slice(0, MAX_ROWS);
+  // #2353: filter before the cap, so a very long answer cannot hide an acted-on row behind the first MAX_ROWS rows.
+  const rows = (result[key] as unknown[]).filter(row => actedOn(row, pathFields, roots)).slice(0, MAX_ROWS);
   const problems: string[] = [];
   for (const alternatives of rowFields) {
     const missing = rows.filter(row => !plain(row) || !alternatives.some(name => text(row[name]))).length;
@@ -56,17 +80,17 @@ function rowProblems(command: string, list: unknown, names: readonly string[], l
  * else `projectRoot`). `worktree list`: the id and path it matches a project root with. A field that is optional for the recovery (`agentIdentity`, `orphaned`) is not checked.
  * An empty list has no row to check and is not a problem.
  */
-function orcaShapeProblems(terminalList: unknown, worktreeList: unknown): string[] {
+function orcaShapeProblems(terminalList: unknown, worktreeList: unknown, roots: readonly string[]): string[] {
   return [
-    ...rowProblems("terminal list --json", terminalList, ["terminals", "items"], ["terminals", "items"], [["handle"], ["incarnationId"], ["worktreeId"], ["worktreePath", "projectRoot"]], true),
-    ...rowProblems("worktree list --json", worktreeList, ["worktrees"], ["worktrees"], [["id"], ["path"]], false),
+    ...rowProblems("terminal list --json", terminalList, ["terminals", "items"], ["terminals", "items"], [["handle"], ["incarnationId"], ["worktreeId"], ["worktreePath", "projectRoot"]], true, roots, ["worktreePath", "projectRoot"]),
+    ...rowProblems("worktree list --json", worktreeList, ["worktrees"], ["worktrees"], [["id"], ["path"]], false, roots, ["path"]),
   ];
 }
 
 const parsed = (stdout: string | undefined): unknown => { try { return stdout === undefined ? undefined : JSON.parse(stdout); } catch { return undefined; } };
 
-/** One probe over a runner the caller supplies (a child process, or the upgrade's injected command port). Never throws. */
-export async function readOrcaProbe(run: OrcaProbeRunner): Promise<OrcaProbeResult> {
+/** One probe over a runner the caller supplies (a child process, or the upgrade's injected command port). `roots` are the projects whose terminals the recovery acts on. Never throws. */
+export async function readOrcaProbe(run: OrcaProbeRunner, roots: readonly string[]): Promise<OrcaProbeResult> {
   const answer = async (argv: string[]): Promise<{ ok: boolean; stdout: string }> => {
     try { const result = await run(argv); return { ok: result.code === 0 && typeof result.stdout === "string", stdout: result.stdout ?? "" }; }
     catch { return { ok: false, stdout: "" }; }
@@ -83,7 +107,7 @@ export async function readOrcaProbe(run: OrcaProbeRunner): Promise<OrcaProbeResu
   };
   const terminals = await read(["terminal", "list", "--json"]);
   const worktrees = await read(["worktree", "list", "--json"]);
-  return { ...(version === undefined ? {} : { version }), newer: orcaVersionIsNewer(version), problems: orcaShapeProblems(terminals, worktrees), unreadable };
+  return { ...(version === undefined ? {} : { version }), newer: orcaVersionIsNewer(version), problems: orcaShapeProblems(terminals, worktrees, roots), unreadable };
 }
 
 const PROBE_OUTPUT_CAP = 4 * 1024 * 1024;
