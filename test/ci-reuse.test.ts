@@ -539,8 +539,8 @@ function repoWithWorktrees() {
 }
 const deps = (over: Record<string, unknown> = {}) => ({ readImage: () => DIGEST, readSelection: () => "ALL", ...over });
 const gate = () => { let release!: (v: { code: number | undefined; signal?: string }) => void; const done = new Promise<{ code: number | undefined; signal?: string }>(r => { release = r; }); return { done, release }; };
-const run = (cwd: string, state: string, launch: (a?: unknown) => Promise<unknown>, over: Record<string, unknown> = {}, invocation: Record<string, unknown> = {}) =>
-  (remote.runRemoteVerification as Function)({ cwd, env: {}, ...invocation }, { launch, stateDir: state, pollMs: 5, heartbeatMs: 20, staleMs: 400, graceMs: 2000, ...over, deps: deps(over.deps as object) });
+const run = (cwd: string, state: string, launch: (a?: any) => Promise<unknown>, over: Record<string, unknown> = {}, invocation: Record<string, unknown> = {}) =>
+  (remote.runRemoteVerification as Function)({ cwd, env: {}, ...invocation }, { launch, stateDir: state, pollMs: 5, heartbeatMs: 20, staleMs: 400, graceMs: 2000, ...over, deps: deps(over.deps as Record<string, unknown>) });
 const nowSeen = () => new Promise(r => setTimeout(r, 40));
 
 test("AC1: two equivalent callers in separate worktrees start one job and both see its real result and provenance", async () => {
