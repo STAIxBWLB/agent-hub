@@ -3719,9 +3719,11 @@ body at 4 MiB; an incomplete read stays unknown. Status shows a specs count,
 error count and stale count only when specs or stamped documents exist, with
 one hint when the specs instruction block is missing. The inspection itself runs
 in a worker thread, off the daemon's event loop, so a refresh never holds another
-request; an inspection that is already running, or that runs out of time, fails
-or is overtaken by a configuration change, answers one `specsUnavailable` line
-asking for `ahub status` again instead of a count. Empty projects stay silent.
+request. When a requested inspection is busy, times out, fails, or is overtaken
+by a configuration change, status shows one unavailable message in text and
+sets `specsUnavailable` in JSON. A disconnected caller releases its inspection
+slot. The worker follows the daemon's Git config locations and logs a short
+failure code without including raw worker output. Empty projects stay silent.
 
 ## Start modes: TUI by default, headless as opt-in
 

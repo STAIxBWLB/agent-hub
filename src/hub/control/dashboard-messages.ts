@@ -9,6 +9,13 @@ import { specsStatusFields, specsUnavailableText, type SpecsStatusFields } from 
 import { dashboardView, startDashboard } from "../ui.ts";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
 
+const specRequests = new WeakMap<ControlMessage["c"], Set<AbortController>>();
+
+export function abortSpecsStatusRequests(connection: ControlMessage["c"]): void {
+  for (const request of specRequests.get(connection) ?? []) request.abort();
+  specRequests.delete(connection);
+}
+
 function publicSettingsView(scope: DaemonScope) {
   const view = scope.settingsView();
   const rows = view.rows.flatMap(row => {
@@ -121,8 +128,17 @@ export function statusMessage(scope: DaemonScope, m: ControlMessage): void {
     // Every other request keeps the plain reply it always got: no inspection, and no waiting behind one.
     if (!wantsSpecs) return sendStatus();
     const generation = scope.configRevision;
+    if (c.closed || sock.data !== c || sock.readyState !== WebSocket.OPEN) return;
+    const request = new AbortController();
+    const requests = specRequests.get(c) ?? new Set<AbortController>();
+    specRequests.set(c, requests);
+    requests.add(request);
     const outcome = await scope.specsStatus.status({ root: scope.opts.cwd, config: scope.config.specs, generation }, {
+      signal: request.signal,
       current: () => sock.data === c && !c.closed && sock.readyState === WebSocket.OPEN && !scope.stopping && scope.configRevision === generation,
+    }).finally(() => {
+      requests.delete(request);
+      if (!requests.size) specRequests.delete(c);
     });
     // The caller left while the inspection ran: the runner reclaimed the job and there is no socket left to answer.
     if (sock.data !== c || c.closed || sock.readyState !== WebSocket.OPEN) return;
@@ -130,7 +146,7 @@ export function statusMessage(scope: DaemonScope, m: ControlMessage): void {
     if (scope.configRevision !== generation) return sendStatus({ unavailable: "changed" });
     if (!outcome.ok) {
       if (outcome.reason === "stopping") return;
-      if (outcome.reason !== "busy") scope.log(`specs status unavailable: ${outcome.reason}`);
+      if (outcome.reason !== "busy") scope.log(`specs status unavailable: ${outcome.reason === "failed" ? outcome.cause : outcome.reason}`);
       return sendStatus({ unavailable: outcome.reason });
     }
     const fields = specsStatusFields(outcome.reply, scope.specsMissingBlockHintShown);

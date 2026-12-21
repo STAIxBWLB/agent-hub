@@ -1,4 +1,5 @@
 import { peerSkillDirectory } from "../adapters/definitions/native-cli-skills.ts";
+import { abortSpecsStatusRequests } from "./control/dashboard-messages.ts";
 import { createDaemonStatus } from "./daemon-status.ts";
 import { createDaemonCodexAppserver, createDaemonLocalWorker } from "./daemon-peer-start.ts";
 import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
@@ -813,6 +814,7 @@ export async function startDaemon(opts: DaemonOptions) {
       },
       close(sock) {
         sock.data.closed = true;
+        abortSpecsStatusRequests(sock.data);
         for (const request of sock.data.invocationRequests?.values() ?? []) request.abort();
         sock.data.invocationRequests?.clear();
         for (const { peer } of nativeHookLaunches.endOwner(sock)) {
