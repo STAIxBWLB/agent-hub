@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "documents": {
     "README.md": {
-      "verifiedAgainst": "decf30aa63ae67f54d653eb82ad7d598418bf8fa",
+      "verifiedAgainst": "90fd8f6584c3de369eb20dfd9ba2444b9bfb90d4",
       "paths": [
         "package.json",
         "src/",
@@ -11,14 +11,14 @@
       ]
     },
     "docs/security.md": {
-      "verifiedAgainst": "decf30aa63ae67f54d653eb82ad7d598418bf8fa",
+      "verifiedAgainst": "90fd8f6584c3de369eb20dfd9ba2444b9bfb90d4",
       "paths": [
         "src/",
         "templates/"
       ]
     },
     "docs/operations.md": {
-      "verifiedAgainst": "decf30aa63ae67f54d653eb82ad7d598418bf8fa",
+      "verifiedAgainst": "90fd8f6584c3de369eb20dfd9ba2444b9bfb90d4",
       "paths": [
         "package.json",
         "src/",
@@ -35,7 +35,7 @@
       ]
     },
     "docs/quickstart.md": {
-      "verifiedAgainst": "decf30aa63ae67f54d653eb82ad7d598418bf8fa",
+      "verifiedAgainst": "90fd8f6584c3de369eb20dfd9ba2444b9bfb90d4",
       "paths": [
         "package.json",
         "src/",
@@ -162,7 +162,7 @@
       ]
     },
     "docs/dogfood.md": {
-      "verifiedAgainst": "decf30aa63ae67f54d653eb82ad7d598418bf8fa",
+      "verifiedAgainst": "90fd8f6584c3de369eb20dfd9ba2444b9bfb90d4",
       "paths": [
         "src/hub/dogfood.ts",
         "src/hub/dogfood-read.ts",
@@ -673,7 +673,7 @@
       ]
     },
     "docs/agent-notes/paths.md": {
-      "verifiedAgainst": "decf30aa63ae67f54d653eb82ad7d598418bf8fa",
+      "verifiedAgainst": "90fd8f6584c3de369eb20dfd9ba2444b9bfb90d4",
       "paths": [
         "AGENTS.md",
         "docs/agent-notes/",
