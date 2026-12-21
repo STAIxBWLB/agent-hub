@@ -58,7 +58,8 @@ export function entryHold(task: Pick<Task, "id" | "sdlc">, planGap = !task.sdlc?
   if (planGap) return { code: "plan-unreviewed", actor: "planner", command: "hub_plan_review" };
 }
 
-/** An entry episode survives unrelated bookkeeping, including a plan review while waiting for the spec. */
+/** An entry episode survives unrelated bookkeeping, including a plan review while waiting for the spec, and ends at the
+ * `ready` entry a released hold records, so the same reason later starts a new episode. */
 export function heldEntry(task: Pick<Task, "history">): EntryHold["code"] | undefined {
   const last = task.history.findLast(h => h.event === "ready held" || h.event === "ready" || h.owner !== undefined
     || h.event === "backlog pulled" || h.event === "backlog returned" || h.event === "backlog returned untouched");

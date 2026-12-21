@@ -2392,7 +2392,8 @@ export class Tasks {
     try {
       const fresh = this.d.board.get(pick.id);
       if (!fresh || !this.autoPullAdmitted() || !this.fillEligible(fresh, peer, this.d.routing(), this.d.now?.() ?? Date.now(), true)) return;
-      const ready = heldEntry(fresh) || fresh.history.at(-1)?.event === "ready" ? fresh : this.d.board.update(fresh.id, HUB, "ready", {}, `auto_pull: ${cause} for ${peer}`);
+      // fillEligible refused a live entry hold above, so a recorded code here is one its release already ended.
+      const ready = fresh.history.at(-1)?.event === "ready" ? fresh : this.d.board.update(fresh.id, HUB, "ready", {}, `auto_pull: ${cause} for ${peer}`);
       await this.assignOwner(ready, HUB, { candidates: [peer], current: () => { if (!this.autoPullAdmitted()) throw new PreEffectToolRefusal("auto pull is no longer admitted"); } });
     } catch (e) {
       if (e instanceof PreEffectToolRefusal || e instanceof AssignmentUndeliveredError || !this.autoPullAdmitted()) return;
@@ -3559,6 +3560,7 @@ export class Tasks {
         const why = a.refusals?.find(row => row.role === "owner" && row.peer === opts.namedOwner)?.reason ?? "not eligible";
         throw new (opts.refuseNamed === "pre" ? PreEffectToolRefusal : Error)(`cannot assign task #${task.id} to ${opts.namedOwner}: ${why}${/offline|not attached/.test(why) ? "; assign again once it is attached" : ""}`);
       }
+      this.endEntryEpisode(task);
       this.releaseNotice(opts.roster
         ? `task ${this.publicTitle(task)}: ${task.owner} is off roster and no peer can take it; it stays with ${task.owner} in ${task.state}; assign with: ahub task assign ${task.id} <peer>`
         : `task ${this.publicTitle(task)}: no peer can take it (${a.trace.filter((l) => l.includes("skipped")).length} skipped); assign with: ahub task assign ${task.id} <peer>`);
@@ -4054,6 +4056,17 @@ export class Tasks {
     this.holdReady(task, "build entry", reason ?? "build entry requires review", { code: hold.code });
   }
 
+  /** An offer that reaches no owner still ends an episode whose hold the receipt no longer has: returning to the same
+   * reason needs both a new history entry and its notice (#2305). The row in hand decides whether there is an episode
+   * at all, so a card that was never held costs no board read. */
+  private endEntryEpisode(task: Task): void {
+    if (!heldEntry(task)) return;
+    const row = this.d.board.get(task.id) ?? task;
+    if (!heldEntry(row) || this.entryBlocked(row)) return;
+    const ready = this.d.board.update(row.id, HUB, "ready", {}, "build entry released");
+    this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
+  }
+
   /** Public guidance stays separate from route selection. */
   private entryDiagnostic(task: Task, planGap?: string): string | undefined {
     if (this.d.sdlc?.config().mode !== "enforce" || !this.isBuildTask(task) || this.isPii(task)) return undefined;
@@ -4355,7 +4368,8 @@ export class Tasks {
       if (!planned && t.reserved) { slot = t.reserved; this.readyInFlight.set(t.id, slot); }
       this.offered.add(t.id);
       offering = true;
-      const ready = heldEntry(t) || t.history.at(-1)?.event === "ready" ? t : this.d.board.update(t.id, HUB, "ready", {}, why);
+      // The entry hold was released above, so this records readiness and its notice instead of reading the ended code as still held.
+      const ready = t.history.at(-1)?.event === "ready" ? t : this.d.board.update(t.id, HUB, "ready", {}, why);
       if (!heldEntry(ready)) this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
       await this.assignOwner(ready, HUB, { current, ...(planned ? { candidates: [selected!], namedOwner: selected!, planner: true } : {}) });
     } catch (e) {
