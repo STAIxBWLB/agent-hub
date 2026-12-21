@@ -402,6 +402,8 @@ For a planner notice, compare `planningRevision` on a public grooming item with 
 
 ## Decisions
 
+- 2026-12-21 (#2391). Set `github_review = "arev"` in `.agenthub/sdlc.toml`. Agents push to this repository as the account that would approve, so no non-author GitHub approval exists. The hub waived that blocker only while a PR was a draft, so a PR marked ready before its hub approval stayed blocked with green CI and an approved AREV record (#2387, #2337, #2388). An approved AREV record with a passing gate for the PR and head now satisfies the blocker. It takes effect on the next hub start. Roll back by removing the key through review.
+
 - 2026-12-15 (#2216). Prepare a change from `advise` to `enforce` with automatic merge off. This is a draft. The existing session and the observations in the table above still reflect `advise`. The three protected checks and AREV gates passed on matching heads and bases in the sample (#2214, #2206, #2208). The sample cannot estimate false blocks.
   - Activation remains on hold for the owner's assessment of false blockers and open tasks. Check missing spec acceptances, planner approvals, head-bound review and conditional routing-eval evidence before deciding. The configured risk tiers and evaluation check stay in force under the selected mode.
   - Merge and a later Hub start are separate steps. Verify runtime mode and required checks after activation, then update the observations. Roll back by restoring `advise` through review and starting with that configuration.
