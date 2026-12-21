@@ -128,6 +128,47 @@ test("#2395: a clipped cell never carries half a command, and the console says t
   expect(renderConsole(quiet, 80, 30, now).join("\n")).not.toContain("next  PR read failed");
 });
 
+test("#2395: the console shows the PR read state inside the clipped cell at 80 columns", () => {
+  // bugs:console-pr-read-label-clipped: the label has to fit the column, whether or not the row is selected and has a detail line.
+  const s = initialConsoleState(true); s.panel = 3; s.tasks = [prTask("not_read"), { ...prTask("unavailable"), id: 129 }]; s.selection = 1;
+  const lines = renderConsole(s, 80, 24, now);
+  expect(lines.find(line => line.startsWith("  #128")) ?? "").toContain("review: PR unread");
+  expect(lines.find(line => line.startsWith("> #129")) ?? "").toContain("review: PR failed");
+  for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+});
+
+test("#2395: with two rows in view the command stays under its own row, and the holders keep their reasons", () => {
+  // bugs:tui-pr-read-command-clipped and bugs:console-next-line-follows-wrong-row, in the finding's own 100x24 shape.
+  const s = initialConsoleState(true); s.panel = 3; s.petEnabled = true; s.petSize = "mini"; s.selection = 0;
+  s.tasks = [{ ...prTask("not_read"), planner: "codex", plannerReason: "rotation", reviewerReason: "rotation" }, { ...prTask("unavailable"), id: 129 }];
+  s.notice = "completion refused: the exact head has not been reviewed yet, and the local gate on the current head is missing. ".repeat(6);
+  s.noticeAt = now; s.noticeTone = "failure";
+  const lines = renderConsole(s, 100, 24, now);
+  const selected = lines.findIndex(line => line.startsWith("> #128"));
+  expect(selected).toBeGreaterThanOrEqual(0);
+  expect(lines[selected]).toContain("review: PR unread");
+  // directly under its own row, not under the next task's row
+  expect(lines[selected + 1]).toContain("ahub sdlc status 128");
+  expect(lines[selected + 2]).toContain("#129");
+  // the added line does not push the reviewer field and its reason off the body
+  expect(lines.join("\n")).toContain("reviewer  arev (rotation)");
+  for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(100);
+});
+
+test("#2395: every evidence state reads in the board row itself, in both board modes", () => {
+  // bugs:board-renderer-evidence-matrix-incomplete: the row, not the legend.
+  const cases = [
+    ["not_read", "PR unread", "PR not read here: ahub sdlc status 128"],
+    ["unavailable", "PR failed", "PR read failed"],
+    ["observed", "PR state?", "current PR evidence unknown"],
+  ] as const;
+  for (const [read, compactText, fullText] of cases) {
+    const row = text(renderBoard([prTask(read)], 200, now)).split("\n").find(line => line.includes("#128")) ?? "";
+    expect(row).toContain(`review: ${compactText}`);
+    expect(text(renderBoard([prTask(read)], 400, now, true))).toContain(fullText);
+  }
+});
+
 test("a long instance id as owner still leaves one line per task at 80 columns (#724)", () => {
   const long = [{ id: 100, state: "changes_requested", owner: "codex-review-instance-abcdefghij", reviewer: "claude", class: "implement", created: now, title: "A title", deps: [113], signals: [], lifecycle: { stage: "intent", next } }];
   const lines = text(renderBoard(long, 80, now)).split("\n");

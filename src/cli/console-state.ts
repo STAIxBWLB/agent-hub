@@ -1302,7 +1302,12 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
   }
   const progress = taskProgress(s.tasks);
   const bodyHeight = rows - 2 - consoleFooterRows(s, columns, rows);
-  const noticeLines = noticeShown && s.petEnabled && petSize(s.petSize, columns, rows) !== "line" ? wrap(`Notice: ${s.notice}`, columns).slice(0, Math.max(0, bodyHeight - 6)).map(text => [span(text, s.noticeTone ?? "failure")]) : [];
+  /** #2395: a row's next step as the row shows it. The console repeats one that names a command under the selected row. */
+  const stageNextText = (row: any): string => row?.lifecycle ? listNext(String(row.lifecycle.display?.next ?? row.lifecycle.next ?? ""), row.lifecycle.display?.evidenceRead, row.id) : "";
+  // #2395: when the selected row's next step names a command, that row is printed under it, so the notice gives one body line up
+  // instead of pushing the reviewer field and its reason off the body.
+  const commandRow = s.panel === 3 && s.detail === undefined && stageNextText(panelRows(s)[selection(s)]).includes("ahub sdlc status") ? 1 : 0;
+  const noticeLines = noticeShown && s.petEnabled && petSize(s.petSize, columns, rows) !== "line" ? wrap(`Notice: ${s.notice}`, columns).slice(0, Math.max(0, bodyHeight - 6 - commandRow)).map(text => [span(text, s.noticeTone ?? "failure")]) : [];
   const height = bodyHeight - noticeLines.length;
   const lines: Span[][] = [];
   if (s.confirm?.type === "permission_default") lines.push(...fieldLines([["default", `${s.confirm.peer} never-ask`], ["source", s.confirm.source], ["bounds", permissionBoundary(s.confirm.peer, undefined, createProjectAdapterCatalog())], ["decision", "y enables; n cancels for this hub; Esc defers; until then ask"]], columns, now).flat());
@@ -1356,7 +1361,7 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
       ? fieldLines((["planner", "owner", "reviewer"] as const).map((role): [string, unknown] => [role, taskHolderText(selectedTask, role)]), columns, now).flat() : [];
     // #2395: the stage cell is clipped to its column width, which cuts the command off the end, so the selected row repeats a next
     // step that names one in full, wrapped like any other field line. Only that case repeats; every other next step stays in its cell.
-    const selectedNext = selectedTask?.lifecycle ? listNext(String(selectedTask.lifecycle.display?.next ?? selectedTask.lifecycle.next ?? ""), selectedTask.lifecycle.display?.evidenceRead, selectedTask.id) : "";
+    const selectedNext = stageNextText(selectedTask);
     const nextLines = s.panel === 3 && selectedNext.includes("ahub sdlc status") ? fieldLines([["next", selectedNext]], columns, now).flat() : [];
     const stages = new Map(progress.stages.map(stage => [stage.id, stage]));
     const cellRows = head ? data.map((row, i) => cells(s, row, i === at, now, stages)) : [];
@@ -1407,11 +1412,11 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
     for (let i = start; i < Math.min(data.length, start + capacity); i++) {
       const selected = i === at;
       lines.push(fitLine([span(selected ? "> " : "  ", selected ? "strong" : undefined), ...(rowsOf?.[i + 1] ?? cells(s, data[i], selected, now))], columns));
+      // #2395: under its own row, not after the whole loop, and ahead of the holder lines: with more rows below, a command that
+      // followed the loop would sit under the wrong task, and the body slice drops from the bottom, so a long notice would take it.
+      if (selected && nextLines.length) lines.push(...nextLines);
     }
     if (!data.length) lines.push([span("  (empty)")]);
-    // #2395: the body slice drops rows from the bottom, so a next step that names a command sits right under the selected row,
-    // ahead of the holder lines: a long notice then shortens the table, never the command.
-    if (nextLines.length) lines.push(...nextLines);
     if (holders.length) lines.push(...holders);
     if (s.panel === 7) for (const line of taskLines) lines.push(fitLine([span("  " + line.text, line.tone)], columns));
     if (title.length) {
