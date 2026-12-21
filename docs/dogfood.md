@@ -309,6 +309,8 @@ For a planner notice, compare `planningRevision` on a public grooming item with 
 
 ## Operations
 
+For live spec status (#2369), compare plain-text and JSON status when a worker is unavailable. In the daemon fixture, disconnect the active caller while a second caller waits. The second inspection should start before the first worker's fixture gate is released. Match worker failures to a bounded cause in the hub log.
+
 | Feature | State here | Measured by |
 | --- | --- | --- |
 | Read-only project event export (Refs #1959, #2129, #2154) | Covered by scratch-project CLI and writer tests | `test/events-export.test.ts` checks exact-once cursor positions across appends and rotation, replacement epochs, explicit gaps and unchanged state and Git trees with Git tracing configured; task rows carry event, state and class, usage rows carry provider and served model, and `test/route-adec-export-2154.test.ts` covers non-PII route rows with ADEc ids and known application results. PII rows carry none of these optional fields. On this repository, count exported route rows with `adecId` and `adecApplied` in `ahub export --format jsonl --read-only` |

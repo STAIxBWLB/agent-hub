@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { renderStatus, type StatusOutput } from "../src/cli/output.ts";
+import { renderStatus, renderStatusDefault, type StatusOutput } from "../src/cli/output.ts";
 
 const text = (data: StatusOutput, columns?: number) => renderStatus(data, columns).map(row => row.map(span => span.text).join("")).join("\n");
 test("status omits specs for absent, empty and malformed observations", () => {
@@ -17,4 +17,15 @@ test("status names spec errors and stale counts and shows only the supplied hint
 });
 test("status includes stamped documents even when there are no spec nodes", () => {
   expect(text({ peers: {}, specs: { specCount: 0, documents: 2, errors: 0, stale: 1, truncated: false } })).toContain("specs: 0 (errors 0, stale 1)");
+});
+
+test("both status text views explain unavailable specs once", () => {
+  const reasons = ["another specs inspection is running; run ahub status again", "the specs inspection ran out of time; run ahub status again",
+    "the specs inspection failed; see the hub log", "the specification configuration changed while specs were being read; run ahub status again"];
+  for (const render of [renderStatus, renderStatusDefault]) {
+    for (const reason of reasons) {
+      const lines = render({ peers: {}, specsUnavailable: reason }).map(row => row.map(span => span.text).join("")).join("\n");
+      expect(lines.split(reason)).toHaveLength(2);
+    }
+  }
 });

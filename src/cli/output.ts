@@ -37,6 +37,7 @@ export interface StatusOutput {
   roomsOpening?: boolean;
   controlWriteTiming?: { active: number; slowRequests: number; blockedLoopSamples: number; droppedActive: number; droppedRecent: number; droppedLogs: number; droppedSpans?: number; droppedMetadata?: number; expiredRequests?: number };
   specs?: SpecsStatus & { missingBlockHint?: boolean };
+  specsUnavailable?: string;
   queueBackpressure?: QueueBackpressureStatus;
   /** Unresolved failed delivery counts, absent when an older hub or storage cannot answer. */
   deliveryFailures?: Record<string, number>;
@@ -304,7 +305,8 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     out.push(...lines(`control writes: active ${timing.active}, slow ${timing.slowRequests}, loop delays ${timing.blockedLoopSamples}, dropped ${timing.droppedActive + timing.droppedLogs + (timing.droppedSpans ?? 0) + (timing.droppedMetadata ?? 0)}, expired ${timing.expiredRequests ?? 0}; timings in hub.log`, columns, timing.slowRequests || timing.blockedLoopSamples ? "attention" : undefined));
   }
   const specs = data.specs;
-  if (specs && [specs.specCount, specs.documents, specs.errors, specs.stale].every(value => Number.isSafeInteger(value) && value >= 0)
+  if (typeof data.specsUnavailable === "string" && data.specsUnavailable) out.push(...detail("specs", data.specsUnavailable, columns, "attention"));
+  else if (specs && [specs.specCount, specs.documents, specs.errors, specs.stale].every(value => Number.isSafeInteger(value) && value >= 0)
     && (specs.specCount > 0 || specs.documents > 0 || specs.errors > 0)) {
     out.push(...lines(`specs: ${specs.specCount} (errors ${specs.errors}, stale ${specs.stale})`, columns, specs.errors || specs.stale ? "attention" : undefined));
     if (specs.truncated) out.push(...lines("specs: report truncated; narrow specs.roots and run ahub specs check", columns, "attention"));
@@ -546,7 +548,8 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
   if (data.planner) hub.push(["planner", `${data.planner.peers?.join(", ") || "nobody"} (${data.planner.source ?? "unknown"})`]);
   if (data.memoryProfile) hub.push(["memory", `${data.memoryProfile.profile === "generation" ? `generation ${data.memoryProfile.generation?.slice(0, 8) ?? "unknown"}` : data.memoryProfile.profile ?? "unbound"}; ${data.memoryProfile.state ?? "unknown"}`]);
   const specs = data.specs;
-  if (specs && [specs.specCount, specs.documents, specs.errors, specs.stale].every(value => Number.isSafeInteger(value) && value >= 0) && (specs.specCount > 0 || specs.documents > 0 || specs.errors > 0)) hub.push(["specs", `${specs.specCount} (errors ${specs.errors}, stale ${specs.stale})`]);
+  if (typeof data.specsUnavailable === "string" && data.specsUnavailable) hub.push(["specs", data.specsUnavailable]);
+  else if (specs && [specs.specCount, specs.documents, specs.errors, specs.stale].every(value => Number.isSafeInteger(value) && value >= 0) && (specs.specCount > 0 || specs.documents > 0 || specs.errors > 0)) hub.push(["specs", `${specs.specCount} (errors ${specs.errors}, stale ${specs.stale})`]);
   const outside = (data.agentDrift ?? []).filter(row => row.state !== "refused");
   if (outside.length) hub.push(["agent CLIs", `${outside.length} outside the verified version, already accepted (ahub agents)`]);
   if (data.schedules?.length) hub.push(["schedules", plural(data.schedules.length, "schedule")]);
