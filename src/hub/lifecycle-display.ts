@@ -17,19 +17,6 @@ export function listNextText(next: string, evidenceRead?: "not_read" | "unavaila
   return id === undefined ? "PR not read here" : `PR not read here: ahub sdlc status ${id}`;
 }
 
-/**
- * #2395: the display projection `hub_task_list` returns for a detail or ids query. A list row is built with the PR refresh off, so
- * `display.next` says the read was skipped rather than `current PR evidence unknown`; blockers and every gate field stay as they
- * were computed, and the compact response is not touched.
- */
-export function listDisplayNext(view: Record<string, unknown>): Record<string, unknown> {
-  const lifecycle = view.lifecycle as { display?: { next?: unknown; evidenceRead?: unknown } } | undefined;
-  const next = lifecycle?.display?.next;
-  if (!lifecycle?.display || typeof next !== "string") return view;
-  const read = lifecycle.display.evidenceRead;
-  return { ...view, lifecycle: { ...lifecycle, display: { ...lifecycle.display, next: listNextText(next, read === "unavailable" || read === "observed" ? read : "not_read", typeof view.id === "number" ? view.id : undefined) } } };
-}
-
 /** Display-only task lifecycle projection. Gate fields remain exactly as computed from live evidence. */
 export function lifecycleDisplay(task: DisplayTask, receipt: SdlcReceipt | undefined, status: SdlcStatus, evidenceRead: "not_read" | "unavailable" | "observed" = "not_read", live?: Pick<PrEvidence, "head" | "state" | "mergeCommit">): SdlcStatus {
   if (task.state === "cancelled") return { ...status, display: { stage: "cancelled", next: "none", blockers: [] } };

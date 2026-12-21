@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lifecycleDisplay, listDisplayNext, listNextText } from "../src/hub/lifecycle-display.ts";
+import { lifecycleDisplay, listNextText } from "../src/hub/lifecycle-display.ts";
 import type { SdlcReceipt, SdlcStatus } from "../src/hub/sdlc.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -161,19 +161,14 @@ test("#2310 a host-adopted merge settles the observed head without a reviewer ve
   } finally { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test("#2395: a list row's display next step says the PR was not read, and only that field moves", () => {
-  const view = { id: 128, state: "in_progress", lifecycle: { stage: "review", actor: "reviewer", next: "current PR evidence unknown", blockers: ["current PR evidence unknown"], display: { stage: "review", actor: "reviewer", next: "current PR evidence unknown", blockers: ["current PR evidence unknown"], evidenceRead: "not_read" } } };
-  const shown = listDisplayNext(view) as typeof view;
-  expect(shown.lifecycle.display.next).toBe("PR not read here: ahub sdlc status 128");
-  // the gate fields and blockers are what the gate computed, and every other field is untouched
-  expect(shown.lifecycle.display.blockers).toEqual(["current PR evidence unknown"]);
-  expect(shown.lifecycle.next).toBe("current PR evidence unknown");
-  expect(shown.lifecycle.display.stage).toBe("review");
+test("#2395: the list wording has one source and stays display-only", () => {
+  // bugs:compact-board-mislabels-paged-pr-evidence: hub_task_list rows are NOT rewritten, so a surface that re-derives a code
+  // from display.next (compactBoard's stageCode, which keys on the raw blocker) keeps reading the gate's own text.
+  expect(listNextText("current PR evidence unknown", "not_read", 128)).toBe("PR not read here: ahub sdlc status 128");
   expect(listNextText("current PR evidence unknown", "unavailable", 128)).toBe("PR read failed");
   expect(listNextText("current PR evidence unknown", "observed", 128)).toBe("current PR evidence unknown");
-  // a row with no PR or no spec issue yet, and a view without a display projection, are left as they are
   expect(listNextText("PR identity missing: record the pull request", "not_read", 128)).toBe("no PR yet");
   expect(listNextText("issue identity missing: name one issue", "not_read", 128)).toBe("no spec issue");
-  const noDisplay = { id: 7, lifecycle: { stage: "intent", next: "current PR evidence unknown" } };
-  expect(listDisplayNext(noDisplay)).toEqual(noDisplay);
+  // any other next step is a real one and stays as the gate wrote it
+  expect(listNextText("required check ci: not successful on current head", "not_read", 128)).toBe("required check ci: not successful on current head");
 });
