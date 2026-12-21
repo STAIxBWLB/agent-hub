@@ -169,3 +169,12 @@ test("AC3: a read of the inventory leaves every file unchanged (#2271)", () => {
   jcodeMcpReport(project, home, { allow: ["a"], inheritedHome: true }); jcodeMcpInventory(project, home);
   expect(snapshot()).toBe(before);
 });
+
+test("a file that defines both server maps is unsafe, never an all-clear (#2271 review)", () => {
+  const project = root(), home = root();
+  write(join(home, "mcp.json"), { servers: {}, mcpServers: { hidden: {} } });
+  const report = jcodeMcpReport(project, home);
+  expect(report.clear).toBe(false);
+  expect(jcodeMcpInventory(project, home).unreadable).toEqual(["home"]);
+  expect(report.lines.join()).toContain("not an all-clear");
+});

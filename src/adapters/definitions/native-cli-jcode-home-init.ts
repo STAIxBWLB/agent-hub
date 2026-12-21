@@ -46,9 +46,11 @@ export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle
     lines.push(`  person steps: ${jcodeLoginCommand(home)}  then: cd ${shellQuote(cwd)} && ahub init`);
     lines.push(`  provider and model defaults live in your own config.toml ([provider], [providers.*]); they are not copied, so set them in ${join(home, "config.toml")} or pass --provider-profile`);
   }
-  // #2271 AC2: a clean home does not remove what a project file defines. Read-only; names and origins only.
+  // #2271 AC2: what the target home would keep, and what a project file defines that a clean home does not remove. Read-only; names and origins only.
   const preview = jcodeMcpReport(cwd, home, { allow: config.jcode_mcp_allow ?? [] });
-  for (const line of preview.lines.filter(line => line.startsWith("a clean home") || line.startsWith("unreadable"))) lines.push(`  ${line}`);
+  for (const line of preview.lines) lines.push(`  ${line}`);
+  const planned = Object.keys(plan.servers).filter(name => name !== "agent-hub-jcode");
+  if (!plan.exists && planned.length) lines.push(`  the new home would also carry, copied from your own mcp.json because jcode_mcp_allow names them: ${planned.join(", ")}`);
   return { applicable: true, plan, lines, switchHome };
 }
 
@@ -146,7 +148,10 @@ export function rosterPreflight(peer: string, kind: string, cwd: string, config:
     else out.push({ text: `jcode home ${home} is separate from your own (${own})` });
     const report = jcodeMcpReport(cwd, home, { allow: instance?.jcode_mcp_allow ?? config.jcode_mcp_allow ?? [] });
     const unreadable = report.lines.find(line => line.startsWith("unreadable")), listed = report.lines.filter(line => !line.startsWith("unreadable"));
-    for (const line of listed) out.push({ text: `MCP servers: ${line}`, ...(report.refused.length && line.includes("would load") ? { fix: `remove them from the file named, or allow them by adding "jcode_mcp_allow": [${report.refused.map(name => JSON.stringify(name)).join(", ")}] to ${join(cwd, ".agenthub", "config.local.json")}` } : {}) });
+    const setting = instance?.jcode_mcp_allow !== undefined ? `instances.${peer}.jcode_mcp_allow` : "jcode_mcp_allow";
+    // Category-only guidance: no name, no absolute path, and an addition to the effective list, never a replacement of it.
+    const fix = `remove them from the file named above, or add one deliberately selected name to ${setting} in .agenthub/config.local.json (append to the existing list; it is a name-only preference)`;
+    for (const line of listed) out.push({ text: `MCP servers: ${line}`, ...(report.refused.length && line.includes("would load") ? { fix } : {}) });
     if (unreadable) out.push({ text: unreadable, fix: "fix them in your editor" });
   }
   return out;

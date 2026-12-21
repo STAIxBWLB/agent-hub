@@ -178,7 +178,7 @@ test("AC2: the init preview names a project extra a clean home would not remove,
   expect(extra).toContain("diagnostic preference by name only");
 });
 
-test("AC3: dry-run and the preflight leave files byte-identical and run no helper (#2271)", () => {
+test("AC3: dry-run and the inventory leave files byte-identical and run no helper (#2271)", () => {
   const f = fixture(); stageJcode(f.project);
   const helper = join(f.root, "helper-ran"), shim = join(f.root, "bin"); mkdirSync(shim);
   writeFileSync(join(shim, "jcode"), `#!/bin/sh\ntouch ${helper}\n`, { mode: 0o755 });
@@ -190,4 +190,21 @@ test("AC3: dry-run and the preflight leave files byte-identical and run no helpe
   expect([f.digest(f.own), f.digest(f.project)]).toEqual(before);
   expect(existsSync(f.home)).toBe(false);
   expect(existsSync(helper)).toBe(false);
+});
+
+test("the init preview shows an unallowed helper already in an existing target home, and remediation prints no name or path (#2271 review)", () => {
+  const f = fixture(); stageJcode(f.project);
+  mkdirSync(f.home, { recursive: true });
+  writeFileSync(join(f.home, "mcp.json"), JSON.stringify({ servers: { "agent-hub-jcode": { command: "bun" }, "leftover-helper": { command: "SECRET-CMD" } } }));
+  const dry = f.run(["init", "--dry-run"]);
+  expect(text(dry)).toContain("leftover-helper (mcp.json (JCODE_HOME))");
+  expect(text(dry)).not.toContain("SECRET-CMD");
+  writeFileSync(join(f.project, ".mcp.json"), JSON.stringify({ mcpServers: { "private/name-here": {} } }));
+  const config = loadConfig(f.project);
+  const findings = rosterPreflight("jcode", "jcode", f.project, { ...config, jcode_home: f.home, instances: { extra: { kind: "jcode", jcode_home: f.home, jcode_mcp_allow: [] } } } as typeof config, f.env, f.user);
+  const base = findings.map(finding => `${finding.text} ${finding.fix ?? ""}`).join("\n");
+  expect(base).not.toContain("private/name-here"); expect(base).not.toContain(f.project);
+  expect(base).toContain("append to the existing list");
+  const extra = rosterPreflight("extra", "jcode", f.project, { ...config, jcode_home: f.home, instances: { extra: { kind: "jcode", jcode_home: f.home, jcode_mcp_allow: [] } } } as typeof config, f.env, f.user).map(finding => finding.fix ?? "").join("\n");
+  expect(extra).toContain("instances.extra.jcode_mcp_allow");
 });

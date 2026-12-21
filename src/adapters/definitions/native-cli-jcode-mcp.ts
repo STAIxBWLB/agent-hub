@@ -166,7 +166,8 @@ export function jcodeMcpInventory(cwd: string, home: string): JcodeMcpInventory 
       const doc = readBoundedJson(source.root === "home" ? home : cwd, source.parts);
       if (doc === undefined) continue;
       const servers = object(doc) ? (doc.mcpServers ?? doc.servers) : undefined;
-      if (!object(doc) || (servers !== undefined && !object(servers))) { unreadable.push(source.category); continue; }
+      // Both maps present is the launch reader's own ambiguity refusal: never an all-clear here either.
+      if (!object(doc) || (doc.servers !== undefined && doc.mcpServers !== undefined) || (servers !== undefined && !object(servers))) { unreadable.push(source.category); continue; }
       for (const name of Object.keys(servers ?? {})) if (name !== JCODE_MCP_NAME) found.set(name, [...(found.get(name) ?? []), source.category]);
     } catch { unreadable.push(source.category); }
   }
