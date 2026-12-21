@@ -6560,11 +6560,7 @@ export class Tasks {
     this.mine(task, by, "owner", preEffect);
     if (refresh && (task.state !== refresh.state || task.history.length !== refresh.revision))
       throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(`task #${task.id}: review changed during re-file; retry on current work`);
-    if (preEffect) {
-      if (task.state === "in_review" && !refresh || isClosedTaskState(task.state) && !(task.state === "approved" && refresh)) throw new PreEffectToolRefusal(`task #${task.id} is already ${task.state}`);
-    } else {
-      if (task.state === "in_review" && !refresh || isClosedTaskState(task.state) && !(task.state === "approved" && refresh)) throw new Error(`task #${task.id} is already ${task.state}`);
-    }
+    if (task.state === "in_review" && !refresh || isClosedTaskState(task.state) && !(task.state === "approved" && refresh)) throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(`task #${task.id} is already ${task.state}`);
     if (task.sdlc?.merge?.state === "merged") throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)(`task #${task.id}: PR is merged`);
     this.ready(task, preEffect || (managed ? "completion" : false));
     if (task.state === "proposed" || task.state === "changes_requested") this.acceptanceCapacity(task);
@@ -7153,7 +7149,7 @@ export class Tasks {
     const expected = cleanRefs(refs).commit ?? task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead;
     const read: SdlcGh = (args, timeout, cwd, cap) => {
       guard();
-      if (quietDrift) throw new Error("review readiness unknown: task changed during readback");
+      if (quietDrift) throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)("review readiness unknown: task changed during readback");
       return (this.d.sdlc?.gh ?? sdlcGh)(args, timeout, cwd, cap);
     };
     const evidence: ReviewReadiness = this.isPii(task)
