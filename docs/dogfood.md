@@ -165,6 +165,8 @@ For a planner notice, compare `planningRevision` on a public grooming item with 
 | Failed-delivery cause and status signal (#1178) | source and isolated fixture coverage after validation; active after release and hub upgrade; real-backlog use is not yet recorded here | `ahub queue show` and `queue list --json` expose the fixed public-safe cause (legacy absence stays unknown); `ahub status` names each nonzero unresolved failed count and the peer-specific discard step; resolution removes the count, including retry parents; new journal, bus, output and daemon regressions cover cause privacy and metadata-only counts |
 | Completed-change notices, grouped and superseding (#713) | on after release; accepted tasks only | queued `is done and touches` notices per peer (one per done, not per task and per repeat); `superseded completed-change notice` discards; `ahub queue discard` uses |
 
+For full check selections, `AHUB_CHECK_SHARDS=2` is opt-in during remote development verification (#2399). Compare serial and two-shard wall time, peak runner RSS, and failure count at the same tree and image. Count any owned test processes still running after interruption. The expected count is zero.
+
 ## Review and lifecycle
 
 | Feature | State here | Measured by |
