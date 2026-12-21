@@ -1,6 +1,7 @@
 // #1830 S7: `Board` keeps the task flow (propose, plan, pull, split) and delegates every other domain, including the patch write
 // path `update`, to a sibling module that shares its `BoardStore`. The value types and row parsers live in `board-types.ts`; every
 // name this file exported before is still exported from here.
+import type { ReviewControl } from "./review-stop.ts";
 import type { TaskClass } from "./task-classes.ts";
 import { pageTasks } from "./task-list-page.ts";
 import type { RiskCard } from "./risk-tier.ts";
@@ -582,7 +583,16 @@ export class Board {
   hasPlannerState(): boolean { return this.roadmap.hasPlannerState(); }
   specAcceptanceCandidates(destination: number): { rows: SpecAcceptanceCandidate[]; complete: boolean } { return this.taskUpdate.specAcceptanceCandidates(destination); }
   updateWithSpecAcceptance(carry: SpecAcceptanceCommit, authority: typeof HOST_SPEC_ACCEPTANCE_CARRY, ...args: Parameters<Board["update"]>): Task { return this.taskUpdate.updateWithSpecAcceptance(carry, authority, ...args); }
-  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: Pick<HistoryEntry, "personStep" | "personStepSubject" | "invocation" | "plannerReason" | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "decline" | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "reviewContext" | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria" | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture" | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass" | keyof ReviewerHistory> = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION): Task { return this.taskUpdate.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority); }
+  /** A synchronous ledger decision and the verdict become visible together to board observers. */
+  reviewTransition(write: () => Task): Task {
+    return this.atomic(() => {
+      const saved = write();
+      for (const change of this.pendingChanges ?? []) if (change.task.id === saved.id) change.task = saved;
+      return saved;
+    });
+  }
+
+  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: Pick<HistoryEntry, "hold" | "personStep" | "personStepSubject" | "invocation" | "plannerReason" | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "decline" | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "reviewContext" | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria" | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture" | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass" | keyof ReviewerHistory> = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION, control?: ReviewControl): Task { return this.taskUpdate.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority, control); }
   statusTasks(): Pick<Task, "id" | "state" | "owner" | "reviewer">[] { return this.status.statusTasks(); }
   peerTaskSignals(peer: string): Pick<Task, "state" | "signals">[] { return this.status.peerTaskSignals(peer); }
   taskPrivacySignals(ids: readonly number[]): Pick<Task, "id" | "signals">[] { return this.status.taskPrivacySignals(ids); }

@@ -14,6 +14,8 @@ import { CodexPeer } from "../src/adapters/codex-appserver.ts";
 import { definitionOf } from "../src/adapters/registry.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { renderHeldHint } from "../src/hub/delivery-hints.ts";
+import { renderStatus } from "../src/cli/output.ts";
+import { attachWatch } from "../src/cli/watch.ts";
 
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -28,7 +30,7 @@ function ports<T extends PeerAdapter>(peer: T, values: Record<string, unknown>):
   for (const [key, value] of Object.entries(values)) Object.defineProperty(peer, key, { configurable: true, value });
   return peer;
 }
-async function fixture(peer: PeerAdapter, genericAcp = false) {
+async function fixture(peer: PeerAdapter, genericAcp = false, patch: Record<string, unknown> = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-lifecycle-ports-"));
   mkdirSync(join(cwd, ".agenthub"));
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
@@ -36,7 +38,7 @@ async function fixture(peer: PeerAdapter, genericAcp = false) {
       ...(genericAcp ? { adapters: { fixture: { transport: "acp" as const, command: "fixture-never-started", args: [], displayName: "Fixture", roles: ["implementer"] } } } : {}),
       memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false },
       snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false },
-      approvals: { ...DEFAULT_CONFIG.approvals, notify: false } };
+      approvals: { ...DEFAULT_CONFIG.approvals, notify: false }, ...patch };
   writeFileSync(join(cwd, ".agenthub", "config.json"), JSON.stringify(config));
   const daemon = await startDaemon({ cwd, stateDir: join(cwd, "state"), controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config });
   cleanup.push(() => daemon.stop());
@@ -181,4 +183,47 @@ session:{idField:"sessionId",currentId:peer=>peer.sessionId},turnEnd:"adapter",c
   expect(started.ok).toBe(false); expect(started.error).toContain("ACP factory did not return its bound native transport");
   expect(existsSync(marker)).toBe(false);
   expect(daemon.bus.peers.has("fixture")).toBe(false);
+});
+
+const spans = (rows: { text: string }[][]) => rows.map(row => row.map(span => span.text).join("")).join("\n");
+
+test("#2339 AC1/AC2 case 1: a Kimi in its own TUI states the unmanaged declaration, never a generated grant, in text and JSON", async () => {
+  const peer = ports(new PlainPeer("kimi"), { pullOnly: true, form: undefined, permissionModeState: "never-ask" }), f = await fixture(peer);
+  const status = (await f.client.request({ t: "status" })).status;
+  expect(status.peers.kimi).toMatchObject({ permissionMode: "unmanaged", permissionSource: "permission.unmanagedForms (tui)",
+    permissionSandbox: "none", permissionNote: definitionOf("kimi")!.permission.unmanagedStatusNote });
+  const text = spans(renderStatus(status, 120, Date.now(), true));
+  expect(text).toContain(definitionOf("kimi")!.permission.unmanagedStatusNote!);
+  expect(text).toContain("no hub sandbox; from permission.unmanagedForms");
+  // The declaration's own never-ask grant belongs to a form this peer does not run, so the view never shows it.
+  expect(text).not.toContain("Kimi's auto mode");
+  // The hub's configured mode is never stated for that form, in the row or in the text view's MODE column.
+  expect(text).not.toMatch(/never-ask/);
+});
+
+
+test("#2339 AC2 case 2: a declared headless Kimi instance shows its own start form's grant, not the TUI note", async () => {
+  const peer = ports(new PlainPeer("kimi"), { pullOnly: true, permissionModeState: "never-ask" }), f = await fixture(peer, false, { peers: { kimi: { start_mode: "headless" } } });
+  const row = (await f.client.request({ t: "status" })).status.peers.kimi;
+  expect(row).toMatchObject({ permissionMode: "never-ask", permissionSource: "permission.grants.never-ask", permissionSandbox: "none",
+    permissionNote: "Kimi's auto mode: nothing asks" });
+  expect(row.permissionNote).not.toBe(definitionOf("kimi")!.permission.unmanagedStatusNote);
+  expect(spans(renderStatus({ peers: { kimi: row } }, 120, Date.now(), true))).not.toContain(definitionOf("kimi")!.permission.unmanagedStatusNote!);
+});
+
+test("#2339 AC3: status and watch read the row they already ask for and change no permission, process or delivery", async () => {
+  // Kimi's declaration refuses watch in its TUI form, so the watch half of the view is read on its declared headless form.
+  const peer = ports(new PlainPeer("kimi"), { permissionModeState: "never-ask" }),
+    f = await fixture(peer, false, { peers: { kimi: { start_mode: "headless" } } });
+  f.daemon.bus.publish(newEnvelope("user", "held fixture", { to: ["kimi"] }));
+  for (let i = 0; i < 100 && !f.daemon.bus.queueList("kimi").some(row => row.state === "needs_review"); i++) await Bun.sleep(5);
+  const before = { queue: JSON.stringify(f.daemon.bus.queueList("kimi")), state: peer.state, stops: peer.stops.length };
+  const status = (await f.client.request({ t: "status" })).status;
+  const written: string[] = [], asked: string[] = [];
+  const watcher = { request: async (msg: Record<string, unknown>) => { asked.push(String(msg.t)); return f.client.request(msg); }, onPush(_msg: any) {}, onClose(_code: number, _reason: string) {}, close() {} };
+  await attachWatch(watcher, "kimi", line => written.push(line), { columns: () => 120, color: false, noThoughts: true });
+  expect(asked).toEqual(["watch", "status"]);
+  expect(written.join("\n")).toContain("permission Kimi's auto mode: nothing asks; no hub sandbox; from permission.grants.never-ask");
+  expect({ queue: JSON.stringify(f.daemon.bus.queueList("kimi")), state: peer.state, stops: peer.stops.length }).toEqual(before);
+  expect(status.peers.kimi.permissionMode).toBe("never-ask");
 });

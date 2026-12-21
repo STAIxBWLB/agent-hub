@@ -1,5 +1,6 @@
 // #1830 S7: the board's value types, row parsers and store port, moved out of `board.ts` so each domain module and `Board` share
 // one declaration of them. `board.ts` re-exports every name it exported before, so importers of `board.ts` are unchanged.
+import type { ReviewHistory } from "./review-stop.ts";
 import { ALL_PLAN_KEYS, type TaskClass } from "./task-classes.ts";
 import { GUIDANCE_HASH_HEX_LENGTH } from "./guidance-variants.ts";
 import { EXECUTION_LINK_LIMITS, EXECUTION_LINK_TURN_BYTES } from "./execution-links.ts";
@@ -309,13 +310,15 @@ export interface DeclineRecord {
 }
 export type InvocationHistory = Pick<InvocationRow, "id" | "caller" | "target" | "capability" | "digest" | "class" | "approval" | "argsSha256" | "outcome">;
 
-export interface HistoryEntry {
+export interface HistoryEntry extends ReviewHistory {
   /** Reviewer-less submission that also completed the task. */
   approvedOnDone?: true;
   /** Host-owned attribution for person-only SDLC steps. */
   personStep?: { instructed: true };
   /** Bounded host-generated identity only, never caller text. */
   personStepSubject?: { kind: string; id: string };
+  /** First observation of a build-entry hold, with no issue or caller text. */
+  hold?: Pick<import("./build-entry.ts").EntryHold, "code">;
   instructed?: true;
   instructedPeer?: string;
   instructionReceipt?: string;

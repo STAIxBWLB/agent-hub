@@ -21,6 +21,7 @@ interface BacklogHost {
   backfillIssueLinks: Tasks["backfillIssueLinks"];
   readonly excluded: Tasks["excluded"];
   explicitQueueAssignment: Tasks["explicitQueueAssignment"];
+  entryBlocked: Tasks["entryBlocked"];
   fillPick: Tasks["fillPick"];
   fillSlot: Tasks["fillSlot"];
   autoBacklogOwner: Tasks["autoBacklogOwner"];
@@ -134,7 +135,7 @@ export class BacklogDomain {
         }
         for (const id of change.ready) {
           const card = this.d.board.get(id);
-          if (card?.state === "backlog" && this.host.taskPlanner(card).includes(planner) && !this.host.waitsFor(card).length && !plannedStartPending(card, now)) lines.push(`backlog_ready: #${id}`);
+          if (card?.state === "backlog" && this.host.taskPlanner(card).includes(planner) && !this.host.waitsFor(card).length && !plannedStartPending(card, now) && !this.host.entryBlocked(card)) lines.push(`backlog_ready: #${id}`);
           else change.ready.delete(id);
         }
         for (const id of change.owned) {
@@ -167,7 +168,7 @@ export class BacklogDomain {
 
   private unreservedReady(card: Task): boolean {
     return card.state === "backlog" && !card.owner && !card.reserved && !!this.autoPullPlanner(card)
-      && !this.host.isPii(card) && !this.host.personUnassigned(card)
+      && !this.host.isPii(card) && !this.host.personUnassigned(card) && !this.host.entryBlocked(card)
       && !card.pinned && !card.needsPerson && !card.draft && taskCanPlan(card) && !this.host.waitsFor(card).length
       && !plannedStartPending(card, this.d.now?.() ?? Date.now())
       && (card.release == null || ["planning", "active"].includes(this.d.board.release(card.release)?.state ?? ""));
@@ -309,6 +310,8 @@ export class BacklogDomain {
           return !!competing && (competing.rank < order.rank || competing.rank === order.rank && competing.id < order.id);
         })) throw new PreEffectToolRefusal("a person's P0 backlog order is retained");
       }
+      // refusal:by-design world-action: build entry needs a recorded spec and the current planning evidence before an automatic pull
+      if (by === HUB && this.host.entryBlocked(task)) throw new PreEffectToolRefusal("build entry changed during automatic pull");
       const manualCapacityPeer = by !== HUB && task.reserved ? task.reserved : undefined;
       if (task.reserved && this.host.excluded(task, manualCapacityPeer).includes(task.reserved)) throw new PreEffectToolRefusal(this.host.plannerRefusal(task));
       const assignment = this.host.plannerAssignment(task, !!task.reserved, this.d.routing(), queueAssignment ? "owner" : undefined, undefined, manualCapacityPeer);
@@ -594,6 +597,8 @@ export class BacklogDomain {
     const blockers: { task: number; code: string }[] = this.d.board.stalls().filter(stall => stall.cause.kind !== "no-writes" || currentNoWrites.has(stall.task)).map(stall => ({ task: stall.task, code: stall.cause.code }));
     const health = this.host.health(), states = this.host.states(), routing = this.d.routing(), hostBlocks = this.d.plannerBlocks?.() ?? {};
     for (const task of visible.filter(task => !isClosedTaskState(task.state)).slice(0, 500)) {
+      const hold = !task.owner && (task.state === "proposed" || task.state === "backlog") && this.host.entryBlocked(task);
+      if (hold) blockers.push({ task: task.id, code: hold.code });
       const owner = task.owner ?? task.reserved;
       if (owner) for (const code of peerEntry(hostBlocks, owner) ?? []) blockers.push({ task: task.id, code });
       const result = assign(task.state === "backlog" ? { ...task, state: "proposed" } : task, states, routing, { ...health, waitsFor: this.host.waitsFor(task), ...(owner ? { candidates: [owner], namedOwner: owner } : {}) });

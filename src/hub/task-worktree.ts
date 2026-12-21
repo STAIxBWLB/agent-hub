@@ -45,6 +45,8 @@ export interface TaskWorktreePort {
   available(): TaskWorktreeAvailability;
   create(input: { peer: PeerId; task: number }): TaskWorktreeResult;
   describe(peer: PeerId, task: number): Pick<TaskWorktreeEntry, "path" | "branch" | "base"> | undefined;
+  /** Escalation needs to distinguish an empty registration from an unreadable registry. */
+  registration?(task: number): "held" | "absent" | "unknown";
   prepareDependencies?(input: { peer: PeerId; task: number; current: () => boolean }): Promise<void>;
   preparesDependencies?(peer: PeerId): boolean;
   dependencyState?(peer: PeerId, task: number): DependencyPreparation | undefined;
@@ -329,6 +331,18 @@ export class TaskWorktrees implements TaskWorktreePort {
     if (exact.length !== 1) return undefined;
     const sha = exact[0]![0] ?? "";
     return SHA.test(sha) ? sha : undefined;
+  }
+
+  registration(task: number): "held" | "absent" | "unknown" {
+    try {
+      const records = this.readRecords();
+      if (!records || typeof records !== "object" || Array.isArray(records)) return "unknown";
+      for (const [key, row] of Object.entries(records)) {
+        if (key !== this.key(row.peer, row.task)) return "unknown";
+        if (row.task === task) return "held";
+      }
+      return "absent";
+    } catch { return "unknown"; }
   }
 
   describe(peer: PeerId, task: number): Pick<TaskWorktreeEntry, "path" | "branch" | "base"> | undefined {
