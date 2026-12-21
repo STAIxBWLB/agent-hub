@@ -1022,18 +1022,41 @@ export type EvidenceRead = "not_read" | "unavailable" | "observed";
  */
 // used-by: test/board-compact.test.ts
 export function listNext(next: string, evidenceRead?: EvidenceRead, id?: number, compact = false): string {
-  if (next.startsWith("PR identity missing")) return "no PR yet";
-  if (next.startsWith("issue identity missing")) return "no spec issue";
+  // terse only where a table clips the cell; the wrapped rows and the console's next line keep the words
+  if (next.startsWith("PR identity missing")) return compact ? "no PR" : "no PR yet";
+  if (next.startsWith("issue identity missing")) return compact ? "no issue" : "no spec issue";
   if (!next.startsWith("current PR evidence unknown") || evidenceRead === "observed") return next;
   if (evidenceRead === "unavailable") return compact ? "PR failed" : "PR read failed";
   if (compact) return "PR unread";
   return id === undefined ? "PR not read here" : `PR not read here: ahub sdlc status ${id}`;
 }
 /**
- * One span per column of a panel row; zero counters and unknown values read `-`. `wide` says the caller gives the row the whole
- * width, as `ahub board --full` and a piped board do by wrapping it; without it a table clips each cell to its column.
+ * #2395: the stage cell's text. Where a table clips the cell the read label has to survive the narrowest column, so the base and
+ * entry/exit detail gives way first and then a long stage name is shortened with an ellipsis; a wrapped row keeps all of it.
  */
-export function cells(s: ConsoleState, row: any, selected: boolean, now: number, stages?: Map<number, ProgressStage>, wide = false): Span[] {
+function stageCellText(meter: string, row: any, wide: boolean, room: number): string {
+  const lifecycle = row.lifecycle, name = String(lifecycle.display?.stage ?? lifecycle.stage);
+  const label = listNext(String(lifecycle.display?.next ?? lifecycle.next ?? ""), lifecycle.display?.evidenceRead, row.id, !wide);
+  const lead = `${lifecycle.workflow ? lifecycle.workflow + " " : ""}${wide ? "SDLC " : ""}`;
+  const detail = lifecycle.definition && (!lifecycle.display || lifecycle.display.actor)
+    ? ` (base ${lifecycle.definition.base}) / next: ${lifecycle.display ? lifecycle.display.actor ?? "none" : lifecycle.actor} / entry: ${lifecycle.entry?.length ? "blocked" : "ready"} / exit: ${lifecycle.exit?.length ? "blocked" : "ready"}`
+    : "";
+  const head = `${meter} ${lead}${name}`, withDetail = `${head}${detail}`, plain = `${head}: ${label}`, full = `${withDetail}: ${label}`;
+  if (wide || Bun.stringWidth(full) <= room) return full;
+  // a column wide enough to show the base and readiness detail keeps it, exactly as it always has, and clips its own tail
+  if (detail && Bun.stringWidth(withDetail) <= room) return full;
+  // otherwise the read label is what has to be readable, so the detail goes and a long stage name is shortened for it
+  if (Bun.stringWidth(plain) <= room) return plain;
+  const units = [...name], fixed = Bun.stringWidth(`${meter} ${lead}…: ${label}`);
+  const keep = Math.max(0, room - fixed), cut = units.slice(0, keep).join("");
+  return `${meter} ${lead}${cut}${cut.length < units.length ? "…" : ""}: ${label}`;
+}
+/**
+ * One span per column of a panel row; zero counters and unknown values read `-`. `wide` says the caller gives the row the whole
+ * width, as `ahub board --full` and a piped board do by wrapping it; without it a table clips each cell to its column, and
+ * `columns` is the width it may use.
+ */
+export function cells(s: ConsoleState, row: any, selected: boolean, now: number, stages?: Map<number, ProgressStage>, wide = false, columns?: number): Span[] {
   const id = (text: unknown, tone: Tone | undefined) => span(text, tone && (selected ? "strong" : tone));
   if (s.panel === 8) return [id(row.name, "info"), span(row.link ?? "unknown", row.link ? stateTone(row.link) : "muted"),
     span(row.memberCount === null ? "unknown" : String(row.memberCount), row.memberCount === null ? "muted" : undefined),
@@ -1076,7 +1099,7 @@ export function cells(s: ConsoleState, row: any, selected: boolean, now: number,
     const stage = stages?.get(row.id);
     const meter = stage?.cancelled ? "[----] cancelled" : stage ? "[" + "#".repeat(stage.stage - (stage.changes ? 1 : 0)) + (stage.changes ? "!" : "") + "-".repeat(4 - stage.stage) + "]" : "[----]";
     return [id(`#${row.id}`, "info"), span(`${row.state}${s.attentionFacts?.some(fact => fact.kind === "stall" && fact.id === row.id) ? " stalled" : ""}${failed && row.state !== last.event ? ` ${last.event}` : ""}${row.ready ? " ready" : ""}${stage?.waiting ? " waiting" : ""}`, failed ? "failure" : row.ready || stage?.waiting ? "attention" : stateTone(row.state)),
-      span(row.owner ?? "-"), span(row.reviewer ?? "-"), span(row.profileClass ? `${row.profileClass} (base ${row.class})` : row.class ?? "-"), span(typeof at === "number" ? duration(now - at) : "-", "muted"), span(row.title), span(row.lifecycle ? `${meter} ${row.lifecycle.workflow ? row.lifecycle.workflow + " " : ""}${wide ? "SDLC " : ""}${row.lifecycle.display?.stage ?? row.lifecycle.stage}${row.lifecycle.definition && (!row.lifecycle.display || row.lifecycle.display.actor) ? ` (base ${row.lifecycle.definition.base}) / next: ${row.lifecycle.display ? row.lifecycle.display.actor ?? "none" : row.lifecycle.actor} / entry: ${row.lifecycle.entry?.length ? "blocked" : "ready"} / exit: ${row.lifecycle.exit?.length ? "blocked" : "ready"}` : ""}: ${listNext(String(row.lifecycle.display?.next ?? row.lifecycle.next ?? ""), row.lifecycle.display?.evidenceRead, row.id, !wide)}` : meter, stage?.cancelled ? "muted" : stage?.changes ? "failure" : stateTone(row.state))];
+      span(row.owner ?? "-"), span(row.reviewer ?? "-"), span(row.profileClass ? `${row.profileClass} (base ${row.class})` : row.class ?? "-"), span(typeof at === "number" ? duration(now - at) : "-", "muted"), span(row.title), span(row.lifecycle ? stageCellText(meter, row, wide, Math.max(24, Math.floor((columns ?? 80) / 3))) : meter, stage?.cancelled ? "muted" : stage?.changes ? "failure" : stateTone(row.state))];
   }
   if (s.panel === 6) return [span(row.group), span(row.key, selected ? "strong" : "info"), span(settingValueText(row.value)), span(row.source), span(`${row.applies}${row.pending !== undefined ? ` (file ${settingValueText(row.fileValue)})` : ""}`, row.pending !== undefined ? "attention" : undefined)];
   if (s.panel === 4) return [id(row.id, "info"), span(row.peer), span(row.rostered === false ? `${row.state} off roster` : row.state, stateTone(row.state)), span(row.revision ?? "-"), span(typeof row.createdAt === "number" ? duration(now - row.createdAt) : "-", "muted")];
@@ -1364,7 +1387,7 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
     const selectedNext = stageNextText(selectedTask);
     const nextLines = s.panel === 3 && selectedNext.includes("ahub sdlc status") ? fieldLines([["next", selectedNext]], columns, now).flat() : [];
     const stages = new Map(progress.stages.map(stage => [stage.id, stage]));
-    const cellRows = head ? data.map((row, i) => cells(s, row, i === at, now, stages)) : [];
+    const cellRows = head ? data.map((row, i) => cells(s, row, i === at, now, stages, false, columns)) : [];
     const rowsOf = head ? s.panel === 7 ? optionalTable(head, cellRows, columns, USAGE_DROP) : s.panel === 1 ? optionalTable(head, cellRows, columns) : s.panel === 3 && s.backlogView ? optionalTable(head, cellRows, columns, ["AGE", "CLASS", "DEPS", "PRI"]) : table(head, cellRows, columns) : undefined;
     if (s.panel === 6) {
       const row = selectedPanelRow(s);
