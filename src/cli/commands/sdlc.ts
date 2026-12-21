@@ -295,7 +295,12 @@ export async function run(context: CommandContext, receiptOutput?: SdlcReceiptOu
         const reply = await hub.request({ t: "sdlc", op: "accept", id, issue, ...(repo ? { repo } : {}) }, 30_000);
         if (!reply.ok) fail(reply.error);
         // #1658 AC6: the line names the read-back state read before the acceptance; the acceptance proceeds in every state.
-        receipt("Accept spec", ...(reply.readback ? [reply.readback] : []),
+        if (reply.unchanged === true) {
+          const acceptedAt = Number.isSafeInteger(reply.acceptedAt) && reply.acceptedAt > 0 && reply.acceptedAt <= 8_640_000_000_000_000 ? new Date(reply.acceptedAt).toISOString() : undefined;
+          receipt("Accept spec", ...(reply.readback ? [reply.readback] : []),
+            `task #${id}: spec issue #${issue} already accepted at body edit ${reply.acceptance?.lastEditedAt ?? "never"}; nothing recorded`,
+            ...(acceptedAt ? [`original acceptance at ${acceptedAt}${reply.acceptedBy ? ` by ${reply.acceptedBy}` : ""}`] : []));
+        } else receipt("Accept spec", ...(reply.readback ? [reply.readback] : []),
           `task #${id}: spec issue #${issue} accepted at body edit ${reply.acceptance?.lastEditedAt ?? "never"}`);
       } finally { hub.close(); }
       return;

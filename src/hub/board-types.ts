@@ -317,6 +317,8 @@ export interface HistoryEntry extends ReviewHistory {
   personStep?: { instructed: true };
   /** Bounded host-generated identity only, never caller text. */
   personStepSubject?: { kind: string; id: string };
+  /** First observation of a build-entry hold, with no issue or caller text. */
+  hold?: Pick<import("./build-entry.ts").EntryHold, "code">;
   instructed?: true;
   instructedPeer?: string;
   instructionReceipt?: string;

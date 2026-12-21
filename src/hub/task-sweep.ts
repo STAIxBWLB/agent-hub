@@ -1,4 +1,5 @@
 import type { Task } from "./board.ts";
+import { entryHold, heldEntry } from "./build-entry.ts";
 import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 
 /** A sweep may yield while delivering an earlier offer from the same board snapshot. */
@@ -63,10 +64,10 @@ export interface OfflineEpisode {
 }
 
 /** Pure time/kind ladder; Tasks decides whether the responsible peer is available. */
-export function nextSweep(task: Task, config: TaskSweepConfig, now: number, ready = true, questionWait?: { open: boolean; settled?: number }, ownerOffline?: OfflineEpisode): SweepRecord | undefined {
+export function nextSweep(task: Task, config: TaskSweepConfig, now: number, ready = true, questionWait?: { open: boolean; settled?: number }, ownerOffline?: OfflineEpisode, personHold = heldEntry(task) === "spec-unaccepted" && entryHold(task)?.actor === "person"): SweepRecord | undefined {
   if (!config.enabled || !Number.isFinite(now)) return undefined;
   // #1176: a person-run leg waits on the person, so no idle step ever escalates it to an agent.
-  if (task.needsPerson) return undefined;
+  if (task.needsPerson || personHold) return undefined;
   const kind = task.state === "proposed" && task.owner ? "unaccepted-assignment"
     : task.state === "in_progress" && task.owner ? "idle-owner"
       : task.state === "in_review" && task.reviewer ? "review-pending" : task.state === "proposed" && !task.owner && !task.reviewer && ready ? "ready-unassigned" : undefined;
@@ -165,7 +166,7 @@ interface PlannerGroomingOptions {
   acceptedIssues?: ReadonlyMap<number, { repo: string; issue: number; lastEditedAt: string | null }>;
 }
 const GROOMING_TASK_LIMIT = 500, GROOMING_ITEM_LIMIT = 256;
-const GROOMING_CODES = new Set(["tests", "spec", "roster", "pull-only", "not-attached", "excluded", "owner-admission", "offline", "paused", "failing", "pii", "policy", "cancelled", "unavailable", "runner", "approvals", "quota", "dependency", "no-writes"]);
+const GROOMING_CODES = new Set(["spec-unrecorded", "spec-unaccepted", "plan-unreviewed", "tests", "spec", "roster", "pull-only", "not-attached", "excluded", "owner-admission", "offline", "paused", "failing", "pii", "policy", "cancelled", "unavailable", "runner", "approvals", "quota", "dependency", "no-writes"]);
 const groomingRepo = (value: unknown): string | undefined => {
   if (typeof value !== "string") return undefined;
   if (value.startsWith("path:/") && value.length <= 4096 && !/\p{Cc}/u.test(value)) return value;

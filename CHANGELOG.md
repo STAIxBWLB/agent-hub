@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Repeating spec acceptance on an unchanged issue preserves the original receipt. In enforce mode, automatic offers wait for the spec, and the idle sweep stays quiet while the person decides (Refs #2305).
 - `ahub doctor` and the `ahub restart`/`ahub upgrade` plan now shape-check only the Orca terminal rows the recovery acts on: a disconnected pane, and a row whose worktree is another project's, no longer refuses this project's upgrade, while a connected row of this project (or one whose project cannot be told) still names its missing field (hub task 1704, Refs #2353).
 - Managed completion receipts keep CI and dependency blockers visible. If the local model fails after a completion that may have committed, the delivery waits for review (Refs #2295).
 - Under `github_review = "arev"`, `ahub sdlc status` now evaluates the AREV substitution at the PR's current head before any hub verdict, and an authorized override verdict on a proven draft is deferred past the missing GitHub approval as it is by default. (Refs #2391).

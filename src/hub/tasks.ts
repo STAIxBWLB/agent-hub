@@ -16,7 +16,8 @@ import { type ReadyToClose, type TreeRollup, type UnplacedResult } from "./roadm
 import { type PublishPlanPart } from "./roadmap-decompose.ts";
 import { type GuidanceProbeStore } from "./guidance-probe-store.ts";
 import { type ProbeStoredState, type ProbeSlot, type GuidanceProbeFakePorts, type ProbeWorkerFramePreparer } from "./guidance-probes.ts";
-import { buildEntryDiagnostic, planRevisionChanged } from "./build-entry.ts";
+import { buildEntryDiagnostic, entryHold, heldEntry, planRevisionChanged, type EntryHold } from "./build-entry.ts";
+import { EntryHolds } from "./tasks-entry.ts";
 import type { JournalDelivery } from "./delivery-journal.ts";
 import { inventoryBinding, parseSynthesisManifest, synthesisManifestHash, type SynthesisManifestV1, type SynthesisCurrent, type SynthesisReadiness } from "./synthesis-readiness.ts";
 import { parseEvidenceRecord, parseEvidenceLink, evidenceLinkId, evidenceLinkCanonical, type EvidenceRecordInput, type EvidenceReceipt, type EvidenceLinkV1 } from "./research-evidence.ts";
@@ -127,7 +128,7 @@ import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { ADAPTERS, definitionOf, familyOf, type ProjectAdapterCatalog } from "../adapters/registry.ts";
 import { nextSweep, ownerPinnedUntil, plannedStartPending, sweepRowCurrent, taskSweepConfig, taskWait, TASK_WAIT_MAX_MS, TASK_WAIT_REASON_MAX, type TaskSweepConfig, type SweepRecord, type OfflineEpisode } from "./task-sweep.ts";
 import { CiWatchers, pollCi, type CiOutcome, type CiRetryDecision, type CiShardRetry, type CiSnapshot, type CiWatch } from "./ci-watch.ts";
-import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcReceipt, type SdlcStatus, type SpecEdit, type SpecState } from "./sdlc.ts";
+import { acceptedSpecEdit, linkedReceipt, requiredCheckNames, openPrFor, readPrCostHistory, readReviewReadiness, reviewReadinessFromEvidence, type PrEvidence, type ReviewReadiness, readPlanIssueMetadata, canonicalStage, checklistOf, readSdlcPr, readSdlcPrHead, readSpecEdit, sdlcConfig, sdlcReceipt, sdlcStatus, specState, stageDefinition, lifecycleStage, type SdlcConfig, type MergeRecord, type ReadbackMergeRecord, sdlcGh, type SdlcGh, type SdlcReceipt, type SdlcStatus, type SpecState } from "./sdlc.ts";
 import { lifecycleDisplay } from "./lifecycle-display.ts";
 import { SkillObserver } from "./skill-observer.ts";
 import { parseSpecReadbackReport, type ReadbackView, type SpecReadbackReport } from "./spec-readback.ts";
@@ -649,6 +650,7 @@ export class Tasks {
   private readonly guidance: GuidanceDomain;
   private readonly experiment: ExperimentDomain;
   private readonly backlog: BacklogDomain;
+  private readonly entries: EntryHolds;
   private readonly release: ReleaseDomain;
   private readonly audit: AuditDomain;
   private readonly handoff: HandoffDomain;
@@ -801,7 +803,22 @@ export class Tasks {
       signalsFor: (...args) => host.signalsFor(...args),
       undelivered: error => error instanceof AssignmentUndeliveredError ? error.task : undefined,
     });
+    this.entries = new EntryHolds(d, {
+      enqueue: run => this.enqueueAutoPull(run),
+      blocked: task => this.entryBlocked(task),
+      park: (task, hold) => this.parkEntry(task, hold),
+      eligible: task => this.specGated(task) && !this.isPii(task) && !this.personUnassigned(task) && !this.waitsFor(task).length
+        && (task.state !== "backlog" || taskCanPlan(task))
+        && (task.release == null || ["planning", "active"].includes(d.board.release(task.release)?.state ?? "")),
+      wake: async task => {
+        if (task.state === "proposed") await this.offerReady(task, "build entry released");
+        // Unreserved cards already have a serialized post-commit trigger in BacklogDomain.
+        else if (task.reserved && this.autoPullAdmitted() && this.topReservedReady(task.reserved, undefined, true)?.id === task.id)
+          await this.backlog.autoPull(task.reserved, "build entry released");
+      },
+    });
     this.backlog = new BacklogDomain(d, {
+      entryBlocked: task => this.entryBlocked(task),
       assignOwner: (...args) => this.assignOwner(...args),
       backfillIssueLinks: (...args) => this.backfillIssueLinks(...args),
       get excluded() { return host.excluded; },
@@ -928,7 +945,10 @@ export class Tasks {
     });
     d.board.trackPlanRevisions = () => (d.sdlc?.config().mode ?? "off") !== "off";
     this.repositories = new TaskRepositories(d.cwd, d.repository);
-    d.board.onTaskCommitted = (task, previous) => this.backlog.observeReadiness(task, previous);
+    d.board.onTaskCommitted = (task, previous) => {
+      this.backlog.observeReadiness(task, previous);
+      if (task.history.at(-1)?.event !== "ready held") this.entries.observe(task, previous);
+    };
     d.board.proposalPlanner = task => this.proposalPlanner(task);
     for (const task of d.board.list()) this.warmRepository(task);
     if (d.coordination) {
@@ -958,6 +978,7 @@ export class Tasks {
       this.autoPullAttached.delete(peer);
       if (d.bus.stateOf(peer) === "idle") {
         this.retryEscalations(peer);
+        if (this.autoPullAdmitted()) this.entries.scan();
         this.backlog.autoPullForAttachment(peer);
       }
     };
@@ -975,6 +996,7 @@ export class Tasks {
         const capacityRestored = this.capacityBackoff.delete(e.peer);
         this.retryEscalations(e.peer);
         if (!this.autoPullAttached.has(e.peer)) {
+          if (this.autoPullAdmitted()) this.entries.scan();
           this.backlog.autoPullForAttachment(e.peer);
         } else if (this.backlog.unreservedPick(e.peer) || (capacityRestored && this.d.autoPull?.() === true
           && (this.topReservedReady(e.peer, undefined, true) || this.fillPick(e.peer)))) {
@@ -1078,7 +1100,7 @@ export class Tasks {
         if (detached && !sweepRowCurrent(task, this.d.board.get(task.id))) continue;
         const offline = detached ? this.ownerOffline.get(owner) ?? { since: now, observed: false } : undefined;
         if (detached && offline) this.ownerOffline.set(owner, offline);
-        const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait, offline);
+        const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait, offline, this.entryBlocked(task)?.actor === "person" && task.state === "proposed");
         if (!finding || this.waitsFor(task).length || this.isChecking(task.id) || this.silentFor(task.id)) continue;
         // Keep the two reminders. A detached accepted owner goes straight to step three below.
         if (protectedOwner && (finding.step === 3 || detached && finding.kind === "idle-owner")) continue;
@@ -2286,7 +2308,7 @@ export class Tasks {
   private topReservedReady(peer: PeerId, planner?: PeerId, pullable = false): Task | undefined {
     const now = this.d.now?.() ?? Date.now();
     return this.d.board.list().filter(card => (pullable ? card.state === "backlog" : ["backlog", "proposed"].includes(card.state)) && !card.owner && card.reserved === peer
-      && (planner === undefined || this.taskPlanner(card).includes(planner)) && !plannedStartPending(card, now) && !(pullable && this.isPii(card)) && !card.pinned && !card.needsPerson && !card.draft && taskCanPlan(card) && !this.waitsFor(card).length && !this.excluded(card).includes(peer)
+      && (planner === undefined || this.taskPlanner(card).includes(planner)) && !plannedStartPending(card, now) && !(pullable && this.isPii(card)) && !card.pinned && !card.needsPerson && !card.draft && taskCanPlan(card) && !this.waitsFor(card).length && !this.excluded(card).includes(peer) && !this.entryBlocked(card)
       && (card.release == null || ["planning", "active"].includes(this.d.board.release(card.release)?.state ?? ""))).sort(this.readyOrder)[0];
   }
   /**
@@ -2332,7 +2354,7 @@ export class Tasks {
     if (task.state !== "proposed" || task.owner || (!mine && (this.offered.has(task.id) || this.readyInFlight.has(task.id))) || (task.reserved && task.reserved !== peer)) return false;
     if (task.pinned || task.draft || task.needsPerson || this.isPii(task) || this.personUnassigned(task) || plannedStartPending(task, now) || this.waitsFor(task).length) return false;
     if (task.release != null && !["planning", "active"].includes(this.d.board.release(task.release)?.state ?? "")) return false;
-    if (this.excluded(task).includes(peer)) return false;
+    if (this.excluded(task).includes(peer) || this.entryBlocked(task)) return false;
     // `candidates: [peer]` replaces the class's peer list inside assign(), so the class list is checked here: a freed slot never takes a class routing keeps the peer out of. A class with no entry offers nothing.
     const weights = this.weights(task.class, task);
     if (!expandClassPeers(classPolicy(routing, task.class)?.peers ?? [], this.states(), weights).includes(peer)) return false;
@@ -2350,7 +2372,7 @@ export class Tasks {
     try {
       const fresh = this.d.board.get(pick.id);
       if (!fresh || !this.autoPullAdmitted() || !this.fillEligible(fresh, peer, this.d.routing(), this.d.now?.() ?? Date.now(), true)) return;
-      const ready = fresh.history.at(-1)?.event === "ready" ? fresh : this.d.board.update(fresh.id, HUB, "ready", {}, `auto_pull: ${cause} for ${peer}`);
+      const ready = heldEntry(fresh) || fresh.history.at(-1)?.event === "ready" ? fresh : this.d.board.update(fresh.id, HUB, "ready", {}, `auto_pull: ${cause} for ${peer}`);
       await this.assignOwner(ready, HUB, { candidates: [peer], current: () => { if (!this.autoPullAdmitted()) throw new PreEffectToolRefusal("auto pull is no longer admitted"); } });
     } catch (e) {
       if (e instanceof PreEffectToolRefusal || e instanceof AssignmentUndeliveredError || !this.autoPullAdmitted()) return;
@@ -3443,6 +3465,17 @@ export class Tasks {
     const mode = (this.d.sdlc?.config() ?? sdlcConfig(undefined)).mode;
     let stagedClaimGap: string | undefined;
     if (mode !== "off" && this.isBuildTask(task)) {
+      // A self-claim reserves its caller without an offer. Preserve the existing explicit person assignment checks (#1328).
+      // Park unowned offers. A decline, offline release or escalation still has its old owner until routing runs.
+      const hold = !opts.claim && !opts.override && (!task.owner || opts.refuseNamed) ? this.entryBlocked(task) : undefined;
+      if (hold && hold.code !== "plan-unreviewed") {
+        // A spec hold suppresses the offer, while a planner can still request independent review of this revision.
+        if (!task.sdlc?.planReview || planRevisionChanged(task, task.sdlc.planReview.planningRevision)) this.requestIndependentPlanReview(task);
+        const reason = this.entryDiagnostic(task) ?? "spec acceptance required";
+        if (opts.refuseNamed && opts.namedOwner) throw new (opts.refuseNamed === "pre" ? PreEffectToolRefusal : Error)(`cannot assign task #${task.id} to ${opts.namedOwner}: ${reason}`);
+        if (!task.owner && !this.waitsFor(task).length) this.parkEntry(task, hold);
+        return this.d.board.get(task.id) ?? task;
+      }
       const gap = task.sdlc?.planReview ? await this.planReviewGap(task) : "plan not reviewed since proposal";
       opts.current?.();
       const current = this.d.board.get(task.id);
@@ -3461,8 +3494,15 @@ export class Tasks {
           if (opts.claim && opts.namedOwner === by) stagedClaimGap = gap;
           else {
             if (opts.refuseNamed && opts.namedOwner) throw new (opts.refuseNamed === "pre" ? PreEffectToolRefusal : Error)(`cannot assign task #${current.id} to ${opts.namedOwner}: ${entry}`); // #601, before hold bookkeeping
-            this.holdReady(current, "build entry", entry);
-            return this.d.board.get(current.id) ?? current;
+            // Release a declining or budget-paused owner before parking the replacement for plan review.
+            if (opts.clearOnFail && task.owner) {
+              opts.current?.();
+              task = this.d.board.update(task.id, by, "unassigned", { owner: null }, undefined, {}, task.history.length);
+              this.cohorts.leave(task.id);
+              this.offered.delete(task.id);
+            }
+            this.holdReady(task, "build entry", entry, this.entryBlocked(task) ?? { code: "plan-unreviewed" });
+            return this.d.board.get(task.id) ?? task;
           }
         }
       }
@@ -3755,10 +3795,11 @@ export class Tasks {
   }
 
   /** The task is ready but its reserved owner has no room: say so once on the task history, never assign. */
-  private holdReady(task: Task, why: string, reason: string): void {
-    if (this.isHeld(task)) return;
-    const ready = task.history.at(-1)?.event === "ready" ? task : this.d.board.update(task.id, HUB, "ready", {}, why);
-    this.d.board.update(ready.id, HUB, "ready held", {}, reason);
+  private holdReady(task: Task, why: string, reason: string, hold?: Pick<EntryHold, "code">): void {
+    const last = heldEntry(task);
+    if (hold ? last === hold.code : !last && this.isHeld(task)) return;
+    const ready = task.state === "backlog" || last || task.history.at(-1)?.event === "ready" ? task : this.d.board.update(task.id, HUB, "ready", {}, why);
+    this.d.board.update(ready.id, HUB, "ready held", {}, reason, hold ? { hold } : {}, ready.history.length);
     this.releaseNotice(`task ${this.publicTitle(ready)} is ready but held: ${reason}`);
   }
 
@@ -3974,7 +4015,18 @@ export class Tasks {
     }
   }
 
-  /** Guidance is separate from candidate choice: offers retain their existing plan-only gate. */
+  private entryBlocked(task: Task): EntryHold | undefined {
+    if (this.d.sdlc?.config().mode !== "enforce" || !this.specGated(task)) return;
+    return entryHold(task, !task.sdlc?.planReview || planRevisionChanged(task, task.sdlc.planReview.planningRevision));
+  }
+
+  private parkEntry(task: Task, hold: EntryHold): void {
+    if (hold.code === "plan-unreviewed") this.requestIndependentPlanReview(task);
+    const reason = this.entryDiagnostic(task, hold.code === "plan-unreviewed" ? "plan not reviewed" : undefined);
+    this.holdReady(task, "build entry", reason ?? "build entry requires review", { code: hold.code });
+  }
+
+  /** Public guidance stays separate from route selection. */
   private entryDiagnostic(task: Task, planGap?: string): string | undefined {
     if (this.d.sdlc?.config().mode !== "enforce" || !this.isBuildTask(task) || this.isPii(task)) return undefined;
     return buildEntryDiagnostic(task, planGap);
@@ -4245,7 +4297,7 @@ export class Tasks {
         catch (e) { if (!(e instanceof AssignmentUndeliveredError)) this.releaseNotice(`task ${this.publicTitle(t)}: could not be assigned: ${e instanceof Error ? e.message : String(e)}`); }
         continue;
       }
-      if (!routeHeld && ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t)))) continue;
+      if (!routeHeld && !heldEntry(t) && ((!t.deps?.length && !t.history.some(h => h.event === "backlog pulled")) || (!planned && last !== "blocked" && last !== "ready" && last !== "reserved" && !this.isHeld(t)))) continue;
       // ponytail: a reserved owner (#207) that attaches after another peer that can take the task is passed over here like
       // an offline one; hold reserved tasks for a grace period if restarts show that up.
       await this.offerReady(t, "nothing left to wait for");
@@ -4260,7 +4312,11 @@ export class Tasks {
       const t = this.d.board.get(stale.id);
       if (!t || t.state !== "proposed" || t.owner || this.personUnassigned(t) || this.offered.has(t.id)) return;
       if (t.needsPerson) return; // #1176: a person-run leg is never offered to an agent, whatever made it ready
-      if (plannedStartPending(t, this.d.now?.() ?? Date.now())) return;
+      if (plannedStartPending(t, this.d.now?.() ?? Date.now()) || this.waitsFor(t).length) return;
+      const hold = this.entryBlocked(t);
+      if (hold) { this.parkEntry(t, hold); return; }
+      if (heldEntry(t) && (t.pinned || t.draft || t.reserved && this.excluded(t).includes(t.reserved)
+        || t.release != null && !["planning", "active"].includes(this.d.board.release(t.release)?.state ?? ""))) return;
       const planned = this.plannerPullRecord(t)?.pull === true;
       const selected = planned ? this.plannerAssignment(t, true).owner : undefined;
       if (planned && !selected) return;
@@ -4271,8 +4327,8 @@ export class Tasks {
       if (!planned && t.reserved) { slot = t.reserved; this.readyInFlight.set(t.id, slot); }
       this.offered.add(t.id);
       offering = true;
-      const ready = t.history.at(-1)?.event === "ready" ? t : this.d.board.update(t.id, HUB, "ready", {}, why);
-      this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
+      const ready = heldEntry(t) || t.history.at(-1)?.event === "ready" ? t : this.d.board.update(t.id, HUB, "ready", {}, why);
+      if (!heldEntry(ready)) this.releaseNotice(`task ${this.publicTitle(ready)} is ready: what it waited for is approved`);
       await this.assignOwner(ready, HUB, { current, ...(planned ? { candidates: [selected!], namedOwner: selected!, planner: true } : {}) });
     } catch (e) {
       // A saved move whose delivery failed is not "could not be assigned" (#297); the console notice was printed
@@ -4906,7 +4962,7 @@ export class Tasks {
       planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}), ...(conductorRun ? { personStep: { instructed: true as const } } : {}), personStepSubject: { kind: "plan-review", id: planFingerprint(current.plan ?? {}) } }, flow);
     this.planReviewRequests.delete(updated.id);
     if (config.mode !== "off") updated = this.linkIssue(updated); // #694
-    if (updated.state === "proposed" && !updated.owner) {
+    if (updated.state === "proposed" && !updated.owner && !this.waitsFor(updated).length) {
       this.offered.delete(updated.id);
       try { await this.offerReady(updated, "planner review recorded"); }
       catch { this.releaseNotice(`task #${updated.id}: plan review saved; inspect its owner delivery before retrying`); }
@@ -5779,7 +5835,7 @@ export class Tasks {
   private specText(task: Task, state: Exclude<SpecState, "current">, verb: "blocked" | "advice"): string { return this.specs.specText(task, state, verb); }
 
   /** The person's acceptance of the task's spec issue at its current body (#481 S1); identity and edit times only. */
-  acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit }): Task { return this.specs.acceptSpec(by, id, spec, personOrConductor(by, this.personStepPorts, "accept a spec", "ahub sdlc accept <task> --issue <n>")); }
+  acceptSpec(by: PeerId, id: unknown, spec: Parameters<SpecDomain["acceptSpec"]>[2]): ReturnType<SpecDomain["acceptSpec"]> { return this.specs.acceptSpec(by, id, spec, personOrConductor(by, this.personStepPorts, "accept a spec", "ahub sdlc accept <task> --issue <n>")); }
   private readonly personStepPorts: PersonStepPorts = { conductor: by => this.configuredManualConductor(by), rostered: by => this.d.bus.isRostered(by), privateTurn: by => this.d.privateTurn?.(by) };
   /** Opaque host proof only: a virtual receipt never changes the stored row or its flow. */
   private stagedSpec(by: PeerId, task: Task, token?: object, preEffect = true): Task { return this.specs.stagedSpec(by, task, token, preEffect); }
