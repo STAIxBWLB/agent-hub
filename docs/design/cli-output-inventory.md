@@ -163,7 +163,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | help | renderHelp (1), fail (1), console.log (1) |
 | projects | fail (4), console.log (2) |
 | manager | Delegated / no direct output call |
-| init | fail (6), formatActionPolicyInitPreview (2), console.log (12), console.error (1) |
+| init | fail (6), formatActionPolicyInitPreview (2), console.log (12), console.error (2) |
 | daemon | console.error (2) |
 | host | process.stderr.write (1) |
 | console | fail (2) |
