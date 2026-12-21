@@ -22,6 +22,16 @@ if [ -n "$shard" ]; then
   if [ "$changed" -eq 1 ]; then echo "check: AHUB_CHECK_SHARD and --changed cannot be combined" >&2; exit 2; fi
 fi
 
+# #2399: AHUB_CHECK_SHARDS=2..4 runs one full selection as that many concurrent bun shards inside this single admitted run: one heavy-job slot, one verdict,
+# and the split and weights CI already uses (Bun's --shard over scripts/test-timings.json). It never narrows to a changed-file subset (a subset stays a
+# subset, below), and it never combines with AHUB_CHECK_SHARD, which selects one slice of the suite rather than fanning the suite out.
+shards=${AHUB_CHECK_SHARDS:-1}
+case "$shards" in
+  1|2|3|4) ;;
+  *) echo "check: AHUB_CHECK_SHARDS must be 1, 2, 3 or 4 (got '$shards')" >&2; exit 2 ;;
+esac
+if [ "$shards" -gt 1 ] && [ -n "$shard" ]; then echo "check: AHUB_CHECK_SHARDS and AHUB_CHECK_SHARD cannot be combined" >&2; exit 2; fi
+
 # #1577 entry 3: every step that can end the gate names itself. `step NAME CMD...` runs CMD and, when it exits non-zero, prints one
 # `check: FAILED step 'NAME' (exit N)` line (a GitHub annotation too under Actions) and exits with CMD's own status, so a red shard never
 # needs its log read to find the step. It changes no exit status and retries nothing.
@@ -95,13 +105,21 @@ if [ "$changed" -eq 1 ]; then
     echo "check: --changed runs ${#test_args[@]} test files" >&2
   fi
 fi
+# A subset stays a subset (#2399 AC1): fanning out is for the full selection, whose split is the one the CI shards already use. A narrowed run stays serial.
+if [ "$shards" -gt 1 ] && [ ${#test_args[@]} -gt 0 ]; then
+  echo "check: AHUB_CHECK_SHARDS=$shards needs the full suite, not ${#test_args[@]} selected test files; running them serially" >&2
+  shards=1
+fi
 
-if [ -n "$shard" ]; then
-  test_args=("--shard=$shard" "--timings=scripts/test-timings.json")
-  echo "check: shard $shard of the full suite (scripts/test-timings.json)" >&2
+if [ -n "$shard" ] || [ "$shards" -gt 1 ]; then
+  if [ -n "$shard" ]; then
+    test_args=("--shard=$shard" "--timings=scripts/test-timings.json")
+    echo "check: shard $shard of the full suite (scripts/test-timings.json)" >&2
+  fi
   # #548: a shard starts the suite cold. Several tests run the system git (PATH=/usr/bin:/bin) with a 1000 ms timeout; on a fresh hosted macOS runner the first execs of /usr/bin/git
   # (the Xcode shim, then the real binary) take over a second, and each is killed at the timeout before it can finish, so the first tests that use it fail (hosted shards 3 and 4 of PR #954:
   # 8 tests, all at the 1000 ms timeout, where the same tests take about 140 ms in an unsharded leg that has run git earlier). One unbounded exec warms it. Failure to warm is not a failure.
+  # A local fan-out (#2399) starts each of its shards the same way, so it warms once here, before the first of them, and never in a plain unsharded run.
   # A hosted GitHub runner (GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted) also probes gh once.
   # Pi and the local worker wait for the same auth status check.
   # ponytail: warm only git and gh, and measure gh. If more first-use delays show up, trace the slow step before adding another warm-up.
@@ -139,35 +157,46 @@ if [ -n "$shard" ]; then
 fi
 # The shard is this script's own business and is already in $shard and test_args: the test runner and everything it spawns must not inherit it. A test that runs a scratch check.sh
 # (test/check-lock.test.ts copies process.env) would otherwise skip the shard-1-only steps it expects, and fail in any shard but 1 (a rebalance of the timings would turn the macOS gate red).
-unset AHUB_CHECK_SHARD
+# AHUB_CHECK_SHARDS goes the same way (#2399): a scratch check.sh spawned by a test must not fan itself out.
+suites=$shards
+unset AHUB_CHECK_SHARD AHUB_CHECK_SHARDS
 
 tests=0
 # #610: the temp root is the OS per-user temp dir, never an inherited TMPDIR that may sit inside an agent's home.
 os_tmp=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || echo /tmp)
 check_tmp=$(mktemp -d "${os_tmp%/}/ahub-check.XXXXXX")
 check_tmp=$(cd "$check_tmp" && pwd -P)
-export TMPDIR="$check_tmp"
-ledger="$check_tmp/owned-processes.jsonl"
-: > "$ledger"
-progress="$check_tmp/test-progress.txt"
-: > "$progress"
-output_fifo="$check_tmp/test-output.fifo"
-mkfifo "$output_fifo"
-export AHUB_CHECK_RUN_ROOT="$check_tmp"
-export AHUB_CHECK_PROCESS_LEDGER="$ledger"
 export BUN_OPTIONS="${BUN_OPTIONS:+$BUN_OPTIONS }--preload=$PWD/scripts/record-test-process.mjs"
 
+# #2399: one slot per suite. With AHUB_CHECK_SHARDS=1 there is one suite and its directory is the run root itself, exactly as before; with 2..4 each
+# suite gets its own directory under the root, so its TMPDIR, run root, process ledger, progress file, summary and output fifo are never another's:
+# a leaked child, a fixture's port or a summary row of one suite cannot be read as the other's.
+suite_dir=()
+suite_progress=()
+suite_summary=()
+suite_tee=()
+suite_bun=()
+suite_watch=()
+suite_status=()
+suite_leaks=()
+suite_started=()
 preserve_tmp=1
-test_pid=""
-tee_pid=""
 cleanup_check() {
   status=$?
+  local slot
   trap - EXIT INT TERM
-  if [ -n "$tee_pid" ]; then kill "$tee_pid" 2>/dev/null || true; fi
-  if [ -n "$test_pid" ]; then
-    kill -TERM "$test_pid" 2>/dev/null || true
-    wait "$test_pid" 2>/dev/null || true
-  fi
+  for ((slot=1; slot<=${#suite_tee[@]}; slot++)); do
+    if [ -n "${suite_tee[slot]:-}" ]; then kill "${suite_tee[slot]}" 2>/dev/null || true; fi
+  done
+  for ((slot=1; slot<=${#suite_bun[@]}; slot++)); do
+    if [ -n "${suite_bun[slot]:-}" ]; then
+      kill -TERM "${suite_bun[slot]}" 2>/dev/null || true
+      wait "${suite_bun[slot]}" 2>/dev/null || true
+    fi
+  done
+  for ((slot=1; slot<=${#suite_watch[@]}; slot++)); do
+    if [ -n "${suite_watch[slot]:-}" ]; then kill "${suite_watch[slot]}" 2>/dev/null || true; fi
+  done
   if [ "$preserve_tmp" -eq 0 ]; then rm -rf "$check_tmp"; fi
   release_heavy
   exit "$status"
@@ -188,60 +217,114 @@ trap 'exit 143' TERM
 # #610: and not the person's git config (a global ignore hid fixture files) or color settings (NO_COLOR and a dumb
 # TERM broke the ANSI goldens); tests that need either set it themselves.
 # #516: the watchdog stops a run on lost progress, not on elapsed time. Bun prints its results on stderr: they go through a fifo to
-# scripts/progress-tee.sh, which passes every line on to this script's stderr unchanged and appends one byte to $progress for each result
+# scripts/progress-tee.sh, which passes every line on to this script's stderr unchanged and appends one byte to the progress file for each result
 # line or file header, and hang-watch.sh polls that file's size. Stdout stays untouched. A fifo and a filter of its own, not a pipe or a
 # process substitution: with a pipe `$!` would be the filter and `wait` its status, so the watchdog would stop the filter and leave bun
 # running and a failing suite would read as passing; a process substitution cannot be waited on with a bound, and a leaked fixture child that
 # keeps the output open must not hold the gate before the leak scan names it.
-summary="$check_tmp/test-summary.txt"
-: > "$summary"
-scripts/progress-tee.sh "$progress" "$summary" < "$output_fifo" >&2 &
-tee_pid=$!
-# #613: and no ORCA_* variable (src/hub/orca-env.ts names the launcher's four; the whole prefix goes): a run from an Orca pane would otherwise open real tabs and agents there.
-while IFS= read -r orca_var; do unset "$orca_var"; done < <(compgen -e | grep '^ORCA_' || true)
-env -u AGENTHUB_PEER_ID -u AGENTHUB_DELIVERY_ONLY -u AGENTHUB_CHANNEL -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID \
-  -u AGENTHUB_PROJECT_DIR -u AGENTHUB_STATE_DIR -u AGENTHUB_INSTANCE_ID -u AGENTHUB_LAUNCH_ID -u NO_COLOR \
-  GIT_CONFIG_GLOBAL=/dev/null TERM=xterm-256color bun test --timeout 20000 ${test_args[@]+"${test_args[@]}"} 2> "$output_fifo" &
-test_pid=$!
-# A suite still printing test results is slow, not hung (hosted ubuntu runs of 14-17 minutes were cut at 1080 s while passing tests line
-# by line): the quiet bound (AHUB_CHECK_QUIET_S, 300 s without a result line or file header) is the hang detector and AHUB_CHECK_HANG_S the backstop.
-# #1086: the backstop is sized from measured runs, not guessed. The full suite on the dgx02 Linux host takes 1487 s of test time (1519 s wall, two runs 1483 s and 1487 s
-# at current main) and a `--changed` run that selects most of it 925 to 958 s, so the old 960 s default cut both while they were still passing tests (exit 143, quiet_for 1s).
-# 2250 s was 1.5 times the longest full run, then healthy full runs on the remote host passed it and were ended at exit 143 while still printing passing results; the owner raised it to 2700 s (45 min) on 2026-11-19 (#1564).
-# A hung run is still stopped by the quiet bound within AHUB_CHECK_QUIET_S, long before this one; hosted CI sets its own value per shard.
-scripts/hang-watch.sh "$test_pid" "${AHUB_CHECK_HANG_S:-2700}" "$progress" "${AHUB_CHECK_QUIET_S:-300}" &
-watch_pid=$!
-wait "$test_pid" || tests=$?
-test_pid=""
-kill "$watch_pid" 2>/dev/null || true # its work is done: never let it watch a pid that may be reused
-wait "$watch_pid" 2>/dev/null || true
-# The filter ends when every writer has closed the fifo: wait a bounded time for the last lines, then let it go (a leaked child still holds it,
-# and the leak scan below reports that).
-for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$tee_pid" 2>/dev/null || break; sleep 0.5; done
-kill "$tee_pid" 2>/dev/null || true
-wait "$tee_pid" 2>/dev/null || true
-tee_pid=""
-
-# The Bun preload records each current-run Bun process's PID, start time, and process
-# group at startup. The final scan uses those identities to include children that outlive
-# the daemon. Run this after test failures as well.
-leaks=0
-node scripts/check-owned-processes.mjs "$check_tmp" "$ledger" || leaks=$?
-if [ "$tests" -ne 0 ]; then
-  # #1577 entry 3: one line that says which step ended the shard and what was running, whether or not a `(fail)` line exists. A run cut by
-  # the watchdog or a signal exits 128+N; a runner or preload crash exits with no failing test at all.
+start_suite() { # <slot> <count> [test args...]: one runner with its own filter, watchdog and leak ledger
+  local slot=$1 count=$2 dir fifo
+  shift 2
+  if [ "$count" -eq 1 ]; then dir=$check_tmp
+  else
+    dir=$(mktemp -d "$check_tmp/suite.XXXXXX")
+    dir=$(cd "$dir" && pwd -P)
+  fi
+  suite_dir[slot]=$dir
+  suite_started[slot]=$SECONDS
+  suite_progress[slot]="$dir/test-progress.txt"
+  suite_summary[slot]="$dir/test-summary.txt"
+  : > "$dir/owned-processes.jsonl"
+  : > "${suite_progress[slot]}"
+  : > "${suite_summary[slot]}"
+  fifo="$dir/test-output.fifo"
+  mkfifo "$fifo"
+  scripts/progress-tee.sh "${suite_progress[slot]}" "${suite_summary[slot]}" < "$fifo" >&2 &
+  suite_tee[slot]=$!
+  env -u AGENTHUB_PEER_ID -u AGENTHUB_DELIVERY_ONLY -u AGENTHUB_CHANNEL -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID \
+    -u AGENTHUB_PROJECT_DIR -u AGENTHUB_STATE_DIR -u AGENTHUB_INSTANCE_ID -u AGENTHUB_LAUNCH_ID -u NO_COLOR \
+    TMPDIR="$dir" AHUB_CHECK_RUN_ROOT="$dir" AHUB_CHECK_PROCESS_LEDGER="$dir/owned-processes.jsonl" \
+    GIT_CONFIG_GLOBAL=/dev/null TERM=xterm-256color bun test --timeout 20000 "$@" 2> "$fifo" &
+  suite_bun[slot]=$!
+  # A suite still printing test results is slow, not hung (hosted ubuntu runs of 14-17 minutes were cut at 1080 s while passing tests line
+  # by line): the quiet bound (AHUB_CHECK_QUIET_S, 300 s without a result line or file header) is the hang detector and AHUB_CHECK_HANG_S the backstop.
+  # #1086: the backstop is sized from measured runs, not guessed. The full suite on the dgx02 Linux host takes 1487 s of test time (1519 s wall, two runs 1483 s and 1487 s
+  # at current main) and a `--changed` run that selects most of it 925 to 958 s, so the old 960 s default cut both while they were still passing tests (exit 143, quiet_for 1s).
+  # 2250 s was 1.5 times the longest full run, then healthy full runs on the remote host passed it and were ended at exit 143 while still printing passing results; the owner raised it to 2700 s (45 min) on 2026-11-19 (#1564).
+  # A hung run is still stopped by the quiet bound within AHUB_CHECK_QUIET_S, long before this one; hosted CI sets its own value per shard.
+  # #2399: each suite of a local fan-out gets the same two bounds, on its own progress file: a shard that stops printing is the hung one, whatever the others are doing.
+  scripts/hang-watch.sh "${suite_bun[slot]}" "${AHUB_CHECK_HANG_S:-2700}" "${suite_progress[slot]}" "${AHUB_CHECK_QUIET_S:-300}" &
+  suite_watch[slot]=$!
+}
+stop_suite() { # <slot>: let its runner finish, stop its watchdog and filter, then scan for the processes it leaked
+  local slot=$1 status=0
+  wait "${suite_bun[slot]}" || status=$?
+  suite_status[slot]=$status
+  suite_bun[slot]=""
+  kill "${suite_watch[slot]}" 2>/dev/null || true # its work is done: never let it watch a pid that may be reused
+  wait "${suite_watch[slot]}" 2>/dev/null || true
+  suite_watch[slot]=""
+  # The filter ends when every writer has closed the fifo: wait a bounded time for the last lines, then let it go (a leaked child still holds it,
+  # and the leak scan below reports that).
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "${suite_tee[slot]}" 2>/dev/null || break; sleep 0.5; done
+  kill "${suite_tee[slot]}" 2>/dev/null || true
+  wait "${suite_tee[slot]}" 2>/dev/null || true
+  suite_tee[slot]=""
+  # The Bun preload records each current-run Bun process's PID, start time, and process
+  # group at startup. The final scan uses those identities to include children that outlive
+  # the daemon. Run this after test failures as well.
+  suite_leaks[slot]=0
+  node scripts/check-owned-processes.mjs "${suite_dir[slot]}" "${suite_dir[slot]}/owned-processes.jsonl" || suite_leaks[slot]=$?
+}
+report_suite() { # <slot>: one line that says which step ended it and what was running, whether or not a `(fail)` line exists (#1577 entry 3)
+  local slot=$1 summary_file cause tag=""
+  summary_file=${suite_summary[slot]}
+  # A run cut by the watchdog or a signal exits 128+N; a runner or preload crash exits with no failing test at all.
   # Bun prints every failing test a second time in its `N tests failed:` recap after the last file, and that repeat is the same
   # line byte for byte (the recorded duration included), so this counts distinct rows. The recap carries no file header, so the
   # last `H` row is still the file that was running when the run ended.
-  fails=$(grep '^F ' "$summary" 2>/dev/null | sort -u | wc -l | tr -d '[:space:]' || true)
-  last_file=$(grep '^H ' "$summary" 2>/dev/null | tail -1 | cut -c3- || true)
-  first_fail=$(grep '^F ' "$summary" 2>/dev/null | head -1 | cut -c3- | cut -c1-160 || true)
+  fails=$(grep '^F ' "$summary_file" 2>/dev/null | sort -u | wc -l | tr -d '[:space:]' || true)
+  last_file=$(grep '^H ' "$summary_file" 2>/dev/null | tail -1 | cut -c3- || true)
+  first_fail=$(grep '^F ' "$summary_file" 2>/dev/null | head -1 | cut -c3- | cut -c1-160 || true)
   if [ "${fails:-0}" -gt 0 ]; then cause="$fails failing test(s), first: ${first_fail}"
-  elif [ "$tests" -gt 128 ]; then cause="the test runner was stopped by signal $((tests - 128)) (the quiet or total watchdog, or a CI cancel) with no failing test line"
+  elif [ "${suite_status[slot]}" -gt 128 ]; then cause="the test runner was stopped by signal $((${suite_status[slot]} - 128)) (the quiet or total watchdog, or a CI cancel) with no failing test line"
   else cause="the test runner exited with no failing test line (a crash, a preload or an argument error)"; fi
-  failed_line "step 'bun test' (exit $tests): $cause; last test file started: ${last_file:-none}"
-fi
-if [ "$leaks" -ne 0 ]; then failed_line "step 'leaked process scan' (exit $leaks)"; fi
+  if [ "$suites" -gt 1 ]; then tag=" [shard $slot/$suites]"; fi
+  failed_line "step 'bun test' (exit ${suite_status[slot]})$tag: $cause; last test file started: ${last_file:-none}"
+}
+
+# #613: and no ORCA_* variable (src/hub/orca-env.ts names the launcher's four; the whole prefix goes): a run from an Orca pane would otherwise open real tabs and agents there.
+while IFS= read -r orca_var; do unset "$orca_var"; done < <(compgen -e | grep '^ORCA_' || true)
+for ((slot=1; slot<=suites; slot++)); do
+  if [ "$suites" -eq 1 ]; then start_suite "$slot" 1 ${test_args[@]+"${test_args[@]}"}
+  else start_suite "$slot" "$suites" "--shard=$slot/$suites" "--timings=scripts/test-timings.json"; fi
+done
+for ((slot=1; slot<=suites; slot++)); do stop_suite "$slot"; done
+
+leaks=0
+for ((slot=1; slot<=suites; slot++)); do
+  status=${suite_status[slot]}
+  files=$(grep -c '^H ' "${suite_summary[slot]}" 2>/dev/null || true)
+  failed=$(grep '^F ' "${suite_summary[slot]}" 2>/dev/null | sort -u | wc -l | tr -d '[:space:]' || true)
+  reported=1
+  if ! grep -q '^R ' "${suite_summary[slot]}" 2>/dev/null; then reported=0; fi
+  if [ "$suites" -gt 1 ]; then
+    echo "check: shard $slot/$suites: ${files:-0} test files, ${failed:-0} failing, $((SECONDS - suite_started[slot]))s, completion report $([ "$reported" -eq 1 ] && echo printed || echo missing)" >&2
+  fi
+  if [ "$status" -ne 0 ]; then report_suite "$slot"
+  elif [ "$suites" -gt 1 ] && [ "$reported" -eq 0 ]; then
+    # #2399 AC2: a shard that exits clean without the runner's own completion line cannot be counted as a pass, or the aggregate verdict would
+    # borrow a green from a worker that died after its last result line.
+    failed_line "step 'bun test' (exit 0) [shard $slot/$suites]: no completion report (no 'Ran N tests across M files' line), so this shard's slice is unaccounted"
+    status=1
+  fi
+  if [ "$status" -ne 0 ] && [ "$tests" -eq 0 ]; then tests=$status; fi
+  if [ "${suite_leaks[slot]}" -ne 0 ]; then
+    if [ "$suites" -gt 1 ]; then failed_line "step 'leaked process scan' (exit ${suite_leaks[slot]}) [shard $slot/$suites]"
+    else failed_line "step 'leaked process scan' (exit ${suite_leaks[slot]})"; fi
+    leaks=${suite_leaks[slot]}
+  fi
+done
 if [ "$tests" -ne 0 ] || [ "$leaks" -ne 0 ]; then
   echo "check: preserved test fixtures at $check_tmp" >&2
   if [ "$leaks" -ne 0 ]; then exit 1; fi
@@ -249,4 +332,6 @@ if [ "$tests" -ne 0 ] || [ "$leaks" -ne 0 ]; then
 fi
 preserve_tmp=0
 if [ -n "$shard" ]; then echo "check: OK (shard $shard)"
+elif [ "$suites" -gt 1 ]; then
+  if [ "$changed" -eq 1 ]; then echo "check: OK (changed, $suites shards)"; else echo "check: OK ($suites shards)"; fi
 elif [ "$changed" -eq 1 ] && [ ${#test_args[@]} -gt 0 ]; then echo "check: OK (changed)"; else echo "check: OK"; fi
