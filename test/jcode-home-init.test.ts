@@ -156,3 +156,84 @@ test("the planner copies only allowed entries and names an allowed server the pe
   expect(plan.exists).toBe(false);
   expect(installSkillsInJcodeHome).toBeTypeOf("function");
 });
+
+// #2271: the preflight and the init preview read the same source-aware report as the doctor.
+import { rosterPreflight } from "../src/adapters/definitions/native-cli-jcode-home-init.ts";
+import { jcodeMcpReport } from "../src/adapters/definitions/native-cli-jcode-mcp.ts";
+
+test("AC2: the init preview names a project extra a clean home would not remove, and base and instance use their own home and allowlist (#2271)", () => {
+  const f = fixture(); stageJcode(f.project);
+  writeFileSync(join(f.project, ".mcp.json"), JSON.stringify({ mcpServers: { "project-extra": { command: "SECRET-CMD" } } }));
+  const dry = f.run(["init", "--dry-run"]);
+  expect(text(dry)).toContain("a clean home would not remove: project-extra (.mcp.json)");
+  expect(text(dry)).not.toContain("SECRET-CMD");
+  const config = loadConfig(f.project);
+  const instanceHome = join(f.root, "instance-home");
+  mkdirSync(instanceHome, { recursive: true }); writeFileSync(join(instanceHome, "mcp.json"), JSON.stringify({ mcpServers: { "instance-only": {} } }));
+  const withInstance = { ...config, jcode_home: f.own, instances: { extra: { kind: "jcode", jcode_home: instanceHome, jcode_mcp_allow: ["instance-only"] } } } as typeof config;
+  const base = rosterPreflight("jcode", "jcode", f.project, withInstance, f.env, f.user).map(finding => finding.text).join("\n");
+  const extra = rosterPreflight("extra", "jcode", f.project, withInstance, f.env, f.user).map(finding => finding.text).join("\n");
+  expect(base).toContain("computer-use (mcp.json (JCODE_HOME))");
+  expect(base).not.toContain("instance-only");
+  expect(extra).toContain("instance-only (mcp.json (JCODE_HOME))");
+  expect(extra).toContain("diagnostic preference by name only");
+});
+
+test("AC3: dry-run and the inventory leave files byte-identical and run no helper (#2271)", () => {
+  const f = fixture(); stageJcode(f.project);
+  const helper = join(f.root, "helper-ran"), shim = join(f.root, "bin"); mkdirSync(shim);
+  writeFileSync(join(shim, "jcode"), `#!/bin/sh\ntouch ${helper}\n`, { mode: 0o755 });
+  f.env.PATH = `${shim}:${f.env.PATH ?? ""}`;
+  const before = [f.digest(f.own), f.digest(f.project)];
+  const dry = f.run(["init", "--dry-run"]);
+  expect(dry.exitCode, text(dry)).toBe(0);
+  jcodeMcpReport(f.project, f.own, { allow: ["amem"] }); // the inventory entry point runs in-process and starts nothing; the CLI path above ran with the shim on PATH
+  expect([f.digest(f.own), f.digest(f.project)]).toEqual(before);
+  expect(existsSync(f.home)).toBe(false);
+  expect(existsSync(helper)).toBe(false);
+});
+
+test("the init preview shows an unallowed helper already in an existing target home, and remediation prints no name or path (#2271 review)", () => {
+  const f = fixture(); stageJcode(f.project);
+  mkdirSync(f.home, { recursive: true });
+  writeFileSync(join(f.home, "mcp.json"), JSON.stringify({ servers: { "agent-hub-jcode": { command: "bun" }, "leftover-helper": { command: "SECRET-CMD" } } }));
+  const dry = f.run(["init", "--dry-run"]);
+  expect(text(dry)).toContain("leftover-helper (mcp.json (JCODE_HOME))");
+  expect(text(dry)).not.toContain("SECRET-CMD");
+  writeFileSync(join(f.project, ".mcp.json"), JSON.stringify({ mcpServers: { "private/name-here": {} } }));
+  const config = loadConfig(f.project);
+  const findings = rosterPreflight("jcode", "jcode", f.project, { ...config, jcode_home: f.home, instances: { extra: { kind: "jcode", jcode_home: f.home, jcode_mcp_allow: [] } } } as typeof config, f.env, f.user);
+  const base = findings.map(finding => `${finding.text} ${finding.fix ?? ""}`).join("\n");
+  expect(base).not.toContain("private/name-here"); expect(base).not.toContain(f.project);
+  expect(base).toContain("append to the existing list");
+  const extra = rosterPreflight("extra", "jcode", f.project, { ...config, jcode_home: f.home, instances: { extra: { kind: "jcode", jcode_home: f.home, jcode_mcp_allow: [] } } } as typeof config, f.env, f.user).map(finding => finding.fix ?? "").join("\n");
+  expect(extra).toContain("instances.extra.jcode_mcp_allow");
+});
+
+test("a new home's planned copies merge with project origins and print only bounded labels (#2271 review)", () => {
+  const f = fixture();
+  writeFileSync(join(f.own, "mcp.json"), JSON.stringify({ servers: { amem: { command: "amem" }, "/private/odd name": { command: "x" } } }));
+  stageJcode(f.project, { jcode_mcp_allow: ["amem", "/private/odd name"] });
+  writeFileSync(join(f.project, ".mcp.json"), JSON.stringify({ mcpServers: { amem: {} } }));
+  const dry = text(f.run(["init", "--dry-run"]));
+  expect(dry).toContain("amem (mcp.json (JCODE_HOME) + .mcp.json)");
+  expect(dry).not.toContain("/private/odd name");
+  expect(dry).toContain("<unsafe name>");
+});
+
+test("inventory notes stay out of the change plan, and an unsafe personal mcp.json and a raw missing name are reported safely (#2271 review)", () => {
+  const f = fixture(); stageJcode(f.project, { jcode_mcp_allow: ["/private/odd name"] });
+  writeFileSync(join(f.project, ".mcp.json"), JSON.stringify({ mcpServers: { "project-extra": {} } }));
+  mkdirSync(f.home, { recursive: true });
+  writeFileSync(join(f.home, "mcp.json"), JSON.stringify({ servers: { "agent-hub-jcode": { command: "bun" } } }));
+  const json = f.run(["init", "--dry-run", "--json"]);
+  const changes = JSON.parse(json.stdout.toString()) as { path: string; reason: string }[];
+  expect(JSON.stringify(changes)).not.toContain("a clean home would not remove");
+  expect(json.stderr.toString()).toContain("a clean home would not remove: project-extra (.mcp.json)");
+  expect(JSON.stringify(changes)).not.toContain("/private/odd name");
+  rmSync(f.home, { recursive: true, force: true });
+  rmSync(join(f.own, "mcp.json")); symlinkSync(join(f.root, "elsewhere.json"), join(f.own, "mcp.json"));
+  const unsafe = text(f.run(["init", "--dry-run"]));
+  expect(unsafe).toContain("unreadable or unsafe, so nothing can be copied");
+  expect(unsafe).not.toContain("nothing to copy");
+});

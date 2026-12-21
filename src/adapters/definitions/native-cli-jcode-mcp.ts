@@ -147,22 +147,64 @@ export function readJcodeMcpServers(home: string): { servers: Record<string, unk
   } catch { return { servers: {}, present: true, unreadable: true }; }
 }
 
-export function jcodeExtraMcpServers(cwd: string, home: string): { servers: string[]; unreadable: string[] } {
-  const sources: [label: string, root: string, parts: string[]][] = [
-    ["mcp.json (JCODE_HOME)", home, ["mcp.json"]], [JCODE_MCP_FILE, cwd, [".jcode", "mcp.json"]],
-    [".mcp.json", cwd, [".mcp.json"]], [".claude/mcp.json", cwd, [".claude", "mcp.json"]],
-  ];
-  const names = new Set<string>(), unreadable: string[] = [];
-  for (const [label, root, parts] of sources) {
+/** Where an extra server is defined (#2271): the Jcode home, the project's Jcode file, the root MCP file or the project Claude file. */
+type McpSourceCategory = "home" | "project-jcode" | "root-mcp" | "project-claude";
+const SOURCES: readonly { category: McpSourceCategory; label: string; root: "home" | "cwd"; parts: string[] }[] = [
+  { category: "home", label: "mcp.json (JCODE_HOME)", root: "home", parts: ["mcp.json"] },
+  { category: "project-jcode", label: JCODE_MCP_FILE, root: "cwd", parts: [".jcode", "mcp.json"] },
+  { category: "root-mcp", label: ".mcp.json", root: "cwd", parts: [".mcp.json"] },
+  { category: "project-claude", label: ".claude/mcp.json", root: "cwd", parts: [".claude", "mcp.json"] },
+];
+const mcpSourceLabel = (category: McpSourceCategory): string => SOURCES.find(source => source.category === category)!.label;
+interface JcodeMcpInventory { servers: { name: string; sources: McpSourceCategory[] }[]; unreadable: McpSourceCategory[] }
+
+/** Every extra server with ALL the sources that define it, and each source that was unreadable or unsafe. Names only, read-only. */
+export function jcodeMcpInventory(cwd: string, home: string, planned: readonly string[] = []): JcodeMcpInventory {
+  const found = new Map<string, McpSourceCategory[]>(), unreadable: McpSourceCategory[] = [];
+  // A home that does not exist yet: the entries its creation would copy count as the home's own contribution, beside any project file's.
+  for (const name of planned) if (name !== JCODE_MCP_NAME) found.set(name, ["home"]);
+  for (const source of SOURCES) {
     try {
-      const doc = readBoundedJson(root, parts);
+      const doc = readBoundedJson(source.root === "home" ? home : cwd, source.parts);
       if (doc === undefined) continue;
-      const servers = object(doc) ? (doc.mcpServers ?? doc.servers) : undefined;
-      if (!object(doc) || (servers !== undefined && !object(servers))) { unreadable.push(label); continue; }
-      for (const name of Object.keys(servers ?? {})) if (name !== JCODE_MCP_NAME) names.add(name);
-    } catch { unreadable.push(label); }
+      // A present map must be an object (null is not), and both maps present is the launch reader's own ambiguity refusal: never an all-clear here either.
+      const present = object(doc) ? ["mcpServers", "servers"].filter(key => Object.hasOwn(doc, key)) : [];
+      if (!object(doc) || present.length > 1 || (present.length === 1 && !object(doc[present[0]!]))) { unreadable.push(source.category); continue; }
+      const servers = present.length ? doc[present[0]!] as Document : undefined;
+      for (const name of Object.keys(servers ?? {})) if (name !== JCODE_MCP_NAME) found.set(name, [...(found.get(name) ?? []), source.category]);
+    } catch { unreadable.push(source.category); }
   }
-  return { servers: [...names].sort(), unreadable };
+  return { servers: [...found].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, sources]) => ({ name, sources })), unreadable };
+}
+
+export function jcodeExtraMcpServers(cwd: string, home: string): { servers: string[]; unreadable: string[] } {
+  const inventory = jcodeMcpInventory(cwd, home);
+  return { servers: inventory.servers.map(server => server.name), unreadable: inventory.unreadable.map(mcpSourceLabel) };
+}
+
+/** A server name is the person's own text: print only a short, plain label, never anything that could carry a path or a value. */
+export const safeName = (name: string): string => (/^[\w.@+-]{1,64}$/.test(name) ? name : "<unsafe name>");
+const origin = (sources: readonly McpSourceCategory[]): string => sources.map(mcpSourceLabel).join(" + ");
+
+interface JcodeMcpReport { clear: boolean; refused: string[]; allowed: string[]; /** Servers that a clean home would NOT remove: they come from a project file too. */ survivesHomeSwitch: string[]; lines: string[] }
+/**
+ * One read for `ahub doctor` and the home-init preflight (#2271). `clear` is true only when every source was readable and
+ * no extra server remains: an unreadable or unsafe source is never an all-clear, and an allowance never hides an origin.
+ * The allowance is a diagnostic preference by name; the hub's Jcode still starts every server these files name.
+ */
+export function jcodeMcpReport(cwd: string, home: string, options: { allow?: readonly string[]; inheritedHome?: boolean; planned?: readonly string[] } = {}): JcodeMcpReport {
+  const { servers, unreadable } = jcodeMcpInventory(cwd, home, options.planned);
+  const allow = new Set(options.allow ?? []);
+  const allowed = servers.filter(server => allow.has(server.name)).map(server => server.name), refused = servers.filter(server => !allow.has(server.name)).map(server => server.name);
+  const survives = servers.filter(server => server.sources.some(source => source !== "home"));
+  const lines: string[] = [];
+  const describe = (list: typeof servers) => list.map(server => `${safeName(server.name)} (${origin(server.sources)})`).join(", ");
+  if (refused.length) lines.push(`${refused.length} besides the hub's own would load in the hub-owned jcode and are not named in jcode_mcp_allow: ${describe(servers.filter(server => !allow.has(server.name)))}`);
+  if (allowed.length) lines.push(`named in jcode_mcp_allow (a diagnostic preference by name only; jcode still starts them, and they stay listed with their origin): ${describe(servers.filter(server => allow.has(server.name)))}`);
+  if (survives.length) lines.push(`a clean home would not remove: ${describe(survives)}; remove them from the project file named, not from the home`);
+  if (options.inheritedHome && servers.some(server => server.sources.includes("home"))) lines.push("the home is your own: every server you add there reaches the hub-owned jcode; use a dedicated home");
+  if (unreadable.length) lines.push(`unreadable or unsafe, so this is not an all-clear: ${unreadable.map(mcpSourceLabel).join(", ")}`);
+  return { clear: servers.length === 0 && unreadable.length === 0, refused, allowed, survivesHomeSwitch: survives.map(server => server.name), lines };
 }
 
 /**
