@@ -9,6 +9,7 @@ import type { QuestionDesk } from "./question-desk.ts";
 import type { QuotaEventFilter } from "./quota-events.ts";
 import type { RoomCommands } from "../rooms/commands.ts";
 import type { ScheduleStore } from "./schedules.ts";
+import type { SpecsStatusRunner } from "./specs-status-worker.ts";
 import type { TerminalLaunches } from "./terminal-launch.ts";
 import type { VisualStore } from "./visual.ts";
 import { GeneratedNoteRegistry } from "../memory/record-provenance.ts";
@@ -93,6 +94,7 @@ interface DaemonStopScope {
   readonly scheduleRuntime: { readonly schedulesTimer: NodeJS.Timeout | undefined; readonly schedulesPass: Promise<void> | undefined };
   readonly schedulesStore: ScheduleStore;
   readonly server: { stop(closeActiveConnections?: boolean): void };
+  readonly specsStatus: Pick<SpecsStatusRunner, "stop">;
   readonly starting: Map<string, Promise<Record<string, unknown>>>;
   readonly stopConfigWatch: () => void;
   readonly stopMergeReadbackSchedule: () => void;
@@ -168,7 +170,8 @@ export function createDaemonStop(scope: DaemonStopScope) {
       // A peer can still be inside memory recall or its native handshake when kill arrives.
       // Drain those starts before taking the final owned-process snapshot.
       // Fence/abort the runner now, but slow container teardown must not consume the peer-stop deadline.
-      const runnerStopped = Promise.allSettled([scope.checkRunner.stopAll(), scope.boundedChecksRuntime.refreshingRunner, scope.orphanSweep, scope.invocationRuntime.specProbe]);
+      const specsStatusStopped = scope.specsStatus.stop();
+      const runnerStopped = Promise.allSettled([scope.checkRunner.stopAll(), scope.boundedChecksRuntime.refreshingRunner, scope.orphanSweep, scope.invocationRuntime.specProbe, specsStatusStopped]);
       await Promise.allSettled([...scope.starting.values()]);
       // A fingerprint still being detected belongs in the research records written below; its peer must still be
       // attached when it settles, so this comes before the peers stop (each detection is bounded by its probe deadline).
@@ -178,6 +181,8 @@ export function createDaemonStop(scope: DaemonStopScope) {
       // logged and shutdown finishes anyway, or the process ignores SIGTERM forever.
       for (const exit of exits) if (exit.status === "rejected") scope.log(`peer stop failed during shutdown: ${(exit.reason as Error)?.message ?? exit.reason}`);
       await runnerStopped;
+      // #2369: a stopped hub leaves no live inspection; a worker that outlives terminate is named here, never hidden.
+      await specsStatusStopped.catch((error: Error) => scope.log(`specs status worker stop is unconfirmed: ${error.message}`));
       await scope.driftRuntime.mergeReadbackPass;
       await Promise.all([...scope.modelRelays.values()].map(relay => relay.close()));
       await scope.egress?.close();

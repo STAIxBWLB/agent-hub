@@ -273,6 +273,7 @@ import { createDaemonTaskState } from "./daemon-task-state.ts";
 import { createDaemonInvocation } from "./daemon-invocation.ts";
 import { createDaemonBoundedChecks } from "./daemon-bounded-checks.ts";
 import { createDaemonTaskPorts } from "./daemon-task-ports.ts";
+import type { SpecsStatusWorkerOptions } from "./specs-status-worker.ts";
 import { createDaemonSupervision } from "./daemon-supervision.ts";
 import { createDaemonTaskNotices } from "./daemon-task-notices.ts";
 import { createDaemonFacts } from "./daemon-facts.ts";
@@ -387,6 +388,8 @@ export interface DaemonOptions {
   toolWriteReplayMaxEntries?: number;
   /** Host-only evidence seam; never supplied by project config or control messages. */
   releaseDocEvidence?: (root: string) => Promise<DocEvidence | undefined>;
+  /** Host-only (#2369): the fixture gate the specs-status worker stops behind; a test releases it. Never read from project config or control input. */
+  specsStatusWorker?: SpecsStatusWorkerOptions;
   projectId?: string;
   /** #1780 T1: the hub home that holds `run/<projectId>/mcp.sock`. Only the lifecycle passes it, so a test daemon never writes into the person's hub home. */
   mcpHome?: string;
@@ -1959,7 +1962,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get SUPPORTED_PEERS() { return SUPPORTED_PEERS; },
     get tasks() { return tasks; },
   });
-  const { liveProbe, releaseWindow, peerCapabilities, taskWorktree, specRootSnapshot, specInspectorAt, sameSpecRoot, projectSpecs, refreshRunner } = taskPortsRuntime;
+  const { liveProbe, releaseWindow, peerCapabilities, taskWorktree, specRootSnapshot, specInspectorAt, sameSpecRoot, projectSpecs, specsStatus, refreshRunner } = taskPortsRuntime;
   const runningReviewAuthority = (by: PeerId, task: number): (() => string | undefined) | undefined => {
     // #792: only a reviewer backend runs bound reviews; an unavailable placeholder slot (agy) fences nothing.
     if (!definitionOf(by)?.reviewer?.backend) return undefined;
@@ -3964,6 +3967,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get sourceReadCurrent() { return sourceReadCurrent; },
     get sourceRegistry() { return sourceRegistry; },
     get specState() { return invocationRuntime.specState; },
+    get specsStatus() { return specsStatus; },
     get staleness() { return staleness; },
     get startupSpecPending() { return startupSpecPending; },
     get stop() { return stop; },
@@ -7968,6 +7972,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get scheduleRuntime() { return scheduleRuntime; },
     get schedulesStore() { return schedulesStore; },
     get server() { return server; },
+    get specsStatus() { return specsStatus; },
     get starting() { return starting; },
     get stopConfigWatch() { return stopConfigWatch; },
     get stopMergeReadbackSchedule() { return stopMergeReadbackSchedule; },

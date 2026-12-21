@@ -1,0 +1,133 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { hubGitSync } from "../src/hub/git.ts";
+import { realPath } from "../src/hub/project.ts";
+import { parseSpecsConfig, type SpecsConfig } from "../src/hub/specs.ts";
+import { SpecTaskInspector } from "../src/hub/specs-task.ts";
+import { startSpecsStatusWorker, type SpecsStatusRunner } from "../src/hub/specs-status-worker.ts";
+
+const drops: (() => unknown | Promise<unknown>)[] = [];
+afterEach(async () => { for (const drop of drops.splice(0).reverse()) await drop(); });
+
+function repo() {
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-specs-status-worker-"))); drops.push(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args: string[]) => {
+    const result = hubGitSync(["-C", root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args], { encoding: "utf8", timeout: 5000 });
+    if (result.status !== 0) throw new Error(`fixture git ${args[0]} failed`);
+    return String(result.stdout).trim();
+  };
+  git("init", "-q"); mkdirSync(join(root, "src"), { recursive: true }); mkdirSync(join(root, "docs", "design"), { recursive: true });
+  writeFileSync(join(root, "src", "bus.ts"), "export const bus = 1;\n");
+  writeFileSync(join(root, "AGENTS.md"), "# Fixture project\n\nNo managed specs block is present.\n");
+  writeFileSync(join(root, "docs", "design", "bus.md"), ["---", "id: bus", "type: module", "title: Bus", "paths: [src/bus.ts]", "---", "", "The bus sends bounded messages.", ""].join("\n"));
+  git("add", "-A"); git("commit", "-qm", "fixture base");
+  return { root, git };
+}
+
+function gated(): { gate: Int32Array; runner: SpecsStatusRunner } {
+  const gate = new Int32Array(new SharedArrayBuffer(8)), runner = startSpecsStatusWorker({ gate: gate.buffer as SharedArrayBuffer });
+  drops.push(() => runner.stop());
+  return { gate, runner };
+}
+
+/** Two numeric cells: how many inspections entered, and one release flag that lets them all through. */
+async function entered(gate: Int32Array, count: number): Promise<void> {
+  while (Atomics.load(gate, 0) < count) {
+    const wait = Atomics.waitAsync(gate, 0, Atomics.load(gate, 0));
+    if (wait.async) await wait.value;
+  }
+  expect(Atomics.load(gate, 0)).toBeGreaterThanOrEqual(count);
+}
+
+function release(gate: Int32Array): void {
+  Atomics.store(gate, 1, 1); Atomics.notify(gate, 1);
+}
+
+test("one worker read matches the inspector it stands in for", async () => {
+  const { root } = repo(), config = parseSpecsConfig({ enabled: true }), request = { root, config, generation: 1 };
+  const inspector = new SpecTaskInspector(root, () => config), runner = startSpecsStatusWorker();
+  drops.push(() => runner.stop());
+  expect(await runner.status(request, { current: () => true })).toEqual({ ok: true, reply: { status: inspector.status(), missingBlock: inspector.missingBlock() } });
+  expect(await runner.status(request, { current: () => true })).toMatchObject({ ok: true, reply: { status: { specCount: 1, documents: 1 } } });
+  expect(await runner.status({ root, config: { ...config, enabled: false }, generation: 1 }, { current: () => true }))
+    .toMatchObject({ ok: true, reply: { status: undefined, missingBlock: true } });
+  // An instruction file the inspection may not follow is not a missing block: the worker keeps the distinction the daemon drew.
+  rmSync(join(root, "AGENTS.md")); symlinkSync(join(root, "src", "bus.ts"), join(root, "AGENTS.md"));
+  expect(await runner.status(request, { current: () => true })).toMatchObject({ ok: true, reply: { missingBlock: undefined } });
+}, 20_000);
+
+test("each request reads the live tree, so an unstaged spec edit is never served from an earlier answer", async () => {
+  const { root } = repo(), config: SpecsConfig = parseSpecsConfig({ enabled: true }), request = { root, config, generation: 1 };
+  const runner = startSpecsStatusWorker(); drops.push(() => runner.stop());
+  const first = await runner.status(request, { current: () => true });
+  expect(first).toMatchObject({ ok: true, reply: { status: { specCount: 1 }, missingBlock: true } });
+  writeFileSync(join(root, "docs", "design", "routing.md"), ["---", "id: routing", "type: module", "title: Routing", "---", "", "Routing design.", ""].join("\n"));
+  const second = await runner.status(request, { current: () => true });
+  expect(second).toMatchObject({ ok: true, reply: { status: { specCount: 2 } } });
+});
+
+test("a running inspection lets exactly one request wait and answers a third busy", async () => {
+  const { root } = repo(), { gate, runner } = gated(), request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, current = { current: () => true };
+  const first = runner.status(request, current);
+  await entered(gate, 1);
+  const second = runner.status(request, current);
+  expect(await runner.status(request, current)).toEqual({ ok: false, reason: "busy" });
+  expect(gate[0]).toBe(1); // the busy answer launched no inspection of its own
+  release(gate);
+  expect(await first).toMatchObject({ ok: true, reply: { status: { specCount: 1 } } });
+  expect(await second).toMatchObject({ ok: true, reply: { status: { specCount: 1 } } });
+  expect(gate[0]).toBe(2);
+}, 20_000);
+
+test("a failed inspection answers failed and leaves the next request a live worker", async () => {
+  const { root } = repo(), config = parseSpecsConfig({ enabled: true }), runner = startSpecsStatusWorker(); drops.push(() => runner.stop());
+  // The worker resolves the root itself, so a root it cannot resolve is one whole inspection failing inside the worker.
+  expect(await runner.status({ root: join(root, "missing"), config, generation: 1 }, { current: () => true })).toEqual({ ok: false, reason: "failed" });
+  expect(await runner.status({ root, config, generation: 1 }, { current: () => true })).toMatchObject({ ok: true, reply: { status: { specCount: 1 } } });
+}, 20_000);
+
+test("a caller whose binding changed is answered stopping before any inspection starts", async () => {
+  const { root } = repo(), { gate, runner } = gated();
+  expect(await runner.status({ root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, { current: () => false })).toEqual({ ok: false, reason: "stopping" });
+  expect(gate[0]).toBe(0);
+});
+
+test("an inspection that runs past the hard timeout answers timeout and frees its slot", async () => {
+  const { root } = repo(), gate = new Int32Array(new SharedArrayBuffer(8));
+  const runner = startSpecsStatusWorker({ gate: gate.buffer as SharedArrayBuffer, timeoutMs: 1_500 }); drops.push(() => runner.stop());
+  const request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, current = { current: () => true };
+  const first = runner.status(request, current);
+  await entered(gate, 1);
+  expect(await first).toEqual({ ok: false, reason: "timeout" });
+  release(gate);
+  // The slot was reclaimed with the timed-out job: the next request inspects instead of queueing behind it.
+  expect(await runner.status(request, current)).toMatchObject({ ok: true, reply: { status: { specCount: 1 } } });
+}, 20_000);
+
+test("stop settles a gated inspection, refuses new requests and joins the worker it blocked", async () => {
+  const { root } = repo(), { gate, runner } = gated(), request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, current = { current: () => true };
+  const first = runner.status(request, current);
+  await entered(gate, 1);
+  const stopping = runner.stop();
+  expect(await first).toEqual({ ok: false, reason: "stopping" });
+  expect(await runner.status(request, current)).toEqual({ ok: false, reason: "stopping" });
+  await stopping;
+  release(gate);
+  expect(gate[0]).toBe(1); // the blocked inspection never finished: nothing survived the stop
+}, 20_000);
+
+test("the worker entry refuses an environment the host did not project", async () => {
+  const { root } = repo();
+  const worker = new Worker(new URL("../src/hub/specs-status-worker.js", import.meta.url), {
+    env: { ...process.env, AGENTHUB_SPECS_STATUS_LEAK: "1" }, execArgv: [], stdout: true, stderr: true,
+    workerData: { id: 1, root, config: parseSpecsConfig({ enabled: true }), env: ["HOME", "PATH"] },
+  });
+  const exited = new Promise<void>(resolve => worker.once("exit", () => resolve()));
+  drops.push(async () => { await worker.terminate(); await exited; });
+  const failure = new Promise<Error>(resolve => worker.once("error", resolve));
+  expect((await failure).message).toContain("specs status worker environment is invalid");
+  await exited;
+}, 20_000);
