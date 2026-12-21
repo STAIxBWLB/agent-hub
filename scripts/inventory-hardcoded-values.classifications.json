@@ -267,6 +267,8 @@
   "scripts/check-roadmap.mjs:read:inline:before.size > 4 * 1024 * 1024=4 * 1024 * 1024#0": "safety floor",
   "scripts/check-roadmap.mjs:safePath:inline:path.length <= 1024=1024#0": "safety floor",
   "scripts/check-roadmap.mjs:timeout:inline:Math.min=10_000#0": "operational",
+  "scripts/check-shard-runner.mjs:stop:inline:delay=100#0": "operational",
+  "scripts/check-shard-runner.mjs:timeout:inline:timeout=1000#0": "operational",
   "scripts/check.sh:shell:inline:AHUB_CHECK_HANG_S=2700#0": "test seam",
   "scripts/check.sh:shell:inline:AHUB_CHECK_LOCK_WAIT_S=1800#0": "test seam",
   "scripts/check.sh:shell:inline:AHUB_CHECK_SHARDS=1#0": "test seam",
