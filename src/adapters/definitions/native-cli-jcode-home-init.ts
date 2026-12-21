@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { assessVersion, COMPAT, configuredCommands, isCompatId, type CompatId } from "../compat.ts";
 import { applyJcodeHome, hubJcodeHomePath, jcodeLoginCommand, jcodeOwnHome, planJcodeHome, sameJcodeHome, type JcodeHomePlan } from "./native-cli-jcode-home.ts";
-import { jcodeMcpReport } from "./native-cli-jcode-mcp.ts";
+import { jcodeMcpReport, safeName } from "./native-cli-jcode-mcp.ts";
 import { agentVersions } from "../../cli/agents.ts";
 import { editJsonText } from "../../cli/init-settings.ts";
 import { applySkillPlan, applySkillUndo, skillHostStates, skillInstallPlan, skillUndoPlan, type SkillEntry, type SkillHostState } from "../../cli/skills-install.ts";
@@ -40,17 +40,16 @@ export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle
     if (switchHome) lines.push(`  modify .agenthub/config.local.json: jcode_home -> ${home} (it now holds a login)`);
     else if (!configured) lines.push(`  jcode_home stays your own home until ${home} holds a login; then run: cd ${shellQuote(cwd)} && ahub init`);
   } else {
-    lines.push(`create ${home}: hub-owned jcode home (mcp.json with agent-hub-jcode${Object.keys(plan.servers).length > 1 ? ` and ${Object.keys(plan.servers).filter(name => name !== "agent-hub-jcode").join(", ")}` : ""}; no sessions, history or login copied)`);
-    if (plan.absentAllowed.length) lines.push(`  jcode_mcp_allow names ${plan.absentAllowed.join(", ")}, which ${join(own, "mcp.json")} does not define: nothing to copy`);
+    lines.push(`create ${home}: hub-owned jcode home (mcp.json with agent-hub-jcode${Object.keys(plan.servers).length > 1 ? ` and ${Object.keys(plan.servers).filter(name => name !== "agent-hub-jcode").map(safeName).join(", ")}` : ""}; no sessions, history or login copied)`);
+    if (plan.absentAllowed.length) lines.push(`  jcode_mcp_allow names ${plan.absentAllowed.map(safeName).join(", ")}, which ${join(own, "mcp.json")} does not define: nothing to copy`);
     lines.push(`  jcode_home is left unchanged: a new home has no login, and switching would break a working jcode`);
     lines.push(`  person steps: ${jcodeLoginCommand(home)}  then: cd ${shellQuote(cwd)} && ahub init`);
     lines.push(`  provider and model defaults live in your own config.toml ([provider], [providers.*]); they are not copied, so set them in ${join(home, "config.toml")} or pass --provider-profile`);
   }
   // #2271 AC2: what the target home would keep, and what a project file defines that a clean home does not remove. Read-only; names and origins only.
-  const preview = jcodeMcpReport(cwd, home, { allow: config.jcode_mcp_allow ?? [] });
+  const planned = plan.exists ? [] : Object.keys(plan.servers);
+  const preview = jcodeMcpReport(cwd, home, { allow: config.jcode_mcp_allow ?? [], planned });
   for (const line of preview.lines) lines.push(`  ${line}`);
-  const planned = Object.keys(plan.servers).filter(name => name !== "agent-hub-jcode");
-  if (!plan.exists && planned.length) lines.push(`  the new home would also carry, copied from your own mcp.json because jcode_mcp_allow names them: ${planned.join(", ")}`);
   return { applicable: true, plan, lines, switchHome };
 }
 

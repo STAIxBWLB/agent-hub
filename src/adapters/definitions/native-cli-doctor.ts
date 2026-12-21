@@ -97,7 +97,7 @@ export function nativeDoctorRecoveryIdentity(peer: { id: string; state: string; 
 
 type NativeDoctorOptionalProbe =
   | { kind: "source-identity"; name: string; command: string[]; detail: string }
-  | { kind: "jcode-mcp"; name: string; home: string; allow?: string[] }
+  | { kind: "jcode-mcp"; name: string; home: string; allow?: string[]; /** The allowlist key this probe reads when it is an instance's own: where a remediation must edit. */ setting?: string }
   | { kind: "pinned-version"; name: string; command: string[]; compat: CompatId; confirmed: string; unconfirmed: string };
 
 /** The allowlist rides on the probe only when the person set one (#1621). */
@@ -114,7 +114,7 @@ export function nativeDoctorOptionalProbes(config: { roster: Readonly<Record<str
   if (config.roster.jcode === true && config.jcode_home) probes.push({ kind: "jcode-mcp", name: "jcode MCP servers", home: config.jcode_home, ...allowField(config.jcode_mcp_allow) });
   // #685: each extra instance has its own home, hence its own inventory. Names and homes only: no model source, URL or token.
   for (const [id, declaration] of Object.entries(config.instances ?? {})) {
-    if (declaration.kind === "jcode" && declaration.jcode_home && config.roster[id] === true) probes.push({ kind: "jcode-mcp", name: `${id} MCP servers`, home: declaration.jcode_home, ...allowField(declaration.jcode_mcp_allow ?? config.jcode_mcp_allow) });
+    if (declaration.kind === "jcode" && declaration.jcode_home && config.roster[id] === true) probes.push({ kind: "jcode-mcp", name: `${id} MCP servers`, home: declaration.jcode_home, ...allowField(declaration.jcode_mcp_allow ?? config.jcode_mcp_allow), ...(declaration.jcode_mcp_allow !== undefined ? { setting: `instances.${id}.jcode_mcp_allow` } : {}) });
   }
   if (config.roster.qwen === true) probes.push({ kind: "pinned-version", name: "qwen", command: config.qwen_cmd, compat: "qwen",
     confirmed: "CLI version verified; native ACP identity/modes and provider access require a separate live check",

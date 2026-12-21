@@ -159,15 +159,18 @@ const mcpSourceLabel = (category: McpSourceCategory): string => SOURCES.find(sou
 interface JcodeMcpInventory { servers: { name: string; sources: McpSourceCategory[] }[]; unreadable: McpSourceCategory[] }
 
 /** Every extra server with ALL the sources that define it, and each source that was unreadable or unsafe. Names only, read-only. */
-export function jcodeMcpInventory(cwd: string, home: string): JcodeMcpInventory {
+export function jcodeMcpInventory(cwd: string, home: string, planned: readonly string[] = []): JcodeMcpInventory {
   const found = new Map<string, McpSourceCategory[]>(), unreadable: McpSourceCategory[] = [];
+  // A home that does not exist yet: the entries its creation would copy count as the home's own contribution, beside any project file's.
+  for (const name of planned) if (name !== JCODE_MCP_NAME) found.set(name, ["home"]);
   for (const source of SOURCES) {
     try {
       const doc = readBoundedJson(source.root === "home" ? home : cwd, source.parts);
       if (doc === undefined) continue;
-      const servers = object(doc) ? (doc.mcpServers ?? doc.servers) : undefined;
-      // Both maps present is the launch reader's own ambiguity refusal: never an all-clear here either.
-      if (!object(doc) || (doc.servers !== undefined && doc.mcpServers !== undefined) || (servers !== undefined && !object(servers))) { unreadable.push(source.category); continue; }
+      // A present map must be an object (null is not), and both maps present is the launch reader's own ambiguity refusal: never an all-clear here either.
+      const present = object(doc) ? ["mcpServers", "servers"].filter(key => Object.hasOwn(doc, key)) : [];
+      if (!object(doc) || present.length > 1 || (present.length === 1 && !object(doc[present[0]!]))) { unreadable.push(source.category); continue; }
+      const servers = present.length ? doc[present[0]!] as Document : undefined;
       for (const name of Object.keys(servers ?? {})) if (name !== JCODE_MCP_NAME) found.set(name, [...(found.get(name) ?? []), source.category]);
     } catch { unreadable.push(source.category); }
   }
@@ -180,7 +183,7 @@ export function jcodeExtraMcpServers(cwd: string, home: string): { servers: stri
 }
 
 /** A server name is the person's own text: print only a short, plain label, never anything that could carry a path or a value. */
-const safeName = (name: string): string => (/^[\w.@+-]{1,64}$/.test(name) ? name : "<unsafe name>");
+export const safeName = (name: string): string => (/^[\w.@+-]{1,64}$/.test(name) ? name : "<unsafe name>");
 const origin = (sources: readonly McpSourceCategory[]): string => sources.map(mcpSourceLabel).join(" + ");
 
 interface JcodeMcpReport { clear: boolean; refused: string[]; allowed: string[]; /** Servers that a clean home would NOT remove: they come from a project file too. */ survivesHomeSwitch: string[]; lines: string[] }
@@ -189,8 +192,8 @@ interface JcodeMcpReport { clear: boolean; refused: string[]; allowed: string[];
  * no extra server remains: an unreadable or unsafe source is never an all-clear, and an allowance never hides an origin.
  * The allowance is a diagnostic preference by name; the hub's Jcode still starts every server these files name.
  */
-export function jcodeMcpReport(cwd: string, home: string, options: { allow?: readonly string[]; inheritedHome?: boolean } = {}): JcodeMcpReport {
-  const { servers, unreadable } = jcodeMcpInventory(cwd, home);
+export function jcodeMcpReport(cwd: string, home: string, options: { allow?: readonly string[]; inheritedHome?: boolean; planned?: readonly string[] } = {}): JcodeMcpReport {
+  const { servers, unreadable } = jcodeMcpInventory(cwd, home, options.planned);
   const allow = new Set(options.allow ?? []);
   const allowed = servers.filter(server => allow.has(server.name)).map(server => server.name), refused = servers.filter(server => !allow.has(server.name)).map(server => server.name);
   const survives = servers.filter(server => server.sources.some(source => source !== "home"));

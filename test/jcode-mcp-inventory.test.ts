@@ -178,3 +178,20 @@ test("a file that defines both server maps is unsafe, never an all-clear (#2271 
   expect(jcodeMcpInventory(project, home).unreadable).toEqual(["home"]);
   expect(report.lines.join()).toContain("not an all-clear");
 });
+
+test("a present but null server map is unsafe, never an all-clear (#2271 review)", () => {
+  const project = root(), home = root();
+  write(join(project, ".mcp.json"), { mcpServers: null });
+  expect(jcodeMcpReport(project, home).clear).toBe(false);
+  expect(jcodeMcpInventory(project, home).unreadable).toEqual(["root-mcp"]);
+});
+
+test("an instance's own allowlist names its setting in the doctor probe, and planned copies merge into the inventory (#2271 review)", () => {
+  const config = { jcode_cmd: ["jcode"], qwen_cmd: ["qwen"], jcode_home: "/native/home", jcode_mcp_allow: ["amem"],
+    instances: { a: { kind: "jcode", jcode_home: "/h/a", jcode_mcp_allow: [] }, b: { kind: "jcode", jcode_home: "/h/b" } } };
+  const probes = nativeDoctorOptionalProbes({ roster: { jcode: true, a: true, b: true }, ...config }).filter(probe => probe.kind === "jcode-mcp");
+  expect(probes.map(probe => probe.kind === "jcode-mcp" ? probe.setting : null)).toEqual([undefined, "instances.a.jcode_mcp_allow", undefined]);
+  const project = root(), home = root();
+  write(join(project, ".mcp.json"), { mcpServers: { amem: {} } });
+  expect(jcodeMcpInventory(project, join(home, "absent"), ["amem", "agent-hub-jcode"]).servers).toEqual([{ name: "amem", sources: ["home", "root-mcp"] }]);
+});

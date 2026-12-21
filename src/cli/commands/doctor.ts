@@ -224,7 +224,7 @@ export async function run(context: CommandContext) {
         else if (probe.kind === "jcode-mcp") {
           const report = jcodeMcpReport(cwd, probe.home, { allow: probe.allow ?? [], inheritedHome: sameJcodeHome(probe.home, jcodeOwnHome(process.env)) });
           row(report.refused.length || report.lines.some(line => line.startsWith("unreadable")) ? false : true, probe.name,
-            report.lines.length ? [...report.lines, ...(report.refused.length ? ["jcode has no switch to choose them: remove them from the file named, use another JCODE_HOME, or accept them by name in jcode_mcp_allow in .agenthub/config.local.json"] : [])].join("; ") : "none besides the hub's own");
+            report.lines.length ? [...report.lines, ...(report.refused.length ? [`jcode has no switch to choose them: remove them from the file named, use another JCODE_HOME, or append one deliberately selected name to ${probe.setting ?? "jcode_mcp_allow"} in .agenthub/config.local.json (a name-only preference)`] : [])].join("; ") : "none besides the hub's own");
         } else {
           const verdict = assessVersion(probe.compat, COMPAT[probe.compat].parse(version(probe.command[0]!) ?? ""));
           row(verdict.ok ? verdict.state === "verified" || undefined : false, probe.name, verdict.ok ? verdict.note ?? probe.confirmed : `${probe.unconfirmed}: ${verdict.reason}`);
