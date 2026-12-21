@@ -16,6 +16,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - A `status` read with specs now inspects in a worker thread off the daemon's event loop, so a display refresh leaves other sockets and timers free, and a saturated, timed-out, failed or superseded inspection answers one explicit unavailable line instead of a stale count (Refs #2369).
 - Adopt an already linked squash-merged PR when its final head was recorded against that PR or GitHub confirms the task's earlier head is in its commit history (Refs #2343).
 - An idle size-rotation pass over `events.jsonl` reads no task row, and a pass that drops a segment uses one board snapshot to find the oldest event time still needed without hydrating task histories. If stored history is unreadable, rotation keeps the oldest segment and its reviewer-accounting rows. Conflict selection reads only open cards with an owner. Rotation keeps the same segments, and the in-memory reviewer-accounting journal loses exactly the rows of the dropped segments: no history is deleted or archived, no retention threshold moves, no privacy check weakens, and `Board.list` keeps its other callers (hub task 1683, Refs #2375).
+- Review stops survive restart. Escalation keeps the owner and shows one decision when no peer can safely continue. Person assignments get a 24-hour sweep window by default (Refs #2307).
 
 ## 0.68.0
 
