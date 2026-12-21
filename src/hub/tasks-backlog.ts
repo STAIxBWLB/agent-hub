@@ -531,7 +531,7 @@ export class BacklogDomain {
         if (Object.hasOwn(patch, "release")) {
           try { this.host.planningAuthority(by, release); }
           // refusal:by-design human-authority: a release change belongs to the release's planner or the person, not to the conductor's backlog plan (#2252 review).
-          catch (error) { if (error instanceof PreEffectToolRefusal) throw new PreEffectToolRefusal(`${error.message}; a release change is the release's own planner's or the person's, outside the conductor's backlog plan: ask the person to run ahub backlog plan ${input.id} ${input.revision} with the release change in a terminal`); throw error; }
+          catch (error) { if (error instanceof PreEffectToolRefusal) throw new PreEffectToolRefusal(`${error.message}; a release change belongs to the release's own planner or the person, not to this caller's backlog plan: ask the person to run ahub backlog plan ${input.id} ${input.revision} with the release change in a terminal`); throw error; }
         }
         if (["shipped", "dropped"].includes(release.state)) throw new PreEffectToolRefusal("settled release scope is final");
         if (by !== USER && release.state === "frozen") throw new PreEffectToolRefusal("frozen release changes require a person");

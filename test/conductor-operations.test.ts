@@ -473,7 +473,7 @@ test("a conductor without the planner role gets a release-change refusal that na
     const changed=await runOperationalCli(f.root,["backlog","plan",String(card.id),"0",JSON.stringify({release:release.id}),"fixture release"]);
     expect(changed.code,changed.stdout+changed.stderr).toBe(1);
     expect(changed.stderr).toContain("planning requires a person or configured planner role");
-    expect(changed.stderr).toContain("outside the conductor's backlog plan");expect(changed.stderr).toContain(`ahub backlog plan ${card.id} 0`);
+    expect(changed.stderr).toContain("belongs to the release's own planner or the person");expect(changed.stderr).toContain(`ahub backlog plan ${card.id} 0`);
     expect(board.get(card.id)!.release).toBeFalsy();
   } finally {board.close();await f.close();}
 },30000);

@@ -2495,7 +2495,7 @@ export class Tasks {
     this.backlogAuthority(by, task);
     if (entry.planning.split) {
       // refusal:by-design human-authority: person-run (needsPerson) cards and their children are the person's to remove (#1176).
-      if (by !== USER && (task.needsPerson || entry.planning.split.children.some(saved => this.d.board.get(saved.id)?.needsPerson))) throw new PreEffectToolRefusal(`a person-run split is the person's to undo; ask the person to run ahub backlog undo ${id} ${revision} in a terminal`);
+      if (by !== USER && this.personOrConductor(by) && (task.needsPerson || entry.planning.split.children.some(saved => this.d.board.get(saved.id)?.needsPerson))) throw new PreEffectToolRefusal(`a person-run split is the person's to undo; ask the person to run ahub backlog undo ${id} ${revision} in a terminal`);
       const release = task.release == null ? undefined : this.d.board.release(task.release);
       if (task.state !== "backlog" || task.owner || taskHasStarted(task) || release && ["shipped", "dropped"].includes(release.state) || by !== USER && (task.pinned || release?.state === "frozen")) throw new PreEffectToolRefusal("split undo is no longer eligible");
       if (entry.planning.split.children.some(saved => this.d.board.get(saved.id)?.history.some(item => item.event === "memory reference started"))) throw new PreEffectToolRefusal("split children are referenced by persistent long-term memory");
