@@ -147,6 +147,7 @@ import { CompletionStore } from "./completions-store.ts";
 import { roadmapConfig } from "./roadmap.ts";
 import { configRefusal } from "./config-trust.ts";
 import { instructedExecution, type InstructedExecution } from "./instructed-exact.ts";
+import { captureInstructedRuntime } from "./instructed-runtime.ts";
 import { validateEffectiveConfig, validateRawConfig } from "./config-apply.ts";
 import { resolveSettledRoles } from "./settled-roles.ts";
 import { CONFIG_SOURCE_FILES, configFingerprint, configSourceTexts, parseConfigSources, type ConfigSources } from "./config-reload.ts";
@@ -568,7 +569,8 @@ const STARTUP_RUNNER_WAIT_MS = 500;
 
 export async function startDaemon(opts: DaemonOptions) {
   // Capture the daemon's own load location once; no caller supplies or later resolves it.
-  const instructedRuntime = (() => { try { return { root: realPath(opts.instructedRuntimeForTest?.root ?? resolve(import.meta.dir, "../..")), bun: realPath(opts.instructedRuntimeForTest?.bun ?? process.execPath) }; } catch { return undefined; } })();
+  const instructedRuntime = captureInstructedRuntime(opts.instructedRuntimeForTest?.bun ?? process.execPath,
+    opts.instructedRuntimeForTest?.root ?? (isCompiledCli ? undefined : resolve(import.meta.dir, "../..")));
   const startupTimings = new StartupTimings();
   // Refuse unknown formats before logs, session cleanup, module factories or any writable store is opened.
   assertHubDbCompatible(join(opts.stateDir, "hub.db"));

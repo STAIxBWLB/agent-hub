@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
+import { captureInstructedRuntime, instructedRuntimeAllowed } from "../src/hub/instructed-runtime.ts";
 import { realPath } from "../src/hub/project.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -84,6 +85,35 @@ async function checkBuiltinAcp(control: ControlClient, receipt: string, runtime:
   if (!registration.env.some(({ name, value }: { name: string; value: string }) => name === "AGENTHUB_PEER_ID" && value === "kimi")
     || !registration.env.some(({ name, value }: { name: string; value: string }) => name === "AGENTHUB_DELIVERY_ONLY" && value === "true"))
     throw new Error("built-in ACP registration lost the peer identity");
+}
+
+async function checkInstructedChild(binary: string, project: string, env: Record<string, string>): Promise<void> {
+  const runtime = captureInstructedRuntime(binary);
+  if (!runtime || !instructedRuntimeAllowed(runtime.root, [project]) || instructedRuntimeAllowed(runtime.root, [runtime.root]))
+    throw new Error("the retained executable did not keep the instructed runtime's write-root fence");
+  const argv = [...runtime.command, "results", "--json"];
+  const childEnv = { ...env, AGENTHUB_INSTRUCTED_IPC: "1" };
+  const disconnected = command(argv, project, childEnv);
+  if (disconnected.code === 0 || !disconnected.err.includes("inherited control channel unavailable"))
+    throw new Error("the instructed child accepted a launch without IPC");
+  const calls: string[] = [];
+  const results = [{ id: "inherited-ipc-fixture" }];
+  const child = Bun.spawn(argv, {
+    cwd: project, env: childEnv, stdin: "ignore", stdout: "pipe", stderr: "pipe", serialization: "json", timeout: 6000,
+    ipc(message, subprocess) {
+      const { t, rid, role, projectId, instanceId, projectRoot, v } = message;
+      calls.push(t);
+      if (t === "hello" && role === "console" && projectRoot === project) {
+        subprocess.send({ t: "welcome", rid, ok: true, projectId, instanceId, cwd: project, protocol: v });
+      } else if (t === "results") {
+        subprocess.send({ rid, ok: true, results });
+      } else subprocess.disconnect();
+    },
+  });
+  const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  success("instructed child", { code, out, err });
+  if (!isDeepStrictEqual(calls, ["hello", "results"]) || !isDeepStrictEqual(JSON.parse(out), results))
+    throw new Error("the relocated child did not obtain its read result over inherited IPC");
 }
 
 function codexFixture(file: string, expected: string, receipt: string): void {
@@ -253,6 +283,7 @@ async function fixture(dir: string, cli: string[], compiled: boolean) {
       try {
         await checkBuiltinAcp(control, acpReceipt, restarted.mcpExecutable, true);
         await checkHostShellSupervisor(restarted.mcpExecutable, project, home);
+        await checkInstructedChild(restarted.mcpExecutable, project, env);
         const started = await control.request({ t: "start", peer: "codex", args: { mode: "tui" } }, 20_000);
         if (!started.ok) {
           const detail = await Bun.file(mcpReceipt).text().catch(() => "");
@@ -312,6 +343,6 @@ else {
       if (!isDeepStrictEqual(aot[name], expected))
         throw new Error(`${name} differs\nJIT ${JSON.stringify(expected)}\nAOT ${JSON.stringify(aot[name])}`);
     }
-    console.log(`aot-check: ${Object.keys(jit).length} equivalent outcomes, relocated Codex MCP, built-in ACP registration and host-shell supervisor verified, daemon stopped and compiled-only refusals reported as documented`);
+    console.log(`aot-check: ${Object.keys(jit).length} equivalent outcomes, relocated Codex MCP, built-in ACP registration, host-shell supervisor and instructed IPC verified, daemon stopped and compiled-only refusals reported as documented`);
   } finally { rmSync(work, { recursive: true, force: true }); }
 }

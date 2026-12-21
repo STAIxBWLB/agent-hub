@@ -2,6 +2,21 @@ import { lstatSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { realPath } from "./project.ts";
 
+export interface InstructedRuntime {
+  root: string;
+  command: readonly [string, ...string[]];
+}
+
+/** The daemon captures the real launcher once. A compiled install has no package root. */
+export function captureInstructedRuntime(executable: string, packageRoot?: string): InstructedRuntime | undefined {
+  try {
+    const runtime = realPath(executable);
+    if (packageRoot === undefined) return { root: dirname(runtime), command: [runtime] };
+    const root = realPath(packageRoot);
+    return { root, command: [runtime, join(root, "src/cli/main.js")] };
+  } catch { return undefined; }
+}
+
 /** Runtime root is captured by the daemon once; unknown project or sandbox roots refuse. */
 export function instructedRuntimeAllowed(runtimeRoot: string, projectRoots: readonly string[]): boolean {
   if (!isAbsolute(runtimeRoot)) return false;

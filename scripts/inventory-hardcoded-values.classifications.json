@@ -15,6 +15,7 @@
   "scripts/amem/baseline.ts:min:inline:min=0#0": "contract",
   "scripts/amem/scale-bench.ts:limit:inline:limit=50#0": "operational",
   "scripts/aot-check.ts:timeout:inline:setTimeout=5_000#0": "test seam",
+  "scripts/aot-check.ts:timeout:inline:timeout=6000#0": "test seam",
   "scripts/aot-check.ts:timeout:inline:timeout=60_000#0": "test seam",
   "scripts/benchmarks/aot-cli-daemon.ts:boardRoundTripP95Ms:inline:pct=95#0": "operational",
   "scripts/benchmarks/aot-cli-daemon.ts:daemon:inline:Bun.sleep=1000#0": "operational",
