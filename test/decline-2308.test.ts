@@ -133,3 +133,20 @@ test("#2308 two capacity holds survive restart independently and an equal count 
   await restarted.releaseReady();
   expect(r.board.get(offer.id)?.owner).toBe("codex");
 });
+
+test("#2383 a peer's newest capacity decline supersedes its older one when only the newer one's condition has cleared", async () => {
+  const r = await rig();
+  const a = await assigned(r, "workload A");
+  const candidate = await r.tasks.propose(USER, { title: "twice declined", class: "implement", backlog: true });
+  await r.tasks.pullPlanned("claude", { id: candidate.id, revision: 0, reason: "ready" });
+  await r.tasks.releaseReady();
+  r.peers.get("codex")!.busy();
+  await r.tasks.decline("codex", candidate.id, "busy", true, "capacity"); // snapshot [A]
+  const b = await assigned(r, "workload B");
+  r.board.update(candidate.id, "claude", "assigned", { state: "proposed", owner: "codex" }); // the planner's manual pull keeps the persisted hold
+  expect(r.board.get(candidate.id)?.owner).toBe("codex");
+  await r.tasks.decline("codex", candidate.id, "busy", true, "capacity"); // snapshot [A, B]
+  r.board.update(b.id, USER, "approved", { state: "approved" }); // B leaves, A still accepted
+  expect(r.board.get(a.id)?.state).not.toBe("approved");
+  expect(r.tasks.plannerRefusal(r.board.get(candidate.id)!)).not.toContain("codex declined");
+});

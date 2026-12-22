@@ -404,6 +404,7 @@ export class AcpPeer extends BasePeer {
     this.modelBinding = undefined; this.modelAdvertisement = undefined; this.modelBaseline = undefined; this.modelSelected = undefined; this.modelUnknown = false; this.modelTurn = undefined;
     if (this.opts.requireOwnedGroup && this.proc) throw new Error("Configured ACP still has a process; stop it before starting another");
     this.stopping = false;
+    this.staleCalls.clear(); this.openTools.clear(); // #2383: a fresh process opens a fresh session, so no call id of the old one can name it
     this.binding = true; this.earlyCommands.clear(); // #445 C1: a new process starts a new session (the bind below drops the old list)
     const launchedId = this.id;
     const launchedCwd = this.opts.cwd;
