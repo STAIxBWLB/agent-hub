@@ -1849,6 +1849,7 @@
   "src/hub/daemon-task-state.ts:approvalAgeMs:inline:scope.config.conductor?.approval_wait_s ?? 30=30#0": "operational",
   "src/hub/daemon-terminal-runtime.ts:terminalLaunchTimer:inline:setInterval=1_000#0": "operational",
   "src/hub/daemon-usage-rotation.ts:pollUsageRollup:inline:(error as Error).message.slice=120#0": "operational",
+  "src/hub/daemon-usage-rotation.ts:pollUsageRollup:inline:sanitize(copyError).slice=120#0": "safety floor",
   "src/hub/daemon-usage-rotation.ts:rotateEventLog:inline:sanitize((error as Error).message).slice=160#0": "operational",
   "src/hub/daemon-usage-runtime.ts:hubTokenWindow:inline:hubTokenWindows.set=5 * 3_600_000#0": "operational",
   "src/hub/daemon-visual-runtime.ts:limit:inline:limit=20#0": "operational",

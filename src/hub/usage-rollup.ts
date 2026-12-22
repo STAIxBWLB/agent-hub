@@ -1,5 +1,6 @@
 import type { Database } from "./db-schema.ts";
 import { openHubDatabase } from "./db-schema.ts";
+import { HUB_DB_BUSY_TIMEOUT_MS } from "./db-timeout.ts";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { segmentsOf, streamEnd } from "./log-rotation.ts";
 
@@ -78,8 +79,7 @@ const counter = (value: number | null, n: number, source: UsageSource = "native"
 export class UsageRollup {
   private readonly db: Database;
   private closed = false;
-  /** Set at the start of each locked fold pass: the old rowid `rollup_seen` is still being copied (#2373). */
-  private copyingSeen = false;
+  private lastCopyError: string | undefined;
 
   constructor(dbPath: string, private readonly eventsFile: string, private readonly opts: { maxBytesPerPass?: number } = {}) {
     this.db = openHubDatabase(dbPath, { create: true });
@@ -122,35 +122,59 @@ export class UsageRollup {
     this.db.transaction(() => {
       if (!this.seenIsRowid() || this.seenMigrating()) return;
       this.db.run("CREATE TABLE IF NOT EXISTS rollup_seen_wr (key TEXT PRIMARY KEY) WITHOUT ROWID");
-      this.db.run("CREATE TABLE rollup_seen_copy (id INTEGER PRIMARY KEY CHECK (id = 1), after_rowid INTEGER NOT NULL)");
+      this.db.run("CREATE TABLE rollup_seen_copy (id INTEGER PRIMARY KEY CHECK (id = 1), after_rowid INTEGER NOT NULL, last_key TEXT)");
       this.db.run("INSERT INTO rollup_seen_copy (id, after_rowid) VALUES (1, 0)");
     }).immediate();
   }
 
   /**
-   * Copy one bounded slice of the old table, then, when none is left, swap the layouts in the same transaction. A key seen while copying is written
-   * only to the new table and looked up in both, so it is counted once whichever table holds it. The swap rechecks under the write lock that nothing
-   * is left past the cursor (a writer that still used the old table would have added rows there), so a crash or a competing opener leaves either the
-   * old table or the finished one, never a partial table under the live name.
+   * Copy one bounded slice of the old table, then, when none is left, swap the layouts in the same transaction. The old rowid table stays the only
+   * table the fold writes and looks up, so a release that does not know the copy keeps counting exactly as before, and a key folded while copying
+   * is simply a later rowid that the copy reaches. An older release's reset (it clears `rollup_seen` and knows nothing of the copy) is detected by
+   * the key stored at the cursor: if that rowid no longer holds it, the copied keys are stale and the copy starts over, inside the same locked
+   * transaction as the swap or the slice, so no stale key and no lost live key survives a swap.
+   *
+   * The copy never makes a pass wait: a spent budget opens no transaction, a lock held elsewhere defers the slice to a later poll (the write
+   * lock is tried with no busy wait), and any other failure rolls the slice back, is kept in `copyError` for the caller to report, and is retried.
    */
   private migrateSeen(deadline: number): void {
-    if (!this.seenMigrating()) return;
-    this.db.transaction(() => {
-      const cursor = this.db.query("SELECT after_rowid FROM rollup_seen_copy WHERE id = 1").get() as { after_rowid: number } | null;
-      if (!cursor) return;                                              // another opener finished the swap
-      let after = cursor.after_rowid;
-      const rows = this.db.query("SELECT rowid AS id, key FROM rollup_seen WHERE rowid > ? ORDER BY rowid LIMIT ?").all(after, SEEN_COPY_BATCH) as { id: number; key: string }[];
-      if (rows.length) {
-        const insert = this.db.query("INSERT OR IGNORE INTO rollup_seen_wr (key) VALUES (?)");
-        for (const row of rows) { insert.run(row.key); after = row.id; if (performance.now() >= deadline) break; }
-        this.db.query("UPDATE rollup_seen_copy SET after_rowid = ? WHERE id = 1").run(after);
-        return;
-      }
-      this.db.run("DROP TABLE rollup_seen");
-      this.db.run("ALTER TABLE rollup_seen_wr RENAME TO rollup_seen");
-      this.db.run("DROP TABLE rollup_seen_copy");
-    }).immediate();
+    if (performance.now() >= deadline || !this.seenMigrating()) return;
+    this.db.run("PRAGMA busy_timeout = 0");
+    try {
+      this.db.transaction(() => this.copySlice(deadline)).immediate();
+      this.lastCopyError = undefined;
+    } catch (error) {
+      const message = (error as Error).message ?? String(error);
+      if ((error as { code?: string }).code !== "SQLITE_BUSY" && !/database is locked|SQLITE_BUSY/i.test(message)) this.lastCopyError = message;
+    } finally {
+      this.db.run(`PRAGMA busy_timeout = ${HUB_DB_BUSY_TIMEOUT_MS}`);
+    }
   }
+
+  private copySlice(deadline: number): void {
+    if (!this.seenMigrating()) return;                                  // read under the write lock: another opener finished the swap, so there is nothing to copy
+    const cursor = this.db.query("SELECT after_rowid, last_key FROM rollup_seen_copy WHERE id = 1").get() as { after_rowid: number; last_key: string | null } | null;
+    if (!cursor) return;
+    let after = cursor.after_rowid;
+    if (after > 0 && (this.db.query("SELECT key FROM rollup_seen WHERE rowid = ?").get(after) as { key: string } | null)?.key !== cursor.last_key) {
+      this.db.run("DELETE FROM rollup_seen_wr");                         // the table under the cursor was reset or refilled: what was copied is stale
+      after = 0;
+    }
+    const rows = this.db.query("SELECT rowid AS id, key FROM rollup_seen WHERE rowid > ? ORDER BY rowid LIMIT ?").all(after, SEEN_COPY_BATCH) as { id: number; key: string }[];
+    if (rows.length) {
+      const insert = this.db.query("INSERT OR IGNORE INTO rollup_seen_wr (key) VALUES (?)");
+      let last = rows[0]!;
+      for (const row of rows) { insert.run(row.key); last = row; if (performance.now() >= deadline) break; }
+      this.db.query("UPDATE rollup_seen_copy SET after_rowid = ?, last_key = ? WHERE id = 1").run(last.id, last.key);
+      return;
+    }
+    this.db.run("DROP TABLE rollup_seen");
+    this.db.run("ALTER TABLE rollup_seen_wr RENAME TO rollup_seen");
+    this.db.run("DROP TABLE rollup_seen_copy");
+  }
+
+  /** The last failure of the layout copy, or undefined once a slice succeeds; a lock held elsewhere is a deferral, not a failure. */
+  get copyError(): string | undefined { return this.lastCopyError; }
 
   private state(): { offset: number; firstAt: string | null } {
     const row = this.db.query("SELECT byte_offset, first_at FROM rollup_state WHERE id = 1").get() as { byte_offset: number; first_at: string | null };
@@ -216,7 +240,6 @@ export class UsageRollup {
       // so a byte range is folded exactly once however many writers there are (found by a forced interleave: the counts doubled).
       const applied = this.db.transaction(() => {
         if (this.state().offset !== offset) return false;
-        this.copyingSeen = this.seenMigrating();                         // read under the write lock: the swap runs in its own locked transaction, so it cannot change mid-pass
         // Commit only complete processed records with their offset. Yield between records;
         // ponytail: one whole record and the existing corrupt-line skip are indivisible;
         // a streaming parser would be needed to preempt within either operation.
@@ -261,7 +284,7 @@ export class UsageRollup {
   rebuild(): void { this.reset(); this.catchUp(); }
 
   private reset(): void {
-    this.db.transaction(() => { for (const table of ["usage_rollup", "token_rollup", "limit_events", "usage_points", "rollup_seen", "rollup_pii"]) this.db.run(`DELETE FROM ${table}`); if (this.seenMigrating()) { this.db.run("DELETE FROM rollup_seen_wr"); this.db.run("UPDATE rollup_seen_copy SET after_rowid = 0"); } this.db.run("UPDATE rollup_state SET byte_offset = 0, first_at = NULL WHERE id = 1"); })();
+    this.db.transaction(() => { for (const table of ["usage_rollup", "token_rollup", "limit_events", "usage_points", "rollup_seen", "rollup_pii"]) this.db.run(`DELETE FROM ${table}`); this.db.run("UPDATE rollup_state SET byte_offset = 0, first_at = NULL WHERE id = 1"); })();
   }
 
   private day(at: string): string | undefined { const t = Date.parse(at); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : undefined; }
@@ -306,13 +329,8 @@ export class UsageRollup {
     if (!day || typeof e.peer !== "string" || typeof e.source !== "string" || typeof e.id !== "string") return;
     // The same record is counted once, as `ahub report` counts it: by peer, source and id.
     const key = `${e.peer}\0${e.source}\0${e.id}`;
-    if (this.copyingSeen) {
-      if (this.db.query("SELECT 1 FROM rollup_seen_wr WHERE key = ?").get(key) || this.db.query("SELECT 1 FROM rollup_seen WHERE key = ?").get(key)) return;
-      this.db.run("INSERT INTO rollup_seen_wr (key) VALUES (?)", [key]);
-    } else {
-      if (this.db.query("SELECT 1 FROM rollup_seen WHERE key = ?").get(key)) return;
-      this.db.run("INSERT INTO rollup_seen (key) VALUES (?)", [key]);
-    }
+    if (this.db.query("SELECT 1 FROM rollup_seen WHERE key = ?").get(key)) return;
+    this.db.run("INSERT INTO rollup_seen (key) VALUES (?)", [key]);
     const model = typeof e.servedModel === "string" && e.servedModel ? e.servedModel : typeof e.requestedModel === "string" && e.requestedModel ? e.requestedModel : "unknown";
     const known = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
     // Claude's transcript counters are separate categories with no explicit total, so its total is their sum, as the hub's own `claudeReportedTokens`
