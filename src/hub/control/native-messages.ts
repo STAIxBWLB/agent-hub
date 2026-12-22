@@ -66,7 +66,7 @@ async function launchInstructed(scope: DaemonScope, argv: string[], binding: Ins
   let open = true;
   let child: ReturnType<typeof Bun.spawn>;
   const inherited = { data: client, get readyState() { return open ? WebSocket.OPEN : WebSocket.CLOSED; }, send: (text: string) => child.send(JSON.parse(text)), close: () => { open = false; child.disconnect(); }, getBufferedAmount: () => 0 } as unknown as Sock;
-  child = Bun.spawn({ cmd: [scope.instructedRuntime.bun, join(scope.instructedRuntime.root, "src/cli/main.js"), ...argv],
+  child = Bun.spawn({ cmd: [...scope.instructedRuntime.command, ...argv],
     cwd: scope.opts.cwd, env: { ...personEnv(scope.ctx.env), AGENTHUB_INSTRUCTED_IPC: "1", ...projectChildEnv(scope.ctx) },
     stdin: "ignore", stdout: "pipe", stderr: "pipe", serialization: "json",
     ipc(message) {

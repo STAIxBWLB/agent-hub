@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { operationScreen, type ScreenIO, type UpgradeHost } from "../src/cli/upgrade-interactive.ts";
+import { follow, operationScreen, resetFlow, type ScreenIO, type UpgradeHost } from "../src/cli/upgrade-interactive.ts";
 import { renderBlocked, renderSummary, type RecoveryPresentationOptions } from "../src/cli/upgrade-presentation.ts";
 import { nextChoices, type RecoveryOperation } from "../src/cli/upgrade.ts";
+import { isCompiledCli, selfCommand } from "../src/cli/self-command.ts";
 import { VERSION } from "../src/version.ts";
 
 const cleanups: (() => void)[] = [];
@@ -26,18 +27,18 @@ function retained(capable = true) {
 
 /** Main dispatches at import time. Evaluate its actual two terminal helpers with a recording spawn boundary,
  * like the existing pure-parser extraction tests. No lifecycle function, terminal provider or child CLI runs. */
-function terminal(answers: string[], afterSpawn: (argv: string[]) => string) {
+function terminal(answers: string[], afterSpawn: (argv: string[]) => string, executable?: string) {
   const source = readFileSync(new URL("../src/cli/main.ts", import.meta.url), "utf8");
   const ast = ts.createSourceFile("main.ts", source, ts.ScriptTarget.Latest, true);
-  const declarations = ["recoveryFormatting", "onTerminal"].map(name => {
+  const declarations = ["recoveryFormatting", "onTerminal", "upgradeHost"].map(name => {
     const node = ast.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
     expect(node, `${name} remains the screen's production boundary`).toBeDefined();
-    return node!.getText(ast);
+    return node!.getText(ast).replaceAll("import.meta.dir", "entryDir");
   }).join("\n");
   const script = ts.transpileModule(declarations, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
   let output = "", error = "";
   const calls: { executable: string; argv: string[]; options: Record<string, any> }[] = [];
-  const process_ = Object.assign(new EventEmitter(), { execPath: "/fixture/bun", stdin: {}, stdout: { columns: 120, write: (text: string) => { output += text; } },
+  const process_ = Object.assign(new EventEmitter(), { execPath: process.execPath, stdin: {}, stdout: { columns: 120, write: (text: string) => { output += text; } },
     env: { AGENTHUB_PEER_ID: "codex", CODEX_THREAD_ID: "retained-agent-identity" } });
   const lineReader = () => {
     const reader = Object.assign(new EventEmitter(), { pause() {}, resume() {}, close() { reader.emit("close"); } });
@@ -58,9 +59,15 @@ function terminal(answers: string[], afterSpawn: (argv: string[]) => string) {
     return child;
   };
   const context = { process: process_, console: { log: (...values: unknown[]) => { output += values.join(" ") + "\n"; } },
-    lineReader, spawn, existsSync, join, dirname, cwd: "/fixture/project", liveTestArgs: ["--live-test"], Bun: { sleep: async () => {} } };
-  const onTerminal = runInNewContext(`${script}; onTerminal`, context) as (screens: (io: ScreenIO) => Promise<void>, options?: RecoveryPresentationOptions) => Promise<void>;
-  return { onTerminal, calls, output: () => output, error: () => error, env: process_.env };
+    lineReader, spawn, existsSync, join, dirname, isCompiledCli: executable !== undefined || isCompiledCli, selfCommand,
+    currentRuntimeRoot: (entry: string) => executable ?? entry, entryDir: "/fixture/source", VERSION,
+    recoveryLock: () => undefined, recoveryRunner: () => undefined, recoveryEndInspection: async () => ({}),
+    cwd: "/fixture/project", liveTestArgs: ["--live-test"], Bun: { sleep: async () => {} } };
+  const screens = runInNewContext(`${script}; ({ onTerminal, upgradeHost })`, context) as {
+    onTerminal: (screens: (io: ScreenIO) => Promise<void>, options?: RecoveryPresentationOptions) => Promise<void>;
+    upgradeHost: (kind: "restart", version: string) => UpgradeHost;
+  };
+  return { ...screens, calls, output: () => output, error: () => error, env: process_.env };
 }
 
 function operation(sourceRoot: string): RecoveryOperation {
@@ -108,7 +115,7 @@ for (const action of ["dispose", "reattach", "resume"] as const) test(`#466 scre
   expect(childView.length).toBeGreaterThan(0);
   expect(f.output().split(childView)).toHaveLength(2);
   expect(f.output()).not.toContain("scheduled.");
-  expect(child.executable).toBe("/fixture/bun");
+  expect(child.executable).toBe(process.execPath);
   expect(child.argv).toContain("--json");
   expect(child.argv).toContain("--color=never"); expect(child.argv).toContain("--verbose");
   expect(child.options.stdio).toEqual(["inherit", "ignore", "inherit"]);
@@ -134,4 +141,23 @@ test("#466 reset previews keep inherited stdout and exact existing project argum
   expect(f.calls[0]!.argv).toEqual([coordinator.entry, "--live-test", "--project", "/fixture/project", "reset", "--all"]);
   expect(f.calls[0]!.options.stdio).toBe("inherit");
   expect(f.output()).toBe("unchanged reset preview\n");
+});
+
+test("#2385 the compiled reset screen previews and applies through the executable", async () => {
+  const executable = "/fixture/compiled ahub";
+  const f = terminal(["a", "y"], () => "", executable);
+  await f.onTerminal(io => resetFlow(f.upgradeHost("restart", VERSION), io, [{ id: "alpha", root: "/fixture/project" }]));
+  const reset = ["--project", "/fixture/project", "reset", "--all"];
+  expect(f.calls.map(call => [call.executable, ...call.argv])).toEqual([[executable, ...reset], [executable, ...reset, "--yes"]]);
+});
+
+test("#2385 the compiled recovery screen names a runnable command when left", async () => {
+  const op = operation("/fixture/retained ahub");
+  op.plan.sourceExecutable = { mode: 0o755, size: 9 };
+  const f = terminal([], () => "");
+  const host = { ...f.upgradeHost("restart", VERSION), read: () => op };
+  await f.onTerminal(async io => {
+    expect(await follow(host, { ...io, interrupted: () => true }, op.id)).toBe("left");
+  });
+  expect(f.output()).toContain(`\`'/fixture/retained ahub' recovery status ${op.id}\``);
 });

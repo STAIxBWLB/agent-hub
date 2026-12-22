@@ -1,9 +1,11 @@
+import { currentRuntimeRoot, isCompiledCli, selfCommand } from "../cli/self-command.ts";
 import { Database } from "bun:sqlite";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, readdirSync, renameSync, rmSync, type Dirent, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { verifyPackage } from "../cli/recovery-package.ts";
+import { executableRuntimeMetadata, inspectExecutableRuntime } from "../cli/recovery-executable.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 import { childEnv } from "./child-process.ts";
 import { hubHome, realPath } from "./project.ts";
@@ -14,12 +16,13 @@ import { MEMORY_RUNTIME_LAYOUTS, REVIEW_RUNTIME_LAYOUT } from "./runtime-package
 
 export interface RuntimeCapturePrunePlan { remove: string[]; kept: string[]; deferred?: string }
 export interface RuntimeCapturePruneResult { removed: string[]; kept: string[]; quarantined?: string[]; deferred?: string }
-interface Capture { root: string; version: string; digest: string; dev: number; ino: number; modified: number }
+type CaptureKind = "source" | "executable";
+interface Capture { root: string; kind: CaptureKind; version: string; digest: string; dev: number; ino: number; modified: number }
 interface ManagerOwner { slot: number; instance_id: string; pid: number; signature: string | null }
 interface Observation { files: Map<string, string | null>; lists: Map<string, string[]>; projects: string; roots: Set<string>; referrers?: Map<string, Set<string>>; managerRoot?: string; bytes: number }
 interface LockBudget { deadline: number; remaining: number }
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
-const CAPTURE = /^source-([a-f0-9]{64})$/;
+const CAPTURE = /^(source|executable)-([a-f0-9]{64})$/;
 const OPERATION = /^[a-f0-9-]{36}\.json$/;
 const MAX_METADATA_BYTES = 8 * 1024 * 1024;
 const MAX_INVENTORY_BYTES = 16 * 1024 * 1024;
@@ -97,11 +100,24 @@ function addRoot(observation: Observation, root: string, who: string): void {
   const map = observation.referrers ??= new Map();
   const set = map.get(root) ?? new Set<string>(); set.add(who); map.set(root, set);
 }
-function canonicalReference(root: string, observation: Observation): string {
+export function runtimeCaptureName(name: string): { kind: CaptureKind; digest: string } | undefined {
+  const match = CAPTURE.exec(name);
+  if (match?.[0] === name) return { kind: match[1] === "executable" ? "executable" : "source", digest: match[2]! };
+}
+
+export function isExecutableCapture(info: Stats | undefined): boolean {
+  return info?.nlink === 1 && !!executableRuntimeMetadata(info);
+}
+
+function captureShape(info: Stats | undefined, kind: CaptureKind): boolean {
+  return kind === "executable" ? isExecutableCapture(info) : !!info?.isDirectory();
+}
+
+function canonicalReference(root: string, observation: Observation): Stats {
   const canonical = realPath(root); // process-backed platform resolution remains outside the registry writer lock
   const info = optionalInfo(root, observation);
-  if (canonical !== root || !info?.isDirectory() || info.isSymbolicLink()) fail("runtime package reference is missing, linked or noncanonical");
-  return root;
+  if (canonical !== root || !info || info.isSymbolicLink()) fail("runtime package reference is missing, linked or noncanonical");
+  return info;
 }
 function observeDatabase<T>(file: string, observation: Observation, read: (db: Database) => T): T {
   const names = [file, `${file}-wal`], before = names.map(name => stamp(optionalInfo(name)));
@@ -143,7 +159,9 @@ function managerRuntimeRoot(home: string, observation: Observation): string | un
   if (!owner || !object(manifest) || !ownerLive || !manifestLive || owner.instance_id !== manifest.instanceId || owner.pid !== manifest.pid
     || owner.signature !== null && owner.signature !== manifest.pidSignature) fail("live or uncertain manager runtime identity is missing or mismatched");
   if (typeof manifest.runtimeRoot !== "string" || !isAbsolute(manifest.runtimeRoot)) fail("manager runtime root is unavailable");
-  return canonicalReference(manifest.runtimeRoot, observation);
+  const info = canonicalReference(manifest.runtimeRoot, observation);
+  if (!info.isDirectory() && !executableRuntimeMetadata(info)) fail("manager runtime root is neither a package directory nor an executable");
+  return manifest.runtimeRoot;
 }
 /** Expensive process/SQLite/Git-independent reference observations happen without the registry writer lock. */
 function observeReferences(home: string, registry: Registry): Observation {
@@ -157,9 +175,14 @@ function observeReferences(home: string, registry: Registry): Observation {
     const file = projectRuntimeFile(project); optionalInfo(file, observation);
     const runtime = readProjectRuntimeReference(project); optionalInfo(file, observation);
     if (runtime) {
-      const root = canonicalReference(runtime.root, observation), named = CAPTURE.exec(basename(root)), version = basename(dirname(root));
-      if (named?.[0] === basename(root) && VERSION.exec(version)?.[0] === version && basename(dirname(dirname(root))) === "releases"
-        && (named[1] !== runtime.digest || version !== runtime.version)) fail("project runtime capture path identity is inconsistent");
+      const root = runtime.root, info = canonicalReference(root, observation);
+      const executable = runtime.executable && executableRuntimeMetadata(info);
+      if (runtime.executable ? !executable || executable.mode !== runtime.executable.mode || executable.size !== runtime.executable.size : !info.isDirectory())
+        fail("project runtime reference does not match its recorded type, mode or size");
+      const named = runtimeCaptureName(basename(root)), version = basename(dirname(root));
+      if (named && VERSION.exec(version)?.[0] === version && basename(dirname(dirname(root))) === "releases"
+        && (named.digest !== runtime.digest || version !== runtime.version || (named.kind === "executable") !== !!runtime.executable))
+        fail("project runtime capture path identity is inconsistent");
       addRoot(observation, root, `project ${project.root}`);
     }
     // Retain uncertain claims conservatively, rather than running one process probe per registry row under a writer lock.
@@ -240,22 +263,30 @@ function scanCaptures(home: string, budget: LockBudget): Capture[] {
     if (VERSION.exec(version.name)?.[0] !== version.name || !version.isDirectory() || version.isSymbolicLink()) continue;
     for (const entry of entries(join(releases, version.name), undefined, budget)) {
       if (++count > MAX_CAPTURE_ENTRIES) fail("runtime capture inventory exceeds its bound");
-      const match = CAPTURE.exec(entry.name);
-      if (!match || match[0] !== entry.name || !entry.isDirectory() || entry.isSymbolicLink()) continue;
-      const root = join(releases, version.name, entry.name), stat = optionalInfo(root, undefined, budget)!;
-      if (!stat.isDirectory() || stat.isSymbolicLink()) fail("runtime capture changed during metadata inventory");
-      captures.push({ root, version: version.name, digest: match[1]!, dev: stat.dev, ino: stat.ino, modified: stat.mtimeMs });
+      const match = runtimeCaptureName(entry.name);
+      if (!match || (match.kind === "executable" ? !entry.isFile() : !entry.isDirectory())) continue;
+      const root = join(releases, version.name, entry.name), stat = optionalInfo(root, undefined, budget);
+      if (!stat || (match.kind === "executable" ? !stat.isFile() : !stat.isDirectory())) fail("runtime capture changed during metadata inventory");
+      if (!captureShape(stat, match.kind)) continue;
+      captures.push({ root, version: version.name, ...match, dev: stat.dev, ino: stat.ino, modified: stat.mtimeMs });
     }
   }
   return captures;
 }
 const contains = (parent: string, child: string) => { const inside = relative(parent, child); return inside === "" || inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside); };
 function select(captures: Capture[], observation: Observation, keepNewest: number): RuntimeCapturePrunePlan {
-  const protectedRoots = new Set<string>(), roots = [...observation.roots], executingRoot = resolve(import.meta.dir, "../..");
+  const protectedRoots = new Set<string>(), roots = [...observation.roots], executingRoot = currentRuntimeRoot(resolve(import.meta.dir, "../.."));
   for (const root of [executingRoot, observation.managerRoot]) if (root && captures.some(capture => contains(capture.root, root))) roots.push(root);
   for (const capture of captures) if (roots.some(root => contains(capture.root, root) || contains(root, capture.root))) protectedRoots.add(capture.root);
-  for (const version of new Set(captures.map(row => row.version))) for (const capture of captures.filter(row => row.version === version)
-    .sort((a, b) => b.modified - a.modified || a.root.localeCompare(b.root)).slice(0, keepNewest)) protectedRoots.add(capture.root);
+  const byRuntime = new Map<string, Capture[]>();
+  for (const capture of captures) {
+    const key = `${capture.kind}:${capture.version}`;
+    const group = byRuntime.get(key);
+    if (group) group.push(capture);
+    else byRuntime.set(key, [capture]);
+  }
+  for (const group of byRuntime.values()) for (const capture of group.sort((a, b) => b.modified - a.modified || a.root.localeCompare(b.root)).slice(0, keepNewest))
+    protectedRoots.add(capture.root);
   const candidates = captures.filter(row => !protectedRoots.has(row.root)).sort((a, b) => a.modified - b.modified || a.root.localeCompare(b.root));
   const remove = candidates.slice(0, RUNTIME_PRUNE_MAX_BATCH).map(row => row.root);
   return { remove, kept: captures.filter(row => !remove.includes(row.root)).map(row => row.root) };
@@ -308,8 +339,9 @@ function captureLayout(root: string): void {
   }
 }
 function verifyQuarantine(root: string, capture: Capture): void {
-  captureLayout(root);
-  if (verifyPackage(root, capture.version, { ownDependencies: true }) !== capture.digest) fail("a runtime capture failed identity or digest verification");
+  if (capture.kind === "source") captureLayout(root);
+  const digest = capture.kind === "executable" ? inspectExecutableRuntime(root).digest : verifyPackage(root, capture.version, { ownDependencies: true });
+  if (digest !== capture.digest) fail("a runtime capture failed identity or digest verification");
 }
 function openRegistry(home: string): { home: string; registry: Registry } {
   if (!directory(home)) fail("runtime retention home is unavailable");
@@ -423,7 +455,7 @@ export function pruneRuntimeCaptures(home = hubHome(), keepNewest = 3): RuntimeC
     retireTerminalReceipts(home, registry);
     const initial = lockedPlan(home, registry, observeReferences(home, registry), keepNewest); kept = initial.plan.kept;
     // Reject unknown layouts across the small batch before moving any entry; no package contents are hashed here.
-    for (const root of initial.plan.remove) captureLayout(root);
+    for (const candidate of initial.captures) if (candidate.kind === "source" && initial.plan.remove.includes(candidate.root)) captureLayout(candidate.root);
     for (const original of initial.plan.remove) {
       const candidate = initial.captures.find(row => row.root === original)!;
       const observation = observeReferences(home, registry);
@@ -433,7 +465,7 @@ export function pruneRuntimeCaptures(home = hubHome(), keepNewest = 3): RuntimeC
         const fresh = select(scanCaptures(home, budget), observation, keepNewest); tick(budget);
         if (!fresh.remove.includes(candidate.root)) { kept = [...new Set([...kept, candidate.root])]; return undefined; }
         const info = optionalInfo(candidate.root, undefined, budget);
-        if (!info?.isDirectory() || info.isSymbolicLink() || info.dev !== candidate.dev || info.ino !== candidate.ino) fail("runtime capture changed before quarantine");
+        if (!info || !captureShape(info, candidate.kind) || info.dev !== candidate.dev || info.ino !== candidate.ino) fail("runtime capture changed before quarantine");
         const root = join(dirname(candidate.root), `.runtime-prune-${randomUUID()}`); tick(budget);
         mkdirSync(root, { mode: 0o700 }); quarantined.push(root);
         const container = lstatSync(root), target = join(root, "capture");
@@ -442,11 +474,12 @@ export function pruneRuntimeCaptures(home = hubHome(), keepNewest = 3): RuntimeC
       });
       if (!quarantine) continue;
       const before = lstatSync(quarantine.target);
-      if (before.dev !== candidate.dev || before.ino !== candidate.ino || !before.isDirectory() || before.isSymbolicLink()) fail("runtime quarantine identity changed");
+      if (before.dev !== candidate.dev || before.ino !== candidate.ino || !captureShape(before, candidate.kind)) fail("runtime quarantine identity changed");
       verifyQuarantine(quarantine.target, candidate);
       const container = lstatSync(quarantine.root), after = lstatSync(quarantine.target), names = readdirSync(quarantine.root);
       if (container.dev !== quarantine.dev || container.ino !== quarantine.ino || !container.isDirectory() || container.isSymbolicLink()
-        || names.length !== 1 || names[0] !== "capture" || after.dev !== candidate.dev || after.ino !== candidate.ino || !after.isDirectory() || after.isSymbolicLink())
+        || names.length !== 1 || names[0] !== "capture" || after.dev !== candidate.dev || after.ino !== candidate.ino || !captureShape(after, candidate.kind)
+        || candidate.kind === "executable" && stamp(after) !== stamp(before))
         fail("runtime quarantine identity changed before removal");
       rmSync(quarantine.root, { recursive: true }); quarantined.pop(); removed.push(candidate.root);
     }
@@ -536,7 +569,8 @@ export function scheduleRuntimeCapturePrune(home?: string): void {
       const env = childEnv(process.env);
       for (const key of Object.keys(env)) if (key.startsWith("ORCA_") || ["AGENTHUB_STATE_DIR", "AGENTHUB_PROJECT_DIR", "AGENTHUB_PEER_ID", "AGENTHUB_CHANNEL", "CLAUDECODE", "CODEX_THREAD_ID"].includes(key)) delete env[key];
       env.AGENTHUB_HOME = targetHome;
-      const worker = spawn(process.execPath, [import.meta.path, targetHome, id], { detached: true, stdio: "ignore", env });
+      const [executable, ...args] = selfCommand([...(isCompiledCli ? ["__runtime-prune"] : []), targetHome, id], import.meta.path);
+      const worker = spawn(executable, args, { detached: true, stdio: "ignore", env });
       worker.on("error", () => {}); worker.unref();
     } catch { /* Unknown or contended admission does not affect startup and grants no worker. */ }
     finally { pendingSchedules.delete(key); }
@@ -557,11 +591,14 @@ function runScheduledWorker(home: string, id: string): void {
     db.query("UPDATE admission SET phase='complete',outcome=? WHERE slot=1 AND id=? AND phase='running'").run(outcome, id);
   } finally { db.close(); }
 }
-if (import.meta.main) {
-  const [home, id] = process.argv.slice(2);
+// used-by: src/cli/main.js
+export function runRuntimePruneEntry(args: readonly string[]): void {
+  const [home, id] = args;
   try { if (!home || !isAbsolute(home) || !id || !/^[a-f0-9-]{36}$/.test(id)) fail("runtime maintenance worker identity is invalid"); runScheduledWorker(home, id); }
   catch { process.exitCode = 1; }
 }
+
+if (import.meta.main) runRuntimePruneEntry(process.argv.slice(2));
 
 /** #1781: what `ahub releases` reads. The same observation, lock and registry the background worker uses; nothing here parses runtime.json again. */
 export interface RuntimeReferences { observation: Observation; referrers: ReadonlyMap<string, ReadonlySet<string>>; managerRoot?: string }

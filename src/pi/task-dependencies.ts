@@ -1,3 +1,4 @@
+import { bunCommand } from "../cli/self-command.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, fstatSync, lstatSync, mkdtempSync, rmSync } from "node:fs";
@@ -18,7 +19,7 @@ export const PI_DEPENDENCY_ENTRY_LIMIT = 10_000;
 export const PI_DEPENDENCY_MANIFEST_BYTES = 64 * 1024;
 const PI_DEPENDENCY_INPUT_BYTES = 4 * 1024 * 1024;
 const PI_DEPENDENCY_SNAPSHOT_BYTES = 16 * 1024 * 1024;
-export type DependencyPreparation = { ready: true } | { ready: false; reason: "missing bun.lock" | "lifecycle script" | "invalid manifest" | "task changed" | "installer unavailable" | "install failed" | "install timed out" | "staging unavailable" | "node_modules exists" | "unsupported workspace layout" | "unsupported dependency layout" | "different filesystem" | "install inputs changed in task" | "unsupported install inputs" };
+export type DependencyPreparation = { ready: true } | { ready: false; reason: "missing bun.lock" | "lifecycle script" | "invalid manifest" | "task changed" | "installer unavailable" | "Bun is required for dependency preparation; install Bun and retry" | "install failed" | "install timed out" | "staging unavailable" | "node_modules exists" | "unsupported workspace layout" | "unsupported dependency layout" | "different filesystem" | "install inputs changed in task" | "unsupported install inputs" };
 type DependencyReason = Exclude<DependencyPreparation, { ready: true }>["reason"];
 // used-by: test/pi-task-dependencies.test.ts
 export interface DependencyInstallRequest {
@@ -204,7 +205,9 @@ export async function preparePiDependencies(cwd: string, options: PiDependencyOp
     await unchanged(); check();
     let executable: string;
     try {
-      executable = realPath(process.execPath);
+      const runtime = bunCommand();
+      if (!runtime) return { ready: false, reason: "Bun is required for dependency preparation; install Bun and retry" };
+      executable = realPath(runtime);
       if (!isAbsolute(executable)) return { ready: false, reason: "installer unavailable" };
     } catch { return { ready: false, reason: "installer unavailable" }; }
     home = mkdtempSync(join(parent, "pi-install-home-")); home = realPath(home);

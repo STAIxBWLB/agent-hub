@@ -1,3 +1,4 @@
+import { isCompiledCli } from "../self-command.ts";
 import { terminalText } from "../console-state.ts";
 import { usedClaudeHomes } from "../autonomy-homes.ts";
 import { discoverClaudeHomes } from "../claude-homes.ts";
@@ -83,6 +84,8 @@ export async function run(context: CommandContext) {
       } finally { undoReader?.close(); }
       return;
     }
+    // refusal:by-design operator-knowledge: native plugin setup and Acon require a readable npm package tree
+    if (isCompiledCli) return fail("full setup needs the npm package tree for Claude and Acon. Run ahub setup with the npm CLI; use asuite sync for Suite-managed registrations");
     if (research !== undefined && (liveTest || delegatedPeer || recoveryLauncherCurrent)) fail("the machine research default requires the person's own ahub setup; nothing was written");
     const registry = new Registry(), rl = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
     let machineRoots = [cwd];

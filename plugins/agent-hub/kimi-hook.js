@@ -1471,6 +1471,12 @@ var init_src = __esm(() => {
   });
   EXIT = Object.freeze({ ok: 0, fail: 1, usage: 2, tempfail: 75 });
 });
+
+// src/cli/self-command.ts
+var isCompiledCli;
+var init_self_command = __esm(() => {
+  isCompiledCli = import.meta.dir.startsWith("/$bunfs/");
+});
 // src/adapters/agy/hooks.ts
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "fs";
 import { homedir } from "os";
@@ -2085,6 +2091,9 @@ var UNVERIFIED = new Set(["launch-unverified", "unknown", "unreported"]);
 // src/cli/output-standard.ts
 init_src();
 var TONE_SGR = Object.freeze({ strong: "\x1B[1;36m", failure: "\x1B[31m", number: "\x1B[1m", issueRef: "\x1B[4m", taskRef: "\x1B[4;35m" });
+
+// src/adapters/definitions/native-launch-settings.ts
+init_self_command();
 // src/cli/launch-check.ts
 var FIXED_WORDS = new Set(["--background", "--detach", "--daemon", "daemon", "bg", "bg-spare"]);
 

@@ -14,11 +14,11 @@ declared and never cause an external fetch. See [execution lineage](docs/operati
 
 ## Quick start
 
-You need [Bun](https://bun.sh) <!-- facts:bun-floor -->1.5.0<!-- /facts:bun-floor --> or later on PATH.
-
 Choose one way to install the CLI.
 
 ### Standalone install
+
+The npm launcher needs [Bun](https://bun.sh) <!-- facts:bun-floor -->1.5.0<!-- /facts:bun-floor --> or later on PATH.
 
 Keep the directory printed by `bun pm bin -g` on `PATH` in new shells.
 
@@ -39,11 +39,13 @@ command -v ahub
 ahub version
 ```
 
+Release builds include a standalone executable with an embedded runtime for macOS arm64 and Linux x64. Check the installer preview for the artifact selected on your machine. The npm launcher remains available for other targets and source-based features.
+
 Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](docs/quickstart.md#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy.
 
 ### Set up the hub
 
-Run `ahub setup` in your terminal for the plugin and hooks. Then run these project commands from the directory you want to initialize.
+Use the npm CLI to run `ahub setup` for the native plugin and hooks. Use `asuite sync` for Suite-managed registrations. Then run these project commands from the directory you want to initialize.
 
 ```sh
 ahub setup

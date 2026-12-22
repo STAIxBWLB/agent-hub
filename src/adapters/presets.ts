@@ -1,3 +1,4 @@
+import { mcpServerCommand } from "../cli/self-command.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,8 +115,9 @@ export function presetPullDeclaration(preset: AgentPreset, resolvedExecutable: s
  * the bridge name, the Bun that runs it and the bundle path; a preset with no scripted form (`add: null`) says where to put the entry instead.
  */
 export function registrationText(preset: AgentPreset, bun: string, bridge: string): string {
-  if (preset.mcp.add === null) return `${preset.displayName} has no scripted registration: add an MCP server named ${BRIDGE_NAME} that runs ${shellQuote(bun)} ${shellQuote(bridge)} to ${preset.mcp.check.file} under ${preset.mcp.check.key}`;
-  const words = preset.mcp.add.flatMap(word => word === "{args}" ? [bridge] : [word.replace("{name}", BRIDGE_NAME).replace("{command}", bun)]);
+  const target = mcpServerCommand(bun, [bridge]);
+  if (preset.mcp.add === null) return `${preset.displayName} has no scripted registration: add an MCP server named ${BRIDGE_NAME} that runs ${[target.command, ...target.args].map(shellQuote).join(" ")} to ${preset.mcp.check.file} under ${preset.mcp.check.key}`;
+  const words = preset.mcp.add.flatMap(word => word === "{args}" ? target.args : [word.replace("{name}", BRIDGE_NAME).replace("{command}", target.command)]);
   return words.map(shellQuote).join(" ");
 }
 

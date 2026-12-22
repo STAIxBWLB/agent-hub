@@ -88,6 +88,7 @@ export interface UpgradePlan {
   recreate?: true;
   sourceRoot: string;
   sourceDigest: string;
+  sourceExecutable?: { mode: number; size: number };
   projects: PlannedProject[];
   fingerprint: string;
   blockers: string[];
@@ -203,7 +204,8 @@ const STOP = "--stop-and-archive --reason <text>";
  * ponytail: a text sniff of the target's restart.ts; a rename or re-export reads as "no waivers" (the safe side). Upgrade
  * path: a capability list in package.json read here and by coordinatorCurrent.
  */
-export function targetReadsWaivers(op: { targetRoot?: string }): boolean {
+export function targetReadsWaivers(op: { targetRoot?: string; sourceRoot?: string; plan?: Pick<UpgradePlan, "sourceExecutable"> }): boolean {
+  if (op.plan?.sourceExecutable && op.targetRoot === op.sourceRoot && typeof op.targetRoot === "string") return true;
   try { return !!op.targetRoot && readFileSync(join(op.targetRoot, "src/hub/restart.ts"), "utf8").includes("export function readRecoveryWaivers"); } catch { return false; }
 }
 
@@ -213,8 +215,8 @@ export function targetReadsWaivers(op: { targetRoot?: string }): boolean {
  * ponytail: a text sniff of its upgrade.ts, like targetReadsWaivers and coordinatorCurrent; a rename reads as "cannot
  * restart" (the safe side). Upgrade path: the capability list those two name.
  */
-export function coordinatorRestarts(op: { sourceRoot?: string }): boolean {
-  if (!op.sourceRoot) return true;
+export function coordinatorRestarts(op: { sourceRoot?: string; plan?: Pick<UpgradePlan, "sourceExecutable"> }): boolean {
+  if (!op.sourceRoot || op.plan?.sourceExecutable) return true;
   try { return readFileSync(join(op.sourceRoot, "src/cli/upgrade.ts"), "utf8").includes("export function recordRestart"); } catch { return false; }
 }
 
@@ -862,7 +864,7 @@ export async function runRecovery(id: string, driver: RecoveryDriver, home = hub
           awaitShutdown = true;
         } else if (live.state === "running") {
           throw new Error(`${project.id}: the source daemon was replaced by instance ${live.instanceId ?? "unknown"}; refusing to prepare, close or stop it (ending this operation leaves that daemon running)`);
-        } else if (live.state === "stopped" && !progress.commitSent && (!op.sourceRoot || coordinatorCurrent(op.sourceRoot))) {
+        } else if (live.state === "stopped" && !progress.commitSent && (!op.sourceRoot || op.plan.sourceExecutable || coordinatorCurrent(op.sourceRoot))) {
           // #215: this coordinator records a commit request before sending it, so a stopped source with none crashed while
           // prepared: no snapshot was committed and there is nothing to start from. The phase stays `prepared`.
           throw new Error(`${project.id}: the source stopped while prepared and no commit was requested, so there is nothing to restore`);

@@ -258,7 +258,8 @@ test("Jcode headless uses the running hub's exact MCP entry with both scripts pr
     configureJcodeMcp(cwd, stateDir, pluginBundle); // A newer CLI already wrote the relay entry.
     const { context } = entry(["--mode", "headless"]);
     context.cwd = cwd; context.stateDir = stateDir; context.helpers.configureJcodeMcp = configureJcodeMcp;
-    const status = { roster: [{ peer: "jcode", on: true }], pluginBundle, version: "0.61.0" };
+    const status: { roster: { peer: string; on: boolean }[]; pluginBundle: string; version: string; mcpExecutable?: string } =
+      { roster: [{ peer: "jcode", on: true }], pluginBundle, version: "0.61.0" };
     let starts = 0;
     context.connect = async () => ({ close() {}, request: async (message: { t: string }) => {
       if (message.t === "status") return { status };
@@ -266,7 +267,10 @@ test("Jcode headless uses the running hub's exact MCP entry with both scripts pr
       const { servers } = JSON.parse(readFileSync(file, "utf8"));
       expect(servers.other).toEqual({ command: "keep" });
       // Independent of the writer: the 0.61.0 daemon checks even property order with JSON.stringify.
-      const expected = { command: "bun", args: ["run", status.version === "0.61.0" ? pluginBundle : launcher], shared: false,
+      const target = status.mcpExecutable
+        ? { command: status.mcpExecutable, args: ["mcp-server"] }
+        : { command: "bun", args: ["run", status.version === "0.61.0" ? pluginBundle : launcher] };
+      const expected = { ...target, shared: false,
         env: { AGENTHUB_MODE: "tools", AGENTHUB_DELIVERY_ONLY: "true", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd } };
       expect(JSON.stringify(servers[JCODE_MCP_NAME])).toBe(JSON.stringify(expected));
       const peer = new JcodePeer({ command: [process.execPath, join(import.meta.dir, "fakes/jcode-agent.ts")], cwd, home });
@@ -275,7 +279,13 @@ test("Jcode headless uses the running hub's exact MCP entry with both scripts pr
       return { ok: true };
     } } as never);
     for (const version of ["0.61.0", "0.62.0", VERSION]) { status.version = version; await runJcodeEntry(context); }
-    expect(starts).toBe(3);
+    status.mcpExecutable = join(cwd, "retained hub");
+    await runJcodeEntry(context);
+    const before = readFileSync(file, "utf8");
+    status.mcpExecutable = "relative/ahub";
+    await expect(runJcodeEntry(context)).rejects.toThrow("cannot verify the running hub's MCP executable");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(starts).toBe(4);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }, 30_000);
 

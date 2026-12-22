@@ -1,19 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { realPath } from "../src/hub/project.ts";
 import { Registry, REGISTRY_DB_BUSY_TIMEOUT_MS } from "../src/hub/registry.ts";
 import { projectRuntimeFile, writeProjectRuntimeState } from "../src/hub/project-runtime-state.ts";
+import { recordProjectRuntime } from "../src/hub/project-runtime.ts";
 import { planRuntimeCapturePrune, pruneRuntimeCaptures, retireTerminalReceipts, scheduleRuntimeCapturePrune, RETAINED_TERMINAL_RECEIPTS, RUNTIME_PRUNE_INTERVAL_MS, RUNTIME_PRUNE_MAX_BATCH } from "../src/hub/runtime-capture-prune.ts";
-import { stageCurrentRuntime } from "../src/cli/recovery-package.ts";
+import { stageCurrentExecutable, stageCurrentRuntime } from "../src/cli/recovery-package.ts";
 import hubPackage from "../package.json";
 import { createOperation, planFingerprint, type UpgradePlan } from "../src/cli/upgrade.ts";
 import { claimRunner, operationPath, releaseRecoveryLock, writeOperation } from "../src/hub/recovery-store.ts";
 import { runtimePruneHealth } from "../src/hub/runtime-prune-health.ts";
+import { listReleases, pruneReleases } from "../src/hub/releases-inventory.ts";
 import { processSignature, processLiveness } from "../src/pi/process-signature.ts";
 
 const VERSION = "0.99.0", CORE = "0.18.0", cleanup: (() => void)[] = [];
@@ -61,6 +63,8 @@ function copyPruner(target: string, verifier?: string): string {
   reexport("src/hub/project-runtime-state.ts", "readProjectRuntimeReference, projectRuntimeFile", "../src/hub/project-runtime-state.ts");
   reexport("src/hub/registry.ts", "Registry, REGISTRY_DB_BUSY_TIMEOUT_MS", "../src/hub/registry.ts");
   reexport("src/hub/child-process.ts", "childEnv", "../src/hub/child-process.ts");
+  reexport("src/cli/self-command.ts", "currentRuntimeRoot, isCompiledCli, selfCommand", "../src/cli/self-command.ts");
+  reexport("src/cli/recovery-executable.ts", "executableRuntimeMetadata, inspectExecutableRuntime", "../src/cli/recovery-executable.ts");
   reexport("src/hub/recovery-store.ts", "anyRecoveryHold, retireOperation", "../src/hub/recovery-store.ts");
   return file;
 }
@@ -81,6 +85,79 @@ function managerReference(f: ReturnType<typeof fixture>, runtimeRoot?: string, o
   if (!options.missingManifest) put(manager, "status.json", JSON.stringify({ instanceId: options.mismatch ? "different-manager" : "manager-fixture", pid: process.pid,
     pidSignature: recordedSignature, ...(runtimeRoot === undefined ? {} : { runtimeRoot }) }));
 }
+
+
+function executableCapture(f: ReturnType<typeof fixture>, label: string) {
+  const source = join(f.root, label);
+  writeFileSync(source, label + "\n", { mode: 0o700 });
+  return stageCurrentExecutable(source, VERSION, f.home, f.registry);
+}
+
+test("#2385 executable project and manager roots protect their files without blocking other capture pruning", () => {
+  const f = fixture();
+  const projectRuntime = executableCapture(f, "project-runtime"), managerRuntime = executableCapture(f, "manager-runtime");
+  const project = f.project();
+  recordProjectRuntime(project, { ...projectRuntime, kind: "restart", executable: { mode: projectRuntime.mode, size: projectRuntime.size } }, null, f.registry);
+  managerReference(f, managerRuntime.root);
+  const npmOrphan = f.capture(), executableOrphan = executableCapture(f, "orphan-runtime");
+  const inventory = listReleases(f.home, { processTable: () => "fixture process" });
+  expect(inventory.complete, inventory.cause).toBe(true);
+  expect(inventory.entries.find(row => row.path === projectRuntime.root)).toMatchObject({
+    kind: "capture", digest: projectRuntime.digest, bytes: projectRuntime.size, referencedBy: [`project ${project.root}`],
+  });
+  expect(inventory.entries.find(row => row.path === managerRuntime.root)?.referencedBy).toEqual(["live manager"]);
+
+  const result = pruneRuntimeCaptures(f.home, 0);
+  expect(result.deferred).toBeUndefined();
+  expect(result.removed.sort()).toEqual([executableOrphan.root, npmOrphan.root].sort());
+  expect(result.kept.sort()).toEqual([managerRuntime.root, projectRuntime.root].sort());
+  expect(existsSync(projectRuntime.root)).toBe(true);
+  expect(existsSync(managerRuntime.root)).toBe(true);
+});
+
+test("#2385 executable captures keep their own newest entries and explicit removal respects identity", () => {
+  const f = fixture(), npm = f.capture(), old = executableCapture(f, "old-runtime"), current = executableCapture(f, "current-runtime");
+  utimesSync(old.root, 2000, 2000);
+  const plan = planRuntimeCapturePrune(f.home, 1);
+  expect(plan.deferred).toBeUndefined();
+  expect(plan.remove).toEqual([old.root]);
+  expect(plan.kept.sort()).toEqual([npm.root, current.root].sort());
+
+  const linked = executableCapture(f, "linked-runtime"), outside = join(f.root, "alias");
+  linkSync(linked.root, outside);
+  const applied = pruneReleases(f.home, { kinds: ["capture"], olderThanDays: 0, apply: true }, {
+    processTable: () => `running process ${current.root} ${npm.root}`,
+    beforeRecheck: entry => { if (entry.path === old.root) chmodSync(old.root, 0o500); },
+  });
+  expect(applied.complete).toBe(true);
+  expect(applied.removed).toEqual([]);
+  expect(applied.skipped).toEqual([{ path: old.root, why: "the entry changed since it was listed; list again" }]);
+  expect(applied.entries.find(entry => entry.path === linked.root)?.kind).toBe("unknown");
+  expect(existsSync(old.root)).toBe(true);
+  expect(existsSync(outside)).toBe(true);
+  const retry = pruneReleases(f.home, { kinds: ["capture"], olderThanDays: 0, apply: true }, {
+    processTable: () => `running process ${current.root} ${npm.root}`,
+  });
+  expect(retry.removed).toEqual([old.root]);
+  expect(existsSync(outside)).toBe(true);
+});
+
+test("#2385 executable removal retains a capture whose digest no longer matches its name", () => {
+  const f = fixture(), changed = executableCapture(f, "before");
+  writeFileSync(changed.root, "tampered\n");
+  utimesSync(changed.root, 2000, 2000);
+
+  const manual = pruneReleases(f.home, { kinds: ["capture"], olderThanDays: 0, apply: true }, { processTable: () => "fixture process" });
+  expect(manual.removed).toEqual([]);
+  expect(manual.skipped).toEqual([{ path: changed.root, why: "the executable capture failed identity or digest verification" }]);
+  expect(existsSync(changed.root)).toBe(true);
+
+  const maintenance = pruneRuntimeCaptures(f.home, 0);
+  expect(maintenance.removed).toEqual([]);
+  expect(maintenance.deferred).toContain("runtime capture failed identity or digest verification");
+  expect(maintenance.quarantined).toHaveLength(1);
+  expect(readFileSync(join(maintenance.quarantined![0]!, "capture"), "utf8")).toBe("tampered\n");
+});
 
 test("#610 pruning keeps newest captures per version and only removes verified orphan source captures", () => {
   const f = fixture(), first = f.capture(), second = f.capture(), third = f.capture(), other = f.capture("0.98.0");

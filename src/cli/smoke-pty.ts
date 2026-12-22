@@ -1,3 +1,4 @@
+import { isCompiledCli, selfCommand } from "./self-command.ts";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { shellQuote } from "./shell-quote.ts";
@@ -34,7 +35,7 @@ type Winner = { outcome: Outcome };
 
 function commandFor(argv: readonly string[]): string[] {
   const command = process.platform === "darwin"
-    ? [process.execPath, join(import.meta.dir, "smoke-pty-bridge.ts"), ...argv]
+    ? selfCommand([...(isCompiledCli ? ["__smoke-pty"] : []), ...argv], join(import.meta.dir, "smoke-pty-bridge.ts"))
     : [SCRIPT, "-q", "-e", "-f", "-c", ["/bin/sh", "-c", PTY_COMMAND, "ahub-pty", ...argv].map(shellQuote).join(" "), "/dev/null"];
   return command;
 }

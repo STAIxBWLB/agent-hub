@@ -1,3 +1,4 @@
+import { bunCommand } from "../cli/self-command.ts";
 import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -136,9 +137,11 @@ export class CodeFacts {
   }
   private async run(bin:string,args:string[],cwd:string,label="ripwire"):Promise<{code:number;out:string}> {
     if(this.closing || this.active?.cancelled)return {code:1,out:""};
+    const runtime = bunCommand();
+    if (!runtime) return { code: 1, out: "" };
     return new Promise(resolve=>{
       let child:ReturnType<typeof spawn>;const trace=this.options.trace,t0=trace?performance.now():0;
-      try{child=spawn(process.execPath,["-e",LAUNCHER,"--",bin,...args],{cwd,env:this.nativeEnv(cwd),detached:true,stdio:["ignore","pipe","ignore","pipe"]});}catch{resolve({code:1,out:""});return;}
+      try{child=spawn(runtime,["-e",LAUNCHER,"--",bin,...args],{cwd,env:this.nativeEnv(cwd),detached:true,stdio:["ignore","pipe","ignore","pipe"]});}catch{resolve({code:1,out:""});return;}
       let size=0,done=false,failed=false,control="";const parts:Buffer[]=[];
       let ended=false;const outputEnd=new Promise<void>(resolveEnd=>child.stdout!.once("end",()=>{ended=true;resolveEnd();}));
       const finish=async(code:number|null)=>{

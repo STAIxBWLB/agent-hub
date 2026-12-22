@@ -49,7 +49,7 @@ verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 
 # Guidance probe admission and live worker pilot
 
-The #1226 contract covers the private manifest and ledger, host admission, confined worker adapter, and sealed receipts. Registration stores an inert declaration. The daemon selects the [live worker pilot](#conductor-selected-live-worker-pilot) only for the exact content ID in `AGENTHUB_LIVE_GUIDANCE_PROBE_ID` at startup. A live start requires the current configured conductor's authenticated native session and all ordinary admission checks. Without that selection, production refuses execution before reserving a lane or session.
+The #1226 contract covers the private manifest and ledger, host admission, confined worker adapter, and sealed receipts. Registration stores an inert declaration. The daemon selects the [live worker pilot](#conductor-selected-live-worker-pilot) only for the exact content ID in `AGENTHUB_LIVE_GUIDANCE_PROBE_ID` at startup. A live start requires the current configured conductor's authenticated native session and all ordinary admission checks. Without that selection, production refuses execution before reserving a lane or session. The live probe requires the npm build because its runtime fingerprint covers source files. The standalone executable refuses live probe preparation before a lane or session is reserved (#2385).
 
 Fixture ports remain constructor-only. Their receipts establish fixture behavior. Live receipts require the host-selected adapter and recorded live mode. Model-free checks exercise wiring and confinement boundaries within their stated limits.
 

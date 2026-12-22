@@ -1,7 +1,7 @@
 import type { HostLaunchOptions } from "./host.ts";
 import { waitForStartupReadiness, type StartupOwner } from "./startup-readiness.ts";
 import { rotateTextLogAtStart } from "./log-rotation.ts";
-import { resolveProjectRuntime, recordProjectRuntime, confirmProjectRuntime, readProjectRuntimeForCaller, projectRuntimeRefusal, type ProjectRuntimeSelection } from "./project-runtime.ts";
+import { resolveProjectRuntime, verifyProjectRuntime, recordProjectRuntime, confirmProjectRuntime, readProjectRuntimeForCaller, projectRuntimeRefusal, type ProjectRuntimeSelection } from "./project-runtime.ts";
 import { scheduleRuntimeCapturePrune } from "./runtime-capture-prune.ts";
 import { createProjectRuntimeAccess, type ProjectRuntimeAccess } from "./project-runtime-state.ts";
 import { isDatabaseBusyReply, RecoveryDatabaseBusy } from "./recovery-error.ts";
@@ -14,6 +14,7 @@ import { ControlClient, PROTOCOL, PROTOCOL_MIN, controlProtocolWindow, readContr
 import { negotiateProtocol, protocolWindow } from "./protocol-window.ts";
 import { assertHubDbCompatible } from "./db-schema.ts";
 import { verifyPackage, verifyRecoveryTarget } from "../cli/recovery-package.ts";
+import { currentRuntimeRoot, isCompiledCli, selfCommand } from "../cli/self-command.ts";
 import { VERSION } from "../version.ts";
 import { terminalOpener } from "./terminal-open.ts";
 import { Registry, type Project } from "./registry.ts";
@@ -99,18 +100,43 @@ async function available(base: number): Promise<boolean> {
 /** The signals the project daemon stops on (see `runProjectDaemon`). */
 export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
 
-function startupRuntime(project: Project, env: NodeJS.ProcessEnv, registry: Registry, access: ProjectRuntimeAccess) {
-  const sourceRoot = resolve(import.meta.dir, "../.."), id = env.AGENTHUB_RECOVERY_OPERATION;
+function startupRuntime(project: Project, env: NodeJS.ProcessEnv, registry: Registry, access: ProjectRuntimeAccess): ProjectRuntimeSelection & { check(): string } {
+  const sourceRoot = currentRuntimeRoot(resolve(import.meta.dir, "../..")), id = env.AGENTHUB_RECOVERY_OPERATION;
   if (id && recoveryLock(undefined, project.root) === id) {
-    const op = readOperation<{ targetRoot?: string; targetDigest?: string; plan: { kind: "restart" | "upgrade"; version: string; projects: { project: Project }[] } }>(id);
+    const op = readOperation<{ targetRoot?: string; targetDigest?: string; plan: { sourceExecutable?: ProjectRuntimeSelection["executable"]; kind: "restart" | "upgrade"; version: string; projects: { project: Project }[] } }>(id);
     if (!op.targetRoot || !op.targetDigest || op.plan.version !== VERSION || realPath(op.targetRoot) !== realPath(sourceRoot)
       || !op.plan.projects.some(row => row.project.id === project.id && row.project.root === project.root && row.project.stateDir === project.stateDir))
       throw new Error("recovery startup does not match its retained target runtime");
+    if (op.plan.sourceExecutable || isCompiledCli) {
+      const saved = readProjectRuntimeForCaller(project, VERSION, access);
+      if (!isCompiledCli || !op.plan.sourceExecutable || op.plan.kind !== "restart" || !saved?.executable
+        || saved.root !== sourceRoot || saved.digest !== op.targetDigest || saved.version !== VERSION
+        || saved.executable.mode !== op.plan.sourceExecutable.mode || saved.executable.size !== op.plan.sourceExecutable.size)
+        throw new Error("compiled restart does not match the recorded executable; inspect ahub recovery status before retrying");
+      return { ...saved, check: () => verifyProjectRuntime(saved).digest };
+    }
     // Authority binds this exact target path. Do not re-stage it at a different, byte-identical path.
     return { root: sourceRoot, digest: op.targetDigest, version: VERSION, kind: op.plan.kind, check: () => verifyRecoveryTarget(op.plan.kind, sourceRoot, VERSION) };
   }
   const retained = resolveProjectRuntime(project, VERSION, sourceRoot, registry, access);
-  return { ...retained, check: () => verifyRecoveryTarget(retained.kind, retained.root, retained.version) };
+  return { ...retained, check: () => verifyProjectRuntime(retained).digest };
+}
+
+function requireInvokingRuntime(runtime: ProjectRuntimeSelection): void {
+  const root = currentRuntimeRoot(resolve(import.meta.dir, "../.."));
+  if (realPath(root) !== runtime.root || Boolean(runtime.executable) !== isCompiledCli
+    || (!runtime.executable && verifyPackage(root, VERSION) !== runtime.digest))
+    throw projectRuntimeRefusal(runtime.version, "start with ahub up so the recorded runtime is used");
+  if (runtime.executable) verifyProjectRuntime(runtime);
+}
+
+function startupCommand(runtime: ProjectRuntimeSelection, args: string[]): [string, ...string[]] {
+  if (runtime.executable) return [runtime.root, ...args];
+  const entry = join(runtime.root, "src/cli/main.ts");
+  if (!isCompiledCli) return selfCommand(args, entry);
+  const bun = Bun.which("bun");
+  if (!bun) throw new Error("this project retains a Bun package runtime; install Bun or start it with the npm ahub CLI");
+  return [bun, entry, ...args];
 }
 
 /** Called only in the detached daemon process. A competing starter exits without touching state. */
@@ -145,8 +171,7 @@ export async function runProjectDaemon(project: Project, unattended = false): Pr
     registry.runtimeCaptureLocked(() => {
       const runtime = startupRuntime(project, process.env, registry, runtimeAccess);
       // Direct internal daemon entry must not bypass the selected runtime. Normal up already spawned its verified capture.
-      if (realPath(resolve(import.meta.dir, "../..")) !== runtime.root || verifyPackage(resolve(import.meta.dir, "../.."), VERSION) !== runtime.digest)
-        throw projectRuntimeRefusal(runtime.version, "start with ahub up so the recorded runtime is used");
+      requireInvokingRuntime(runtime);
       recordProjectRuntime(project, runtime, instanceId, registry, runtimeAccess);
     });
     let base = registry.get(project.id)!.basePort;
@@ -200,8 +225,7 @@ export async function launchHostedProject(project: Project, opts: HostLaunchOpti
     if (!claimed) throw new Error("project is claimed by another daemon");
     registry.runtimeCaptureLocked(() => {
       const runtime = startupRuntime(project, opts.env, registry, runtimeAccess);
-      if (realPath(resolve(import.meta.dir, "../..")) !== runtime.root || verifyPackage(resolve(import.meta.dir, "../.."), VERSION) !== runtime.digest)
-        throw projectRuntimeRefusal(runtime.version, "start with ahub up so the recorded runtime is used");
+      requireInvokingRuntime(runtime);
       recordProjectRuntime(project, runtime, instanceId, registry, runtimeAccess);
     });
     // The children of this project get its own state and project directories, never the host's or another project's.
@@ -238,7 +262,8 @@ async function hostSharedConfigured(root: string): Promise<boolean> {
 }
 
 /** Ask the host of `runtimeRoot` to add the project, or start that host with the project. Returns the host process only when this call started it. */
-async function joinOrStartHost(project: Project, runtimeRoot: string, env: NodeJS.ProcessEnv, unattended: boolean, failed: () => void): Promise<ChildProcess | undefined> {
+async function joinOrStartHost(project: Project, runtime: ProjectRuntimeSelection, env: NodeJS.ProcessEnv, unattended: boolean, failed: () => void): Promise<ChildProcess | undefined> {
+  const runtimeRoot = runtime.root;
   const { askHost } = await import("./host.ts");
   if (await askHost(runtimeRoot, { op: "ping" })) {
     const reply = await askHost(runtimeRoot, { op: "add", project, unattended });
@@ -247,7 +272,8 @@ async function joinOrStartHost(project: Project, runtimeRoot: string, env: NodeJ
   }
   const log = openSync(join(project.stateDir, "hub.log"), "a");
   try {
-    const child = spawn(process.execPath, [join(runtimeRoot, "src/cli/main.ts"), "--project", project.root, "host", "--runtime", runtimeRoot, "--add-current", ...(unattended ? ["--unattended"] : [])], {
+    const [command, ...args] = startupCommand(runtime, ["--project", project.root, "host", "--runtime", runtimeRoot, "--add-current", ...(unattended ? ["--unattended"] : [])]);
+    const child = spawn(command, args, {
       cwd: project.root, detached: true, stdio: ["ignore", log, log], env: { ...env, AGENTHUB_UNATTENDED: unattended ? "1" : "0" },
     });
     child.on("error", failed);
@@ -282,7 +308,7 @@ export async function startProject(project: Project, options: { unattended?: boo
       if (launchEnv.AGENTHUB_RECOVERY_OPERATION !== recoveryLock(undefined, project.root)) delete launchEnv.AGENTHUB_RECOVERY_OPERATION;
       // #1779 T3a: a project that opts in runs in the host of its runtime, unless it starts under a recovery operation or a live test, which stay isolated.
       const shared = launchEnv.AGENTHUB_RECOVERY_OPERATION === undefined && !options.liveTest && await hostSharedConfigured(project.root);
-      let sharedRuntimeRoot: string | undefined;
+      let sharedRuntime: ProjectRuntimeSelection | undefined;
       registry.runtimeCaptureLocked(() => {
         const claim = registry.get(project.id);
         if (!claim || claim.root !== project.root || claim.stateDir !== project.stateDir) throw new Error("project registration changed; refresh before starting");
@@ -303,13 +329,14 @@ export async function startProject(project: Project, options: { unattended?: boo
         let rotationNote = "";
         try { rotateTextLogAtStart(join(project.stateDir, "hub.log")); } // #1546: no daemon holds it open yet, so an oversized log is moved aside before the new one opens it
         catch (error) { rotationNote = `${new Date().toISOString()} hub.log rotation failed: ${(error as Error).message.slice(0, 160)}\n`; }
-        if (shared) { sharedRuntimeRoot = runtime.root; return; } // the host runs the daemon; nothing is spawned for this project
+        if (shared) { sharedRuntime = runtime; return; } // the host runs the daemon; nothing is spawned for this project
         const log = openSync(join(project.stateDir, "hub.log"), "a");
         if (rotationNote) try { writeSync(log, rotationNote); } catch { /* the note is advisory */ }
         try {
           options.current?.();
-          const child = spawn(process.execPath, [join(runtime.root, "src/cli/main.ts"), "--project", project.root, ...(options.liveTest ? ["--live-test"] : []), "daemon",
-            ...(options.unattended ? ["--unattended"] : [])], {
+          const [command, ...args] = startupCommand(runtime, ["--project", project.root, ...(options.liveTest ? ["--live-test"] : []), "daemon",
+            ...(options.unattended ? ["--unattended"] : [])]);
+          const child = spawn(command, args, {
             cwd: project.root, detached: true, stdio: ["ignore", log, log],
             env: { ...launchEnv, AGENTHUB_STATE_DIR: project.stateDir, AGENTHUB_PROJECT_DIR: project.root,
               AGENTHUB_UNATTENDED: options.unattended ? "1" : "0" },
@@ -319,7 +346,7 @@ export async function startProject(project: Project, options: { unattended?: boo
           child.unref();
         } finally { closeSync(log); }
       });
-      if (sharedRuntimeRoot) startupChild = await joinOrStartHost(project, sharedRuntimeRoot, launchEnv, options.unattended === true, () => { launchFailed = true; });
+      if (sharedRuntime) startupChild = await joinOrStartHost(project, sharedRuntime, launchEnv, options.unattended === true, () => { launchFailed = true; });
     }
     const startupOwner = (): StartupOwner => {
       if (!startupChild) return undefined; // A competing starter owns this claim; join without claiming its child.

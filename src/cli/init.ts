@@ -1,3 +1,4 @@
+import { selfCommand } from "./self-command.ts";
 import { randomUUID } from "node:crypto";
 import { initShadow, repoOf } from "../hub/snapshots.ts";
 import { PROFILE_NAMES, profileName, projectProfile, resolveProfile, mergeProfileOverrides, type ProfileName } from "../hub/profiles.ts";
@@ -276,7 +277,7 @@ ${HOOK_MARKER}
 guard_input=$(umask 077; mktemp "\${TMPDIR:-/tmp}/ahub-release-guard.XXXXXX") || exit 1
 trap 'rm -f "$guard_input"' 0
 trap 'exit 1' 1 2 15
-${shellQuote(process.execPath)} ${shellQuote(join(import.meta.dir, "main.ts"))} sdlc release-guard-hook "$1" "$2" >"$guard_input" || exit "$?"
+${selfCommand([], join(import.meta.dir, "main.ts")).map(shellQuote).join(" ")} sdlc release-guard-hook "$1" "$2" >"$guard_input" || exit "$?"
 if [ -x ${shellQuote(backup)} ]; then
   ${shellQuote(backup)} "$@" <"$guard_input"
 else

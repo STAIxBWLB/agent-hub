@@ -16,3 +16,9 @@ export function bundleInStatus(status: unknown): string | undefined {
   const value = (status as { pluginBundle?: unknown } | undefined)?.pluginBundle;
   return typeof value === "string" && value.startsWith("/") && /[\\/]plugins[\\/]agent-hub[\\/]server\.js$/.test(value) ? value : undefined;
 }
+
+/** The MCP executable advertised by a compiled daemon over the authenticated control connection. */
+export function mcpExecutableInStatus(status: unknown): string | undefined {
+  const value = (status as { mcpExecutable?: unknown } | undefined)?.mcpExecutable;
+  return typeof value === "string" && value.startsWith("/") && !/[\p{Cc}]/u.test(value) ? value : undefined;
+}

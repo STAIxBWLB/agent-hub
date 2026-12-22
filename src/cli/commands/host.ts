@@ -3,6 +3,7 @@ import { launchHostedProject } from "../../hub/lifecycle.ts";
 import { askHost, claimHostSocket, Host } from "../../hub/host.ts";
 import { Registry } from "../../hub/registry.ts";
 import { warnLine } from "../warn-line.ts";
+import { currentRuntimeRoot } from "../self-command.ts";
 import { resolve } from "node:path";
 import type { CommandContext } from "../command-context.ts";
 
@@ -13,7 +14,7 @@ export async function run({ args, registeredProject, unattendedEnv }: CommandCon
   if (!runtimeArg || runtimeArg.startsWith("--")) { warnLine("ahub host needs --runtime <root>"); process.exit(2); }
   const runtimeRoot = realPath(resolve(runtimeArg));
   // A host serves exactly the runtime it is running from: projects of another runtime belong to that runtime's host.
-  if (runtimeRoot !== realPath(resolve(import.meta.dir, "../../.."))) { warnLine("ahub host: --runtime is not the runtime this process runs from"); process.exit(2); }
+  if (runtimeRoot !== realPath(currentRuntimeRoot(resolve(import.meta.dir, "../../..")))) { warnLine("ahub host: --runtime is not the runtime this process runs from"); process.exit(2); }
   const unattended = unattendedEnv || args.includes("--unattended");
   const log = (line: string) => process.stderr.write(`${new Date().toISOString()} ${line}\n`);
   const host = new Host({ log, launch: (project, options) => launchHostedProject(project, { ...options, env: process.env }) });

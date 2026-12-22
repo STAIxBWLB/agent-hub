@@ -1,3 +1,4 @@
+import { isCompiledCli } from "../cli/self-command.ts";
 import { randomBytes } from "node:crypto";
 import { accessSync, chmodSync, constants, lstatSync, mkdtempSync, rmSync, rmdirSync, unlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -7,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { HOST_SHELL_PROTOCOL as WIRE } from "../cli/claude-shell-wrapper.ts";
+import { MAX_EXECUTION_PAYLOAD } from "./claude-shell-supervisor.ts";
 import { shellQuote } from "../cli/shell-quote.ts";
 import { readProcessTable, stopOwnedProcess, trackGroup } from "./child-process.ts";
 import { realPath } from "./project.ts";
@@ -26,44 +28,6 @@ type Stamp = { path: string; identity: string };
 type Ticket = { source: ShellGrant; grant: Readonly<ShellGrant>; expires: number; root: Stamp; executable: Stamp; abort(): void };
 type Execution = { ticket: Ticket; proc?: ChildProcess; temporary?: Stamp; response: ServerResponse; cancelled: boolean; failedCleanup: boolean; stopping?: Promise<void>; done: Promise<void>; cancel(): Promise<void> };
 const MAX_TICKETS = 64, MAX_PEER = 8, TTL_MS = 30_000;
-const MAX_EXECUTION_PAYLOAD = 256 * 1024;
-// Host-only source: no public CLI mode accepts execution descriptors. The descriptor arrives on fd4,
-// never argv/env, and the exact target env is passed to spawn rather than inherited through a shell.
-const SUPERVISOR_SOURCE = String.raw`
-import { createReadStream, writeSync, closeSync } from "node:fs";
-import { spawn } from "node:child_process";
-import { constants } from "node:os";
-let finished = false;
-const finish = code => {
-  if (finished) return;
-  finished = true;
-  try { writeSync(3, String(code) + "\n"); } catch {}
-  for (const fd of [1, 2, 3]) { try { closeSync(fd); } catch {} }
-};
-// The host owns stdin. On owner loss, only this original detached group is terminated.
-process.stdin.on("end", () => { try { process.kill(-process.pid, "SIGKILL"); } catch { process.exit(125); } });
-process.stdin.resume();
-try {
-  const pieces = []; let bytes = 0;
-  for await (const part of createReadStream("/dev/null", { fd: 4, autoClose: true, highWaterMark: 16384 })) {
-    const block = Buffer.isBuffer(part) ? part : Buffer.from(part); bytes += block.length;
-    if (bytes > 262144) throw new Error(); pieces.push(block);
-  }
-  const value = JSON.parse(Buffer.concat(pieces, bytes).toString("utf8"));
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== "argv,env,executable,root"
-    || typeof value.root !== "string" || !value.root.startsWith("/") || typeof value.executable !== "string" || !value.executable.startsWith("/")
-    || !Array.isArray(value.argv) || value.argv.some(v => typeof v !== "string" || v.includes("\0"))
-    || !value.env || typeof value.env !== "object" || Array.isArray(value.env)
-    || Object.entries(value.env).some(([key, v]) => !key || key.includes("=") || key.includes("\0") || typeof v !== "string" || v.includes("\0"))) throw new Error();
-  const child = spawn(value.executable, value.argv, { cwd: value.root, env: value.env, stdio: ["ignore", 1, 2, "ignore", "ignore"] });
-  const status = (code, signal) => {
-    const found = code ?? (signal && constants.signals[signal] ? 128 + constants.signals[signal] : 125);
-    finish(Number.isInteger(found) && found >= 0 && found <= 255 ? found : 125);
-  };
-  child.once("error", () => finish(256)); child.once("exit", status);
-  if (child.exitCode !== null || child.signalCode !== null) status(child.exitCode, child.signalCode);
-} catch { finish(256); }
-`;
 const fail = () => new Error(WIRE.refusal);
 const beneath = (root: string, file: string) => { const r = relative(root, file); return !r || r !== ".." && !r.startsWith("../") && !isAbsolute(r); };
 function stamp(value: string, directory = false): Stamp {
@@ -122,7 +86,7 @@ export class HostShellWrapper {
   private closed = false;
   private closingWork?: Promise<void>;
   private socketIdentity?: string;
-  private constructor(private readonly directory: Stamp, private readonly socket: string, private readonly runtime: Stamp, private readonly entry: Stamp, private readonly envProgram: Stamp, private readonly implementation: Stamp, private readonly sandboxExec?: Stamp) {}
+  private constructor(private readonly directory: Stamp, private readonly socket: string, private readonly runtime: Stamp, private readonly entry: Stamp, private readonly envProgram: Stamp, private readonly implementation: Stamp, private readonly supervisor: Stamp, private readonly sandboxExec?: Stamp) {}
 
   static async create(): Promise<HostShellWrapper> {
     // A short system temp path avoids Darwin's Unix-socket length ceiling under a nested test TMPDIR.
@@ -130,11 +94,14 @@ export class HostShellWrapper {
     const directory = mkdtempSync(join(realPath("/tmp"), "ahub-shell-")); chmodSync(directory, 0o700);
     let wrapper: HostShellWrapper | undefined;
     try {
-      const runtime = stamp(process.execPath), entry = stamp(fileURLToPath(new URL("../cli/claude-shell-wrapper.ts", import.meta.url))), envProgram = stamp("/usr/bin/env"), implementation = stamp(fileURLToPath(import.meta.url));
+      const runtime = stamp(process.execPath), envProgram = stamp("/usr/bin/env");
+      const entry = isCompiledCli ? runtime : stamp(fileURLToPath(new URL("../cli/claude-shell-wrapper.ts", import.meta.url)));
+      const implementation = isCompiledCli ? runtime : stamp(fileURLToPath(import.meta.url));
+      const supervisor = isCompiledCli ? runtime : stamp(fileURLToPath(new URL("./claude-shell-supervisor.ts", import.meta.url)));
       for (const program of [runtime, envProgram]) accessSync(program.path, constants.X_OK);
       let sandboxExec: Stamp | undefined;
       if (process.platform === "darwin") { try { sandboxExec = stamp("/usr/bin/sandbox-exec"); accessSync(sandboxExec.path, constants.X_OK); } catch { sandboxExec = undefined; } }
-      wrapper = new HostShellWrapper(stamp(directory, true), join(directory, "s"), runtime, entry, envProgram, implementation, sandboxExec);
+      wrapper = new HostShellWrapper(stamp(directory, true), join(directory, "s"), runtime, entry, envProgram, implementation, supervisor, sandboxExec);
       const owner = wrapper;
       const server = wrapper.server = createServer({ maxHeaderSize: 2048 }, (request, response) => {
         response.on("error", () => {});
@@ -161,8 +128,8 @@ export class HostShellWrapper {
   private stable(root: string): boolean {
     return !this.closing && same(this.directory.path, this.directory, true) && same(this.runtime.path, this.runtime)
       && same(this.entry.path, this.entry) && same(this.envProgram.path, this.envProgram)
-      && same(this.implementation.path, this.implementation)
-      && ![this.runtime.path, this.entry.path, this.envProgram.path, this.implementation.path].some(file => beneath(root, file));
+      && same(this.implementation.path, this.implementation) && same(this.supervisor.path, this.supervisor)
+      && ![this.runtime.path, this.entry.path, this.envProgram.path, this.implementation.path, this.supervisor.path].some(file => beneath(root, file));
   }
   private sandboxStable(grant: Readonly<ShellGrant>, root: string): boolean {
     return !grant.sandbox || process.platform === "darwin" && !!this.sandboxExec && same(this.sandboxExec.path, this.sandboxExec) && !beneath(root, this.sandboxExec.path);
@@ -182,7 +149,11 @@ export class HostShellWrapper {
       this.tickets.set(token, ticket); grant.signal.addEventListener("abort", ticket.abort, { once: true });
       if (grant.signal.aborted) { this.forget(token, ticket); return; }
       // env -i alone does not prevent Bun from discovering config/preloads in a persisted native cwd.
-      return { command: [this.envProgram.path, "-i", `HOME=${this.directory.path}`, this.runtime.path, "--config=/dev/null", "--no-env-file", `--cwd=${this.directory.path}`, this.entry.path, this.socket, token].map(shellQuote).join(" ") };
+      const prefix = [this.envProgram.path, "-i", `HOME=${this.directory.path}`];
+      const argv = isCompiledCli
+        ? [this.runtime.path, "__host-shell", this.socket, token]
+        : [this.runtime.path, "--config=/dev/null", "--no-env-file", `--cwd=${this.directory.path}`, this.entry.path, this.socket, token];
+      return { command: [...prefix, ...argv].map(shellQuote).join(" ") };
     } catch { return; }
   }
 
@@ -247,7 +218,10 @@ export class HostShellWrapper {
       // Keep our original group leader alive through output drain. stopOwnedProcess refuses to signal a
       // reaped leader's surviving group. The fixed Bun supervisor reports target status on fd3,
       // closes its own output fds and stays alive on the host-owned stdin release pipe.
-      const proc = execution.proc = spawn(this.runtime.path, ["--config=/dev/null", "--no-env-file", `--cwd=${this.directory.path}`, "-e", SUPERVISOR_SOURCE], {
+      const argv = isCompiledCli
+        ? ["__host-shell-supervisor"]
+        : ["--config=/dev/null", "--no-env-file", `--cwd=${this.directory.path}`, this.supervisor.path];
+      const proc = execution.proc = spawn(this.runtime.path, argv, {
         cwd: this.directory.path, env: { HOME: this.directory.path }, detached: true, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
       });
       proc.on("error", () => {}); proc.stdin!.on("error", () => {});

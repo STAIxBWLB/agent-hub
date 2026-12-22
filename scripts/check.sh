@@ -91,6 +91,7 @@ if [ -z "$shard" ] || [ "${shard%%/*}" = "1" ]; then
   else
     step "typecheck" bun x tsc --noEmit
   fi
+  step "ahead-of-time check" bun check --aot src/cli/main.js
   step "roles check" bun scripts/check-roles.ts
   step "hardcoded-values inventory" bun scripts/inventory-hardcoded-values.ts --check   # #719 (#1180): unknown keys may only shrink, never grow
   step "unused exports" bun scripts/unused-exports.ts --check   # #1649: an export of src/ that nothing imports may only shrink, never grow

@@ -1,0 +1,348 @@
+import { spawn } from "node:child_process";
+import { text } from "node:stream/consumers";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import { Board } from "../src/hub/board.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
+import { captureInstructedRuntime, instructedRuntimeAllowed } from "../src/hub/instructed-runtime.ts";
+import { realPath } from "../src/hub/project.ts";
+
+const root = resolve(import.meta.dir, "..");
+const source = join(root, "src/cli/main.js");
+const workers = ["src/adapters/kimi-review-policy-worker.js", "src/hub/specs-status-worker.ts"];
+const assets = ["templates", "package.json", "plugins", "scripts/check-docs.mjs", "src/ui/index.html", "node_modules/@staix/agent-mem"];
+const [mode, output, ...extra] = process.argv.slice(2);
+const illegal = extra.length || (mode === "--check" ? output !== undefined : mode !== "--build" || !output || !isAbsolute(output));
+if (illegal) {
+  console.error("usage: bun scripts/aot-check.ts --check | --build <absolute-executable-path>");
+  process.exit(2);
+}
+
+function build(file: string) {
+  const result = Bun.spawnSync([process.execPath, "build", "--compile", "--aot", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig",
+    source, ...workers.map(worker => join(root, worker)),
+    ...assets.flatMap(asset => ["--asset", asset]), "--outfile", file], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  if (result.exitCode !== 0) {
+    process.stderr.write(result.stderr);
+    throw new Error(`ahead-of-time build exited ${result.exitCode}`);
+  }
+}
+
+type CliResult = { code: number | null; out: string; err: string };
+const command = (argv: string[], cwd: string, env: Record<string, string>, input?: string): CliResult => {
+  const result = Bun.spawnSync(argv, { cwd, env, stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
+};
+
+function success(label: string, result: CliResult): CliResult {
+  if (result.code !== 0) throw new Error(`${label} exited ${result.code}\n${result.err}${result.out}`);
+  return result;
+}
+
+async function checkHostShellSupervisor(binary: string, project: string, home: string): Promise<void> {
+  const owner = spawn(binary, ["__host-shell-supervisor"], {
+    cwd: home, env: { HOME: home }, detached: true, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
+  });
+  const exited = new Promise<void>((resolve, reject) => {
+    owner.once("error", reject);
+    owner.once("close", () => resolve());
+  });
+  // Do not release stdin until the target has returned its status and both output streams closed.
+  const timeout = setTimeout(() => owner.stdin!.end(), 5_000);
+  try {
+    const descriptor = owner.stdio[4]!;
+    descriptor.on("error", () => {}); // Older binaries decline the entry and close all pipes.
+    owner.stdin!.on("error", () => {});
+    if (!("end" in descriptor)) throw new Error("host-shell descriptor pipe is not writable");
+    descriptor.end(JSON.stringify({
+      root: project, executable: "/bin/sh",
+      argv: ["-c", 'printf "%s|%s" "$PWD" "$AOT_FIXTURE"; printf stderr >&2; exit 23'],
+      env: { AOT_FIXTURE: "grant-value" },
+    }));
+    const status = owner.stdio[3]!;
+    if (!("read" in status)) throw new Error("host-shell status pipe is not readable");
+    const [out, err, code] = await Promise.all([text(owner.stdout!), text(owner.stderr!), text(status)]);
+    if (out !== project + "|grant-value" || err !== "stderr" || code !== "23\n" || owner.exitCode !== null || owner.signalCode !== null)
+      throw new Error(`relocated host-shell supervisor did not preserve cwd, env, output or group ownership: ${JSON.stringify({ out, err, code })}`);
+  } finally {
+    clearTimeout(timeout);
+    owner.stdin!.end();
+    await exited;
+  }
+}
+
+async function checkBuiltinAcp(control: ControlClient, receipt: string, runtime: string, compiled: boolean): Promise<void> {
+  const started = await control.request({ t: "start", peer: "kimi", args: { mode: "headless" } }, 20_000);
+  if (!started.ok) throw new Error(`cannot start the fake built-in Kimi ACP peer: ${started.error}`);
+  const request = readFileSync(receipt, "utf8").trim().split("\n").map(line => JSON.parse(line)).find(message => message.method === "session/new");
+  const registration = request?.params.mcpServers.find((server: { name: string }) => server.name === "agent-hub");
+  const expected = compiled ? [runtime, "mcp-server"] : ["bun", "run", join(runtime, "plugins/agent-hub/server.js")];
+  const actual = [registration?.command, ...(registration?.args ?? [])];
+  if (!isDeepStrictEqual(actual, expected))
+    throw new Error(`built-in ACP MCP argv differs: ${JSON.stringify(actual)} vs ${JSON.stringify(expected)}`);
+  if (!registration.env.some(({ name, value }: { name: string; value: string }) => name === "AGENTHUB_PEER_ID" && value === "kimi")
+    || !registration.env.some(({ name, value }: { name: string; value: string }) => name === "AGENTHUB_DELIVERY_ONLY" && value === "true"))
+    throw new Error("built-in ACP registration lost the peer identity");
+}
+
+async function checkInstructedChild(binary: string, project: string, env: Record<string, string>): Promise<void> {
+  const runtime = captureInstructedRuntime(binary);
+  if (!runtime || !instructedRuntimeAllowed(runtime.root, [project]) || instructedRuntimeAllowed(runtime.root, [runtime.root]))
+    throw new Error("the retained executable did not keep the instructed runtime's write-root fence");
+  const argv = [...runtime.command, "results", "--json"];
+  const childEnv = { ...env, AGENTHUB_INSTRUCTED_IPC: "1" };
+  const disconnected = command(argv, project, childEnv);
+  if (disconnected.code === 0 || !disconnected.err.includes("inherited control channel unavailable"))
+    throw new Error("the instructed child accepted a launch without IPC");
+  const calls: string[] = [];
+  const results = [{ id: "inherited-ipc-fixture" }];
+  const child = Bun.spawn(argv, {
+    cwd: project, env: childEnv, stdin: "ignore", stdout: "pipe", stderr: "pipe", serialization: "json", timeout: 6000,
+    ipc(message, subprocess) {
+      const { t, rid, role, projectId, instanceId, projectRoot, v } = message;
+      calls.push(t);
+      if (t === "hello" && role === "console" && projectRoot === project) {
+        subprocess.send({ t: "welcome", rid, ok: true, projectId, instanceId, cwd: project, protocol: v });
+      } else if (t === "results") {
+        subprocess.send({ rid, ok: true, results });
+      } else subprocess.disconnect();
+    },
+  });
+  const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  success("instructed child", { code, out, err });
+  if (!isDeepStrictEqual(calls, ["hello", "results"]) || !isDeepStrictEqual(JSON.parse(out), results))
+    throw new Error("the relocated child did not obtain its read result over inherited IPC");
+}
+
+function codexFixture(file: string, expected: string, receipt: string): void {
+  const fake = pathToFileURL(join(root, "src/adapters/conformance/fakes/codex-bin.ts")).href;
+  writeFileSync(file, String.raw`#!${process.execPath}
+import { writeFileSync } from "node:fs";
+
+process.on("uncaughtException", error => {
+  writeFileSync(${JSON.stringify(receipt)}, String(error));
+  process.exit(1);
+});
+const words = process.argv.slice(2);
+if (words[0] === "--version") {
+  console.log("codex-cli 0.177.3");
+  process.exit(0);
+}
+function setting(key) {
+  const prefix = "mcp_servers.agent-hub." + key + "=";
+  const value = words.find(word => word.startsWith(prefix));
+  if (!value) throw new Error("Missing MCP setting " + key);
+  return Bun.TOML.parse("value = " + value.slice(prefix.length)).value;
+}
+const exe = setting("command");
+const args = setting("args");
+if (exe !== ${JSON.stringify(expected)} || JSON.stringify(args) !== '["mcp-server"]')
+  throw new Error("Codex did not receive the retained executable's MCP argv");
+const proc = Bun.spawn([exe, ...args], {
+  env: { ...process.env, ...setting("env") }, stdin: "pipe", stdout: "pipe", stderr: "inherit",
+});
+const reader = proc.stdout.getReader();
+const decoder = new TextDecoder();
+let buffer = "";
+async function request(id, method, params) {
+  proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  proc.stdin.flush();
+  for (;;) {
+    const boundary = buffer.indexOf("\n");
+    if (boundary >= 0) {
+      const line = JSON.parse(buffer.slice(0, boundary));
+      buffer = buffer.slice(boundary + 1);
+      if (line.id === id) return line.result;
+      continue;
+    }
+    const { value, done } = await reader.read();
+    if (done) throw new Error("MCP closed before replying to " + method);
+    buffer += decoder.decode(value, { stream: true });
+  }
+}
+const timer = setTimeout(() => proc.kill(), 5000);
+try {
+  const init = await request(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "compiled fixture", version: "1" } });
+  if (init?.serverInfo?.name !== "agent-hub") throw new Error("wrong MCP server");
+  const listed = await request(2, "tools/call", { name: "hub_task_list", arguments: {} });
+  if (listed?.isError || !listed?.content?.[0]?.text.includes("parity round trip"))
+    throw new Error("the spawned peer did not read this daemon's board: " + JSON.stringify(listed));
+  writeFileSync(${JSON.stringify(receipt)}, "MCP tool reached its daemon");
+} finally {
+  clearTimeout(timer);
+  proc.stdin.end();
+  proc.kill();
+  await proc.exited;
+}
+await import(${JSON.stringify(fake)});
+`, { mode: 0o700 });
+}
+
+async function fixture(dir: string, cli: string[], compiled: boolean) {
+  const home = join(dir, "home"), project = join(dir, "project"), tmp = join(dir, "tmp");
+  for (const directory of [home, project, tmp]) mkdirSync(directory, { recursive: true });
+  const env = { PATH: "/usr/bin:/bin", HOME: home, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem"),
+    TMPDIR: tmp, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", NO_COLOR: "1" };
+  success("git init", command(["git", "init", "-q"], project, env));
+  const call = (args: string[], input?: string, caller: Record<string, string> = {}) => command([...cli, ...args], project, { ...env, ...caller }, input);
+  const check = (args: string[]) => success(args.join(" "), call(args));
+  const normalize = (text: string) => text
+    .replaceAll(cli.map(part => part.includes(" ") ? `'${part}'` : part).join(" "), "<self>")
+    .replaceAll(dir, "<fixture>").replace(/p_[0-9a-f]{24}/g, "<project-id>")
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g, "<uuid>")
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, "<timestamp>");
+  const result: Record<string, unknown> = {};
+  const record = (label: string, { code, out, err }: CliResult) => { result[label] = { code, out: normalize(out), err: normalize(err) }; };
+  record("version", check(["--version"]));
+  record("help", check(["--help"]));
+  record("init", check(["init", "--no-specs"]));
+  const specRoot = join(project, "docs", "design");
+  mkdirSync(specRoot, { recursive: true });
+  writeFileSync(join(specRoot, "fixture.md"), "---\nid: parity\ntype: goal\ntitle: Parity\nstatus: active\npaths: [docs/design]\n---\n\nFixture.\n");
+  const codex = join(dir, "codex"), mcpReceipt = join(dir, "codex-mcp"), acpReceipt = join(dir, "acp-requests");
+  const kimiFixture = join(root, "src/adapters/conformance/fakes/acp-server.ts");
+  writeFileSync(join(project, ".agenthub/config.json"), JSON.stringify({
+    peers: { kimi: { start_mode: "headless" } },
+    kimi_cmd: [process.execPath, kimiFixture, "--record-protocol", acpReceipt],
+    memory: { enabled: false }, inference: { enabled: false }, specs: { enabled: true, review: "report", roots: ["docs/design"], stamps_file: "" }, ...(compiled ? { codex_bin: codex } : {}),
+  }));
+  try {
+    check(["up"]);
+    record("propose", check(["task", "propose", "--class", "test", "parity round trip"]));
+    const list = check(["board", "--json"]);
+    if (!list.out.includes("parity round trip")) throw new Error("the proposed task is missing from the board");
+    const shown = check(["task", "show", "1", "--json"]);
+    if (!shown.out.includes("parity round trip")) throw new Error("the proposed task cannot be read");
+    for (const [label, row] of [["list", list], ["show", shown]] as const) {
+      result[label] = JSON.parse(normalize(row.out), (key, value: unknown) =>
+        ["created", "updated", "createdAt", "updatedAt", "at", "age", "ageMs", "queuedAt", "nextAt"].includes(key) && typeof value === "number" ? 0 : value);
+    }
+    record("launch-line", check(["launch-line", "codex", "--json", "--exec", "self", "--", "--no-alt-screen"]));
+    const state = join(project, ".agenthub/state");
+    const board = new Board(join(state, "hub.db"));
+    try {
+      const task = board.propose("kimi", { title: "parity path owner", class: "implement", refs: { paths: ["claimed.ts"] } });
+      board.update(task.id, "hub", "assigned", { owner: "kimi" });
+    } finally { board.close(); }
+    writeFileSync(join(project, "claimed.ts"), "");
+    symlinkSync("claimed.ts", join(project, "alias.ts"));
+    for (const [name, file] of [["claimed", "claimed.ts"], ["alias", "alias.ts"], ["unclaimed", "README.md"]] as const) {
+      for (const fromClaude of [false, true]) {
+        const input = JSON.stringify({ tool_name: "Edit", tool_input: { file_path: join(project, file) }, cwd: project });
+        const hook = success(`hook ${name}`, call(["check-path", "--hook"], input, fromClaude ? { CLAUDECODE: "1" } : {}));
+        if (Boolean(hook.out) !== (name !== "unclaimed")) throw new Error(`hook ${name} returned the wrong advisory decision`);
+        record(`hook ${name} / ${fromClaude ? "Claude" : "console"}`, hook);
+      }
+    }
+    record("malformed hook input", success("hook invalid JSON", call(["check-path", "--hook"], "not json")));
+    const status = JSON.parse(check(["status", "--json"]).out);
+    if (status.cwd !== project || !status.version || !status.instanceId) throw new Error("status lacks this running daemon's identity");
+    if (status.specs?.specCount !== 1 || status.specsUnavailable)
+      throw new Error(`status did not read the fixture spec through its worker: ${JSON.stringify(status.specsUnavailable)}`);
+    result.status = { specCount: status.specs.specCount, version: status.version, cwd: normalize(status.cwd), protocol: status.protocol, roster: status.roster, stopping: status.stopping };
+    if (!compiled) {
+      const control = await ControlClient.connect(state, { role: "console", projectRoot: project });
+      try {
+        const { entries } = JSON.parse(check(["releases", "list", "--json"]).out) as {
+          entries: { path: string; kind: string; referencedBy: string[] }[];
+        };
+        const retained = entries.find(entry => entry.kind === "capture" && entry.referencedBy.includes("project " + project));
+        if (!retained) throw new Error("release inventory did not report the JIT daemon's retained package");
+        await checkBuiltinAcp(control, acpReceipt, retained.path, false);
+      } finally { control.close(); }
+    }
+    if (compiled) {
+      const plan = JSON.parse(check(["restart", "--dry-run", "--json"]).out);
+      if (plan.blockers.length || plan.projects.length !== 1 || plan.projects[0].blockers.length || !plan.sourceExecutable)
+        throw new Error(`compiled restart could not plan the retained runtime: ${JSON.stringify(plan)}`);
+      const inventory = JSON.parse(check(["releases", "list", "--json"]).out) as {
+        complete: boolean; cause?: string; entries: { path: string; kind: string; removable: boolean; referencedBy: string[] }[];
+      };
+      const retained = inventory.entries.find(entry => entry.path === plan.sourceRoot);
+      if (!inventory.complete || retained?.kind !== "capture" || retained.removable || !retained.referencedBy.includes("project " + project))
+        throw new Error("release inventory did not protect the running compiled project: " + (inventory.cause ?? "retained executable not reported"));
+      const operation = JSON.parse(check(["restart", "--yes", "--json"]).out);
+      const until = Date.now() + 30_000;
+      let progress: { phase?: string; error?: string } = {};
+      while (Date.now() < until) {
+        progress = JSON.parse(check(["recovery", "status", operation.id, "--json"]).out);
+        if (["completed", "blocked", "cancelled"].includes(progress.phase ?? "")) break;
+        Bun.sleepSync(200);
+      }
+      if (progress.phase !== "completed")
+        throw new Error(`compiled restart did not start its retained executable: ${JSON.stringify(progress)}`);
+      const restarted = JSON.parse(check(["status", "--json"]).out);
+      if (restarted.instanceId === status.instanceId || restarted.mcpExecutable !== plan.sourceRoot)
+        throw new Error("restart kept the former daemon instance or did not run the recorded executable");
+      if (restarted.mcpServing !== true || typeof restarted.mcpSocket !== "string")
+        throw new Error("the relocated daemon did not advertise an MCP socket");
+      codexFixture(codex, restarted.mcpExecutable, mcpReceipt);
+      const control = await ControlClient.connect(state, { role: "console", projectRoot: project });
+      try {
+        await checkBuiltinAcp(control, acpReceipt, restarted.mcpExecutable, true);
+        await checkHostShellSupervisor(restarted.mcpExecutable, project, home);
+        await checkInstructedChild(restarted.mcpExecutable, project, env);
+        const started = await control.request({ t: "start", peer: "codex", args: { mode: "tui" } }, 20_000);
+        if (!started.ok) {
+          const detail = await Bun.file(mcpReceipt).text().catch(() => "");
+          throw new Error(`cannot start the fake Codex app-server: ${started.error}${detail ? ` (${detail})` : ""}`);
+        }
+        if (readFileSync(mcpReceipt, "utf8") !== "MCP tool reached its daemon")
+          throw new Error("the Codex app-server did not verify its MCP registration");
+      } finally {
+        control.close();
+      }
+      const refused = call(["check-path", "--compile"]);
+      if (refused.code !== 1 || refused.out || !refused.err.includes("this executable is already compiled") || !refused.err.includes("ahub check-path --hook"))
+        throw new Error("compiled check-path --compile did not name its reason and remedy");
+      const upgrade = call(["upgrade", "--dry-run"]);
+      if (upgrade.code !== 1 || upgrade.out || !upgrade.err.includes("compiled") || !upgrade.err.includes("asuite"))
+        throw new Error("compiled upgrade did not name its reason and remedy");
+      const setup = call(["setup", "--yes"]);
+      if (setup.code !== 1 || setup.out || !setup.err.includes("package tree") || !setup.err.includes("npm CLI"))
+        throw new Error("compiled full setup did not refuse before the source-dependent setup steps");
+      check(["down"]);
+      const backup = plan.sourceRoot + ".backup";
+      renameSync(plan.sourceRoot, backup);
+      try {
+        const missing = call(["up"]);
+        if (missing.code !== 1 || !missing.err.includes("restore the exact executable")
+          || !missing.err.includes(plan.sourceRoot) || !missing.err.includes(plan.sourceDigest))
+          throw new Error("compiled startup did not identify how to restore its missing capture: " + missing.err);
+        check(["reset", "--all"]); // The archive alternative is a preview until the person approves it.
+      } finally {
+        renameSync(backup, plan.sourceRoot);
+      }
+      check(["up"]);
+      if (JSON.parse(check(["status", "--json"]).out).mcpExecutable !== plan.sourceRoot)
+        throw new Error("restoring the exact executable did not recover the recorded runtime");
+    }
+  } finally {
+    success("down", call(["down"]));
+  }
+  if (call(["status", "--json"]).code === 0) throw new Error("daemon still answers after down");
+  return result;
+}
+
+if (mode === "--build") build(output!);
+else {
+  // The private hub directory must fit the macOS Unix-socket path limit after canonicalization.
+  const work = realPath(mkdtempSync("/tmp/ahub-aot-check-"));
+  try {
+    const producer = join(work, "producer"), consumer = join(work, "consumer");
+    mkdirSync(producer); mkdirSync(consumer);
+    const binary = join(consumer, "ahub");
+    build(join(producer, "ahub"));
+    renameSync(join(producer, "ahub"), binary);
+    rmSync(producer, { recursive: true });
+    const jit = await fixture(join(work, "jit"), [process.execPath, source], false);
+    const aot = await fixture(join(work, "aot"), [binary], true);
+    for (const [name, expected] of Object.entries(jit)) {
+      if (!isDeepStrictEqual(aot[name], expected))
+        throw new Error(`${name} differs\nJIT ${JSON.stringify(expected)}\nAOT ${JSON.stringify(aot[name])}`);
+    }
+    console.log(`aot-check: ${Object.keys(jit).length} equivalent outcomes, relocated Codex MCP, built-in ACP registration, host-shell supervisor and instructed IPC verified, daemon stopped and compiled-only refusals reported as documented`);
+  } finally { rmSync(work, { recursive: true, force: true }); }
+}

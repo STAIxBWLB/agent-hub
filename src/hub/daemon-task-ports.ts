@@ -1,3 +1,4 @@
+import { isCompiledCli } from "../cli/self-command.ts";
 import { probeSha256 } from "./guidance-probes.ts";
 import { type StartupTimings } from "./startup-timing.ts";
 import type { ReleaseReportPolicy } from "./sdlc-release.ts";
@@ -150,6 +151,8 @@ export function createDaemonTaskPorts(scope: DaemonTaskPortsScope) {
     adapter: createLiveGuidanceProbeLocalAdapter({
       cwd: scope.opts.cwd, omni: new OmniRoute(scope.config.omniroute), permit: async () => false,
       current: () => {
+        // refusal:by-design operator-knowledge: the operator must choose the npm runtime before starting a live probe
+        if (isCompiledCli) throw new PreEffectToolRefusal("the live guidance probe needs the hub source tree; start the hub with the npm build before retrying");
         if (process.env.AGENTHUB_LIVE_GUIDANCE_PROBE_ID !== liveProbeId)
           // refusal:by-design human-authority: only the host operator can restore the startup selection
           throw new PreEffectToolRefusal("live guidance probe selection changed");

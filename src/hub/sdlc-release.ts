@@ -1,3 +1,4 @@
+import { isCompiledCli } from "../cli/self-command.ts";
 import type { Task } from "./board.ts";
 import type { Release } from "./planning.ts";
 import { spawn } from "node:child_process";
@@ -89,6 +90,7 @@ export async function readDocEvidence(root: string, timeoutMs = 10_000): Promise
   return "evidence" in read ? read.evidence : undefined;
 }
 export async function readDocEvidenceDetailed(root: string, timeoutMs = 10_000, checker: string | ProjectChecker = CHECKER_PATH): Promise<DocEvidenceRead> {
+  if (isCompiledCli) return { unavailable: "release documentation evidence needs the source-based checker; run the npm build in the release checkout" };
   const command = typeof checker === "string" ? undefined : checker;
   const program = typeof checker === "string" ? checker : verifiedProjectChecker(root, checker);
   if (!program) return Promise.resolve({ unavailable: `project documentation checker ${command!.path} differs from the candidate commit; restore it before running ahub sdlc authorize-release` });

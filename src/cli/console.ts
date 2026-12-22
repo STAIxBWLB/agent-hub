@@ -1,6 +1,5 @@
 import { consoleOperationalSnapshot } from "../hub/operational-settings.ts";
 import { basename } from "node:path";
-import { fileURLToPath } from "node:url";
 import { StringDecoder } from "node:string_decoder";
 import type { ControlClient } from "../hub/control-client.ts";
 import { contextLine } from "./status-lines.ts";
@@ -18,6 +17,7 @@ import { characterAttentionLine } from "./attention.ts";
 import { projectRoomStatus } from "../rooms/status.ts";
 import { LIVE_TEST_PERSON_REFUSAL } from "./identity.ts";
 import { consoleVersions } from "./console-versions.ts";
+import { selfCommand } from "./self-command.ts";
 import { VERSION } from "../version.ts";
 
 // used-by: test/structural-config-console-runtime.test.ts
@@ -357,7 +357,7 @@ export async function runConsole(options: ConsoleOptions): Promise<void> {
     }
   };
   const run = options.runCommand ?? ((args, output, finished, commandColumns) => {
-    const child = Bun.spawn([process.execPath, fileURLToPath(new URL("./main.ts", import.meta.url)), "--project", options.cwd, ...(options.liveTest ? ["--live-test"] : []), ...args], {
+    const child = Bun.spawn(selfCommand(["--project", options.cwd, ...(options.liveTest ? ["--live-test"] : []), ...args]), {
       cwd: options.cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe",
       env: { ...process.env, COLUMNS: String(commandColumns), NO_COLOR: "1" },
     });

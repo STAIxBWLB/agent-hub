@@ -16,6 +16,7 @@ import { startDashboard, dashboardView } from "./ui.ts";
 import { projectChain } from "@staix/agent-mem";
 import type { ProjectInspection } from "./lifecycle.ts";
 import { MAX_COMMAND_MS } from "../cli/terminal-recovery.ts";
+import { currentRuntimeRoot, selfCommand } from "../cli/self-command.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 
 const MANAGER_OWNER_DB_BUSY_TIMEOUT_MS = 5000;
@@ -384,7 +385,8 @@ export async function startManager(options: ManagerOptions = {}): Promise<Manage
     const publicationRegistry = typeof registry.runtimeCaptureLocked === "function" && typeof registry.path === "string"
       && resolve(registry.path) === resolve(join(home, "registry.db")) ? registry : new Registry(join(home, "registry.db"));
     try { publicationRegistry.runtimeCaptureLocked(() => {
-      assertExecutableRuntimeRoot(realPath(resolve(import.meta.dir, "../..")));
+      const runtimeRoot = realPath(currentRuntimeRoot(resolve(import.meta.dir, "../..")));
+      assertExecutableRuntimeRoot(runtimeRoot);
       owner = claimOwner(f.owner, instanceId, pidSignature);
       const { list, act } = projectConsole({ registry, lifecycle, home, roadmap: true, stopping: () => stopping, forwardTimeoutMs: options.forwardTimeoutMs, ...(options.afterStart && !options.liveTest ? { afterStart: options.afterStart } : {}) });
       dashboard = startDashboard({ projects: list, snapshot: (after, input = {}) => act({ ...input, action: "snapshot", after }), action: act });
@@ -408,7 +410,7 @@ export async function startManager(options: ManagerOptions = {}): Promise<Manage
       writeFileSync(f.token, token, { mode: 0o600 });
       chmodSync(f.token, 0o600);
       const temp = `${f.status}.${instanceId}.tmp`;
-      writeFileSync(temp, JSON.stringify({ port: server.port, protocol: PROTOCOL_MIN, protocolMin: PROTOCOL_MIN, protocolMax: PROTOCOL, instanceId, pid: process.pid, ...(pidSignature ? { pidSignature } : {}), runtimeRoot: realPath(resolve(import.meta.dir, "../..")) }), { mode: 0o600 });
+      writeFileSync(temp, JSON.stringify({ port: server.port, protocol: PROTOCOL_MIN, protocolMin: PROTOCOL_MIN, protocolMax: PROTOCOL, instanceId, pid: process.pid, ...(pidSignature ? { pidSignature } : {}), runtimeRoot }), { mode: 0o600 });
       renameSync(temp, f.status);
     }); } finally { if (publicationRegistry !== registry) publicationRegistry.close(); }
     // The manager outlives whoever opened it; a deleted AGENTHUB_HOME (a test suite's temp
@@ -455,7 +457,8 @@ export async function openManager(options: ManagerOptions = {}): Promise<string>
   const log = openSync(join(f.dir, "manager.log"), "a");
   let proc: ReturnType<typeof spawn>;
   try {
-    proc = spawn(process.execPath, [options.cli ?? join(import.meta.dir, "../cli/main.ts"), "manager"], {
+    const [command, ...args] = selfCommand(["manager"], options.cli ?? join(import.meta.dir, "../cli/main.ts"));
+    proc = spawn(command, args, {
       cwd: home, detached: true, stdio: ["ignore", log, log], env: { ...scrubEnv(process.env), AGENTHUB_HOME: home },
     });
     proc.on("error", () => {}); proc.unref();

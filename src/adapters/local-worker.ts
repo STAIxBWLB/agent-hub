@@ -1,3 +1,4 @@
+import { isCompiledCli } from "../cli/self-command.ts";
 import { LOCAL_ACTIVITY, nativeActivity } from "./definitions/native-activity.ts";
 import type { ModelOverrideSelection } from "./registry-types.ts";
 import { isNativeModelToken } from "./model-token.ts";
@@ -127,6 +128,7 @@ const probeRoleInstruction = (role: Exclude<ProbeSlot["role"], "worker">): strin
 })[role];
 
 function probeRuntimeHash(): string {
+  if (isCompiledCli) throw new Error("local guidance probes need the npm package source files; use npm ahub to prepare and run the probe");
   const sources = [import.meta.url, new URL("../local/probe-types.ts", import.meta.url), new URL("./local-probe.ts", import.meta.url),
     new URL("../local/probe-workspace.ts", import.meta.url), new URL("../local/probe-sandbox.ts", import.meta.url),
     new URL("../local/tools.ts", import.meta.url), new URL("../local/probe-errors.ts", import.meta.url),

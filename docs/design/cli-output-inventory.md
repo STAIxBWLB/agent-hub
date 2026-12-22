@@ -115,11 +115,11 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | Command | Direct output calls |
 | --- | --- |
 | ui | fail (7), console.log (6) |
-| setup | fail (15), printOutput (1), console.log (9) |
+| setup | fail (16), printOutput (1), console.log (9) |
 | sdlc | printOutput (2), showToolText (3), fail (59), console.log (14), process.stdout.write (2), renderSdlcCosts (1), renderSdlcMetrics (1), renderSdlcMerge (1) |
 | down | Delegated / no direct output call |
 | doctor | fail (2), console.log (3), formatMemoryStaleAnchors (1), printOutput (2), renderOrphanCleanup (1), renderDoctor (1) |
-| recovery | fail (12), console.error (3), console.log (15), renderOperation (1), renderBlocked (1), renderRecoveryStatus (1), renderSummary (1) |
+| recovery | fail (14), console.error (3), console.log (15), renderOperation (1), renderBlocked (1), renderRecoveryStatus (1), renderSummary (1) |
 | up | fail (1), console.error (2), process.stderr.write (1), console.log (2) |
 | backlog | showToolText (1), console.log (5), printOutput (1), renderBacklog (1), fail (7), renderBacklogResult (5) |
 | roadmap | fail (2), console.log (3), renderRoadmap (1) |
@@ -149,7 +149,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | instructed | fail (3), process.stdout.write (1) |
 | instruction-hook | Delegated / no direct output call |
 | facts | fail (1), console.log (1) |
-| check-path | fail (5), console.log (2) |
+| check-path | fail (6), console.log (2) |
 | turns | console.log (1), printOutput (1), renderTurns (1) |
 | undo | fail (12), printOutput (5), renderUndoPlan (1), renderLifecycleReceipt (4) |
 | kill | printOutput (2), renderLifecycleReceipt (2), fail (1) |
@@ -219,8 +219,8 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 | --- | --- | --- | ---: |
 | ui | src/cli/commands/ui.ts:23 | stdout | 57 |
 | ui | src/cli/commands/ui.ts:46 | stdout | 76 |
-| recovery | src/cli/commands/recovery.ts:62 | stdout | 29 |
-| recovery | src/cli/commands/recovery.ts:95 | stdout | 60 |
+| recovery | src/cli/commands/recovery.ts:64 | stdout | 29 |
+| recovery | src/cli/commands/recovery.ts:99 | stdout | 60 |
 | roadmap | src/cli/commands/roadmap.ts:17 | stdout | 46 |
 | autonomy | src/cli/commands/autonomy.ts:66 | stdout | 75 |
 | bench | src/cli/commands/bench.ts:18 | stdout | 107 |

@@ -2,6 +2,7 @@
 // Fields are read-only unless a moved handler assigns to the binding. Add a setter in daemon.ts and drop `readonly` only for a name a handler must write.
 import type { PiToolReceipts } from "../../pi/tool-receipts.ts";
 import type { ActivityRing } from "../activity.ts";
+import type { InstructedRuntime } from "../instructed-runtime.ts";
 import type { BudgetPeerNote } from "../budget-notes.ts";
 import type { ContextWindows } from "../context-window.ts";
 import type { InboxPolling } from "../inbox-polling.ts";
@@ -336,7 +337,7 @@ export interface DaemonScope {
   implementerShellStart: Promise<HostShellWrapper> | undefined;
   readonly implementerTranscripts: Map<string, string>;
   readonly injected: Map<string, string>;
-  readonly instructedRuntime: { root: string; bun: string; } | undefined;
+  readonly instructedRuntime: InstructedRuntime | undefined;
   readonly instructionReceipts: InstructionReceipts;
   readonly invocations: InvocationLedger;
   readonly isExternalInstance: (peer: string) => boolean;

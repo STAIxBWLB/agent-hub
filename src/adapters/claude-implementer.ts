@@ -1,3 +1,4 @@
+import { mcpServerCommand } from "../cli/self-command.ts";
 import { applySuiteLaunchPlan } from "./definitions/native-suite-launch.ts";
 import type { ModelOverrideSelection } from "./registry-types.ts";
 import { isNativeModelToken } from "./model-token.ts";
@@ -269,7 +270,7 @@ export class ClaudeImplementerPeer extends BasePeer {
         writeFileSync(settings, sessionSettings(undefined, { script: this.options.factsHook, stateDir: this.options.stateDir, purpose: "permission" }), { mode: 0o600, flag: "wx" });
         const env = { AGENTHUB_MODE: "tools", AGENTHUB_PEER_ID: this.id, AGENTHUB_STATE_DIR: this.options.stateDir, AGENTHUB_PROJECT_DIR: this.options.projectRoot,
           AGENTHUB_INSTANCE_ID: this.options.instanceId, AGENTHUB_LAUNCH_ID: launchId, AGENTHUB_HOOK_PURPOSE: "permission", AGENTHUB_PERMISSION_TOOL: "1" };
-        const mcp = JSON.stringify({ mcpServers: { "agent-hub": { command: process.execPath, args: ["run", this.options.server], env } } });
+        const mcp = JSON.stringify({ mcpServers: { "agent-hub": { ...mcpServerCommand(process.execPath, ["run", this.options.server]), env } } });
         let result = false, failed = false;
         if (!current() || !this.binding?.() || group.envs.some(env => env.private || !this.options.admit(env))) throw new Error("Claude implementer admission changed before child start");
         // Recheck cloud eligibility at child start even though accounting took its snapshot at busy.

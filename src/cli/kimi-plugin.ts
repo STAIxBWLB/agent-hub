@@ -1,9 +1,11 @@
+import { isCompiledCli } from "./self-command.ts";
+import { shellQuote } from "../primitives.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 
-export interface KimiPluginOptions { home: string; hookScript: string; launchId: string; replaceStale?: boolean; now?: number; ownerPid?: number; ownerSignature?: string; liveness?: typeof processLiveness }
+export interface KimiPluginOptions { home: string; hookScript: string; executable?: string; launchId: string; replaceStale?: boolean; now?: number; ownerPid?: number; ownerSignature?: string; liveness?: typeof processLiveness }
 type JsonObject = Record<string, any>;
 type Snapshot = { stat: Stats; bytes: Buffer };
 type Target = { path: string; next: Buffer; before?: Snapshot };
@@ -54,8 +56,9 @@ function removeFile(path: string, expected: Buffer): void {
   if (!current || !current.isFile() || current.isSymbolicLink() || current.nlink !== 1 || !readFileSync(path).equals(expected)) return;
   unlinkSync(path);
 }
-function manifest(): JsonObject {
-  return { name: ID, version: "1.0.0", description: "Managed by the ahub kimi launcher for this launch only.", hooks: EVENTS.map(event => ({ event, command: `bun ./kimi-hook.js ${event}`, timeout: 5 })) };
+function manifest(executable?: string): JsonObject {
+  const command = executable ? `${shellQuote(executable)} __facts-hook` : "bun ./kimi-hook.js";
+  return { name: ID, version: "1.0.0", description: "Managed by the ahub kimi launcher for this launch only.", hooks: EVENTS.map(event => ({ event, command: `${command} ${event}`, timeout: 5 })) };
 }
 function ownerProof(options: KimiPluginOptions): { pid: number; signature: string } {
   const pid = options.ownerPid ?? process.pid, signature = options.ownerSignature ?? processSignature(pid);
@@ -70,8 +73,11 @@ function staleOwner(record: JsonObject, options: KimiPluginOptions): boolean {
 function plan(options: KimiPluginOptions): Plan {
   if (!isAbsolute(options.home) || !isAbsolute(options.hookScript) || !/^[A-Za-z0-9._:-]{1,128}$/.test(options.launchId)) throw new Error("Kimi home, hook bundle and launch identity must be valid");
   directory(options.home);
-  const hook = file(options.hookScript, MAX_HOOK);
-  if (!hook) throw new Error("Kimi hook bundle is missing");
+  if (options.executable !== undefined && (!isAbsolute(options.executable) || /[\p{Cc}]/u.test(options.executable)))
+    throw new Error("Kimi's compiled hook executable path is invalid");
+  const hook = options.executable ? undefined : file(options.hookScript, MAX_HOOK);
+  if (!options.executable && !hook) throw new Error("Kimi hook bundle is missing");
+  const originalSource = dirname(options.executable ?? options.hookScript);
   const root = join(options.home, "plugins"), managed = join(root, "managed", ID), installed = join(root, "installed.json");
   const installedBefore = file(installed, MAX_INSTALLED), document = parse(installedBefore, installed);
   if (document && (document.version !== 1 || !Array.isArray(document.plugins))) throw new Error(`${installed} has an unsupported shape`);
@@ -84,21 +90,21 @@ function plan(options: KimiPluginOptions): Plan {
     throw new Error("Kimi's agent-hub plugin belongs to another launch or is disabled; it was not changed");
   }
   const manifestBefore = file(join(managed, "kimi.plugin.json"), MAX_INSTALLED), hookBefore = file(join(managed, "kimi-hook.js"), MAX_HOOK);
-  const nextManifest = Buffer.from(`${JSON.stringify(manifest(), null, 2)}\n`);
+  const nextManifest = Buffer.from(`${JSON.stringify(manifest(options.executable), null, 2)}\n`);
   const now = new Date(options.now ?? Date.now()).toISOString();
-  const changed = !record || record.agentHubLaunch !== options.launchId || !record.agentHubOwner || !manifestBefore?.bytes.equals(nextManifest) || !hookBefore?.bytes.equals(hook.bytes) || record.originalSource !== dirname(options.hookScript);
+  const changed = !record || record.agentHubLaunch !== options.launchId || !record.agentHubOwner || !manifestBefore?.bytes.equals(nextManifest) || (hook && !hookBefore?.bytes.equals(hook.bytes)) || record.originalSource !== originalSource;
   const nextRecord = {
     id: ID, root: managed, source: "local-path", origin: "custom", enabled: true,
     installedAt: typeof record?.installedAt === "string" ? record.installedAt : now,
     updatedAt: changed ? now : typeof record?.updatedAt === "string" ? record.updatedAt : now,
-    originalSource: dirname(options.hookScript), agentHubLaunch: options.launchId,
+    originalSource, agentHubLaunch: options.launchId,
     agentHubOwner: record && record.agentHubLaunch === options.launchId && record.agentHubOwner ? record.agentHubOwner : ownerProof(options),
   };
   const nextDocument = { version: 1, plugins: [...records.filter((row: JsonObject) => row.id !== ID), nextRecord] };
   return { root, managed, installed, ...(record ? { record } : {}), changed,
     targets: [
       { path: join(managed, "kimi.plugin.json"), next: nextManifest, ...(manifestBefore ? { before: manifestBefore } : {}) },
-      { path: join(managed, "kimi-hook.js"), next: hook.bytes, ...(hookBefore ? { before: hookBefore } : {}) },
+      ...(hook ? [{ path: join(managed, "kimi-hook.js"), next: hook.bytes, ...(hookBefore ? { before: hookBefore } : {}) }] : []),
       { path: installed, next: Buffer.from(`${JSON.stringify(nextDocument, null, 2)}\n`), ...(installedBefore ? { before: installedBefore } : {}) },
     ] };
 }
@@ -106,7 +112,7 @@ function plan(options: KimiPluginOptions): Plan {
 export function kimiPluginPreview(home: string, hookScript: string): { file: string; changed: true; action: string } {
   if (!isAbsolute(home) || !isAbsolute(hookScript)) throw new Error("Kimi home and hook bundle must be absolute paths");
   directory(home, false);
-  if (!file(hookScript, MAX_HOOK)) throw new Error("Kimi hook bundle is missing");
+  if (!isCompiledCli && !file(hookScript, MAX_HOOK)) throw new Error("Kimi hook bundle is missing");
   return { file: join(home, "plugins", "managed", ID), changed: true, action: "only after Kimi 2.5.2 is confirmed, install the launch-scoped completion plugin and remove it on exit; other versions keep the existing TUI with no plugin" };
 }
 
@@ -150,9 +156,9 @@ export function cleanupKimiPlugin(options: KimiPluginOptions): void {
     if (record.root !== current.managed || record.enabled !== true) throw new Error("Kimi's agent-hub plugin changed during the launch; leaving it installed");
     const next = { version: 1, plugins: records.filter((row: JsonObject) => row.id !== ID) };
     atomic(current.installed, Buffer.from(`${JSON.stringify(next, null, 2)}\n`), installedBefore?.stat);
-    const [manifestTarget, hookTarget] = current.targets;
-    removeFile(join(current.managed, "kimi.plugin.json"), manifestTarget!.next);
-    removeFile(join(current.managed, "kimi-hook.js"), hookTarget!.next);
+    for (const target of current.targets) {
+      if (target.path !== current.installed) removeFile(target.path, target.next);
+    }
     try { rmdirSync(current.managed); } catch { /* foreign or changed files stay */ }
   });
 }
