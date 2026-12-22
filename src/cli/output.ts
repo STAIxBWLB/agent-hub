@@ -420,6 +420,7 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     if (p.ownerIsolationNote) out.push(...detail("owner isolation", p.ownerIsolationNote, columns, "attention"));
     if (p.permissionNote || p.permissionSource) out.push(...detail("permission", permissionLine(p), columns, "muted"));
     if (typeof p.preset?.id === "string" && (p.preset.status === "verified" || p.preset.status === "untested")) out.push(...detail("preset", `${p.preset.id} (${p.preset.status})`, columns, p.preset.status === "verified" ? "muted" : "attention")); // #1809
+    if (typeof p.recoveryReadiness?.reason === "string") out.push(...detail("recovery", `${p.recoveryReadiness.state === "blocked" ? "blocked" : "no recovery claim"}: ${flat(p.recoveryReadiness.reason)}; crash: ${flat(p.recoveryReadiness.crash)}; planned restart: ${flat(p.recoveryReadiness.planned)}`, columns, "attention"));
     if (typeof p.statusNotice?.message === "string" && p.statusNotice.message) out.push(...detail("status notice", p.statusNotice.message, columns, "attention"));
     if (p.refusedHello && typeof p.refusedHello.at === "number") out.push(...detail("refused hello", `${refusedHelloText(p.refusedHello)}; the owned launch is serving, so ${id} is not detached`, columns, "attention")); // #1795
     if (typeof p.detached?.cause === "string" && p.detached.cause) out.push(...detail("detached", `${p.detached.cause}${typeof p.detached.command === "string" && p.detached.command ? `; relaunch it with ${p.detached.command}` : ""}`, columns, "attention"));

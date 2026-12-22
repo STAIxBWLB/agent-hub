@@ -768,3 +768,59 @@ test("a fresh headless Jcode that was not recovered gets no TUI hint (#1085)", a
   const rig = tuiRig(), { consoleClient } = await rig.start();
   expect((await consoleClient.request({ t: "status" })).status.peers.jcode.statusNotice).toBeUndefined();
 });
+
+// #2272: status predicts a blocked recovery from the same policy the planner applies. Trust and version admission never add a positive claim.
+test("Jcode recovery readiness mirrors the planner's refusal for every identity and version fixture, leaves inspection effect-free and discloses nothing (#2272)", async () => {
+  const { definitionOf } = await import("../src/adapters/registry.ts");
+  const { renderStatus } = await import("../src/cli/output.ts");
+  const jcode = definitionOf("jcode")!.session, claude = definitionOf("claude")!.session;
+  const secretId = "jcode-secret-session-0042", secretPath = "/Users/someone/.jcode/sessions/jcode-secret-session-0042.json";
+  const identities = {
+    missing: {},
+    mismatched: { sessionId: secretId, sessionFile: "/elsewhere/other-session.json" },
+    stale: { sessionId: secretId, sessionFile: secretPath, staleSince: 1 },
+    exact: { sessionId: secretId, sessionFile: secretPath },
+  };
+  // Trusted 1.10.0, an unsupported version and an absent one: the policy reads none of them, so the answer cannot move with trust.
+  const versions: (string | undefined)[] = ["1.10.0", "0.1.0", undefined];
+  const seen = new Set<string>();
+  for (const [name, identity] of Object.entries(identities)) for (const version of versions) {
+    const peer = Object.freeze({ id: "jcode", state: "idle", args: Object.freeze({ ...(version ? { version } : {}) }), ...identity }) as never;
+    const readiness = jcode.readiness!(peer);
+    expect([name, version, readiness.state]).toEqual([name, version, "blocked"]);
+    expect(readiness.reason).toBe(jcode.recoveryRefusal!(peer, "plan")!); // planner and display read one refusal
+    seen.add(JSON.stringify(readiness));
+    for (const secret of [secretId, secretPath, "/elsewhere"]) expect(JSON.stringify(readiness)).not.toContain(secret);
+  }
+  expect(seen.size).toBe(1); // identical for every fixture: nothing but the policy decides it
+  // The exact-ID control: only the explicit restore (load) phase passes, and it enables no automatic recovery.
+  expect(jcode.recoveryRefusal!({ id: "jcode", state: "idle", sessionId: secretId } as never, "restore")).toBeUndefined();
+  expect(jcode.readiness!({ id: "jcode", state: "idle", sessionId: secretId } as never).state).toBe("blocked");
+  // Crash and planned restart give distinct next steps.
+  const readiness = jcode.readiness!({ id: "jcode", state: "idle" } as never);
+  expect(readiness.crash).not.toBe(readiness.planned);
+  expect(readiness.crash).toContain("reopen the original conversation");
+  expect(readiness.planned).toContain("ahub stop jcode");
+  expect(readiness.planned).toContain("ahub board");
+  expect(readiness.planned).toContain("ahub queue list --peer jcode");
+  expect(readiness.planned.indexOf("ahub board")).toBeLessThan(readiness.planned.indexOf("ahub stop jcode")); // inspect before the stop
+  // A declared instance gets its own id in the steps, and a stopped peer projects nothing (the planner skips offline peers).
+  const instance = jcode.readiness!({ id: "jcode-local", state: "idle" } as never);
+  expect(instance.planned).toContain("ahub queue list --peer jcode-local");
+  expect(instance.planned).toContain("ahub stop jcode-local");
+  const { projectRecoveryReadiness } = await import("../src/cli/recovery-readiness.ts");
+  const peers: Record<string, any> = { jcode: { state: "idle" }, "jcode-local": { state: "busy" }, stopped: { state: "offline" }, claude: { state: "idle" } };
+  projectRecoveryReadiness(peers, id => (id === "claude" ? definitionOf("claude") : definitionOf("jcode")), () => { throw new Error("no instances"); });
+  expect(peers.jcode.recoveryReadiness.state).toBe("blocked");
+  expect(peers["jcode-local"].recoveryReadiness.planned).toContain("ahub stop jcode-local");
+  expect(peers.stopped.recoveryReadiness).toBeUndefined();
+  expect(peers.claude.recoveryReadiness).toBeUndefined();
+  // An unaffected peer has no projection at all.
+  expect(claude.readiness).toBeUndefined();
+  // The display shows it and nothing private.
+  const rendered = renderStatus({ peers: { jcode: { state: "idle", recoveryReadiness: readiness }, claude: { state: "idle" } }, budget: {} } as never, 200, Date.now(), false, undefined as never);
+  const text = Array.isArray(rendered) ? JSON.stringify(rendered) : String(rendered);
+  expect(text).toContain("blocked");
+  expect(text).toContain("planned restart");
+  for (const secret of [secretId, secretPath]) expect(text).not.toContain(secret);
+});
