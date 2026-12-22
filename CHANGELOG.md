@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Task history now names the configured conductor and its instruction receipt when it assigns or removes a role or escalates work. Use an exact command to name a planner or escalate a task in the managed session (#2252).
 - Releases include a standalone `ahub` executable for macOS arm64 and Linux x64. Its embedded runtime runs the CLI, daemon and MCP server without Bun on PATH. Project restart verifies and reuses the recorded executable (Refs #2385).
 - A peer's newest capacity decline now supersedes its older one, so a card is no longer barred by an earlier decline whose own condition cleared. A fresh ACP session no longer inherits the previous session's open and stale tool-call ids. The ahub skill and the research label rule now name the exact-only cancel and label forms, their one receipt and the conductor exception (#2383).
 - Full development checks now run four test suites on Linux and two elsewhere by default. An explicit serial run stops before testing when the recorded suite time exceeds the default backstop. Document the one same-head rerun allowed for test-only local failures (hub task 1715, Refs #2434).
