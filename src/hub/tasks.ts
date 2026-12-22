@@ -8240,7 +8240,7 @@ export class Tasks {
     const held = activeReviewStop(task);
     if (!OPEN.includes(task.state) && !(held && task.state === "in_review")) return this.need(id, true, preEffect);
     if (held) {
-      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. Inspect the stop with ahub task show ${task.id}. ${roundsAction(task, true)}`);
+      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. Only the person in a terminal can release this hold. Inspect the stop with ahub task show ${task.id}. ${roundsAction(task, true)}`);
       if (by !== USER || reason !== "manual") return task;
       task = this.d.board.update(task.id, USER, "review released", {}, undefined, {}, task.history.length,
         undefined, undefined, { authority: HOST_REVIEW_CONTROL, release: held });

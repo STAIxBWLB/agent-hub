@@ -66,7 +66,9 @@ async function dispatch(
   const changed = () => new TaskInstructionRefusal("the task or its project changed or is unavailable. Inspect the task in a terminal and type a fresh instruction");
   const authority = () => {
     if (origin.conductor !== peer || conductorPeer(scope.config.roles) !== peer)
-      throw new TaskInstructionRefusal("this task command requires the configured conductor in its own session");
+      throw new TaskInstructionRefusal(operation.op === "escalate"
+        ? `Only the configured conductor can escalate in its own session. The person can run ahub task escalate ${taskId} in a terminal.`
+        : "this task command requires the configured conductor in its own session");
     if ((operation.op === "assign" || operation.op === "escalate") && !scope.may(peer, "assign"))
       throw new TaskInstructionRefusal(`${peer} lacks the assign capability in this project. Check ahub task show ${taskId} in a terminal before issuing a new instruction or assigning it there`);
     if (scope.board !== origin.board || scope.projectId !== origin.project || scope.opts.cwd !== origin.root || scope.opts.stateDir !== origin.stateDir) throw changed();

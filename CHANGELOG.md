@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Exact task assignments and removals accept flags before the task ID again. Escalation refusals now explain when the person must use a terminal, and help clarifies when planner assignment needs an exact command (#2443).
 - Task history now names the configured conductor and its instruction receipt when it assigns or removes a role or escalates work. Use an exact command to name a planner or escalate a task in the managed session (#2252).
 - Releases include a standalone `ahub` executable for macOS arm64 and Linux x64. Its embedded runtime runs the CLI, daemon and MCP server without Bun on PATH. Project restart verifies and reuses the recorded executable (Refs #2385).
 - A peer's newest capacity decline now supersedes its older one, so a card is no longer barred by an earlier decline whose own condition cleared. A fresh ACP session no longer inherits the previous session's open and stale tool-call ids. The ahub skill and the research label rule now name the exact-only cancel and label forms, their one receipt and the conductor exception (#2383).
