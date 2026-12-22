@@ -138,6 +138,7 @@ test("#2400 dynamic import bounds: a fully computed or unresolvable specifier se
     ["prefix over the changed directory", 'export const load = (n: string) => import("../../src/" + n);\n', "ALL"],
     ["relative prefix elsewhere can still climb out", 'export const load = (n: string) => import("../fixtures-elsewhere/" + n);\n', "ALL"],
     ["package specifier", 'export const load = (n: string) => import("node:" + n);\n', ["test/chain.test.ts"]],
+    ["file URL prefix", 'export const load = (n: string) => import("file:///repo/src/" + n);\n', "ALL"],
   ];
   for (const [name, text, expected] of cases) {
     const repo = fixtureRepo({ ...base, "test/helpers/loader.ts": text });
@@ -196,5 +197,19 @@ test("#2400 --explain gives one reason per changed file even after the first fal
     const gate: string[] = [];
     expect(selectTests(["package.json", "src/leaf.ts"], repo, gate)).toBe("ALL");
     expect(gate).toEqual(["package.json: full-suite trigger", "src/leaf.ts: not read: a full-suite trigger already selects ALL"]);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+// Review of #2426 (record e7779caf): a comment inside a template interpolation names no edge, and a computed file: URL import is unbounded.
+test("#2400 a comment inside a template interpolation names no edge", () => {
+  const repo = fixtureRepo({
+    "src/real.ts": "export const real = 1;\n",
+    "src/ghost.ts": "export const ghost = 1;\n",
+    "test/real.test.ts": 'import "../src/real.ts";\n',
+    "test/templated.test.ts": 'const note = `a ${/* import "../src/ghost" */ 1} b ${ // import("../src/ghost")\n 2} c`;\nimport "../src/real.ts";\n',
+  });
+  try {
+    expect(selectTests(["src/ghost.ts"], repo)).toBe("ALL"); // only comments inside the template name it
+    expect(selectTests(["src/real.ts"], repo)).toEqual(["test/real.test.ts", "test/templated.test.ts"]);
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });

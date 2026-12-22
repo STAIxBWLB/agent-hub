@@ -94,24 +94,27 @@ export function withoutComments(text) {
     if (text[i] !== quote) return false;
     i += 1; out.push(text.slice(start, i)); return true;
   };
+  // A template literal: text is copied, and inside `${...}` the code is lexed again, so a comment there is blanked too.
   const template = () => {
-    const start = i; i += 1;
+    out.push("`"); i += 1;
     while (i < text.length && text[i] !== "`") {
-      if (text[i] === "\\") i += 2;
+      if (text[i] === "\\") { out.push(text.slice(i, i + 2)); i += 2; }
       else if (text[i] === "$" && text[i + 1] === "{") {
-        i += 2; const braces = [true];
+        out.push("${"); i += 2; const braces = [true];
         while (i < text.length && braces.length) {
           const c = text[i];
+          if (c === "/" && text[i + 1] === "/") { const end = text.indexOf("\n", i); const to = end < 0 ? text.length : end; blank(i, to); i = to; continue; }
+          if (c === "/" && text[i + 1] === "*") { const end = text.indexOf("*/", i + 2); if (end < 0) return false; blank(i, end + 2); i = end + 2; continue; }
+          if (c === "'" || c === '"') { if (!quoted(c)) return false; continue; }
+          if (c === "`") { if (!template()) return false; continue; }
           if (c === "{") braces.push(true); else if (c === "}") braces.pop();
-          else if (c === "'" || c === '"') { const save = out.length; if (!quoted(c)) return false; out.length = save; continue; }
-          else if (c === "`") { const save = out.length; if (!template()) return false; out.length = save; continue; }
-          i += 1;
+          out.push(c); i += 1;
         }
         if (braces.length) return false;
-      } else i += 1;
+      } else { out.push(text[i]); i += 1; }
     }
     if (text[i] !== "`") return false;
-    i += 1; out.push(text.slice(start, i)); return true;
+    out.push("`"); i += 1; return true;
   };
   while (i < text.length) {
     const c = text[i];
@@ -154,9 +157,10 @@ function edges(source) {
 /** Could a dynamic edge written in `file` with literal `prefix` name the repo file `target` at runtime? Unknown means yes. */
 function mayReach(file, prefix, target) {
   // A relative or absolute prefix can still climb out of its directory through the computed part (`"./x/" + "../../src/a.ts"`),
-  // so only a bare package or scheme prefix (`"node:" + name`) is bounded: it names no repo file.
+  // so only a bare package or a `node:`/`bun:` style prefix is bounded: it names no repo file.
+  // A `file:` URL names a repository file too, so it is as unbounded as a path.
   void file; void target;
-  return prefix === null || prefix === "" || prefix.startsWith("/") || prefix.startsWith(".");
+  return prefix === null || prefix === "" || prefix.startsWith("/") || prefix.startsWith(".") || /^file:/i.test(prefix);
 }
 
 /** One reverse module graph from module text: target candidate path to importing files, plus every dynamic edge. */
