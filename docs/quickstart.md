@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.68.0
+bun add -g github:STAIxBWLB/agent-hub#v0.69.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -107,6 +107,14 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.69.0
+
+Run `ahub upgrade --to 0.69.0` in the project and verify the running version with `ahub status --json`. Most changes apply only when you use something new; the [changelog](../CHANGELOG.md#0690) lists every change. These apply on upgrade without new use. First, after a failed or voided AREV run of a public task, the hub now keeps that run's output under the hub home. It prunes to the last three runs per task on a best-effort basis, so a failed prune can leave more. The output can hold source text; see [security](security.md) and [inspect a failed AREV run](sdlc.md#inspect-a-failed-arev-run-2299). Second, a capacity decline, including a client that still sends `capacity: true` to `hub_task_decline`, now holds across idle and restart until the plan changes materially or an accepted task leaves the peer's load, instead of clearing when the peer next reports idle (#2308). Third, with `task_sweep.enabled` and `.auto_reassign` on, a task the person assigned stays with its idle owner for `task_sweep.person_owner_min` minutes (default 1440) from that assignment, including assignments made before the upgrade. Agent CLI drift notices now wait until a rostered planner can receive them, and an Orca pane of another project no longer blocks this project's recovery or upgrade.
+
+Upgrade the hub before the global CLI if the configured conductor will run backlog decisions (`ahub backlog plan`, `pull`, `pull-ready`, `split`, `return`, `undo`) or an exact cross-owner cancel: a 0.68.0 daemon refuses them from the conductor, as before. Rolling back to 0.68.0 keeps the board readable. It ignores the new `accepted_departures` table and the decline classes and review stops recorded in task history, so capacity holds and review stops written by 0.69.0 no longer apply.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.69.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.68.0
 
