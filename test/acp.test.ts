@@ -1361,6 +1361,12 @@ test("a cancelled turn's late tool frame is not reported as the next turn's acti
     expect(seen).toHaveLength(closed);
     expect(tools()).toHaveLength(1);
     expect(watched.every(w => w.kind !== "tool" || w.turn === 1)).toBe(true);
+    // #2383: a fresh process opens a fresh session, so the id the old session left behind must be visible again when the new session reuses it.
+    await acp.stop(); await acp.start();
+    const before = tools().length;
+    await acp.deliver([newEnvelope("user", "TOOL_SLOW", { to: ["jcode"] })]);
+    await until(() => tools().length > before);
+    expect(tools().at(-1)!.text).toContain("tc9");
   } finally { Date.now = realNow; await acp.stop(); }
 }, 20_000);
 

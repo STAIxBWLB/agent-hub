@@ -3352,7 +3352,7 @@ acts on the stopped state directory.
 - Recording never blocks or fails the task flow: the writer runs after the board event, and a failure is one
   hub.log line per run. ponytail: it reads the whole events file for each record; an incremental per-task index
   if that file grows large.
-- Agents may read the measures and export. `research backfill` is the person's or the configured conductor's, and an agent labels only its own task, where a person's label always wins (#933 amendment; identity gate).
+- Agents may read the measures and export. `research backfill` is the person's or the configured conductor's, and an agent labels only a task it owns, where a person's label always wins (#933 amendment; identity gate). The one exception is the person's exact `task label` typed in the configured conductor's managed session, which may label another owner's current approved task (#2252, #2383).
 
 ## Amendment: proven Pi tool refusals and idle exit recovery (issues #254, #255)
 

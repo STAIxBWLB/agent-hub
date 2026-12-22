@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Releases include a standalone `ahub` executable for macOS arm64 and Linux x64. Its embedded runtime runs the CLI, daemon and MCP server without Bun on PATH. Project restart verifies and reuses the recorded executable (Refs #2385).
+- A peer's newest capacity decline now supersedes its older one, so a card is no longer barred by an earlier decline whose own condition cleared. A fresh ACP session no longer inherits the previous session's open and stale tool-call ids. The ahub skill and the research label rule now name the exact-only cancel and label forms, their one receipt and the conductor exception (#2383).
 - Full development checks now run four test suites on Linux and two elsewhere by default. An explicit serial run stops before testing when the recorded suite time exceeds the default backstop. Document the one same-head rerun allowed for test-only local failures (hub task 1715, Refs #2434).
 - `ahub status` (verbose and `--json`) now shows a Jcode peer's recovery readiness before a restart: a read-only prediction from the same refusal the recovery planner applies, so a connected, locally trusted Jcode reads `blocked` at any version and never gains a recovery claim through trust. It names distinct next steps for a crash and for a planned restart, and shows no session id, path or work. `docs/operations.md` documents the manual handoff and the outstanding native proof under #1143 (hub task 1621, Refs #2272).
 
