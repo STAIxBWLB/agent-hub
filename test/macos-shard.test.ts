@@ -187,7 +187,7 @@ test("#548 check.sh refuses a malformed, out-of-range or --changed-combined shar
  * check.sh run for real against a scratch repo: every step script is a stub that logs its name, and `bun` is a fake that logs its arguments and passes, so what is asserted is which steps
  * ran, with which test arguments, and what the last line says, for each shard. progress-tee.sh and hang-watch.sh are the real ones.
  */
-function prepareGate(env: Record<string, string>) {
+function prepareGate(env: Record<string, string | undefined>) {
   const repo = mkdtempSync(join(tmpdir(), "ahub-check-shard-run-")), log = join(repo, "steps.log"), bin = join(repo, "bin");
   mkdirSync(join(repo, "scripts")); mkdirSync(bin);
   for (const real of ["check.sh", "progress-tee.sh", "hang-watch.sh", "check-shard-runner.mjs", "process-ownership.mjs"]) copyFileSync(join(import.meta.dir, "../scripts", real), join(repo, "scripts", real));
@@ -233,11 +233,11 @@ exec scripts/hang-watch-real.sh "$@"
 sleep 5
 printf '%s\\n' 'Call graph:' 'Total number in stack' > "$4"
 `, { mode: 0o755 });
-  writeFileSync(join(repo, "scripts/test-timings.json"), JSON.stringify({ version: 1, files: {} }));
+  writeFileSync(join(repo, "scripts/test-timings.json"), JSON.stringify({ version: 1, files: env.FAKE_LONG_SERIAL ? { "test/one.test.ts": 1_400_000, "test/two.test.ts": 1_400_000 } : {} }));
   for (const name of ["check-docs.mjs", "check-package.mjs", "check-owned-processes.mjs"]) writeFileSync(join(repo, "scripts", name), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(`${name}\n`)});\n`);
   writeFileSync(join(repo, "scripts/record-test-process.mjs"), "");
-  // two files for the `--changed` selection, so a narrowed run is a subset here rather than a missing module
-  writeFileSync(join(repo, "scripts/changed-tests.mjs"), `console.log("test/one.test.ts");\nconsole.log("test/two.test.ts");\n`);
+  // Default to a two-file subset. The ALL fixture exercises the same path as an unmapped change.
+  writeFileSync(join(repo, "scripts/changed-tests.mjs"), `${env.FAKE_SELECT_ALL ? 'console.log("ALL");' : 'console.log("test/one.test.ts");\nconsole.log("test/two.test.ts");'}\n`);
   writeFileSync(join(bin, "warm-git"), `#!/bin/sh\necho "warm-git $*" >> ${JSON.stringify(log)}\nexit ${env.WARM_GIT_EXIT ?? "0"}\n`, { mode: 0o755 });
   writeFileSync(join(bin, "uname"), `#!/bin/sh\necho "\${FAKE_UNAME_S:-Linux}"\n`, { mode: 0o755 });
   const ownedFixture = join(repo, "owned-child.test.ts");
@@ -293,11 +293,12 @@ esac
 exit 0
 `, { mode: 0o755 });
   expect(Bun.spawnSync(["git", "init", "-q"], { cwd: repo }).exitCode).toBe(0);
-  const runEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AHUB_CHECK_LOCK_WAIT_S: "0", AHUB_CHECK_SHARD: "", AHUB_CHECK_HANG_S: "60", AHUB_CHECK_WARM_GIT: join(bin, "warm-git"), ...env } as Record<string, string>;
+  const runEnv: Record<string, string | undefined> = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AHUB_CHECK_LOCK_WAIT_S: "0", AHUB_CHECK_SHARD: undefined, AHUB_CHECK_SHARDS: "1", AHUB_CHECK_HANG_S: "60", AHUB_CHECK_WARM_GIT: join(bin, "warm-git"), ...env };
+  for (const [key, value] of Object.entries(runEnv)) if (value === undefined) delete runEnv[key];
   return { repo, log, env: runEnv };
 }
 
-function runGate(env: Record<string, string>, ...args: string[]) {
+function runGate(env: Record<string, string | undefined>, ...args: string[]) {
   const gate = prepareGate(env);
   try {
     const run = Bun.spawnSync(["bash", "scripts/check.sh", ...args], { cwd: gate.repo, env: gate.env });
@@ -444,9 +445,9 @@ test("#1490 AC6 across the six Ubuntu shards each once-only step runs exactly on
   expect(checkSh({ AHUB_CHECK_SHARD: "7/6" }).code).toBe(2); // i must be between 1 and n
 }, 30_000); // seven real check.sh runs against stubs, as the #548 test above
 
-// #2399: a local fan-out is opt-in and sits inside one admitted run. The full selection is split by the committed weights (Bun's --shard over
+// #2399: a local fan-out sits inside one admitted run. The full selection is split by the committed weights (Bun's --shard over
 // scripts/test-timings.json), the once-only steps and the warm-up run once, each shard gets its own directory, and the run has one verdict. Without
-// AHUB_CHECK_SHARDS nothing above this block changes.
+// an explicit fan-out the default depends on the platform (#2434).
 test("#2399 a two-way fan-out runs the full suite as two weighted shards under one gate, and ends `check: OK (2 shards)`", () => {
   const run = runGate({ AHUB_CHECK_SHARDS: "2" });
   expect(run.code).toBe(0);
@@ -462,6 +463,39 @@ test("#2399 a two-way fan-out runs the full suite as two weighted shards under o
   for (const index of [1, 2]) expect(run.err).toContain(`check: shard ${index}/2: 1 test files, 0 failing, `);
   expect(run.out).not.toContain("check: shard "); // the per-shard report is stderr: stdout carries the one verdict
 }, 20_000);
+
+for (const [os, count] of [["Linux", 4], ["Darwin", 2]] as const) {
+  for (const changed of [false, true]) {
+    test(`#2434 ${os} full selection defaults to ${count} suites (changed=${changed})`, () => {
+      const run = runGate({ FAKE_UNAME_S: os, AHUB_CHECK_SHARDS: undefined, FAKE_SELECT_ALL: "1" }, ...(changed ? ["--changed"] : []));
+      expect(run.code).toBe(0);
+      expect(run.steps.filter(step => step.startsWith("bun test")).sort()).toEqual(
+        Array.from({ length: count }, (_, index) => `bun test --timeout 20000 --shard=${index + 1}/${count} --timings=scripts/test-timings.json`),
+      );
+      expect(run.out.trim().split("\n").at(-1)).toBe(`check: OK (${changed ? "changed, " : ""}${count} shards)`);
+    });
+  }
+}
+
+test("#2434 a default changed-file subset stays serial without a fan-out notice", () => {
+  const run = runGate({ AHUB_CHECK_SHARDS: undefined }, "--changed");
+  expect(run.code).toBe(0);
+  expect(run.steps.filter(step => step.startsWith("bun test"))).toEqual(["bun test --timeout 20000 test/one.test.ts test/two.test.ts"]);
+  expect(run.err).not.toContain("needs the full suite");
+  expect(run.out.trim().split("\n").at(-1)).toBe("check: OK (changed)");
+});
+
+test("#2434 an explicit serial full selection requires overriding a too-short backstop", () => {
+  const env = { FAKE_LONG_SERIAL: "1", AHUB_CHECK_HANG_S: undefined };
+  const refused = runGate(env);
+  expect(refused.code).toBe(2);
+  expect(refused.err).toMatch(/AHUB_CHECK_SHARDS=1.*2800.*AHUB_CHECK_HANG_S.*2700/);
+  expect(refused.steps.some(step => step.startsWith("bun test"))).toBe(false);
+
+  const allowed = runGate({ ...env, AHUB_CHECK_HANG_S: "3000" });
+  expect(allowed.code).toBe(0);
+  expect(allowed.steps.filter(step => step.startsWith("bun test"))).toEqual(["bun test --timeout 20000"]);
+});
 
 test("#2399 AC1 a changed-file subset stays serial even when a fan-out is asked for", () => {
   const run = runGate({ AHUB_CHECK_SHARDS: "2" }, "--changed");
@@ -552,6 +586,6 @@ for (const inventoryFailure of ["", "path", "both"]) test(`#2399 AC2 an interrup
 test("#2399 the fan-out count is the gate's own, never inherited by the runners it starts", () => {
   const fanout = runGate({ AHUB_CHECK_SHARDS: "2" });
   expect(fanout.code).toBe(0);
-  expect(fanout.shards).toEqual(["bun-shards-sees AHUB_CHECK_SHARDS=unset", "bun-shards-sees AHUB_CHECK_SHARDS=unset"]);
-  expect(runGate({}).shards).toEqual(["bun-shards-sees AHUB_CHECK_SHARDS=unset"]);
+  expect(fanout.shards).toEqual(["bun-shards-sees AHUB_CHECK_SHARDS=1", "bun-shards-sees AHUB_CHECK_SHARDS=1"]);
+  expect(runGate({}).shards).toEqual(["bun-shards-sees AHUB_CHECK_SHARDS=1"]);
 }, 30_000);

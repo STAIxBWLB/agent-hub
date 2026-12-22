@@ -6437,8 +6437,12 @@ has appeared for `AHUB_CHECK_QUIET_S` seconds (300 by default, set to 300 in CI)
 slow suite that is still passing tests is never cut. `scripts/progress-tee.sh` passes bun's
 output through unchanged and appends one byte to a progress file for each of those lines;
 the watchdog polls that file's size. On a stop it prints where the run is and the process
-table below it first. `AHUB_CHECK_HANG_S` (2700 by default, 45 minutes: the owner raised it from 2250 on 2026-11-19 after healthy full runs on the remote host were ended at exit 143 while still printing passing results, #1564; #1086 had sized 2250 from two measured full runs on dgx02 of 1483 s and 1487 s of test time, and before that it was 960) is only the backstop for a run
-that keeps printing results while hung; hosted CI sets 1500 on Linux inside a 35-minute
+table below it first. `AHUB_CHECK_HANG_S` is the per-suite backstop (2700 s by default).
+A full selection fans out to four suites on Linux and two elsewhere when both shard
+variables are unset. Changed-file subsets remain serial. If you explicitly request a
+serial full run (`AHUB_CHECK_SHARDS=1`) and the recorded total in
+`scripts/test-timings.json` exceeds the default backstop, the gate exits 2 before
+the suite starts. To run it serially anyway, set `AHUB_CHECK_HANG_S` explicitly. For hosted CI the backstop is 1500 s on Linux inside a 35-minute
 job limit (#378, #593, #752, task 516). The macOS leg runs as five shards (#1833) and the Ubuntu leg as six (#548, #1490): `AHUB_CHECK_SHARD=i/n`
 makes `scripts/check.sh` run slice `i` of the full suite through `bun test --shard=i/n --timings=scripts/test-timings.json`, which puts
 every test file in exactly one shard and balances them by the recorded per-file times; shard 1 also runs the docs check, typecheck, role check, bundle freshness and
