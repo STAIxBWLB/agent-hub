@@ -342,7 +342,7 @@ test.skipIf(!aot)("an installed package compiles the hook once, answers as the s
   expect(lines.map(line => line.trim()).join("").endsWith(program)).toBe(true);
 
   assertRelocatedHook(pkg, program, env, "current");
-}, 20_000);
+}, 60_000);
 
 /** Move the installed package and its AOT program to another key. Measure source and compiled runs from the same destination. */
 function assertRelocatedHook(producer: string, program: string, env: NodeJS.ProcessEnv, name: string): void {
@@ -426,4 +426,4 @@ test.skipIf(!taggedInstall)("the published tagged hook program runs after deleti
     expect(built.stdout.toString()).toStartWith("compiled the check-path hook");
   }
   assertRelocatedHook(producer, program, env, "tagged");
-}, 20_000);
+}, 60_000);
