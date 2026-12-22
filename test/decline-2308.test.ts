@@ -150,3 +150,22 @@ test("#2383 a peer's newest capacity decline supersedes its older one when only 
   expect(r.board.get(a.id)?.state).not.toBe("approved");
   expect(r.tasks.plannerRefusal(r.board.get(candidate.id)!)).not.toContain("codex declined");
 });
+
+test("#2383 a newer capacity decline made under another plan still supersedes the older hold after the plan returns", async () => {
+  const r = await rig();
+  const a = await assigned(r, "workload A");
+  const candidate = await r.tasks.propose(USER, { title: "plan round trip", class: "implement", backlog: true });
+  r.board.plan(candidate.id, USER, { priority: 1 }, r.board.get(candidate.id)!.planningRevision ?? 0, "set priority");
+  await r.tasks.pullPlanned("claude", { id: candidate.id, revision: r.board.get(candidate.id)!.planningRevision ?? 0, reason: "ready" });
+  await r.tasks.releaseReady();
+  r.peers.get("codex")!.busy();
+  await r.tasks.decline("codex", candidate.id, "busy", true, "capacity"); // priority 1, accepted [A]
+  r.board.plan(candidate.id, USER, { priority: 2 }, r.board.get(candidate.id)!.planningRevision ?? 0, "raise priority");
+  const b = await assigned(r, "workload B");
+  r.board.update(candidate.id, "claude", "assigned", { state: "proposed", owner: "codex" });
+  await r.tasks.decline("codex", candidate.id, "busy", true, "capacity"); // priority 2, accepted [A, B]
+  r.board.update(b.id, USER, "approved", { state: "approved" }); // B leaves
+  r.board.plan(candidate.id, USER, { priority: 1 }, r.board.get(candidate.id)!.planningRevision ?? 0, "restore priority"); // the plan returns to the first decline's
+  expect(r.board.get(a.id)?.state).not.toBe("approved");
+  expect(r.tasks.plannerRefusal(r.board.get(candidate.id)!)).not.toContain("codex declined");
+});

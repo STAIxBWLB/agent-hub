@@ -3409,8 +3409,9 @@ export class Tasks {
       }
       if (decline.incarnation !== declineIncarnation(task)) continue;
       if (decline.class === "capacity") {
-        if (holds.get(peer) === "order" || decline.plan !== (plan ??= declinePlanIdentity(task))) continue;
-        if (holds.get(peer) === "capacity") holds.delete(peer); // #2383: the peer's newest capacity decline supersedes an older one
+        if (holds.get(peer) === "order") continue;
+        if (holds.get(peer) === "capacity") holds.delete(peer); // #2383: the peer's newest capacity decline supersedes an older one, whatever plan it was made under
+        if (decline.plan !== (plan ??= declinePlanIdentity(task))) continue;
         const left = !decline.accepted.length
           ? decline.departures !== undefined && this.d.board.acceptedDepartures(peer) > decline.departures
           : decline.accepted.some(key => {
