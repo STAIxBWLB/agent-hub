@@ -1,5 +1,7 @@
 import { lstatSync } from "node:fs";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import type { DaemonScope } from "./control/scope.ts";
+import { Registry } from "./registry.ts";
 import { realPath } from "./project.ts";
 
 export interface InstructedRuntime {
@@ -18,6 +20,7 @@ export function captureInstructedRuntime(executable: string, packageRoot?: strin
 }
 
 /** Runtime root is captured by the daemon once; unknown project or sandbox roots refuse. */
+// used-by: test/instructed-tier.test.ts
 export function instructedRuntimeAllowed(runtimeRoot: string, projectRoots: readonly string[]): boolean {
   if (!isAbsolute(runtimeRoot)) return false;
   try {
@@ -31,4 +34,15 @@ export function instructedRuntimeAllowed(runtimeRoot: string, projectRoots: read
       if (dirname(current) === current) return true;
     }
   } catch { return false; }
+}
+
+export function instructedRuntimeReady(scope: DaemonScope): boolean {
+  if (!scope.instructedRuntime) return false;
+  let registry: Registry | undefined;
+  try {
+    registry = new Registry();
+    const roots = [scope.opts.cwd, ...registry.list().map(project => project.root), ...scope.executionRoots.values(), ...Object.values(scope.declarations).flatMap(instance => instance.worktree ? [resolve(scope.opts.cwd, instance.worktree)] : [])];
+    return instructedRuntimeAllowed(scope.instructedRuntime.root, roots);
+  } catch { return false; }
+  finally { registry?.close(); }
 }

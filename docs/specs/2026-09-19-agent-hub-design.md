@@ -3075,6 +3075,12 @@ task list polling does not. `hub_status` stays conductor-only.
   `manual` and changes the reserved owner instead of the silent no-op it was;
   this applies to the console, the conductor and a proposer alike. The release
   timer treats a `reserved` last event like `blocked`.
+- For planner-role names, the console supports direct assignment and the
+  configured conductor uses the person's exact, one-use instruction described
+  in [R3. Per-task planner](#r3-per-task-planner) (Naming, #2252). The receipt
+  binds this project's task, role and target peer. The planner-change entry
+  records the conductor and receipt. Raw peer `hub_task_assign` calls for
+  the planner role are refused before writing.
 - `hub_task_assign` stays a conductor tool, and the task's proposer (the `by`
   of its first history entry) may call it while the task is `proposed` and its
   history has no `accepted` entry: a decline or a release puts a task that was
@@ -3352,7 +3358,7 @@ acts on the stopped state directory.
 - Recording never blocks or fails the task flow: the writer runs after the board event, and a failure is one
   hub.log line per run. ponytail: it reads the whole events file for each record; an incremental per-task index
   if that file grows large.
-- Agents may read the measures and export. `research backfill` is the person's or the configured conductor's, and an agent labels only its own task, where a person's label always wins (#933 amendment; identity gate).
+- Agents may read the measures and export. `research backfill` is the person's or the configured conductor's, and an agent labels only a task it owns, where a person's label always wins (#933 amendment; identity gate). The one exception is the person's exact `task label` typed in the configured conductor's managed session, which may label another owner's current approved task (#2252, #2383).
 
 ## Amendment: proven Pi tool refusals and idle exit recovery (issues #254, #255)
 
@@ -5613,7 +5619,7 @@ Stage to role, fixed:
 - **Effective planner.** `Tasks.taskPlanner(task)`: `task.planner` when it is still a settled planner holder and rostered; otherwise all current holders (legacy). A pause or offline state does not move it; the person moves it. Routing explain uses the bound planner as `keptPlanner` and names it as `kept`; a draft or legacy null binding still runs rotation. Explaining either form writes no binding or history.
 - **Authority.** `planningAuthority(by)` (`tasks.ts:833`) becomes `planningAuthority(by, task?)`: with a task, `by` must be the person or the task's effective planner; without one (backlog list, release list, new release, grooming read, import) any holder, as today. Every call site that has a task in hand passes it: pull (`:892`), plan (`:1035`), undo (`:1089`), split (`:1148`), assign/configure/cut release (`:1218-1286`, against `releases.planner`), plan review (`:2461`, which follows I-4's independent reviewer rule instead of the task-planner check), planner cancel (`:2247`), and the custom stage actor (`:2511`). Rechecks after awaits keep their places. Grooming reads stay project-wide; grooming, sweep and stall notices (`:397-401`, `:426`, `:2236`, `:938-971`) go to the task's effective planner only.
 - **Planner lifecycle stage identity.** The effective task planner may record only `stage`, `repo` and `issue` when an explicitly supplied stage has actor `planner` or `owner/planner`. Existing enforce relink and stage/spec gates still apply; advise retains its existing identity relink behavior. This grants no reviewer evidence, checklist, head or deliverable authority.
-- **Naming.** `ahub task assign <id> <peer> --role planner` (person only; `TaskAssignmentRole` gains `planner`, `src/hub/tasks.ts:42`; parsers `src/cli/main.ts:1292`, `:2109`; help `src/cli/help.ts:86`). A planner cannot reassign planning to another peer. The write is a `planner changed` entry (reason `named`), which neither moves nor settles the task, so it never counts as supersession of an owner delivery (tasks.md assignment rule). `hub_task_assign` with role `planner` from a peer is refused pre-effect.
+- **Naming.** The person may run `ahub task assign <id> <peer> --role planner`. The configured conductor may execute the same form under a confirmed, one-use exact instruction from the person in the current conductor session (#2252). The hub binds the receipt to the project, task, role and named peer, and rechecks the current task and conductor authority before writing. The target must be an eligible planner. The `planner changed` entry (reason `named`) records the conductor and instruction receipt for an instructed move and the person for a direct console move. Naming a planner neither moves nor settles the task and never supersedes an owner delivery. A planner cannot reassign planning on its own authority. Uninstructed peer calls to `hub_task_assign` with role `planner`, and intent-mode conductor calls to name a planner, are refused before writing.
 - **Release planner.** `newRelease` records `by` as the release's planner (`null` for the person); cut/configure/assign check it like a task's.
 - **Migration.** No `planner` key and one planner holder: rotation always yields it. A single pinned planner: same. Old rows and old releases: `null`, legacy authority. Tests that assert a planner tool succeeds for the only planner stay green unchanged.
 

@@ -149,6 +149,9 @@ test("the exact form policy closes unknown forms and detects task scope", async 
   expect(exactForm(["study", "approve", "rc-0123456789ab", "1", "extra"])).toBeUndefined();
   for (const args of [["task", "claim", "1055", "0", "supported"], ["task", "claim", "1055", "2", "unknown"], ["task", "claim", "1055", "2", "supported", "--manifest", "input.json", "--disposition", "resolved"], ["task", "claim", "1055", "2", "supported", "--model", "label"]]) expect(exactForm(args)).toBeUndefined();
   expect(exactForm(["task", "unassign", "1055", "--role", "reviewer", "--revision", "3"])?.taskId).toBe(1055);
+  expect(exactForm(["task", "escalate", "1055"])?.taskId).toBe(1055);
+  for (const tail of [[], ["0"], ["2", "extra"], ["2", "--revision", "1"], ["9007199254740992"]])
+    expect(exactForm(["task", "escalate", ...tail])).toBeUndefined();
   expect(exactForm(["settings", "set", "tasks.auto_pull", "true", "--yes"])).toBeDefined();
   expect(exactForm(["settings", "set", "tasks.wip_limits.claude", "2"])).toBeDefined();
   expect(exactForm(["settings", "set", "tasks.queue_backpressure.max_queued", "4"])).toBeDefined();
@@ -302,15 +305,22 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
       expect(managedPeer?.setState).toBeFunction();
       managedPeer.setState!("busy");
       const result = await tools.request({ t: "instruction_execute", session }, 35_000);
-      expect(result).toMatchObject({ ok: true });
-      expect(result.exitCode).toBe(0);
+      expect(result).toMatchObject({ ok: true, exitCode: 0 });
+      const assigned = new Board(join(stateDir, "hub.db"));
+      try {
+        const entry = assigned.get(task.id)!.history.findLast(entry => entry.event === "reassigned");
+        const actor = mode === "stamp" || mode === "handoff" || mode === "import" ? "claude" : "user";
+        expect(entry).toMatchObject({ by: actor, instructed: true, instructedPeer: "claude", owner: "claude" });
+      } finally { assigned.close(); }
       expect((await tools.request({ t: "instruction_execute", session })).ok).toBe(false);
       const audit = readFileSync(join(stateDir, "events.jsonl"), "utf8");
-      expect(audit).toContain('"instructed":true'); expect(audit).toContain('"instructionReceipt":'); expect(audit).not.toContain(args);
+      expect(audit).not.toContain(args);
       const eventRows = audit.trim().split("\n").map(line => JSON.parse(line) as { type?: string; peer?: string; turn?: string; instructed?: boolean });
       const turnStart = eventRows.find(event => event.type === "turn_start" && event.peer === "claude");
       const instructionAudit = eventRows.find(event => event.type === "agent_cli" && event.instructed === true);
       expect(turnStart?.turn).toBeString();
+      expect(audit).toContain('"instructed":true');
+      expect(audit).toContain('"instructionReceipt":');
       expect(instructionAudit?.turn).toBe(turnStart?.turn);
       expect(readFileSync(join(stateDir, "hub.log"), "utf8")).not.toContain(args);
       expect(JSON.stringify(await tools.request({ t: "status" }))).not.toContain(args);
@@ -477,6 +487,21 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
         expect(refused.error).toContain("cd '");
         expect(refused.error).toContain("Success:");
         expect(milestoneCount()).toBe(0);
+        const personBoard = new Board(join(stateDir, "hub.db"));
+        const intentTask = personBoard.propose("user", { title: "independent instructed assignment", class: "implement" });
+        try {
+          personBoard.update(task.id, "user", "reviewer changed", { reviewer: "claude" });
+          await typed(`run task unassign ${task.id} --role reviewer`);
+          expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+          expect(personBoard.get(task.id)).toMatchObject({ owner: "claude", reviewer: null });
+          expect(personBoard.get(task.id)!.history.at(-1)).toMatchObject({ by: "user", instructedPeer: "claude", instructed: true });
+          captured!.setMode("intent");
+          await typed(`please assign task ${intentTask.id} to claude`);
+          const intent = { t: "instruction_execute", session, argv: ["task", "assign", String(intentTask.id), "claude"] };
+          expect(await tools.request(intent, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
+          expect(personBoard.get(intentTask.id)!.history.at(-1)).toMatchObject({ event: "reassigned", by: "user", instructedPeer: "claude", instructed: true });
+          captured!.setMode("exact");
+        } finally { personBoard.close(); }
         await typed("run backlog add implement conductor ordinary form");
         expect(await tools.request({ t: "instruction_execute", session }, 35_000)).toMatchObject({ ok: true, exitCode: 0 });
         const ordinaryBoard = new Board(join(stateDir, "hub.db"));

@@ -1,7 +1,8 @@
 import { taskClaimIdentity } from "../board-types.ts";
-import { conductorPeer } from "../conductor-peer.ts";
+import { conductorPeer, peerId } from "../conductor-peer.ts";
 import type { Sock } from "../daemon.ts";
 import { instructedExecution, type InstructedExecution, type InstructedTaskOperation } from "../instructed-exact.ts";
+import { AssignmentUndeliveredError, EscalationAccountingError } from "../tasks.ts";
 import { appendInstructedLabel, canCancelInstructed } from "./instructed-task-change.ts";
 import { PreEffectToolRefusal } from "../tool-refusal.ts";
 import type { DaemonScope } from "./scope.ts";
@@ -19,13 +20,19 @@ export function taskInstructionOrigin(scope: DaemonScope) {
 /** A delegated task runs directly as the verified peer. It never enters the console child. */
 export async function executeInstructedTask(
   scope: DaemonScope, sock: Sock, peer: string, operation: InstructedTaskOperation, origin: ReturnType<typeof taskInstructionOrigin>,
-  receipt: string, guarded: () => void, receiptRefusal: string,
+  receipt: string, guarded: () => void, receiptRefusal: string, typedExact: boolean,
 ) {
-  if (operation.op === "claim_verdict" && !origin.conductor && !conductorPeer(scope.config.roles)) return;
+  if (!typedExact && operation.op !== "assign") return;
+  const conductor = conductorPeer(scope.config.roles);
+  // The verified person's existing assignment path uses the installed CLI in other sessions.
+  if ((operation.op === "assign" || operation.op === "unassign") && conductor === origin.conductor && peer !== conductor) return;
+  if (operation.op === "claim_verdict" && !origin.conductor && !conductor) return;
+  if (!typedExact && operation.op === "assign" && operation.role === "planner")
+    throw new TaskInstructionRefusal("type an exact task assign command to name a planner");
   // A confirmed exact command is single-use even in intent mode. Retire it before
   // checking the target so a rejected decision cannot be retried against different work.
   const receipts = scope.instructionReceipts;
-  if (!receipts.consumeExact(receipt, Date.now()))
+  if (!(typedExact ? receipts.consumeExact(receipt, Date.now()) : receipts.consumeIntent(receipt, Date.now())))
     return { ok: false, error: receiptRefusal };
   try {
     const output = await dispatch(scope, sock, peer, operation, origin, receipt, () => {
@@ -34,6 +41,15 @@ export async function executeInstructedTask(
     });
     return { ok: true, exitCode: 0, output };
   } catch (error) {
+    if (error instanceof AssignmentUndeliveredError || error instanceof EscalationAccountingError) {
+      const { id, owner, state } = error.task;
+      const delivery = error instanceof AssignmentUndeliveredError;
+      const causes: string[] = [];
+      if (delivery) causes.push("delivery is not confirmed");
+      if (!delivery || error.escalationAccountingIncomplete) causes.push("escalation accounting is incomplete");
+      const queue = delivery && owner ? ` and ahub queue list --peer ${owner}` : "";
+      return { ok: false, error: `task #${id}: the move is saved (${state}, owner ${owner ?? "none"}), but ${causes.join(" and ")}. Check ahub task show ${id}${queue} before issuing another instruction` };
+    }
     if (error instanceof PreEffectToolRefusal)
       throw new TaskInstructionRefusal(scope.tasks.publicMetadataText(error.message) ? error.message
         : `task change refused before writing. Check ahub task show ${operation.taskId} before issuing a fresh instruction`);
@@ -51,6 +67,8 @@ async function dispatch(
   const authority = () => {
     if (origin.conductor !== peer || conductorPeer(scope.config.roles) !== peer)
       throw new TaskInstructionRefusal("this task command requires the configured conductor in its own session");
+    if ((operation.op === "assign" || operation.op === "escalate") && !scope.may(peer, "assign"))
+      throw new TaskInstructionRefusal(`${peer} lacks the assign capability in this project. Check ahub task show ${taskId} in a terminal before issuing a new instruction or assigning it there`);
     if (scope.board !== origin.board || scope.projectId !== origin.project || scope.opts.cwd !== origin.root || scope.opts.stateDir !== origin.stateDir) throw changed();
   };
   guard();
@@ -59,8 +77,8 @@ async function dispatch(
   const read = () => {
     const row = scope.board.get(taskId);
     if (!row || row.signals.includes("pii") || row.signals.includes("pii_path") || scope.tasks.isPii(row)
-      || row.owner === peer || claim && claim.slot > (row.plan?.claims?.length ?? 0)) throw changed();
-    if (!claim && (!row.owner || scope.bus.storageError)) throw changed();
+      || claim && (row.owner === peer || claim.slot > (row.plan?.claims?.length ?? 0))) throw changed();
+    if ((operation.op === "cancel" || operation.op === "label") && (!row.owner || row.owner === peer || scope.bus.storageError)) throw changed();
     if (operation.op === "cancel" && !canCancelInstructed(scope, row, peer))
       throw new TaskInstructionRefusal("cancellation requires unheld work without execution evidence or a PR. Check ahub task show " + taskId + " and ahub budget");
     if (operation.op === "label" && (row.state !== "approved" || !scope.config.research.enabled))
@@ -95,9 +113,17 @@ async function dispatch(
         await scope.tasks.cancel(taskId, peer, { reason: operation.reason, supersededBy: operation.supersededBy, expectedFlowRevision: revision });
         return `task #${taskId}: cancelled by ${peer} (instructed)`;
       }
-      if (!appendInstructedLabel(scope, task))
-        throw new TaskInstructionRefusal("no matching public approval record for this task. Check ahub research export before issuing a fresh instruction");
-      return `task #${taskId}: labelled ${operation.label} by ${peer} (instructed)`;
+      if (operation.op === "label") {
+        if (!appendInstructedLabel(scope, task))
+          throw new TaskInstructionRefusal("no matching public approval record for this task. Check ahub research export before issuing a fresh instruction");
+        return `task #${taskId}: labelled ${operation.label} by ${peer} (instructed)`;
+      }
+      const result = operation.op === "assign"
+        ? await scope.tasks.assignTo(taskId, peerId(operation.target, true), peer, true, operation.role, revision)
+        : operation.op === "unassign"
+          ? await scope.tasks.unassign(taskId, peer, true, operation.role, revision)
+          : await scope.tasks.escalate(peer, taskId, undefined, undefined, true);
+      return `task #${taskId}: ${command} by ${peer} (instructed), ${result.state}, owner ${result.owner ?? "none"}, reviewer ${result.reviewer ?? "none"}, planner ${result.planner ?? "none"}`;
     });
   } finally { binding.active = false; }
 }
