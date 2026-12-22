@@ -3514,9 +3514,10 @@ export class Tasks {
       // Park unowned offers. A decline, offline release or escalation still has its old owner until routing runs.
       const hold = !opts.claim && !opts.override && (!task.owner || opts.refuseNamed) ? this.entryBlocked(task) : undefined;
       if (hold && hold.code !== "plan-unreviewed") {
+        const reason = this.entryDiagnostic(task) ?? "spec acceptance required";
+        if (delegated && opts.event === "escalated") throw new PreEffectToolRefusal(`cannot escalate task #${task.id}: ${reason}. Check the task with ahub task show ${task.id}`);
         // A spec hold suppresses the offer, while a planner can still request independent review of this revision.
         if (!task.sdlc?.planReview || planRevisionChanged(task, task.sdlc.planReview.planningRevision)) this.requestIndependentPlanReview(task);
-        const reason = this.entryDiagnostic(task) ?? "spec acceptance required";
         if (opts.refuseNamed && opts.namedOwner) throw new (opts.refuseNamed === "pre" ? PreEffectToolRefusal : Error)(`cannot assign task #${task.id} to ${opts.namedOwner}: ${reason}`);
         if (!task.owner && !this.waitsFor(task).length) this.parkEntry(task, hold);
         return this.d.board.get(task.id) ?? task;

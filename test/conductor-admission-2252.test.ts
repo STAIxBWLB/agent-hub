@@ -16,6 +16,7 @@ import { Registry } from "../src/hub/registry.ts";
 import { appendRecords, readStores, taskRecords } from "../src/hub/research.ts";
 import type { StampedEvent } from "../src/hub/events.ts";
 import { loadRouting } from "../src/hub/routing.ts";
+import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 import { BacklogReadyPeer } from "./helpers/backlog-ready.ts";
@@ -25,7 +26,7 @@ useEnvironmentScope();
 
 // A managed tools socket and synthetic human transcript, with the real receipt, admission, Tasks and board.
 // There is no CLI in the scratch runtime. A successful write must not use the console child.
-function fixture(options: { mode?: "exact" | "intent"; owner?: string; private?: boolean; command?: string } = {}) {
+function fixture(options: { mode?: "exact" | "intent"; owner?: string; ownerlessEnforce?: boolean; private?: boolean; command?: string } = {}) {
   const root = realPath(mkdtempSync(join(tmpdir(), "claim-2252-")));
   const previous = process.env.AGENTHUB_HOME;
   process.env.AGENTHUB_HOME = join(root, "hub");
@@ -63,11 +64,12 @@ function fixture(options: { mode?: "exact" | "intent"; owner?: string; private?:
   routing.signals.pii_screen = "local";
   routing.constraints.pii = "local_only";
   const tasks = new Tasks({ board, bus, cwd, project, roles: state.roles,
+    ...(options.ownerlessEnforce ? { sdlc: { config: () => sdlcConfig({ mode: "enforce" }) } } : {}),
     piiScreen: async () => { state.onNote(); return { label: state.privateNote ? "pii" : "clear", ms: 0 }; },
     routing: () => routing, notify: () => {} });
   const claims = ["DO_NOT_ECHO_CLAIM", "second"];
   const { id } = board.propose(USER, { title: "Check evidence", class: "implement", plan: { claims }, signals: options.private ? ["pii"] : [] });
-  board.update(id, USER, "assigned", { owner: options.owner ?? "codex" });
+  if (!options.ownerlessEnforce) board.update(id, USER, "assigned", { owner: options.owner ?? "codex" });
   const args = options.command ?? "run task claim " + id + " 1 supported";
   const now = Date.now();
   expect(receipts.pending({ session, promptId, transcript, home, cwd, project: cwd, peer, hash: instructionHash(args) }, now)).toBe(true);
@@ -152,8 +154,8 @@ for (const mode of ["exact", "intent"] as const) {
   });
 }
 
-async function assignmentFixture(command: string, mode: "intent" | "exact" = "exact") {
-  const f = fixture({ command, mode });
+async function assignmentFixture(command: string, mode: "intent" | "exact" = "exact", ownerlessEnforce = false) {
+  const f = fixture({ command, mode, ownerlessEnforce });
   for (const name of ["claude", "codex", "kimi"]) {
     const peer = new BacklogReadyPeer(name);
     f.bus.add(peer);
@@ -356,6 +358,25 @@ test("#2252 a conductor change during an assignment cannot switch it to the pers
     expect(f.board.get(f.id)!.history).toEqual(before.history);
   } finally { f.close(); }
 });
+
+for (const parked of [false, true]) {
+  test(`#2252 delegated escalation refuses a ${parked ? "parked" : "fresh"} spec hold without writes`, async () => {
+    const f = await assignmentFixture("run task escalate 1", "exact", true);
+    try {
+      if (parked) {
+        f.board.update(f.id, USER, "lifecycle", { sdlc: { stage: "build", repo: "owner/repo", issue: 7 } });
+        f.board.update(f.id, "hub", "ready", {}, "build entry");
+        f.board.update(f.id, "hub", "ready held", {}, "spec not accepted", { hold: { code: "spec-unaccepted" } });
+      }
+      const before = f.board.get(f.id)!;
+      const result = await f.execute();
+      expect(result.ok).toBe(false);
+      expect(f.board.get(f.id)).toEqual(before);
+      expect(result.error).toContain(parked ? "ahub sdlc accept 1 --issue 7" : "hub_sdlc_record");
+      expect(f.board.outcomes("implement", 0)).toHaveLength(0);
+    } finally { f.close(); }
+  });
+}
 
 test("#2252 no eligible escalation target leaves the owner and outcome intact and names the routing check", async () => {
   const f = await assignmentFixture("run task escalate 1");
