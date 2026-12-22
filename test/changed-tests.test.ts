@@ -129,14 +129,14 @@ test("#2400 a dynamic import that could name the changed module selects ALL, eve
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
 
-test("#2400 dynamic import bounds: a fully computed or unresolvable specifier selects ALL, a literal prefix elsewhere does not", () => {
+test("#2400 dynamic import bounds: a fully computed or unresolvable specifier selects ALL, only a bare package or scheme prefix is bounded", () => {
   const base = { ...STATIC_FILES };
   const cases: [string, string, "ALL" | string[]][] = [
     ["variable", "export const load = (name: string) => import(name);\n", "ALL"],
     ["require variable", "export const load = (name: string) => require(name);\n", "ALL"],
     ["absolute prefix", "export const load = (dir: string) => import(`/${dir}/x.ts`);\n", "ALL"],
     ["prefix over the changed directory", 'export const load = (n: string) => import("../../src/" + n);\n', "ALL"],
-    ["prefix in another directory", 'export const load = (n: string) => import("../fixtures-elsewhere/" + n);\n', ["test/chain.test.ts"]],
+    ["relative prefix elsewhere can still climb out", 'export const load = (n: string) => import("../fixtures-elsewhere/" + n);\n', "ALL"],
     ["package specifier", 'export const load = (n: string) => import("node:" + n);\n', ["test/chain.test.ts"]],
   ];
   for (const [name, text, expected] of cases) {
@@ -168,11 +168,12 @@ test("#2400 comments name no module edge and an escaped specifier or dynamic pre
     "src/ghost.ts": "export const ghost = 1;\n",
     "test/real.test.ts": 'import { real } from "../src/real.ts";\n',
     "test/commented.test.ts": '// import { ghost } from "../src/ghost";\n/*\n import "../src/ghost";\n*/\nimport "../src/real.ts";\n',
+    "test/trailing.test.ts": 'import "../src/real.ts"; // import "../src/ghost";\nconst x = 1; /* import("../src/ghost") */ const url = "http://example.com//a";\nconst t = `${x} // not a comment ${"//"}`; const re = /\\/\\/ghost/;\n',
   };
   const repo = fixtureRepo(files);
   try {
     expect(selectTests(["src/ghost.ts"], repo)).toBe("ALL"); // only comments mention it: no test reaches it
-    expect(selectTests(["src/real.ts"], repo)).toEqual(["test/commented.test.ts", "test/real.test.ts"]);
+    expect(selectTests(["src/real.ts"], repo)).toEqual(["test/commented.test.ts", "test/real.test.ts", "test/trailing.test.ts"]); // trailing, mid-line and string "//" lexed correctly
   } finally { rmSync(repo, { recursive: true, force: true }); }
   for (const [name, text] of [
     ["escaped prefix", 'export const load = (n: string) => import("..\\/..\\/src\\/" + n);\n'],

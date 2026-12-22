@@ -78,12 +78,56 @@ const STATIC_EDGE = [/\bfrom\s*(["'])([^"'\n]+)\1/g, /\bimport\s*(["'])([^"'\n]+
 const ANY_CALL = /(?<![\w$.])(?:import|require)\s*\(\s*/g;
 
 /**
- * The text with whole-line comments and block comments removed, so a commented-out import names no edge. Conservative on
- * purpose: only a comment that starts its line is dropped (a block comment only when it opens its line, since `/*` also appears in globs and strings), because telling a trailing `//` from one inside
- * a string or regex needs a real parser, and dropping live code would lose an edge. A trailing comment stays and can only add one.
+ * The text with every comment blanked (newlines kept), so a commented-out import names no edge. A small lexer walks strings,
+ * template literals (with nested `${}`), regex literals and comments. A regex literal is told from a division by the previous
+ * significant character, which can be wrong; so anything the walk cannot close (an unterminated string, regex, template or
+ * comment) returns the text unchanged. Keeping a comment can only add an edge, dropping live code could lose one.
  */
-function withoutComments(text) {
-  return text.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, match => match.replace(/[^\n]/g, " ")).replace(/^[ \t]*\/\/.*$/gm, "");
+export function withoutComments(text) {
+  const out = [];
+  let i = 0, prev = "";
+  const REGEX_AFTER = new Set(["", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "<", ">", "~", "^"]);
+  const blank = (from, to) => out.push(text.slice(from, to).replace(/[^\n]/g, " "));
+  const quoted = quote => {
+    const start = i; i += 1;
+    while (i < text.length && text[i] !== quote && text[i] !== "\n") i += text[i] === "\\" ? 2 : 1;
+    if (text[i] !== quote) return false;
+    i += 1; out.push(text.slice(start, i)); return true;
+  };
+  const template = () => {
+    const start = i; i += 1;
+    while (i < text.length && text[i] !== "`") {
+      if (text[i] === "\\") i += 2;
+      else if (text[i] === "$" && text[i + 1] === "{") {
+        i += 2; let depth = 1;
+        while (i < text.length && depth > 0) {
+          const c = text[i];
+          if (c === "{") depth += 1; else if (c === "}") depth -= 1;
+          else if (c === "'" || c === '"') { const save = out.length; if (!quoted(c)) return false; out.length = save; continue; }
+          else if (c === "`") { const save = out.length; if (!template()) return false; out.length = save; continue; }
+          i += 1;
+        }
+        if (depth > 0) return false;
+      } else i += 1;
+    }
+    if (text[i] !== "`") return false;
+    i += 1; out.push(text.slice(start, i)); return true;
+  };
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "/") { const end = text.indexOf("\n", i); const to = end < 0 ? text.length : end; blank(i, to); i = to; continue; }
+    if (c === "/" && text[i + 1] === "*") { const end = text.indexOf("*/", i + 2); if (end < 0) return text; blank(i, end + 2); i = end + 2; continue; }
+    if (c === "'" || c === '"') { if (!quoted(c)) return text; prev = c; continue; }
+    if (c === "`") { if (!template()) return text; prev = c; continue; }
+    if (c === "/" && REGEX_AFTER.has(prev)) {
+      const start = i; i += 1; let inClass = false;
+      while (i < text.length && text[i] !== "\n" && (inClass || text[i] !== "/")) { if (text[i] === "\\") i += 1; else if (text[i] === "[") inClass = true; else if (text[i] === "]") inClass = false; i += 1; }
+      if (text[i] !== "/") return text;
+      i += 1; out.push(text.slice(start, i)); prev = "/"; continue;
+    }
+    out.push(c); if (!/\s/.test(c)) prev = c; i += 1;
+  }
+  return out.join("");
 }
 
 /**
@@ -109,9 +153,10 @@ function edges(source) {
 
 /** Could a dynamic edge written in `file` with literal `prefix` name the repo file `target` at runtime? Unknown means yes. */
 function mayReach(file, prefix, target) {
-  if (prefix === null || prefix === "" || prefix.startsWith("/")) return true;
-  if (!prefix.startsWith(".")) return false; // a package or `node:` specifier names no repo file
-  return target.startsWith(normalize(join(dirname(file), prefix)).replaceAll("\\", "/"));
+  // A relative or absolute prefix can still climb out of its directory through the computed part (`"./x/" + "../../src/a.ts"`),
+  // so only a bare package or scheme prefix (`"node:" + name`) is bounded: it names no repo file.
+  void file; void target;
+  return prefix === null || prefix === "" || prefix.startsWith("/") || prefix.startsWith(".");
 }
 
 /** One reverse module graph from module text: target candidate path to importing files, plus every dynamic edge. */
