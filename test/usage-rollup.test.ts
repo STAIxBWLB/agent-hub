@@ -348,3 +348,91 @@ test("catchUp with a time budget says when the roll-up is still behind the log, 
   expect(r.catchUp(0)).toBe(true);                                                          // nothing left to fold: not behind
   r.close();
 });
+
+// #2373: `rollup_seen` is a WITHOUT ROWID table. A database from before keeps its rowid table until a bounded, atomic copy has moved every key.
+const recordsOf = (dir: string, peer: string) => {
+  const raw = new Database(join(dir, "hub.db"), { readonly: true });
+  try { return (raw.query("SELECT COALESCE(SUM(records), 0) AS n FROM usage_rollup WHERE peer = ?").get(peer) as { n: number }).n; } finally { raw.close(); }
+};
+const seenLayout = (dir: string) => {
+  const raw = new Database(join(dir, "hub.db"), { readonly: true });
+  try {
+    const tables = (raw.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(row => row.name);
+    const sql = (raw.query("SELECT sql FROM sqlite_master WHERE name = 'rollup_seen'").get() as { sql: string }).sql;
+    return { rowid: !/WITHOUT\s+ROWID/i.test(sql), copying: tables.includes("rollup_seen_copy") || tables.includes("rollup_seen_wr"), keys: (raw.query("SELECT COUNT(*) AS n FROM rollup_seen").get() as { n: number }).n };
+  } finally { raw.close(); }
+};
+/** A hub.db as an older release left it: the same rows, `rollup_seen` as a rowid table, plus `extra` synthetic keys. */
+function legacyFixture(extra = 5000) {
+  const f = fixture();
+  f.write([[usage("codex", "u1", { inputTokens: 100, totalTokens: 100 })], [usage("codex", "u2", { inputTokens: 50, totalTokens: 50 })], [tokens("codex", 7)]]);
+  const first = f.open(); first.catchUp(); first.close();
+  const raw = new Database(join(f.dir, "hub.db"));
+  raw.run("CREATE TABLE rollup_seen_legacy (key TEXT PRIMARY KEY)");
+  raw.run("INSERT INTO rollup_seen_legacy SELECT key FROM rollup_seen");
+  raw.run("DROP TABLE rollup_seen"); raw.run("ALTER TABLE rollup_seen_legacy RENAME TO rollup_seen");
+  const insert = raw.prepare("INSERT INTO rollup_seen (key) VALUES (?)");
+  raw.transaction(() => { for (let i = 0; i < extra; i++) insert.run(`peer${i}\0src\0id${i}`); })();
+  raw.close();
+  return f;
+}
+
+test("a new database creates rollup_seen WITHOUT ROWID and a reopen copies nothing (#2373)", () => {
+  const f = fixture(); f.write([[usage("codex", "u1", { inputTokens: 5, totalTokens: 5 })]]);
+  const r = f.open(); r.catchUp(); r.close();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 1 });
+  const again = f.open(); again.poll(); again.close();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 1 });
+});
+
+test("an old rowid rollup_seen is copied a slice per pass and swapped atomically, counting every replay once (#2373)", () => {
+  const f = legacyFixture();
+  const before = seenLayout(f.dir);
+  expect(before).toMatchObject({ rowid: true, keys: 5002 });
+  const r = f.open();
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });          // the copy has begun and nothing is swapped yet
+  // While copying, a replay of a record whose key is only in the old table is not counted again, and a key differing only after a NUL is a new record.
+  f.write([[usage("codex", "u1", { inputTokens: 9999, totalTokens: 9999 })], [usage("codex", "u1\0", { inputTokens: 1, totalTokens: 1 })], [usage("peer0", "id0", { inputTokens: 3 }, undefined, { source: "src" })]]);
+  r.poll();
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });          // one slice of 2000 keys cannot finish 5,002
+  for (let i = 0; i < 20 && seenLayout(f.dir).copying; i++) r.poll();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 + 1 });  // u1\0 is the only new key; the replays were already known
+  expect(recordsOf(f.dir, "codex")).toBe(3);                                      // u1, u2 and u1\0: the u1 replay is not counted again
+  expect(recordsOf(f.dir, "peer0")).toBe(0);                                      // peer0/src/id0 was only in the old table, and is still known
+  r.close();
+});
+
+test("an interrupted copy resumes on reopen and two openers finish it once (#2373)", () => {
+  const f = legacyFixture();
+  const a = f.open(); a.poll(); a.close();                                          // crashes after one slice
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });
+  const b = f.open(), c = f.open();                                                 // two openers on a copy in progress
+  for (let i = 0; i < 30 && seenLayout(f.dir).copying; i++) { b.poll(); c.poll(); }
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  f.write([[usage("codex", "u1", { inputTokens: 9999, totalTokens: 9999 })]]); b.catchUp(); c.catchUp();
+  expect(recordsOf(f.dir, "codex")).toBe(2);
+  b.close(); c.close();
+  const reopened = f.open(); reopened.poll(); reopened.close();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+});
+
+test("a reset during the copy leaves the new layout and an empty key set (#2373)", () => {
+  const f = legacyFixture();
+  const r = f.open(); r.poll();
+  expect(seenLayout(f.dir)).toMatchObject({ copying: true });
+  r.rebuild();
+  for (let i = 0; i < 5 && seenLayout(f.dir).copying; i++) r.poll();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 2 });
+  const fresh = new UsageRollup(join(f.dir, "ref.db"), f.log); fresh.catchUp();
+  expect(JSON.stringify(r.dump())).toBe(JSON.stringify(fresh.dump()));
+  r.close(); fresh.close();
+});
+
+test("a copy that is rolled back by a failing transaction leaves the old table whole (#2373)", () => {
+  const f = legacyFixture();
+  const r = f.open(); r.poll();
+  const raw = new Database(join(f.dir, "hub.db"));
+  raw.run("BEGIN IMMEDIATE"); raw.run("DELETE FROM rollup_seen_wr"); raw.run("UPDATE rollup_seen_copy SET after_rowid = 0"); raw.run("ROLLBACK"); raw.close();
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true, keys: 5002 });
+  r.close();
+});

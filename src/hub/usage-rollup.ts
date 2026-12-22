@@ -32,6 +32,8 @@ export interface Counter { value: number | null; source: UsageSource }
 const KINDS = ["input", "output", "cache_read", "cache_write", "reasoning", "total"] as const;
 type Kind = typeof KINDS[number];
 export const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
+/** Keys copied per pass slice while an old rowid `rollup_seen` is converted (#2373). */
+const SEEN_COPY_BATCH = 2000;
 /** No event line is this long; a longer one is corrupt and is skipped so it cannot stall the fold. */
 const MAX_LINE_BYTES = 4 * 1024 * 1024;
 const NO_TASK = 0;
@@ -76,6 +78,8 @@ const counter = (value: number | null, n: number, source: UsageSource = "native"
 export class UsageRollup {
   private readonly db: Database;
   private closed = false;
+  /** Set at the start of each locked fold pass: the old rowid `rollup_seen` is still being copied (#2373). */
+  private copyingSeen = false;
 
   constructor(dbPath: string, private readonly eventsFile: string, private readonly opts: { maxBytesPerPass?: number } = {}) {
     this.db = openHubDatabase(dbPath, { create: true });
@@ -90,10 +94,62 @@ export class UsageRollup {
     this.db.run(`CREATE TABLE IF NOT EXISTS usage_points (hour TEXT NOT NULL, peer TEXT NOT NULL, code TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0,
       records INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hour, peer, code))`);
     this.db.run(`CREATE TABLE IF NOT EXISTS rollup_state (id INTEGER PRIMARY KEY CHECK (id = 1), byte_offset INTEGER NOT NULL, first_at TEXT)`);
-    this.db.run(`CREATE TABLE IF NOT EXISTS rollup_seen (key TEXT PRIMARY KEY)`);
+    // #2373: the dedupe key is stored once, in a WITHOUT ROWID table (a rowid table keeps it twice, in the table and in its unique autoindex).
+    // A database created before this keeps its rowid table until `migrateSeen` has copied it, a bounded slice per pass.
+    this.db.run(`CREATE TABLE IF NOT EXISTS rollup_seen (key TEXT PRIMARY KEY) WITHOUT ROWID`);
+    this.startSeenMigration();
     /** A task the log has marked private stays private for every later record, even one written before the mark. */
     this.db.run(`CREATE TABLE IF NOT EXISTS rollup_pii (task INTEGER PRIMARY KEY)`);
     this.db.run(`INSERT OR IGNORE INTO rollup_state (id, byte_offset) VALUES (1, 0)`);
+  }
+
+  private seenIsRowid(): boolean {
+    const row = this.db.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'rollup_seen'").get() as { sql: string } | null;
+    return !!row && !/WITHOUT\s+ROWID/i.test(row.sql);
+  }
+
+  /** True while the old rowid table is being copied into `rollup_seen_wr`; the copy cursor table exists exactly then. */
+  private seenMigrating(): boolean {
+    return !!this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rollup_seen_copy'").get();
+  }
+
+  /**
+   * Begin the copy of a rowid-layout `rollup_seen`. One writer wins the lock and the others see the cursor table, so two openers start it once; a
+   * database already in the new layout (or already copying) changes nothing, so reopening a migrated database copies nothing.
+   */
+  private startSeenMigration(): void {
+    if (!this.seenIsRowid() || this.seenMigrating()) return;
+    this.db.transaction(() => {
+      if (!this.seenIsRowid() || this.seenMigrating()) return;
+      this.db.run("CREATE TABLE IF NOT EXISTS rollup_seen_wr (key TEXT PRIMARY KEY) WITHOUT ROWID");
+      this.db.run("CREATE TABLE rollup_seen_copy (id INTEGER PRIMARY KEY CHECK (id = 1), after_rowid INTEGER NOT NULL)");
+      this.db.run("INSERT INTO rollup_seen_copy (id, after_rowid) VALUES (1, 0)");
+    }).immediate();
+  }
+
+  /**
+   * Copy one bounded slice of the old table, then, when none is left, swap the layouts in the same transaction. A key seen while copying is written
+   * only to the new table and looked up in both, so it is counted once whichever table holds it. The swap rechecks under the write lock that nothing
+   * is left past the cursor (a writer that still used the old table would have added rows there), so a crash or a competing opener leaves either the
+   * old table or the finished one, never a partial table under the live name.
+   */
+  private migrateSeen(deadline: number): void {
+    if (!this.seenMigrating()) return;
+    this.db.transaction(() => {
+      const cursor = this.db.query("SELECT after_rowid FROM rollup_seen_copy WHERE id = 1").get() as { after_rowid: number } | null;
+      if (!cursor) return;                                              // another opener finished the swap
+      let after = cursor.after_rowid;
+      const rows = this.db.query("SELECT rowid AS id, key FROM rollup_seen WHERE rowid > ? ORDER BY rowid LIMIT ?").all(after, SEEN_COPY_BATCH) as { id: number; key: string }[];
+      if (rows.length) {
+        const insert = this.db.query("INSERT OR IGNORE INTO rollup_seen_wr (key) VALUES (?)");
+        for (const row of rows) { insert.run(row.key); after = row.id; if (performance.now() >= deadline) break; }
+        this.db.query("UPDATE rollup_seen_copy SET after_rowid = ? WHERE id = 1").run(after);
+        return;
+      }
+      this.db.run("DROP TABLE rollup_seen");
+      this.db.run("ALTER TABLE rollup_seen_wr RENAME TO rollup_seen");
+      this.db.run("DROP TABLE rollup_seen_copy");
+    }).immediate();
   }
 
   private state(): { offset: number; firstAt: string | null } {
@@ -106,6 +162,14 @@ export class UsageRollup {
    * A log that is shorter than the stored offset was replaced or reset, so the roll-up starts over from byte 0.
    */
   poll(maxMs = 20): { bytes: number; done: boolean } {
+    const started = performance.now();
+    const result = this.pass(maxMs);
+    // #2373: the layout copy shares the pass budget and never runs ahead of folding; it takes a slice only when the pass left time.
+    if (!this.closed) this.migrateSeen(started + Math.max(0, Math.min(20, maxMs)));
+    return result;
+  }
+
+  private pass(maxMs: number): { bytes: number; done: boolean } {
     const deadline = performance.now() + Math.max(0, Math.min(20, maxMs));
     if (this.closed) return { bytes: 0, done: true };
     // #1546: the log is the rotated segments plus the live file, one byte stream; the stored offset is a position in that stream, so it survives a rotation unchanged.
@@ -152,6 +216,7 @@ export class UsageRollup {
       // so a byte range is folded exactly once however many writers there are (found by a forced interleave: the counts doubled).
       const applied = this.db.transaction(() => {
         if (this.state().offset !== offset) return false;
+        this.copyingSeen = this.seenMigrating();                         // read under the write lock: the swap runs in its own locked transaction, so it cannot change mid-pass
         // Commit only complete processed records with their offset. Yield between records;
         // ponytail: one whole record and the existing corrupt-line skip are indivisible;
         // a streaming parser would be needed to preempt within either operation.
@@ -196,7 +261,7 @@ export class UsageRollup {
   rebuild(): void { this.reset(); this.catchUp(); }
 
   private reset(): void {
-    this.db.transaction(() => { for (const table of ["usage_rollup", "token_rollup", "limit_events", "usage_points", "rollup_seen", "rollup_pii"]) this.db.run(`DELETE FROM ${table}`); this.db.run("UPDATE rollup_state SET byte_offset = 0, first_at = NULL WHERE id = 1"); })();
+    this.db.transaction(() => { for (const table of ["usage_rollup", "token_rollup", "limit_events", "usage_points", "rollup_seen", "rollup_pii"]) this.db.run(`DELETE FROM ${table}`); if (this.seenMigrating()) { this.db.run("DELETE FROM rollup_seen_wr"); this.db.run("UPDATE rollup_seen_copy SET after_rowid = 0"); } this.db.run("UPDATE rollup_state SET byte_offset = 0, first_at = NULL WHERE id = 1"); })();
   }
 
   private day(at: string): string | undefined { const t = Date.parse(at); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : undefined; }
@@ -241,8 +306,13 @@ export class UsageRollup {
     if (!day || typeof e.peer !== "string" || typeof e.source !== "string" || typeof e.id !== "string") return;
     // The same record is counted once, as `ahub report` counts it: by peer, source and id.
     const key = `${e.peer}\0${e.source}\0${e.id}`;
-    if (this.db.query("SELECT 1 FROM rollup_seen WHERE key = ?").get(key)) return;
-    this.db.run("INSERT INTO rollup_seen (key) VALUES (?)", [key]);
+    if (this.copyingSeen) {
+      if (this.db.query("SELECT 1 FROM rollup_seen_wr WHERE key = ?").get(key) || this.db.query("SELECT 1 FROM rollup_seen WHERE key = ?").get(key)) return;
+      this.db.run("INSERT INTO rollup_seen_wr (key) VALUES (?)", [key]);
+    } else {
+      if (this.db.query("SELECT 1 FROM rollup_seen WHERE key = ?").get(key)) return;
+      this.db.run("INSERT INTO rollup_seen (key) VALUES (?)", [key]);
+    }
     const model = typeof e.servedModel === "string" && e.servedModel ? e.servedModel : typeof e.requestedModel === "string" && e.requestedModel ? e.requestedModel : "unknown";
     const known = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
     // Claude's transcript counters are separate categories with no explicit total, so its total is their sum, as the hub's own `claudeReportedTokens`
