@@ -662,6 +662,21 @@ test("no copy connection stays open after the swap, and later polls and folds st
   r.close();
 });
 
+test("an opener that lost the swap closes its copy connection on its next poll (#2448 AC3)", () => {
+  const f = legacyFixture();
+  const a = f.open(), b = f.open();
+  const held = a as unknown as { copyDb: Database | undefined };
+  a.poll();
+  expect(held.copyDb).toBeDefined();
+  drain(f.dir, b);                                                                      // b copies the rest and swaps while a still holds its writer
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  expect(held.copyDb).toBeDefined();
+  a.poll();
+  expect(held.copyDb).toBeUndefined();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  a.close(); b.close();
+});
+
 test("the daemon logs a repeated copy error once per distinct message and again after it clears (#2448)", () => {
   const dir = mkdtempSync(join(tmpdir(), "ahub-rollup-log-")); dirs.push(dir);
   const lines: string[] = [];
