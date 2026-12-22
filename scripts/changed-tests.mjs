@@ -199,6 +199,9 @@ export function closure(entry, importers, root = ".") {
  * re-exports) to the tests that import it indirectly; a non-literal import()/require() anywhere that could name it (computed at runtime, so unresolvable), a file with no
  * importing test, or a non-code file stays unknown, so everything runs. `reasons`, when given, receives one line per changed file.
  */
+// ponytail (#2433): direct matches and file reads keep their narrowed selection (a test that names the file, or reads it by a path,
+// is picked without asking whether a computed import() elsewhere could also reach it); PR CI runs the full suite. Ceiling: applying the
+// dynamic fallback there would select ALL for almost every change (140 modules hold a computed import()). Upgrade path: #2433.
 // ponytail: static literal imports only; a test that reaches a module through a path it reads, or any non-literal
 // dynamic import whose literal prefix could name it, is unbounded and runs ALL (#2400). Ceiling: no type checker, so no tsconfig paths. Upgrade path: resolve those.
 export function selectTests(changed, root = ".", reasons = []) {
