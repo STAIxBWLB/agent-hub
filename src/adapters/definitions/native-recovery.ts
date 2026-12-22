@@ -85,13 +85,13 @@ export const JCODE_RECOVERY_SESSION: SessionPolicy = {
   recoveryRefusal: (_peer, phase = "plan") => jcodeRecoveryRefusal(phase),
   // #2272: the planner's own refusal and crash plan, projected for status. A trusted or connected Jcode, and any version, adds no
   // positive claim: only a policy that proves identity could drop the refusal, and none does. Fixed text, no id, path or work.
-  readiness: () => {
+  readiness: peer => {
     const reason = jcodeRecoveryRefusal("plan");
     return {
       state: reason ? "blocked" : "no-recovery-claim",
       reason: reason ?? "jcode: no automatic recovery is proven",
       crash: jcodeCrashPlan({}).how,
-      planned: "jcode: before a planned restart run ahub stop jcode, then reopen the original conversation with its native client after the restart; the hub starts no fresh replacement",
+      planned: `${peer.id}: before a planned restart, inspect its outstanding work with ahub board and ahub queue list --peer ${peer.id}, finish or preserve any active work, then run ahub stop ${peer.id}; afterwards reopen the original conversation with its native client (the hub starts no fresh replacement)`,
     };
   },
   restoreArgs: peer => ({ ...startupArgs(peer), ...(peer.sessionId ? { "session-id": peer.sessionId } : {}), ...(peer.args?.providerProfile ? { "provider-profile": peer.args.providerProfile } : {}) }),

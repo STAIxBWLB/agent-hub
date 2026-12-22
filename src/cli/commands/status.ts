@@ -9,7 +9,24 @@ import { daemonRestart, globalCliVersion } from "../console-versions.ts";
 import { renderStatus, renderStatusDefault } from "../output.ts";
 import { launcherOf } from "../terminal-recovery.ts";
 import { definitionOf } from "../../adapters/registry.ts";
+import { readInstanceConfig } from "../../hub/instance-config.ts";
 import type { CommandContext } from "../command-context.ts";
+
+let bound: ReturnType<typeof readInstanceConfig> | undefined;
+
+/**
+ * #2272: attach each live peer's recovery readiness, read from the adapter the planner resolves for it (a declared instance such as
+ * jcode-local included). An offline row projects nothing: the planner skips offline peers, so the warning clears once the prescribed stop has run.
+ */
+export function projectRecoveryReadiness(peers: Record<string, unknown>, adapterOf: (peer: string) => { session: { readiness?: (peer: never) => unknown } } | undefined): void {
+  for (const [peer, row] of Object.entries(peers)) {
+    if (!row || typeof row !== "object") continue;
+    const state = (row as { state?: unknown }).state;
+    if (typeof state !== "string" || state === "offline") continue;
+    const readiness = adapterOf(peer)?.session.readiness?.({ id: peer, state } as never);
+    if (readiness) Object.assign(row as object, { recoveryReadiness: readiness });
+  }
+}
 
 export async function run({ args, caller, connect, cwd, stateDir, outputOptions, printOutput, printProjects }: CommandContext) {
     const options = outputOptions();
@@ -20,10 +37,11 @@ export async function run({ args, caller, connect, cwd, stateDir, outputOptions,
       const { status } = await hub.request({ t: "status", specs: true, ...(companion ? { companion: true } : {}) });
       // #2272: the recovery plan as the adapter's own policy reads it, projected for display. Read-only: it asks the hub nothing more
       // and carries no session id, path or work, so a connected, trusted Jcode shows blocked recovery and never a positive claim.
-      for (const [peer, row] of Object.entries(status.peers ?? {})) {
-        const readiness = row && typeof row === "object" ? definitionOf(peer)?.session.readiness?.({ id: peer, state: "offline" } as never) : undefined;
-        if (readiness) Object.assign(row as object, { recoveryReadiness: readiness });
-      }
+      projectRecoveryReadiness(status.peers ?? {}, peer => {
+        const builtin = definitionOf(peer);
+        if (builtin) return builtin;
+        try { bound ??= readInstanceConfig(cwd); return bound.catalog.definitionOf(peer, bound.instances); } catch { return undefined; }
+      });
       if (options.json) {
         if (companion && typeof status.instanceId === "string") {
           await Promise.all(Object.entries(status.peers ?? {}).map(async ([peer, row]) => {

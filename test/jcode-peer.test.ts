@@ -801,6 +801,20 @@ test("Jcode recovery readiness mirrors the planner's refusal for every identity 
   expect(readiness.crash).not.toBe(readiness.planned);
   expect(readiness.crash).toContain("reopen the original conversation");
   expect(readiness.planned).toContain("ahub stop jcode");
+  expect(readiness.planned).toContain("ahub board");
+  expect(readiness.planned).toContain("ahub queue list --peer jcode");
+  expect(readiness.planned.indexOf("ahub board")).toBeLessThan(readiness.planned.indexOf("ahub stop jcode")); // inspect before the stop
+  // A declared instance gets its own id in the steps, and a stopped peer projects nothing (the planner skips offline peers).
+  const instance = jcode.readiness!({ id: "jcode-local", state: "idle" } as never);
+  expect(instance.planned).toContain("ahub queue list --peer jcode-local");
+  expect(instance.planned).toContain("ahub stop jcode-local");
+  const { projectRecoveryReadiness } = await import("../src/cli/commands/status.ts");
+  const peers: Record<string, any> = { jcode: { state: "idle" }, "jcode-local": { state: "busy" }, stopped: { state: "offline" }, claude: { state: "idle" } };
+  projectRecoveryReadiness(peers, id => (id === "claude" ? definitionOf("claude") : id === "stopped" ? definitionOf("jcode") : definitionOf("jcode")));
+  expect(peers.jcode.recoveryReadiness.state).toBe("blocked");
+  expect(peers["jcode-local"].recoveryReadiness.planned).toContain("ahub stop jcode-local");
+  expect(peers.stopped.recoveryReadiness).toBeUndefined();
+  expect(peers.claude.recoveryReadiness).toBeUndefined();
   // An unaffected peer has no projection at all.
   expect(claude.readiness).toBeUndefined();
   // The display shows it and nothing private.
