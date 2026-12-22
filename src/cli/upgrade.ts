@@ -15,7 +15,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { Registry, registeredProjects, type Project } from "../hub/registry.ts";
 export { registeredProjects } from "../hub/registry.ts";
-import { hubHome } from "../hub/project.ts";
+import { hubHome, realPath } from "../hub/project.ts";
+import { stageCurrentRuntime, verifyRecoveryTarget } from "./recovery-package.ts";
 import { readRecoveryWaits } from "./recovery-waits.ts";
 import { acquireRecoveryLock, claimRunner, coordinatorCurrent, operationIdPattern, readOperation, recoveryCommand, recoveryLock, releaseRecoveryLock, writeOperation } from "../hub/recovery-store.ts";
 import { resolveAcceptedBinding, piArchiveExit, recordedPeerGuidance, type RecoveryNativePeer } from "./recovery-guidance.ts";
@@ -469,7 +470,17 @@ export function createOperation(plan: UpgradePlan, sourceRoot: string, home = hu
   sealScopedPlan(op);
   // Publish the nonterminal receipt and its hold atomically with capture pruning's inventory.
   const registry = new Registry(join(home, "registry.db"));
-  try { registry.runtimeCaptureLocked(() => { writeOperation(id, op, home); acquireRecoveryLock(id, home, scope); }); }
+  try { registry.runtimeCaptureLocked(() => {
+    // Preflight has no receipt yet. If pruning won that race, restore only the exact planned capture.
+    if (plan.kind === "restart" && !plan.sourceExecutable
+      && sourceRoot === join(realPath(home), "releases", plan.version, `source-${plan.sourceDigest}`)) {
+      if (!existsSync(sourceRoot)) stageCurrentRuntime(plan.sourceRoot, plan.version, home, registry, plan.sourceDigest);
+      else if (realPath(sourceRoot) !== sourceRoot || verifyRecoveryTarget(plan.kind, sourceRoot, plan.version) !== plan.sourceDigest)
+        throw new Error("preserved restart capture changed before operation creation");
+    }
+    writeOperation(id, op, home);
+    acquireRecoveryLock(id, home, scope);
+  }); }
   finally { registry.close(); }
   return op;
 }

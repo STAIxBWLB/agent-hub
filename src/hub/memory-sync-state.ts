@@ -40,7 +40,12 @@ export function effectiveMemorySyncIntervalMin(configured: number | undefined): 
 
 type MemorySyncSkipReason = "busy" | "recent-success" | "unknown";
 /** Closed words of a refused writer attestation (agent-mem `PlacementWriterContextError`); never its message, a path or a version. */
-interface MemorySyncWriterRefusal { writerCategory?: string; writerCauseClass?: string }
+interface MemorySyncWriterRefusal { writerCategory?: string; writerCauseClass?: string; writerLayout?: "legacy" | "versioned" }
+// Describe the daemon, never the status client. No local paths or digests cross the status boundary.
+function runningWriterLayout(): MemorySyncWriterRefusal["writerLayout"] {
+  const match = /\/releases\/(\d+\.\d+\.\d+\/)?source-[a-f0-9]{64}\/src\/hub$/.exec(import.meta.dir);
+  return match ? match[1] ? "versioned" : "legacy" : undefined;
+}
 type Guidance = { label?: string; nextStep: string };
 type CauseGuidance = Guidance & { published?: MemorySyncCause };
 type CategoryGuidance = Guidance & { for: readonly MemorySyncCause[] };
@@ -330,7 +335,7 @@ function writerFields(value: { cause?: string } & MemorySyncWriterRefusal): Memo
   return { ...(writerCategory ? { writerCategory } : {}), ...(writerCauseClass ? { writerCauseClass } : {}) };
 }
 
-interface MemorySyncView {
+interface MemorySyncView extends MemorySyncWriterRefusal {
   blocked?: true;
   retryAt?: number;
   state: "disabled" | "unavailable" | "notrun" | "not-configured" | "stopped" | "ok" | "failed" | "unknown";
@@ -341,8 +346,6 @@ interface MemorySyncView {
   withheldCount?: number;
   exportedCount?: number;
   placementActive?: false;
-  writerCategory?: string;
-  writerCauseClass?: string;
   category?: MemorySyncFailureCategory;
   phase?: MemorySyncPhase;
   origin?: MemorySyncFailureOrigin;
@@ -370,7 +373,10 @@ export function memorySyncGuidance(sync: { cause?: string; category?: string; pr
   const base: CauseGuidance = causes[cause];
   const published = sync.progress?.mayHavePublished === true && base.published;
   const label = attestation ? `writer attestation refused: ${attestation}` : override?.label ?? base.label ?? cause;
-  const nextStep = published ? causes[published].nextStep : override?.nextStep ?? base.nextStep;
+  const root = sync.writerLayout === "legacy" ? "releases/source-<digest>" : sync.writerLayout === "versioned" ? "releases/<version>/source-<digest>" : "agent-hub";
+  const nextStep = attestation === "host package, missing"
+    ? `running ${root} root (see runtime.json) is not an admitted writer. Use ahub upgrade --to <version> to select a registry release with a matching verified.json`
+    : published ? causes[published].nextStep : override?.nextStep ?? base.nextStep;
   return { cause, category, label, nextStep, attestation };
 }
 
@@ -394,7 +400,7 @@ export function memorySyncProgressLine(progress?: MemorySyncProgressView): strin
 
 /** Keep the existing writer log prefix for consumers of the category and cause class. */
 export function memorySyncFailureLine(sync: MemorySyncView): string {
-  const { label, category, nextStep, attestation } = memorySyncGuidance(sync);
+  const { label, category, nextStep, attestation } = memorySyncGuidance({ writerLayout: runningWriterLayout(), ...sync });
   const phase = MEMORY_SYNC_PHASES.find(value => value === sync.phase);
   const origin = sync.origin === "returned" || sync.origin === "thrown" ? sync.origin : undefined;
   const bound = memorySyncBound(sync.bound);
@@ -425,6 +431,7 @@ export function memorySyncView(state: MemorySyncState, availability: "enabled" |
   if (outcome.state === "not-configured") return withHistory({ state: "not-configured", at: outcome.at, nextStep: memorySyncNextStep("remote") });
   if (outcome.state === "stopped") return withHistory({ state: "stopped", at: outcome.at, nextStep: memorySyncNextStep("stopped") });
   if (outcome.state === "ok") return withHistory({ state: "ok", at: outcome.at, ...placementCounts(outcome.withheldCount, outcome.exportedCount) });
+  const layout = outcome.cause === "writer" && outcome.writerCategory === "host package" && outcome.writerCauseClass === "missing" ? runningWriterLayout() : undefined;
   return withHistory({
     state: "failed", at: outcome.at, cause: outcome.cause,
     ...(outcome.category ? { category: outcome.category } : {}), ...(outcome.phase ? { phase: outcome.phase } : {}), ...(outcome.origin ? { origin: outcome.origin } : {}),
@@ -433,7 +440,8 @@ export function memorySyncView(state: MemorySyncState, availability: "enabled" |
     ...(outcome.declinedIdsKnown === false ? { declinedIdsKnown: false } : {}),
     ...(outcome.cause === "declined" && outcome.placementActive === false ? { placementActive: false } : {}),
     ...writerFields(outcome),
-    nextStep: memorySyncGuidance(outcome).nextStep,
+    ...(layout ? { writerLayout: layout } : {}),
+    nextStep: memorySyncGuidance({ ...outcome, writerLayout: layout }).nextStep,
   });
 }
 
