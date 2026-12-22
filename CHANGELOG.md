@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Full development checks now run four test suites on Linux and two elsewhere by default. An explicit serial run stops before testing when the recorded suite time exceeds the default backstop. Document the one same-head rerun allowed for test-only local failures (hub task 1715, Refs #2434).
+
 ## 0.69.0
 
 - Release N-1 for 0.69.x is published 0.68.0. Both declare `@staix/agent-mem` `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Control protocol 17, descriptor floor 16, the daemon feature list, memory formats and MCP tool names are unchanged. `hub.db` gains the additive `accepted_departures` table, and task history gains decline classes and review-stop records; 0.68.0 ignores all three, so after a rollback it offers and escalates work as 0.68.0 did. The configured conductor's backlog decisions and cross-owner cancel or label need a 0.69.0 daemon; a 0.68.0 daemon refuses them as before. See the [upgrade notes](docs/quickstart.md#upgrading-to-0690).
