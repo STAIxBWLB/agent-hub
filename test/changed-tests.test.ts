@@ -185,3 +185,16 @@ test("#2400 comments name no module edge and an escaped specifier or dynamic pre
     finally { rmSync(other, { recursive: true, force: true }); }
   }
 });
+
+// Review of #2426 (advisory explain-stops-after-first-fallback): every changed file keeps its own reason after a fallback.
+test("#2400 --explain gives one reason per changed file even after the first fallback", () => {
+  const repo = fixtureRepo({ ...STATIC_FILES, "src/orphan2.ts": "export const o2 = 1;\n" });
+  try {
+    const reasons: string[] = [];
+    expect(selectTests(["src/orphan.ts", "docs/x.md", "src/leaf.ts", "src/orphan2.ts"], repo, reasons)).toBe("ALL");
+    expect(reasons).toEqual(["src/orphan.ts: unmapped: no test reaches it", "docs/x.md: docs", "src/leaf.ts: closure: 1 test(s)", "src/orphan2.ts: unmapped: no test reaches it"]);
+    const gate: string[] = [];
+    expect(selectTests(["package.json", "src/leaf.ts"], repo, gate)).toBe("ALL");
+    expect(gate).toEqual(["package.json: full-suite trigger", "src/leaf.ts: not read: a full-suite trigger already selects ALL"]);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});

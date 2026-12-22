@@ -203,12 +203,14 @@ export function closure(entry, importers, root = ".") {
 // dynamic import whose literal prefix could name it, is unbounded and runs ALL (#2400). Ceiling: no type checker, so no tsconfig paths. Upgrade path: resolve those.
 export function selectTests(changed, root = ".", reasons = []) {
   const why = (file, text) => reasons.push(`${file}: ${text}`);
-  const full = changed.find(file => FULL.some(pattern => pattern.test(file)));
-  if (full) { why(full, "full-suite trigger"); return "ALL"; }
+  // Every changed file gets its own reason, so `--explain` names each fallback and not only the first one.
+  const triggers = changed.filter(file => FULL.some(pattern => pattern.test(file)));
+  for (const file of triggers) why(file, "full-suite trigger");
+  if (triggers.length) { for (const file of changed) if (!triggers.includes(file)) why(file, "not read: a full-suite trigger already selects ALL"); return "ALL"; }
   const tests = allTests(root).map(test => ({ test, text: readFileSync(join(root, test), "utf8") }));
   const picked = new Set(changed.filter(file => TEST_FILE.test(file) && existsSync(join(root, file))));
   if (changed.some(file => STRUCTURE_PATH.test(file)) && existsSync(join(root, STRUCTURE_TEST))) picked.add(STRUCTURE_TEST);
-  let graph;
+  let graph, all = false;
   for (const file of changed) {
     if (DOCS.test(file)) { why(file, "docs"); continue; }
     if (TEST_FILE.test(file)) { why(file, "test"); continue; }
@@ -218,16 +220,16 @@ export function selectTests(changed, root = ".", reasons = []) {
       why(file, `direct: ${users.length} test(s)`);
       continue;
     }
-    if (!CODE.test(file)) { why(file, "unmapped: not a code file"); return "ALL"; }
+    if (!CODE.test(file)) { why(file, "unmapped: not a code file"); all = true; continue; }
     graph ??= moduleGraph(root);
     const open = graph.dynamic.find(edge => mayReach(edge.file, edge.prefix, file));
-    if (open) { why(file, `unmapped: dynamic import in ${open.file} may reach it`); return "ALL"; }
+    if (open) { why(file, `unmapped: dynamic import in ${open.file} may reach it`); all = true; continue; }
     const reached = closure(file, graph.importers, root);
-    if (reached.reason) { why(file, `unmapped: ${reached.reason}`); return "ALL"; }
+    if (reached.reason) { why(file, `unmapped: ${reached.reason}`); all = true; continue; }
     for (const test of reached.tests) picked.add(test);
     why(file, `closure: ${reached.tests.length} test(s)`);
   }
-  return [...picked].sort();
+  return all ? "ALL" : [...picked].sort();
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
