@@ -4763,7 +4763,6 @@ var init_test_integrity = __esm(() => {
   ];
   redFirstSchema = { type: "object", additionalProperties: false, required: ["red", "green"], properties: { red: legSchema("failed"), green: legSchema("passed") } };
 });
-
 // src/hub/plan-conformance.ts
 var init_plan_conformance = () => {};
 

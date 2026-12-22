@@ -1,3 +1,4 @@
+import { sameReceiptRepo } from "./receipt-repo.ts";
 import type { Task } from "./board.ts";
 import { HUB, USER } from "./envelope.ts";
 
@@ -52,7 +53,7 @@ export function entryHold(task: Pick<Task, "id" | "sdlc">, planGap = !task.sdlc?
   const receipt = task.sdlc;
   if (!receipt?.repo || !receipt.issue) return { code: "spec-unrecorded", actor: "planner", command: "hub_sdlc_record" };
   const accepted = receipt.acceptance;
-  if (!accepted || accepted.repo !== receipt.repo || accepted.issue !== receipt.issue) {
+  if (!accepted || !sameReceiptRepo(accepted.repo, receipt.repo) || accepted.issue !== receipt.issue) {
     return { code: "spec-unaccepted", actor: "person", command: `ahub sdlc accept ${task.id} --issue ${receipt.issue}` };
   }
   if (planGap) return { code: "plan-unreviewed", actor: "planner", command: "hub_plan_review" };
