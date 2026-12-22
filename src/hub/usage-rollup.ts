@@ -1,4 +1,4 @@
-import type { Database } from "./db-schema.ts";
+import { Database } from "bun:sqlite";
 import { openHubDatabase } from "./db-schema.ts";
 import { HUB_DB_BUSY_TIMEOUT_MS } from "./db-timeout.ts";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
@@ -32,6 +32,8 @@ export interface Counter { value: number | null; source: UsageSource }
 
 const KINDS = ["input", "output", "cache_read", "cache_write", "reasoning", "total"] as const;
 type Kind = typeof KINDS[number];
+/** The copy takes the write lock on its own connection that waits this long at most, so a lock held elsewhere defers a slice instead of stalling a pass (#2373). */
+const USAGE_COPY_BUSY_TIMEOUT_MS = 1;
 export const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 /** Keys copied per pass slice while an old rowid `rollup_seen` is converted (#2373). */
 const SEEN_COPY_BATCH = 2000;
@@ -80,8 +82,9 @@ export class UsageRollup {
   private readonly db: Database;
   private closed = false;
   private lastCopyError: string | undefined;
+  private copyDb: Database | undefined;
 
-  constructor(dbPath: string, private readonly eventsFile: string, private readonly opts: { maxBytesPerPass?: number } = {}) {
+  constructor(private readonly dbPath: string, private readonly eventsFile: string, private readonly opts: { maxBytesPerPass?: number } = {}) {
     this.db = openHubDatabase(dbPath, { create: true });
     const counters = KINDS.map(kind => `${kind} INTEGER NOT NULL DEFAULT 0, ${kind}_n INTEGER NOT NULL DEFAULT 0`).join(", ");
     this.db.run(`CREATE TABLE IF NOT EXISTS usage_rollup (day TEXT NOT NULL, peer TEXT NOT NULL, model TEXT NOT NULL, source TEXT NOT NULL, task INTEGER NOT NULL,
@@ -109,8 +112,8 @@ export class UsageRollup {
   }
 
   /** True while the old rowid table is being copied into `rollup_seen_wr`; the copy cursor table exists exactly then. */
-  private seenMigrating(): boolean {
-    return !!this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rollup_seen_copy'").get();
+  private seenMigrating(db: Database = this.db): boolean {
+    return !!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rollup_seen_copy'").get();
   }
 
   /**
@@ -139,38 +142,46 @@ export class UsageRollup {
    */
   private migrateSeen(deadline: number): void {
     if (performance.now() >= deadline || !this.seenMigrating()) return;
-    this.db.run("PRAGMA busy_timeout = 0");
     try {
-      this.db.transaction(() => this.copySlice(deadline)).immediate();
+      const db = this.copyConnection();
+      db.transaction(() => this.copySlice(deadline, db)).immediate();
       this.lastCopyError = undefined;
     } catch (error) {
       const message = (error as Error).message ?? String(error);
       if ((error as { code?: string }).code !== "SQLITE_BUSY" && !/database is locked|SQLITE_BUSY/i.test(message)) this.lastCopyError = message;
-    } finally {
-      this.db.run(`PRAGMA busy_timeout = ${HUB_DB_BUSY_TIMEOUT_MS}`);
     }
   }
 
-  private copySlice(deadline: number): void {
-    if (!this.seenMigrating()) return;                                  // read under the write lock: another opener finished the swap, so there is nothing to copy
-    const cursor = this.db.query("SELECT after_rowid, last_key FROM rollup_seen_copy WHERE id = 1").get() as { after_rowid: number; last_key: string | null } | null;
+  /** The copy's own connection to hub.db, opened on first use: the main connection (and its migrations) already ran, and this one only waits a moment for the lock. */
+  private copyConnection(): Database {
+    if (!this.copyDb) {
+      const db = new Database(this.dbPath, { readwrite: true });
+      db.run(`PRAGMA busy_timeout = ${USAGE_COPY_BUSY_TIMEOUT_MS}`);
+      this.copyDb = db;
+    }
+    return this.copyDb;
+  }
+
+  private copySlice(deadline: number, db: Database = this.db): void {
+    if (!this.seenMigrating(db)) return;                                  // read under the write lock: another opener finished the swap, so there is nothing to copy
+    const cursor = db.query("SELECT after_rowid, last_key FROM rollup_seen_copy WHERE id = 1").get() as { after_rowid: number; last_key: string | null } | null;
     if (!cursor) return;
     let after = cursor.after_rowid;
-    if (after > 0 && (this.db.query("SELECT key FROM rollup_seen WHERE rowid = ?").get(after) as { key: string } | null)?.key !== cursor.last_key) {
-      this.db.run("DELETE FROM rollup_seen_wr");                         // the table under the cursor was reset or refilled: what was copied is stale
+    if (after > 0 && (db.query("SELECT key FROM rollup_seen WHERE rowid = ?").get(after) as { key: string } | null)?.key !== cursor.last_key) {
+      db.run("DELETE FROM rollup_seen_wr");                         // the table under the cursor was reset or refilled: what was copied is stale
       after = 0;
     }
-    const rows = this.db.query("SELECT rowid AS id, key FROM rollup_seen WHERE rowid > ? ORDER BY rowid LIMIT ?").all(after, SEEN_COPY_BATCH) as { id: number; key: string }[];
+    const rows = db.query("SELECT rowid AS id, key FROM rollup_seen WHERE rowid > ? ORDER BY rowid LIMIT ?").all(after, SEEN_COPY_BATCH) as { id: number; key: string }[];
     if (rows.length) {
-      const insert = this.db.query("INSERT OR IGNORE INTO rollup_seen_wr (key) VALUES (?)");
+      const insert = db.query("INSERT OR IGNORE INTO rollup_seen_wr (key) VALUES (?)");
       let last = rows[0]!;
       for (const row of rows) { insert.run(row.key); last = row; if (performance.now() >= deadline) break; }
-      this.db.query("UPDATE rollup_seen_copy SET after_rowid = ?, last_key = ? WHERE id = 1").run(last.id, last.key);
+      db.query("UPDATE rollup_seen_copy SET after_rowid = ?, last_key = ? WHERE id = 1").run(last.id, last.key);
       return;
     }
-    this.db.run("DROP TABLE rollup_seen");
-    this.db.run("ALTER TABLE rollup_seen_wr RENAME TO rollup_seen");
-    this.db.run("DROP TABLE rollup_seen_copy");
+    db.run("DROP TABLE rollup_seen");
+    db.run("ALTER TABLE rollup_seen_wr RENAME TO rollup_seen");
+    db.run("DROP TABLE rollup_seen_copy");
   }
 
   /** The last failure of the layout copy, or undefined once a slice succeeds; a lock held elsewhere is a deferral, not a failure. */
@@ -573,5 +584,5 @@ export class UsageRollup {
       limits: this.db.query("SELECT at, type, peer, window, detail FROM limit_events ORDER BY seq").all(), offset: this.state().offset };
   }
 
-  close(): void { this.closed = true; try { this.db.close(); } catch { /* already closed */ } }
+  close(): void { this.closed = true; try { this.copyDb?.close(); } catch { /* already closed */ } try { this.db.close(); } catch { /* already closed */ } }
 }

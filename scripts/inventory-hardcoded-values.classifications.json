@@ -3411,6 +3411,7 @@
   "src/hub/usage-rollup.ts:MAX_LINE_BYTES:constant:MAX_LINE_BYTES=4 * 1024 * 1024#0": "operational",
   "src/hub/usage-rollup.ts:NO_TASK:constant:NO_TASK=0#0": "contract",
   "src/hub/usage-rollup.ts:SEEN_COPY_BATCH:constant:SEEN_COPY_BATCH=2000#0": "safety floor",
+  "src/hub/usage-rollup.ts:USAGE_COPY_BUSY_TIMEOUT_MS:constant:USAGE_COPY_BUSY_TIMEOUT_MS=1#0": "safety floor",
   "src/hub/usage-rollup.ts:bounds:inline:new Date(q.since).toISOString().slice=10#0": "contract",
   "src/hub/usage-rollup.ts:bounds:inline:new Date(q.until).toISOString().slice=10#0": "contract",
   "src/hub/usage-rollup.ts:daily:inline:days=14#0": "test seam",

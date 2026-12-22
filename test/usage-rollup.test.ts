@@ -582,7 +582,7 @@ test("a failure inside the real swap leaves the old table whole and a later poll
   const r = f.open();
   for (let i = 0; i < 10 && !(() => { const c = new Database(join(f.dir, "hub.db"), { readonly: true }); try { return (c.query("SELECT after_rowid AS n FROM rollup_seen_copy").get() as { n: number }).n >= 1002; } finally { c.close(); } })(); i++) r.poll();
   // The last statement of the swap, DROP TABLE rollup_seen_copy, fails on a foreign key held by another table, after the table was dropped and the new one renamed.
-  (r as unknown as { db: Database }).db.run("PRAGMA foreign_keys = ON");
+  (r as unknown as { copyConnection(): Database }).copyConnection().run("PRAGMA foreign_keys = ON");
   const raw = new Database(join(f.dir, "hub.db"));
   raw.run("CREATE TABLE inject_child (id INTEGER REFERENCES rollup_seen_copy(id))"); raw.run("INSERT INTO inject_child VALUES (1)");
   expect(() => r.poll()).not.toThrow();
