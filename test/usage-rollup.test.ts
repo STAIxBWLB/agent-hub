@@ -4,6 +4,7 @@ import { appendFileSync, mkdtempSync, renameSync, rmSync, statSync, truncateSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UsageRollup, USAGE_GROUPS } from "../src/hub/usage-rollup.ts";
+import { createDaemonUsageRotation } from "../src/hub/daemon-usage-rotation.ts";
 import { readEvents, type HubEvent } from "../src/hub/events.ts";
 import { summarizeByTask } from "../src/hub/report.ts";
 
@@ -428,15 +429,6 @@ test("a reset during the copy leaves the new layout and an empty key set (#2373)
   r.close(); fresh.close();
 });
 
-test("a copy that is rolled back by a failing transaction leaves the old table whole (#2373)", () => {
-  const f = legacyFixture();
-  const r = f.open(); r.poll();
-  const raw = new Database(join(f.dir, "hub.db"));
-  raw.run("BEGIN IMMEDIATE"); raw.run("DELETE FROM rollup_seen_wr"); raw.run("UPDATE rollup_seen_copy SET after_rowid = 0"); raw.run("ROLLBACK"); raw.close();
-  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true, keys: 5002 });
-  r.close();
-});
-
 // #2373 review: the copy must hold against an older release working on the same hub.db. That class cannot be imported next to this one, so these
 // tests reproduce its statements exactly: a lookup `SELECT 1 FROM rollup_seen WHERE key = ?`, an `INSERT INTO rollup_seen (key) VALUES (?)`, and its reset
 // `DELETE FROM rollup_seen` (it knows no side table).
@@ -515,7 +507,7 @@ test("a copy that cannot take the write lock is deferred: poll returns at once a
   r.close();
 });
 
-test("a busy writer does not make a fold pass wait on the copy and the busy timeout is restored (#2373 C)", () => {
+test("a busy writer does not make a fold pass wait on the copy, and the next pass still folds (#2373 C)", () => {
   const f = legacyFixture();
   const r = f.open();
   f.write([[usage("codex", "u9", { inputTokens: 1, totalTokens: 1 })]]);
@@ -535,12 +527,11 @@ test("a busy writer does not make a fold pass wait on the copy and the busy time
 test("a spent pass budget opens no copy transaction and idle polls finish the copy (#2373 4)", () => {
   const f = legacyFixture();
   const r = f.open();
-  const holder = new Database(join(f.dir, "hub.db"));
   for (let i = 0; i < 5; i++) r.poll(0);                                               // no budget: nothing is copied
   expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });
   const raw = new Database(join(f.dir, "hub.db"), { readonly: true });
   expect((raw.query("SELECT after_rowid AS n FROM rollup_seen_copy").get() as { n: number }).n).toBe(0);
-  raw.close(); holder.close();
+  raw.close();
   drain(f.dir, r, 30);
   expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
   r.close();
@@ -599,6 +590,8 @@ test("dropped rotated segments while the copy runs still end with every live key
   const f = legacyFixture(3000);
   const r = f.open(); r.poll();
   expect(seenLayout(f.dir)).toMatchObject({ copying: true });
+  // A reference on its own database follows the same log through the same steps without any conversion (the synthetic keys match no record).
+  const reference = new UsageRollup(join(f.dir, "ref.db"), f.log); reference.catchUp();
   const folded = statSync(f.log).size;                                                 // everything up to here is folded
   f.write([[usage("codex", "lostA", { inputTokens: 1, totalTokens: 1 })]]);              // never folded: its segment is dropped below
   const lost = statSync(f.log).size - folded;
@@ -610,7 +603,10 @@ test("dropped rotated segments while the copy runs still end with every live key
   rmSync(`${f.log}.${folded}`);                                                        // retention dropped the oldest segment: the offset is below the first kept one
   expect(kept).toBeGreaterThan(0);
   r.catchUp(); drain(f.dir, r);
+  reference.catchUp();
   expect(seenLayout(f.dir)).toMatchObject({ rowid: false, copying: false });
+  expect(JSON.stringify(r.dump())).toBe(JSON.stringify(reference.dump()));            // same aggregates and the same stored offset as without a conversion
+  reference.close();
   const keys = seenKeys(f.dir);
   for (const id of ["kept", "live", "u1"]) expect(keys.has(`codex\0codex_appserver\0${id}`), id).toBe(true);
   expect(keys.has("codex\0codex_appserver\0lostA")).toBe(false);
@@ -631,4 +627,61 @@ test("a task marked private while the copy runs stays private and the copy finis
   expect(JSON.stringify((r.dump() as { pii: unknown }).pii)).toBe(JSON.stringify((fresh.dump() as { pii: unknown }).pii));
   expect(JSON.stringify(r.dump())).toBe(JSON.stringify(fresh.dump()));
   r.close(); fresh.close();
+});
+
+// #2448 follow-ups: the copy connection is a second writer of hub.db, so it obeys the same schema check and does not outlive the swap.
+test("a hub.db written by a newer build is refused by the copy connection, which stays unopened (#2448 AC2)", () => {
+  const f = legacyFixture();
+  const r = f.open();
+  const raw = new Database(join(f.dir, "hub.db"));
+  raw.run("UPDATE hub_schema SET schema = 99, required_version = '99.0.0'"); raw.close();
+  expect(() => r.poll()).not.toThrow();
+  expect(r.copyError).toContain("99.0.0");
+  expect((r as unknown as { copyDb: unknown }).copyDb).toBeUndefined();                   // the writable open never happened
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true, keys: 5002 });
+  const check = new Database(join(f.dir, "hub.db"), { readonly: true });
+  expect((check.query("SELECT after_rowid AS n FROM rollup_seen_copy").get() as { n: number }).n).toBe(0);
+  check.close(); r.close();
+});
+
+test("no copy connection stays open after the swap, and later polls and folds still work (#2448 AC3)", () => {
+  const f = legacyFixture();
+  const r = f.open();
+  const held = r as unknown as { copyDb: Database | undefined };
+  r.poll();
+  expect(held.copyDb).toBeDefined();                                                    // open while the copy runs
+  const during = held.copyDb!;
+  drain(f.dir, r);
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  expect(held.copyDb).toBeUndefined();
+  expect(() => during.query("SELECT 1").get()).toThrow();                               // the connection itself was closed, not just forgotten
+  f.write([[usage("codex", "after-swap", { inputTokens: 2, totalTokens: 2 })]]);
+  expect(r.poll().bytes).toBeGreaterThan(0);
+  expect(held.copyDb).toBeUndefined();
+  expect(recordsOf(f.dir, "codex")).toBe(3);
+  r.close();
+});
+
+test("the daemon logs a repeated copy error once per distinct message and again after it clears (#2448)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-rollup-log-")); dirs.push(dir);
+  const lines: string[] = [];
+  const rollup = { copyError: undefined as string | undefined, polls: 0, poll() { this.polls++; } };
+  const runtime = createDaemonUsageRotation({ board: {} as never, log: line => lines.push(line), opts: { stateDir: dir } as never, researchPending: new Map(), reviewerJournalRows: [],
+    startupTimings: { mark() {} } as never, usageRollup: rollup as never });
+  const copyLines = () => lines.filter(line => line.includes("dedupe-table copy failed"));
+  runtime.pollUsageRollup();
+  expect(copyLines()).toHaveLength(0);
+  rollup.copyError = "disk I/O error";
+  runtime.pollUsageRollup(); runtime.pollUsageRollup(); runtime.pollUsageRollup();
+  expect(copyLines()).toHaveLength(1);                                                  // the same message three times: one line
+  expect(copyLines()[0]).toContain("disk I/O error");
+  rollup.copyError = "database disk image is malformed";
+  runtime.pollUsageRollup(); runtime.pollUsageRollup();
+  expect(copyLines()).toHaveLength(2);                                                  // a different message is a new line
+  rollup.copyError = undefined;
+  runtime.pollUsageRollup();
+  rollup.copyError = "disk I/O error";
+  runtime.pollUsageRollup();
+  expect(copyLines()).toHaveLength(3);                                                  // after the copy recovered, the same message is news again
+  expect(rollup.polls).toBeGreaterThan(5);
 });

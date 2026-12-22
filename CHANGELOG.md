@@ -11,6 +11,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Full development checks now run four test suites on Linux and two elsewhere by default. An explicit serial run stops before testing when the recorded suite time exceeds the default backstop. Document the one same-head rerun allowed for test-only local failures (hub task 1715, Refs #2434).
 - `ahub status` (verbose and `--json`) now shows a Jcode peer's recovery readiness before a restart: a read-only prediction from the same refusal the recovery planner applies, so a connected, locally trusted Jcode reads `blocked` at any version and never gains a recovery claim through trust. It names distinct next steps for a crash and for a planned restart, and shows no session id, path or work. `docs/operations.md` documents the manual handoff and the outstanding native proof under #1143 (hub task 1621, Refs #2272).
 - Pi 1.11.0 is verified for the model-free extension load, RPC session identity and managed tool receipt path (Refs #888).
+- The usage roll-up's dedupe-table copy now checks hub.db's schema before it opens its own writer, so a database written by a newer build is refused with the usual message instead of being written to. It closes that connection once the swap is done. A repeated copy failure is logged once per distinct message (Refs #2448).
 
 ## 0.69.0
 

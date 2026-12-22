@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
-import { openHubDatabase } from "./db-schema.ts";
-import { HUB_DB_BUSY_TIMEOUT_MS } from "./db-timeout.ts";
+import { assertHubDbCompatible, openHubDatabase } from "./db-schema.ts";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { segmentsOf, streamEnd } from "./log-rotation.ts";
 
@@ -146,15 +145,26 @@ export class UsageRollup {
       const db = this.copyConnection();
       db.transaction(() => this.copySlice(deadline, db)).immediate();
       this.lastCopyError = undefined;
+      if (!this.seenMigrating(db)) this.closeCopyConnection();            // the swap is done: nothing else needs this writer
     } catch (error) {
       const message = (error as Error).message ?? String(error);
       if ((error as { code?: string }).code !== "SQLITE_BUSY" && !/database is locked|SQLITE_BUSY/i.test(message)) this.lastCopyError = message;
     }
   }
 
-  /** The copy's own connection to hub.db, opened on first use: the main connection (and its migrations) already ran, and this one only waits a moment for the lock. */
+  private closeCopyConnection(): void {
+    const db = this.copyDb;
+    this.copyDb = undefined;
+    try { db?.close(); } catch { /* already closed */ }
+  }
+
+  /**
+   * The copy's own connection to hub.db, opened on first use and closed once the swap is done. The main connection and its migrations already ran, and
+   * this one only waits a moment for the lock. Every writer of hub.db checks the file's schema first, so a database written by a newer build is refused here.
+   */
   private copyConnection(): Database {
     if (!this.copyDb) {
+      assertHubDbCompatible(this.dbPath);
       const db = new Database(this.dbPath, { readwrite: true });
       db.run(`PRAGMA busy_timeout = ${USAGE_COPY_BUSY_TIMEOUT_MS}`);
       this.copyDb = db;
