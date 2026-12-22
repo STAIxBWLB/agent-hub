@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- `scripts/check.sh --changed` now follows a changed module no test names through literal static imports and re-exports to the tests that reach it, instead of running the whole suite. A computed or unresolvable `import()`/`require()` anywhere (only a bare package or scheme prefix is bounded), an escaped specifier, a module no test reaches or a non-code file still selects everything, even when a static test also reaches the module. `node scripts/changed-tests.mjs --explain` prints why each changed file was selected (hub task 1707, Refs #2400).
+- `scripts/check.sh --changed` now follows a changed module no test names through literal static imports and re-exports to the tests that reach it, instead of running the whole suite. A computed or unresolvable `import()`/`require()` anywhere (only a bare package name prefix is bounded), an escaped specifier, a module no test reaches or a non-code file still selects everything, even when a static test also reaches the module. `node scripts/changed-tests.mjs --explain` prints why each changed file was selected (hub task 1707, Refs #2400).
 
 ## 0.69.0
 

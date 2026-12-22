@@ -129,7 +129,7 @@ test("#2400 a dynamic import that could name the changed module selects ALL, eve
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
 
-test("#2400 dynamic import bounds: a fully computed or unresolvable specifier selects ALL, only a bare package or scheme prefix is bounded", () => {
+test("#2400 dynamic import bounds: a fully computed or unresolvable specifier selects ALL, only a bare package name is bounded", () => {
   const base = { ...STATIC_FILES };
   const cases: [string, string, "ALL" | string[]][] = [
     ["variable", "export const load = (name: string) => import(name);\n", "ALL"],
@@ -137,7 +137,9 @@ test("#2400 dynamic import bounds: a fully computed or unresolvable specifier se
     ["absolute prefix", "export const load = (dir: string) => import(`/${dir}/x.ts`);\n", "ALL"],
     ["prefix over the changed directory", 'export const load = (n: string) => import("../../src/" + n);\n', "ALL"],
     ["relative prefix elsewhere can still climb out", 'export const load = (n: string) => import("../fixtures-elsewhere/" + n);\n', "ALL"],
-    ["package specifier", 'export const load = (n: string) => import("node:" + n);\n', ["test/chain.test.ts"]],
+    ["node scheme prefix", 'export const load = (n: string) => import("node:" + n);\n', "ALL"],
+    ["data scheme prefix", 'export const load = (n: string) => import("data:text/javascript," + n);\n', "ALL"],
+    ["bare package prefix", 'export const load = (n: string) => import("lodash/" + n);\n', ["test/chain.test.ts"]],
     ["file URL prefix", 'export const load = (n: string) => import("file:///repo/src/" + n);\n', "ALL"],
   ];
   for (const [name, text, expected] of cases) {

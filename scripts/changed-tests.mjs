@@ -156,11 +156,10 @@ function edges(source) {
 
 /** Could a dynamic edge written in `file` with literal `prefix` name the repo file `target` at runtime? Unknown means yes. */
 function mayReach(file, prefix, target) {
-  // A relative or absolute prefix can still climb out of its directory through the computed part (`"./x/" + "../../src/a.ts"`),
-  // so only a bare package or a `node:`/`bun:` style prefix is bounded: it names no repo file.
-  // A `file:` URL names a repository file too, so it is as unbounded as a path.
+  // Only a bare package name prefix (`"lodash/" + n`) is bounded. A relative or absolute path, any scheme (`node:`, `file:`,
+  // `data:`: none can be told from a repository file by its prefix) and an empty or missing prefix may all name a repo file.
   void file; void target;
-  return prefix === null || prefix === "" || prefix.startsWith("/") || prefix.startsWith(".") || /^file:/i.test(prefix);
+  return prefix === null || !/^[A-Za-z0-9_@-][\w.@-]*(\/[\w.@-]*)*$/.test(prefix);
 }
 
 /** One reverse module graph from module text: target candidate path to importing files, plus every dynamic edge. */
