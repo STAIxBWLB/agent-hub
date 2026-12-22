@@ -99,15 +99,15 @@ export function withoutComments(text) {
     while (i < text.length && text[i] !== "`") {
       if (text[i] === "\\") i += 2;
       else if (text[i] === "$" && text[i + 1] === "{") {
-        i += 2; let depth = 1;
-        while (i < text.length && depth > 0) {
+        i += 2; const braces = [true];
+        while (i < text.length && braces.length) {
           const c = text[i];
-          if (c === "{") depth += 1; else if (c === "}") depth -= 1;
+          if (c === "{") braces.push(true); else if (c === "}") braces.pop();
           else if (c === "'" || c === '"') { const save = out.length; if (!quoted(c)) return false; out.length = save; continue; }
           else if (c === "`") { const save = out.length; if (!template()) return false; out.length = save; continue; }
           i += 1;
         }
-        if (depth > 0) return false;
+        if (braces.length) return false;
       } else i += 1;
     }
     if (text[i] !== "`") return false;
