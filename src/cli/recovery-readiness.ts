@@ -1,5 +1,5 @@
 type Adapter = { session: { readiness?: (peer: never) => unknown } };
-type Instances = { catalog: { definitionOf(peer: string, instances: any): Adapter | undefined }; instances: unknown };
+type Instances = { catalog: { definitionOf(peer: string, instances: any): Adapter | undefined }; instances?: unknown };
 
 /**
  * #2272: attach each live peer's recovery readiness, read from the adapter the planner resolves for it (a declared instance such as
