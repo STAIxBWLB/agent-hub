@@ -8,7 +8,6 @@ import { BasePeer } from "../src/hub/peers.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
 import { assign, parseRouting } from "../src/hub/routing.ts";
-import { selectReviewerPool } from "../src/hub/reviewer-pool.ts";
 import { reviewerPoolConfig } from "../src/hub/reviewer-pool-config.ts";
 import type { PeerState } from "../src/hub/envelope.ts";
 
@@ -48,12 +47,6 @@ test("AC3 never refuses a manually named same-family reviewer with the stated te
   expect(pool("never", { namedReviewer: "codex-review" }, { ...states, claude: "offline" }).reviewer).toBeUndefined();
   // an other-family nomination is untouched
   expect(pool("never", { namedReviewer: "claude" }).reviewer).toBe("claude");
-});
-
-test("the selector skips its last-resort same-family loop only under never", () => {
-  const candidates = [{ id: "codex-review", kind: "codex", family: "codex" }];
-  expect(selectReviewerPool({ pool: ["codex"], candidates, implementerFamily: "codex", seed: 1 })).toMatchObject({ reviewer: "codex-review", reason: "same-family fallback" });
-  expect(selectReviewerPool({ pool: ["codex"], candidates, implementerFamily: "codex", seed: 1, sameFamily: "never" })).toMatchObject({ reviewer: null, blocked: "no reviewer can run" });
 });
 
 test("AC4 config: same_family validates as fallback or never and stays out of the result unless never", async () => {

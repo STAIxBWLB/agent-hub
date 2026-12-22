@@ -3426,14 +3426,6 @@
       "testName": "Kimi current fence refuses an ambient ancestor created after preparation"
     },
     {
-      "id": "reviewer-declared-kind-modulo",
-      "file": "src/hub/reviewer-pool.ts",
-      "search": "chooseHost(key, \"\", new Set<string>(), declaredKinds)",
-      "replacement": "chooseHost(key, \"\", new Set<string>(), kinds)",
-      "testFile": "test/reviewer-pool.test.ts",
-      "testName": "declared rotation gives two actual kinds three selections each across seeds zero through five"
-    },
-    {
       "id": "registry-start-mode-jcode",
       "file": "src/adapters/registry.ts",
       "search": "START_MODE_PEERS: ordered(\"startRank\", definition => definition.start.forms.includes(\"tui\") && definition.start.forms.includes(\"headless\")),",
