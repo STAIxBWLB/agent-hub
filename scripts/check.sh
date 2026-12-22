@@ -11,7 +11,7 @@ if [ "${1:-}" = "--changed" ]; then changed=1; changed_base=${2:-}; fi
 
 # #548: `AHUB_CHECK_SHARD=i/n` runs one slice of the full suite, balanced by the recorded per-file times in scripts/test-timings.json (bun test --shard --timings:
 # every file runs in exactly one shard). Shard 1 also runs the steps that must happen once per gate (docs, typecheck, roles, bundle, package); the others only install and test.
-# CI runs the macOS leg as shards; without the variable this is the whole gate, as before. It is the full suite's slice, never a changed-file selection.
+# Hosted CI sets the slice explicitly. A CI slice always uses the full suite's selection.
 shard="${AHUB_CHECK_SHARD:-}"
 if [ -n "$shard" ]; then
   case "$shard" in
@@ -25,7 +25,14 @@ fi
 # #2399: AHUB_CHECK_SHARDS=2..4 runs one full selection as that many concurrent bun shards inside this single admitted run: one heavy-job slot, one verdict,
 # and the split and weights CI already uses (Bun's --shard over scripts/test-timings.json). It never narrows to a changed-file subset (a subset stays a
 # subset, below), and it never combines with AHUB_CHECK_SHARD, which selects one slice of the suite rather than fanning the suite out.
-shards=${AHUB_CHECK_SHARDS:-1}
+explicit_shards=${AHUB_CHECK_SHARDS-}
+shards=${explicit_shards:-1}
+if [ -z "${AHUB_CHECK_SHARD+x}" ] && [ -z "${AHUB_CHECK_SHARDS+x}" ]; then
+  case "$(uname -s)" in
+    Linux) shards=4 ;;
+    *) shards=2 ;;
+  esac
+fi
 case "$shards" in
   1|2|3|4) ;;
   *) echo "check: AHUB_CHECK_SHARDS must be 1, 2, 3 or 4 (got '$shards')" >&2; exit 2 ;;
@@ -107,8 +114,20 @@ if [ "$changed" -eq 1 ]; then
 fi
 # A subset stays a subset (#2399 AC1): fanning out is for the full selection, whose split is the one the CI shards already use. A narrowed run stays serial.
 if [ "$shards" -gt 1 ] && [ ${#test_args[@]} -gt 0 ]; then
-  echo "check: AHUB_CHECK_SHARDS=$shards needs the full suite, not ${#test_args[@]} selected test files; running them serially" >&2
+  if [ -n "$explicit_shards" ]; then
+    echo "check: AHUB_CHECK_SHARDS=$shards needs the full suite, not ${#test_args[@]} selected test files; running them serially" >&2
+  fi
   shards=1
+fi
+
+# #2434: an explicit serial full run cannot finish under the default backstop when the recorded suite is already longer.
+hang_s=${AHUB_CHECK_HANG_S:-2700}
+if [ "$explicit_shards" = 1 ] && [ -z "$shard" ] && [ ${#test_args[@]} -eq 0 ] && [ -z "${AHUB_CHECK_HANG_S:-}" ]; then
+  recorded_s=$(node -p 'Math.ceil(Object.values(require("./scripts/test-timings.json").files).reduce((sum, ms) => sum + ms, 0) / 1000)') || { rc=$?; failed_line "step 'serial timing estimate' (exit $rc)"; exit "$rc"; }
+  if [ "$recorded_s" -gt "$hang_s" ]; then
+    echo "check: AHUB_CHECK_SHARDS=1 estimates ${recorded_s}s for the full suite, above AHUB_CHECK_HANG_S=${hang_s}s. Unset AHUB_CHECK_SHARDS or set AHUB_CHECK_HANG_S explicitly." >&2
+    exit 2
+  fi
 fi
 
 if [ -n "$shard" ] || [ "$shards" -gt 1 ]; then
@@ -157,9 +176,10 @@ if [ -n "$shard" ] || [ "$shards" -gt 1 ]; then
 fi
 # The shard is this script's own business and is already in $shard and test_args: the test runner and everything it spawns must not inherit it. A test that runs a scratch check.sh
 # (test/check-lock.test.ts copies process.env) would otherwise skip the shard-1-only steps it expects, and fail in any shard but 1 (a rebalance of the timings would turn the macOS gate red).
-# AHUB_CHECK_SHARDS goes the same way (#2399): a scratch check.sh spawned by a test must not fan itself out.
+# A scratch check.sh spawned by a test must explicitly inherit serial mode once full selections fan out by default (#2434).
 suites=$shards
-unset AHUB_CHECK_SHARD AHUB_CHECK_SHARDS
+unset AHUB_CHECK_SHARD
+export AHUB_CHECK_SHARDS=1
 
 tests=0
 # #610: the temp root is the OS per-user temp dir, never an inherited TMPDIR that may sit inside an agent's home.
@@ -270,12 +290,10 @@ start_suite() { # <slot> <count> [test args...]: one runner with its own filter,
   fi
   # A suite still printing test results is slow, not hung (hosted ubuntu runs of 14-17 minutes were cut at 1080 s while passing tests line
   # by line): the quiet bound (AHUB_CHECK_QUIET_S, 300 s without a result line or file header) is the hang detector and AHUB_CHECK_HANG_S the backstop.
-  # #1086: the backstop is sized from measured runs, not guessed. The full suite on the dgx02 Linux host takes 1487 s of test time (1519 s wall, two runs 1483 s and 1487 s
-  # at current main) and a `--changed` run that selects most of it 925 to 958 s, so the old 960 s default cut both while they were still passing tests (exit 143, quiet_for 1s).
-  # 2250 s was 1.5 times the longest full run, then healthy full runs on the remote host passed it and were ended at exit 143 while still printing passing results; the owner raised it to 2700 s (45 min) on 2026-11-19 (#1564).
+  # A healthy serial full run now takes about 4100 s of test time. The 2700 s default is a per-suite backstop with the default fan-out (#2434).
   # A hung run is still stopped by the quiet bound within AHUB_CHECK_QUIET_S, long before this one; hosted CI sets its own value per shard.
   # #2399: each suite of a local fan-out gets the same two bounds, on its own progress file: a shard that stops printing is the hung one, whatever the others are doing.
-  scripts/hang-watch.sh "${suite_bun[slot]}" "${AHUB_CHECK_HANG_S:-2700}" "${suite_progress[slot]}" "${AHUB_CHECK_QUIET_S:-300}" &
+  scripts/hang-watch.sh "${suite_bun[slot]}" "$hang_s" "${suite_progress[slot]}" "${AHUB_CHECK_QUIET_S:-300}" &
   suite_watch[slot]=$!
 }
 stop_suite() { # <slot>: let its runner finish, stop its watchdog and filter, then scan for the processes it leaked

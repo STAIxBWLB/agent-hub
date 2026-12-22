@@ -7,6 +7,7 @@ Read the relevant section before commits, PRs, review, task completion, merge or
 - Use `Refs #N` for mentions. In PR titles, bodies and commits, never put `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves` or `resolved` immediately before an issue reference unless the PR should close it. This includes negated phrases and cross-repository references. Write board references as `hub task N` throughout, including CHANGELOG. Cite the actual issue or PR.
 - For behavior visible to people or agents, add one bullet under `## Unreleased` in CHANGELOG.md with the change and issue reference. Keep review and merge instructions in the PR. For user-facing features also update `docs/dogfood.md` with local use and its metric. Docs-only, test-only and invisible refactors add neither. Check both in the diff before `hub_task_done`.
 - Keep keys unsupported by the latest published version out of this repository's .agenthub/ config. Test them from fixtures until the release PR.
+- For a failed local full gate, follow the [same-head rerun rule](tests.md#tests) before recording the local result.
 
 ## Draft and review
 
