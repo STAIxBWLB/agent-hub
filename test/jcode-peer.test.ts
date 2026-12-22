@@ -808,9 +808,9 @@ test("Jcode recovery readiness mirrors the planner's refusal for every identity 
   const instance = jcode.readiness!({ id: "jcode-local", state: "idle" } as never);
   expect(instance.planned).toContain("ahub queue list --peer jcode-local");
   expect(instance.planned).toContain("ahub stop jcode-local");
-  const { projectRecoveryReadiness } = await import("../src/cli/commands/status.ts");
+  const { projectRecoveryReadiness } = await import("../src/cli/recovery-readiness.ts");
   const peers: Record<string, any> = { jcode: { state: "idle" }, "jcode-local": { state: "busy" }, stopped: { state: "offline" }, claude: { state: "idle" } };
-  projectRecoveryReadiness(peers, id => (id === "claude" ? definitionOf("claude") : id === "stopped" ? definitionOf("jcode") : definitionOf("jcode")));
+  projectRecoveryReadiness(peers, id => (id === "claude" ? definitionOf("claude") : definitionOf("jcode")), () => { throw new Error("no instances"); });
   expect(peers.jcode.recoveryReadiness.state).toBe("blocked");
   expect(peers["jcode-local"].recoveryReadiness.planned).toContain("ahub stop jcode-local");
   expect(peers.stopped.recoveryReadiness).toBeUndefined();
