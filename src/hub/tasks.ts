@@ -8035,8 +8035,11 @@ export class Tasks {
     const task = this.need(input.task, false, true);
     if (this.isPii(task)) throw new PreEffectToolRefusal("a [pii] task takes a person verdict through hub_review");
     if (task.state !== "in_review") throw new PreEffectToolRefusal(`task #${task.id} is ${task.state}, not in_review; read it with hub_task_show before any verdict`);
+    // A direct round-stop rejection can predate PR binding. Ledger reads always supply taskCreated, even without a PR.
+    const unboundStop = input.verdict === "changes_requested" && input.rounds?.latched && input.taskCreated === undefined
+      && input.repository === undefined && input.root === undefined && input.pr === undefined;
     if (input.taskCreated !== undefined && task.created !== input.taskCreated || input.repository !== undefined && task.sdlc?.repo !== input.repository
-      || task.sdlc?.pr !== input.pr || this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s task incarnation, repository, PR or head changed while the AREV ledger was read; the hub retries on its next pass. Check the task with hub_task_show`);
+      || (!unboundStop && task.sdlc?.pr !== input.pr) || this.reviewHead(task) !== input.head) throw new PreEffectToolRefusal(`task #${task.id}'s task incarnation, repository, PR or head changed while the AREV ledger was read; the hub retries on its next pass. Check the task with hub_task_show`);
     if (input.verdict === "carried") {
       const ids = [...new Set(input.carriedIds ?? [])].sort();
       if (input.gateOk !== false || input.recordedVerdict !== "approved" || !ids.length || ids.length !== (input.carriedIds ?? []).length
