@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { appendFileSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UsageRollup, USAGE_GROUPS } from "../src/hub/usage-rollup.ts";
@@ -347,4 +347,288 @@ test("catchUp with a time budget says when the roll-up is still behind the log, 
   expect(r.query({ by: "peer" }).rows[0]!.counted.value).toBe(1600);
   expect(r.catchUp(0)).toBe(true);                                                          // nothing left to fold: not behind
   r.close();
+});
+
+// #2373: `rollup_seen` is a WITHOUT ROWID table. A database from before keeps its rowid table until a bounded, atomic copy has moved every key.
+const recordsOf = (dir: string, peer: string) => {
+  const raw = new Database(join(dir, "hub.db"), { readonly: true });
+  try { return (raw.query("SELECT COALESCE(SUM(records), 0) AS n FROM usage_rollup WHERE peer = ?").get(peer) as { n: number }).n; } finally { raw.close(); }
+};
+const seenLayout = (dir: string) => {
+  const raw = new Database(join(dir, "hub.db"), { readonly: true });
+  try {
+    const tables = (raw.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(row => row.name);
+    const sql = (raw.query("SELECT sql FROM sqlite_master WHERE name = 'rollup_seen'").get() as { sql: string }).sql;
+    return { rowid: !/WITHOUT\s+ROWID/i.test(sql), copying: tables.includes("rollup_seen_copy") || tables.includes("rollup_seen_wr"), keys: (raw.query("SELECT COUNT(*) AS n FROM rollup_seen").get() as { n: number }).n };
+  } finally { raw.close(); }
+};
+/** A hub.db as an older release left it: the same rows, `rollup_seen` as a rowid table, plus `extra` synthetic keys. */
+function legacyFixture(extra = 5000) {
+  const f = fixture();
+  f.write([[usage("codex", "u1", { inputTokens: 100, totalTokens: 100 })], [usage("codex", "u2", { inputTokens: 50, totalTokens: 50 })], [tokens("codex", 7)]]);
+  const first = f.open(); first.catchUp(); first.close();
+  const raw = new Database(join(f.dir, "hub.db"));
+  raw.run("CREATE TABLE rollup_seen_legacy (key TEXT PRIMARY KEY)");
+  raw.run("INSERT INTO rollup_seen_legacy SELECT key FROM rollup_seen");
+  raw.run("DROP TABLE rollup_seen"); raw.run("ALTER TABLE rollup_seen_legacy RENAME TO rollup_seen");
+  const insert = raw.prepare("INSERT INTO rollup_seen (key) VALUES (?)");
+  raw.transaction(() => { for (let i = 0; i < extra; i++) insert.run(`peer${i}\0src\0id${i}`); })();
+  raw.close();
+  return f;
+}
+
+test("a new database creates rollup_seen WITHOUT ROWID and a reopen copies nothing (#2373)", () => {
+  const f = fixture(); f.write([[usage("codex", "u1", { inputTokens: 5, totalTokens: 5 })]]);
+  const r = f.open(); r.catchUp(); r.close();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 1 });
+  const again = f.open(); again.poll(); again.close();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 1 });
+});
+
+test("an old rowid rollup_seen is copied a slice per pass and swapped atomically, counting every replay once (#2373)", () => {
+  const f = legacyFixture();
+  const before = seenLayout(f.dir);
+  expect(before).toMatchObject({ rowid: true, keys: 5002 });
+  const r = f.open();
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });          // the copy has begun and nothing is swapped yet
+  // While copying, a replay of a record whose key is only in the old table is not counted again, and a key differing only after a NUL is a new record.
+  f.write([[usage("codex", "u1", { inputTokens: 9999, totalTokens: 9999 })], [usage("codex", "u1\0", { inputTokens: 1, totalTokens: 1 })], [usage("peer0", "id0", { inputTokens: 3 }, undefined, { source: "src" })]]);
+  r.poll();
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });          // one slice of 2000 keys cannot finish 5,002
+  for (let i = 0; i < 20 && seenLayout(f.dir).copying; i++) r.poll();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 + 1 });  // u1\0 is the only new key; the replays were already known
+  expect(recordsOf(f.dir, "codex")).toBe(3);                                      // u1, u2 and u1\0: the u1 replay is not counted again
+  expect(recordsOf(f.dir, "peer0")).toBe(0);                                      // peer0/src/id0 was only in the old table, and is still known
+  r.close();
+});
+
+test("an interrupted copy resumes on reopen and two openers finish it once (#2373)", () => {
+  const f = legacyFixture();
+  const a = f.open(); a.poll(); a.close();                                          // crashes after one slice
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });
+  const b = f.open(), c = f.open();                                                 // two openers on a copy in progress
+  for (let i = 0; i < 30 && seenLayout(f.dir).copying; i++) { b.poll(); c.poll(); }
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  f.write([[usage("codex", "u1", { inputTokens: 9999, totalTokens: 9999 })]]); b.catchUp(); c.catchUp();
+  expect(recordsOf(f.dir, "codex")).toBe(2);
+  b.close(); c.close();
+  const reopened = f.open(); reopened.poll(); reopened.close();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+});
+
+test("a reset during the copy leaves the new layout and an empty key set (#2373)", () => {
+  const f = legacyFixture();
+  const r = f.open(); r.poll();
+  expect(seenLayout(f.dir)).toMatchObject({ copying: true });
+  r.rebuild();
+  for (let i = 0; i < 5 && seenLayout(f.dir).copying; i++) r.poll();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 2 });
+  const fresh = new UsageRollup(join(f.dir, "ref.db"), f.log); fresh.catchUp();
+  expect(JSON.stringify(r.dump())).toBe(JSON.stringify(fresh.dump()));
+  r.close(); fresh.close();
+});
+
+test("a copy that is rolled back by a failing transaction leaves the old table whole (#2373)", () => {
+  const f = legacyFixture();
+  const r = f.open(); r.poll();
+  const raw = new Database(join(f.dir, "hub.db"));
+  raw.run("BEGIN IMMEDIATE"); raw.run("DELETE FROM rollup_seen_wr"); raw.run("UPDATE rollup_seen_copy SET after_rowid = 0"); raw.run("ROLLBACK"); raw.close();
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true, keys: 5002 });
+  r.close();
+});
+
+// #2373 review: the copy must hold against an older release working on the same hub.db. That class cannot be imported next to this one, so these
+// tests reproduce its statements exactly: a lookup `SELECT 1 FROM rollup_seen WHERE key = ?`, an `INSERT INTO rollup_seen (key) VALUES (?)`, and its reset
+// `DELETE FROM rollup_seen` (it knows no side table).
+const olderRelease = (dir: string) => {
+  const raw = new Database(join(dir, "hub.db"));
+  raw.run("PRAGMA busy_timeout = 3000");
+  return {
+    knows: (key: string) => !!raw.query("SELECT 1 FROM rollup_seen WHERE key = ?").get(key),
+    fold: (key: string) => { if (raw.query("SELECT 1 FROM rollup_seen WHERE key = ?").get(key)) return false; raw.run("INSERT INTO rollup_seen (key) VALUES (?)", [key]); return true; },
+    reset: () => raw.run("DELETE FROM rollup_seen"),
+    raw,
+  };
+};
+const drain = (dir: string, r: UsageRollup, max = 40) => { for (let i = 0; i < max && seenLayout(dir).copying; i++) r.poll(); };
+const seenKeys = (dir: string) => {
+  const raw = new Database(join(dir, "hub.db"), { readonly: true });
+  try { return new Set((raw.query("SELECT key FROM rollup_seen").all() as { key: string }[]).map(row => row.key)); } finally { raw.close(); }
+};
+
+test("a key folded while the copy runs is known to an older release, which then counts no replay of it (#2373 A)", () => {
+  const f = legacyFixture();
+  const r = f.open(); r.poll();
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });
+  f.write([[usage("codex", "during", { inputTokens: 4, totalTokens: 4 })]]);
+  r.poll();
+  const older = olderRelease(f.dir);
+  expect(older.knows("codex\0codex_appserver\0during")).toBe(true);                    // it was folded into the table the older release reads
+  expect(older.fold("codex\0codex_appserver\0during")).toBe(false);                    // so its replay is not counted
+  older.raw.close();
+  drain(f.dir, r);
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 + 1 });
+  expect(seenKeys(f.dir).has("codex\0codex_appserver\0during")).toBe(true);
+  expect(recordsOf(f.dir, "codex")).toBe(3);
+  r.close();
+});
+
+test("an older release's reset and refill mid-copy never loses a live key or keeps a stale one through the swap (#2373 B)", () => {
+  const f = legacyFixture();
+  const r = f.open(); r.poll();
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });
+  const older = olderRelease(f.dir);
+  older.reset();
+  const live = Array.from({ length: 3000 }, (_, i) => `live${i}\0src\0id${i}`);
+  older.raw.transaction(() => { for (const key of live) older.fold(key); })();
+  older.raw.close();
+  drain(f.dir, r);
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: false, copying: false, keys: 3000 });
+  const keys = seenKeys(f.dir);
+  expect(live.every(key => keys.has(key))).toBe(true);
+  expect(keys.has("peer0\0src\0id0")).toBe(false);                                     // a key from before the reset is gone
+  r.close();
+});
+
+test("an older release's reset that is not refilled leaves an empty key set after the swap (#2373 B)", () => {
+  const f = legacyFixture();
+  const r = f.open(); r.poll();
+  const older = olderRelease(f.dir); older.reset(); older.raw.close();
+  drain(f.dir, r);
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 0 });
+  r.close();
+});
+
+test("a copy that cannot take the write lock is deferred: poll returns at once and a later poll finishes it (#2373 C)", () => {
+  const f = legacyFixture();
+  const r = f.open();
+  const holder = new Database(join(f.dir, "hub.db"));
+  holder.run("BEGIN IMMEDIATE");
+  const started = performance.now();
+  expect(r.poll()).toEqual({ bytes: 0, done: true });                                  // nothing to fold, so exactly main's result
+  expect(performance.now() - started).toBeLessThan(500);                               // not the 3 s busy timeout
+  expect(r.copyError).toBeUndefined();                                                 // a lock held elsewhere is a deferral, not a failure
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });
+  holder.run("ROLLBACK"); holder.close();
+  drain(f.dir, r);
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  r.close();
+});
+
+test("a busy writer does not make a fold pass wait on the copy and the busy timeout is restored (#2373 C)", () => {
+  const f = legacyFixture();
+  const r = f.open();
+  f.write([[usage("codex", "u9", { inputTokens: 1, totalTokens: 1 })]]);
+  expect(r.poll().bytes).toBeGreaterThan(0);                                           // folds, then copies a slice
+  const holder = new Database(join(f.dir, "hub.db")); holder.run("BEGIN IMMEDIATE");
+  const started = performance.now();
+  r.poll();
+  expect(performance.now() - started).toBeLessThan(500);
+  holder.run("ROLLBACK"); holder.close();
+  f.write([[usage("codex", "u10", { inputTokens: 1, totalTokens: 1 })]]);
+  expect(r.poll().bytes).toBeGreaterThan(0);                                           // the next pass still folds with the normal busy wait
+  drain(f.dir, r);
+  expect(recordsOf(f.dir, "codex")).toBe(4);
+  r.close();
+});
+
+test("a spent pass budget opens no copy transaction and idle polls finish the copy (#2373 4)", () => {
+  const f = legacyFixture();
+  const r = f.open();
+  const holder = new Database(join(f.dir, "hub.db"));
+  for (let i = 0; i < 5; i++) r.poll(0);                                               // no budget: nothing is copied
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });
+  const raw = new Database(join(f.dir, "hub.db"), { readonly: true });
+  expect((raw.query("SELECT after_rowid AS n FROM rollup_seen_copy").get() as { n: number }).n).toBe(0);
+  raw.close(); holder.close();
+  drain(f.dir, r, 30);
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  r.close();
+});
+
+test("the loser of a swap returns normally and the layout is swapped once (#2373 3)", () => {
+  const f = legacyFixture();
+  const a = f.open(), b = f.open();
+  a.poll();
+  const stale = a as unknown as { copySlice(deadline: number): void };
+  drain(f.dir, b);                                                                     // b finishes the copy and the swap while a still believes it is copying
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  expect(() => stale.copySlice(Number.POSITIVE_INFINITY)).not.toThrow();               // a's slice rechecks inside its write transaction and does nothing
+  expect(() => a.poll()).not.toThrow();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  a.close(); b.close();
+});
+
+test("a failure inside the real copy rolls the slice back, is reported, and a later poll retries (#2373 crash)", () => {
+  const f = legacyFixture();
+  const r = f.open();
+  const raw = new Database(join(f.dir, "hub.db"));
+  raw.run("CREATE TRIGGER inject_copy BEFORE INSERT ON rollup_seen_wr BEGIN SELECT RAISE(ABORT, 'injected copy failure'); END");
+  expect(() => r.poll()).not.toThrow();
+  expect(r.copyError).toContain("injected copy failure");
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true, keys: 5002 });
+  const check = new Database(join(f.dir, "hub.db"), { readonly: true });
+  expect((check.query("SELECT after_rowid AS n FROM rollup_seen_copy").get() as { n: number }).n).toBe(0);
+  check.close();
+  raw.run("DROP TRIGGER inject_copy"); raw.close();
+  drain(f.dir, r);
+  expect(r.copyError).toBeUndefined();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  r.close();
+});
+
+test("a failure inside the real swap leaves the old table whole and a later poll swaps (#2373 crash)", () => {
+  const f = legacyFixture(1000);
+  const r = f.open();
+  for (let i = 0; i < 10 && !(() => { const c = new Database(join(f.dir, "hub.db"), { readonly: true }); try { return (c.query("SELECT after_rowid AS n FROM rollup_seen_copy").get() as { n: number }).n >= 1002; } finally { c.close(); } })(); i++) r.poll();
+  // The last statement of the swap, DROP TABLE rollup_seen_copy, fails on a foreign key held by another table, after the table was dropped and the new one renamed.
+  (r as unknown as { copyConnection(): Database }).copyConnection().run("PRAGMA foreign_keys = ON");
+  const raw = new Database(join(f.dir, "hub.db"));
+  raw.run("CREATE TABLE inject_child (id INTEGER REFERENCES rollup_seen_copy(id))"); raw.run("INSERT INTO inject_child VALUES (1)");
+  expect(() => r.poll()).not.toThrow();
+  expect(r.copyError).toContain("FOREIGN KEY");
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true, keys: 1002 });   // the DROP and the RENAME were rolled back with it
+  raw.run("DROP TABLE inject_child"); raw.close();
+  drain(f.dir, r);
+  expect(r.copyError).toBeUndefined();
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 1002 });
+  r.close();
+});
+
+test("dropped rotated segments while the copy runs still end with every live key (#2373 rotation)", () => {
+  const f = legacyFixture(3000);
+  const r = f.open(); r.poll();
+  expect(seenLayout(f.dir)).toMatchObject({ copying: true });
+  const folded = statSync(f.log).size;                                                 // everything up to here is folded
+  f.write([[usage("codex", "lostA", { inputTokens: 1, totalTokens: 1 })]]);              // never folded: its segment is dropped below
+  const lost = statSync(f.log).size - folded;
+  renameSync(f.log, `${f.log}.${folded}`);
+  f.write([[usage("codex", "kept", { inputTokens: 2, totalTokens: 2 })]]);
+  const kept = statSync(f.log).size;
+  renameSync(f.log, `${f.log}.${folded + lost}`);
+  f.write([[usage("codex", "live", { inputTokens: 3, totalTokens: 3 })]]);
+  rmSync(`${f.log}.${folded}`);                                                        // retention dropped the oldest segment: the offset is below the first kept one
+  expect(kept).toBeGreaterThan(0);
+  r.catchUp(); drain(f.dir, r);
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: false, copying: false });
+  const keys = seenKeys(f.dir);
+  for (const id of ["kept", "live", "u1"]) expect(keys.has(`codex\0codex_appserver\0${id}`), id).toBe(true);
+  expect(keys.has("codex\0codex_appserver\0lostA")).toBe(false);
+  expect(keys.has("peer0\0src\0id0")).toBe(true);
+  r.close();
+});
+
+test("a task marked private while the copy runs stays private and the copy finishes (#2373 private mark)", () => {
+  const f = legacyFixture(3000);
+  const r = f.open(); r.poll();
+  f.write([[tokens("codex", 9, 5)], [task(5, "in_progress", { pii: true })], [usage("codex", "priv", { inputTokens: 3, totalTokens: 3 }, 5)]]);
+  r.catchUp();
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true });
+  drain(f.dir, r);
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: false, copying: false });
+  expect(seenKeys(f.dir).has("codex\0codex_appserver\0priv")).toBe(true);
+  const fresh = new UsageRollup(join(f.dir, "ref.db"), f.log); fresh.catchUp();
+  expect(JSON.stringify((r.dump() as { pii: unknown }).pii)).toBe(JSON.stringify((fresh.dump() as { pii: unknown }).pii));
+  expect(JSON.stringify(r.dump())).toBe(JSON.stringify(fresh.dump()));
+  r.close(); fresh.close();
 });

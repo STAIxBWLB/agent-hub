@@ -1,5 +1,6 @@
-import type { Database } from "./db-schema.ts";
+import { Database } from "bun:sqlite";
 import { openHubDatabase } from "./db-schema.ts";
+import { HUB_DB_BUSY_TIMEOUT_MS } from "./db-timeout.ts";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { segmentsOf, streamEnd } from "./log-rotation.ts";
 
@@ -31,7 +32,11 @@ export interface Counter { value: number | null; source: UsageSource }
 
 const KINDS = ["input", "output", "cache_read", "cache_write", "reasoning", "total"] as const;
 type Kind = typeof KINDS[number];
+/** The copy takes the write lock on its own connection that waits this long at most, so a lock held elsewhere defers a slice instead of stalling a pass (#2373). */
+const USAGE_COPY_BUSY_TIMEOUT_MS = 1;
 export const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
+/** Keys copied per pass slice while an old rowid `rollup_seen` is converted (#2373). */
+const SEEN_COPY_BATCH = 2000;
 /** No event line is this long; a longer one is corrupt and is skipped so it cannot stall the fold. */
 const MAX_LINE_BYTES = 4 * 1024 * 1024;
 const NO_TASK = 0;
@@ -76,8 +81,10 @@ const counter = (value: number | null, n: number, source: UsageSource = "native"
 export class UsageRollup {
   private readonly db: Database;
   private closed = false;
+  private lastCopyError: string | undefined;
+  private copyDb: Database | undefined;
 
-  constructor(dbPath: string, private readonly eventsFile: string, private readonly opts: { maxBytesPerPass?: number } = {}) {
+  constructor(private readonly dbPath: string, private readonly eventsFile: string, private readonly opts: { maxBytesPerPass?: number } = {}) {
     this.db = openHubDatabase(dbPath, { create: true });
     const counters = KINDS.map(kind => `${kind} INTEGER NOT NULL DEFAULT 0, ${kind}_n INTEGER NOT NULL DEFAULT 0`).join(", ");
     this.db.run(`CREATE TABLE IF NOT EXISTS usage_rollup (day TEXT NOT NULL, peer TEXT NOT NULL, model TEXT NOT NULL, source TEXT NOT NULL, task INTEGER NOT NULL,
@@ -90,11 +97,95 @@ export class UsageRollup {
     this.db.run(`CREATE TABLE IF NOT EXISTS usage_points (hour TEXT NOT NULL, peer TEXT NOT NULL, code TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0,
       records INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hour, peer, code))`);
     this.db.run(`CREATE TABLE IF NOT EXISTS rollup_state (id INTEGER PRIMARY KEY CHECK (id = 1), byte_offset INTEGER NOT NULL, first_at TEXT)`);
-    this.db.run(`CREATE TABLE IF NOT EXISTS rollup_seen (key TEXT PRIMARY KEY)`);
+    // #2373: the dedupe key is stored once, in a WITHOUT ROWID table (a rowid table keeps it twice, in the table and in its unique autoindex).
+    // A database created before this keeps its rowid table until `migrateSeen` has copied it, a bounded slice per pass.
+    this.db.run(`CREATE TABLE IF NOT EXISTS rollup_seen (key TEXT PRIMARY KEY) WITHOUT ROWID`);
+    this.startSeenMigration();
     /** A task the log has marked private stays private for every later record, even one written before the mark. */
     this.db.run(`CREATE TABLE IF NOT EXISTS rollup_pii (task INTEGER PRIMARY KEY)`);
     this.db.run(`INSERT OR IGNORE INTO rollup_state (id, byte_offset) VALUES (1, 0)`);
   }
+
+  private seenIsRowid(): boolean {
+    const row = this.db.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'rollup_seen'").get() as { sql: string } | null;
+    return !!row && !/WITHOUT\s+ROWID/i.test(row.sql);
+  }
+
+  /** True while the old rowid table is being copied into `rollup_seen_wr`; the copy cursor table exists exactly then. */
+  private seenMigrating(db: Database = this.db): boolean {
+    return !!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rollup_seen_copy'").get();
+  }
+
+  /**
+   * Begin the copy of a rowid-layout `rollup_seen`. One writer wins the lock and the others see the cursor table, so two openers start it once; a
+   * database already in the new layout (or already copying) changes nothing, so reopening a migrated database copies nothing.
+   */
+  private startSeenMigration(): void {
+    if (!this.seenIsRowid() || this.seenMigrating()) return;
+    this.db.transaction(() => {
+      if (!this.seenIsRowid() || this.seenMigrating()) return;
+      this.db.run("CREATE TABLE IF NOT EXISTS rollup_seen_wr (key TEXT PRIMARY KEY) WITHOUT ROWID");
+      this.db.run("CREATE TABLE rollup_seen_copy (id INTEGER PRIMARY KEY CHECK (id = 1), after_rowid INTEGER NOT NULL, last_key TEXT)");
+      this.db.run("INSERT INTO rollup_seen_copy (id, after_rowid) VALUES (1, 0)");
+    }).immediate();
+  }
+
+  /**
+   * Copy one bounded slice of the old table, then, when none is left, swap the layouts in the same transaction. The old rowid table stays the only
+   * table the fold writes and looks up, so a release that does not know the copy keeps counting exactly as before, and a key folded while copying
+   * is simply a later rowid that the copy reaches. An older release's reset (it clears `rollup_seen` and knows nothing of the copy) is detected by
+   * the key stored at the cursor: if that rowid no longer holds it, the copied keys are stale and the copy starts over, inside the same locked
+   * transaction as the swap or the slice, so no stale key and no lost live key survives a swap.
+   *
+   * The copy never makes a pass wait: a spent budget opens no transaction, a lock held elsewhere defers the slice to a later poll (the write
+   * lock is tried with no busy wait), and any other failure rolls the slice back, is kept in `copyError` for the caller to report, and is retried.
+   */
+  private migrateSeen(deadline: number): void {
+    if (performance.now() >= deadline || !this.seenMigrating()) return;
+    try {
+      const db = this.copyConnection();
+      db.transaction(() => this.copySlice(deadline, db)).immediate();
+      this.lastCopyError = undefined;
+    } catch (error) {
+      const message = (error as Error).message ?? String(error);
+      if ((error as { code?: string }).code !== "SQLITE_BUSY" && !/database is locked|SQLITE_BUSY/i.test(message)) this.lastCopyError = message;
+    }
+  }
+
+  /** The copy's own connection to hub.db, opened on first use: the main connection (and its migrations) already ran, and this one only waits a moment for the lock. */
+  private copyConnection(): Database {
+    if (!this.copyDb) {
+      const db = new Database(this.dbPath, { readwrite: true });
+      db.run(`PRAGMA busy_timeout = ${USAGE_COPY_BUSY_TIMEOUT_MS}`);
+      this.copyDb = db;
+    }
+    return this.copyDb;
+  }
+
+  private copySlice(deadline: number, db: Database = this.db): void {
+    if (!this.seenMigrating(db)) return;                                  // read under the write lock: another opener finished the swap, so there is nothing to copy
+    const cursor = db.query("SELECT after_rowid, last_key FROM rollup_seen_copy WHERE id = 1").get() as { after_rowid: number; last_key: string | null } | null;
+    if (!cursor) return;
+    let after = cursor.after_rowid;
+    if (after > 0 && (db.query("SELECT key FROM rollup_seen WHERE rowid = ?").get(after) as { key: string } | null)?.key !== cursor.last_key) {
+      db.run("DELETE FROM rollup_seen_wr");                         // the table under the cursor was reset or refilled: what was copied is stale
+      after = 0;
+    }
+    const rows = db.query("SELECT rowid AS id, key FROM rollup_seen WHERE rowid > ? ORDER BY rowid LIMIT ?").all(after, SEEN_COPY_BATCH) as { id: number; key: string }[];
+    if (rows.length) {
+      const insert = db.query("INSERT OR IGNORE INTO rollup_seen_wr (key) VALUES (?)");
+      let last = rows[0]!;
+      for (const row of rows) { insert.run(row.key); last = row; if (performance.now() >= deadline) break; }
+      db.query("UPDATE rollup_seen_copy SET after_rowid = ?, last_key = ? WHERE id = 1").run(last.id, last.key);
+      return;
+    }
+    db.run("DROP TABLE rollup_seen");
+    db.run("ALTER TABLE rollup_seen_wr RENAME TO rollup_seen");
+    db.run("DROP TABLE rollup_seen_copy");
+  }
+
+  /** The last failure of the layout copy, or undefined once a slice succeeds; a lock held elsewhere is a deferral, not a failure. */
+  get copyError(): string | undefined { return this.lastCopyError; }
 
   private state(): { offset: number; firstAt: string | null } {
     const row = this.db.query("SELECT byte_offset, first_at FROM rollup_state WHERE id = 1").get() as { byte_offset: number; first_at: string | null };
@@ -106,6 +197,14 @@ export class UsageRollup {
    * A log that is shorter than the stored offset was replaced or reset, so the roll-up starts over from byte 0.
    */
   poll(maxMs = 20): { bytes: number; done: boolean } {
+    const started = performance.now();
+    const result = this.pass(maxMs);
+    // #2373: the layout copy shares the pass budget and never runs ahead of folding; it takes a slice only when the pass left time.
+    if (!this.closed) this.migrateSeen(started + Math.max(0, Math.min(20, maxMs)));
+    return result;
+  }
+
+  private pass(maxMs: number): { bytes: number; done: boolean } {
     const deadline = performance.now() + Math.max(0, Math.min(20, maxMs));
     if (this.closed) return { bytes: 0, done: true };
     // #1546: the log is the rotated segments plus the live file, one byte stream; the stored offset is a position in that stream, so it survives a rotation unchanged.
@@ -485,5 +584,5 @@ export class UsageRollup {
       limits: this.db.query("SELECT at, type, peer, window, detail FROM limit_events ORDER BY seq").all(), offset: this.state().offset };
   }
 
-  close(): void { this.closed = true; try { this.db.close(); } catch { /* already closed */ } }
+  close(): void { this.closed = true; try { this.copyDb?.close(); } catch { /* already closed */ } try { this.db.close(); } catch { /* already closed */ } }
 }

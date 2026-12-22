@@ -59,7 +59,14 @@ export function createDaemonUsageRotation(scope: DaemonUsageRotationScope) {
     } catch (error) { scope.log(`events.jsonl rotation failed: ${sanitize((error as Error).message).slice(0, 160)}`); }
   };
   rotateEventLog();
-  const pollUsageRollup = () => { try { scope.usageRollup.poll(); } catch (error) { scope.log(`usage roll-up pass failed: ${(error as Error).message.slice(0, 120)}`); } };
+  let reportedCopyError: string | undefined;
+  const pollUsageRollup = () => {
+    try { scope.usageRollup.poll(); } catch (error) { scope.log(`usage roll-up pass failed: ${(error as Error).message.slice(0, 120)}`); }
+    // #2373: a failed dedupe-table copy is retried on every pass; say so once per distinct message so a permanent failure is not silent.
+    const copyError = scope.usageRollup.copyError;
+    if (copyError && copyError !== reportedCopyError) scope.log(`usage roll-up dedupe-table copy failed, will retry: ${sanitize(copyError).slice(0, 120)}`);
+    reportedCopyError = copyError;
+  };
   pollUsageRollup();
   scope.startupTimings.mark("usage_rollup");
 
