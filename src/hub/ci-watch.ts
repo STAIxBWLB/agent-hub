@@ -36,7 +36,11 @@ export interface CiShardRetry {
   aggregateOnly?: true;
 }
 
-export interface CiWatch { id: number; head: string; repo: string; pr: number; deadlineAt: number; phase: CiPhase }
+export interface CiWatch { id: number; created?: number; head: string; repo: string; pr: number; deadlineAt: number; phase: CiPhase }
+/** Stable task-incarnation key for approved-head CI status and its readback. */
+export function ciWatchStatusKey(task: { id: number; created: number }, repo: string, pr: number, head: string): string {
+  return JSON.stringify([task.id, task.created, repo.toLowerCase(), pr, head]);
+}
 type Entry = { watch: CiWatch; timer?: ReturnType<typeof setTimeout>; reading?: boolean; renew?: boolean; awaitingRetry?: CiShardRetry; conflicts: number };
 
 /**
@@ -247,7 +251,7 @@ interface CiWatchersOptions {
   finish: (watch: CiWatch, outcome: CiOutcome, snapshot?: CiSnapshot) => void | Promise<void>;
 }
 
-type Reports = { head: string; repo: string; pr: number; keys: Set<string>; missingRunAt: number; sawRuns: boolean; last?: CiOutcome };
+type Reports = { identity: string; head: string; repo: string; pr: number; keys: Set<string>; missingRunAt: number; sawRuns: boolean; last?: CiOutcome };
 
 /** Keep one timer and one in-flight read per task PR head; phase changes renew its deadline, not its head-wide notices. */
 export class CiWatchers {
@@ -272,7 +276,7 @@ export class CiWatchers {
     const watch: CiWatch = { ...target, phase, deadlineAt: this.now() + this.deadlineMs };
     const saved = this.reports(watch);
     if (alreadyPassed) saved.keys.add(this.key(watch, "passed"));
-    if (have?.watch.head === target.head && have.watch.repo === target.repo && have.watch.pr === target.pr) {
+    if (have?.watch.head === target.head && have.watch.repo === target.repo && have.watch.pr === target.pr && have.watch.created === target.created) {
       if (have.watch.phase === phase) return false;
       have.watch = watch;
       have.renew = false;
@@ -295,8 +299,9 @@ export class CiWatchers {
 
   private reports(watch: CiWatch): Reports {
     const previous = this.settled.get(watch.id);
-    if (previous?.head === watch.head && previous.repo === watch.repo && previous.pr === watch.pr) return previous;
-    const next: Reports = { head: watch.head, repo: watch.repo, pr: watch.pr, keys: new Set(), missingRunAt: this.now() + this.missingRunMs, sawRuns: false };
+    const identity = ciWatchStatusKey({ id: watch.id, created: watch.created ?? 0 }, watch.repo, watch.pr, watch.head);
+    if (previous?.identity === identity) return previous;
+    const next: Reports = { identity, head: watch.head, repo: watch.repo, pr: watch.pr, keys: new Set(), missingRunAt: this.now() + this.missingRunMs, sawRuns: false };
     this.settled.delete(watch.id);
     this.settled.set(watch.id, next);
     while (this.settled.size > SETTLED_CAP) this.settled.delete(this.settled.keys().next().value as number);
