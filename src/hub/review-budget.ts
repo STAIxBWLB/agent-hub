@@ -33,6 +33,7 @@ export function reviewBudgetPolicyDescription(policy: { gate: ReviewGate; unknow
   const unknown = policy.unknownQuota ?? DEFAULT_REVIEW_UNKNOWN_QUOTA;
   return `review.gate=${policy.gate}; review.unknown_quota=${unknown} (unknown quota ${unknown === "pass" ? "admitted" : "skipped"})`;
 }
+// used-by: test/reviewer-pool.test.ts
 export function reviewBudgetAdmission(id: string, snapshot: ReviewBudgetSnapshot): ReviewBudgetAdmission {
   if (snapshot.manualPaused?.includes(id)) return { state: "manual", reason: "manual pause" };
   const reading = snapshot.readings[id], pause = snapshot.paused[id];
