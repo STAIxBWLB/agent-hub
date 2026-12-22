@@ -60,16 +60,21 @@ export interface DriftDeps {
   /** The effective planner holders from the settled role map. */
   planners(): readonly PeerId[];
   isRostered(peer: PeerId): boolean;
+  /** The subset currently in the bus audience for an explicitly addressed notice. */
+  reachable(planners: PeerId[]): PeerId[];
   publish(env: ReturnType<typeof newEnvelope>): PeerId[];
 }
 
 /**
- * One notice per (id, version) to each effective planner, kept durably per recipient: a planner that was queued is
- * never told again, and one that could not be queued (or was not rostered yet) is retried alone by the next sweep.
- * With no rostered planner nothing is recorded. Returns the notices queued.
+ * Queue one notice per (id, version) for each reachable planner, with durable deduplication per recipient.
+ * An unreachable planner is left pending until it can receive a notice. A failed publication clears its marker for retry.
+ * Returns the number queued.
  */
 export function noticeDrift(drift: readonly DriftedAgent[], deps: DriftDeps): number {
-  const planners = deps.planners().filter(peer => deps.isRostered(peer));
+  if (!drift.length) return 0;
+  const rostered = deps.planners().filter(peer => deps.isRostered(peer));
+  if (!rostered.length) return 0;
+  const planners = deps.reachable(rostered);
   let sent = 0;
   for (const agent of drift) for (const planner of planners) {
     const marker = driftMarker(agent, planner);

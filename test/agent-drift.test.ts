@@ -50,6 +50,7 @@ function fakeDeps(options: { planners?: string[]; fail?: boolean; unqueued?: str
     forget: marker => { recorded.delete(marker); },
     planners: () => options.planners ?? ["claude"],
     isRostered: () => true,
+    reachable: planners => planners,
     publish: env => { if (options.fail) return []; const to = (env.to ?? []).filter(peer => !options.unqueued?.includes(peer)); sent.push({ to, body: env.body }); return to; },
   };
   return { deps, recorded, sent };
@@ -67,6 +68,35 @@ test("one notice per (id, version) and planner: repeated sweeps are silent and a
   expect(noticeDrift(driftedAgents([row("jcode", "in-line", "9.9.10")]), deps)).toBe(2);
   expect(sent).toHaveLength(4);
   expect(sent[2]!.body).toContain("jcode 9.9.10");
+});
+
+test("#2415 a rostered planner outside the bus audience waits without publishing or recording", () => {
+  const unqueued = ["pi"];
+  const rig = fakeDeps({ planners: ["claude", "pi"], unqueued });
+  const attempts: string[] = [];
+  const deps = {
+    ...rig.deps,
+    reachable: (planners: string[]) => planners.filter(peer => !unqueued.includes(peer)),
+    record: (marker: string) => {
+      attempts.push(marker);
+      return rig.deps.record(marker);
+    },
+  };
+  const drift = driftedAgents([row("jcode", "in-line", "9.9.9"), row("pi", "trusted", "8.8.8"), row("qwen", "refused", "7.7.7")]);
+
+  expect(noticeDrift(drift, deps)).toBe(3);
+  expect(noticeDrift(drift, deps)).toBe(0);
+  expect(noticeDrift(drift, deps)).toBe(0);
+  expect(rig.sent.map(({ to }) => to)).toEqual([["claude"], ["claude"], ["claude"]]);
+  expect(attempts.some(marker => marker.endsWith("@pi"))).toBe(false);
+
+  unqueued.length = 0;
+  expect(noticeDrift(drift, deps)).toBe(3);
+  expect(noticeDrift(drift, deps)).toBe(0);
+  expect(rig.sent.slice(3).map(({ to }) => to)).toEqual([["pi"], ["pi"], ["pi"]]);
+  expect([...rig.recorded].filter(marker => marker.endsWith("@pi"))).toEqual([
+    "jcode:9.9.9@pi", "pi:8.8.8@pi", "qwen:7.7.7@pi",
+  ]);
 });
 
 test("a planner that was not queued is retried alone: the queued one is never told twice (#843 AC3)", () => {
