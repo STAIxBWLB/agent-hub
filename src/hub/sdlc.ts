@@ -1,3 +1,4 @@
+import { sameReceiptRepo } from "./receipt-repo.ts";
 import type { StructureRules } from "./structure-budget.ts";
 import { parseIssueLabels, parseRedFirst, testIntegrityBlockers, type RedFirstReceipt, type TestIntegrity } from "./test-integrity.ts";
 import { planConformanceBlockers, type PlanConformance } from "./plan-conformance.ts";
@@ -348,6 +349,7 @@ export function sdlcReceipt(value: unknown, previous: SdlcReceipt | undefined = 
 }
 
 function receiptIdentity(next: SdlcReceipt, previous: SdlcReceipt, raw: Record<string, unknown>): SdlcReceipt {
+  if (previous.repo && sameReceiptRepo(previous.repo, next.repo)) next.repo = previous.repo;
   const checklist = raw.criteria ?? raw.phase;
   if (next.repo !== previous.repo || next.pr !== previous.pr || next.head !== previous.head || next.reviewedHead !== previous.reviewedHead || next.localHead !== previous.localHead) { delete next.merge; delete next.mergeReadback; }
   // A test receipt never carries across a different linked issue or artifact.
@@ -479,7 +481,7 @@ export type SpecState = "missing" | "current" | "changed" | "unknown";
 /** Whether the receipt's spec issue is accepted at its current body. `edit` undefined means the readback failed. */
 export function specState(receipt: SdlcReceipt | undefined, edit: SpecEdit | undefined): SpecState {
   const accepted = receipt?.acceptance;
-  if (!accepted || accepted.repo !== receipt?.repo || accepted.issue !== receipt?.issue) return "missing";
+  if (!accepted || !sameReceiptRepo(accepted.repo, receipt?.repo) || accepted.issue !== receipt?.issue) return "missing";
   if (!edit) return "unknown";
   return edit.lastEditedAt === accepted.lastEditedAt ? "current" : "changed";
 }

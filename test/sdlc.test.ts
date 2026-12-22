@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { realPath } from "../src/hub/project.ts";
+import { entryHold } from "../src/hub/build-entry.ts";
 import { Board } from "../src/hub/board.ts";
 import { appendPacketEvent, buildPacket, gateReport, packetSettings, recordReview } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
@@ -10,7 +11,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { loadRouting } from "../src/hub/routing.ts";
-import { parsePrEvidence, readSdlcPr, readSdlcPrHead, sdlcGh, sdlcConfig, sdlcReceipt, sdlcStatus, touchingPrs, type SdlcGh, type SdlcMode } from "../src/hub/sdlc.ts";
+import { parsePrEvidence, readSdlcPr, readSdlcPrHead, sdlcGh, sdlcConfig, sdlcReceipt, sdlcStatus, specState, planningIssueReceipt, type SdlcReceipt, touchingPrs, type SdlcGh, type SdlcMode } from "../src/hub/sdlc.ts";
 
 const A = "a".repeat(40), B = "b".repeat(40), cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
@@ -128,6 +129,43 @@ test("advise: overlapping dones record one done after a single readback and one 
     expect(results.filter(x => x.status === "fulfilled").length).toBe(1);
     expect(r.board.get(r.id)!.history.filter(h => h.event === "done").length).toBe(1);
   }
+});
+
+const edit = { lastEditedAt: null, updatedAt: "2026-12-21T00:00:00Z" };
+
+test("#2411 the owner can record a case-only repo change after acceptance and enter build", () => {
+  const { tasks, id } = rig("enforce");
+  tasks.recordLifecycle(USER, id, { stage: "plan" });
+  const accepted = tasks.acceptSpec(USER, id, { repo: "owner/repo", issue: 2, edit });
+  const recorded = tasks.recordLifecycle("codex", id, { repo: "OWNER/Repo", pr: 1, localHead: A, stage: "build" });
+  expect(recorded.sdlc?.repo).toBe("owner/repo");
+  expect(recorded.sdlc?.acceptance).toEqual(accepted.sdlc!.acceptance);
+  expect(specState(recorded.sdlc, edit)).toBe("current");
+  expect(entryHold(recorded, false)).toBeUndefined();
+  for (const repo of ["other/repo", "owner/other"]) {
+    expect(() => tasks.recordLifecycle("codex", id, { repo })).toThrow("only the person may relink");
+    expect(sdlcReceipt({ repo }, recorded.sdlc).acceptance).toBeUndefined();
+  }
+});
+
+test("#2411 mixed-case stored acceptance and all same-artifact evidence survive case changes", () => {
+  const repo = "Owner/Repo";
+  const receipt: SdlcReceipt = {
+    stage: "build", repo, issue: 2, pr: 1, head: A, reviewedHead: A, localHead: A, localResult: "passed", observed: 1,
+    acceptance: { repo: "owner/repo", issue: 2, ...edit, acceptedAt: 1 },
+    merge: { repo, pr: 1, head: A, at: 1, state: "merged", exit: 0, cleanup: "deleted", ownerNotice: "sent" },
+    mergeReadback: { repo, pr: 1, head: A, at: 1, state: "merged" },
+    redFirst: { red: { source: "local", head: B, check: "test", result: "failed" }, green: { source: "local", head: A, check: "test", result: "passed" } },
+  };
+  expect(specState(receipt, edit)).toBe("current");
+  expect(entryHold({ id: 1, sdlc: receipt }, false)).toBeUndefined();
+  expect(sdlcReceipt({ repo: "OWNER/REPO" }, receipt)).toEqual(receipt);
+  const cleared = planningIssueReceipt({ repo: "OWNER/REPO", issue: null }, receipt, config("enforce"));
+  expect(cleared.repo).toBe(repo);
+  expect(cleared.acceptance).toBeUndefined();
+  expect(cleared.merge).toEqual(receipt.merge);
+  expect(specState({ ...receipt, repo: "other/repo" }, edit)).toBe("missing");
+  expect(entryHold({ id: 1, sdlc: { ...receipt, issue: 3 } }, false)?.code).toBe("spec-unaccepted");
 });
 
 test("the owner relinks a PR after a reviewed head was recorded; only the reviewer records a head (#382)", async () => {

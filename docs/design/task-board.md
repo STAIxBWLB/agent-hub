@@ -685,6 +685,11 @@ offer path.
 
 ## Entry diagnostics (#1328 T2)
 
+GitHub owner and repository names compare case-insensitively in SDLC receipts
+and build-entry checks (#2411). A case-only update keeps the stored spelling
+and does not invalidate evidence. Issue, PR and head changes still invalidate
+their respective evidence.
+
 Build-entry guidance is pure snapshot data, ordered as missing issue identity,
 person spec acceptance, then planner review, each with the actor and command.
 Routing/explain may display it but never read GitHub or change candidate eligibility
