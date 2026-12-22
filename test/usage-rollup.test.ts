@@ -695,8 +695,9 @@ test("the daemon logs a repeated copy error once per distinct message and again 
   expect(copyLines()).toHaveLength(2);                                                  // a different message is a new line
   rollup.copyError = undefined;
   runtime.pollUsageRollup();
-  rollup.copyError = "disk I/O error";
+  rollup.copyError = "database disk image is malformed";                                // the message reported last before the recovery
   runtime.pollUsageRollup();
   expect(copyLines()).toHaveLength(3);                                                  // after the copy recovered, the same message is news again
+  expect(copyLines()[2]).toContain("database disk image is malformed");
   expect(rollup.polls).toBeGreaterThan(5);
 });
