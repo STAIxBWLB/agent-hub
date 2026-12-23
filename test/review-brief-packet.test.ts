@@ -127,6 +127,14 @@ test("#2461 a linked brief with an unknown or unfetched target cannot fall back 
   }
 });
 
+test("#2461 an invalid target names the branch correction and refresh", () => {
+  const { dir, head, git } = fixture();
+  const target = { baseHead: git("rev-parse", "origin/main"), baseRef: "bad..branch" };
+  expect(buildReviewBrief(dir, head, policy, { pr: 42, target })).toMatchObject({
+    unavailable: expect.stringMatching(/correct the PR base branch.*ahub sdlc status/i),
+  });
+});
+
 test("#2461 a stacked review brief pins the reported target and its tracked branch", () => {
   const { dir, head, git } = fixture();
   const baseHead = git("rev-parse", "origin/main");

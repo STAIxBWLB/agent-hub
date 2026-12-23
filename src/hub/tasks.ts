@@ -5811,7 +5811,8 @@ export class Tasks {
   }
   reviewTarget(task: Task, head = task.refs.commit): HubReviewRecord["target"] {
     if (!task.sdlc?.pr) return undefined;
-    if (this.isPii(task) || this.d.sdlc?.config().mode === "off") return null;
+    if (this.isPii(task)) return null;
+    if ((this.d.sdlc?.config().mode ?? "off") === "off") return "default";
     const read = this.planReads.get(task.id);
     if (!read || read.identity !== this.planReadIdentity(task) || read.evidence.head !== head || !read.evidence.baseHead) return null;
     return { baseHead: read.evidence.baseHead, baseRef: read.evidence.base };

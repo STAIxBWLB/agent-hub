@@ -41,7 +41,7 @@ export interface ReviewBrief {
   leanQuality?: LeanDelta;
   symbols?: { state: "known" | "unknown"; provider?: "alean"; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
   head: string;
-  /** The reported PR target commit, or the default branch for an unlinked review. */
+  /** The reported PR target commit, or the default branch for an unlinked review or lifecycle off. */
   base: string;
   baseRef?: string;
   mergeBase: string;
@@ -151,13 +151,13 @@ function packetBaseRef(cwd: string, name: string): string | undefined {
 interface BriefOptions { target?: HubReviewRecord["target"]; private?: boolean; pr?: number; buildPacket?: typeof buildPacket; contract?: string }
 
 export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy, options: BriefOptions = {}): ReviewBrief | { unavailable: string } {
-  const target = options.target;
+  const target = options.target === "default" ? undefined : options.target;
   if (target === null || target && !/^[a-f0-9]{40}$/.test(target.baseHead)) return { unavailable: "PR target is unknown. Refresh the task with ahub sdlc status <id>" };
   const range = resolveReviewRange(cwd, head, target?.baseHead);
   if ("unavailable" in range) return range;
   const { commit, from, baseHead, mergeBase } = range;
   if (target?.baseRef && git(cwd, ["check-ref-format", `refs/remotes/origin/${target.baseRef}`]).status !== 0)
-    return { unavailable: "invalid PR target branch" };
+    return { unavailable: "invalid PR target branch. Correct the PR base branch on GitHub, then refresh with ahub sdlc status <id>" };
   const baseRef = target?.baseRef && packetBaseRef(cwd, target.baseRef);
   if (target) {
     const tracked = resolveReviewRange(cwd, head, baseRef ? `refs/remotes/origin/${baseRef}` : undefined);

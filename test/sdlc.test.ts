@@ -8,7 +8,7 @@ import { Board } from "../src/hub/board.ts";
 import { appendPacketEvent, buildPacket, gateReport, packetSettings, readLedger, recordReview } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 import { Bus } from "../src/hub/bus.ts";
-import { recordHubReviewFromBrief } from "../src/hub/review-brief.ts";
+import { buildReviewBrief, recordHubReviewFromBrief } from "../src/hub/review-brief.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { loadRouting } from "../src/hub/routing.ts";
@@ -316,7 +316,7 @@ test("#2260 github_review is a closed opt-in and not a receipt field", () => {
   expect(() => sdlcReceipt({ github_review: "arev" })).toThrow();
 });
 
-async function approvalFixture(ledger = false) {
+async function approvalFixture(ledger = false, mode: "enforce" | "off" = "enforce") {
   const notices: string[] = [];
   const scratch = reviewScratch(cleanups), saved = process.env.AGENTHUB_HOME;
   cleanups.push(() => { if (saved === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = saved; });
@@ -360,13 +360,13 @@ async function approvalFixture(ledger = false) {
   const tasks = new Tasks({ board, bus, cwd: root, project: "fixture", repository: "owner/repo",
     executionRoot: peer => peer === "codex" ? state.root : undefined, routing: () => loadRouting(root), notify: line => notices.push(line),
     reviewLedger: ledger ? (_, input) => recordHubReviewFromBrief(dir, input, { privatePath: () => false, nameable: () => true }) : undefined,
-    sdlc: { gh, config: () => sdlcConfig({ mode: "enforce", required_checks: ["gate"], github_review: state.policy }) } });
+    sdlc: { gh, config: () => sdlcConfig({ mode, required_checks: ["gate"], github_review: state.policy }) } });
   cleanups.push(() => { tasks.stopCiWatchers(); bus.closeJournal(); board.close(); });
   const { id } = board.propose(USER, { title: "work", class: "implement", plan: { paths: ["src/file.ts"] }, refs: { commit: head } });
   board.update(id, USER, "accepted", { owner: "codex", reviewer: USER, state: "in_progress" });
   tasks.recordLifecycle(USER, id, { repo: "owner/repo", issue: 2, pr: 1, localHead: head, localResult: "passed", stage: "implement" });
   await tasks.done("codex", id, "checked");
-  return { state, head, dir, git, record, notices, approve: () => tasks.review(USER, id, "approved", undefined, undefined, head),
+  return { state, head, dir, git, record, notices, tasks, approve: () => tasks.review(USER, id, "approved", undefined, undefined, head),
     status: () => tasks.lifecycleStatus(id), task: () => board.get(id)! };
 }
 
@@ -492,6 +492,23 @@ test("#2260 both policies keep all independent blockers and refuse uncertain rev
   f.state.decision = "";
   f.state.graphDecision = null;
   expect((await f.approve()).state).toBe("approved");
+});
+
+test("#2461 lifecycle off keeps the default branch brief for a linked PR", async () => {
+  const f = await approvalFixture(true, "off");
+  const task = f.task();
+  const brief = buildReviewBrief(f.dir, f.head, { privatePath: () => false, nameable: () => true },
+    { pr: task.sdlc!.pr, target: f.tasks.reviewTarget(task) });
+  expect(brief).toMatchObject({ head: f.head, mergeBase: f.git("rev-parse", "origin/main") });
+});
+
+test("#2461 lifecycle off records the linked verdict against the default branch", async () => {
+  const f = await approvalFixture(true, "off");
+  expect((await f.approve()).state).toBe("approved");
+  const event = readLedger(f.dir).find(e => e.type === "record");
+  expect(event?.type === "record" && event.record.packet.subject).toMatchObject({
+    head: f.head, pr: 1, mergeBase: f.git("rev-parse", "origin/main"),
+  });
 });
 
 test("#2461 a hub verdict preserves AREV approval for a stacked PR", async () => {

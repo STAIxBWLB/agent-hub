@@ -13,8 +13,8 @@ export interface HubReviewRecord {
   head: string;
   /** The PR the packet is built for, when the task links one. */
   pr?: number;
-  /** Pin the reported target on the verdict, including queued retries. */
-  target?: { baseHead: string; baseRef?: string } | null;
+  /** Pin the target for retries. Only lifecycle off selects "default" for a linked PR. */
+  target?: { baseHead: string; baseRef?: string } | "default" | null;
   reviewer: string;
   /** The reviewer's model family (`familyOf`); a person's verdict is `human`. */
   family: string;
