@@ -1,0 +1,109 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { COMPAT, readTrust } from "../src/adapters/compat.ts";
+import { loadConfig } from "../src/hub/config.ts";
+import { realPath } from "../src/hub/project.ts";
+import { LOCAL_CHECKS, LocalRefused, runCompatLocal, type LocalInput, type LocalPorts } from "../scripts/compat-local.ts";
+
+// #2473 E5: fixture CLIs only. No real account, model call or desktop action runs here.
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+const MARKER = "ACCOUNT-MARKER-7f3a9c";
+
+function fixture(script?: string) {
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-compat-local-test-"))); roots.push(root);
+  const person = join(root, "person"), out = join(root, "out"), isolatedBase = join(root, "isolated");
+  mkdirSync(person, { recursive: true });
+  const cli = join(root, "fake-cli");
+  writeFileSync(cli, script ?? `#!/bin/sh
+echo "$HOME $CODEX_HOME" >> "$HOME/seen.txt"
+case "$1" in --version) echo "9.8.7";; *) echo "${MARKER} signed in as someone@example.com"; esac
+`, { mode: 0o700 });
+  const said: string[] = [];
+  const env: NodeJS.ProcessEnv = { HOME: person, PATH: process.env.PATH, AGENTHUB_LOCAL_CHECK_HOME: isolatedBase };
+  const ports: LocalPorts = { env, enabled: () => true, say: line => said.push(line), personalHomes: [join(person, ".codex")],
+    install: async () => ({ method: "fixture", integrity: "sha256:fixture", packageRoot: root, command: [cli] }) };
+  const input: LocalInput = { id: "codex-review", version: "9.8.7", out, confirm: true };
+  return { root, person, out, isolatedBase, cli, said, env, ports, input, home: join(isolatedBase, "codex-review") };
+}
+const refusal = async (promise: Promise<unknown>): Promise<string> => { try { await promise; } catch (error) { if (error instanceof LocalRefused) return error.refusal; throw error; } return "none"; };
+
+test("it is off by default: the config default is off, and nothing is created while it is off", async () => {
+  const f = fixture(), dir = join(f.root, "project"); mkdirSync(dir);
+  expect(loadConfig(dir).compat_local.enabled).toBe(false);
+  expect(await refusal(runCompatLocal(f.input, { ...f.ports, enabled: () => false }))).toBe("off");
+  expect(existsSync(f.out)).toBe(false); expect(existsSync(f.isolatedBase)).toBe(false); expect(f.said).toEqual([]);
+});
+
+test("a machine-local config turns it on, and an agent shell cannot use it even then", async () => {
+  const f = fixture(), dir = join(f.root, "project"); mkdirSync(join(dir, ".agenthub"), { recursive: true });
+  const first = await runCompatLocal({ ...f.input, confirm: false, cwd: dir }, { ...f.ports, enabled: undefined }).catch(error => error as LocalRefused);
+  expect((first as LocalRefused).refusal).toBe("off");                                            // the project config says nothing: off
+  for (const marker of [{ AGENTHUB_PEER_ID: "claude" }, { CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t-1" }]) {
+    expect(await refusal(runCompatLocal(f.input, { ...f.ports, env: { ...f.env, ...marker } }))).toBe("agent-shell");
+  }
+  expect(existsSync(f.out)).toBe(false); expect(existsSync(f.isolatedBase)).toBe(false);
+});
+
+test("it refuses an isolated home that is, or sits inside, a personal CLI home, and an id it cannot isolate", async () => {
+  const f = fixture();
+  expect(await refusal(runCompatLocal({ ...f.input, home: join(f.person, ".codex") }, f.ports))).toBe("personal-home");
+  expect(await refusal(runCompatLocal({ ...f.input, home: join(f.person, ".codex", "nested", "deeper") }, f.ports))).toBe("personal-home");
+  expect(await refusal(runCompatLocal({ ...f.input, home: f.person }, { ...f.ports, personalHomes: undefined }))).toBe("personal-home");   // the person's HOME itself
+  expect(await refusal(runCompatLocal({ ...f.input, home: join(f.person, ".codex", "x") }, { ...f.ports, personalHomes: undefined }))).toBe("personal-home");
+  for (const id of ["agy", "orca-cli"]) {
+    const error = await runCompatLocal({ ...f.input, id }, f.ports).catch(caught => caught as LocalRefused);
+    expect((error as LocalRefused).refusal).toBe("not-isolatable"); expect((error as LocalRefused).message).toContain("cannot be isolated");
+  }
+  expect(await refusal(runCompatLocal({ ...f.input, id: "pi" }, f.ports))).toBe("unknown-id");
+  for (const version of ["^1.2.3", "latest", "1.2", ""]) expect(await refusal(runCompatLocal({ ...f.input, version }, f.ports))).toBe("bad-version");
+  expect(existsSync(f.out)).toBe(false);
+});
+
+test("it says the account and the number of model calls before it starts, and starts nothing without a yes", async () => {
+  const f = fixture();
+  const receipt = await runCompatLocal({ ...f.input, confirm: false }, f.ports);
+  expect(receipt.status).toBe("not-started");
+  expect(f.said.join("\n")).toContain("Codex account"); expect(f.said.join("\n")).toContain("1 model call");
+  expect(f.said.join("\n")).toContain(f.home);                                                      // where the signed-in state lives, and how to delete it
+  expect(f.said.join("\n")).toContain("rm -r");
+  expect(existsSync(f.out)).toBe(false); expect(existsSync(f.home)).toBe(false);
+  expect(LOCAL_CHECKS["codex-review"]!.steps.filter(step => step.modelCall)).toHaveLength(1);
+});
+
+test("a run uses only its own home, writes a receipt without account data, and changes no COMPAT row and no trust", async () => {
+  const f = fixture();
+  const compatBefore = JSON.stringify(COMPAT), trustBefore = JSON.stringify(readTrust()), personBefore = readdirSync(f.person);
+  const receipt = await runCompatLocal(f.input, f.ports);
+  expect(receipt).toMatchObject({ status: "pass", trust: "none", compatChanged: false, modelCalls: 1 });
+  expect(receipt.steps.map(step => [step.name, step.status])).toEqual([["version", "pass"], ["model-call", "pass"]]);
+  const seen = readFileSync(join(f.home, "seen.txt"), "utf8");
+  expect(seen).toContain(f.home); expect(seen).toContain(join(f.home, "codex_home"));                // HOME and the CLI's state variable are inside the isolated home
+  expect(seen).not.toContain(f.person + " ");
+  const written = readFileSync(join(f.out, "local-receipt.json"), "utf8");
+  for (const text of [written, JSON.stringify(receipt)]) { expect(text).not.toContain(MARKER); expect(text).not.toContain("someone@example.com"); expect(text).not.toContain(f.home); }
+  expect(statSync(join(f.out, "local-receipt.json")).mode & 0o777).toBe(0o600);
+  expect(JSON.stringify(COMPAT)).toBe(compatBefore); expect(JSON.stringify(readTrust())).toBe(trustBefore);
+  expect(readdirSync(f.person)).toEqual(personBefore);                                               // the person's own home gained nothing
+});
+
+test("a wrong version stops the run before any model call and records a failure", async () => {
+  const f = fixture(`#!/bin/sh\necho "1.0.0"\n`);
+  const receipt = await runCompatLocal(f.input, f.ports);
+  expect(receipt.status).toBe("fail");
+  expect(receipt.steps.map(step => step.status)).toEqual(["fail", "not-run"]);
+});
+
+test("a failed install still leaves a receipt that names no output", async () => {
+  const f = fixture();
+  const receipt = await runCompatLocal(f.input, { ...f.ports, install: async () => { throw new Error(`secret ${MARKER}`); } });
+  expect(receipt.status).toBe("fail"); expect(receipt.steps.every(step => step.cause === "install-failed")).toBe(true);
+  expect(readFileSync(join(f.out, "local-receipt.json"), "utf8")).not.toContain(MARKER);
+});
+
+test("an output folder that already exists is refused, so a receipt never overwrites anything", async () => {
+  const f = fixture(); mkdirSync(f.out);
+  expect(await refusal(runCompatLocal(f.input, f.ports))).toBe("bad-output");
+});
