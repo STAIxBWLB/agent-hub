@@ -621,7 +621,13 @@ test("#731 a resend that is refused after the first attempt filed the task is an
 const hideBoth = (...projects: Project[]) => { const saved = projects.map(p => { const file = join(p.stateDir, "control-token"), real = readFileSync(file, "utf8"); rmSync(file); return () => writeFileSync(file, real); }); return () => { for (const restore of saved) restore(); }; };
 
 test("#733 AC2: an origin that is up but missed the first notify learns the state within one catch-up period, and its peer gets the envelope", async () => {
-  const { a, b } = await pair({ a: { handoffCatchUpMs: 300 } });
+  // #1260: a pass that had read B's control descriptor, or connected, before the tokens were hidden can still be answered after B accepts, so "nobody is reachable" was a race.
+  // A pass parks at `hold` after it chose its targets and before it reads the descriptor, and only one pass runs at a time: once one is parked, none holds a connection from before the hide.
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  let park = false, parks = 0;
+  const hold = async () => { if (!park) return; parks++; await gate; };
+  cleanup.push(() => release());
+  const { a, b } = await pair({ a: { handoffCatchUpMs: 300, handoffCatchUpHold: hold } });
   const planner = await a.connect({ role: "tools", peer: "claude" });
   const received: Envelope[] = [];
   const listening = await a.connect({ role: "peer", peer: "claude", channel: true });
@@ -630,8 +636,13 @@ test("#733 AC2: an origin that is up but missed the first notify learns the stat
   { const codex = new FixturePeer("codex"); b.daemon.bus.add(codex); await codex.start(); }
   expect((await task(b.person, "task_assign", { id: sent.task, peer: "codex", role: "owner" })).ok).toBe(true);
   const implementer = await b.connect({ role: "tools", peer: "codex" });
+  park = true;                                                                             // every pass from here on parks before it reads the descriptor
+  await until(() => parks >= 1, "a catch-up pass chose its targets and is parked before it reads the descriptor");
   const restore = hideBoth(a, b);
   expect((await task(implementer, "hub_task_accept", { id: sent.task })).ok).toBe(true);
+  const parked = parks;
+  release();                                                                               // the parked pass and the ones after it now run with nobody reachable
+  await until(() => parks >= parked + 2, "two more catch-up passes ran, each started after the previous one finished, with the tokens hidden");
   await Bun.sleep(700);                                                                    // more than two catch-up periods, with nobody reachable
   expect(readOnly(a).handoffOutbound()).toMatchObject([{ state: "proposed" }]);            // missed, and not learned meanwhile
   expect(received.some(env => env.body === `agent-hub task ${sent.task} accepted`)).toBe(false);
