@@ -30,7 +30,7 @@ import { loadConfig } from "../hub/config.ts";
 import { bindProfileMemory, memoryProjectFor, memoryProjectForStore, openProfileMemory, MemoryProfileBinding, MEMORY_PROFILE_UNAVAILABLE, memoryCause, type MemoryProfileReceipt, type ProfileMemoryOptions } from "../hub/memory-profile.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows, projectMemorySyncText } from "../hub/memory-sync-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, type WriterRefusal } from "../hub/memory-sync-attestation.ts";
-import { memorySyncNextStep, memorySyncProgress, memorySyncRealmMayHavePublished, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
+import { memorySyncGuidance, memorySyncProgress, memorySyncRealmMayHavePublished, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
 
 const GOAL_USAGE = goalUsage(AHUB_NAMES.goal);
 // Deliberately abandoning a generation is a standalone CLI choice, never a remedy for a stale daemon handle.
@@ -118,7 +118,12 @@ export function composeMemorySyncOptions(host: Pick<SyncOptions, "screen" | "pol
 
 function writerRefusalText(refusal: WriterRefusal, progress?: MemorySyncProgressView): string {
   const partial = progress?.mayHavePublished ? "; some data may already have been published; inspect sync status before retrying" : "";
-  return `writer attestation refused: ${refusal.category}, ${refusal.causeClass}${partial}; next: ${memorySyncNextStep("writer")}`;
+  return `writer attestation refused: ${refusal.category}, ${refusal.causeClass}${partial}; next: ${writerNextStep(refusal)}`;
+}
+
+/** The same next step `ahub status` gives for this refusal. The CLI is not the daemon, so it passes no layout and the text names none. */
+function writerNextStep(refusal: WriterRefusal): string {
+  return memorySyncGuidance({ cause: "writer", writerCategory: refusal.category, writerCauseClass: refusal.causeClass }).nextStep;
 }
 
 /** Read only fixed, non-sensitive aggregate fields from the package's JSON result. */
@@ -145,7 +150,7 @@ function writerRefusalJson(text: string | undefined, refusal: WriterRefusal): st
   return JSON.stringify({ ok: false, pushed, entries, ...(progress ? { progress } : {}),
     ...(progress?.mayHavePublished ? { mayHavePublished: true } : {}),
     error: writerRefusalText(refusal, progress), writerRefusal: refusal,
-    nextStep: memorySyncNextStep("writer") }, null, 2);
+    nextStep: writerNextStep(refusal) }, null, 2);
 }
 
 /** Bind each command at entry; the CLI closes default opens and injected stores remain caller-owned. */
