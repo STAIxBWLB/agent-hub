@@ -89,6 +89,11 @@ export async function run(context: CommandContext) {
   // `--autonomy off` skips the machine inheritance on a new project; `inherit` is today's behaviour. Neither changes an existing project.
   const inheritAutonomy = newProject && request.autonomy !== "off";
   if (!newProject && request.autonomy !== undefined) warn("--autonomy applies to a new project only: this project already exists, so its autonomy settings are unchanged");
+  if (args.includes("--no-jcode-home")) {
+    const config = projectConfig();
+    if (jcodeHomeApplicable(config, process.env, !!Bun.which(config.jcode_cmd[0] ?? "jcode")))
+      warn("Jcode home setup skipped for this run only. A later daemon start may prepare the home. Set jcode_home_auto: false in .agenthub/config.local.json to opt out permanently.");
+  }
   if (args.includes("--dry-run")) {
     const plan = planInit(cwd, requestedProfile, shadow, releaseGuard, request);
     const rows = initSettingRows(cwd, requestedProfile, shadow, releaseGuard, request);
@@ -121,7 +126,10 @@ export async function run(context: CommandContext) {
   // #1627 A: the hub-owned jcode home, after the project files exist. The person's own home is never written; a rerun reports drift only.
   if (!args.includes("--no-jcode-home")) {
     const homeInit = initJcodeHome();
-    if (homeInit.applicable && homeInit.plan) {
+    if (homeInit.missingConfigured) {
+      for (const line of homeInit.diagnostics) warn(terminalText(line.trim()));
+      process.exitCode = 1;
+    } else if (homeInit.applicable && homeInit.plan) {
       for (const line of [...homeInit.lines, ...homeInit.diagnostics]) console.log(terminalText(line));
       const current = projectConfig(), { home } = homeInit.plan;
       if (jcodeHomeApplicable(current, process.env, true) && !delegatedPeer && !liveTest) {

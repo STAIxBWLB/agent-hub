@@ -110,6 +110,7 @@ test("#2293 startup switches after separate login, no private data in status or 
 
 test("#2293 the idle switch waits for a turn and delivers work queued during stop once", async () => {
   const f = await fixture({ busy: true });
+  expect(jcodeHomeGuidance(f.cwd, (await f.status()).jcodeHomeReason)).toContain(`jcode login && cd '${f.cwd}' && ahub init`);
   expect((await f.status()).jcodeHomeReason).toBe("login needed");
   expect((await f.start()).ok).toBe(true);
   const owner = f.daemon.bus.peers.get("jcode")!;
@@ -180,6 +181,7 @@ for (const switching of [false, true]) for (const late of [true, false]) test(`#
     expect(failed).toBeDefined();
     expect(f.daemon.bus.peers.get("jcode")).toBe(failed);
     const guidance = jcodeHomeGuidance(f.cwd, (await f.status()).jcodeHomeReason);
+    expect(guidance).toContain("ordinary failed start");
     expect(guidance).toContain("stopped because process exit is unconfirmed");
     expect(guidance).toContain(`cd '${f.cwd}' && ahub jcode --mode headless`);
     expect((await f.client.request({ t: "start", peer: "jcode", args: { mode: "headless" } })).ok).toBe(false);
@@ -250,6 +252,7 @@ test("#2293 an ordinary start clears its retained failure after confirmed exit a
   };
   try {
     expect((await f.start()).ok).toBe(false);
+    expect(jcodeHomeGuidance(f.cwd, (await f.status()).jcodeHomeReason)).toContain("ordinary failed start leaves Jcode stopped");
     expect((await f.status()).jcodeHomeReason).toBe("waiting for exit");
   } finally { JcodePeer.prototype.stop = stop; }
   await until(() => JSON.parse(readFileSync(join(f.stateDir, "status.json"), "utf8")).jcodeHomeReason === "start failed");

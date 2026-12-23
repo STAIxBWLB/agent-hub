@@ -64,6 +64,7 @@ test("AC1: init creates the hub-owned home with only the hub entry plus allowed 
   expect(JSON.parse(readFileSync(join(f.project, ".agenthub", "config.local.json"), "utf8")).jcode_home).toBeUndefined(); // no login there yet: a working jcode is not switched to an unauthenticated home
   expect(text(done)).toContain("jcode_home is left unchanged");
   expect(f.digest(f.own)).toBe(before); // the person's own home is byte-identical
+  expect(text(done)).toContain(`jcode login && cd '${f.project}' && ahub init`);
   expect(text(done)).toContain(`JCODE_HOME='${f.home}' jcode login`); // the complete person step
   expect(readFileSync(join(f.project, ".agenthub", "config.json"), "utf8")).not.toContain("jcode_home"); // never the tracked config
 });
@@ -127,6 +128,9 @@ test("AC2: --no-jcode-home and --dry-run write nothing for the jcode home", () =
   const f = fixture(); stageJcode(f.project);
   const skipped = f.run(["init", "--yes", "--no-jcode-home"]);
   expect(skipped.exitCode, text(skipped)).toBe(0);
+  expect(text(skipped)).toContain("this run only");
+  expect(text(skipped)).toContain("later daemon start");
+  expect(text(skipped)).toContain("jcode_home_auto: false in .agenthub/config.local.json");
   expect(existsSync(f.home)).toBe(false);
   expect(readFileSync(join(f.project, ".agenthub", "config.local.json"), "utf8")).not.toContain("jcode_home");
   const dry = f.run(["init", "--dry-run", "--json"]);
@@ -315,4 +319,39 @@ test("#2293 init accepts the selected provider's home-local API key login withou
   expect(report("cerebras", "available", "app config file")).toBe(f.home);
   expect(existsSync(join(f.home, "auth.json"))).toBe(false);
   expect(f.digest(f.own)).toBe(before);
+});
+
+test("#2293 init refuses a missing explicit home without promising creation or changing the selection", () => {
+  const f = fixture(), home = join(f.root, "chosen");
+  stageJcode(f.project, { jcode_home: home });
+  const preview = f.run(["init", "--dry-run", "--json"]);
+  expect(JSON.parse(preview.stdout.toString()).some((row: { path: string }) => row.path === home)).toBe(false);
+  expect(preview.stderr.toString()).toContain("Restore the configured Jcode home");
+  const result = f.run(["init", "--yes"]);
+  expect(result.exitCode).not.toBe(0);
+  expect(text(result)).toContain("Restore the configured Jcode home");
+  expect(text(result)).not.toContain(`create ${home}`);
+  expect(existsSync(home)).toBe(false);
+  expect(loadConfig(f.project).jcode_home).toBe(home);
+});
+
+for (const label of ["app config file", "jcode-managed file"]) test("#2293 login requires the selected home for " + label, () => {
+  const f = fixture(); stageJcode(f.project);
+  const local = join(f.project, ".agenthub/config.local.json");
+  const report = JSON.stringify({ providers: [{ id: "claude", status: "available", credential_source: label }] });
+  writeFileSync(join(f.own, "report"), report);
+  f.env.JCODE_HOME = f.own;
+  f.env.ANTHROPIC_API_KEY = "CANARY-ENV";
+  const command = join(f.root, "fake-auth-bin/jcode");
+  writeFileSync(command, `#!/bin/sh
+if [ "$1 $2 $3" != "auth status --json" ]; then echo '1.5.0'; exit; fi
+if [ -n "$ANTHROPIC_API_KEY" ] || [ "$HOME" != "$JCODE_HOME" ]; then echo '${report}'; exit; fi
+if [ -f "$JCODE_HOME/report" ]; then cat "$JCODE_HOME/report"; else echo '{"providers":[]}'; fi
+`);
+  const first = f.run(["init", "--yes"]);
+  expect(text(first)).toContain("login needed");
+  expect(JSON.parse(readFileSync(local, "utf8")).jcode_home).toBeUndefined();
+  writeFileSync(join(f.home, "report"), report);
+  expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+  expect(JSON.parse(readFileSync(local, "utf8")).jcode_home).toBe(f.home);
 });

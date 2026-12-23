@@ -256,7 +256,7 @@ Init, daemon start and upgrade after recovery release prepare the base Jcode pee
 
 The switch stages the local home only after readiness. Before stopping a headless owner, the hub rechecks the command, version, login and MCP prerequisites for the handoff. After the asynchronous checks the same owner must still be idle with no delivery in flight. Once a launch has served a TUI, only an independently requested restart can move it. A failed first launch rolls back before starting the previous home. A new init or daemon start is required to retry the switch.
 
-If stopping the working owner or cleaning up a failed launch leaves exit unconfirmed, Jcode stays stopped. The daemon retains that owner, blocks competing starts and holds deliveries while checking only that owner's exit. After confirmation it restores the previous setting, starts the previous home under the same fence and drains the queue once. Doctor and status show the reason and the guarded headless start command.
+If stopping the working owner or cleaning up a failed launch leaves exit unconfirmed, Jcode stays stopped. The daemon retains that owner, blocks competing starts and holds deliveries while checking only that owner's exit. After confirmation of exit during a switch it restores the previous setting, starts the previous home under the same fence and drains the queue once. After an ordinary failed start it releases the fence and leaves the peer stopped with deliveries queued until a successful start. Doctor and status show the reason and the guarded headless start command.
 
 ## Confined guidance probe lifecycle (#1226 T2)
 

@@ -22,7 +22,7 @@ export function jcodeHomeApplicable(config: Pick<HubConfig, "jcode_home" | "jcod
   return sameJcodeHome(config.jcode_home, jcodeOwnHome(env, user));
 }
 
-export interface JcodeHomeInit { applicable: boolean; plan?: JcodeHomePlan; lines: string[]; /** Read-only inventory notes: never a file action, so a change plan lists only what init would write. */ diagnostics: string[]; }
+export interface JcodeHomeInit { applicable: boolean; missingConfigured?: boolean; plan?: JcodeHomePlan; lines: string[]; /** Read-only inventory notes: never a file action, so a change plan lists only what init would write. */ diagnostics: string[]; }
 
 /** A drift line names the missing entries by their raw key: show them through the bounded label instead. */
 function driftLabel(line: string, servers: Record<string, unknown>, config: Pick<HubConfig, "jcode_mcp_allow">): string {
@@ -41,6 +41,10 @@ export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle
   const home = configured ? config.jcode_home : hubJcodeHomePath(hubHome, idFor(projectRoot(cwd)));
   const plan = planJcodeHome({ home, own, cwd, stateDir, bundle, allow: config.jcode_mcp_allow ?? [] });
   const lines: string[] = [], diagnostics: string[] = [];
+  if (configured && !plan.exists) {
+    diagnostics.push(`  Restore the configured Jcode home at ${home} or correct jcode_home in .agenthub/config.local.json, then run cd ${shellQuote(cwd)} && ahub init`);
+    return { applicable: true, plan, lines, diagnostics, missingConfigured: true };
+  }
   if (plan.exists) {
     lines.push(`jcode home ${home}: ${plan.drift.length ? "drift" : "up to date"}`);
     for (const drift of plan.drift) lines.push(`  ${driftLabel(drift, plan.servers, config)}`);
@@ -50,7 +54,7 @@ export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle
     if (plan.absentAllowed.length && readJcodeMcpServers(own).unreadable) lines.push(`  jcode_mcp_allow names entries, but your own mcp.json is unreadable or unsafe, so nothing can be copied: inspect it (replace a link or repair its JSON) and rerun`);
     else if (plan.absentAllowed.length) lines.push(`  jcode_mcp_allow names ${plan.absentAllowed.map(safeName).join(", ")}, which ${join(own, "mcp.json")} does not define: nothing to copy`);
     lines.push(`  jcode_home is left unchanged: a new home has no login, and switching would break a working jcode`);
-    lines.push(`  person step: ${jcodeLoginCommand(home)}`);
+    lines.push(`  person step: ${jcodeLoginCommand(home)} && cd ${shellQuote(cwd)} && ahub init`);
     lines.push(`  only default_provider and default_model under [provider] are eligible for the new config.toml`);
   }
   // #2271 AC2: what the target home would keep, and what a project file defines that a clean home does not remove. Read-only; names and origins only.

@@ -48,7 +48,7 @@ const remedies = {
 export type HomeReason = keyof typeof remedies | "login needed" | "waiting for idle" | "terminal attached" | "next launch" | "waiting for exit";
 export function homeNotice(reason: HomeReason, cwd: string, home: string) {
   const cd = "cd " + shellQuote(cwd) + " && ";
-  const command = reason === "login needed" ? jcodeLoginCommand(home)
+  const command = reason === "login needed" ? jcodeLoginCommand(home) + " && " + cd + "ahub init"
     : reason === "next launch" ? cd + "ahub jcode"
     : reason === "terminal attached" ? cd + "ahub stop jcode && ahub jcode"
     : reason === "waiting for exit" ? cd + "ahub jcode --mode headless"
@@ -140,6 +140,6 @@ export function settleJcodeHome(cwd: string, home: string, own: string, ok: bool
 
 export function jcodeHomeGuidance(cwd: string, reason: HomeReason) {
   const notice = homeNotice(reason, cwd, hubJcodeHomePath(hubHome(), idFor(projectRoot(cwd))));
-  if (reason === "waiting for exit") return `Jcode is stopped because process exit is unconfirmed. The hub will restore the previous home after exit. To resume headless operation after confirmation, run: ${notice.command}`;
+  if (reason === "waiting for exit") return `Jcode is stopped because process exit is unconfirmed. After exit the hub restores the previous home only for a pending switch. An ordinary failed start leaves Jcode stopped and messages queued. To resume headless operation after confirmation, run: ${notice.command}`;
   return `Jcode home: ${notice.reason}. ${notice.command}`;
 }
