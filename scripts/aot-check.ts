@@ -257,8 +257,8 @@ async function fixture(dir: string, cli: string[], compiled: boolean, compiledCa
       const written = JSON.parse(readFileSync(file, "utf8")).mcpServers?.[JCODE_MCP_NAME] ?? JSON.parse(readFileSync(file, "utf8")).servers?.[JCODE_MCP_NAME];
       if (written?.command !== "bun" || written.args?.[0] !== "run" || String(written.args?.[1]).includes("$bunfs"))
         throw new Error("the compiled executable wrote a non-package entry for a package daemon: " + JSON.stringify(written));
-      if (!jcodeMcpReady(project, state, join(root, "plugins/agent-hub/server.js")))
-        throw new Error("the package daemon's own ready check rejects the entry the compiled executable wrote");
+      if (!jcodeMcpReady(project, state, JSON.parse(check(["status", "--json"]).out).pluginBundle))
+        throw new Error("the package daemon's own ready check rejects the entry the compiled executable wrote: " + JSON.stringify(written));
     }
     if (!compiled) {
       const control = await ControlClient.connect(state, { role: "console", projectRoot: project });
