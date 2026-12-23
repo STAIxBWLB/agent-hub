@@ -72,7 +72,11 @@ async function runGranted(command: string, cwd: string, limitMs = GRANTED_COMMAN
   let timer: ReturnType<typeof setTimeout> | undefined;
   // The kill takes the shell, but a grandchild can keep the pipes open, so the reads are raced against the timer instead of waited for.
   const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`granted command killed by its ${limitMs} ms timeout after ${Math.round(performance.now() - started)} ms (exit 137): ${command}`)); }, limitMs);
+    timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      // The killed shell exits at once, so its real code is awaited; the pipes may stay open until a grandchild ends, so they are not.
+      void child.exited.then((code) => reject(new Error(`granted command killed by its ${limitMs} ms timeout after ${Math.round(performance.now() - started)} ms (exit ${code}): ${command}`)));
+    }, limitMs);
   });
   try {
     const [stdout, stderr, code] = await Promise.race([Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]), timedOut]);
@@ -83,9 +87,9 @@ async function runGranted(command: string, cwd: string, limitMs = GRANTED_COMMAN
 test("runGranted names its own timeout when it kills a command that does not end (#1260)", async () => {
   const started = performance.now();
   let message = "";
-  try { await runGranted("sleep 30", process.cwd(), 300); } catch (error) { message = (error as Error).message; }
-  expect(message).toMatch(/killed by its 300 ms timeout after \d+ ms \(exit 137\): sleep 30/);   // the same 137 the macOS runs reported
-  expect(performance.now() - started).toBeLessThan(5000);                                             // the kill ends the child, nothing is left to wait for
+  try { await runGranted("sleep 4", process.cwd(), 300); } catch (error) { message = (error as Error).message; }
+  expect(message).toMatch(/killed by its 300 ms timeout after \d+ ms \(exit 137\): sleep 4/);   // the same 137 the macOS runs reported
+  expect(performance.now() - started).toBeLessThan(2000);                                             // the kill returns at once, though the grandchild sleep may outlive it for a few seconds
 });
 
 test.skipIf(!sandboxAvailable())("#845 current task Bash grants use a single-use host wrapper and persist their branch binding", async () => {
