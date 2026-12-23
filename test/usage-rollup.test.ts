@@ -519,6 +519,22 @@ test("the compatibility probe before the copy connection waits only as long as t
   holder.run("ROLLBACK"); holder.close(); rmSync(dir, { recursive: true, force: true });
 });
 
+test("the copy connection's compatibility probe defers on a held exclusive lock and the copy finishes after it (#2448)", () => {
+  const f = legacyFixture();
+  const r = f.open();
+  const holder = new Database(join(f.dir, "hub.db"));
+  holder.run("BEGIN EXCLUSIVE");                                                       // rollback-journal mode: readers are blocked too
+  const started = performance.now();
+  expect(() => (r as unknown as { copyConnection(): Database }).copyConnection()).toThrow();
+  expect(performance.now() - started).toBeLessThan(1500);                              // not the 3 s hub.db busy wait
+  expect(r.copyError).toBeUndefined();
+  holder.run("ROLLBACK"); holder.close();
+  drain(f.dir, r);
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  expect(r.copyError).toBeUndefined();
+  r.close();
+});
+
 test("a busy writer does not make a fold pass wait on the copy, and the next pass still folds (#2373 C)", () => {
   const f = legacyFixture();
   const r = f.open();
