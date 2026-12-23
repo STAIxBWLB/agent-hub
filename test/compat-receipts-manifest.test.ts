@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { hasProofProducer } from "../scripts/compat-receipts/proof-registry.ts";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { COMPAT, isCompatId } from "../src/adapters/compat.ts";
@@ -141,10 +142,12 @@ test("public install recipes bind exact npm versions or checksummed release asse
 // #1248: pi sat at `autoAdmit: true` for days with every leg `producer-not-importable` because nothing tied the manifest to the worker. Every id the manifest lets the workflow admit must have a
 // committed producer branch in the proof worker, and every leg the manifest names for it must be one that producer reports (an unreported leg is a silent not-run).
 test("every autoAdmit id has a producer branch in the proof worker", () => {
+  // The worker dispatches only through the registry (#2466), which the receipt host also asks, so one list answers both.
   const worker = readFileSync(join(import.meta.dir, "../scripts/compat-receipts/proof-worker.ts"), "utf8");
+  expect(worker).toContain("proofRunnerFor(data.id)");
   for (const [id, entry] of Object.entries(manifest.entries)) {
     if (!entry.autoAdmit) continue;
-    expect(worker.includes(`data.id === "${id}"`), `${id} is autoAdmit true but proof-worker.ts has no producer branch for it`).toBe(true);
+    expect(hasProofProducer(id), `${id} is autoAdmit true but the proof registry has no producer for it`).toBe(true);
   }
 });
 test("the pi producer reports exactly the legs the manifest requires of pi, and the other ids it names stay unchanged", () => {

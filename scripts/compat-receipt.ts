@@ -6,11 +6,12 @@ import { isCompatId } from "../src/adapters/compat.ts";
 import { realPath } from "../src/hub/project.ts";
 import { openReceiptOutput, RECEIPT_OUTPUT_MS } from "./compat-receipts/output.ts";
 import { installCompatArtifact } from "./compat-receipts/install.ts";
-import { runManifestProofs } from "./compat-receipts/proofs.ts";
-import { RECEIPT_CLEANUP_MS, runBoundedReceiptCommand } from "./compat-receipts/runner.ts";
-import { ReceiptError, type Cause, type LegResult, type ManifestEntry, type ReceiptContext, type ReceiptLimits, type ReceiptPorts, type ReceiptSummary, type InstalledArtifact } from "./compat-receipts/types.ts";
+import { PARALLEL_GROUP_IDS, proofGroups, runManifestProofs, type ProofGroup } from "./compat-receipts/proofs.ts";
+import { hasProofProducer } from "./compat-receipts/proof-registry.ts";
+import { RECEIPT_CLEANUP_MS, RECEIPT_TABLE_MS, runBoundedReceiptCommand, runRootHasSurvivor } from "./compat-receipts/runner.ts";
+import { ReceiptError, parseDiagnostic, type Cause, type Diagnostic, type LegResult, type ManifestEntry, type ReceiptContext, type ReceiptLimits, type ReceiptPorts, type ReceiptSummary, type InstalledArtifact } from "./compat-receipts/types.ts";
 
-const DEFAULT_LIMITS: ReceiptLimits = { totalMs: 15 * 60_000, installMs: 3 * 60_000, legMs: 2 * 60_000,
+const DEFAULT_LIMITS: ReceiptLimits = { totalMs: 15 * 60_000, installMs: 3 * 60_000, legMs: 2 * 60_000, groupMs: 5 * 60_000,
   outputBytes: 1024 * 1024, artifactBytes: 512 * 1024 * 1024, expandedBytes: 1024 * 1024 * 1024, archiveEntries: 20_000 };
 const DIAGNOSTICS: Record<Cause, readonly [string, string]> = {
   ok: ["The bound proof completed successfully.", "Retain the artifact binding and review every required leg before admission."],
@@ -31,14 +32,21 @@ const DIAGNOSTICS: Record<Cause, readonly [string, string]> = {
   input: ["The requested input or isolated producer contract is invalid.", "Use a known COMPAT id, exact version and safe output directory, or complete the producer extraction."],
   cleanup: ["Owned process or temporary-workspace cleanup could not be confirmed.", "Inspect the retained isolated run and stop only its verified owned processes before retrying."],
 };
-function proof(status: LegResult["status"], cause: Cause, id: string, required: boolean): LegResult {
+function proof(status: LegResult["status"], cause: Cause, id: string, required: boolean, diagnostic?: Diagnostic): LegResult {
   const [reason, nextStep] = DIAGNOSTICS[cause];
-  return { id, requiredForAdmission: required, status, cause, reason, nextStep };
+  return { id, requiredForAdmission: required, status, cause, reason, nextStep, ...(diagnostic ? { diagnostic } : {}) };
+}
+/** The group limit and how many groups run at once. A group gets groupMs unless the budget left is smaller; groups run two at a time only for an id that allows it and only when they do not fit one after another. */
+export function planProofGroups(id: string, count: number, limits: ReceiptLimits, remainingMs: number): { parallel: number; groupMs: number } {
+  const remaining = Math.max(1, Math.floor(remainingMs));
+  const cap = limits.groupMs ?? limits.legMs, serialFits = count * cap <= remaining;
+  const parallel = !serialFits && count > 1 && PARALLEL_GROUP_IDS.has(id) ? 2 : 1;
+  return { parallel, groupMs: Math.max(1, Math.min(cap, Math.floor(remaining / Math.ceil(count / parallel)))) };
 }
 function limitsFor(overrides: ReceiptPorts["limits"]): ReceiptLimits {
   const limits = { ...DEFAULT_LIMITS, ...overrides };
   for (const [name, value] of Object.entries(limits)) {
-    if (!Number.isSafeInteger(value) || value <= 0 || value > DEFAULT_LIMITS[name as keyof ReceiptLimits]) throw new ReceiptError("input");
+    if (!Number.isSafeInteger(value) || value <= 0 || value > DEFAULT_LIMITS[name as keyof ReceiptLimits]!) throw new ReceiptError("input");
   }
   return limits;
 }
@@ -73,14 +81,18 @@ function blockedCause(leg: ManifestEntry["legs"][number], os: string, architectu
   if (!leg.runnerOS.includes(os) || leg.category === "macos-runner" && entry.nativePlatform === "macos-arm64" && architecture !== "arm64") return "platform";
   if (["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"].includes(leg.id)) return "source-review-required";
 }
+function diagnosticText(value: Diagnostic | undefined): string {
+  if (!value) return "-";
+  return [value.phase, value.errorClass, ...(value.exitCode === undefined ? [] : [`exit ${value.exitCode}`]), ...(value.assertion ? [value.assertion] : [])].join(" / ");
+}
 function renderReceipt(summary: ReceiptSummary): string {
   const markdown = [`# ${summary.id} ${summary.version} model-free compatibility receipt`, "", `Date: ${summary.generatedAt}.`, "",
     `Procedure: ${summary.procedureReceipt}. Runner: ${summary.runnerOS} ${summary.architecture}.`, "",
     `Artifact: ${summary.artifact ? `${summary.artifact.method}, ${summary.artifact.integrity}` : "not installed"}.`,
     `Outcome: ${summary.outcome}. Policy autoAdmit: ${summary.autoAdmit}; eligible: ${summary.eligible}.`,
     "No real account, API key or model is supplied. A not-run leg is not admission evidence.", "",
-    "| Leg | Required | Status | Cause | Next step |", "| --- | --- | --- | --- | --- |",
-    ...summary.legs.map(leg => `| ${leg.id} | ${leg.requiredForAdmission} | ${leg.status} | ${leg.reason} | ${leg.nextStep} |`), "",
+    "| Leg | Required | Status | Cause | Next step | Diagnostic |", "| --- | --- | --- | --- | --- | --- |",
+    ...summary.legs.map(leg => `| ${leg.id} | ${leg.requiredForAdmission} | ${leg.status} | ${leg.reason} | ${leg.nextStep} | ${diagnosticText(leg.diagnostic)} |`), "",
     `Owned stop confirmed: ${summary.ownedStopConfirmed}. Process cleanup: ${summary.processCleanup}. ${summary.processCleanupReason}`,
     "Containment: disposable runner lifetime; the runner VM/container must be destroyed after the job.",
     `Execution elapsed before publication: ${summary.elapsedMs} ms.`, ""].join("\n");
@@ -111,7 +123,7 @@ export async function runCompatReceipt(input: { id: string; version: string; out
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), limits.totalMs);
   const active = new Set<Promise<unknown>>();
-  let ownedStopConfirmed = true, survivorDetected = false;
+  let ownedStopConfirmed = true, survivorDetected = false, groupMs = limits.legMs;
   const lifetime: { status: "proven" | "unproven"; reason: string } = { status: "proven", reason: "No external command was started." };
   const context: ReceiptContext = { id: input.id, version: input.version, root, home, prefix, cwd, env, signal: controller.signal, limits,
     run: async (argv, options) => {
@@ -139,24 +151,53 @@ export async function runCompatReceipt(input: { id: string; version: string; out
     } catch (error) {
       const cause = error instanceof ReceiptError ? error.causeCode : "install-unavailable";
       if (cause === "cleanup") ownedStopConfirmed = false;
-      installation = proof(cause === "install-unavailable" || cause === "platform" ? "not-run" : "fail", cause, "installation", true);
+      const diagnostic: Diagnostic = error instanceof ReceiptError && error.diagnostic ? error.diagnostic
+        : { phase: cause === "cleanup" ? "cleanup" : "install", errorClass: cause === "timeout" ? "timeout" : cause === "cleanup" ? "cleanup-unconfirmed" : "install-failed" };
+      installation = proof(cause === "install-unavailable" || cause === "platform" ? "not-run" : "fail", cause, "installation", true, diagnostic);
+      // Every leg the failed install prevented says why; producer-not-committed stays for a leg no producer answered.
+      for (const [index, leg] of entry.legs.entries()) if (!blockedCause(leg, os, architecture, entry) && hasProofProducer(input.id)) legs[index] = proof(installation.status, cause, leg.id, leg.requiredForAdmission, diagnostic);
     }
     if (artifact) {
       const runnable = entry.legs.filter(leg => !blockedCause(leg, os, architecture, entry));
-      if (runnable.length) try {
-        const results = await bounded(controller.signal, limits.legMs, signal => (ports.proofs ?? runManifestProofs)({ ...context, signal, artifact: artifact!, entry: { ...entry, legs: runnable } }));
-        for (const leg of runnable) {
-          if (!Object.hasOwn(results, leg.id)) continue;
-          const result = results[leg.id];
-          if (!result || !["pass", "fail", "not-run"].includes(result.status) || !Object.hasOwn(DIAGNOSTICS, result.cause) ||
-            (result.status === "pass") !== (result.cause === "ok")) throw new ReceiptError("proof-failed");
-          legs[entry.legs.indexOf(leg)] = proof(result.status, result.cause, leg.id, leg.requiredForAdmission);
-          if (result.cause === "cleanup") ownedStopConfirmed = false;
-        }
-      } catch (error) {
-        const cause = error instanceof ReceiptError ? error.causeCode : "proof-failed";
-        if (cause === "cleanup") ownedStopConfirmed = false;
-        for (const leg of runnable) legs[entry.legs.indexOf(leg)] = proof("fail", cause, leg.id, leg.requiredForAdmission);
+      const groups = runnable.length ? proofGroups(input.id, runnable.map(leg => leg.id)) : [];
+      const named = new Set(entry.legs.map(leg => leg.id));
+      const plan = planProofGroups(input.id, groups.length, limits, limits.totalMs - (performance.now() - started));
+      groupMs = plan.groupMs;
+      // One group's timeout or failure settles only that group's legs; the others keep their results.
+      const settle = async (group: ProofGroup): Promise<void> => {
+        const members = runnable.filter(leg => group.legs.includes(leg.id));
+        const fail = (cause: Cause, diagnostic?: Diagnostic, status: LegResult["status"] = "fail") => {
+          for (const leg of members) legs[entry.legs.indexOf(leg)] = proof(status, cause, leg.id, leg.requiredForAdmission, diagnostic);
+        };
+        if (!ownedStopConfirmed || survivorDetected || controller.signal.aborted) { fail("cancelled", undefined, "not-run"); return; }
+        // `bounded` returns at the group's deadline while the proof may still be tearing down its commands, so the next wave waits for the proof itself to settle (#2466).
+        let running: Promise<unknown> | undefined;
+        try {
+          const results = await bounded(controller.signal, plan.groupMs, signal => (running = (ports.proofs ?? runManifestProofs)({ ...context, limits: { ...limits, legMs: plan.groupMs }, signal, artifact: artifact!,
+            ...(group.name !== "all" ? { group: group.name } : {}), entry: { ...entry, legs: members } })));
+          const settled = new Map<string, LegResult>();
+          for (const leg of members) {
+            if (!Object.hasOwn(results, leg.id)) continue;
+            const result = results[leg.id];
+            const diagnostic = result?.diagnostic === undefined ? undefined : parseDiagnostic(result.diagnostic, named);
+            if (!result || !["pass", "fail", "not-run"].includes(result.status) || !Object.hasOwn(DIAGNOSTICS, result.cause) || diagnostic === null ||
+              (result.status === "pass") !== (result.cause === "ok") || result.status === "pass" && diagnostic) throw new ReceiptError("proof-failed");
+            settled.set(leg.id, proof(result.status, result.cause, leg.id, leg.requiredForAdmission, diagnostic));
+            if (result.cause === "cleanup") ownedStopConfirmed = false;
+          }
+          for (const [id, leg] of settled) legs[entry.legs.findIndex(row => row.id === id)] = leg;
+        } catch (error) {
+          const cause = error instanceof ReceiptError ? error.causeCode : "proof-failed";
+          if (cause === "cleanup") ownedStopConfirmed = false;
+          fail(cause, error instanceof ReceiptError ? error.diagnostic ?? (cause === "timeout" ? { phase: "worker", errorClass: "timeout" } : { phase: "worker", errorClass: "proof-error" }) : { phase: "worker", errorClass: "proof-error" });
+        } finally { await Promise.allSettled([running]); }
+      };
+      // Waves of at most `parallel` groups; a wave starts only when the one before left no owned process behind.
+      for (let at = 0; at < groups.length; at += plan.parallel) await Promise.all(groups.slice(at, at + plan.parallel).map(settle));
+      // Each group judged only its own survivors, so one check over the whole run root after every group settled still catches a real leftover.
+      if (groups.some(group => group.name !== "all")) {
+        const left = await (ports.scanRoot ?? runRootHasSurvivor)(root);
+        if (left !== false) { ownedStopConfirmed = false; if (left) survivorDetected = true; }   // an unreadable table is never a clean one
       }
     }
   } finally {
@@ -173,8 +214,8 @@ export async function runCompatReceipt(input: { id: string; version: string; out
   const autoAdmit = entry.autoAdmit && input.id !== "codex-review" && input.id !== "agy" && !entry.legs.some(leg => leg.requiredForAdmission && ["account-or-model", "tui-desktop"].includes(leg.category));
   const [reason, nextStep] = DIAGNOSTICS[installation.cause];
   const summary: ReceiptSummary = { schemaVersion: 1, id: input.id, version: input.version, runnerOS: os, architecture,
-    procedureReceipt: entry.receipt, generatedAt: new Date().toISOString(), bounds: { totalMs: limits.totalMs + RECEIPT_CLEANUP_MS + RECEIPT_OUTPUT_MS, legMs: limits.legMs + RECEIPT_CLEANUP_MS, cleanupMs: RECEIPT_CLEANUP_MS, outputMs: RECEIPT_OUTPUT_MS }, ownedStopConfirmed, processCleanup: lifetime.status, processCleanupReason: lifetime.reason, containment: "disposable-runner-lifetime",
-    installation: { status: installation.status, cause: installation.cause, reason, nextStep },
+    procedureReceipt: entry.receipt, generatedAt: new Date().toISOString(), bounds: { totalMs: limits.totalMs + RECEIPT_CLEANUP_MS + RECEIPT_TABLE_MS + RECEIPT_OUTPUT_MS, legMs: Math.max(limits.legMs, groupMs) + RECEIPT_CLEANUP_MS, cleanupMs: RECEIPT_CLEANUP_MS, outputMs: RECEIPT_OUTPUT_MS }, ownedStopConfirmed, processCleanup: lifetime.status, processCleanupReason: lifetime.reason, containment: "disposable-runner-lifetime",
+    installation: { status: installation.status, cause: installation.cause, reason, nextStep, ...(installation.diagnostic ? { diagnostic: installation.diagnostic } : {}) },
     artifact: artifact ? { method: artifact.method, integrity: artifact.integrity } : null, integrity: artifact?.integrity ?? null, autoAdmit, eligible: outcome === "pass" && autoAdmit && ownedStopConfirmed && !survivorDetected,
     outcome, elapsedMs: Math.round(performance.now() - started), legs };
   try { await out.write(summary, renderReceipt(summary)); } finally { out.close(); }
