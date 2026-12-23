@@ -226,7 +226,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import" | "release" | "release-planner" | "release-denied", goal?: "enabled" | "disabled" | "denied"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import" | "release" | "release-planner" | "release-denied", goal?: "enabled" | "disabled" | "denied" | "link-active" | "held"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -371,6 +371,37 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
               // Unapplied settings cannot enable writes or remove the daemon's privacy rule.
               writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles, memory: { native: true } }));
               expect((await execute()).ok).toBe(false);
+              if (goal === "link-active") {
+                read.update(task.id, "user", "accepted", { state: "in_progress", owner: "claude" });
+                const id = store.goal({ title: "Link active work", project, scope: "project", actor: "user", milestones: [], dependsOn: [] });
+                expect(store.goalOf(id)?.lease.holder).toBeNull();
+                const reply = await submit(`link ${id} ${task.id}`);
+                expect(reply.ok, reply.error).toBe(true);
+                expect(store.goalOf(id)?.links).toHaveLength(1);
+                expect(store.goalOf(id)?.lease.holder).toBe(store.machine.id);
+                return;
+              }
+              if (goal === "held") {
+                const { MemoryStore } = await import("@staix/agent-mem");
+                const other = new MemoryStore({ home: join(root, "other-machine") });
+                try {
+                  const id = other.goal({ title: "Leased work", project, scope: "project", actor: "user", milestones: [], dependsOn: [] });
+                  expect(other.take(id, "agent").ok).toBe(true);
+                  const file = other.machine.id + ".jsonl";
+                  cpSync(join(other.dir, "log", file), join(store.dir, "log", file));
+                  store.refresh();
+                  expect(store.goalOf(id)?.lease.holder).toBe(other.machine.id);
+                  const reply = await submit(`take ${id}`);
+                  expect(reply.ok).toBe(false);
+                  expect(reply.error).toContain("another machine");
+                  expect(reply.error).toContain(`ahub goal take ${id} --force`);
+                  expect(reply.error).not.toContain(other.machine.id);
+                  expect((await execute()).ok).toBe(false);
+                  expect((await submit(`take ${id} --force`)).ok).toBe(false);
+                  expect(store.goalOf(id)?.lease.holder).toBe(other.machine.id);
+                } finally { other.close(); }
+                return;
+              }
               if (goal !== "enabled") {
                 expect((await submit(created)).ok).toBe(false);
                 expect(store.goals()).toHaveLength(0);
@@ -1268,7 +1299,7 @@ test("a lost witness seeds off or exact from the display but leaves intent and a
   }
 }, 20_000);
 
-for (const goal of ["enabled", "disabled", "denied"] as const)
+for (const goal of ["enabled", "disabled", "denied", "link-active", "held"] as const)
   test(`#2321 instructed goal writes use live daemon policy (${goal})`, () => instructedE2E(goal === "denied" ? "release-denied" : "release", goal), 30_000);
 
 test("#2321 only complete project-local goal operands enter exact dispatch", async () => {

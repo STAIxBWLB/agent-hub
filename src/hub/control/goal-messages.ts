@@ -1,5 +1,6 @@
 import { cliAttribution, type GoalView } from "@staix/agent-mem";
 import { withAgentAttribution } from "../../cli/agent-attribution.ts";
+import { shellQuote } from "../../cli/shell-quote.ts";
 import type { Sock } from "../daemon.ts";
 import type { ExactForm, GoalOperation } from "../instructed-exact.ts";
 import { withoutPii } from "../memory-policy.ts";
@@ -9,6 +10,14 @@ import type { DaemonScope } from "./scope.ts";
 
 type Origin = ReturnType<typeof taskInstructionOrigin>;
 const unavailable = "Goal unavailable. Check ahub goal list, native memory and the configured conductor, then type a fresh exact instruction.";
+
+// The board notification for the memory reference precedes the link, so renew after the store write.
+export function linkBoardGoal(scope: DaemonScope, peer: string, taskId: unknown, goal: unknown, current?: () => void) {
+  const text = scope.tasks.linkGoal(peer, taskId, goal, current);
+  const linked = scope.board.get(Number(taskId));
+  if (linked?.state === "in_progress" && !scope.tasks.isPii(linked)) scope.renewLeases(linked);
+  return text;
+}
 
 export function bindGoal(scope: DaemonScope, sock: Sock, peer: string, origin: Origin,
   receipt: { args: string; id: string }, typedExact: boolean, argv: string[] | undefined, form: ExactForm | undefined) {
@@ -41,6 +50,10 @@ export function bindGoal(scope: DaemonScope, sock: Sock, peer: string, origin: O
         current();
         return await withAgentAttribution(peer, origin.root, async () => {
           const id = goalWrite(scope, operation, current);
+          if (typeof id !== "string") {
+            audit();
+            return { ok: false, error: `The goal lease is held by another machine. Wait for it to expire. Only the person can override the lease in a terminal with cd ${shellQuote(origin.root)} && ahub goal take ${id.held} --force` };
+          }
           if (!audit(id)) return { ok: false, error: "Goal saved but audit unavailable. Inspect ahub goal list before retrying." };
           return { ok: true, exitCode: 0, output: `goal ${operation.op} ${id} by ${peer}\n` };
         });
@@ -53,7 +66,7 @@ export function bindGoal(scope: DaemonScope, sock: Sock, peer: string, origin: O
 }
 
 // All lookups and the final lease check run synchronously on the daemon's live store.
-function goalWrite(scope: DaemonScope, operation: GoalOperation, current: () => void): string {
+function goalWrite(scope: DaemonScope, operation: GoalOperation, current: () => void): string | { held: string } {
   const { memoryStore: store, memoryProject: project, tasks } = scope;
   const identity = cliAttribution();
   if (!store || identity?.actor !== "agent") throw new InstructionRefusal(unavailable);
@@ -94,9 +107,9 @@ function goalWrite(scope: DaemonScope, operation: GoalOperation, current: () => 
   const { id } = resolve(operation.id);
   current();
   if (operation.op === "link") {
-    tasks.linkGoal(identity.peer, operation.task, id, current);
+    linkBoardGoal(scope, identity.peer, operation.task, id, current);
   } else if (operation.op === "take") {
-    if (!store.take(id, actor).ok) throw new InstructionRefusal(unavailable);
+    if (!store.take(id, actor).ok) return { held: id };
   } else store.goalState(id, operation.op === "state" ? operation.state : "done", actor);
   return id;
 }
