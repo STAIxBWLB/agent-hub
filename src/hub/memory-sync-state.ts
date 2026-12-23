@@ -380,6 +380,7 @@ export function memorySyncGuidance(sync: { cause?: string; category?: string; pr
   return { cause, category, label, nextStep, attestation };
 }
 
+// used-by: test/memory-sync-guidance-2166.test.ts
 export function memorySyncNextStep(cause: MemorySyncCause, category?: MemorySyncFailureCategory, progress?: MemorySyncProgressView): string {
   return memorySyncGuidance({ cause, category, progress }).nextStep;
 }
