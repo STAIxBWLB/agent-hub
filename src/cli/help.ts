@@ -234,7 +234,7 @@ const SECTIONS: [string, [usage: string, description: string][]][] = [
     ["ahub memory profile-check [--json]", "read-only check of the running hubs' memory bindings against their memory profiles; exits 1 when one is not ready"],
     ["ahub memory review on|off|status [--json]", "the person's switch for the scheduled memory review: on needs both token caps in memory.review, off stops the schedule at once and cancels the review card a run left open; status shows the period, the caps and the next run"],
     ["ahub goal [list] [--all] | show <id> [--json]", "long-term tasks: state, which machine holds each and until when, linked board tasks"],
-    ["ahub goal new <title> [--milestone <text>]... [--depends <id>]... [--shared] | link <id> <task> | state <id> <state> | done <id> | take <id> [--force]", "a person's changes to long-term tasks (link also the configured conductor's); take --force voids other machines' claims"],
+    ["ahub goal new <title> [--milestone <text>]... [--depends <id>]... [--shared] | link <id> <task> | state <id> <state> | done <id> | take <id> [--force]", "In the conductor session type /agent-hub:ahub run goal new Ship docs or an exact link, state, done or take. Sharing and forced takeover require a terminal"],
   ]],
   ["Hooks", [
     ["ahub check-path --hook", "check-path as a Claude Code PreToolUse hook (templates/claude-hooks.json); never blocks"],

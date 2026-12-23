@@ -226,7 +226,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import" | "release" | "release-planner" | "release-denied"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import" | "release" | "release-planner" | "release-denied", goal?: "enabled" | "disabled" | "denied"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -264,7 +264,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
     : mode === "import" ? { claude: ["conductor"] }
     : mode === "stamp" || mode === "handoff" ? { claude: ["conductor"], codex: ["planner"] }
     : undefined;
-  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles, ...(mode === "release" ? { pii: { paths: ["private-note.txt"] } } : {}), memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
+  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles, ...(mode === "release" ? { pii: { paths: ["private-note.txt"] } } : {}), memory: { enabled: true, ...(goal ? { native: goal !== "disabled" } : {}) }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
   const routing = readFileSync(join(repo, "templates/routing.toml"), "utf8").replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"');
   writeFileSync(join(cwd, ".agenthub/routing.toml"), mode === "release" ? routing.replace('pii_screen = "off"', 'pii_screen = "local"') : routing.replace('pii = "local_only"', 'pii = "off"'));
   const keys = ["HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"] as const, previous = keys.map(key => process.env[key]);
@@ -362,6 +362,70 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
           return { code, out, err };
         };
         try {
+          if (goal) {
+            const { memoryProjectFor, openProfileMemory } = await import("../src/hub/memory-profile.ts");
+            const project = memoryProjectFor(cwd), { store } = openProfileMemory({ project });
+            const submit = async (line: string) => { await typed("run goal " + line); return execute(); };
+            const created = "new Ship public docs --milestone Review";
+            try {
+              // Unapplied settings cannot enable writes or remove the daemon's privacy rule.
+              writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles, memory: { native: true } }));
+              expect((await execute()).ok).toBe(false);
+              if (goal !== "enabled") {
+                expect((await submit(created)).ok).toBe(false);
+                expect(store.goals()).toHaveLength(0);
+                return;
+              }
+              expect((await cli("goal", "new", "direct")).code).not.toBe(0);
+              await typed("run goal " + created);
+              const result = await cli("instructed", "run");
+              expect(result.code, result.err).toBe(0);
+              const saved = store.goals(project)[0]!;
+              expect(saved).toMatchObject({ title: "Ship public docs", milestones: ["Review"], project, scope: "project" });
+              expect(result.out).toContain(saved.id);
+              expect(result.out).toContain("claude");
+              expect((await execute()).ok).toBe(false);
+              for (const args of [`link ${saved.id} ${task.id}`, `state ${saved.id} active`, `take ${saved.id}`, `done ${saved.id}`]) {
+                const reply = await submit(args);
+                expect(reply.ok, reply.error).toBe(true);
+                expect(reply.output).toContain("claude");
+              }
+              const log = readFileSync(join(store.dir, "log", store.machine.id + ".jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+              const writes = log.filter(e => e.id === saved.id || e.target === saved.id);
+              for (const op of ["goal", "goal_link", "goal_state", "lease"]) expect(writes.some(e => e.op === op && e.actor === "agent"), op).toBe(true);
+              expect(writes.some(e => e.actor === "user")).toBe(false);
+              const updated = store.goalOf(saved.id)!;
+              expect(updated.state).toBe("done");
+              expect(updated.links).toHaveLength(1);
+              const events = readFileSync(join(stateDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+              expect(events.filter(e => e.goalId === saved.id && e.instructionReceipt && e.peer === "claude" && !e.refused).map(e => e.command))
+                .toEqual(["goal new", "goal link", "goal state", "goal take", "goal done"]);
+              const seed = (title: string, owner = project, dependsOn: string[] = []) => store.goal({ title, project: owner, scope: "shared", actor: "user", milestones: [], dependsOn });
+              const hidden = seed("private-note.txt"), foreign = seed("shared", "another-project"), dependent = seed("public", project, [hidden]);
+              for (const id of [hidden, foreign, dependent]) {
+                for (const args of [`new child --depends ${id}`, `state ${id} active`, `take ${id}`, `link ${id} ${task.id}`]) expect((await submit(args)).ok).toBe(false);
+                expect(store.goalOf(id)?.state).toBe("open");
+                expect(store.goalOf(id)?.links).toHaveLength(0);
+              }
+              expect((await submit(`take ${saved.id} --force`)).ok).toBe(false);
+              const receipts = captured!, check = receipts.exactCurrent.bind(receipts);
+              let checks = 0;
+              receipts.exactCurrent = (id, now) => {
+                if (++checks === 2) receipts.stop(session);
+                return check(id, now);
+              };
+              try {
+                expect((await submit("new stopped at mutation")).ok).toBe(false);
+                expect(checks).toBe(2);
+              } finally { receipts.exactCurrent = check; }
+              screenInput = async text => ({ label: text === "withheld text" ? "pii" : "clear", ms: 0 });
+              expect((await submit("new withheld text")).ok).toBe(false);
+              screenInput = async () => { captured!.stop(session); return { label: "clear", ms: 0 }; };
+              expect((await submit("new revoked")).ok).toBe(false);
+              expect(store.goals()).toHaveLength(4);
+            } finally { store.close(); }
+            return;
+          }
           const before = read.newRelease("later", "safe", 2);
           if (mode === "release-planner") {
             captured!.setMode("off");
@@ -1203,3 +1267,18 @@ test("a lost witness seeds off or exact from the display but leaves intent and a
     rmSync(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+for (const goal of ["enabled", "disabled", "denied"] as const)
+  test(`#2321 instructed goal writes use live daemon policy (${goal})`, () => instructedE2E(goal === "denied" ? "release-denied" : "release", goal), 30_000);
+
+test("#2321 only complete project-local goal operands enter exact dispatch", async () => {
+  const { exactForm } = await import("../src/hub/instructed-exact.ts");
+  const form = (line: string) => exactForm(["goal", ...line.split(" ")]);
+  expect(form("new Release docs --milestone Draft outline --depends abcdef12 --milestone Ship")?.goal)
+    .toEqual({ op: "new", title: "Release docs", milestones: ["Draft outline", "Ship"], dependencies: ["abcdef12"] });
+  for (const args of ["list", "show abcdef12", "new", "new --milestone title", "new x --shared", "new x --milestone",
+    "new x --milestone --depends abcdef12", "new x --depends abcdef12 tail", "new x --depends abcdef12 --depends abcdef12",
+    "link abcdef12 0", "link abcdef12 3 extra", "state abcdef12 active extra", "state abcdef12 bad", "done abcdef12 extra",
+    "take abcdef12 --force", "take --force abcdef12", "take abcdef12 extra", "take abcde", "take abcdef12 --json"])
+    expect(form(args), args).toBeUndefined();
+});

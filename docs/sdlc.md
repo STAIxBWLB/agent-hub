@@ -139,6 +139,9 @@ are the ones printed by `ahub help`; placeholders name values to choose.
    [instruction and audit rules](#instructed-conductor-configuration-1432) apply.
 2. Record the long-term goal with
    `ahub goal new <title> [--milestone <text>]... [--depends <id>]... [--shared]`.
+   In the configured conductor session you can instead type
+   `/agent-hub:ahub run goal new Ship public docs --milestone Draft outline`.
+   Use a separate exact instruction for each [goal change](memory.md#long-term-task-integration).
 3. Create its release line with `ahub release new <name> <goal> <order>`.
    The goal argument describes what this release aims to deliver. Creating a
    release line records planning intent only; it does not ship anything.

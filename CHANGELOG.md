@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The configured conductor can create and update project goals under one exact instruction per change. The daemon checks the running memory and privacy settings and records the peer and goal id (Refs #2321).
+
 - An approved AREV record with only unresolved findings carried from earlier heads keeps its task in review. The owner resolves the recorded IDs, and the next normal review pass re-gates the existing record without filing another run (hub task 1644, Refs #2306).
 - Package restarts now use the versioned runtime so memory sync can verify its registry receipt. If the running hub is missing writer approval, status and the dashboard explain how to select a verified release (Refs #2450).
 - Exact task assignments and removals accept flags before the task ID again. Escalation refusals now explain when the person must use a terminal, and help clarifies when planner assignment needs an exact command (#2443).

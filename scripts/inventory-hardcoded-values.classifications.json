@@ -2410,6 +2410,7 @@
   "src/hub/instructed-exact.ts:INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS:inline:INSTRUCTION_IMPORT_CONTROL_TIMEOUT_MS=INSTRUCTION_IMPORT_CHILD_TIMEOUT_MS + 3 * SCREEN_TIMEOUT_MS + 5_000#0": "operational",
   "src/hub/instructed-exact.ts:exactForm:inline:tail.length <= 3=3#0": "contract",
   "src/hub/instructed-exact.ts:exactForm:inline:tail.length >= 2=2#0": "contract",
+  "src/hub/instructed-exact.ts:instructedGoalOperation:inline:milestones.length > 32=32#0": "contract",
   "src/hub/instructed-exact.ts:instructedTaskOperation:inline:reason.length > 2000=2000#0": "contract",
   "src/hub/instructed-exact.ts:order:inline:tail.at=-1#0": "contract",
   "src/hub/instructed-exact.ts:releaseInstruction:inline:goal.length > 1000=1000#0": "contract",

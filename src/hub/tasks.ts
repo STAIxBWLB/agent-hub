@@ -8709,18 +8709,19 @@ export class Tasks {
     if (!this.d.board.get(task.id)?.history.some(entry => entry.event === "memory reference started")) this.d.board.update(task.id, by, "memory reference started", {});
   }
   /** Record a long-term link, never for PII; failures remain notices. */
-  private linkNative(task: Task, goal: GoalView, by: PeerId): string {
+  private linkNative(task: Task, goal: GoalView, by: PeerId, instructed?: () => void): string {
     if (this.isPii(task)) { this.releaseNotice(`task #${task.id} is not linked to a long-term task: nothing about a PII task enters hub memory`); return "not linked (PII task)"; }
-    try { this.d.memoryCheck?.(); this.markMemoryReference(task, by); this.d.store!.store.goalLink(goal.id, this.memoryKey(task), by); return `part of long-term task ${goal.id.slice(0, 8)}`; }
-    catch (e) { this.releaseNotice(`task #${task.id}: the link to long-term task ${goal.id.slice(0, 8)} was not saved (${(e as Error).message})`); return "not linked"; }
+    try { this.d.memoryCheck?.(); instructed?.(); this.markMemoryReference(task, by); instructed?.(); this.d.store!.store.goalLink(goal.id, this.memoryKey(task), instructed ? "agent" : by); return `part of long-term task ${goal.id.slice(0, 8)}`; }
+    catch (e) { if (instructed) throw e; this.releaseNotice(`task #${task.id}: the link to long-term task ${goal.id.slice(0, 8)} was not saved (${(e as Error).message})`); return "not linked"; }
   }
   /** A person links a board task of this project to a long-term task (`ahub goal link`). */
-  linkGoal(by: PeerId, id: unknown, ref: unknown): string {
+  linkGoal(by: PeerId, id: unknown, ref: unknown, instructed?: () => void): string {
     requireLocalTaskPeer(by);
     const task = this.d.board.get(Number(id));
     if (!task) throw new Error(`no task #${String(id).slice(0, 12)}`);
+    if (instructed && this.isPii(task)) throw new PreEffectToolRefusal("Goal link unavailable. Check ahub goal list and select a public board task");
     const goal = this.goalFor(by, ref);
-    return `task #${task.id}: ${this.linkNative(task, goal, by)}`;
+    return `task #${task.id}: ${this.linkNative(task, goal, by, instructed)}`;
   }
 
   /**
