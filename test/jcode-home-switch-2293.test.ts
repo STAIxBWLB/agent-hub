@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configureJcodeMcp } from "../src/cli/jcode-mcp.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { DEFAULT_CONFIG as fileDefaults } from "../src/hub/config.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { hubGitSync } from "../src/hub/git.ts";
@@ -22,7 +23,7 @@ async function until(ready: () => boolean, detail?: () => unknown) {
   expect(ready(), JSON.stringify(detail?.())).toBe(true);
 }
 
-async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boolean; tui?: boolean; ordinary?: boolean; staged?: boolean; offRoster?: boolean } = {}) {
+async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boolean; tui?: boolean; ordinary?: boolean; staged?: boolean; offRoster?: boolean; files?: boolean } = {}) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-home-switch-")));
   const cwd = join(dir, "project"), stateDir = join(cwd, ".agenthub/state"), own = join(dir, "personal"), hub = join(dir, "hub");
   const saved = { JCODE_HOME: process.env.JCODE_HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME };
@@ -44,6 +45,7 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
   configureJcodeMcp(cwd, stateDir, join(import.meta.dir, "../plugins/agent-hub/server.js"));
   if (options.staged) {
     mkdirSync(target, { recursive: true });
+    if (options.files) writeFileSync(join(target, "mcp.json"), "{}");
     writeFileSync(join(target, ".ahub-first-launch"), "unset");
     writeFileSync(local, JSON.stringify({ roster: { jcode: true }, jcode_home: target }));
   }
@@ -58,9 +60,19 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
     if (process.argv.includes("acp") && existsSync(${JSON.stringify(fail)}) && (process.env.JCODE_HOME === ${JSON.stringify(target)} || ${!!options.ordinary})) process.exit(2);
     await import(${JSON.stringify(join(import.meta.dir, "fakes/jcode-agent.ts"))});
   `);
-  const daemon = await startDaemon({ cwd, stateDir, configWatch: false, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-    config: { ...DEFAULT_CONFIG, jcode_cmd: [process.execPath, wrapper, "--record", record, ...(options.busy ? ["--steer-file", turn] : []), ...(options.tui ? ["--save-native-session"] : [])],
-      jcode_home: options.staged ? target : own, batch_ms: 0, roster: { jcode: !options.offRoster }, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } } });
+  const jcode_cmd = [process.execPath, wrapper, "--record", record, ...(options.busy ? ["--steer-file", turn] : []), ...(options.tui ? ["--save-native-session"] : [])];
+  const roster = { jcode: !options.offRoster }, jcode_home = options.staged ? target : own;
+  if (options.files) {
+    // The CLI normally has JCODE_HOME set before config.ts loads its defaults.
+    const prior = fileDefaults.jcode_home;
+    cleanups.push(() => { fileDefaults.jcode_home = prior; });
+    fileDefaults.jcode_home = own;
+    writeFileSync(local, JSON.stringify({ jcode_cmd, roster, jcode_home }));
+    writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ batch_ms: 0, memory: { enabled: false, native: false }, inference: { enabled: false }, mlx: { enabled: false }, pi: { enabled: false, auto_start: false } }));
+    writeFileSync(join(cwd, ".agenthub/routing.toml"), readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8").replace(/^pi_backend = "mlx"$/gm, 'pi_backend = "dgx"'));
+  }
+  const daemon = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    ...(!options.files && { configWatch: false, config: { ...DEFAULT_CONFIG, jcode_cmd, jcode_home, batch_ms: 0, roster, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } } }) });
   cleanups.push(() => daemon.stop());
   const client = await ControlClient.connect(stateDir, { role: "console" });
   cleanups.push(() => client.close());
@@ -72,9 +84,9 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
   const setup = () => client.request({ t: "jcode_home_init" }, 10000);
   const status = async () => (await client.request({ t: "status" })).status;
   if (options.loggedIn && !options.offRoster) await until(() => selected() === target);
-  else await setup();
+  else if (!options.staged || !options.offRoster) await setup();
   const trace = () => [daemon.bus.stateOf("jcode"), daemon.bus.queued("jcode"), rows().map(r => [r.kind,r.method,r.home === target])];
-  return { cwd, launch, trace, fail, daemon, client, rows, own, target, selected, start, setup, status, send, turn, login, stateDir };
+  return { cwd, local, launch, trace, fail, daemon, client, rows, own, target, selected, start, setup, status, send, turn, login, stateDir };
 }
 
 test("#2293 startup switches after separate login, no private data in status or log", async () => {
@@ -236,4 +248,41 @@ test("#2293 an ordinary start clears its retained failure after confirmed exit a
   expect((await f.start()).ok).toBe(true);
   expect((await f.status()).jcodeHomeReason).toBeUndefined();
   expect(f.selected()).toBeUndefined();
+});
+
+test("#2293 reload keeps the staged home while a separate command edit remains guarded", async () => {
+  const f = await fixture({ files: true, loggedIn: true });
+  const local = JSON.parse(readFileSync(f.local, "utf8"));
+  writeFileSync(f.local, JSON.stringify({ ...local, jcode_cmd: ["unapproved"] }));
+  const retained = () => JSON.parse(readFileSync(join(f.stateDir, "status.json"), "utf8")).retainedConfig ?? [];
+  await until(() => retained().some((row: { key: string }) => row.key === "jcode_cmd"), retained);
+  expect(retained()).toEqual([expect.objectContaining({ key: "jcode_cmd" })]);
+  const reload = await f.client.request({ t: "settings_reload" });
+  expect(reload.confirmation?.keys).toEqual(["jcode_cmd"]);
+  expect((await f.start()).ok).toBe(true);
+  expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([f.target]);
+});
+
+for (const mode of ["expired", "failed", "ready"] as const) {
+  test("#2293 offline init before roster add checks the first launch: " + mode, async () => {
+    const f = await fixture({ files: true, staged: true, offRoster: true, loggedIn: mode !== "expired", fail: mode === "failed" });
+    expect(await f.client.request({ t: "settings_set", key: "roster.jcode", value: true })).toMatchObject({ ok: true });
+    const started = await f.start(); expect(started.ok, JSON.stringify(started)).toBe(true);
+    expect(existsSync(join(f.target, ".ahub-first-launch"))).toBe(false);
+    expect(f.selected()).toBe(mode === "ready" ? f.target : undefined);
+    expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual(mode === "failed" ? [f.target, f.own] : [mode === "ready" ? f.target : f.own]);
+    const reload = await f.client.request({ t: "settings_reload" });
+    expect(reload.confirmation?.keys ?? []).toEqual([]);
+    expect((await f.status()).retainedConfig ?? []).toEqual([]);
+  });
+}
+
+test("#2293 setup names the failing config without exposing its contents", async () => {
+  const f = await fixture();
+  writeFileSync(join(f.target, "config.toml"), "[CANARY-invalid");
+  await f.setup();
+  const guidance = jcodeHomeGuidance(f.cwd, (await f.status()).jcodeHomeReason);
+  expect(guidance).toContain("config.toml");
+  expect(guidance).toContain("ahub init");
+  expect(guidance).not.toContain("CANARY");
 });

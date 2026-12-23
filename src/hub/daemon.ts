@@ -3846,6 +3846,7 @@ export async function startDaemon(opts: DaemonOptions) {
     unavailable: (peer, setupOnly) => stopping || recoveryActive() || (!setupOnly && !membershipAllowed(peer)),
     changing: peer => starting.has(peer) || permissionChanges.has(peer) || rosterChanging === peer || turns.has(peer),
     stopping: () => stopping, updated: () => { if (ready && !stopping) writeStatus(); },
+    publishHome: (effective, local) => configurationRuntime.acceptJcodeHome(effective, local),
     launch: (peer, options) => startPeer(peer, { mode: "headless", ...options }, homeSwitchAuthority),
   });
   const daemonScope: DaemonScope = {

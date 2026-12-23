@@ -27,6 +27,7 @@ interface SwitchHost {
   changing(peer: string): boolean;
   stopping(): boolean;
   launch(peer: string, options: LaunchOptions): ReturnType<Start>;
+  publishHome(effective: string, local: string | undefined): void;
   updated(): void;
 }
 
@@ -65,12 +66,15 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
     schedule();
   }
   function restore(failure: HomeReason = "start failed") {
-    settleJcodeHome(cwd, home, own, false);
-    config.jcode_home = own;
+    host.publishHome(own, settleJcodeHome(cwd, home, own, false));
     pending = false;
     report(failure);
   }
   async function firstStart(launch: Start) {
+    // An offline init can predate roster admission. The first owned launch is the
+    // last point at which to pick up its marker, even if startup skipped setup.
+    if (!pending && config.jcode_home_auto !== false && sameJcodeHome(config.jcode_home, home))
+      pending = recheck = pendingJcodeHome(home);
     if (!pending || host.unavailable(peer)) {
       const result = await launch();
       if (result.ok && ordinaryFailure) { ordinaryFailure = false; if (reason === "start failed") report(); }
@@ -152,7 +156,7 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
     if (host.unavailable(peer, installed) || !jcodeHomeApplicable(config, process.env, installed)) return;
     if (result !== "ready") { report(result); return; }
     stageJcodeHome(cwd, plan);
-    config.jcode_home = home;
+    host.publishHome(home, home);
     pending = true;
     report();
     if (!host.unavailable(peer)) await advance();
