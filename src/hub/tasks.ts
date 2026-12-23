@@ -4345,7 +4345,7 @@ export class Tasks {
         // #2466 T5: the hub may also withdraw its own drift card, and only while nobody has touched it.
         const driftCard = !!driftCardOf(task) && driftCardUntouched(task);
         // validate() runs again after the awaited privacy screen, right before the write, so a hold that began meanwhile stops it here.
-        if (driftCard && (this.d.sweepHeld?.() || this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError)) throw new PreEffectToolRefusal(`task #${task.id} is not withdrawn while the hub is held (recovery, shutdown or a storage fault); the next sweep tries again`);
+        if (driftCard && (this.d.sweepHeld?.() || this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError)) throw new PreEffectToolRefusal(`task #${task.id} is not withdrawn while the hub is held (recovery, shutdown or a storage fault); the next sweep tries again. Check ahub status, then ahub task show ${task.id}`);
         if (driftCard && !taskHasWorkEvidence(task)) { /* withdrawn by the drift sweep */ }
         else if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
       }
