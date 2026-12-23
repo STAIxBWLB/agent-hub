@@ -8,6 +8,7 @@ import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { captureInstructedRuntime, instructedRuntimeAllowed } from "../src/hub/instructed-runtime.ts";
 import { realPath } from "../src/hub/project.ts";
+import { JCODE_MCP_FILE, JCODE_MCP_NAME, jcodeMcpReady } from "../src/adapters/definitions/native-cli-jcode-mcp.ts";
 
 const root = resolve(import.meta.dir, "..");
 const source = join(root, "src/cli/main.js");
@@ -180,7 +181,7 @@ await import(${JSON.stringify(fake)});
 `, { mode: 0o700 });
 }
 
-async function fixture(dir: string, cli: string[], compiled: boolean) {
+async function fixture(dir: string, cli: string[], compiled: boolean, compiledCaller?: string) {
   const home = join(dir, "home"), project = join(dir, "project"), tmp = join(dir, "tmp");
   for (const directory of [home, project, tmp]) mkdirSync(directory, { recursive: true });
   const env = { PATH: "/usr/bin:/bin", HOME: home, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem"),
@@ -242,6 +243,19 @@ async function fixture(dir: string, cli: string[], compiled: boolean) {
     if (status.specs?.specCount !== 1 || status.specsUnavailable)
       throw new Error(`status did not read the fixture spec through its worker: ${JSON.stringify(status.specsUnavailable)}`);
     result.status = { specCount: status.specs.specCount, version: status.version, cwd: normalize(status.cwd), protocol: status.protocol, roster: status.roster, stopping: status.stopping };
+    if (!compiled && compiledCaller) {
+      // #2495: the real compiled executable configures this isolated project against this package daemon (no mcpExecutable in status).
+      if (JSON.parse(check(["status", "--json"]).out).mcpExecutable !== undefined) throw new Error("the package daemon advertised an MCP executable");
+      check(["roster", "add", "jcode"]);
+      const file = join(project, JCODE_MCP_FILE);
+      // The start that follows the write may fail without a real jcode; only the project file is judged.
+      command([compiledCaller, "jcode", "--mode", "headless"], project, env);
+      const written = JSON.parse(readFileSync(file, "utf8")).mcpServers?.[JCODE_MCP_NAME] ?? JSON.parse(readFileSync(file, "utf8")).servers?.[JCODE_MCP_NAME];
+      if (written?.command !== "bun" || written.args?.[0] !== "run" || String(written.args?.[1]).includes("$bunfs"))
+        throw new Error("the compiled executable wrote a non-package entry for a package daemon: " + JSON.stringify(written));
+      if (!jcodeMcpReady(project, state, join(root, "plugins/agent-hub/server.js")))
+        throw new Error("the package daemon's own ready check rejects the entry the compiled executable wrote");
+    }
     if (!compiled) {
       const control = await ControlClient.connect(state, { role: "console", projectRoot: project });
       try {
@@ -337,12 +351,12 @@ else {
     build(join(producer, "ahub"));
     renameSync(join(producer, "ahub"), binary);
     rmSync(producer, { recursive: true });
-    const jit = await fixture(join(work, "jit"), [process.execPath, source], false);
+    const jit = await fixture(join(work, "jit"), [process.execPath, source], false, binary);
     const aot = await fixture(join(work, "aot"), [binary], true);
     for (const [name, expected] of Object.entries(jit)) {
       if (!isDeepStrictEqual(aot[name], expected))
         throw new Error(`${name} differs\nJIT ${JSON.stringify(expected)}\nAOT ${JSON.stringify(aot[name])}`);
     }
-    console.log(`aot-check: ${Object.keys(jit).length} equivalent outcomes, relocated Codex MCP, built-in ACP registration, host-shell supervisor and instructed IPC verified, daemon stopped and compiled-only refusals reported as documented`);
+    console.log(`aot-check: ${Object.keys(jit).length} equivalent outcomes, relocated Codex MCP, compiled jcode entry for a package daemon, built-in ACP registration, host-shell supervisor and instructed IPC verified, daemon stopped and compiled-only refusals reported as documented`);
   } finally { rmSync(work, { recursive: true, force: true }); }
 }

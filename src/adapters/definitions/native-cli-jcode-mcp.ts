@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { hubGitSync } from "../../hub/git.ts";
 import { bundleInStatus, mcpExecutableInStatus } from "../../hub/status-roster.ts";
-import { isCompiledCli, mcpServerCommand } from "../../cli/self-command.ts";
+import { bunCommand, isCompiledCli, mcpServerCommand } from "../../cli/self-command.ts";
 import { VERSION } from "../../version.ts";
 import { sameDirectory, shownValue } from "../same-directory.ts";
 
@@ -55,22 +55,49 @@ export function jcodeMcpEntry(cwd: string, stateDir: string, bundle: string, for
 }
 
 type JcodeMcpTarget = { version: unknown; pluginBundle: unknown; mcpExecutable?: unknown; fallback: string };
+/** Who is writing: a compiled executable or a package CLI, and where it finds Bun. Tests pass it instead of mocking the module (#2495). */
+export interface JcodeMcpCaller { compiled: boolean; bun: () => string | undefined }
+const CURRENT_CALLER: JcodeMcpCaller = { compiled: isCompiledCli, bun: bunCommand };
+
+/** The entry a package daemon compares with JSON.stringify in jcodeMcpReady: the literal Bun form, whoever writes it (#2495). */
+function packageEntry(cwd: string, stateDir: string, bundle: string, format: "server" | "relay") {
+  const script = format === "server" ? bundle : join(dirname(bundle), "relay-launcher.js");
+  return entry(cwd, stateDir, { command: "bun", args: ["run", script] });
+}
+
+/** A compiled CLI cannot rely on its own files: the daemon's script must be a real file on disk and Bun must exist. Refuse before any write. */
+function checkCompiledCaller(bundle: string | undefined, format: "server" | "relay", caller: JcodeMcpCaller): void {
+  const stay = "The project file was not changed.";
+  if (!bundle) throw new Error(`the running hub is a package daemon but reports no plugin bundle, and this compiled ahub has no plugin files of its own. ${stay} Run ahub status --json, then retry ahub jcode with the installation that started the daemon.`);
+  if (bundle.includes("/$bunfs/")) throw new Error(`the running hub reports a plugin bundle inside a compiled executable (${bundle}). ${stay} Restart the hub with the current compiled ahub so it advertises its executable, then retry ahub jcode.`);
+  const script = format === "server" ? bundle : join(dirname(bundle), "relay-launcher.js");
+  const info = lstatSync(script, { throwIfNoEntry: false });
+  let readable = !!info?.isFile();
+  if (readable) { try { closeSync(openSync(script, "r")); } catch { readable = false; } }
+  if (!readable) throw new Error(`the MCP script ${script} named by the running hub is not a readable file. ${stay} Reinstall the plugin package the daemon runs from, or retry ahub jcode with the installation that started it.`);
+  if (!caller.bun()) throw new Error(`Bun was not found on PATH, and the running hub's package entry runs "bun". ${stay} Install Bun or put it on PATH, then retry ahub jcode.`);
+}
 
 /** #2163: the authenticated daemon status selects the entry it compares exactly. Both scripts can exist in either package. */
-function targetEntry(cwd: string, stateDir: string, target: JcodeMcpTarget, existing: unknown) {
+function targetEntry(cwd: string, stateDir: string, target: JcodeMcpTarget, existing: unknown, caller: JcodeMcpCaller) {
+  // An advertised executable (compiled daemon) is used as is. A field that is present but malformed is refused for every caller.
   const executable = mcpExecutableInStatus(target);
   if (executable) return entry(cwd, stateDir, { command: executable, args: ["mcp-server"] });
-  if (isCompiledCli || target.mcpExecutable !== undefined) {
+  if (target.mcpExecutable !== undefined) {
     throw new Error("cannot verify the running hub's MCP executable. The project file was not changed. Retry ahub jcode with the installation that started the daemon.");
   }
+  // A missing field means a package daemon (#2495): build its own literal Bun entry, never from this process's executable.
   const { version } = target, bundle = bundleInStatus(target);
   // #502: keep first-time setup for an unversioned hub, but never guess over a working entry.
   if (version === undefined && existing === undefined && (bundle || target.pluginBundle === undefined)) {
-    return jcodeMcpEntry(cwd, stateDir, bundle ?? target.fallback);
+    if (caller.compiled) checkCompiledCaller(bundle, "relay", caller);
+    return packageEntry(cwd, stateDir, bundle ?? target.fallback, "relay");
   }
   // #685 introduced the peer-independent shape in 0.13.0. #2137 switched the script in 0.62.0.
   if (bundle && typeof version === "string" && /^0\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version) && Bun.semver.satisfies(version, `>=0.13.0 <=${VERSION}`)) {
-    return jcodeMcpEntry(cwd, stateDir, bundle, Bun.semver.order(version, "0.62.0") < 0 ? "server" : "relay");
+    const format = Bun.semver.order(version, "0.62.0") < 0 ? "server" : "relay";
+    if (caller.compiled) checkCompiledCaller(bundle, format, caller);
+    return packageEntry(cwd, stateDir, bundle, format);
   }
   throw new Error("cannot verify the running hub's Jcode MCP entry format or bundle. The project file was not changed. Run ahub status --json and retry ahub jcode with the CLI matching the daemon version.");
 }
@@ -90,12 +117,12 @@ export function jcodeMcpReady(cwd: string, stateDir: string, bundle: string): bo
   return JSON.stringify(entry) === JSON.stringify(jcodeMcpEntry(cwd, stateDir, bundle));
 }
 /** Only the console launcher calls this; daemon starts use jcodeMcpReady read-only. */
-export function configureJcodeMcp(cwd: string, stateDir: string, target: string | JcodeMcpTarget, remove = false): { changed: boolean; tracked: boolean } {
+export function configureJcodeMcp(cwd: string, stateDir: string, target: string | JcodeMcpTarget, remove = false, caller: JcodeMcpCaller = CURRENT_CALLER): { changed: boolean; tracked: boolean } {
   const current = inspect(cwd), servers = { ...map(current) }, existing = servers[JCODE_MCP_NAME];
   const why = existing === undefined ? undefined : foreignField(existing, cwd);
   if (why !== undefined) throw new Error(`agent-hub-jcode is a foreign MCP entry (${why}); it was not changed. If it is the hub's own entry from before the project moved, remove the ${JCODE_MCP_NAME} key from ${JCODE_MCP_FILE} and run ahub jcode again.`);
   if (remove) delete servers[JCODE_MCP_NAME];
-  else servers[JCODE_MCP_NAME] = typeof target === "string" ? jcodeMcpEntry(cwd, stateDir, target) : targetEntry(cwd, stateDir, target, existing);
+  else servers[JCODE_MCP_NAME] = typeof target === "string" ? jcodeMcpEntry(cwd, stateDir, target) : targetEntry(cwd, stateDir, target, existing, caller);
   const key = current.servers !== undefined ? "servers" : "mcpServers";
   const next = { ...current, ...(current[key] !== undefined || !remove ? { [key]: servers } : {}) };
   const tracked = hubGitSync(["ls-files", "--error-unmatch", "--", JCODE_MCP_FILE], { cwd, encoding: "utf8", timeout: 3000 }).status === 0;
