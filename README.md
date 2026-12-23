@@ -129,7 +129,11 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   the conductor (`hub_task_assign`) can ask for one more run. Before retrying,
   [inspect the retained output](docs/sdlc.md#inspect-a-failed-arev-run-2299)
   at the path in the notice. Treat the transcript as sensitive. AREV approval requires
-  a passing gate and an approving record. A `changes_requested` record returns
+  a passing gate and an approving record. If the gate names only verified
+  blockers carried from earlier heads of the same PR, the approved record
+  stays in review without another rejection. Once those findings are
+  settled, the hub checks the record again without a new run or submission.
+  A `changes_requested` record returns
   the task with its open Important IDs even when the gate passes. A review request lists
   the task's acceptance criteria by id, and a done report can name deliverable
   files that the hub hashes itself, so an approval binds the bytes reviewed, and
@@ -158,6 +162,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   conductor must run interactively, and a project without one is conducted by
   the person from `ahub console`
   ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).
+  The conductor can read public board releases with `ahub release list`. For
+  a write, type an [exact release instruction](docs/operations.md#board-release-instructions-2257)
+  in its managed Claude session. Recording shipment on the board grants no
+  permission to tag or publish.
   On the person's instruction that conductor may also run the person's SDLC steps
   in its own session (`ahub sdlc accept`, `accept-departure`, `record`,
   `release-assign`, `train` (not `report`) and `plan-review`), recorded under the

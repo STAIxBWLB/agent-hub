@@ -3812,7 +3812,11 @@ only that recipient's pending ids and waits for its queue to change before
 retrying, using the existing scheduler without another timer.
 
 Releases persist planning, active, frozen, shipped and dropped states and planned
-start/cut/ship. Only a person freezes, drops, ships or changes a frozen release.
+start/cut/ship. A person may freeze, drop, ship or change a frozen
+release from a terminal or by an exact instruction to the unique conductor
+in its managed session (#2257). The daemon screens the operands, checks the
+same project, peer, session and single-use receipt through the board write,
+and records the conductor as actor. Train cut and readiness checks still apply.
 Shipping requires every scoped task approved or moved out, records its first
 ship time and runs no external release process. Public name/goal must pass the
 existing PII boundary. Actual task dates derive structured execution, review and
@@ -6355,7 +6359,7 @@ Ceiling: a scan lists the board once per status revision (at most one per flush)
 - Recovery does not adopt unpublished protected config or routing changes. Candidate policy must match the source's accepted running policy. The replacement validates the exact captured startup inputs against the private grant before adapter imports and uses those same inputs for config and routing publication; a later file edit cannot replace the verified snapshot. Changed or unknown policy requires the person.
 - The proof is a same-host integrity mechanism, not an OS boundary: a process able to replace both the host key and its private record can replace the seal. Native and real-account receipts are not implied by fixture tests.
 - `task unassign` is also a conductor operation, executed and recorded as the actual conductor. It does not route a replacement or stop native work. An owner unassign keeps automatic offers suppressed until a later authorized explicit assignment or reservation clears that suppression; other task eligibility and planner rules are unchanged. Open tasks with host-marked conductor assignment history require a `conductor_recovery` target even for person-run recovery, so a downgrade cannot erase manual intent.
-- Ordinary peer classifications do not expand: `backlog list`, `release list` and `sdlc costs|metrics` remain Console for agents; existing public read forms and dry-run previews are unchanged by this amendment (the preview forms themselves were later opened to every agent session in the [#2245 amendment](#amendment-every-agent-session-runs-the-preview-forms-2245), which leaves the applying forms here as they stand).
+- Ordinary peer classifications do not expand: `backlog list` and `sdlc costs|metrics` remain Console for agents. The conductor can read `release list` with the public fields of `release show` (#2257). The planner-only MCP list retains its authority. Other existing public read forms and dry-run previews are unchanged by this amendment (the preview forms themselves were later opened to every agent session in the [#2245 amendment](#amendment-every-agent-session-runs-the-preview-forms-2245), which leaves the applying forms here as they stand).
 
 ## Accepted contract: external module-kind instances (#754)
 

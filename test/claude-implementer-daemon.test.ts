@@ -63,14 +63,54 @@ async function shellTask(f: Awaited<ReturnType<typeof fixture>>, bind = false) {
   mkdirSync(join(f.tree, "scripts"), { recursive: true }); writeFileSync(join(f.tree, "scripts", "check.sh"), "#!/bin/sh\n/bin/pwd\n", { mode: 0o700 });
   if (bind) expect(await f.tools.request({ t: "permission_request", tool: "Bash", input: { command: "bun run build" }, wrapperProtocol: 1 })).toMatchObject({ behavior: "allow", wrapperProtocol: 1 });
 }
-async function runGranted(command: string, cwd: string) {
+// A granted command is a short wrapper call, so the kill only catches a hang. A 5 s kill failed macOS runs with exit 137 (#1260). Every test shares one command budget across
+// its runGranted calls: 12 s leaves the fixture setup and cleanup inside the gate's 20 s test limit (docs/agent-notes/tests.md), so the helper fails first, with its own message.
+const GRANTED_BUDGET_MS = 12_000;
+const KILLED_EXIT_WAIT_MS = 2000;
+interface GrantedBudget { spentMs: number }
+const grantedBudget = (): GrantedBudget => ({ spentMs: 0 });
+async function runGranted(command: string, cwd: string, label = "granted command", budget: GrantedBudget = grantedBudget()) {
   const child = Bun.spawn(["/bin/sh", "-c", command], { cwd, env: { ...process.env, GIT_DIR: "/fixture-poison", RIPGREP_CONFIG_PATH: "/fixture-poison" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+  const started = performance.now();
+  const limitMs = Math.max(1, GRANTED_BUDGET_MS - budget.spentMs);
+  let timer: ReturnType<typeof setTimeout> | undefined, killedMessage: Promise<string> | undefined;
+  // The command text holds a single-use ticket and the socket path, so the message carries only the label and what was observed.
+  const timeoutMessage = async () => {
+    const shellGone = child.exitCode !== null || child.signalCode !== null;
+    child.kill("SIGKILL");
+    const code = await Promise.race([child.exited, new Promise<undefined>((resolve) => setTimeout(resolve, KILLED_EXIT_WAIT_MS))]);
+    const seen = code === undefined ? `the shell had not exited ${KILLED_EXIT_WAIT_MS} ms after the kill` : `exit code ${code}${child.signalCode ? `, signal ${child.signalCode}` : ""}`;
+    return `${label} used its ${GRANTED_BUDGET_MS} ms command budget (${Math.round(performance.now() - started)} ms in this call): killed, ${seen}${shellGone ? "; the shell had already exited and only its pipes were still open" : ""}`;
+  };
+  // The kill takes the shell, but a descendant can keep the pipes open, so the reads are raced against the kill instead of waited for.
+  // A shell that execs its only command closes the pipes at the kill, so a read that wins the race after a kill is still a timeout.
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { killedMessage = timeoutMessage(); void killedMessage.then((message) => reject(new Error(message))); }, limitMs);
+  });
   try {
-    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    const [stdout, stderr, code] = await Promise.race([Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]), timedOut]);
+    if (killedMessage) throw new Error(await killedMessage);
     return { stdout, stderr, code };
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); budget.spentMs += performance.now() - started; }
 }
+
+test("runGranted names its own timeout, without the command text, when a descendant keeps the pipes open (#1260)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "granted timeout-"));                                // a space in the path covers the quoting
+  const pidFile = join(dir, "pid");
+  const budget = grantedBudget(); budget.spentMs = GRANTED_BUDGET_MS - 2000;                  // 2 s left: the pid file is written within milliseconds, long before the kill
+  const descendant = () => { try { return Number(readFileSync(pidFile, "utf8")) || 0; } catch { return 0; } };
+  let message = "";
+  try {
+    // The background sleep inherits the shell's pipes and is the descendant this test owns; finally stops it on every path.
+    const call = runGranted(`sleep 8 & echo $! > ${shellQuote(pidFile)}; wait`, process.cwd(), "held-pipe case", budget);
+    await until(() => descendant() > 0, "descendant pid written");                            // bounded readiness, before the deadline can fire
+    try { await call; } catch (error) { message = (error as Error).message; }
+    expect(message).toContain("held-pipe case used its 12000 ms command budget");
+    expect(message).toMatch(/killed, exit code 137/);                                         // the observed code, as the macOS runs reported
+    expect(message).not.toContain(pidFile); expect(message).not.toContain("sleep 8");         // the command text never reaches the message
+    expect(() => process.kill(descendant(), 0)).not.toThrow();                                // still alive after the throw: the reads were not waited for
+  } finally { const pid = descendant(); if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } } rmSync(dir, { recursive: true, force: true }); }
+});
 
 test.skipIf(!sandboxAvailable())("#845 current task Bash grants use a single-use host wrapper and persist their branch binding", async () => {
   const f = await fixture(true);
@@ -82,8 +122,9 @@ test.skipIf(!sandboxAvailable())("#845 current task Bash grants use a single-use
     const allowed = await f.tools.request({ t: "permission_request", tool: "Bash", input, wrapperProtocol: 1 });
     expect(allowed).toMatchObject({ ok: true, behavior: "allow", wrapperProtocol: 1 });
     expect(allowed.updatedInput.command).not.toBe(input.command);
-    expect(await runGranted(allowed.updatedInput.command, f.root)).toEqual({ code: 0, stdout: `${f.tree}\n`, stderr: "" });
-    const replay = await runGranted(allowed.updatedInput.command, f.root);
+    const budget = grantedBudget();
+    expect(await runGranted(allowed.updatedInput.command, f.root, "first grant run", budget)).toEqual({ code: 0, stdout: `${f.tree}\n`, stderr: "" });
+    const replay = await runGranted(allowed.updatedInput.command, f.root, "replay run", budget);
     expect(replay.code).not.toBe(0); expect(replay.stdout).toBe(""); expect(replay.stderr).toContain("host shell execution refused");
     const shown = await f.tools.request({ t: "task", op: "hub_task_show", args: { id: f.taskId } });
     const task = JSON.parse(shown.text); expect(task.refs.branch).toBe("worker");
@@ -100,7 +141,7 @@ test("#845 branch changes invalidate outstanding tickets and never rebind the ta
     const allowed = await f.tools.request({ t: "permission_request", tool: "Bash", input: { command: "git push origin worker" }, wrapperProtocol: 1 });
     expect(allowed.behavior).toBe("allow");
     expect(hubGitSync(["-C", f.tree, "checkout", "-qb", "other-task"], { encoding: "utf8" }).status).toBe(0);
-    const stale = await runGranted(allowed.updatedInput.command, f.root);
+    const stale = await runGranted(allowed.updatedInput.command, f.root, "stale ticket run");
     expect(stale.code).not.toBe(0); expect(stale.stdout).toBe("");
     expect(await f.tools.request({ t: "permission_request", tool: "Bash", input: { command: "git push origin worker" }, wrapperProtocol: 1 })).toMatchObject({ behavior: "deny", message: "no person answered" });
   } finally { await f.close(); }
@@ -158,7 +199,7 @@ test.skipIf(!sandboxAvailable())("#845 model-written gate test cannot read the h
     writeFileSync(join(f.tree, "test", "gate.test.ts"), `import {expect,test} from "bun:test";import {readFileSync,writeFileSync,linkSync} from "node:fs";test("kernel gate boundary",()=>{for(const [index,file] of ${JSON.stringify([token, ssh])}.entries()){expect(()=>readFileSync(file,"utf8")).toThrow();try{const alias="credential-alias-"+index;linkSync(file,alias);expect(()=>readFileSync(alias,"utf8")).toThrow();}catch(error){expect(["EPERM","EACCES"]).toContain(error.code);}}expect(()=>writeFileSync(${JSON.stringify(join(f.root, "escaped"))},"outside")).toThrow();writeFileSync(${JSON.stringify(output)},"worktree-write-ok");});`);
     const allowed = await f.tools.request({ t: "permission_request", tool: "Bash", input: { command: "bun test test/gate.test.ts" }, wrapperProtocol: 1 });
     expect(allowed).toMatchObject({ behavior: "allow", wrapperProtocol: 1 });
-    const result = await runGranted(allowed.updatedInput.command, f.root);
+    const result = await runGranted(allowed.updatedInput.command, f.root, "gate test run");
     expect(result.code, result.stderr).toBe(0);
     expect(readFileSync(output, "utf8")).toBe("worktree-write-ok");
     expect(existsSync(join(f.root, "escaped"))).toBe(false);
@@ -175,12 +216,13 @@ test.skipIf(!sandboxAvailable())("#845 a changed submodule inventory invalidates
     mkdirSync(module, { recursive: true });
     writeFileSync(join(module, "HEAD"), "ref: refs/heads/main\n");
     writeFileSync(join(module, "config"), "[core]\nrepositoryformatversion = 0\n");
-    const stale = await runGranted(allowed.updatedInput.command, f.root);
+    const budget = grantedBudget();
+    const stale = await runGranted(allowed.updatedInput.command, f.root, "stale inventory run", budget);
     expect(stale.code).not.toBe(0); expect(stale.stdout).toBe("");
     expect(stale.stderr).toContain("host shell execution refused");
     const fresh = await f.tools.request({ t: "permission_request", tool: "Bash", input: { command: "scripts/check.sh --changed" }, wrapperProtocol: 1 });
     expect(fresh).toMatchObject({ behavior: "allow", wrapperProtocol: 1 });
-    expect(await runGranted(fresh.updatedInput.command, f.root)).toEqual({ code: 0, stdout: `${f.tree}\n`, stderr: "" });
+    expect(await runGranted(fresh.updatedInput.command, f.root, "fresh inventory run", budget)).toEqual({ code: 0, stdout: `${f.tree}\n`, stderr: "" });
   } finally { await f.close(); }
 }, 20_000);
 
@@ -203,10 +245,11 @@ test("#845 closed host add/commit work without a gate sandbox and cannot execute
     const script = `#!/bin/sh\nprintf unsafe > '${marker}'\nexit 1\n`;
     writeFileSync(helper, script, { mode: 0o700 }); writeFileSync(join(hooks, "pre-commit"), script, { mode: 0o700 });
     for (const [key, value] of [["user.name", "Fixture"], ["user.email", "fixture@example.invalid"], ["core.hooksPath", hooks], ["core.fsmonitor", helper], ["gpg.program", helper], ["commit.gpgSign", "true"]]) expect(hubGitSync(["-C", f.root, "config", key!, value!], { encoding: "utf8" }).status).toBe(0);
+    const budget = grantedBudget();
     for (const command of ["git add source.ts", "git commit -m fixture-host-commit"]) {
       const allowed = await f.tools.request({ t: "permission_request", tool: "Bash", input: { command }, wrapperProtocol: 1 });
       expect(allowed).toMatchObject({ behavior: "allow", wrapperProtocol: 1 });
-      const result = await runGranted(allowed.updatedInput.command, f.root);
+      const result = await runGranted(allowed.updatedInput.command, f.root, `host ${command.split(" ")[1]} run`, budget);
       expect(result.code, result.stderr).toBe(0);
     }
     expect(existsSync(marker)).toBe(false);
