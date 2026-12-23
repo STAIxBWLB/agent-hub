@@ -706,11 +706,20 @@ test("#2466 a card the person cancelled is not filed again for the same versions
   } finally { planner.close(); await daemon.stop(); f.done(); }
 });
 
-test("#2466 with no rostered planner nothing is filed, and the notice path is unchanged", async () => {
-  const f = await cardDaemon([row("jcode", "in-line", "9.9.9")], { planner: false });
-  const daemon = await f.start();
+test("#2466 with no rostered planner nothing is filed, and a hostile or private card text is never filed", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-sync-"));
+  const board = new Board(join(dir, "hub.db"));
   try {
-    await f.sweeps(4);
-    expect(f.cards()).toEqual([]);
-  } finally { await daemon.stop(); f.done(); }
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {} });
+    const drift = driftedAgents([row("jcode", "in-line", "9.9.9"), ...KIMI_IDS.map(id => row(id, "refused", "2.10.2"))]);
+    expect(await tasks.syncAgentDriftCards(drift, false)).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list()).toEqual([]);
+    const result = await tasks.syncAgentDriftCards(drift, true);
+    expect(result.filed).toHaveLength(2); expect(result.withdrawn).toEqual([]);
+    expect(await tasks.syncAgentDriftCards(drift, true)).toEqual({ filed: [], withdrawn: [] });         // the key lines are the marker: a repeat files nothing
+    for (const task of board.list()) { expect(task).toMatchObject({ class: "plan", state: "backlog", owner: null, reviewer: null }); expect(task.detail).not.toMatch(/\/Users|\/tmp|ghp_/); }
+    // With no planner the untouched cards are still withdrawn once the CLI is gone, and nothing new is filed.
+    expect((await tasks.syncAgentDriftCards([], false)).withdrawn).toHaveLength(2);
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
 });
