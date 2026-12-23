@@ -1,3 +1,4 @@
+import { shellQuote } from "../src/primitives.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -207,4 +208,32 @@ test("#2307 a ledger-only stop names the PR decision without asking to release a
   expect(action).toContain("--as");
   expect(action).toContain("--rationale");
   expect(action).not.toContain("ahub task escalate");
+});
+
+test("#2454 the board release command carries the quoted project directory only where the text stays local (AC1)", async () => {
+  const { board } = await rig({ round: 4, changesRequested: 4, stop: true, blockingIds: 2, paths: [] });
+  const task = board.get(1)!;
+  const root = "/work/my project's hub";
+  expect(roundsAction(task, true, root)).toContain(`cd ${shellQuote(root)} && ahub task escalate 1.`);   // a space and a quote survive
+  expect(roundsAction(task, true)).toContain("with ahub task escalate 1.");                               // published or remote text: the bare command
+  expect(roundsAction(task, true)).not.toContain("cd ");
+  expect(roundsAction(task, false, root)).not.toContain(root);                                            // the PR decision names no hub path
+});
+
+test("#2454 the AREV retry refusal carries the quoted project directory for a local caller and the bare command otherwise (AC1)", async () => {
+  const { dir, tasks, board } = await rig({ round: 4, changesRequested: 4, stop: true, blockingIds: 2, paths: [] });
+  await reject(tasks, 1);
+  const reviewer = new ArevReviewer({
+    tasks: () => [], get: id => board.get(id), root: () => dir, isPrivate: () => false, privatePath: () => false, apply: async () => undefined,
+    notice: () => undefined, log: () => undefined, executable: () => "fake-arev", outRoot: () => dir,
+    run: async () => ({ code: 0, stderr: "" }), slot: async () => () => undefined, headOf: () => HEAD, baseOf: async () => HEAD,
+  });
+  const root = "/work/my project's hub";
+  const message = (call: () => unknown) => { try { call(); } catch (error) { return (error as Error).message; } return ""; };
+  const held = { ...board.get(1)!, state: "in_review" as const, refs: { ...board.get(1)!.refs, commit: HEAD } };
+  const local = message(() => reviewer.retry(held, root)), remote = message(() => reviewer.retry(held));
+  expect(local).toContain(`cd ${shellQuote(root)} && ahub task escalate 1`);          // a space and a quote survive
+  expect(remote).toContain("with ahub task escalate 1");                                // a remote caller gets the bare command
+  expect(remote).not.toContain("cd ");
+  await reviewer.stop();
 });

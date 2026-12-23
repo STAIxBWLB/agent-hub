@@ -70,14 +70,17 @@ function copiedPruner(f: ReturnType<typeof fixture>, held: string, release: stri
   reexport("src/cli/self-command.ts", "currentRuntimeRoot, isCompiledCli, selfCommand", "../src/cli/self-command.ts");
   reexport("src/cli/recovery-executable.ts", "executableRuntimeMetadata, inspectExecutableRuntime", "../src/cli/recovery-executable.ts");
   reexport("src/hub/recovery-store.ts", "anyRecoveryHold, retireOperation", "../src/hub/recovery-store.ts");
-  put(coordinator, "src/cli/recovery-package.ts", `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+  put(coordinator, "src/cli/recovery-package.ts", `import { appendFileSync, existsSync, linkSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { verifyPackage as realVerifyPackage, verifyRecoveryTarget as realVerifyRecoveryTarget } from ${JSON.stringify(actual("../src/cli/recovery-package.ts"))};
 function observe(name, root) {
  const tag = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).fixtureTag;
  appendFileSync(${JSON.stringify(calls)}, JSON.stringify({name, root, tag}) + '\\n');
  if (name === 'verifyPackage' && tag.startsWith('orphan-') && !existsSync(${JSON.stringify(held)})) {
-  writeFileSync(${JSON.stringify(held)}, JSON.stringify({root, tag}), {flag:'wx'});
+  // Publish the marker whole: the parent reads it as soon as it exists, so it must never be seen empty. link(2) keeps the exclusive create of flag 'wx' (it refuses an existing target).
+  const staged = ${JSON.stringify(held)} + '.' + process.pid + '.tmp';
+  writeFileSync(staged, JSON.stringify({root, tag}));
+  try { linkSync(staged, ${JSON.stringify(held)}); } finally { unlinkSync(staged); }
   const deadline = Date.now() + 10000;
   while (!existsSync(${JSON.stringify(release)}) && Date.now() < deadline) Bun.sleepSync(5);
   if (!existsSync(${JSON.stringify(release)})) throw new Error('candidate verifier barrier was not released');

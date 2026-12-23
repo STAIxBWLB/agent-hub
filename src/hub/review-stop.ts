@@ -1,3 +1,4 @@
+import { shellQuote } from "../primitives.ts";
 import type { HistoryEntry, Task } from "./board-types.ts";
 import { HUB, USER, type PeerId } from "./envelope.ts";
 import type { HubRounds } from "./review-ledger.ts";
@@ -66,10 +67,13 @@ export function activeReviewStop(task: Task): ReviewStop | undefined {
   return active;
 }
 
-/** The board disposition and the review checkout's decision are independent. */
-export function roundsAction(task: Task, board: boolean): string {
+/**
+ * The board disposition and the review checkout's decision are independent. `root` is the hub project's directory, for text that stays on this machine (console, a local conductor, a refusal to a local peer): the person may run the
+ * command from anywhere, and a bare `ahub task escalate` reaches another hub or none. Published text passes none and keeps the bare command.
+ */
+export function roundsAction(task: Task, board: boolean, root?: string): string {
   const pr = board ? activeReviewStop(task)?.pr : task.sdlc?.pr;
-  const release = board ? `The person releases the board hold with ahub task escalate ${task.id}.` : "";
+  const release = board ? `The person releases the board hold with ${root === undefined ? "" : `cd ${shellQuote(root)} && `}ahub task escalate ${task.id}.` : "";
   if (pr === undefined) return release;
   // The supported core 2 entry point exports roundSignal but not its decisionCommand formatter.
   const action = `In the review checkout the person runs arev decide --pr ${pr} with --as set to redesign, narrow, split or continue and --rationale set to the reason.`;

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { assertHubDbCompatible, openHubDatabase } from "./db-schema.ts";
+import { assertHubDbCompatible, assertOpenHubDbCompatible, openHubDatabase } from "./db-schema.ts";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { segmentsOf, streamEnd } from "./log-rotation.ts";
 
@@ -144,7 +144,7 @@ export class UsageRollup {
     if (spent && !this.copyDb) return;                                    // a spent budget with no copy writer open reads nothing
     try {
       // With the writer open, even the cleanup read goes through it: its 1 ms wait is the bound, where the main connection would wait the full busy timeout.
-      if (!this.seenMigrating(this.copyDb ?? this.db)) { this.closeCopyConnection(); return; }   // done, or another opener finished the swap: this opener's writer is no longer needed
+      if (!this.seenMigrating(this.copyDb ?? this.db)) { this.closeCopyConnection(); this.lastCopyError = undefined; return; }   // done, or another opener finished the swap: the cursor table is confirmed absent, so an old failure no longer applies and this opener's writer is no longer needed
       if (spent) return;
       const db = this.copyConnection();
       if (performance.now() >= deadline) return;                          // opening the writer and its probe may have used the budget
@@ -178,6 +178,7 @@ export class UsageRollup {
   }
 
   private copySlice(deadline: number, db: Database = this.db): void {
+    assertOpenHubDbCompatible(db);                                        // another process may have advanced hub_schema since the writer opened: refuse before any write, as openHubDatabase does
     if (!this.seenMigrating(db)) return;                                  // read under the write lock: another opener finished the swap, so there is nothing to copy
     const cursor = db.query("SELECT after_rowid, last_key FROM rollup_seen_copy WHERE id = 1").get() as { after_rowid: number; last_key: string | null } | null;
     if (!cursor) return;

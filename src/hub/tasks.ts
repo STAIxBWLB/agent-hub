@@ -5944,7 +5944,7 @@ export class Tasks {
     if (config.githubReview !== "arev" || !evidence?.reviewAbsent || !receipt?.repo || !receipt.pr
       || receipt.reviewedHead !== evidence.head || this.isPii(task) || !task.owner) return false;
     const root = this.d.executionRoot ? this.d.executionRoot(task.owner) : this.d.cwd;
-    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr);
+    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead);
   }
 
   private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<PrEvidence | undefined> {
@@ -6453,7 +6453,7 @@ export class Tasks {
     const waitsFor = Array.isArray(waitsForValue) ? [...new Set(waitsForValue as number[])].sort((a, b) => a - b) : undefined;
     // The owner it is declined for goes on the entry, also when the console declines for it: `excluded()` keeps it out (#207).
     const capacityBefore = this.capacityBefore(task);
-    if (activeReviewStop(task)) throw new PreEffectToolRefusal(`Review rounds are held for a person. Read ahub task show ${task.id} before declining. ${roundsAction(task, true)}`);
+    if (activeReviewStop(task)) throw new PreEffectToolRefusal(`Review rounds are held for a person. Read ahub task show ${task.id} before declining. ${roundsAction(task, true, this.localRoot(by))}`);
     const priorMove = task.history.findLastIndex(h => h.event === "escalated" || h.event === "assigned" || h.event === "unassigned"
       || h.event === "reassigned" && h.reason !== "declined");
     const escalation = task.history[priorMove];
@@ -8063,6 +8063,9 @@ export class Tasks {
     return await this.review(AREV_REVIEWER, task.id, input.verdict, note, input.verdict === "approved" ? undefined : input.blockingIds, input.head, input.coverage, undefined, undefined, { [HOST_AREV_VERDICT]: input });
   }
 
+  /** The project directory for text shown to this peer, or none for a remote peer: a local path never leaves the machine. */
+  private localRoot(by: PeerId): string | undefined { return isRemotePeerId(by) ? undefined : this.d.cwd; }
+
   /** #2004: one console notice and the conductor's, ids only, for an AREV review that could not run or be applied. The task stays in_review; no peer is asked. */
   tellArev(task: Task, text: string, notifyOwner = false): void {
     const line = sanitize(text);
@@ -8133,7 +8136,7 @@ export class Tasks {
   /** The person's decision request: reason rounds, counts and paths only, never finding text. The conductor is told too when one is configured. */
   private askPersonForRounds(task: Task, rounds: HubRounds): void {
     const paths = rounds.paths.length ? rounds.paths.map(path => JSON.stringify(path)).join(", ") : "(none recorded)";
-    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act. ${roundsAction(task, true)}`;
+    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act. ${roundsAction(task, true, this.d.cwd)}`;
     this.releaseNotice(text);
     const conductors = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([actor]) => actor);
     if (conductors.length) this.releaseNotice(`task #${task.id}: could not tell the conductor the review rounds stopped`, () => {
@@ -8280,7 +8283,7 @@ export class Tasks {
     const held = activeReviewStop(task);
     if (!OPEN.includes(task.state) && !(held && task.state === "in_review")) return this.need(id, true, preEffect);
     if (held) {
-      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. Only the person in a terminal can release this hold. Inspect the stop with ahub task show ${task.id}. ${roundsAction(task, true)}`);
+      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. Only the person in a terminal can release this hold. Inspect the stop with ahub task show ${task.id}. ${roundsAction(task, true, this.localRoot(by))}`);
       if (by !== USER || reason !== "manual") return task;
       task = this.d.board.update(task.id, USER, "review released", {}, undefined, {}, task.history.length,
         undefined, undefined, { authority: HOST_REVIEW_CONTROL, release: held });
@@ -8396,7 +8399,7 @@ export class Tasks {
     const Refusal = preEffect ? PreEffectToolRefusal : Error;
     if (!this.d.arevRetry) throw new Refusal(`task #${task.id}: this hub does not run AREV, so there is no run to retry; give the verdict through hub_review`);
     let start: () => void;
-    try { start = this.d.arevRetry(task); } catch (error) { throw new Refusal(error instanceof Error ? error.message : String(error)); }
+    try { start = this.d.arevRetry(task, this.localRoot(by)); } catch (error) { throw new Refusal(error instanceof Error ? error.message : String(error)); }
     const next = this.d.board.update(task.id, by, "arev retry", {}, `one more AREV run requested for ${task.refs.commit}`, {}, revision);
     this.releaseNotice(`task #${task.id}: the AREV retry is recorded but did not start; the hub tries again on its next pass`, start);
     return next;
