@@ -211,3 +211,23 @@ test("a pruned capture whose planned source is gone too is refused the same way,
     expect(existsSync(operationPath(id, home))).toBe(false);
   } finally { registry.close(); }
 });
+
+for (const [label, damage] of [["a file missing inside it", (capture: string) => rmSync(join(capture, "package.json"))],
+  ["a malformed package.json", (capture: string) => writeFileSync(join(capture, "package.json"), "{ not json")]] as const) {
+  test(`a capture with ${label} is refused with its name and next step, whatever the verifier throws (#2454 AC3)`, () => {
+    const { home, registry, restart } = restartFixture(true);
+    try {
+      const capture = preserveSource(restart, home);
+      damage(capture);
+      const id = randomUUID();
+      let message = "";
+      try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
+      expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
+      expect(message).toMatch(/could not be verified|changed before operation creation/);
+      expect(message).toContain("Nothing was restarted and no recovery receipt was published");
+      expect(message).toContain("ahub upgrade");
+      expect(message).not.toContain(home); expect(message).not.toContain(capture);              // no path, even from the verifier's own error
+      expect(existsSync(operationPath(id, home))).toBe(false);
+    } finally { registry.close(); }
+  });
+}

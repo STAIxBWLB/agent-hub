@@ -477,13 +477,17 @@ export function createOperation(plan: UpgradePlan, sourceRoot: string, home = hu
       // Name the capture by version and a digest prefix, never a path. The guard runs before any receipt or runtime change, so a refusal publishes and restarts nothing.
       const refusal = (why: string) => new Error(`the preserved restart capture ${plan.version}/source-${plan.sourceDigest.slice(0, 12)} ${why}. Nothing was restarted and no recovery receipt was published. Run ahub upgrade again to plan from a fresh capture`);
       const missing = (error: unknown) => (error as { code?: string }).code === "ENOENT";
-      try {
-        if (!existsSync(sourceRoot)) stageCurrentRuntime(plan.sourceRoot, plan.version, home, registry, plan.sourceDigest);
-        else if (realPath(sourceRoot) !== sourceRoot || verifyRecoveryTarget(plan.kind, sourceRoot, plan.version) !== plan.sourceDigest)
-          throw refusal("changed before operation creation");
-      } catch (error) {
-        if (missing(error)) throw refusal("was pruned and the runtime it was planned from is gone too");
-        throw error;
+      // A failing check names its reason with no path in it: the capture and home directories are replaced, and only the first line is kept.
+      const reason = (error: unknown) => String((error as Error)?.message ?? error).replaceAll(sourceRoot, "<capture>").replaceAll(home, "<home>").split("\n")[0]!.slice(0, 160);
+      if (!existsSync(sourceRoot)) {
+        try { stageCurrentRuntime(plan.sourceRoot, plan.version, home, registry, plan.sourceDigest); }
+        catch (error) { throw refusal(missing(error) ? "was pruned and the runtime it was planned from is gone too" : `was pruned and could not be restored (${reason(error)})`); }
+      } else {
+        let intact: boolean;
+        // Verification throws for an unreadable, incomplete or malformed capture as well as returning another digest: every one is a refusal with the same next step.
+        try { intact = realPath(sourceRoot) === sourceRoot && verifyRecoveryTarget(plan.kind, sourceRoot, plan.version) === plan.sourceDigest; }
+        catch (error) { throw refusal(`could not be verified (${reason(error)})`); }
+        if (!intact) throw refusal("changed before operation creation");
       }
     }
     writeOperation(id, op, home);
