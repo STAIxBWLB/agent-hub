@@ -230,7 +230,8 @@ test("#2454 the AREV retry refusal carries the quoted project directory for a lo
   });
   const root = "/work/my project's hub";
   const message = (call: () => unknown) => { try { call(); } catch (error) { return (error as Error).message; } return ""; };
-  const local = message(() => reviewer.retry(board.get(1)!, root)), remote = message(() => reviewer.retry(board.get(1)!));
+  const held = { ...board.get(1)!, state: "in_review" as const, refs: { ...board.get(1)!.refs, commit: HEAD } };
+  const local = message(() => reviewer.retry(held, root)), remote = message(() => reviewer.retry(held));
   expect(local).toContain(`cd ${shellQuote(root)} && ahub task escalate 1`);          // a space and a quote survive
   expect(remote).toContain("with ahub task escalate 1");                                // a remote caller gets the bare command
   expect(remote).not.toContain("cd ");
