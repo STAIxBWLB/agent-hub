@@ -1658,7 +1658,7 @@ export class Tasks {
         const answered = ofCli.some(entry => entry.card.versions === want.versions && isClosedTaskState(entry.row.state) && !(entry.row.state === "cancelled" && entry.row.history.findLast(item => item.event === "cancelled")?.by === HUB));
         const draft = { title: want.title, detail: want.detail, refs: {} };
         const signals = this.signalsFor(draft);
-        if (!answered && !this.isPii({ signals }) && this.candidateTextAllowed(`${draft.title}\n${draft.detail}`)) {
+        if (!answered && !held() && !this.isPii({ signals }) && this.candidateTextAllowed(`${draft.title}\n${draft.detail}`)) {
           // The key lines are the durable marker and live in the card itself, so one write is the card and its marker together.
           const proposal = this.d.board.propose(HUB, { ...draft, class: "plan", backlog: true, signals });
           this.incomingBacklog.add(proposal.id); filed.push(proposal.id); replacement = proposal.id;

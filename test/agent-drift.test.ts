@@ -759,3 +759,28 @@ test("#2466 the card sync obeys the host holds: sweep, recovery and storage hold
     expect((await tasks.syncAgentDriftCards([], true)).withdrawn).toHaveLength(1);
   } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("#2466 a hold that begins between the loop check and the write files nothing, and one unreadable id of four keeps the kimi card as it is", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-hold2-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    let calls = 0, flipAt = Infinity;
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => ++calls >= flipAt });
+    const four = [row("kimi-review", "refused", "2.10.2"), row("kimi-acp", "refused", "2.10.2"), row("kimi-implementer", "refused", "2.10.2"), row("kimi-qa", "refused", "2.10.2")].filter(entry => entry.id in COMPAT);
+    flipAt = calls + 3;                                                        // start check, loop check, then the check just before the write
+    expect(await tasks.syncAgentDriftCards(driftedAgents(four), true)).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list()).toEqual([]);
+    flipAt = Infinity;
+    const filed = (await tasks.syncAgentDriftCards(driftedAgents(four), true)).filed;
+    expect(filed).toHaveLength(1);
+    const unreadable = [...four.slice(0, -1), row(four[four.length - 1]!.id, "unknown", undefined)];
+    const unsettled = unsettledClis(unreadable);
+    expect([...unsettled]).toEqual(["kimi"]);
+    expect(await tasks.syncAgentDriftCards(driftedAgents(unreadable), true, unsettled)).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list().map(task => [task.id, task.state])).toEqual([[filed[0], "backlog"]]);
+    const only = [row("jcode", "unknown", undefined)];                         // a failed probe of the only id
+    expect(await tasks.syncAgentDriftCards([], true, unsettledClis([...only, ...unreadable]))).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list()[0]!.state).toBe("backlog");
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
