@@ -330,3 +330,15 @@ test("#2466 the next group does not start until a timed-out group's proof has fi
   expect(summary.legs.find(leg => leg.id === "write-allow")).toMatchObject({ status: "fail", cause: "timeout" });
   expect(summary.legs.find(leg => leg.id === "wrapper-cwd")).toMatchObject({ status: "pass", cause: "ok" });
 });
+
+test("#2466 a command that finishes while a sibling still runs under the same run root does not report the sibling as its survivor", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ahub-compat-receipt-")); roots.push(root);
+  const home = join(root, "hub-home"); mkdirSync(home);
+  const options = { cwd: root, env: { PATH: process.env.PATH, HOME: home, AGENTHUB_HOME: home } as NodeJS.ProcessEnv, signal: new AbortController().signal, timeoutMs: 8000 };
+  // Both command lines name the run root, as the real group producers do; the long one is still alive when the short one finishes.
+  const long = runBoundedReceiptCommand([process.execPath, "-e", "setTimeout(() => {}, 1500)", `${root}/long-group`], options);
+  await Bun.sleep(200);
+  const short = await runBoundedReceiptCommand([process.execPath, "-e", "0", `${root}/short-group`], options);
+  expect(short).toMatchObject({ exitCode: 0, survivorDetected: false, ownedStopConfirmed: true });
+  expect(await long).toMatchObject({ exitCode: 0, survivorDetected: false, ownedStopConfirmed: true });
+});

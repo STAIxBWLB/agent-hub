@@ -21,12 +21,15 @@ async function cleanProcessTable(): Promise<ProcRow[] | undefined> {
   } finally { clearTimeout(timer); }
 }
 
+/** Commands of this process that are still running or tearing down. Two proof groups may run at once under one run root (#2466), so a command must not read a sibling's live process as its own survivor. */
+const runningCommands = new Set<number>();
 /** Uses the production owned-group/descendant teardown, including on normal exit. */
 export const runBoundedReceiptCommand: ReceiptCommand = async (argv, options) => {
   if (!argv.length || options.signal.aborted) return { exitCode: null, stdout: "", stderr: "", timedOut: false, ownedStopConfirmed: true, processCleanup: "proven", processCleanupReason: "No process was started." };
   return new Promise<CommandResult>(resolve => {
     const child = spawn(argv[0]!, argv.slice(1), { cwd: options.cwd, env: options.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     trackGroup(child);
+    if (child.pid) runningCommands.add(child.pid);
     let stdout = "", stderr = "", bytes = 0, overflow = false, timedOut = false, settled = false;
     const cap = options.maxBytes ?? 1024 * 1024;
     const finish = async (exitCode: number | null) => {
@@ -45,8 +48,10 @@ export const runBoundedReceiptCommand: ReceiptCommand = async (argv, options) =>
             const runRoot = privateHome ? dirname(privateHome) : undefined;
             // Observed identities or a private-run path are sufficient to report a
             // survivor, never authority to signal an otherwise unowned process.
+            // A sibling command still running under the same run root is its own to stop and judge, not this command's survivor.
+            const siblings = new Set((after && child.pid ? [...runningCommands].filter(pid => pid !== child.pid).flatMap(pid => [pid, ...descendantsOf(after, pid).map(row => row.pid)]) : []));
             survivorDetected = !!after?.some(row => known.some(owned => owned.pid === row.pid && owned.started === row.started) ||
-              row.pid !== process.pid && runRoot?.includes("/ahub-compat-receipt-") && row.command.includes(`${runRoot}/`));
+              row.pid !== process.pid && !siblings.has(row.pid) && runRoot?.includes("/ahub-compat-receipt-") && row.command.includes(`${runRoot}/`));
             return !!before && !!after && !survivorDetected;
           } catch { return false; }
         })(),
@@ -56,6 +61,7 @@ export const runBoundedReceiptCommand: ReceiptCommand = async (argv, options) =>
       // An exited leader and an empty original PGID cannot prove that no helper
       // detached into a new group with ignored pipes. Runner destruction supplies
       // containment; a portable process supervisor is outside T1.
+      if (child.pid) runningCommands.delete(child.pid);
       resolve({ exitCode: overflow ? 1 : exitCode, stdout, stderr, timedOut, ownedStopConfirmed, survivorDetected,
         processCleanup: "unproven", processCleanupReason: "Detached helpers can outlive an exited leader outside its original process group; disposable runner destruction is the containment boundary." });
     };
