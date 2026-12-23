@@ -93,7 +93,7 @@ export function noticeDrift(drift: readonly DriftedAgent[], deps: DriftDeps): nu
 /** The upstream CLI of a gated id: its default executable name, so the four Kimi ids are one `kimi`. */
 const driftCli = (id: CompatId): string => ((COMPAT[id].probe[0] ?? id).split("/").pop() ?? id).toLowerCase().replace(/[^a-z0-9-]/g, "") || id;
 /** The first detail line of a card is its durable key, the second its versions: a repeat sweep and a restart find the same card by them. */
-export const DRIFT_CARD_KEY = "Agent drift key: ";
+const DRIFT_CARD_KEY = "Agent drift key: ";
 const DRIFT_CARD_VERSIONS = "Agent drift versions: ";
 /** The tracking issue the daily compatibility run reports to; the card points there for the CI result. */
 const DRIFT_TRACKING_ISSUE = 888;
