@@ -7,7 +7,7 @@ import { agentVersions, agentVersionsAsync, type AgentVersionRow } from "../src/
 import { paint } from "../src/cli/console-state.ts";
 import { renderStatus, statusAttention } from "../src/cli/output.ts";
 import { COMPAT, assessVersion, hubPinnedVerified, trustFile, writeTrust, type CompatId } from "../src/adapters/compat.ts";
-import { driftCardOf, driftCards, driftedAgents, noticeDrift, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
+import { driftCardOf, driftCards, driftedAgents, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -721,5 +721,41 @@ test("#2466 with no rostered planner nothing is filed, and a hostile or private 
     for (const task of board.list()) { expect(task).toMatchObject({ class: "plan", state: "backlog", owner: null, reviewer: null }); expect(task.detail).not.toMatch(/\/Users|\/tmp|ghp_/); }
     // With no planner the untouched cards are still withdrawn once the CLI is gone, and nothing new is filed.
     expect((await tasks.syncAgentDriftCards([], false)).withdrawn).toHaveLength(2);
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2466 a CLI whose version cannot be read keeps its card: nothing is filed, updated or withdrawn on a guess, until a sweep can judge it", async () => {
+  expect([...unsettledClis([row("jcode", "unknown", undefined), row("kimi-review", "unknown", undefined, null), row("pi", "refused", "bad version\nx"), row("qwen", "verified", COMPAT.qwen.verified[0]!)])]).toEqual(["jcode", "pi"]);
+  const f = await cardDaemon([row("jcode", "in-line", "9.9.9")]);
+  const daemon = await f.start(), planner = await f.attach();
+  try {
+    await until(() => f.cards("jcode").length === 1, "the card");
+    const first = f.cards("jcode")[0]!.id;
+    f.state.rows = [row("jcode", "unknown", undefined)];                      // installed, version unreadable
+    await f.sweeps(4);
+    expect(f.cards("jcode").map(card => [card.id, card.state])).toEqual([[first, "backlog"]]);
+    f.state.rows = [row("jcode", "verified", COMPAT.jcode.verified[0]!)];     // now readable and verified: the untouched card is withdrawn
+    await until(() => f.cards("jcode")[0]!.state === "cancelled", "withdrawn once judged");
+  } finally { planner.close(); await daemon.stop(); f.done(); }
+});
+
+test("#2466 the card sync obeys the host holds: sweep, recovery and storage holds file and withdraw nothing", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-hold-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    let hold = false;
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => hold });
+    const drift = driftedAgents([row("jcode", "in-line", "9.9.9")]);
+    hold = true;
+    expect(await tasks.syncAgentDriftCards(drift, true)).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list()).toEqual([]);
+    hold = false;
+    expect((await tasks.syncAgentDriftCards(drift, true)).filed).toHaveLength(1);
+    hold = true;
+    expect(await tasks.syncAgentDriftCards([], true)).toEqual({ filed: [], withdrawn: [] });                // a hold also keeps an untouched card from being withdrawn
+    expect(board.list()[0]!.state).toBe("backlog");
+    hold = false;
+    expect((await tasks.syncAgentDriftCards([], true)).withdrawn).toHaveLength(1);
   } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
 });

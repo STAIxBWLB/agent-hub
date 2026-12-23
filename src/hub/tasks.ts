@@ -1639,11 +1639,17 @@ export class Tasks {
    * (the board has no text edit, so the old card is withdrawn and the new one names the new versions); a started card is left alone and blocks a second one. A version that became verified, or a CLI
    * that is no longer installed, withdraws only an untouched card. Nothing is filed without a rostered planner, and the card never starts, assigns, accepts or trusts anything.
    */
-  async syncAgentDriftCards(drift: readonly DriftedAgent[], plannerReady: boolean): Promise<{ filed: number[]; withdrawn: number[] }> {
+  async syncAgentDriftCards(drift: readonly DriftedAgent[], plannerReady: boolean, unsettled: ReadonlySet<string> = new Set()): Promise<{ filed: number[]; withdrawn: number[] }> {
     const filed: number[] = [], withdrawn: number[] = [];
+    // The same host holds every other hub board write respects: recovery, shutdown, a storage fault and the sweep hold.
+    const held = () => !!this.d.sweepHeld?.() || !!this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || !!this.d.bus.storageError;
+    if (held()) return { filed, withdrawn };
     const wanted = new Map(driftCards(drift).map(card => [card.cli, card]));
     const mine = this.d.board.list().flatMap(row => { const card = driftCardOf(row); return card ? [{ row, card }] : []; });
     for (const cli of new Set([...wanted.keys(), ...mine.map(entry => entry.card.cli)])) {
+      // A version that could not be read says nothing: the card stays as it is until a sweep can judge it.
+      if (unsettled.has(cli)) continue;
+      if (held()) break;
       const want = wanted.get(cli), ofCli = mine.filter(entry => entry.card.cli === cli).sort((a, b) => a.row.id - b.row.id);
       const open = ofCli.filter(entry => !isClosedTaskState(entry.row.state));
       let replacement = open.find(entry => want && entry.card.versions === want.versions)?.row.id;
@@ -1661,7 +1667,7 @@ export class Tasks {
       // Withdraw only what nobody touched: an old version once its replacement exists, a duplicate of the kept card, or a card whose CLI no longer drifts.
       for (const entry of open) {
         const keep = want && entry.card.versions === want.versions && entry.row.id === replacement;
-        if (keep || !driftCardUntouched(entry.row) || (want && replacement === undefined)) continue;
+        if (keep || !driftCardUntouched(entry.row) || (want && replacement === undefined) || held()) continue;
         try { await this.cancel(entry.row.id, HUB, { reason: want ? "Superseded by a card for the newer drift versions." : "The CLI is verified or no longer installed.", ...(want && replacement !== undefined ? { supersededBy: `task #${replacement}` } : {}) }); withdrawn.push(entry.row.id); }
         catch { /* the next sweep tries again: the card is still untouched */ }
       }

@@ -128,3 +128,14 @@ export function driftCardOf(task: Pick<Task, "class" | "detail" | "history">): {
 export function driftCardUntouched(task: Pick<Task, "state" | "owner" | "reviewer" | "reserved" | "draft" | "history">): boolean {
   return task.state === "backlog" && !task.owner && !task.reviewer && task.reserved == null && !task.draft && task.history.every(entry => entry.by === HUB);
 }
+
+/** CLIs this sweep could not judge: an installed executable whose version did not read, or read as text a notice may not carry. Their cards are left as they are (#2466), never filed, updated or withdrawn on a guess. */
+export function unsettledClis(rows: readonly AgentVersionRow[]): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const row of rows) {
+    if (!row.executable || row.verdict.state === "verified" || row.verdict.state === "observed") continue;
+    const version = row.verdict.version;
+    if (row.verdict.state === "unknown" || !version || !SAFE_VERSION.test(version)) out.add(driftCli(row.id));
+  }
+  return out;
+}
