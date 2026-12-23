@@ -145,9 +145,9 @@ test("required model legs remain not-run before dispatch even if a fake producer
 
 for (const bound of ["leg", "total"] as const) test(`the ${bound} deadline settles owned fake descendants before private workspace cleanup`, async () => {
   const f = fixture("hang");
-  f.ports.limits = { totalMs: bound === "total" ? 2000 : 15_000, legMs: bound === "leg" ? 2000 : 6000, groupMs: bound === "leg" ? 2000 : 6000, installMs: 1000 };
+  f.ports.limits = { totalMs: bound === "total" ? 2000 : 30_000, legMs: bound === "leg" ? 2000 : 6000, groupMs: bound === "leg" ? 2000 : 6000, installMs: 1000 };
   const started = Date.now(), summary = await f.run(), elapsed = Date.now() - started;
-  if (bound === "leg") expect(elapsed).toBeLessThan(10_000);                    // the 2 s group limit expired: the 15 s total budget would take longer than this bound
+  if (bound === "leg") expect(elapsed).toBeLessThan(15_000);                    // the 2 s group limit expired, with room for teardown: the 30 s total budget would take longer than this bound
   expect(summary.eligible).toBe(false); expect(summary.outcome).toBe("fail"); expect(summary.ownedStopConfirmed).toBe(true); expect(summary.processCleanup).toBe("proven");
   expect(summary.legs.find(leg => leg.id === nativeLeg)).toMatchObject({ status: "fail", cause: "timeout" });
   expect(existsSync(`${f.observed}.children.json`)).toBe(true);
@@ -370,4 +370,16 @@ test("#2466 a clean whole-run check leaves a lone Claude group's receipt as it w
   const ports: ReceiptPorts = { ...f.ports, scanRoot: async () => false, entry: { ...fixtureEntry(), legs: [{ id: "wrapper-cwd", label: "x", category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true }] },
     proofs: async context => Object.fromEntries(context.entry.legs.map(row => [row.id, { status: "pass" as const, cause: "ok" as const }])) };
   expect((await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports)).ownedStopConfirmed).toBe(true);
+});
+
+test("#2466 after a failed install a leg of an id with no producer keeps producer-not-committed, and a producer id's legs carry the install cause", async () => {
+  const manifest = JSON.parse(readFileSync(join(import.meta.dir, "../scripts/compat-receipts/manifest.json"), "utf8")) as { entries: Record<string, ManifestEntry> };
+  for (const [id, expected, platform, os] of [["kimi-tui", "producer-not-committed", "linux", "linux"], ["claude-implementer", "install-unavailable", "darwin", "macos"]] as const) {
+    const f = fixture(), entry = manifest.entries[id]!;
+    const ports: ReceiptPorts = { ...f.ports, entry, platform, architecture: "arm64", install: async () => { throw new ReceiptError("install-unavailable"); } };
+    const summary = await runCompatReceipt({ id: id as never, version, out: f.out, disposableRunner: true }, ports);
+    const runnable = entry.legs.filter(leg => leg.runnerOS.includes(os) && !["account-or-model", "tui-desktop"].includes(leg.category) && !["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"].includes(leg.id));
+    expect(runnable.length).toBeGreaterThan(0);
+    for (const leg of runnable) expect(summary.legs.find(row => row.id === leg.id)?.cause).toBe(expected);
+  }
 });

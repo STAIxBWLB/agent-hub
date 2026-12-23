@@ -4,6 +4,7 @@ import { realPath } from "../../src/hub/project.ts";
 import { isCompatId } from "../../src/adapters/compat.ts";
 import { ReceiptError, type ProofContext, type ProofResults } from "./types.ts";
 import { runBoundedReceiptCommand } from "./runner.ts";
+import { proofRunnerFor } from "./proof-registry.ts";
 
 const INPUT_CAP = 1024 * 1024;
 function inside(root: string, value: string): boolean {
@@ -34,35 +35,8 @@ async function main(): Promise<void> {
   if (data.group !== undefined && (typeof data.group !== "string" || !/^[a-z][a-z-]{0,23}$/.test(data.group))) throw new ReceiptError("input");
   const signal = AbortSignal.timeout(data.limits.legMs);
   const context: ProofContext = { ...data, env: { ...process.env }, signal, run: runBoundedReceiptCommand };
-  let result: ProofResults = {};
-  if (data.id === "codex-review") {
-    const { runReviewerProofs } = await import("./proofs/reviewers.ts");
-    result = await runReviewerProofs(context);
-  } else if (data.id === "kimi-review") {
-    const { runKimiProofs } = await import("./proofs/kimi.ts");
-    result = await runKimiProofs(context);
-  } else if (data.id === "qwen") {
-    const { runQwenProofs } = await import("./proofs/qwen.ts");
-    result = await runQwenProofs(context);
-  } else if (data.id === "claude-implementer") {
-    const { runClaudeProofs } = await import("./proofs/claude.ts");
-    result = await runClaudeProofs(context);
-  } else if (data.id === "pi") {
-    const { runPiProofs } = await import("./proofs/pi.ts");
-    result = await runPiProofs(context);
-  } else if (data.id === "jcode") {
-    const { runJcodeProofs } = await import("./proofs/jcode.ts");
-    result = await runJcodeProofs(context);
-  } else if (data.id === "kimi-capabilities" || data.id === "qwen-capabilities" || data.id === "kimi-acp") {
-    const { runCapabilityProofs } = await import("./proofs/capabilities.ts");
-    result = await runCapabilityProofs(context);
-  } else if (data.id === "claude-channel") {
-    const { runClaudeChannelProofs } = await import("./proofs/claude-channel.ts");
-    result = await runClaudeChannelProofs(context);
-  } else if (data.id === "codex-capabilities" || data.id === "codex-appserver") {
-    const { runCodexCapabilityProofs } = await import("./proofs/codex-capabilities.ts");
-    result = await runCodexCapabilityProofs(context);
-  }
+  const runner = await proofRunnerFor(data.id);
+  const result: ProofResults = runner ? await runner(context) : {};
   process.stdout.write(JSON.stringify(result));
 }
 if (import.meta.main) {

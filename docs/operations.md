@@ -4663,7 +4663,7 @@ closed codes in `summary.json` and the Diagnostic column of `receipt.md`: a phas
 class, an exit code from 0 to 255 and a leg id as the assertion. Nothing a
 candidate CLI printed is a code or enters the receipt. The publish preparation
 checks the codes, refuses a batch with an unknown one and does not forward them. Owned-process teardown has a separately
-bounded 10-second allowance, included in the JSON wall-time bounds. Output verification/publication has a
+bounded 10-second allowance, and the whole-run process check after the groups settle (at most 2 seconds) is added to the total bound; both are included in the JSON wall-time bounds. Output verification/publication has a
 separate 16-second allowance included in the total; elapsed time is sampled before
 publication. The summary
 separates `ownedStopConfirmed` from `processCleanup: proven|unproven` and gives its

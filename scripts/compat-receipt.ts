@@ -7,7 +7,8 @@ import { realPath } from "../src/hub/project.ts";
 import { openReceiptOutput, RECEIPT_OUTPUT_MS } from "./compat-receipts/output.ts";
 import { installCompatArtifact } from "./compat-receipts/install.ts";
 import { PARALLEL_GROUP_IDS, proofGroups, runManifestProofs, type ProofGroup } from "./compat-receipts/proofs.ts";
-import { RECEIPT_CLEANUP_MS, runBoundedReceiptCommand, runRootHasSurvivor } from "./compat-receipts/runner.ts";
+import { hasProofProducer } from "./compat-receipts/proof-registry.ts";
+import { RECEIPT_CLEANUP_MS, RECEIPT_TABLE_MS, runBoundedReceiptCommand, runRootHasSurvivor } from "./compat-receipts/runner.ts";
 import { ReceiptError, parseDiagnostic, type Cause, type Diagnostic, type LegResult, type ManifestEntry, type ReceiptContext, type ReceiptLimits, type ReceiptPorts, type ReceiptSummary, type InstalledArtifact } from "./compat-receipts/types.ts";
 
 const DEFAULT_LIMITS: ReceiptLimits = { totalMs: 15 * 60_000, installMs: 3 * 60_000, legMs: 2 * 60_000, groupMs: 5 * 60_000,
@@ -154,7 +155,7 @@ export async function runCompatReceipt(input: { id: string; version: string; out
         : { phase: cause === "cleanup" ? "cleanup" : "install", errorClass: cause === "timeout" ? "timeout" : cause === "cleanup" ? "cleanup-unconfirmed" : "install-failed" };
       installation = proof(cause === "install-unavailable" || cause === "platform" ? "not-run" : "fail", cause, "installation", true, diagnostic);
       // Every leg the failed install prevented says why; producer-not-committed stays for a leg no producer answered.
-      for (const [index, leg] of entry.legs.entries()) if (!blockedCause(leg, os, architecture, entry)) legs[index] = proof(installation.status, cause, leg.id, leg.requiredForAdmission, diagnostic);
+      for (const [index, leg] of entry.legs.entries()) if (!blockedCause(leg, os, architecture, entry) && hasProofProducer(input.id)) legs[index] = proof(installation.status, cause, leg.id, leg.requiredForAdmission, diagnostic);
     }
     if (artifact) {
       const runnable = entry.legs.filter(leg => !blockedCause(leg, os, architecture, entry));
@@ -213,7 +214,7 @@ export async function runCompatReceipt(input: { id: string; version: string; out
   const autoAdmit = entry.autoAdmit && input.id !== "codex-review" && input.id !== "agy" && !entry.legs.some(leg => leg.requiredForAdmission && ["account-or-model", "tui-desktop"].includes(leg.category));
   const [reason, nextStep] = DIAGNOSTICS[installation.cause];
   const summary: ReceiptSummary = { schemaVersion: 1, id: input.id, version: input.version, runnerOS: os, architecture,
-    procedureReceipt: entry.receipt, generatedAt: new Date().toISOString(), bounds: { totalMs: limits.totalMs + RECEIPT_CLEANUP_MS + RECEIPT_OUTPUT_MS, legMs: Math.max(limits.legMs, groupMs) + RECEIPT_CLEANUP_MS, cleanupMs: RECEIPT_CLEANUP_MS, outputMs: RECEIPT_OUTPUT_MS }, ownedStopConfirmed, processCleanup: lifetime.status, processCleanupReason: lifetime.reason, containment: "disposable-runner-lifetime",
+    procedureReceipt: entry.receipt, generatedAt: new Date().toISOString(), bounds: { totalMs: limits.totalMs + RECEIPT_CLEANUP_MS + RECEIPT_TABLE_MS + RECEIPT_OUTPUT_MS, legMs: Math.max(limits.legMs, groupMs) + RECEIPT_CLEANUP_MS, cleanupMs: RECEIPT_CLEANUP_MS, outputMs: RECEIPT_OUTPUT_MS }, ownedStopConfirmed, processCleanup: lifetime.status, processCleanupReason: lifetime.reason, containment: "disposable-runner-lifetime",
     installation: { status: installation.status, cause: installation.cause, reason, nextStep, ...(installation.diagnostic ? { diagnostic: installation.diagnostic } : {}) },
     artifact: artifact ? { method: artifact.method, integrity: artifact.integrity } : null, integrity: artifact?.integrity ?? null, autoAdmit, eligible: outcome === "pass" && autoAdmit && ownedStopConfirmed && !survivorDetected,
     outcome, elapsedMs: Math.round(performance.now() - started), legs };

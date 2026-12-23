@@ -4,7 +4,8 @@ import { dirname } from "node:path";
 import type { CommandResult, ReceiptCommand } from "./types.ts";
 
 // Operational cleanup bounds; diagnostics never inherit the caller's credential environment.
-const TABLE_MS = 2_000, TERM_MS = 250, KILL_MS = 1_000;
+export const RECEIPT_TABLE_MS = 2_000;
+const TABLE_MS = RECEIPT_TABLE_MS, TERM_MS = 250, KILL_MS = 1_000;
 export const RECEIPT_CLEANUP_MS = 10_000;
 async function cleanProcessTable(): Promise<ProcRow[] | undefined> {
   const executable = Bun.which("ps", { PATH: "/usr/bin:/bin" });
