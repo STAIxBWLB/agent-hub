@@ -384,10 +384,11 @@ function stageRuntimeArtifact<T>(version: string, home: string, registry: Regist
   } finally { if (!registry) owner.close(); }
 }
 
-/** Ordinary startup preserves the invoking package, including unpublished builds, below its version namespace. */
-export function stageCurrentRuntime(sourceRoot: string, version: string, home = hubHome(), registry?: Registry): { root: string; digest: string; version: string } {
+/** Startup and new package restarts preserve the invoking package, including unpublished builds, below its version namespace. */
+export function stageCurrentRuntime(sourceRoot: string, version: string, home = hubHome(), registry?: Registry, expectedDigest?: string): { root: string; digest: string; version: string } {
   exactVersion(version);
   const digest = verifyPackage(sourceRoot, version);
+  if (expectedDigest !== undefined && digest !== expectedDigest) throw new Error("source package changed since planning");
   return stageRuntimeArtifact(version, home, registry, versionRoot =>
     preserveRuntimePackage(sourceRoot, join(versionRoot, `source-${digest}`), digest));
 }

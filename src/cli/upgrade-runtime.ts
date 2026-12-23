@@ -585,6 +585,7 @@ export function preserveSource(plan: UpgradePlan, home = hubHome()): string {
   if (plan.projects?.length === 0) throw new Error("no running projects to recover");
   if (plan.sourceExecutable) return verifyProjectRuntime({ root: plan.sourceRoot, digest: plan.sourceDigest,
     version: plan.version, kind: "restart", executable: plan.sourceExecutable }).root;
+  if (plan.kind === "restart") return stageCurrentRuntime(plan.sourceRoot, plan.version, home, undefined, plan.sourceDigest).root;
   if (packageDigest(plan.sourceRoot) !== plan.sourceDigest) throw new Error("source package changed since planning");
   const base = join(home, "releases");
   mkdirSync(base, { recursive: true, mode: 0o700 });

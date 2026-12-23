@@ -3250,7 +3250,10 @@ function memorySyncLine(sync) {
   const base = causes[cause];
   const label = attested ? 'writer attestation refused: ' + sync.writerCategory + ', ' + sync.writerCauseClass : override?.label ?? base.label ?? cause;
   const possible = sync.progress?.mayHavePublished === true;
-  const next = possible && base.published ? causes[base.published].nextStep : override?.nextStep ?? base.nextStep;
+  const root = sync.writerLayout === 'legacy' ? 'releases/source-<digest>' : sync.writerLayout === 'versioned' ? 'releases/<version>/source-<digest>' : 'agent-hub';
+  const next = attested && sync.writerCategory === 'host package' && sync.writerCauseClass === 'missing'
+    ? 'running ' + root + ' root (see runtime.json) is not an admitted writer. Use ahub upgrade --to <version> to select a registry release with a matching verified.json'
+    : possible && base.published ? causes[base.published].nextStep : override?.nextStep ?? base.nextStep;
   const count = Number.isSafeInteger(sync.declinedCount) && sync.declinedCount >= 0 ? ' / ' + sync.declinedCount + ' declined' : '';
   const ids = sync.declinedIdsKnown === false ? ' / declined ID set unknown' : '';
   const warning = possible ? ' / some data may already have been published' : '';
