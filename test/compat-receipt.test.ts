@@ -337,9 +337,9 @@ test("#2466 a command that finishes while a sibling still runs under the same ru
   const home = join(root, "hub-home"); mkdirSync(home);
   const options = { cwd: root, env: { PATH: process.env.PATH, HOME: home, AGENTHUB_HOME: home } as NodeJS.ProcessEnv, signal: new AbortController().signal, timeoutMs: 8000 };
   // Both command lines name the run root, as the real group producers do; the long one is still alive when the short one finishes.
-  const long = runBoundedReceiptCommand([process.execPath, "-e", "setTimeout(() => {}, 1500)", `${root}/long-group`], options);
+  const long = runBoundedReceiptCommand([process.execPath, "-e", "setTimeout(() => {}, 1500)", `${root}/long-group`], { ...options, ownedMarker: `${root}/long-group` });
   await Bun.sleep(200);
-  const short = await runBoundedReceiptCommand([process.execPath, "-e", "0", `${root}/short-group`], options);
+  const short = await runBoundedReceiptCommand([process.execPath, "-e", "0", `${root}/short-group`], { ...options, ownedMarker: `${root}/short-group` });
   expect(short).toMatchObject({ exitCode: 0, survivorDetected: false, ownedStopConfirmed: true });
   expect(await long).toMatchObject({ exitCode: 0, survivorDetected: false, ownedStopConfirmed: true });
 });
@@ -353,4 +353,21 @@ test("#2466 a Claude entry with one runnable group still names that group, so on
   const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports);
   expect(seen).toEqual(["wrapper"]);                                            // a lone group is named: an unnamed call would run every Claude producer
   expect(summary.legs.map(row => row.status)).toEqual(["pass", "pass"]);
+});
+
+for (const [name, scan] of [["an unreadable process table", async () => undefined], ["a leftover without any group marker", async () => true]] as const) {
+  test(`#2466 the whole-run check after a lone Claude group: ${name} is not a clean receipt`, async () => {
+    const f = fixture();
+    const leg = (id: string) => ({ id, label: id, category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true });
+    const ports: ReceiptPorts = { ...f.ports, scanRoot: scan, entry: { ...fixtureEntry(), legs: [leg("wrapper-cwd")] },
+      proofs: async context => Object.fromEntries(context.entry.legs.map(row => [row.id, { status: "pass" as const, cause: "ok" as const }])) };
+    const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports);
+    expect(summary.ownedStopConfirmed).toBe(false); expect(summary.eligible).toBe(false);
+  });
+}
+test("#2466 a clean whole-run check leaves a lone Claude group's receipt as it was", async () => {
+  const f = fixture();
+  const ports: ReceiptPorts = { ...f.ports, scanRoot: async () => false, entry: { ...fixtureEntry(), legs: [{ id: "wrapper-cwd", label: "x", category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true }] },
+    proofs: async context => Object.fromEntries(context.entry.legs.map(row => [row.id, { status: "pass" as const, cause: "ok" as const }])) };
+  expect((await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports)).ownedStopConfirmed).toBe(true);
 });

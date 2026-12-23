@@ -194,7 +194,10 @@ export async function runCompatReceipt(input: { id: string; version: string; out
       // Waves of at most `parallel` groups; a wave starts only when the one before left no owned process behind.
       for (let at = 0; at < groups.length; at += plan.parallel) await Promise.all(groups.slice(at, at + plan.parallel).map(settle));
       // Each group judged only its own survivors, so one check over the whole run root after every group settled still catches a real leftover.
-      if (groups.length > 1 && !ports.run && !controller.signal.aborted && await runRootHasSurvivor(`${root}`)) { survivorDetected = true; ownedStopConfirmed = false; }
+      if (groups.some(group => group.name !== "all")) {
+        const left = await (ports.scanRoot ?? runRootHasSurvivor)(root);
+        if (left !== false) { ownedStopConfirmed = false; if (left) survivorDetected = true; }   // an unreadable table is never a clean one
+      }
     }
   } finally {
     controller.abort();

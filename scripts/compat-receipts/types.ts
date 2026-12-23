@@ -86,6 +86,8 @@ export interface ReceiptPorts {
   disposable?: boolean;
   fetch?: ReceiptFetch;
   run?: ReceiptCommand;
+  /** The whole-run survivor check after every named group settled. `undefined` means the process table could not be read. */
+  scanRoot?: (root: string) => Promise<boolean | undefined>;
   install?: (context: ReceiptContext, entry: ManifestEntry, fetcher: ReceiptFetch) => Promise<InstalledArtifact>;
   proofs?: ReceiptProofs;
   entry?: ManifestEntry;
