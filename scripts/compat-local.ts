@@ -34,11 +34,11 @@ export const LOCAL_CHECKS: Readonly<Record<string, LocalCheck>> = {
   "codex-review": { account: "a Codex account (ChatGPT sign-in or API key)", stateVars: ["CODEX_HOME"], isolatable: true,
     steps: [VERSION(), { name: "model-call", args: ["exec", "--skip-git-repo-check", "Reply with the single word OK."], modelCall: true, desktop: false, expect: /\bOK\b/ }] },
   "kimi-tui": { account: "a Kimi account", stateVars: ["KIMI_CODE_HOME"], isolatable: true,
-    steps: [VERSION(), { name: "model-call", args: ["--print", "Reply with the single word OK."], modelCall: true, desktop: false, expect: /\bOK\b/ }] },
+    steps: [VERSION(), { name: "model-call", args: ["-p", "Reply with the single word OK."], modelCall: true, desktop: false, expect: /\bOK\b/ }] },
   "qwen-dual": { account: "a Qwen account", stateVars: ["QWEN_HOME", "QWEN_RUNTIME_DIR"], isolatable: true,
     steps: [VERSION(), { name: "model-call", args: ["-p", "Reply with the single word OK."], modelCall: true, desktop: false, expect: /\bOK\b/ }] },
   "agy": { account: "an Antigravity (agy) sign-in", stateVars: [], isolatable: false,
-    why: "agy keeps its signed-in state in the desktop app's own support folder, which HOME and XDG variables do not move, so a run would use the person's real sign-in",
+    why: "agy signs in through the native Keychain and OAuth, which a private HOME does not move, so a run would use the person's real sign-in; the account-free check is the owned controller under docs/verification/agy",
     steps: [VERSION(), { name: "desktop-window", args: ["--help"], modelCall: false, desktop: true }] },
   "orca-cli": { account: "an Orca desktop app session", stateVars: [], isolatable: false,
     why: "orca-cli talks to the running Orca desktop app and its own support folder, which HOME and XDG variables do not move, so a run would act on the person's real session",
@@ -68,8 +68,8 @@ export interface LocalReceipt {
 }
 
 const PERSONAL = [".codex", ".kimi", ".kimi-code", ".kimi-cli", ".qwen", ".claude", ".agy", ".gemini", ".config/orca", ".config/kimi", ".config/qwen", ".config/codex", ".local/share/kimi", ".local/share/kimi-code", ".local/share/qwen", ".cache/kimi", ".orca", "Library/Application Support/Orca", "Library/Application Support/Kimi", "Library/Application Support/Antigravity"];
-const STATE_VARS = ["CODEX_HOME", "KIMI_CODE_HOME", "QWEN_HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"];
-const inside = (parent: string, child: string): boolean => { const rel = relative(parent, child); return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)); };
+const STATE_VARS = ["CODEX_HOME", "KIMI_CODE_HOME", "QWEN_HOME", "QWEN_RUNTIME_DIR", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"];
+const inside = (parent: string, child: string): boolean => { const rel = relative(parent, child); return rel === "" || (rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)); };
 /** The exact version as a whole token: 1.2.3 is not 1.2.30, v1.2.3 or 1.2.3-rc.1. */
 const versionToken = (version: string): RegExp => new RegExp(`(?<![0-9A-Za-z.+-])v?${version.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")}(?![0-9A-Za-z+-]|\\.[0-9])`);
 const exactVersion = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
@@ -108,6 +108,8 @@ export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}):
   // Said before anything starts: the account, the number of model calls and where the signed-in state lives and how to remove it.
   say(`${input.id} ${input.version} needs ${check.account}, ${modelCalls} model call${modelCalls === 1 ? "" : "s"}${desktop ? " and a visible desktop session" : ""}.`);
   say(`Its own home, with whatever you sign in to, is ${home}; delete it with rm -r to forget the sign-in. Your own CLI homes are not used.`);
+  // The exact folders the run uses, from the same mapping, so a sign-in lands where the check looks.
+  for (const key of check.stateVars) say(`Sign in with ${key}=${join(home, key.toLowerCase())}`);
   const empty = (status: LocalReceipt["status"]): LocalReceipt => ({ schema: 1, kind: "local-compat", id: input.id, version: input.version, generatedAt: new Date().toISOString(), status, modelCalls, desktop,
     steps: check.steps.map(step => ({ name: step.name, status: "not-run", cause: "ok" })), trust: "none", compatChanged: false });
   if (!input.confirm) return empty("not-started");

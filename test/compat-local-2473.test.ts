@@ -135,3 +135,14 @@ test("a state folder that is a link into a personal home is refused, and Kimi's 
     expect(await refusal(runCompatLocal({ ...g.input, id: "kimi-tui", home: join(g.person, folder, "iso") }, { ...g.ports, personalHomes: undefined }))).toBe("personal-home");
   }
 });
+
+test("a prerelease is not the asked version, a dotted child name stays inside, and the preview names each state folder", async () => {
+  const pre = fixture(`#!/bin/sh\ncase "$1" in --version) echo "9.8.7-beta.1";; *) echo OK; esac\n`);
+  expect((await runCompatLocal(pre.input, pre.ports)).status).toBe("fail");
+  const f = fixture(), said: string[] = [];
+  await runCompatLocal(f.input, { ...f.ports, say: line => said.push(line) });
+  expect(said.some(line => line.includes(`CODEX_HOME=${join(f.home, "codex_home")}`))).toBe(true);
+  const dotted = fixture(), odd = join(dotted.person, "..x");
+  mkdirSync(odd, { recursive: true });
+  expect((await runCompatLocal({ ...dotted.input, home: join(odd, "iso") }, dotted.ports)).status).toBe("pass");
+});
