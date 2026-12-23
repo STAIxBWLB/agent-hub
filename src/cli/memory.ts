@@ -116,13 +116,14 @@ export function composeMemorySyncOptions(host: Pick<SyncOptions, "screen" | "pol
   };
 }
 
-/** The same next step `ahub status` gives for this refusal. The CLI is not the daemon, so it passes no layout and the text names none. */
-const writerNextStep = (refusal: WriterRefusal): string => memorySyncGuidance({ cause: "writer", writerCategory: refusal.category, writerCauseClass: refusal.causeClass }).nextStep;
-
-// used-by: test/memory-sync-cli-next-step-2454.test.ts
-export function writerRefusalText(refusal: WriterRefusal, progress?: MemorySyncProgressView): string {
+function writerRefusalText(refusal: WriterRefusal, progress?: MemorySyncProgressView): string {
   const partial = progress?.mayHavePublished ? "; some data may already have been published; inspect sync status before retrying" : "";
   return `writer attestation refused: ${refusal.category}, ${refusal.causeClass}${partial}; next: ${writerNextStep(refusal)}`;
+}
+
+/** The same next step `ahub status` gives for this refusal. The CLI is not the daemon, so it passes no layout and the text names none. */
+function writerNextStep(refusal: WriterRefusal): string {
+  return memorySyncGuidance({ cause: "writer", writerCategory: refusal.category, writerCauseClass: refusal.causeClass }).nextStep;
 }
 
 /** Read only fixed, non-sensitive aggregate fields from the package's JSON result. */
@@ -143,8 +144,7 @@ function syncProgressFromFailure(error: unknown): MemorySyncProgressView | undef
 }
 
 /** Replace package error text after a typed refusal with the host's closed, path-free cause. */
-// used-by: test/memory-sync-cli-next-step-2454.test.ts
-export function writerRefusalJson(text: string | undefined, refusal: WriterRefusal): string {
+function writerRefusalJson(text: string | undefined, refusal: WriterRefusal): string {
   const progress = syncProgressFromJson(text);
   const { pushed = false, entries = 0 } = progress ?? {};
   return JSON.stringify({ ok: false, pushed, entries, ...(progress ? { progress } : {}),

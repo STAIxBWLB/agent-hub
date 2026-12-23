@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Review follow-ups. The escalation refusals and the rounds-stop notices print the complete `cd <project> && ahub task escalate <id>` command (published text and refusals to remote peers keep the bare command). A manual `ahub memory sync` gives the same next step as `ahub status` for a refused writer and claims no layout. A changed or pruned restart capture is refused with the capture's name, that nothing restarted and how to recover. A daemon under a prerelease `releases/<version>/source-<digest>` reports the versioned layout. The usage roll-up's copy now refuses to continue when another process advanced the database's schema marker between two slices, and a finished copy no longer keeps reporting an old error (Refs #2454).
 - Package restarts now use the versioned runtime so memory sync can verify its registry receipt. If the running hub is missing writer approval, status and the dashboard explain how to select a verified release (Refs #2450).
 - Exact task assignments and removals accept flags before the task ID again. Escalation refusals now explain when the person must use a terminal, and help clarifies when planner assignment needs an exact command (#2443).
 - Task history now names the configured conductor and its instruction receipt when it assigns or removes a role or escalates work. Use an exact command to name a planner or escalate a task in the managed session (#2252).
