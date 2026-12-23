@@ -1649,10 +1649,27 @@ export class Tasks {
     const wanted = new Map(driftCards(drift).map(card => [card.cli, card]));
     // Read afresh: a cancel below awaits the privacy screen, and a planner may start or reserve another CLI's card meanwhile (#2466).
     const readCards = () => this.d.board.list().flatMap(row => { const card = driftCardOf(row); return card ? [{ row, card }] : []; });
+    // A started card is the person's or a planner's and blocks a second one (#2466): when any open card of the CLI is started, every untouched card beside it is withdrawn,
+    // read again just before each cancel, so the one-card rule also repairs a pair an earlier sweep left. Returns whether a started card exists.
+    const settleStarted = async (cli: string): Promise<boolean> => {
+      const cards = readCards().filter(entry => entry.card.cli === cli && !isClosedTaskState(entry.row.state));
+      const started = cards.find(entry => !driftCardUntouched(entry.row));
+      if (!started) return false;
+      for (const entry of cards) {
+        if (entry === started || !driftCardUntouched(entry.row) || held()) continue;
+        try {
+          await this.cancel(entry.row.id, HUB, { reason: "A card for this CLI was started, so that one stays and this one is withdrawn.", supersededBy: `task #${started.row.id}` });
+          withdrawn.push(entry.row.id);
+          const at = filed.indexOf(entry.row.id); if (at >= 0) filed.splice(at, 1);
+        } catch (error) { failure ??= error; }
+      }
+      return true;
+    };
     for (const cli of new Set([...wanted.keys(), ...readCards().map(entry => entry.card.cli)])) {
       // A version that could not be read says nothing: the card stays as it is until a sweep can judge it.
       if (unsettled.has(cli)) continue;
       if (held()) break;
+      if (await settleStarted(cli)) continue;
       const mine = readCards();
       const want = wanted.get(cli), ofCli = mine.filter(entry => entry.card.cli === cli).sort((a, b) => a.row.id - b.row.id);
       const open = ofCli.filter(entry => !isClosedTaskState(entry.row.state));
@@ -1674,13 +1691,8 @@ export class Tasks {
         if (keep || !driftCardUntouched(entry.row) || (want && replacement === undefined && !answered) || held()) continue;
         try { await this.cancel(entry.row.id, HUB, { reason: want ? (replacement === undefined ? "These drift versions were already answered, so this card for other versions is stale." : "Superseded by a card for the newer drift versions.") : "The CLI is verified or no longer installed.", ...(want && replacement !== undefined ? { supersededBy: `task #${replacement}` } : {}) }); withdrawn.push(entry.row.id); }
         catch (error) {
-          // A planner started the old card between the check and the write: it stays, and now blocks a second card, so the replacement this call filed goes (#2466).
-          const now = this.d.board.list().find(row => row.id === entry.row.id);
-          const started = !!now && !isClosedTaskState(now.state) && !driftCardUntouched(now);
-          if (started && replacement !== undefined && filed.includes(replacement) && !held()) {
-            try { await this.cancel(replacement, HUB, { reason: "A card for this CLI was started meanwhile, so that one stays and this one is withdrawn.", supersededBy: `task #${entry.row.id}` }); filed.splice(filed.indexOf(replacement), 1); }
-            catch (second) { failure ??= second; }
-          } else failure ??= error;
+          // A planner may have started the old card while the cancel awaited its screen: then it stays and the untouched card beside it goes, whichever sweep filed it.
+          if (!(await settleStarted(cli))) failure ??= error;
         }
       }
     }

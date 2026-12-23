@@ -852,6 +852,9 @@ test("#2466 a failed card sync logs one closed cause word and never the error's 
   expect(driftSyncCause(new Error("x"), { ...quiet, storageError: "disk" })).toBe("storage");
   expect(driftSyncCause(new Error("x"), { isRecoveryHeld: true })).toBe("recovery");
   expect(driftSyncCause(new PreEffectToolRefusal("secret words"), quiet)).toBe("refused");
+  // A hold surfaces as a typed refusal from Tasks.cancel; the log still names the hold.
+  expect(driftSyncCause(new PreEffectToolRefusal("held"), { ...quiet, storageError: "disk" })).toBe("storage");
+  expect(driftSyncCause(new PreEffectToolRefusal("held"), { isRecoveryHeld: true })).toBe("recovery");
 });
 
 test("#2466 a withdrawal that fails does not stop the other cards, and the sync hands its error back for the closed log line", async () => {
@@ -897,5 +900,29 @@ test("#2466 a planner that starts the old card while it is being superseded keep
     expect(result.failure).toBeUndefined(); expect(result.filed).toEqual([]);                  // the replacement is not reported as filed
     expect(jcode().filter(task => task.state !== "cancelled").map(task => task.id)).toEqual([old]);   // only the started card is open
     expect(jcode()).toHaveLength(2);
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+for (const when of ["during the cancel's screen", "before the sweep starts"] as const) test(`#2466 a card an earlier sweep filed does not stay beside a started old card, started ${when}`, async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-pair-"));
+  const board = new Board(join(dir, "hub.db")), routing = loadRouting(dir);
+  try {
+    let onScreen = () => {};
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => ({ ...routing, signals: { ...routing.signals, pii_screen: "local" } }), cwd: dir, project: "agent-hub", notify: () => {},
+      piiScreen: async () => { onScreen(); return { label: "clear", ms: 0 }; } });
+    const jcode = () => board.list().filter(task => driftCardOf(task)?.cli === "jcode");
+    const old = (await tasks.syncAgentDriftCards(driftedAgents([row("jcode", "in-line", "9.9.9")]), true)).filed[0]!;
+    // An earlier sweep filed the replacement but could not withdraw the old card: both are open and untouched.
+    const wanted = driftCards(driftedAgents([row("jcode", "in-line", "9.9.10")]))[0]!;
+    const replacement = board.propose("hub", { title: wanted.title, detail: wanted.detail, refs: {}, class: "plan", backlog: true, signals: [] }).id;
+    const reserve = () => board.update(old, "claude", "reserved", { reserved: "claude" }, "taking it");
+    if (when === "before the sweep starts") reserve(); else { let once = true; onScreen = () => { if (once) { once = false; reserve(); } }; }
+    const result = await tasks.syncAgentDriftCards(driftedAgents([row("jcode", "in-line", "9.9.10")]), true);
+    expect(result.failure).toBeUndefined(); expect(result.filed).toEqual([]);
+    expect(jcode().filter(task => task.state !== "cancelled").map(task => task.id)).toEqual([old]);   // only the started card stays open
+    expect(jcode().find(task => task.id === replacement)!.state).toBe("cancelled");
+    // The next sweep changes nothing.
+    expect(await tasks.syncAgentDriftCards(driftedAgents([row("jcode", "in-line", "9.9.10")]), true)).toEqual({ filed: [], withdrawn: [] });
   } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
 });

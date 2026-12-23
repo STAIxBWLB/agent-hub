@@ -143,7 +143,8 @@ export function unsettledClis(rows: readonly AgentVersionRow[]): ReadonlySet<str
 
 /** Why a drift card sync failed, as one closed word for the log. The error's own text is never used: it may carry a path or a card's words. */
 export function driftSyncCause(error: unknown, bus: { storageError?: string; isRecoveryHeld: boolean }): "refused" | "storage" | "recovery" | "unexpected" {
-  return error instanceof PreEffectToolRefusal ? "refused" : bus.storageError ? "storage" : bus.isRecoveryHeld ? "recovery" : "unexpected";
+  // A hold comes first: Tasks.cancel refuses with a typed refusal for a storage or recovery hold, and the log must name the hold, not the refusal.
+  return bus.storageError ? "storage" : bus.isRecoveryHeld ? "recovery" : error instanceof PreEffectToolRefusal ? "refused" : "unexpected";
 }
 
 /** The one log line for a failed card sync: a closed cause word and a step that applies to the board, where the card write happens (`ahub agents` reads versions only). */
