@@ -5862,7 +5862,7 @@ export class Tasks {
     if (this.isPii(task)) return null;
     if ((this.d.sdlc?.config().mode ?? "off") === "off") return "default";
     const read = this.planReads.get(task.id);
-    if (!read || read.identity !== this.planReadIdentity(task) || read.evidence.head !== head || !read.evidence.baseHead) return null;
+    if (!read || read.identity !== this.planReadIdentity(task) || read.evidence.head !== head || !read.evidence.baseHead || !read.evidence.base) return null;
     return { baseHead: read.evidence.baseHead, baseRef: read.evidence.base };
   }
   private capturePlanRead(task: Task, evidence: PrEvidence | undefined): void {
