@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { text } from "node:stream/consumers";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -181,6 +181,8 @@ await import(${JSON.stringify(fake)});
 `, { mode: 0o700 });
 }
 
+const readFileExists = (file: string) => existsSync(file);
+
 async function fixture(dir: string, cli: string[], compiled: boolean, compiledCaller?: string) {
   const home = join(dir, "home"), project = join(dir, "project"), tmp = join(dir, "tmp");
   for (const directory of [home, project, tmp]) mkdirSync(directory, { recursive: true });
@@ -246,10 +248,11 @@ async function fixture(dir: string, cli: string[], compiled: boolean, compiledCa
     if (!compiled && compiledCaller) {
       // #2495: the real compiled executable configures this isolated project against this package daemon (no mcpExecutable in status).
       if (JSON.parse(check(["status", "--json"]).out).mcpExecutable !== undefined) throw new Error("the package daemon advertised an MCP executable");
-      check(["roster", "add", "jcode"]);
+      command([...cli, "roster", "add", "jcode", "--yes"], project, env); // the preflight text is advice here: no jcode is installed
       const file = join(project, JCODE_MCP_FILE);
       // The start that follows the write may fail without a real jcode; only the project file is judged.
-      command([compiledCaller, "jcode", "--mode", "headless"], project, env);
+      const launched = command([compiledCaller, "jcode", "--mode", "headless"], project, env);
+      if (!readFileExists(file)) throw new Error(`the compiled executable wrote no jcode entry (exit ${launched.code}): ${launched.err}${launched.out}`);
       const written = JSON.parse(readFileSync(file, "utf8")).mcpServers?.[JCODE_MCP_NAME] ?? JSON.parse(readFileSync(file, "utf8")).servers?.[JCODE_MCP_NAME];
       if (written?.command !== "bun" || written.args?.[0] !== "run" || String(written.args?.[1]).includes("$bunfs"))
         throw new Error("the compiled executable wrote a non-package entry for a package daemon: " + JSON.stringify(written));
