@@ -209,3 +209,24 @@ test("opaque reports retain their type and byte bounds before preparation effect
     expect(f.calls).toEqual([]); expect(existsSync(f.out)).toBe(false); f.restored();
   }
 });
+
+test("#2466 a closed diagnostic code on a failed leg is accepted and never forwarded, and an unknown code refuses the batch", async () => {
+  const mark = (change: (summary: any) => void) => {
+    const f = fixture(), file = join(f.summariesDir, "compat-receipt-pi-1.1.0", "summary.json"), summary = JSON.parse(readFileSync(file, "utf8"));
+    summary.legs[0].status = "fail"; summary.legs[0].cause = "proof-failed"; summary.outcome = "fail"; summary.survivorDetected = true; change(summary);
+    writeFileSync(file, JSON.stringify(summary));
+    return f;
+  };
+  const good = mark(summary => { summary.legs[0].diagnostic = { phase: "assertion", errorClass: "assertion-failed", exitCode: 2, assertion: "native-identity" }; });
+  const accepted = await prepareCompatArtifacts(good.input, { head: () => head, build: good.build });
+  expect(accepted.rejectedBatch).toBe(false);
+  expect(JSON.stringify(accepted.artifacts)).not.toContain("diagnostic");                  // the publisher keeps its exact leg keys
+  for (const bad of [{ phase: "assertion", errorClass: "UNTRUSTED_MARKER" }, { phase: "assertion", errorClass: "timeout", assertion: "/tmp/secret" },
+    { phase: "assertion", errorClass: "timeout", exitCode: 999 }, { phase: "assertion", errorClass: "timeout", extra: "ghp_token" }, "text"]) {
+    const f = mark(summary => { summary.legs[0].diagnostic = bad; });
+    const result = await prepareCompatArtifacts(f.input, { head: () => head, build: f.build });
+    expect(result.rejectedBatch).toBe(true); expect(result.artifacts).toEqual([]); f.restored();
+  }
+  const f = mark(summary => { summary.installation.diagnostic = { phase: "install", errorClass: "nonsense" }; });
+  expect((await prepareCompatArtifacts(f.input, { head: () => head, build: f.build })).rejectedBatch).toBe(true);
+});

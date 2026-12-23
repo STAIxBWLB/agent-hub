@@ -4635,7 +4635,20 @@ semantic review is not a fetched-diff pass. Synthetic loopback fixture sentinels
 not real provider API keys; parent account/model variables never reach a worker.
 
 Default execution deadlines are 15 minutes overall, 3 minutes for installation
-and 2 minutes per proof-worker/group. Owned-process teardown has a separately
+and 5 minutes per proof group (#2466), never more than the time left. An id with
+several proof groups (Claude's `write`, `bash`, `rewrite` and `wrapper`) runs each
+group under its own limit and keeps the results of every group that finished: a
+group that times out or fails settles only its own legs. Claude's groups run one
+after another when they fit the time left, and at most two at a time when they do
+not. A group does not start after an earlier one left an owned process behind; its
+legs are `not-run` with cause `cancelled`. After a failed installation every leg
+it prevented carries the installation cause, and `producer-not-committed` stays
+only for a leg no producer answered. A failed leg may carry a `diagnostic` of
+closed codes in `summary.json` and the Diagnostic column of `receipt.md`: a phase
+(`install`, `worker`, `producer`, `receipt`, `assertion`, `cleanup`), an error
+class, an exit code from 0 to 255 and a leg id as the assertion. Nothing a
+candidate CLI printed is a code or enters the receipt. The publish preparation
+checks the codes, refuses a batch with an unknown one and does not forward them. Owned-process teardown has a separately
 bounded 10-second allowance, included in the JSON wall-time bounds. Output verification/publication has a
 separate 16-second allowance included in the total; elapsed time is sampled before
 publication. The summary

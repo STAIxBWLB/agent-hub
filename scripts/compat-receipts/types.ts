@@ -12,7 +12,7 @@ export interface ManifestEntry {
   install: { method: string; package?: string; repository?: string; tagTemplate?: string; asset?: string; checksumAsset?: string; executable?: string };
   legs: ManifestLeg[];
 }
-export interface ReceiptLimits { totalMs: number; installMs: number; legMs: number; outputBytes: number; artifactBytes: number; expandedBytes: number; archiveEntries: number }
+export interface ReceiptLimits { totalMs: number; installMs: number; legMs: number; /** The limit of one proof group; the proof context's legMs carries it to a worker. */ groupMs?: number; outputBytes: number; artifactBytes: number; expandedBytes: number; archiveEntries: number }
 export interface CommandOptions { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; timeoutMs: number; maxBytes?: number }
 export interface CommandResult { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; ownedStopConfirmed: boolean; processCleanup: "proven" | "unproven"; processCleanupReason: string; survivorDetected?: boolean }
 export type ReceiptFetch = (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
@@ -35,8 +35,24 @@ export interface InstalledArtifact {
   packageRoot: string;
   command: string[];
 }
-export interface ProofResult { status: LegStatus; cause: Cause }
-export interface ProofContext extends ReceiptContext { artifact: InstalledArtifact; entry: ManifestEntry }
+/** Closed codes for a failed leg (#2466). Nothing a candidate CLI printed is ever a code: an assertion is a leg id the manifest already names, and the rest are these lists. */
+export const DIAGNOSTIC_PHASES = ["install", "worker", "producer", "receipt", "assertion", "cleanup"] as const;
+export const DIAGNOSTIC_CLASSES = ["install-failed", "timeout", "aborted", "exit-nonzero", "output-malformed", "receipt-unreadable", "assertion-failed", "cleanup-unconfirmed", "proof-error"] as const;
+export interface Diagnostic { phase: typeof DIAGNOSTIC_PHASES[number]; errorClass: typeof DIAGNOSTIC_CLASSES[number]; exitCode?: number; assertion?: string }
+/** The one reader of a diagnostic from untrusted JSON: exact keys, closed phase and class, an exit code in 0..255, an assertion that is a known leg id. Null means refuse. */
+export function parseDiagnostic(value: unknown, assertions: ReadonlySet<string>): Diagnostic | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (Object.keys(row).some(key => !["phase", "errorClass", "exitCode", "assertion"].includes(key))) return null;
+  if (!DIAGNOSTIC_PHASES.includes(row.phase as never) || !DIAGNOSTIC_CLASSES.includes(row.errorClass as never)) return null;
+  if (row.exitCode !== undefined && (!Number.isInteger(row.exitCode) || (row.exitCode as number) < 0 || (row.exitCode as number) > 255)) return null;
+  if (row.assertion !== undefined && (typeof row.assertion !== "string" || !assertions.has(row.assertion))) return null;
+  return { phase: row.phase as Diagnostic["phase"], errorClass: row.errorClass as Diagnostic["errorClass"],
+    ...(row.exitCode === undefined ? {} : { exitCode: row.exitCode as number }), ...(row.assertion === undefined ? {} : { assertion: row.assertion as string }) };
+}
+export interface ProofResult { status: LegStatus; cause: Cause; diagnostic?: Diagnostic }
+/** `group` names the proof group a run covers when an id has several; its `entry.legs` are only that group's legs. */
+export interface ProofContext extends ReceiptContext { artifact: InstalledArtifact; entry: ManifestEntry; group?: string }
 export type ProofResults = Record<string, ProofResult>;
 export type ReceiptProofs = (context: ProofContext) => Promise<ProofResults>;
 export interface LegResult extends ProofResult { id: string; requiredForAdmission: boolean; reason: string; nextStep: string }
@@ -78,5 +94,5 @@ export interface ReceiptPorts {
 
 /** Closed diagnostic cause only: native stdout/config text is never an error message. */
 export class ReceiptError extends Error {
-  constructor(readonly causeCode: Cause) { super(causeCode); this.name = "ReceiptError"; }
+  constructor(readonly causeCode: Cause, readonly diagnostic?: Diagnostic) { super(causeCode); this.name = "ReceiptError"; }
 }

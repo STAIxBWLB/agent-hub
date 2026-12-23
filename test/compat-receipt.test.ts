@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { runCompatReceipt } from "../scripts/compat-receipt.ts";
 import { runBoundedReceiptCommand } from "../scripts/compat-receipts/runner.ts";
+import { ReceiptError } from "../scripts/compat-receipts/types.ts";
 import type { CommandResult, InstalledArtifact, ManifestEntry, ProofResults, ReceiptContext, ReceiptPorts, ReceiptSummary } from "../scripts/compat-receipts/types.ts";
 
 const roots: string[] = [], cleanup: (() => Promise<void>)[] = [];
@@ -232,3 +233,86 @@ test("normal leader exit and an empty old PGID never prove a detached helper's l
   // observes that exit before deleting only this fixture's retained workspace.
   writeFileSync(`${f.observed}.stop`, "fixture-owned stop request");
 }, 20_000);
+
+/** #2466: a claude-implementer entry with two proof groups, for the group limit, the kept results and the install cause. */
+function groupedEntry(): ManifestEntry {
+  const leg = (id: string) => ({ id, label: id, category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true });
+  return { ...fixtureEntry(), legs: [leg("write-allow"), leg("write-deny"), leg("wrapper-cwd")] };
+}
+async function groupedRun(proofs: ReceiptPorts["proofs"], overrides: Partial<ReceiptPorts> = {}) {
+  const f = fixture();
+  const ports: ReceiptPorts = { ...f.ports, entry: groupedEntry(), limits: { totalMs: 9000, installMs: 2000, legMs: 1000, groupMs: 1000 }, proofs, ...overrides };
+  return { f, summary: await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports) };
+}
+const stall = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true }));
+
+test("#2466 AC1 a slow proof group times out alone and the fast group keeps its results", async () => {
+  const seen: (string | undefined)[] = [];
+  const { summary } = await groupedRun(async context => {
+    seen.push(context.group);
+    if (context.group === "wrapper") await stall(context.signal);
+    return Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "pass" as const, cause: "ok" as const }]));
+  });
+  expect(seen.sort()).toEqual(["wrapper", "write"]);
+  const byId = Object.fromEntries(summary.legs.map(leg => [leg.id, leg]));
+  expect(byId["write-allow"]).toMatchObject({ status: "pass", cause: "ok" }); expect(byId["write-deny"]).toMatchObject({ status: "pass", cause: "ok" });
+  expect(byId["wrapper-cwd"]).toMatchObject({ status: "fail", cause: "timeout", diagnostic: { phase: "worker", errorClass: "timeout" } });
+  expect(summary.outcome).toBe("fail"); expect(summary.eligible).toBe(false);          // a partial receipt stays ineligible
+});
+
+test("#2466 AC2 a failed install puts its cause on every leg it prevented, and producer-not-committed stays for a leg no producer answered", async () => {
+  const failed = await groupedRun(async () => ({}), { install: async () => { throw new ReceiptError("integrity"); } });
+  expect(failed.summary.installation).toMatchObject({ status: "fail", cause: "integrity" });
+  for (const leg of failed.summary.legs) expect(leg).toMatchObject({ status: "fail", cause: "integrity", diagnostic: { phase: "install", errorClass: "install-failed" } });
+  expect(failed.summary.legs.some(leg => leg.cause === "producer-not-committed")).toBe(false);
+  const unanswered = await groupedRun(async context => context.group === "write" ? { "write-allow": { status: "pass" as const, cause: "ok" as const } } as ProofResults : {} as ProofResults);
+  const byId = Object.fromEntries(unanswered.summary.legs.map(leg => [leg.id, leg]));
+  expect(byId["write-allow"]!.cause).toBe("ok"); expect(byId["write-deny"]!.cause).toBe("producer-not-committed"); expect(byId["wrapper-cwd"]!.cause).toBe("producer-not-committed");
+});
+
+test("#2466 AC3 a fixture CLI that prints a marker, a path and a token reaches neither the receipt nor its diagnostic", async () => {
+  const marker = "UNTRUSTED_CLI_MARKER_2466", token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789", secretPath = "/Users/victim/.ssh/id_rsa";
+  const f = fixture();
+  const ports: ReceiptPorts = { ...f.ports, entry: groupedEntry(), limits: { totalMs: 9000, installMs: 2000, legMs: 2000, groupMs: 2000 },
+    proofs: async context => {
+      const run = await context.run([process.execPath, "-e", `console.log(${JSON.stringify(`${marker} ${token} ${secretPath}`)}); console.error(${JSON.stringify(marker)}); process.exit(7)`],
+        { cwd: context.cwd, env: context.env, signal: context.signal, timeoutMs: 1500, maxBytes: context.limits.outputBytes });
+      // A proof maps what happened onto closed codes; the printed text is not carried.
+      return Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail" as const, cause: "proof-failed" as const,
+        diagnostic: { phase: "producer" as const, errorClass: "exit-nonzero" as const, ...(run.exitCode === 7 ? { exitCode: 7 } : {}), assertion: leg.id } }]));
+    } };
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports);
+  expect(summary.legs[0]).toMatchObject({ status: "fail", diagnostic: { phase: "producer", errorClass: "exit-nonzero", exitCode: 7, assertion: "write-allow" } });
+  const written = readFileSync(join(f.out, "summary.json"), "utf8") + readFileSync(join(f.out, "receipt.md"), "utf8");
+  for (const secret of [marker, token, secretPath]) expect(written).not.toContain(secret);
+  expect(written).toContain("producer / exit-nonzero / exit 7 / write-allow");
+});
+
+test("#2466 a proof that returns a free-text or unknown diagnostic fails its group instead of carrying the text", async () => {
+  for (const diagnostic of [{ phase: "producer", errorClass: "UNTRUSTED_TEXT" }, { phase: "producer", errorClass: "timeout", assertion: "not-a-leg" }, { phase: "producer", errorClass: "timeout", exitCode: 300 }]) {
+    const { f, summary } = await groupedRun(async context => Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail" as const, cause: "proof-failed" as const, diagnostic: diagnostic as never }])));
+    for (const leg of summary.legs) expect(leg).toMatchObject({ status: "fail", cause: "proof-failed", diagnostic: { phase: "worker", errorClass: "proof-error" } });
+    expect(readFileSync(join(f.out, "summary.json"), "utf8")).not.toContain("UNTRUSTED_TEXT");
+  }
+});
+
+test("#2466 groups run one at a time when they fit and at most two at a time when they do not", async () => {
+  const { planProofGroups } = await import("../scripts/compat-receipt.ts");
+  const limits = { totalMs: 15 * 60_000, installMs: 180_000, legMs: 120_000, groupMs: 300_000, outputBytes: 1, artifactBytes: 1, expandedBytes: 1, archiveEntries: 1 };
+  expect(planProofGroups("claude-implementer", 2, limits, 12 * 60_000)).toEqual({ parallel: 1, groupMs: 300_000 });
+  expect(planProofGroups("claude-implementer", 4, limits, 12 * 60_000)).toEqual({ parallel: 2, groupMs: 300_000 });
+  expect(planProofGroups("claude-implementer", 4, limits, 6 * 60_000)).toEqual({ parallel: 2, groupMs: 180_000 });
+  expect(planProofGroups("pi", 4, limits, 6 * 60_000)).toEqual({ parallel: 1, groupMs: 90_000 });   // only Claude's groups may overlap
+});
+
+test("#2466 a group that leaves an owned process behind stops later groups from starting", async () => {
+  const started: string[] = [];
+  const { summary } = await groupedRun(async context => {
+    started.push(context.group!);
+    const run = await context.run([process.execPath, "-e", "setTimeout(()=>{},50)"], { cwd: context.cwd, env: context.env, signal: context.signal, timeoutMs: 1000 });
+    expect(run.exitCode).toBe(0);
+    return Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail" as const, cause: "cleanup" as const }]));
+  });
+  expect(started).toHaveLength(1);
+  expect(summary.legs.filter(leg => leg.status === "not-run").every(leg => leg.cause === "cancelled")).toBe(true);
+});

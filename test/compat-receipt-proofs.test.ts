@@ -170,3 +170,19 @@ test("default Qwen receipt wiring reports a real producer failure for invalid pa
   expect(result.processCleanupReason).toBeTruthy();
   expect(existsSync(f.marker)).toBe(false);
 }, 20_000);
+
+test("#2466 a Claude call for one group runs only that producer and answers only its legs", async () => {
+  for (const [group, count, ids] of [["write", 1, CASES.map(name => `write-${name}`)], ["rewrite", 1, ["bash-rewrite-allow", "bash-rewrite-deny"]], ["wrapper", 1, WRAPPER]] as const) {
+    const f = fixture(), calls: string[][] = [], results = await runClaudeProofs({ ...f, group, run: claudePort(f, calls) });
+    expect(calls).toHaveLength(count); expect(Object.keys(results).sort()).toEqual([...ids].sort());
+    expect(Object.values(results).every(row => row.status === "pass")).toBe(true);
+  }
+  const f = fixture(), calls: string[][] = [];
+  expect(await runClaudeProofs({ ...f, group: "rest", run: claudePort(f, calls) })).toEqual({}); expect(calls).toEqual([]);
+});
+
+test("#2466 a failed Claude group carries closed codes: class, phase, exit code and the first unpassed leg, never producer text", async () => {
+  const f = fixture(), results = await runClaudeProofs({ ...f, group: "write", run: claudePort(f, [], "exit") });
+  for (const row of Object.values(results)) expect(row).toMatchObject({ status: "fail", cause: "proof-failed", diagnostic: { phase: "producer", errorClass: "exit-nonzero" } });
+  expect(JSON.stringify(results)).not.toMatch(/[/\\]|ghp_|UNTRUSTED/);
+});

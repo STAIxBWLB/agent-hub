@@ -31,6 +31,7 @@ async function main(): Promise<void> {
     if (!value || !inside(root, value) || !lstatSync(realPath(value)).isDirectory()) throw new ReceiptError("input");
   }
   if (realPath(process.env.HOME!) !== realPath(data.home) || !data.artifact.command.length || !inside(data.prefix, data.artifact.command[0]!)) throw new ReceiptError("input");
+  if (data.group !== undefined && (typeof data.group !== "string" || !/^[a-z][a-z-]{0,23}$/.test(data.group))) throw new ReceiptError("input");
   const signal = AbortSignal.timeout(data.limits.legMs);
   const context: ProofContext = { ...data, env: { ...process.env }, signal, run: runBoundedReceiptCommand };
   let result: ProofResults = {};
