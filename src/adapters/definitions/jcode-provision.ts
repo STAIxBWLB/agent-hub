@@ -1,0 +1,114 @@
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { idFor } from "../../hub/project-id.ts";
+import { hubHome, projectRoot } from "../../hub/project.ts";
+import type { HubConfig } from "../../hub/config.ts";
+import { readJcodeMcpServers, JCODE_MCP_NAME } from "./native-cli-jcode-mcp.ts";
+import { checkJcodeInstanceHomes } from "../../hub/instances.ts";
+import { shellQuote } from "../../cli/shell-quote.ts";
+import { jcodeHomeLogin } from "../jcode.ts";
+import { applyJcodeHome, hubJcodeHomePath, jcodeLoginCommand, sameJcodeHome, type JcodeHomePlan } from "./native-cli-jcode-home.ts";
+import { installSkillsInJcodeHome, jcodeHomeBlocked, writeJcodeHomeConfig } from "./native-cli-jcode-home-init.ts";
+
+type Selection = { default_provider?: string; default_model?: string };
+function selection(file: string): Selection {
+  if (!lstatSync(file, { throwIfNoEntry: false })) return {};
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024) throw new Error("unsafe config");
+    const { provider } = Bun.TOML.parse(readFileSync(fd, "utf8")) as { provider?: Selection };
+    const chosen: Selection = {};
+    for (const key of ["default_provider", "default_model"] as const) {
+      const value = provider?.[key];
+      if (value === undefined) continue;
+      if (typeof value !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(value)) throw new Error("invalid selection");
+      chosen[key] = value;
+    }
+    return chosen;
+  } finally { closeSync(fd); }
+}
+
+export type HomeReason = "login needed" | "check failed" | "setup failed" | "waiting for idle" | "terminal attached" | "start failed" | "waiting for exit";
+export function homeNotice(reason: HomeReason, cwd: string, home: string) {
+  const cd = "cd " + shellQuote(cwd) + " && ";
+  const command = reason === "login needed" ? jcodeLoginCommand(home)
+    : reason === "terminal attached" ? cd + "ahub stop jcode && ahub jcode"
+    : reason === "waiting for exit" ? cd + "ahub jcode --mode headless"
+    : reason === "waiting for idle" ? cd + "ahub status"
+    : cd + "ahub init";
+  return { reason, command };
+}
+
+/** Prepare only the project-owned home. No credential-file test or inherited provider environment. */
+export async function provisionJcodeHome(plan: JcodeHomePlan, config: HubConfig, skills: string): Promise<"ready" | "setup failed" | "check failed" | "login needed"> {
+  const { home, own } = plan;
+  try {
+    if (sameJcodeHome(home, own) || jcodeHomeBlocked(dirname(home)) || jcodeHomeBlocked(home) || plan.drift.length) return "setup failed";
+    checkJcodeInstanceHomes(config.instances, home);
+    checkJcodeInstanceHomes({ personal: { kind: "jcode", jcode_home: own } }, home);
+    if (!plan.exists) applyJcodeHome(plan);
+    const info = lstatSync(home);
+    if (!info.isDirectory() || info.uid !== process.getuid?.()) return "setup failed";
+    const held = readJcodeMcpServers(home);
+    if (held.unreadable || !Object.hasOwn(held.servers, JCODE_MCP_NAME)
+      || Object.keys(held.servers).some(name => name !== JCODE_MCP_NAME && !config.jcode_mcp_allow?.includes(name))) return "setup failed";
+    const directory = join(home, "skills");
+    if (jcodeHomeBlocked(directory)) return "setup failed";
+    if (!lstatSync(directory, { throwIfNoEntry: false })) installSkillsInJcodeHome(skills, home);
+    const file = join(home, "config.toml");
+    if (!lstatSync(file, { throwIfNoEntry: false })) {
+      const lines = Object.entries(selection(join(own, "config.toml"))).map(([k, v]) => k + " = " + JSON.stringify(v));
+      if (lines.length) writeFileSync(file, ["[provider]", ...lines, ""].join("\n"), { flag: "wx", mode: 0o600 });
+    }
+    return await checkJcodeLogin(config, home);
+  } catch { return "setup failed"; }
+}
+
+export async function checkJcodeLogin(config: HubConfig, home: string) {
+  try {
+    return await jcodeHomeLogin(config.jcode_cmd, home, selection(join(home, "config.toml")).default_provider);
+  } catch { return "check failed" as const; }
+}
+
+// A pending first launch can outlive init. Never accept a pathname from a marker as a rollback target.
+const pendingFile = (home: string) => join(home, ".ahub-first-launch");
+export function stageJcodeHome(cwd: string, plan: JcodeHomePlan) {
+  const file = join(cwd, ".agenthub", "config.local.json");
+  const info = lstatSync(file, { throwIfNoEntry: false });
+  if (info && (!info.isFile() || info.nlink !== 1)) throw new Error("unsafe local config");
+  const previous = info ? JSON.parse(readFileSync(file, "utf8")) : {};
+  if (previous.jcode_home_auto === false || (previous.jcode_home !== undefined && !sameJcodeHome(previous.jcode_home, plan.own)))
+    throw new Error("jcode_home selection changed");
+  const marker = pendingFile(plan.home);
+  if (lstatSync(marker, { throwIfNoEntry: false })) {
+    if (!pendingJcodeHome(plan.home)) throw new Error("unsafe pending home marker");
+    unlinkSync(marker);
+  }
+  writeFileSync(marker, previous.jcode_home === undefined ? "unset" : "own", { flag: "wx", mode: 0o600 });
+  try { writeJcodeHomeConfig(cwd, plan.home); }
+  catch (error) { unlinkSync(marker); throw error; }
+}
+
+export function pendingJcodeHome(home: string) {
+  const info = lstatSync(pendingFile(home), { throwIfNoEntry: false });
+  if (!info?.isFile() || info.nlink !== 1 || info.size > 5) return false;
+  const value = readFileSync(pendingFile(home), "utf8");
+  return value === "unset" || value === "own";
+}
+
+export function settleJcodeHome(cwd: string, home: string, own: string, ok: boolean) {
+  const marker = pendingFile(home);
+  if (!ok) {
+    const previous = readFileSync(marker, "utf8");
+    if (previous !== "unset" && previous !== "own") throw new Error("invalid pending home");
+    writeJcodeHomeConfig(cwd, previous === "unset" ? undefined : own, home);
+  }
+  unlinkSync(marker);
+}
+
+export function jcodeHomeGuidance(cwd: string, reason: HomeReason) {
+  const notice = homeNotice(reason, cwd, hubJcodeHomePath(hubHome(), idFor(projectRoot(cwd))));
+  if (reason === "waiting for exit") return `Jcode is stopped because process exit is unconfirmed. The hub will restore the previous home after exit. To resume headless operation after confirmation, run: ${notice.command}`;
+  return `Jcode home: ${notice.reason}. ${notice.command}`;
+}

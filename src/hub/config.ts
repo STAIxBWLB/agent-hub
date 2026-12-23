@@ -66,6 +66,7 @@ export interface HubConfig {
   qwen_cmd: string[];
   jcode_cmd: string[];
   jcode_home: string;
+  jcode_home_auto?: boolean;
   /** Machine-local names of jcode MCP servers `ahub doctor` accepts for the hub-owned jcode (#1621). Names only; launch is unchanged. */
   jcode_mcp_allow?: string[];
   jcode_provider_profile: string;
@@ -373,6 +374,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
       policyPaths(raw?.[key], block + "." + key);
     }
     if (file.jcode_cmd !== undefined && (!Array.isArray(file.jcode_cmd) || !file.jcode_cmd.length || file.jcode_cmd.some((word: unknown) => typeof word !== "string" || !word))) throw new Error("jcode_cmd must be a nonempty executable argv");
+    if (file.jcode_home_auto !== undefined && typeof file.jcode_home_auto !== "boolean") throw new Error("jcode_home_auto must be a boolean");
     if (file.jcode_home !== undefined && (typeof file.jcode_home !== "string" || !isAbsolute(file.jcode_home))) throw new Error("jcode_home must be an absolute path");
     if (file.jcode_mcp_allow !== undefined) mcpAllowNames(file.jcode_mcp_allow, "jcode_mcp_allow");
     for (const key of ["jcode_home", "jcode_provider_profile"]) if (file[key] !== undefined && typeof file[key] !== "string") throw new Error(`${key} must be a string`);

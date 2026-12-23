@@ -1,10 +1,11 @@
+import { jcodeHomeGuidance } from "../../adapters/definitions/jcode-provision.ts";
 import { petView, renderPet } from "../pet.ts";
 import { loadPetConfig } from "../pet-config.ts";
 import { join } from "node:path";
 import { hubHome } from "../../hub/project.ts";
 import { goalCommand } from "../memory.ts";
 import { memoryIndexExists } from "../../hub/memory-profile.ts";
-import { asciiMarkers } from "../console-state.ts";
+import { asciiMarkers, terminalText } from "../console-state.ts";
 import { daemonRestart, globalCliVersion } from "../console-versions.ts";
 import { renderStatus, renderStatusDefault } from "../output.ts";
 import { launcherOf } from "../terminal-recovery.ts";
@@ -23,7 +24,9 @@ export async function run({ args, caller, connect, cwd, stateDir, outputOptions,
       // #2272: the recovery plan as the adapter's own policy reads it, projected for display. Read-only: it asks the hub nothing more
       // and carries no session id, path or work, so a connected, trusted Jcode shows blocked recovery and never a positive claim.
       projectRecoveryReadiness(status.peers ?? {}, definitionOf, () => readInstanceConfig(cwd));
+      const guidance = status.jcodeHomeReason && jcodeHomeGuidance(cwd, status.jcodeHomeReason);
       if (options.json) {
+        if (guidance) status.jcodeHomeGuidance = guidance;
         if (companion && typeof status.instanceId === "string") {
           await Promise.all(Object.entries(status.peers ?? {}).map(async ([peer, row]) => {
             if (!row || typeof row !== "object" || !("state" in row) || row.state === "offline") return;
@@ -37,6 +40,7 @@ export async function run({ args, caller, connect, cwd, stateDir, outputOptions,
       // CLI output standard v1: the default view answers "is it OK, and what do I do next"; every detail the older view printed stays behind --verbose (and --full, which adds the long ids).
       const data = { ...status, budget: quota.budget ?? {}, daemonRestart: daemonRestart(status.version, globalCliVersion(), cwd) };
       printOutput(options.verbose || options.full ? renderStatus(data, options.columns, Date.now(), options.full, asciiMarkers(process.env, args.includes("--ascii"))) : renderStatusDefault(data, options.columns, Date.now(), asciiMarkers(process.env, args.includes("--ascii"))), options.color);
+      if (guidance) printOutput([[{ text: terminalText(guidance) }]], options.color);
       if (status.needs) { const pet = loadPetConfig(cwd); if (pet.enabled) console.log(renderPet(petView(status), false, pet.character)); }
       // #258: open long-term tasks and who holds them, as of this machine's last memory sync.
       if (status.memoryProfile ? status.memoryProfile.state === "ready" : memoryIndexExists(join(hubHome(), "memory"))) {

@@ -75,6 +75,10 @@ const handlers = Object.freeze({
   config_edit_apply: configEditApplyMessage,
   kimi_launch_end: kimiLaunchEndMessage,
   terminal_launch: terminalLaunchMessage,
+  jcode_home_init: (scope: DaemonScope, { c, reply }: ControlMessage) => {
+    if (c.role !== "console" || c.instructed || scope.stopping || scope.recoveryActive()) return reply({ ok: false, error: "Jcode home setup requires an available console session" });
+    void scope.initJcodeHome().then(() => reply({ ok: true }), () => reply({ ok: false, error: "Jcode home setup failed" }));
+  },
   native_tui_launch: nativeTuiLaunchMessage,
   peer_start: peerStartMessage,
   peer_stop: peerStopMessage,

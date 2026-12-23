@@ -6,6 +6,7 @@ import { inheritMachineAutonomy } from "../autonomy-projects.ts";
 import { resolveProfile } from "../../hub/profiles.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { configRefusal } from "../../hub/config-trust.ts";
 import { hubHome } from "../../hub/project.ts";
 import { Registry, registeredProjects } from "../../hub/registry.ts";
 import { actionPolicyInitPreview, actionPolicyPreviewNeeded, autonomyInheritanceChange, formatActionPolicyInitPreview, init, initNextSteps, initResearchDefault, withInitActionPolicy, withInitResearch, initSettingRows, planInit } from "../init.ts";
@@ -14,7 +15,8 @@ import { INIT_USAGE, parseInitSettings } from "../init-settings.ts";
 import { installedPeers } from "../init-roles.ts";
 import { promptGate, runInitPrompt, settingLines, shadowOffered, type InitAnswers } from "../init-prompt.ts";
 import { loadPacks } from "../../hub/packs.ts";
-import { applyJcodeHome, installSkillsInJcodeHome, jcodeHomeBlocked, writeJcodeHomeConfig } from "../../adapters/definitions/native-cli-jcode-home-init.ts";
+import { provisionJcodeHome, homeNotice, stageJcodeHome } from "../../adapters/definitions/jcode-provision.ts";
+import { jcodeHomeApplicable } from "../../adapters/definitions/native-cli-jcode-home-init.ts";
 import { createInterface } from "node:readline/promises";
 import { assertLifecycleAvailable } from "../../hub/recovery-store.ts";
 import { inheritMachineStart } from "../start-agents-run.ts";
@@ -121,15 +123,27 @@ export async function run(context: CommandContext) {
     const homeInit = initJcodeHome();
     if (homeInit.applicable && homeInit.plan) {
       for (const line of [...homeInit.lines, ...homeInit.diagnostics]) console.log(terminalText(line));
-      if (homeInit.switchHome) { try { writeJcodeHomeConfig(cwd, homeInit.plan.home); console.log(`jcode_home now points at ${homeInit.plan.home}`); } catch (error) { warn((error as Error).message); process.exitCode = 1; } }
-      if (!homeInit.plan.exists) {
-        if (jcodeHomeBlocked(homeInit.plan.home)) warn(`jcode home ${homeInit.plan.home} is not a plain directory: nothing was created there`);
-        else {
+      const current = projectConfig(), { home } = homeInit.plan;
+      if (jcodeHomeApplicable(current, process.env, true) && !delegatedPeer && !liveTest) {
+        const refusal = configRefusal(cwd, "config.local.json");
+        if (refusal) {
+          warn(`jcode_home was not written: ${refusal}. Keep config.local.json untracked.`);
+          process.exitCode = 1;
+        } else if (await context.healthy()) {
+          const hub = await context.connect();
           try {
-            applyJcodeHome(homeInit.plan);
-            const installed = installSkillsInJcodeHome(join(cliDir, "..", "..", "plugins", "agent-hub", "skills"), homeInit.plan.home);
-            console.log(`wrote ${homeInit.plan.home}; hub skills: ${installed.filter(entry => entry.action === "install" || entry.action === "replace").length} installed`);
-          } catch (error) { warn(`jcode home was not fully set up: ${(error as Error).message}`); process.exitCode = 1; }
+            const response = await hub.request({ t: "jcode_home_init" }, 60_000);
+            if (!response.ok) warn("Jcode home setup unavailable. Check ahub status.");
+          } finally { hub.close(); }
+        } else {
+          const result = await provisionJcodeHome(homeInit.plan, current, join(cliDir, "..", "..", "plugins", "agent-hub", "skills"));
+          if (result === "ready") {
+            try { stageJcodeHome(cwd, homeInit.plan); context.printOutput([[{ text: terminalText(`jcode_home now points at ${home}`) }]], false); }
+            catch (error) { warn((error as Error).message); process.exitCode = 1; }
+          } else {
+            const notice = homeNotice(result, cwd, home);
+            warn(terminalText(`jcode home drift: ${notice.reason}. ${notice.command}`));
+          }
         }
       }
     }

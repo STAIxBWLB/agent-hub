@@ -1,3 +1,4 @@
+import { jcodeHomeGuidance } from "../../adapters/definitions/jcode-provision.ts";
 import { runtimePruneHealth } from "../../hub/runtime-prune-health.ts";
 import { kimiSourceRow } from "../../hub/budget-notes.ts";
 import { agentVersions, piInstallReport } from "../agents.ts";
@@ -151,6 +152,7 @@ export async function run(context: CommandContext) {
         const hub = await connect();
         try {
           const { status } = await hub.request({ t: "status" });
+          if (status.jcodeHomeReason) row(false, "Jcode home", jcodeHomeGuidance(cwd, status.jcodeHomeReason));
           daemonVersion = status.version; // Authenticated reply, never the unauthenticated disk manifest.
           const pending = Object.values(status.peers as Record<string, PeerRow>).reduce((n, peer) => n + (peer.needsReview ?? 0), 0);
           row(!status.deliveryError && pending === 0, "delivery recovery", status.deliveryError ?? (pending ? `${pending} deliveries need review; run ahub queue list` : "journal healthy; no deliveries need review"));

@@ -130,6 +130,7 @@ export interface NativeTurnStart { at: number; baseline?: string; generation: st
 export type ImplementerFailureEntry = { launchId: string; generation: string; signal: AbortSignal; trace: ClaudeFailureTrace; probeCount: number; permissionAttempt: number };
 
 export interface DaemonScope {
+  readonly initJcodeHome: () => Promise<void>;
   readonly activeRouting: () => Routing;
   readonly admit: (env: Envelope, parent?: string) => string | undefined;
   readonly admitOperational: (sock: Sock, command: string, instructionReceipt?: string) => () => void;

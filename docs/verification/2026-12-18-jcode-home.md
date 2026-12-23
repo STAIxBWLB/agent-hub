@@ -2,7 +2,7 @@
 
 Issue #2293, T1. The 2026-12-20 decision keeps `JCODE_HOME='<hub home>' jcode login` as a person step. The hub can automate the switch after the new home has its own login.
 
-The source inventory used [Jcode v1.11.6](https://github.com/1jehuang/jcode/tree/v1.11.6) at `023ecd0b853761ce606ce38c367c77847599a969`. The CLI inventory used installed Jcode v1.11.7 (`632b29e76)), with fresh scratch `HOME` and `JCODE_HOME`, a minimal environment and closed stdin.
+The source inventory used [Jcode v1.11.6](https://github.com/1jehuang/jcode/tree/v1.11.6) at `023ecd0b853761ce606ce38c367c77847599a969`. The CLI inventory used installed Jcode v1.11.7 (`632b29e76`), with fresh scratch `HOME` and `JCODE_HOME`, a minimal environment and closed stdin.
 
 | Candidate | Evidence | Result |
 | --- | --- | --- |
@@ -13,3 +13,9 @@ The source inventory used [Jcode v1.11.6](https://github.com/1jehuang/jcode/tree
 Under the scratch environment, `jcode --version`, `jcode auth --help` and `jcode auth status --help` exited 0. `jcode auth status --json` also exited 0 against the empty scratch home, so an exit code alone does not establish login readiness.
 
 No live import, transfer or refresh was attempted. The Jcode peer was busy when checked for the follow-up. The person's home was neither opened nor written by this inventory, and no byte comparison or live two-home refresh is claimed.
+
+## Provider selection and status
+
+The [provider preference tests](https://github.com/1jehuang/jcode/blob/632b29e76/crates/jcode-base/src/config_tests/default_provider.rs) use `[provider].default_provider` and `[provider].default_model`. Only these selection strings enter a new config. A profile, hook, provider table, key or account pool is outside this allowlist.
+
+The [status formatter](https://github.com/1jehuang/jcode/blob/632b29e76/src/cli/commands/report_info.rs) maps an available provider to `available` and calls the [source label formatter](https://github.com/1jehuang/jcode/blob/632b29e76/crates/jcode-auth-types/src/lib.rs). The managed source label is `jcode-managed file`. A scratch Jcode 1.11.7 check returned a provider array with `not_configured` and `none` for unconfigured providers. No provider details were retained. This checks local readiness only. The normal launch still verifies the executable version and native identity.

@@ -74,6 +74,7 @@ interface DaemonPeerStartScope {
   readonly HUB_TOOL_TITLES: Set<string>;
   readonly jcodeDetached: Map<string, { cause: string; command: string; }>;
   readonly jcodeHomeRefusal: (id: string, home: string) => string | undefined;
+  readonly retainFailedJcode: (owner: JcodePeer) => void;
   readonly jcodeLaunches: Map<string, JcodePeer>;
   readonly jcodeRefusedHello: Map<string, { at: number; pid?: number; command?: string; }>;
   readonly log: (line: string) => void;
@@ -116,6 +117,8 @@ export function createDaemonPeerStart(scope: DaemonPeerStartScope) {
 
   async function startOwnedAcp(adapter: AdapterDefinition, peer: string, args: Parameters<typeof scope.startPeerBody>[1], executionCwd: string, startCurrent: (() => void) | undefined, tuiHintContext: () => { tui: boolean; afterCrash: boolean }): Promise<Record<string, unknown>> {
     if (!jcodeMcpReady(scope.opts.cwd, scope.opts.stateDir, scope.SERVER_JS)) return { ok: false, error: "Jcode project MCP entry missing or stale; the person runs ahub jcode to configure it" };
+    // Pin the home before yielding. An init that stages a switch during the probe waits for this launch.
+    const home = scope.declarations[peer]?.jcode_home ?? scope.config.jcode_home;
     // #691: name a version refusal before the owned daemon starts; the ACP identity check stays the binding one.
     const jcodeVerdict = await jcodeVersionAsync(scope.config.jcode_cmd, executionCwd);
     startCurrent?.();
@@ -127,7 +130,7 @@ export function createDaemonPeerStart(scope: DaemonPeerStartScope) {
     // written and reads or writes no credential; the only preflight is that the declared home is a directory the person owns.
     if (instance?.jcode_home) { const refusal = scope.jcodeHomeRefusal(peer, instance.jcode_home); if (refusal) return { ok: false, error: refusal }; }
     startCurrent?.();
-    const jcode: JcodePeer = adapter!.start.create!({ instance: peer, projectRoot: scope.opts.cwd, stateDir: scope.opts.stateDir, kindConfig: scope.config, permission: scope.permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["owned-acp"]({ peer, command: scope.config.jcode_cmd, home: instance?.jcode_home ?? scope.config.jcode_home,
+    const jcode: JcodePeer = adapter!.start.create!({ instance: peer, projectRoot: scope.opts.cwd, stateDir: scope.opts.stateDir, kindConfig: scope.config, permission: scope.permissionMode(peer), mcpServers: [], daemon: DAEMON_PORTS["owned-acp"]({ peer, command: scope.config.jcode_cmd, home,
       getModelOverride: () => scope.acpModelSelection(peer),
       ...(isFixedBuiltinDefinition(adapter) && adapter.modelOverride?.acp ? { modelPolicy: adapter.modelOverride.acp } : {}),
       providerProfile: (args.providerProfile ?? instance?.provider_profile ?? scope.config.jcode_provider_profile) || undefined,
@@ -156,9 +159,24 @@ export function createDaemonPeerStart(scope: DaemonPeerStartScope) {
       } }) }) as JcodePeer;
     if (isFixedBuiltinDefinition(adapter)) scope.modelAcpOwners.set(jcode, jcode);
     scope.jcodeLaunches.set(peer, jcode);
-    scope.recoveryTaskPreface(peer); await scope.ensurePreface(peer); startCurrent?.();
-    try { startCurrent?.(); await jcode.start(); startCurrent?.(); scope.registerModelOwner(jcode); scope.bindRecordOwner(jcode, executionCwd, () => jcode.nativeSession); await scope.reconcileNativeStart(peer, jcode, startCurrent); }
-    catch { await jcode.stop().catch(() => {}); if (scope.jcodeLaunches.get(peer) === jcode) scope.jcodeLaunches.delete(peer); throw new Error("Jcode startup not verified; check native version, provider profile, MCP store and owned daemon (details withheld)"); }
+    try {
+      scope.recoveryTaskPreface(peer);
+      await scope.ensurePreface(peer);
+      startCurrent?.();
+      await jcode.start();
+      startCurrent?.();
+      scope.registerModelOwner(jcode);
+      scope.bindRecordOwner(jcode, executionCwd, () => jcode.nativeSession);
+      await scope.reconcileNativeStart(peer, jcode, startCurrent);
+    } catch {
+      try { await jcode.stop(); }
+      catch {
+        if (!instance) scope.retainFailedJcode(jcode);
+        throw new Error("Jcode startup failed and exit is unconfirmed. Inspect ahub status before retrying.");
+      }
+      if (scope.jcodeLaunches.get(peer) === jcode) scope.jcodeLaunches.delete(peer);
+      throw new Error("Jcode startup not verified; check native version, provider profile, MCP store and owned daemon (details withheld)");
+    }
     // #1668: this peer is under the hub again, so it is no longer detached. A start that failed above keeps the record.
     const clearedDetached = scope.jcodeDetached.delete(peer), clearedRefused = scope.jcodeRefusedHello.delete(peer);
     if ((clearedDetached || clearedRefused) && !scope.stopping) scope.writeStatus();
