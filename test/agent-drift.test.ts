@@ -767,7 +767,7 @@ test("#2466 a hold that begins between the loop check and the write files nothin
   try {
     let calls = 0, flipAt = Infinity;
     const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => ++calls >= flipAt });
-    const four = [row("kimi-review", "refused", "2.10.2"), row("kimi-acp", "refused", "2.10.2"), row("kimi-implementer", "refused", "2.10.2"), row("kimi-qa", "refused", "2.10.2")].filter(entry => entry.id in COMPAT);
+    const four = [row("kimi-review", "refused", "2.10.2"), row("kimi-acp", "refused", "2.10.2"), row("kimi-tui", "refused", "2.10.2"), row("kimi-capabilities", "refused", "2.10.2")];
     flipAt = calls + 3;                                                        // start check, loop check, then the check just before the write
     expect(await tasks.syncAgentDriftCards(driftedAgents(four), true)).toEqual({ filed: [], withdrawn: [] });
     expect(board.list()).toEqual([]);
