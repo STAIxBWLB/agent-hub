@@ -3843,13 +3843,13 @@ export async function startDaemon(opts: DaemonOptions) {
   const homeSwitchAuthority = Symbol("owned home switch");
   const homeSwitch = createJcodeHomeSwitch({
     cwd: opts.cwd, stateDir: opts.stateDir, bundle: SERVER_JS, config, bus, launches: jcodeLaunches, stops: requestedPeerStops,
-    unavailable: peer => stopping || recoveryActive() || !membershipAllowed(peer),
+    unavailable: (peer, setupOnly) => stopping || recoveryActive() || (!setupOnly && !membershipAllowed(peer)),
     changing: peer => starting.has(peer) || permissionChanges.has(peer) || rosterChanging === peer || turns.has(peer),
     stopping: () => stopping, updated: () => { if (ready && !stopping) writeStatus(); },
-    launch: peer => startPeer(peer, { mode: "headless" }, homeSwitchAuthority),
+    launch: (peer, options) => startPeer(peer, { mode: "headless", ...options }, homeSwitchAuthority),
   });
   const daemonScope: DaemonScope = {
-    initJcodeHome: () => homeSwitch.init(),
+    initJcodeHome: async () => { await homeSwitch.init(true); return homeSwitch.reason; },
     get activeRouting() { return activeRouting; },
     get admit() { return admit; },
     get admitOperational() { return admitOperational; },

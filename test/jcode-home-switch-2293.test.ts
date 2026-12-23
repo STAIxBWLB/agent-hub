@@ -22,7 +22,7 @@ async function until(ready: () => boolean, detail?: () => unknown) {
   expect(ready(), JSON.stringify(detail?.())).toBe(true);
 }
 
-async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boolean; tui?: boolean; ordinary?: boolean; staged?: boolean } = {}) {
+async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boolean; tui?: boolean; ordinary?: boolean; staged?: boolean; offRoster?: boolean } = {}) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-home-switch-")));
   const cwd = join(dir, "project"), stateDir = join(cwd, ".agenthub/state"), own = join(dir, "personal"), hub = join(dir, "hub");
   const saved = { JCODE_HOME: process.env.JCODE_HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME };
@@ -39,7 +39,7 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
   writeFileSync(join(own, "mcp.json"), "{}");
   writeFileSync(join(own, "auth.json"), "CANARY-PERSONAL");
   const fail = join(dir, "fail");
-  if (options.fail) writeFileSync(fail, "");
+  if (options.fail || options.ordinary) writeFileSync(fail, "");
   if (options.loggedIn) writeFileSync(login, "");
   configureJcodeMcp(cwd, stateDir, join(import.meta.dir, "../plugins/agent-hub/server.js"));
   if (options.staged) {
@@ -55,25 +55,26 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
         [{id:"claude",status:"available",credential_source:"jcode-managed file",health:"CANARY-HEALTH"}] : [] }));
       process.exit(0);
     }
-    if (process.argv.includes("acp") && (process.env.JCODE_HOME === ${JSON.stringify(target)} && existsSync(${JSON.stringify(fail)}) || ${!!options.ordinary})) process.exit(2);
+    if (process.argv.includes("acp") && existsSync(${JSON.stringify(fail)}) && (process.env.JCODE_HOME === ${JSON.stringify(target)} || ${!!options.ordinary})) process.exit(2);
     await import(${JSON.stringify(join(import.meta.dir, "fakes/jcode-agent.ts"))});
   `);
   const daemon = await startDaemon({ cwd, stateDir, configWatch: false, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
     config: { ...DEFAULT_CONFIG, jcode_cmd: [process.execPath, wrapper, "--record", record, ...(options.busy ? ["--steer-file", turn] : []), ...(options.tui ? ["--save-native-session"] : [])],
-      jcode_home: options.staged ? target : own, batch_ms: 0, roster: { jcode: true }, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } } });
+      jcode_home: options.staged ? target : own, batch_ms: 0, roster: { jcode: !options.offRoster }, memory: { ...DEFAULT_CONFIG.memory, enabled: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false } } });
   cleanups.push(() => daemon.stop());
   const client = await ControlClient.connect(stateDir, { role: "console" });
   cleanups.push(() => client.close());
   const send = (text: string) => daemon.bus.publish(newEnvelope("user", text, { to: ["jcode"] }));
   const rows = () => existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
   const selected = () => JSON.parse(readFileSync(local, "utf8")).jcode_home;
-  const start = () => client.request({ t: "start", peer: "jcode" }, 10000);
+  const start = () => client.request({ t: "start", peer: "jcode", args: { mode: "headless", model: "fixture-alt", providerProfile: "fixture-profile" } }, 10000);
+  const launch = () => (daemon.bus.peers.get("jcode") as JcodePeer).recoveryMetadata().launch;
   const setup = () => client.request({ t: "jcode_home_init" }, 10000);
   const status = async () => (await client.request({ t: "status" })).status;
-  if (options.loggedIn) await until(() => selected() === target);
+  if (options.loggedIn && !options.offRoster) await until(() => selected() === target);
   else await setup();
   const trace = () => [daemon.bus.stateOf("jcode"), daemon.bus.queued("jcode"), rows().map(r => [r.kind,r.method,r.home === target])];
-  return { cwd, trace, fail, daemon, client, rows, own, target, selected, start, setup, status, send, turn, login, stateDir };
+  return { cwd, launch, trace, fail, daemon, client, rows, own, target, selected, start, setup, status, send, turn, login, stateDir };
 }
 
 test("#2293 startup switches after separate login, no private data in status or log", async () => {
@@ -175,6 +176,7 @@ for (const switching of [false, true]) for (const late of [true, false]) test(`#
     if (late) {
       confirmed = true;
       await until(() => f.rows().some(r => r.method === "session/prompt" && JSON.stringify(r.params).includes("delayed delivery")), f.trace);
+      expect(f.launch()).toMatchObject({ model: "fixture-alt", providerProfile: "fixture-profile" });
       expect(f.selected()).toBeUndefined();
       expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([switching ? f.own : f.target, f.own]);
       expect(f.rows().filter(r => r.method === "session/prompt" && JSON.stringify(r.params).includes("delayed delivery")).map(r => r.home)).toEqual([f.own]);
@@ -195,4 +197,43 @@ test("#2293 an offline init marker cannot authorize a first start after the sepa
   expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([f.own]);
   expect(f.selected()).toBeUndefined();
   expect((await f.status()).jcodeHomeReason).toBe("login needed");
+});
+
+test("#2293 automatic idle switch keeps the launch model and profile without resuming the old session", async () => {
+  const f = await fixture();
+  expect((await f.start()).ok).toBe(true);
+  writeFileSync(f.login, "");
+  expect((await f.setup()).ok).toBe(true);
+  expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([f.own, f.target]);
+  expect(f.launch()).toMatchObject({ model: "fixture-alt", providerProfile: "fixture-profile" });
+  expect(f.rows().some(r => r.method === "session/load")).toBe(false);
+});
+
+test("#2293 live init prepares an installed off-roster home without starting a peer", async () => {
+  const f = await fixture({ offRoster: true });
+  expect(await f.setup()).toMatchObject({ ok: true, reason: "login needed" });
+  expect(existsSync(join(f.target, "mcp.json"))).toBe(true);
+  expect(f.selected()).toBeUndefined();
+  writeFileSync(f.login, "");
+  expect((await f.setup()).ok).toBe(true);
+  expect(f.selected()).toBe(f.target);
+  expect(f.rows().some(r => r.kind === "serve")).toBe(false);
+});
+
+test("#2293 an ordinary start clears its retained failure after confirmed exit and successful retry", async () => {
+  const f = await fixture({ ordinary: true });
+  const stop = JcodePeer.prototype.stop;
+  JcodePeer.prototype.stop = async function(reason) {
+    await stop.call(this, reason);
+    throw new Error("fixture withholds exit proof");
+  };
+  try {
+    expect((await f.start()).ok).toBe(false);
+    expect((await f.status()).jcodeHomeReason).toBe("waiting for exit");
+  } finally { JcodePeer.prototype.stop = stop; }
+  await until(() => JSON.parse(readFileSync(join(f.stateDir, "status.json"), "utf8")).jcodeHomeReason === "start failed");
+  rmSync(f.fail);
+  expect((await f.start()).ok).toBe(true);
+  expect((await f.status()).jcodeHomeReason).toBeUndefined();
+  expect(f.selected()).toBeUndefined();
 });

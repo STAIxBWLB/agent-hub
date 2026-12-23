@@ -279,3 +279,17 @@ test("#2293 machine opt-out skips home provisioning", () => {
   expect(f.run(["init", "--yes"]).exitCode).toBe(0);
   expect(existsSync(f.home)).toBe(false);
 });
+
+test("#2293 model variants are preserved and an unsupported model cannot block the login check", () => {
+  for (const model of ["claude-opus-4-6[1m]", "family@version+variant"]) {
+    const f = fixture(); stageJcode(f.project);
+    writeFileSync(join(f.own, "config.toml"), '[provider]\ndefault_provider = "claude"\ndefault_model = ' + JSON.stringify(model));
+    expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+    const file = join(f.home, "config.toml");
+    expect(Bun.TOML.parse(readFileSync(file, "utf8"))).toMatchObject({ provider: { default_model: model } });
+    writeFileSync(file, '[provider]\ndefault_provider = "claude"\ndefault_model = "other model"');
+    writeFileSync(join(f.home, "auth.json"), "FIXTURE-LOGIN");
+    expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+    expect(JSON.parse(readFileSync(join(f.project, ".agenthub/config.local.json"), "utf8")).jcode_home).toBe(f.home);
+  }
+});

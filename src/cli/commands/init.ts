@@ -134,6 +134,10 @@ export async function run(context: CommandContext) {
           try {
             const response = await hub.request({ t: "jcode_home_init" }, 60_000);
             if (!response.ok) warn("Jcode home setup unavailable. Check ahub status.");
+            else if (response.reason) {
+              const notice = homeNotice(response.reason, cwd, home);
+              warn(terminalText(`Jcode home: ${notice.reason}. ${notice.command}`));
+            }
           } finally { hub.close(); }
         } else {
           const result = await provisionJcodeHome(homeInit.plan, current, join(cliDir, "..", "..", "plugins", "agent-hub", "skills"));

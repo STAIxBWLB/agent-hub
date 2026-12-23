@@ -6,6 +6,7 @@ import type { HubConfig } from "../../hub/config.ts";
 import { readJcodeMcpServers, JCODE_MCP_NAME } from "./native-cli-jcode-mcp.ts";
 import { checkJcodeInstanceHomes } from "../../hub/instances.ts";
 import { shellQuote } from "../../cli/shell-quote.ts";
+import { isNativeModelToken } from "../model-token.ts";
 import { jcodeHomeLogin } from "../jcode.ts";
 import { applyJcodeHome, hubJcodeHomePath, jcodeLoginCommand, sameJcodeHome, type JcodeHomePlan } from "./native-cli-jcode-home.ts";
 import { installSkillsInJcodeHome, jcodeHomeBlocked, writeJcodeHomeConfig } from "./native-cli-jcode-home-init.ts";
@@ -22,7 +23,9 @@ function selection(file: string): Selection {
     for (const key of ["default_provider", "default_model"] as const) {
       const value = provider?.[key];
       if (value === undefined) continue;
-      if (typeof value !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(value)) throw new Error("invalid selection");
+      if (key === "default_model") {
+        if (typeof value !== "string" || !isNativeModelToken(value.replace(/\[1m\]$/, ""))) continue;
+      } else if (!isNativeModelToken(value)) throw new Error("invalid provider");
       chosen[key] = value;
     }
     return chosen;
