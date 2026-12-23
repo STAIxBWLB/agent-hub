@@ -2068,7 +2068,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (tasks.isPii(task) || !task.refs.commit) return;
       const root = executionRoot(task.owner ?? "");
       const policy = briefPolicy(root);
-      const brief = buildReviewBrief(root, task.refs.commit, policy, { private: tasks.isPii(task), pr: task.sdlc?.pr });
+      const brief = buildReviewBrief(root, task.refs.commit, policy, { private: tasks.isPii(task), pr: task.sdlc?.pr, target: task.sdlc?.pr ? tasks.reviewTarget(task) : undefined });
       if ("unavailable" in brief) return;
       // Keep optional review evidence independent of the legacy memory lookup and its cache.
       const current = policy.lean && await policy.lean.prepare(task, root, brief);
@@ -2109,7 +2109,7 @@ export async function startDaemon(opts: DaemonOptions) {
     undescribedFindings: (task, input) => undescribedFindings(executionRoot(task.owner ?? ""), input),
     reviewBrief: task => {
       const root = executionRoot(task.owner ?? "");
-      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });
+      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr, target: task.sdlc?.pr ? tasks.reviewTarget(task) : undefined });
       if ("unavailable" in brief) return brief;
       const observed = reviewSymbols.get(JSON.stringify([root, brief.head, brief.mergeBase])) ?? { state: "unknown" } as const;
       const result = withCodeSymbols(brief, observed, task.plan?.symbols, tasks.publicMetadataText);
@@ -3352,7 +3352,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // #1646 T3: a reviewer reading its brief at the reviewed head is scoped to exactly the paths the brief lists, which the host
       // builds itself. The reader's caps (MAX_FILES per operation, PROJECTED_DIFF_BYTES) still bound every answer.
       if (scope === "brief") {
-        const brief = buildReviewBrief(root, head, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });
+        const brief = buildReviewBrief(root, head, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr, target: task.sdlc?.pr ? tasks.reviewTarget(task, head) : undefined });
         if ("unavailable" in brief) return unavailable();
         scopes.push(...brief.reviewable.map(file => file.path));
       }

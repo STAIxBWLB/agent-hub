@@ -100,3 +100,58 @@ test("a subject over AREV's packet limit gives an unavailable brief that names A
   expect(screened.unavailable).toMatch(/origin\/main\.\.[a-f0-9]{40}/);
   expect(screened.unavailable).not.toContain("<n>");
 });
+
+test("#2461 default-target and unlinked brief packets retain their original IDs", () => {
+  const { dir, head, git } = fixture();
+  const baseHead = git("rev-parse", "origin/main");
+  for (const pr of [undefined, 42]) {
+    const ids: string[] = [];
+    const expected = buildPacket(dir, { kind: "range", base: "origin/main", head, pr }).packet.id;
+    const brief = buildReviewBrief(dir, head, policy, {
+      pr, target: pr === undefined ? undefined : { baseHead, baseRef: "main" },
+      buildPacket(cwd, request) {
+        const bundle = buildPacket(cwd, request);
+        ids.push(bundle.packet.id);
+        return bundle;
+      },
+    });
+    expect(brief).toMatchObject({ head, mergeBase: baseHead });
+    expect(ids).toEqual([expected]);
+  }
+});
+
+test("#2461 a linked brief with an unknown or unfetched target cannot fall back to main", () => {
+  const { dir, head } = fixture();
+  for (const target of [null, { baseHead: "d".repeat(40), baseRef: "stack" }]) {
+    expect(buildReviewBrief(dir, head, policy, { pr: 42, target })).toHaveProperty("unavailable");
+  }
+});
+
+test("#2461 an invalid target names the branch correction and refresh", () => {
+  const { dir, head, git } = fixture();
+  const target = { baseHead: git("rev-parse", "origin/main"), baseRef: "bad..branch" };
+  expect(buildReviewBrief(dir, head, policy, { pr: 42, target })).toMatchObject({
+    unavailable: expect.stringMatching(/correct the PR base branch.*ahub sdlc status/i),
+  });
+});
+
+for (const baseRef of ["-topic", "topic/token=" + "x".repeat(12)]) {
+  test("#2461 a full Git ref rejected by AREV cannot supply a brief for " + baseRef.split("=")[0], () => {
+    const { dir, head, git } = fixture();
+    const baseHead = git("rev-parse", "origin/main");
+    git("update-ref", "refs/remotes/origin/" + baseRef, baseHead);
+    const brief = buildReviewBrief(dir, head, policy, { pr: 42, target: { baseHead, baseRef } });
+    expect(brief).toMatchObject({ unavailable: expect.stringContaining("invalid PR target branch") });
+  });
+}
+
+test("#2461 a stacked review brief pins the reported target and its tracked branch", () => {
+  const { dir, head, git } = fixture();
+  const baseHead = git("rev-parse", "origin/main");
+  git("update-ref", "refs/remotes/origin/topic/stack", baseHead);
+  const target = { baseHead, baseRef: "topic/stack" };
+  const brief = buildReviewBrief(dir, head, policy, { pr: 42, target });
+  expect(brief).toMatchObject({ base: baseHead, baseRef: target.baseRef, mergeBase: baseHead });
+  git("update-ref", "-d", "refs/remotes/origin/topic/stack");
+  expect(buildReviewBrief(dir, head, policy, { pr: 42, target })).toHaveProperty("unavailable");
+});

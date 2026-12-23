@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { realPath } from "../src/hub/project.ts";
 import { entryHold } from "../src/hub/build-entry.ts";
 import { Board } from "../src/hub/board.ts";
-import { appendPacketEvent, buildPacket, gateReport, packetSettings, recordReview } from "@staix/agent-review/core";
+import { appendPacketEvent, buildPacket, gateReport, packetSettings, readLedger, recordReview } from "@staix/agent-review/core";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 import { Bus } from "../src/hub/bus.ts";
+import { buildReviewBrief, recordHubReviewFromBrief } from "../src/hub/review-brief.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { loadRouting } from "../src/hub/routing.ts";
@@ -315,7 +316,8 @@ test("#2260 github_review is a closed opt-in and not a receipt field", () => {
   expect(() => sdlcReceipt({ github_review: "arev" })).toThrow();
 });
 
-async function approvalFixture() {
+async function approvalFixture(ledger = false, mode: "enforce" | "off" = "enforce") {
+  const notices: string[] = [];
   const scratch = reviewScratch(cleanups), saved = process.env.AGENTHUB_HOME;
   cleanups.push(() => { if (saved === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = saved; });
   process.env.AGENTHUB_HOME = scratch("ahub-sdlc-ledger-");
@@ -330,8 +332,8 @@ async function approvalFixture() {
   writeFileSync(join(dir, "code.ts"), "export const a = 2;\n");
   git("add", "."); git("commit", "-qm", "change");
   const head = git("rev-parse", "HEAD");
-  const record = (pr: number, kind: "approved" | "changes_requested" | "skipped") => {
-    const bundle = buildPacket(dir, { kind: "range", base: "origin/main", head, pr });
+  const record = (pr: number, kind: "approved" | "changes_requested" | "skipped", base = "origin/main", baseRef?: string) => {
+    const bundle = buildPacket(dir, { kind: "range", base, head, pr, baseRef });
     appendPacketEvent(dir, bundle, packetSettings(dir, bundle));
     const units = bundle.packet.units.map(u => u.path);
     expect(units).toContain("code.ts");
@@ -347,23 +349,24 @@ async function approvalFixture() {
   const root = scratch("ahub-sdlc-host-"), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 });
   const state = {
     policy: undefined as string | undefined, decision: null as string | null | undefined, requests: [] as unknown[] | undefined,
-    baseRefOid: git("rev-parse", "origin/main") as string | undefined,
+    baseRefOid: git("rev-parse", "origin/main") as string | undefined, baseRefName: "main",
     thread: false, check: "SUCCESS", head, root: dir as string | undefined, graphDecision: undefined as string | null | undefined,
   };
   const gh: SdlcGh = async args => ({ code: 0, stdout: JSON.stringify(args[0] === "pr"
-    ? { ...raw(state.head, state.check), baseRefOid: state.baseRefOid, reviewDecision: state.decision, reviewRequests: state.requests, isDraft: false }
+    ? { ...raw(state.head, state.check), baseRefOid: state.baseRefOid, baseRefName: state.baseRefName, reviewDecision: state.decision, reviewRequests: state.requests, isDraft: false }
     : { data: { repository: { pullRequest: { headRefOid: state.head, reviewDecision: state.graphDecision,
       reviewThreads: { nodes: state.thread ? [{ isResolved: false }] : [], pageInfo: { hasNextPage: false } } },
       issue: { number: 2, labels: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) });
   const tasks = new Tasks({ board, bus, cwd: root, project: "fixture", repository: "owner/repo",
-    executionRoot: peer => peer === "codex" ? state.root : undefined, routing: () => loadRouting(root), notify: () => {},
-    sdlc: { gh, config: () => sdlcConfig({ mode: "enforce", required_checks: ["gate"], github_review: state.policy }) } });
+    executionRoot: peer => peer === "codex" ? state.root : undefined, routing: () => loadRouting(root), notify: line => notices.push(line),
+    reviewLedger: ledger ? (_, input) => recordHubReviewFromBrief(dir, input, { privatePath: () => false, nameable: () => true }) : undefined,
+    sdlc: { gh, config: () => sdlcConfig({ mode, required_checks: ["gate"], github_review: state.policy }) } });
   cleanups.push(() => { tasks.stopCiWatchers(); bus.closeJournal(); board.close(); });
   const { id } = board.propose(USER, { title: "work", class: "implement", plan: { paths: ["src/file.ts"] }, refs: { commit: head } });
   board.update(id, USER, "accepted", { owner: "codex", reviewer: USER, state: "in_progress" });
   tasks.recordLifecycle(USER, id, { repo: "owner/repo", issue: 2, pr: 1, localHead: head, localResult: "passed", stage: "implement" });
   await tasks.done("codex", id, "checked");
-  return { state, head, dir, git, record, approve: () => tasks.review(USER, id, "approved", undefined, undefined, head),
+  return { state, head, dir, git, record, notices, tasks, approve: () => tasks.review(USER, id, "approved", undefined, undefined, head),
     status: () => tasks.lifecycleStatus(id), task: () => board.get(id)! };
 }
 
@@ -489,4 +492,71 @@ test("#2260 both policies keep all independent blockers and refuse uncertain rev
   f.state.decision = "";
   f.state.graphDecision = null;
   expect((await f.approve()).state).toBe("approved");
+});
+
+test("#2461 lifecycle off keeps the default branch brief for a linked PR", async () => {
+  const f = await approvalFixture(true, "off");
+  const task = f.task();
+  const brief = buildReviewBrief(f.dir, f.head, { privatePath: () => false, nameable: () => true },
+    { pr: task.sdlc!.pr, target: f.tasks.reviewTarget(task) });
+  expect(brief).toMatchObject({ head: f.head, mergeBase: f.git("rev-parse", "origin/main") });
+});
+
+test("#2461 lifecycle off records the linked verdict against the default branch", async () => {
+  const f = await approvalFixture(true, "off");
+  expect((await f.approve()).state).toBe("approved");
+  const event = readLedger(f.dir).find(e => e.type === "record");
+  expect(event?.type === "record" && event.record.packet.subject).toMatchObject({
+    head: f.head, pr: 1, mergeBase: f.git("rev-parse", "origin/main"),
+  });
+});
+
+test("#2461 a matching default commit cannot replace a missing PR branch name", async () => {
+  const f = await approvalFixture(true);
+  f.state.decision = "APPROVED";
+  f.state.baseRefName = "";
+  await f.status();
+  const task = f.task();
+  const brief = buildReviewBrief(f.dir, f.head, { privatePath: () => false, nameable: () => true },
+    { pr: task.sdlc!.pr, target: f.tasks.reviewTarget(task) });
+  expect((await f.approve()).state).toBe("approved");
+  expect(readLedger(f.dir).some(event => event.type === "record")).toBe(false);
+  expect(brief).toMatchObject({ unavailable: expect.stringContaining("PR target is unknown") });
+  expect(f.notices.join(" ")).toContain("PR target is unknown");
+});
+
+test("#2461 a hub verdict preserves AREV approval for a stacked PR", async () => {
+  const f = await approvalFixture(true);
+  f.state.policy = "arev";
+  f.state.baseRefOid = f.git("rev-parse", "HEAD^");
+  f.state.baseRefName = "stack";
+  f.git("update-ref", "refs/remotes/origin/stack", f.state.baseRefOid);
+  f.record(1, "approved", f.state.baseRefOid, "stack");
+  const missing = async () => (await f.status()).blockers.some(b => b.startsWith("GitHub review approval missing"));
+  expect(await missing()).toBe(false);
+  expect((await f.approve()).state).toBe("approved");
+  expect(f.notices.join(" ")).not.toContain("was not written");
+  expect(await missing()).toBe(false);
+  expect(gateReport(f.dir, { head: f.head, pr: 1 }).ok).toBe(true);
+});
+
+for (const base of [undefined, "d".repeat(40)]) test("#2461 no default record for " + (base ? "unfetched" : "unknown") + " PR target", async () => {
+  const f = await approvalFixture(true);
+  f.state.decision = "APPROVED";
+  f.state.baseRefOid = base;
+  expect((await f.approve()).state).toBe("approved");
+  expect(readLedger(f.dir).some(event => event.type === "record")).toBe(false);
+  expect(f.notices.join(" ")).toContain(base ? "not in this checkout" : "PR target is unknown");
+  f.state.decision = null;
+  f.state.policy = "arev";
+  f.state.baseRefOid = f.git("rev-parse", "origin/main");
+  expect((await f.status()).blockers.join(" ")).toContain("GitHub review approval missing");
+});
+
+test("#2461 retarget recovery creates a new head even when rebase is a no-op", async () => {
+  const f = await approvalFixture();
+  f.state.policy = "arev";
+  f.record(1, "approved");
+  f.state.baseRefOid = f.git("rev-parse", "HEAD^");
+  expect((await f.status()).blockers.join(" ")).toContain("push an additional commit");
 });
