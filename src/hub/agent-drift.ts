@@ -1,4 +1,5 @@
 import { COMPAT, assessVersion, readTrust, type CompatId, type TrustEntry } from "../adapters/compat.ts";
+import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import type { AgentVersionRow } from "../cli/agents.ts";
 import type { Task } from "./board-types.ts";
 import { HUB, newEnvelope, sanitize, type PeerId } from "./envelope.ts";
@@ -138,4 +139,9 @@ export function unsettledClis(rows: readonly AgentVersionRow[]): ReadonlySet<str
     if (row.verdict.state === "unknown" || !version || !SAFE_VERSION.test(version)) out.add(driftCli(row.id));
   }
   return out;
+}
+
+/** Why a drift card sync failed, as one closed word for the log. The error's own text is never used: it may carry a path or a card's words. */
+export function driftSyncCause(error: unknown, bus: { storageError?: string; isRecoveryHeld: boolean }): "refused" | "storage" | "recovery" | "unexpected" {
+  return error instanceof PreEffectToolRefusal ? "refused" : bus.storageError ? "storage" : bus.isRecoveryHeld ? "recovery" : "unexpected";
 }

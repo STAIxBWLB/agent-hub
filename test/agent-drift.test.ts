@@ -7,7 +7,8 @@ import { agentVersions, agentVersionsAsync, type AgentVersionRow } from "../src/
 import { paint } from "../src/cli/console-state.ts";
 import { renderStatus, statusAttention } from "../src/cli/output.ts";
 import { COMPAT, assessVersion, hubPinnedVerified, trustFile, writeTrust, type CompatId } from "../src/adapters/compat.ts";
-import { driftCardOf, driftCards, driftedAgents, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
+import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
+import { driftCardOf, driftCards, driftedAgents, driftSyncCause, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -805,4 +806,50 @@ test("#2466 a hold that begins during the cancel's awaited screen leaves the unt
     expect(back.filed).toEqual([]); expect(back.withdrawn).toEqual([second]);
     expect(board.list().find(task => task.id === second)!.state).toBe("cancelled");
   } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2466 the card sync reads the cards again per CLI, so a card a planner reserved during an earlier cancel is not duplicated", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-stale-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    let injected = false;
+    const cardOf = (cli: string) => board.list().filter(task => driftCardOf(task)?.cli === cli);
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => {
+      // The moment the first CLI's new card exists, a planner reserves the second CLI's old card.
+      if (!injected && cardOf("jcode").length === 2) { injected = true; board.update(cardOf("kimi")[0]!.id, "claude", "reserved", { reserved: "claude" }, "taking it"); }
+      return false;
+    } });
+    await tasks.syncAgentDriftCards(driftedAgents([row("jcode", "in-line", "9.9.9"), row("kimi-review", "refused", "2.10.2")]), true);
+    expect(cardOf("jcode")).toHaveLength(1); expect(cardOf("kimi")).toHaveLength(1);
+    await tasks.syncAgentDriftCards(driftedAgents([row("jcode", "in-line", "9.9.10"), row("kimi-review", "refused", "2.10.3")]), true);
+    expect(injected).toBe(true);
+    expect(cardOf("kimi").filter(task => task.state !== "cancelled")).toHaveLength(1);       // the reserved card blocks a second one
+    expect(cardOf("kimi")).toHaveLength(1);
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2466 a storage fault that begins while the cancel's privacy screen is pending leaves the untouched card in the backlog", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-screen-"));
+  const board = new Board(join(dir, "hub.db")), bus = new Bus({ batchMs: 0 });
+  try {
+    let screened = 0;
+    const routing = loadRouting(dir);
+    const tasks = new Tasks({ board, bus, routing: () => ({ ...routing, signals: { ...routing.signals, pii_screen: "local" } }), cwd: dir, project: "agent-hub", notify: () => {},
+      piiScreen: async () => { screened++; bus.storageError = "disk full"; return { label: "clear", ms: 0 }; } });
+    const first = (await tasks.syncAgentDriftCards(driftedAgents([row("jcode", "in-line", "9.9.9")]), true)).filed[0]!;
+    screened = 0; bus.storageError = undefined;
+    await expect(tasks.cancel(first, "hub", { reason: "Superseded by a card for the newer drift versions." })).rejects.toThrow(/held/);
+    expect(screened).toBeGreaterThan(0);                                                    // the screen ran, and the hold began during it
+    expect(board.list().find(task => task.id === first)!.state).toBe("backlog");
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2466 a failed card sync logs one closed cause word and never the error's text", () => {
+  const quiet = { isRecoveryHeld: false };
+  expect(driftSyncCause(new Error("EACCES /secret/path"), quiet)).toBe("unexpected");
+  expect(driftSyncCause(new Error("x"), { ...quiet, storageError: "disk" })).toBe("storage");
+  expect(driftSyncCause(new Error("x"), { isRecoveryHeld: true })).toBe("recovery");
+  expect(driftSyncCause(new PreEffectToolRefusal("secret words"), quiet)).toBe("refused");
 });

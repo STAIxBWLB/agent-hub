@@ -1645,11 +1645,13 @@ export class Tasks {
     const held = () => !!this.d.sweepHeld?.() || !!this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || !!this.d.bus.storageError;
     if (held()) return { filed, withdrawn };
     const wanted = new Map(driftCards(drift).map(card => [card.cli, card]));
-    const mine = this.d.board.list().flatMap(row => { const card = driftCardOf(row); return card ? [{ row, card }] : []; });
-    for (const cli of new Set([...wanted.keys(), ...mine.map(entry => entry.card.cli)])) {
+    // Read afresh: a cancel below awaits the privacy screen, and a planner may start or reserve another CLI's card meanwhile (#2466).
+    const readCards = () => this.d.board.list().flatMap(row => { const card = driftCardOf(row); return card ? [{ row, card }] : []; });
+    for (const cli of new Set([...wanted.keys(), ...readCards().map(entry => entry.card.cli)])) {
       // A version that could not be read says nothing: the card stays as it is until a sweep can judge it.
       if (unsettled.has(cli)) continue;
       if (held()) break;
+      const mine = readCards();
       const want = wanted.get(cli), ofCli = mine.filter(entry => entry.card.cli === cli).sort((a, b) => a.row.id - b.row.id);
       const open = ofCli.filter(entry => !isClosedTaskState(entry.row.state));
       let replacement = open.find(entry => want && entry.card.versions === want.versions)?.row.id;
