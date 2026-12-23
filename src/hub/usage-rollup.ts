@@ -140,10 +140,12 @@ export class UsageRollup {
    * lock is tried with no busy wait), and any other failure rolls the slice back, is kept in `copyError` for the caller to report, and is retried.
    */
   private migrateSeen(deadline: number): void {
+    if (!this.copyDb && performance.now() >= deadline) return;            // a spent budget with no copy writer open reads nothing
     if (!this.seenMigrating()) { this.closeCopyConnection(); return; }    // done, or another opener finished the swap: this opener's writer is no longer needed
     if (performance.now() >= deadline) return;
     try {
       const db = this.copyConnection();
+      if (performance.now() >= deadline) return;                          // opening the writer and its probe may have used the budget
       db.transaction(() => this.copySlice(deadline, db)).immediate();
       this.lastCopyError = undefined;
       if (!this.seenMigrating(db)) this.closeCopyConnection();            // the swap is done: nothing else needs this writer
