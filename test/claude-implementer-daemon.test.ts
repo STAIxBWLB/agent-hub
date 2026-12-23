@@ -63,14 +63,28 @@ async function shellTask(f: Awaited<ReturnType<typeof fixture>>, bind = false) {
   mkdirSync(join(f.tree, "scripts"), { recursive: true }); writeFileSync(join(f.tree, "scripts", "check.sh"), "#!/bin/sh\n/bin/pwd\n", { mode: 0o700 });
   if (bind) expect(await f.tools.request({ t: "permission_request", tool: "Bash", input: { command: "bun run build" }, wrapperProtocol: 1 })).toMatchObject({ behavior: "allow", wrapperProtocol: 1 });
 }
-async function runGranted(command: string, cwd: string) {
+// A granted command is a short wrapper call, so the kill only catches a hang. It must outlast a slow hosted runner (a 5 s kill failed macOS runs with exit 137, #1260)
+// and stay below the 20 s test limit, so a test that runs one command fails here, with this message, before bun's own timeout. Tests that run several commands raise theirs.
+const GRANTED_COMMAND_LIMIT_MS = 15_000;
+async function runGranted(command: string, cwd: string, limitMs = GRANTED_COMMAND_LIMIT_MS) {
   const child = Bun.spawn(["/bin/sh", "-c", command], { cwd, env: { ...process.env, GIT_DIR: "/fixture-poison", RIPGREP_CONFIG_PATH: "/fixture-poison" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+  const started = performance.now();
+  let killed = false;
+  const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, limitMs);
   try {
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    if (killed) throw new Error(`granted command killed by its ${limitMs} ms timeout after ${Math.round(performance.now() - started)} ms (exit ${code}): ${command}`);
     return { stdout, stderr, code };
   } finally { clearTimeout(timer); }
 }
+
+test("runGranted names its own timeout when it kills a command that does not end (#1260)", async () => {
+  const started = performance.now();
+  let message = "";
+  try { await runGranted("sleep 30", process.cwd(), 300); } catch (error) { message = (error as Error).message; }
+  expect(message).toMatch(/killed by its 300 ms timeout after \d+ ms \(exit 137\): sleep 30/);   // the same 137 the macOS runs reported
+  expect(performance.now() - started).toBeLessThan(5000);                                             // the kill ends the child, nothing is left to wait for
+});
 
 test.skipIf(!sandboxAvailable())("#845 current task Bash grants use a single-use host wrapper and persist their branch binding", async () => {
   const f = await fixture(true);
@@ -91,7 +105,7 @@ test.skipIf(!sandboxAvailable())("#845 current task Bash grants use a single-use
     const build = await f.tools.request({ t: "permission_request", tool: "Bash", input: { command: "bun run build" }, wrapperProtocol: 1 });
     expect(build).toMatchObject({ ok: true, behavior: "allow", wrapperProtocol: 1 });
   } finally { await f.close(); }
-}, 20_000);
+}, 60_000);
 
 test("#845 branch changes invalidate outstanding tickets and never rebind the task", async () => {
   const f = await fixture(true, undefined, { origin: true, actionEnabled: false, globalLfs: true });
@@ -182,7 +196,7 @@ test.skipIf(!sandboxAvailable())("#845 a changed submodule inventory invalidates
     expect(fresh).toMatchObject({ behavior: "allow", wrapperProtocol: 1 });
     expect(await runGranted(fresh.updatedInput.command, f.root)).toEqual({ code: 0, stdout: `${f.tree}\n`, stderr: "" });
   } finally { await f.close(); }
-}, 20_000);
+}, 60_000);
 
 test.skipIf(sandboxAvailable())("#845 executable task gates ask when the local kernel sandbox is unavailable", async () => {
   const f = await fixture(true);
@@ -215,7 +229,7 @@ test("#845 closed host add/commit work without a gate sandbox and cannot execute
     expect(await f.tools.request({ t: "permission_request", tool: "Bash", input: { command: "git add source.ts" }, wrapperProtocol: 1 })).toMatchObject({ behavior: "deny", message: "no person answered" });
     expect(existsSync(marker)).toBe(false);
   } finally { await f.close(); }
-}, 20_000);
+}, 60_000);
 
 test("#525 headless current-child facts are isolated; missing or stale launch evidence cannot attach or grant", async () => {
   const f = await fixture();
