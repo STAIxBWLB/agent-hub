@@ -535,6 +535,21 @@ test("the copy connection's compatibility probe defers on a held exclusive lock 
   r.close();
 });
 
+test("a spent budget with the copy writer open does its cleanup read through that writer, not the main connection's full wait (#2448)", () => {
+  const f = legacyFixture();
+  const r = f.open(); r.poll();                                                        // the first slice opens the copy writer
+  const holder = new Database(join(f.dir, "hub.db"));
+  holder.run("BEGIN EXCLUSIVE");
+  const started = performance.now();
+  (r as unknown as { migrateSeen(deadline: number): void }).migrateSeen(0);            // budget already spent
+  expect(performance.now() - started).toBeLessThan(1500);                              // not the 3 s hub.db busy wait
+  expect(r.copyError).toBeUndefined();
+  holder.run("ROLLBACK"); holder.close();
+  drain(f.dir, r);
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  r.close();
+});
+
 test("a busy writer does not make a fold pass wait on the copy, and the next pass still folds (#2373 C)", () => {
   const f = legacyFixture();
   const r = f.open();
