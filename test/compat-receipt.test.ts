@@ -145,8 +145,9 @@ test("required model legs remain not-run before dispatch even if a fake producer
 
 for (const bound of ["leg", "total"] as const) test(`the ${bound} deadline settles owned fake descendants before private workspace cleanup`, async () => {
   const f = fixture("hang");
-  f.ports.limits = { totalMs: bound === "total" ? 2000 : 8000, legMs: bound === "leg" ? 2000 : 6000, installMs: 1000 };
-  const summary = await f.run();
+  f.ports.limits = { totalMs: bound === "total" ? 2000 : 8000, legMs: bound === "leg" ? 2000 : 6000, groupMs: bound === "leg" ? 2000 : 6000, installMs: 1000 };
+  const started = Date.now(), summary = await f.run(), elapsed = Date.now() - started;
+  if (bound === "leg") expect(elapsed).toBeLessThan(7000);                       // the 2 s group limit expired, not the 8 s total budget
   expect(summary.eligible).toBe(false); expect(summary.outcome).toBe("fail"); expect(summary.ownedStopConfirmed).toBe(true); expect(summary.processCleanup).toBe("proven");
   expect(summary.legs.find(leg => leg.id === nativeLeg)).toMatchObject({ status: "fail", cause: "timeout" });
   expect(existsSync(`${f.observed}.children.json`)).toBe(true);
@@ -206,7 +207,7 @@ test("a local Mac cannot use the disposable flag without trusted disposable cont
 
 test("normal leader exit and an empty old PGID never prove a detached helper's lifetime cleanup", async () => {
   const f = fixture("detach-normal");
-  f.ports.limits = { totalMs: 15_000, legMs: 8000, installMs: 2000 };
+  f.ports.limits = { totalMs: 15_000, legMs: 8000, groupMs: 8000, installMs: 2000 };
   const summary = await f.run();
   expect(summary.processCleanup).toBe("unproven");
   expect(summary.processCleanupReason.length).toBeGreaterThan(0);
