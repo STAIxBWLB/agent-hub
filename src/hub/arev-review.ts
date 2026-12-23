@@ -379,13 +379,14 @@ export class ArevReviewer {
    * #2124: one more run for a head AREV stopped on. Throws the reason it cannot start, before any write; the returned function starts the run once
    * the caller has recorded the request. A start that cannot run yet (no host, a held slot) keeps the one attempt for the next pass.
    */
-  retry(task: Task): () => void {
+  /** `root` is the hub project's directory when the caller is local, so the refusal's command works from any directory; a remote caller passes none. */
+  retry(task: Task, root?: string): () => void {
     const head = task.refs.commit;
     if (this.stopped) throw new Error("the hub is stopping; request the AREV retry again once it is up");
     if (task.state !== "in_review" || !head || !FULL.test(head)) throw new Error(`task #${task.id} is ${task.state}${task.state === "in_review" ? " without a full head" : ""}: AREV starts by itself when hub_task_done files a full head, so there is no run to retry`);
     if (this.d.isPrivate(task)) throw new Error(`task #${task.id} is private, so AREV does not review it; a person gives the verdict through hub_review`);
     const stop = activeReviewStop(task);
-    if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true)}`);
+    if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true, root)}`);
     const localStop = task.sdlc?.pr === undefined ? undefined : localLatchedRounds(this.d.root(task), head, task.sdlc.pr);
     if (localStop?.latched) throw new Error(`task #${task.id} has an AREV rounds stop latched in its execution root for PR #${task.sdlc!.pr} (record ${localStop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, false)}`);
     const key = `${task.id}:${head}`;

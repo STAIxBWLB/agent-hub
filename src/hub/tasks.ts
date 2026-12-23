@@ -8399,7 +8399,7 @@ export class Tasks {
     const Refusal = preEffect ? PreEffectToolRefusal : Error;
     if (!this.d.arevRetry) throw new Refusal(`task #${task.id}: this hub does not run AREV, so there is no run to retry; give the verdict through hub_review`);
     let start: () => void;
-    try { start = this.d.arevRetry(task); } catch (error) { throw new Refusal(error instanceof Error ? error.message : String(error)); }
+    try { start = this.d.arevRetry(task, this.localRoot(by)); } catch (error) { throw new Refusal(error instanceof Error ? error.message : String(error)); }
     const next = this.d.board.update(task.id, by, "arev retry", {}, `one more AREV run requested for ${task.refs.commit}`, {}, revision);
     this.releaseNotice(`task #${task.id}: the AREV retry is recorded but did not start; the hub tries again on its next pass`, start);
     return next;
