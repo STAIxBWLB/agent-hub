@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,7 @@ export type LocalCause = "ok" | "step-failed" | "timeout" | "cleanup" | "install
 export type LocalRefusal = "agent-shell" | "off" | "unknown-id" | "bad-version" | "not-isolatable" | "personal-home" | "bad-output" | "no-desktop";
 export class LocalRefused extends Error { constructor(readonly refusal: LocalRefusal, message: string) { super(message); } }
 
-interface LocalStep { name: string; /** argv after the executable */ args: string[]; modelCall: boolean; desktop: boolean }
+interface LocalStep { name: string; /** argv after the executable */ args: string[]; modelCall: boolean; desktop: boolean; /** What a real answer looks like; the output itself is never kept. */ expect?: RegExp }
 interface LocalCheck {
   /** What the person must be signed in to; a label, never an account name. */
   account: string;
@@ -32,11 +32,11 @@ interface LocalCheck {
 const VERSION = (): LocalStep => ({ name: "version", args: ["--version"], modelCall: false, desktop: false });
 export const LOCAL_CHECKS: Readonly<Record<string, LocalCheck>> = {
   "codex-review": { account: "a Codex account (ChatGPT sign-in or API key)", stateVars: ["CODEX_HOME"], isolatable: true,
-    steps: [VERSION(), { name: "model-call", args: ["exec", "--skip-git-repo-check", "Reply with the single word OK."], modelCall: true, desktop: false }] },
+    steps: [VERSION(), { name: "model-call", args: ["exec", "--skip-git-repo-check", "Reply with the single word OK."], modelCall: true, desktop: false, expect: /\bOK\b/ }] },
   "kimi-tui": { account: "a Kimi account", stateVars: ["KIMI_CODE_HOME"], isolatable: true,
-    steps: [VERSION(), { name: "model-call", args: ["--print", "Reply with the single word OK."], modelCall: true, desktop: false }] },
+    steps: [VERSION(), { name: "model-call", args: ["--print", "Reply with the single word OK."], modelCall: true, desktop: false, expect: /\bOK\b/ }] },
   "qwen-dual": { account: "a Qwen account", stateVars: ["QWEN_HOME", "QWEN_RUNTIME_DIR"], isolatable: true,
-    steps: [VERSION(), { name: "model-call", args: ["-p", "Reply with the single word OK."], modelCall: true, desktop: false }] },
+    steps: [VERSION(), { name: "model-call", args: ["-p", "Reply with the single word OK."], modelCall: true, desktop: false, expect: /\bOK\b/ }] },
   "agy": { account: "an Antigravity (agy) sign-in", stateVars: [], isolatable: false,
     why: "agy keeps its signed-in state in the desktop app's own support folder, which HOME and XDG variables do not move, so a run would use the person's real sign-in",
     steps: [VERSION(), { name: "desktop-window", args: ["--help"], modelCall: false, desktop: true }] },
@@ -67,9 +67,11 @@ export interface LocalReceipt {
   trust: "none"; compatChanged: false;
 }
 
-const PERSONAL = [".codex", ".kimi", ".qwen", ".claude", ".agy", ".gemini", ".config/orca", ".orca", "Library/Application Support/Orca", "Library/Application Support/Antigravity"];
+const PERSONAL = [".codex", ".kimi", ".kimi-code", ".kimi-cli", ".qwen", ".claude", ".agy", ".gemini", ".config/orca", ".config/kimi", ".config/qwen", ".config/codex", ".local/share/kimi", ".local/share/kimi-code", ".local/share/qwen", ".cache/kimi", ".orca", "Library/Application Support/Orca", "Library/Application Support/Kimi", "Library/Application Support/Antigravity"];
 const STATE_VARS = ["CODEX_HOME", "KIMI_CODE_HOME", "QWEN_HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"];
 const inside = (parent: string, child: string): boolean => { const rel = relative(parent, child); return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)); };
+/** The exact version as a whole token: 1.2.3 is not 1.2.30, v1.2.3 or 1.2.3-rc.1. */
+const versionToken = (version: string): RegExp => new RegExp(`(?<![0-9A-Za-z.+-])v?${version.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")}(?![0-9A-Za-z+-]|\\.[0-9])`);
 const exactVersion = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 
 /** realPath of the deepest existing ancestor with the rest appended, so a folder that does not exist yet can still be judged without creating it. */
@@ -114,15 +116,29 @@ export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}):
   const entry = ports.entry ?? manifest.entries[input.id];
   if (!entry) throw new LocalRefused("unknown-id", "no install recipe for this id");
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-compat-local-")));
-  const prefix = join(root, "prefix"), cwd = join(root, "project");
-  for (const folder of [prefix, cwd]) mkdirSync(folder, { mode: 0o700 });
-  const isolated: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C", TZ: "UTC", TERM: "dumb", HOME: home };
-  for (const key of check.stateVars) { const folder = join(home, key.toLowerCase()); mkdirSync(folder, { recursive: true, mode: 0o700 }); isolated[key] = folder; }
+  const prefix = join(root, "prefix"), cwd = join(root, "project"), installHome = join(root, "home"), tools = join(root, "tools");
+  for (const folder of [prefix, cwd, installHome, tools]) mkdirSync(folder, { mode: 0o700 });
+  // The install helper keeps its home inside its own root, so the install runs in a throwaway home; only the check steps use the signed-in one.
+  for (const name of ["bun", "node", "npm", "python3"]) {
+    const target = name === "bun" ? process.execPath : Bun.which(name, { PATH: env.PATH });
+    if (target && isAbsolute(target)) symlinkSync(target, join(tools, name));
+  }
+  const isolated: NodeJS.ProcessEnv = { PATH: `${tools}:/usr/bin:/bin`, LANG: "C", LC_ALL: "C", TZ: "UTC", TERM: "dumb", HOME: home };
   const controller = new AbortController(), run = ports.run ?? runBoundedReceiptCommand, stepMs = ports.stepMs ?? 120_000;
   const receipt = empty("pass");
-  mkdirSync(home, { recursive: true, mode: 0o700 });
   try {
-    const context: ReceiptContext = { id: input.id as never, version: input.version, root, home, prefix, cwd, env: isolated, signal: controller.signal, run,
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const mine = ports.personalHomes ? { within: [...ports.personalHomes], exact: [] as string[] } : personalHomes(env), realHome = realPath(home);
+    for (const key of check.stateVars) {
+      const folder = join(home, key.toLowerCase());
+      // A state folder that is a link, or resolves outside the isolated home or into a personal one, would run the check on the person's own sign-in.
+      if (existsSync(folder) && lstatSync(folder).isSymbolicLink()) throw new LocalRefused("personal-home", `${key}'s folder under the isolated home is a link; remove it so the check cannot reach a personal home`);
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      const real = realPath(folder);
+      if (!inside(realHome, real) || mine.exact.includes(real) || mine.within.some(personal => inside(personal, real))) throw new LocalRefused("personal-home", `${key}'s folder resolves outside the isolated home`);
+      isolated[key] = real;
+    }
+    const context: ReceiptContext = { id: input.id as never, version: input.version, root, home: installHome, prefix, cwd, env: isolated, signal: controller.signal, run,
       limits: { totalMs: 10 * 60_000, installMs: 3 * 60_000, legMs: stepMs, outputBytes: 64 * 1024, artifactBytes: 512 * 1024 * 1024, expandedBytes: 1024 * 1024 * 1024, archiveEntries: 20_000 } };
     let artifact: InstalledArtifact | undefined;
     try { artifact = await (ports.install ?? installCompatArtifact)(context, entry, fetch); }
@@ -134,7 +150,7 @@ export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}):
       const result: CommandResult = await run([executable!, ...step.args], { cwd, env: isolated, signal: controller.signal, timeoutMs: stepMs, maxBytes: 64 * 1024 });
       // Only the exit code and a closed cause are kept: nothing the CLI printed (an answer, an account name, a path) reaches the receipt.
       if (result.exitCode !== undefined && result.exitCode !== null) row.exitCode = result.exitCode;
-      const passed = result.exitCode === 0 && !result.timedOut && result.ownedStopConfirmed && (step.name !== "version" || result.stdout.includes(input.version));
+      const passed = result.exitCode === 0 && !result.timedOut && result.ownedStopConfirmed && (step.name !== "version" || versionToken(input.version).test(result.stdout)) && (!step.expect || step.expect.test(result.stdout));
       row.status = passed ? "pass" : "fail"; row.cause = passed ? "ok" : result.timedOut ? "timeout" : !result.ownedStopConfirmed ? "cleanup" : "step-failed";
       if (!passed) receipt.status = "fail";
       if (!passed && step.name === "version") break;                                        // the wrong version makes every later step meaningless

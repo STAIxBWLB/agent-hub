@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMPAT, readTrust } from "../src/adapters/compat.ts";
@@ -18,8 +18,8 @@ function fixture(script?: string) {
   mkdirSync(person, { recursive: true });
   const cli = join(root, "fake-cli");
   writeFileSync(cli, script ?? `#!/bin/sh
-echo "$HOME $CODEX_HOME" >> "$HOME/seen.txt"
-case "$1" in --version) echo "9.8.7";; *) echo "${MARKER} signed in as someone@example.com"; esac
+echo "$HOME $CODEX_HOME $PATH" >> "$HOME/seen.txt"
+case "$1" in --version) echo "9.8.7";; *) echo "OK ${MARKER} signed in as someone@example.com"; esac
 `, { mode: 0o700 });
   const said: string[] = [];
   const env: NodeJS.ProcessEnv = { HOME: person, PATH: process.env.PATH, AGENTHUB_LOCAL_CHECK_HOME: isolatedBase };
@@ -82,6 +82,7 @@ test("a run uses only its own home, writes a receipt without account data, and c
   const seen = readFileSync(join(f.home, "seen.txt"), "utf8");
   expect(seen).toContain(f.home); expect(seen).toContain(join(f.home, "codex_home"));                // HOME and the CLI's state variable are inside the isolated home
   expect(seen).not.toContain(f.person + " ");
+  expect(seen).toMatch(/\/tools:/);                                                                 // node and bun are reachable for a CLI that needs them
   const written = readFileSync(join(f.out, "local-receipt.json"), "utf8");
   for (const text of [written, JSON.stringify(receipt)]) { expect(text).not.toContain(MARKER); expect(text).not.toContain("someone@example.com"); expect(text).not.toContain(f.home); }
   expect(statSync(join(f.out, "local-receipt.json")).mode & 0o777).toBe(0o600);
@@ -106,4 +107,31 @@ test("a failed install still leaves a receipt that names no output", async () =>
 test("an output folder that already exists is refused, so a receipt never overwrites anything", async () => {
   const f = fixture(); mkdirSync(f.out);
   expect(await refusal(runCompatLocal(f.input, f.ports))).toBe("bad-output");
+});
+
+test("a version that merely contains the asked one, and a model call that exits 0 without an answer, do not pass", async () => {
+  for (const [script, expected] of [[`#!/bin/sh\necho "9.8.70"\n`, ["fail", "not-run"]], [`#!/bin/sh\ncase "$1" in --version) echo "9.8.7";; *) echo "something else"; esac\n`, ["pass", "fail"]]] as const) {
+    const f = fixture(script), receipt = await runCompatLocal(f.input, f.ports);
+    expect(receipt.status).toBe("fail"); expect(receipt.steps.map(step => step.status)).toEqual([...expected]);
+  }
+  const ok = fixture(`#!/bin/sh\ncase "$1" in --version) echo "codex-cli v9.8.7 (build 3)";; *) echo "OK"; esac\n`);
+  expect((await runCompatLocal(ok.input, ok.ports)).status).toBe("pass");                          // a whole-token match inside a longer line still passes
+});
+
+test("the install runs in a home inside its own root, and the signed-in home is used only by the steps", async () => {
+  const f = fixture(); let seen: { root: string; home: string } | undefined;
+  await runCompatLocal(f.input, { ...f.ports, install: async context => { seen = { root: context.root, home: context.home }; return { method: "fixture", integrity: "sha256:fixture", packageRoot: f.root, command: [f.cli] }; } });
+  expect(seen!.home.startsWith(seen!.root + "/")).toBe(true); expect(seen!.home).not.toBe(f.home);
+});
+
+test("a state folder that is a link into a personal home is refused, and Kimi's own default folders count as personal", async () => {
+  const f = fixture(); mkdirSync(f.home, { recursive: true }); mkdirSync(join(f.person, ".codex"));
+  symlinkSync(join(f.person, ".codex"), join(f.home, "codex_home"));
+  const error = await runCompatLocal(f.input, f.ports).catch(caught => caught as LocalRefused);
+  expect((error as LocalRefused).refusal).toBe("personal-home");
+  expect(existsSync(join(f.out, "local-receipt.json"))).toBe(false);
+  const g = fixture();
+  for (const folder of [".kimi", ".kimi-code", ".config/kimi", ".local/share/kimi-code"]) {
+    expect(await refusal(runCompatLocal({ ...g.input, id: "kimi-tui", home: join(g.person, folder, "iso") }, { ...g.ports, personalHomes: undefined }))).toBe("personal-home");
+  }
 });
