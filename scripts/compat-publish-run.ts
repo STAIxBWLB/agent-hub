@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
@@ -9,7 +9,7 @@ import type { PreparedCompatArtifact, PreparedBundleDescriptor } from "./compat-
 
 export interface GithubAPI { request(method: "GET" | "POST" | "PATCH", route: string, body?: unknown): Promise<unknown> }
 export interface CompatPublisherInput { preparedDir: string; repository: string; sourceBaseSha: string; dryRun: boolean; validateOnly?: boolean }
-export interface CompatPublisherResult { dryRun: boolean; sourceBaseSha: string; actions: CompatPublishPlan["actions"]; pullRequests: { number: number; head: string; id: string; version: string }[]; skipped?: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked?: { number: number; id: string; version: string; refusal: "manual-head" }[] }
+export interface CompatPublisherResult { wrote?: boolean; dryRun: boolean; sourceBaseSha: string; actions: CompatPublishPlan["actions"]; pullRequests: { number: number; head: string; id: string; version: string }[]; skipped?: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked?: { number: number; id: string; version: string; refusal: "manual-head" }[] }
 export class GithubApiError extends Error { readonly status: number; constructor(status: number) { super("GitHub request failed; inspect the workflow request status"); this.status = status; } }
 // #1968 advisory 1: a refusal may name the half state it left behind, so a person can see that the retry is safe. The
 // detail is rendered only when it is built from the characters a validated branch name, PR number or fixed phrase uses;
@@ -20,6 +20,13 @@ export class CompatPublisherError extends Error {
   constructor(causeClass: string, detail?: string) {
     super(`compat publisher refused (${causeClass})${detail !== undefined && DETAIL.test(detail) ? `: ${detail}` : ""}; inspect the trusted preparation and bot branch before retrying`);
     this.causeClass = causeClass;
+  }
+}
+class MainMoved extends CompatPublisherError {
+  readonly retryable: boolean;
+  constructor(wrote: boolean, published: number[]) {
+    super("main-moved", published.length ? "published " + published.map(n => "#" + n).join(", ") : wrote ? "write attempted" : "no writes");
+    this.retryable = !wrote;
   }
 }
 const fail = (cause: string, detail?: string): never => { throw new CompatPublisherError(cause, detail); };
@@ -266,7 +273,18 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const data = load(input), base = `/repos/${repository(input.repository)}`;
   const repo = object(await api.request("GET", base));
   if (repo.full_name !== input.repository || repo.default_branch !== "main") fail("default-branch");
-  const assertBase = async () => { if (!input.dryRun && await ref(api, base, "main") !== input.sourceBaseSha) fail("main-moved"); };
+  const published: number[] = [];
+  let wrote = false;
+  const assertBase = async () => {
+    if (!input.dryRun && await ref(api, base, "main") !== input.sourceBaseSha) throw new MainMoved(wrote, published);
+  };
+  // A request may have succeeded even if its response is lost. Count the attempt,
+  // including a Git object upload, before yielding to the transport.
+  const write = async (method: "POST" | "PATCH", route: string, body: unknown) => {
+    await assertBase();
+    wrote = true;
+    return api.request(method, route, body);
+  };
   await assertBase();
   const main = await snapshot(api, base, input.sourceBaseSha), sourceBytes = await blob(api, base, main, SOURCE), source = sourceBytes.toString("utf8");
   for (const file of [SOURCE, SERVER, PLUGIN]) {
@@ -327,17 +345,17 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     }
     const entries: { path: string; mode: string; type: "blob"; sha: string | null }[] = [];
     for (const [name, file] of [["compat.ts", SOURCE], ["receipt.md", bundle.descriptor.receiptPath], ["server.js", SERVER], ["plugin.json", PLUGIN]] as const) {
-      const value = object(await api.request("POST", `${base}/git/blobs`, { content: bundle.files[name]!.toString("base64"), encoding: "base64" }));
+      const value = object(await write("POST", `${base}/git/blobs`, { content: bundle.files[name]!.toString("base64"), encoding: "base64" }));
       entries.push({ path: file, mode: main.leaves.get(file)?.mode ?? "100644", type: "blob", sha: sha(value.sha) });
     }
     // The fresh-main tree omits an old unmerged receipt. A receipt already on main remains main-owned.
-    const tree = sha(object(await api.request("POST", `${base}/git/trees`, { base_tree: main.tree, tree: entries })).sha);
+    const tree = sha(object(await write("POST", `${base}/git/trees`, { base_tree: main.tree, tree: entries })).sha);
     const parents = [...new Set([...(pull ? [pull.owner.head] : []), input.sourceBaseSha])];
-    const head = sha(object(await api.request("POST", `${base}/git/commits`, { message: `chore(compat): verify ${action.id} ${action.version}\n\nRefs #888 and #1248.`, tree, parents })).sha);
+    const head = sha(object(await write("POST", `${base}/git/commits`, { message: `chore(compat): verify ${action.id} ${action.version}\n\nRefs #888 and #1248.`, tree, parents })).sha);
     await assertBase(); if (await ref(api, base, action.branch) !== pull?.owner.head) fail("branch-moved");
     // force:false prevents history loss. GitHub's Git Data API is not an expected-old-SHA CAS.
-    if (pull) await api.request("PATCH", `${base}/git/refs/heads/${action.branch}`, { sha: head, force: false });
-    else await api.request("POST", `${base}/git/refs`, { ref: `refs/heads/${action.branch}`, sha: head });
+    if (pull) await write("PATCH", `${base}/git/refs/heads/${action.branch}`, { sha: head, force: false });
+    else await write("POST", `${base}/git/refs`, { ref: `refs/heads/${action.branch}`, sha: head });
     const owner: Ownership = { id: action.id, version: action.version, sourceBaseSha: input.sourceBaseSha, head, tree,
       receiptPath: bundle.descriptor.receiptPath, receiptSha256: digest(bundle.files["receipt.md"]!) };
     const body = `${pull?.prefix ?? ""}${managed(owner)}${pull?.suffix ?? ""}`;
@@ -347,9 +365,10 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
       if (current.state !== "open" || current.title !== title(action.id, action.version) || object(current.user).login !== BOT
         || current.body !== `${pull.prefix}${managed(pull.owner)}${pull.suffix}` || object(current.head).sha !== head) fail("pull-moved");
     }
-    const pr = object(await api.request(pull ? "PATCH" : "POST", pull ? `${base}/pulls/${pull.number}` : `${base}/pulls`, { title: title(action.id, action.version), body, ...(pull ? {} : { head: action.branch, base: "main" }) }));
+    const pr = object(await write(pull ? "PATCH" : "POST", pull ? `${base}/pulls/${pull.number}` : `${base}/pulls`, { title: title(action.id, action.version), body, ...(pull ? {} : { head: action.branch, base: "main" }) }));
     if (!Number.isSafeInteger(pr.number) || Number(pr.number) <= 0) fail("pull-response");
-    await api.request("POST", `${base}/actions/workflows/check.yml/dispatches`, { ref: action.branch });
+    published.push(pr.number as number);
+    await write("POST", `${base}/actions/workflows/check.yml/dispatches`, { ref: action.branch });
     result.pullRequests.push({ id: action.id, version: action.version, number: pr.number as number, head });
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
@@ -360,9 +379,10 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     // second note. The comment list is read through the same bounded inventory as the other inventories.
     const note = `Superseded by the successful compatibility candidate ${action.replacementVersion} on \`${action.replacementBranch}\`. Review the replacement PR and its checks. Refs #888.`;
     const noted = (await inventory(api, `${base}/issues/${action.number}/comments`, ISSUE_PAGES)).some(value => object(value).body === note);
-    if (!noted) await api.request("POST", `${base}/issues/${action.number}/comments`, { body: note });
-    try { await api.request("PATCH", `${base}/pulls/${action.number}`, { state: "closed" }); }
+    if (!noted) await write("POST", `${base}/issues/${action.number}/comments`, { body: note });
+    try { await write("PATCH", `${base}/pulls/${action.number}`, { state: "closed" }); }
     catch (error) {
+      if (error instanceof MainMoved) throw error;
       // A failed call may still have closed it (a bad body after a 2xx): re-read, continue when closed, refuse only while it is open.
       const again = await api.request("GET", `${base}/pulls/${action.number}`).then(value => object(value), () => undefined);
       if (again?.state === "closed") continue;
@@ -378,9 +398,10 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const current = await issue(api, base);
     if (current?.number !== beforeIssue?.number || current?.body !== beforeIssue?.body) fail("issue-moved");
     const body = replaceRows(current?.body ?? data.index.watch.report, changes); await assertBase();
-    if (current && body !== current.body) await api.request("PATCH", `${base}/issues/${current.number}`, { body });
-    else if (!current && [...changes.values()].some(Boolean)) await api.request("POST", `${base}/issues`, { title: AGENT_COMPAT_ISSUE_TITLE, body, labels: ["agent-compat"] });
+    if (current && body !== current.body) await write("PATCH", `${base}/issues/${current.number}`, { body });
+    else if (!current && [...changes.values()].some(Boolean)) await write("POST", `${base}/issues`, { title: AGENT_COMPAT_ISSUE_TITLE, body, labels: ["agent-compat"] });
   }
+  result.wrote = wrote;
   return result;
 }
 
@@ -442,7 +463,22 @@ if (import.meta.main) {
       }
     } else {
       if (!fields["--prepared"] || !fields["--source-base"] || fields["--verified-ids"] || fields["--candidate-ids"]) fail("arguments");
-      console.log(JSON.stringify(await runCompatPublisher({ preparedDir: fields["--prepared"]!, repository: repo, sourceBaseSha: fields["--source-base"]!, dryRun, validateOnly }, api)));
+      const result = await runCompatPublisher({ preparedDir: fields["--prepared"]!, repository: repo, sourceBaseSha: fields["--source-base"]!, dryRun, validateOnly }, api);
+      if (process.env.COMPAT_REPREPARE === "true" && process.env.GITHUB_OUTPUT && !validateOnly) {
+        appendFileSync(process.env.GITHUB_OUTPUT, "wrote=" + String(result.wrote) + "\n");
+        if (result.pullRequests.length && process.env.GITHUB_STEP_SUMMARY)
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, "Published " + result.pullRequests.map(pr => "#" + pr.number).join(", ") + "\n");
+      }
+      console.log(JSON.stringify(result));
     }
-  } catch (error) { console.error(error instanceof CompatPublisherError || error instanceof GithubApiError ? error.message : "compat publisher input invalid; inspect the trusted preparation before retrying"); process.exitCode = 1; }
+  } catch (error) {
+    if (error instanceof MainMoved && process.env.GITHUB_STEP_SUMMARY)
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, error.message + "\n");
+    if (error instanceof MainMoved && error.retryable && process.env.COMPAT_REPREPARE === "true" && process.env.GITHUB_OUTPUT) {
+      appendFileSync(process.env.GITHUB_OUTPUT, "retry=true\n");
+    } else {
+      console.error(error instanceof CompatPublisherError || error instanceof GithubApiError ? error.message : "compat publisher input invalid; inspect the trusted preparation before retrying");
+      process.exitCode = 1;
+    }
+  }
 }

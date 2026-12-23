@@ -379,3 +379,36 @@ test("#1968 advisory 1: a supersede close whose confirming re-read also fails sa
     expect(failure?.message ?? "").toContain("close unconfirmed: state could not be re-read"); expect(failure?.message ?? "").not.toContain("still open");
   } finally { f.cleanup(); }
 });
+
+test("#2466 only movement before the first mutation permits a fresh preparation", async () => {
+  const f = fixture();
+  try {
+    const first = f.prepare(), next = f.api.token();
+    f.api.addCommit(next, { ...f.baseFiles, "unrelated.txt": "new main" }, [BASE]);
+    f.api.refs.set("main", next);
+    for (const validateOnly of [true, false]) {
+      await expect(runCompatPublisher({ ...first.input, validateOnly }, f.api)).rejects.toMatchObject({ causeClass: "main-moved", retryable: true });
+    }
+    expect(f.api.writes).toHaveLength(0);
+    const result = await runCompatPublisher(f.prepare(undefined, next).input, f.api);
+    expect(result.sourceBaseSha).toBe(next);
+    expect(f.api.pulls).toHaveLength(1);
+    expect(f.api.files(result.pullRequests[0]!.head)["unrelated.txt"]).toBe("new main");
+    for (const [i, call] of f.api.calls.entries()) if (call.method !== "GET")
+      expect(f.api.calls[i - 1]?.route).toEndWith("/git/ref/heads/main");
+  } finally { f.cleanup(); }
+});
+
+for (const route of ["/git/blobs", "/git/refs", "/pulls"]) test("#2466 main moving after " + route + " stops without replay", async () => {
+  const f = fixture();
+  try {
+    const prepared = f.prepare();
+    f.api.beforeWrite = () => {
+      if (f.api.writes.at(-1)?.route === PREFIX + route) f.api.refs.set("main", f.api.token());
+    };
+    const error = await runCompatPublisher(prepared.input, f.api).catch(error => error);
+    expect(error).toMatchObject({ causeClass: "main-moved", retryable: false });
+    expect(f.api.writes.at(-1)?.route).toBe(PREFIX + route);
+    if (route === "/pulls") expect(error.message).toContain("#" + f.api.pulls[0]!.number);
+  } finally { f.cleanup(); }
+});
