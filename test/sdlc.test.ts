@@ -387,6 +387,7 @@ for (const route of ["status", "approval"]) test(`#2394 ${route} rejects an old 
   f.state.baseRefOid = f.git("rev-parse", "HEAD^");
   if (route === "status") {
     expect((await f.status()).blockers.some(b => b.startsWith("GitHub review approval missing"))).toBe(true);
+    expect((await f.status()).blockers.join(" ")).toContain("request a new AREV review of the current range");
   } else {
     await expect(f.approve()).rejects.toThrow("AREV");
     expect(f.task().state).toBe("in_review");
@@ -401,6 +402,7 @@ test("#2394 missing or unfetched target blocks approval, a fetched advance with 
   for (const base of [undefined, "d".repeat(40)]) {
     f.state.baseRefOid = base;
     expect(await blocked()).toBe(true);
+    expect((await f.status()).blockers.join(" ")).toContain("fetch the target branch");
     await expect(f.approve()).rejects.toThrow("AREV");
   }
   f.state.baseRefOid = f.git("commit-tree", "origin/main^{tree}", "-p", "origin/main", "-m", "advance");
