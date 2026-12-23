@@ -778,7 +778,7 @@ test("#2466 a hold that begins between the loop check and the write files nothin
     const unsettled = unsettledClis(unreadable);
     expect([...unsettled]).toEqual(["kimi"]);
     expect(await tasks.syncAgentDriftCards(driftedAgents(unreadable), true, unsettled)).toEqual({ filed: [], withdrawn: [] });
-    expect(board.list().map(task => [task.id, task.state])).toEqual([[filed[0], "backlog"]]);
+    expect(board.list().map(task => [task.id, task.state])).toEqual([[filed[0]!, "backlog"]]);
     const only = [row("jcode", "unknown", undefined)];                         // a failed probe of the only id
     expect(await tasks.syncAgentDriftCards([], true, unsettledClis([...only, ...unreadable]))).toEqual({ filed: [], withdrawn: [] });
     expect(board.list()[0]!.state).toBe("backlog");
