@@ -4581,6 +4581,17 @@ updates append without force, and verification PRs are never auto-merged. A newe
 same-ID PR supersedes an older one only after the replacement and its check
 dispatch succeed.
 
+If main advances before the first write, the workflow prepares a new bundle from
+the latest main and the same watch and receipt artifacts. It retries at most
+twice. Each retry validates the original batch before skipping exact versions
+already verified on the new main. The run summary lists those versions and the
+tracker still updates even if no PR remains to publish.
+If all three attempts see a moving base, the workflow updates the
+[tracking issue](https://github.com/STAIxBWLB/agent-hub/issues/888) from the watch
+report alone and fails with `main-moved`. Once a write has been attempted, even
+a Git blob upload, the workflow stops on a base change and lists any PRs already
+published. Check those PRs and their check runs before starting another run.
+
 Other results update closed-cause receipt blocks in the exact-title drift issue.
 Confirmed verified IDs remove their stale blocks, while still-drifting or unknown
 IDs retain their evidence. Report text never supplies those identities. Dry mode

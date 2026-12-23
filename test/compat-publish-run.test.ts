@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { prepareCompatArtifacts } from "../scripts/compat-prepare.ts";
 import { GithubApiError, runCompatPublisher, retainManagedReceiptRows, type GithubAPI } from "../scripts/compat-publish-run.ts";
 import { planCompatPublish, type PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { patchCompatSource, renderPublishedReceipt } from "../scripts/compat-publish-files.ts";
@@ -378,4 +379,64 @@ test("#1968 advisory 1: a supersede close whose confirming re-read also fails sa
     const failure = await runCompatPublisher(f.prepare().input, f.api).then(() => undefined, (error: Error) => error);
     expect(failure?.message ?? "").toContain("close unconfirmed: state could not be re-read"); expect(failure?.message ?? "").not.toContain("still open");
   } finally { f.cleanup(); }
+});
+
+test("#2466 only movement before the first mutation permits a fresh preparation", async () => {
+  const f = fixture();
+  try {
+    const first = f.prepare(), next = f.api.token();
+    f.api.addCommit(next, { ...f.baseFiles, "unrelated.txt": "new main" }, [BASE]);
+    f.api.refs.set("main", next);
+    for (const validateOnly of [true, false]) {
+      await expect(runCompatPublisher({ ...first.input, validateOnly }, f.api)).rejects.toMatchObject({ causeClass: "main-moved", retryable: true });
+    }
+    expect(f.api.writes).toHaveLength(0);
+    const result = await runCompatPublisher(f.prepare(undefined, next).input, f.api);
+    expect(result.sourceBaseSha).toBe(next);
+    expect(f.api.pulls).toHaveLength(1);
+    expect(f.api.files(result.pullRequests[0]!.head)["unrelated.txt"]).toBe("new main");
+    for (const [i, call] of f.api.calls.entries()) if (call.method !== "GET")
+      expect(f.api.calls[i - 1]?.route).toEndWith("/git/ref/heads/main");
+  } finally { f.cleanup(); }
+});
+
+for (const route of ["/git/blobs", "/git/refs", "/pulls"]) test("#2466 main moving after " + route + " stops without replay", async () => {
+  const f = fixture();
+  try {
+    const prepared = f.prepare();
+    f.api.beforeWrite = () => {
+      if (f.api.writes.at(-1)?.route === PREFIX + route) f.api.refs.set("main", f.api.token());
+    };
+    const error = await runCompatPublisher(prepared.input, f.api).catch(error => error);
+    expect(error).toMatchObject({ causeClass: "main-moved", retryable: false });
+    expect(f.api.writes.at(-1)?.route).toBe(PREFIX + route);
+    if (route === "/pulls") expect(error.message).toContain("#" + f.api.pulls[0]!.number);
+  } finally { f.cleanup(); }
+});
+
+test("#2466 a fresh preparation reaches the publisher without replacing the merged receipt", async () => {
+  const f = fixture(), root = mkdtempSync(join(tmpdir(), "ahub-retry-"));
+  try {
+    const version = "99.0.0", next = f.api.token();
+    const source = patchCompatSource(f.source, "pi", version, "docs/verification/2026-11-08-compat-pi-99.0.0.md");
+    const files = { ...f.baseFiles, [SOURCE]: source, "scripts/compat-receipts/manifest.json": JSON.stringify({ entries: { pi: f.entry, qwen: f.entry } }) };
+    f.api.addCommit(next, files, [BASE]);
+    f.api.refs.set("main", next);
+    for (const [file, contents] of Object.entries({ ...files, "plugins/agent-hub/ROLE-NOTICE.md": "notice" })) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), contents);
+    }
+    const watchFile = join(root, "watch.json"), summariesDir = join(root, "receipts"), out = join(root, "prepared");
+    const ahead = ["pi", "qwen"].map(id => ({ id, version }));
+    writeFileSync(watchFile, JSON.stringify({ schemaVersion: 1, code: 3, report: "Watch snapshot", verified: [], ahead }));
+    for (const { id } of ahead) {
+      mkdirSync(join(summariesDir, id), { recursive: true });
+      writeFileSync(join(summariesDir, id, "summary.json"), JSON.stringify({ ...f.summary(version), id }));
+    }
+    await prepareCompatArtifacts({ root, watchFile, summariesDir, out, sourceBaseSha: next, date: "2026-11-09", retry: true },
+      { head: () => next, build: async () => { writeFileSync(join(root, SERVER), "updated bundle"); } });
+    const result = await runCompatPublisher({ preparedDir: out, repository: REPO, sourceBaseSha: next, dryRun: false }, f.api);
+    expect(result.pullRequests.map(pr => pr.id)).toEqual(["qwen"]);
+    expect(f.api.files(result.pullRequests[0]!.head)[SOURCE]).toBe(patchCompatSource(source, "qwen", version, "docs/verification/2026-11-09-compat-qwen-99.0.0.md"));
+  } finally { f.cleanup(); rmSync(root, { recursive: true, force: true }); }
 });
