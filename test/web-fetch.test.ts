@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:net";
@@ -15,7 +15,15 @@ import { localConfigSchema, LOCAL_RESTART_REASONS } from "../src/adapters/defini
 
 // agent-hub #515 (hub task #332): web_fetch for the local worker. Spec: "On-prem web reading (#515)", the owner decision of 2026-10-22.
 const dirs: string[] = [], closers: (() => unknown)[] = [];
-afterEach(async () => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); for (const close of closers.splice(0).reverse()) await close(); });
+afterEach(async () => {
+  // A daemon can still read hub.db while its client and peers are closing.
+  const roots = dirs.splice(0), failures: unknown[] = [];
+  for (const close of closers.splice(0).reverse()) {
+    try { await close(); } catch (error) { failures.push(error); }
+  }
+  if (failures.length) throw new AggregateError(failures, "web-fetch cleanup failed; fixture directories retained");
+  for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+});
 
 type FetchCall = { url: string; init: { proxy: string; redirect: string; method: string; headers: Record<string, string> } };
 interface Script { [url: string]: Response | (() => Response | Promise<Response>) }
@@ -463,7 +471,7 @@ async function daemonWith(web: { allow: string[] } | undefined, script: ModelScr
   daemon.bus.tap(event => { if (event.t === "envelope" && event.env.from === "local") answers.push(event.env.body); });
   expect((await client.request({ t: "start", peer: "local", args: { model: "vllm/test" } })).ok).toBe(true);
   const logs = () => { try { return readFileSync(join(stateDir, "hub.log"), "utf8").split("\n"); } catch { return [] as string[]; } };
-  return { daemon, client, model, answers, logs, send: (body: string) => client.request({ t: "send", body, to: ["local"] }) };
+  return { daemon, stateDir, client, model, answers, logs, send: (body: string) => client.request({ t: "send", body, to: ["local"] }) };
 }
 const webCall: ModelScript = (body) => {
   const after = body.messages.slice(body.messages.map(m => m.role).lastIndexOf("user") + 1).filter(m => m.role === "tool");
@@ -516,6 +524,16 @@ test("with no host listed the daemon starts no web proxy, and with bash_network 
   expect(none.daemon.egressPorts()).toEqual({ bash: undefined, web: undefined });
   const webOnly = await daemonWith({ allow: ["iana.org"] }, webCall);
   expect(webOnly.daemon.egressPorts().bash).toBeUndefined(); expect(webOnly.daemon.egressPorts().web).toBeGreaterThan(0);
+});
+
+test("#1260 the refresh tick can read the journal until daemon teardown", async () => {
+  const { daemon, stateDir } = await daemonWith(undefined, webCall);
+  // Exercise the tick's read while cleanup is yielding, without racing a real timer.
+  closers.push(async () => {
+    await Promise.resolve();
+    expect(daemon.bus.queueList(undefined, true)).toBeArray();
+    expect(existsSync(join(stateDir, "hub.db"))).toBe(true);
+  });
 });
 
 test("stopping the daemon closes the web proxy", async () => {
