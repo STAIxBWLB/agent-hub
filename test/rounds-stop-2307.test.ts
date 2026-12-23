@@ -1,3 +1,4 @@
+import { shellQuote } from "../src/primitives.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -207,4 +208,14 @@ test("#2307 a ledger-only stop names the PR decision without asking to release a
   expect(action).toContain("--as");
   expect(action).toContain("--rationale");
   expect(action).not.toContain("ahub task escalate");
+});
+
+test("#2454 the board release command carries the quoted project directory only where the text stays local (AC1)", async () => {
+  const { board } = await rig({ round: 4, changesRequested: 4, stop: true, blockingIds: 2, paths: [] });
+  const task = board.get(1)!;
+  const root = "/work/my project's hub";
+  expect(roundsAction(task, true, root)).toContain(`cd ${shellQuote(root)} && ahub task escalate 1.`);   // a space and a quote survive
+  expect(roundsAction(task, true)).toContain("with ahub task escalate 1.");                               // published or remote text: the bare command
+  expect(roundsAction(task, true)).not.toContain("cd ");
+  expect(roundsAction(task, false, root)).not.toContain(root);                                            // the PR decision names no hub path
 });

@@ -5087,6 +5087,7 @@ export async function startDaemon(opts: DaemonOptions) {
     tasks: () => board.list("in_review"),
     get: id => board.get(id),
     root: task => executionRoot(task.owner ?? ""),
+    projectRoot: opts.cwd,
     privatePath: (task, path) => briefPolicy(executionRoot(task.owner ?? "")).privatePath(path),
     isPrivate: task => tasks.isPii(task) || !!(task.owner && turns.get(task.owner)?.private),
     apply: verdict => tasks.applyArevVerdict(verdict),

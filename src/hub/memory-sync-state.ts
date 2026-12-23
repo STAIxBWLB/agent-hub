@@ -43,7 +43,7 @@ type MemorySyncSkipReason = "busy" | "recent-success" | "unknown";
 interface MemorySyncWriterRefusal { writerCategory?: string; writerCauseClass?: string; writerLayout?: "legacy" | "versioned" }
 // Describe the daemon, never the status client. No local paths or digests cross the status boundary.
 function runningWriterLayout(): MemorySyncWriterRefusal["writerLayout"] {
-  const match = /\/releases\/(\d+\.\d+\.\d+\/)?source-[a-f0-9]{64}\/src\/hub$/.exec(import.meta.dir);
+  const match = /\/releases\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\/)?source-[a-f0-9]{64}\/src\/hub$/.exec(import.meta.dir);
   return match ? match[1] ? "versioned" : "legacy" : undefined;
 }
 type Guidance = { label?: string; nextStep: string };

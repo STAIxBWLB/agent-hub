@@ -89,6 +89,8 @@ export interface ArevReviewDeps {
   get: (id: number) => Task | undefined;
   /** The checkout the head lives in (the owner's execution root); also where the ledger is read, as for `reviewLedger`. */
   root: (task: Task) => string;
+  /** The hub project's directory, quoted into the commands of local notices so the person can run them from anywhere. Never put it in published text. */
+  projectRoot?: string;
   /** A [pii] task or an owner in a private turn starts no run and writes nothing. */
   isPrivate: (task: Task) => boolean;
   /** Screen the paths in the reviewed range, including both names of a move. */
@@ -416,7 +418,7 @@ export class ArevReviewer {
     let kept: string | undefined, keptNote = "";
     const held = activeReviewStop(task);
     if (held) {
-      this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. ${roundsAction(task, true)}`);
+      this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. ${roundsAction(task, true, this.d.projectRoot)}`);
       return;
     }
     let read: ReturnType<typeof readArevRecord>;
@@ -489,7 +491,7 @@ export class ArevReviewer {
         if (!task || task.sdlc?.pr !== pr || this.d.root(task) !== root || this.stopped) return;
         const boardHeld = !!activeReviewStop(task);
         if (boardHeld || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
-          this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld)}`);
+          this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld, this.d.projectRoot)}`);
           return;
         }
         out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));

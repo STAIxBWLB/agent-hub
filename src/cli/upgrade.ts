@@ -474,9 +474,17 @@ export function createOperation(plan: UpgradePlan, sourceRoot: string, home = hu
     // Preflight has no receipt yet. If pruning won that race, restore only the exact planned capture.
     if (plan.kind === "restart" && !plan.sourceExecutable
       && sourceRoot === join(realPath(home), "releases", plan.version, `source-${plan.sourceDigest}`)) {
-      if (!existsSync(sourceRoot)) stageCurrentRuntime(plan.sourceRoot, plan.version, home, registry, plan.sourceDigest);
-      else if (realPath(sourceRoot) !== sourceRoot || verifyRecoveryTarget(plan.kind, sourceRoot, plan.version) !== plan.sourceDigest)
-        throw new Error("preserved restart capture changed before operation creation");
+      // Name the capture by version and a digest prefix, never a path. The guard runs before any receipt or runtime change, so a refusal publishes and restarts nothing.
+      const refusal = (why: string) => new Error(`the preserved restart capture ${plan.version}/source-${plan.sourceDigest.slice(0, 12)} ${why}. Nothing was restarted and no recovery receipt was published. Run ahub upgrade again to plan from a fresh capture`);
+      const missing = (error: unknown) => (error as { code?: string }).code === "ENOENT";
+      try {
+        if (!existsSync(sourceRoot)) stageCurrentRuntime(plan.sourceRoot, plan.version, home, registry, plan.sourceDigest);
+        else if (realPath(sourceRoot) !== sourceRoot || verifyRecoveryTarget(plan.kind, sourceRoot, plan.version) !== plan.sourceDigest)
+          throw refusal("changed before operation creation");
+      } catch (error) {
+        if (missing(error)) throw refusal("was pruned and the runtime it was planned from is gone too");
+        throw error;
+      }
     }
     writeOperation(id, op, home);
     acquireRecoveryLock(id, home, scope);
