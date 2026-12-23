@@ -144,7 +144,7 @@ export function renderGroom(digest: unknown, columns?: number, _now = Date.now()
 function releaseBlock(out: Report, row: any, now: number): void {
   const rows: Rows = [["name", dash(row?.name)], ["state", dash(row?.state)], ["goal", dash(row?.goal)], ["order", count(row?.order)], ["revision", count(row?.revision)], ["planned start", when(row?.plannedStart, now)], ["cut", when(row?.cut, now)], ["ship", when(row?.ship, now)]];
   const tasks = list(row?.tasks);
-  rows.push(["scope", tasks.length ? `${plural(tasks.length, "task")}: ${tasks.map((t: any) => `#${t.id} ${t.state}`).join(", ")}` : "no task assigned"]);
+  rows.push(["scope", list(row?.withheld).includes("tasks") ? "withheld" : tasks.length ? `${plural(tasks.length, "task")}: ${tasks.map((t: any) => `#${t.id} ${t.state}`).join(", ")}` : "no task assigned"]);
   if (row?.afterCut !== undefined && row?.afterCut !== null) rows.push(["after the cut", `${count(row.afterCutCount)} approved outside this release: ${ids(row.afterCut)}${row.afterCutCount > list(row.afterCut).length ? " and more" : ""}`]);
   if (row?.afterCutUnknownCount) rows.push(["unknown date", `${count(row.afterCutUnknownCount)} approved without a recorded date: ${ids(row.afterCutUnknown)}`]);
   if (row?.train) rows.push(["train", `${yes(row.train.active)} active${row.train.hotfix ? `, hotfix ${row.train.hotfix}` : ""}`]);

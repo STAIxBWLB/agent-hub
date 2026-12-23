@@ -66,7 +66,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | qwen | adapter | 80 | Agents / start optional Qwen Code, headless or in its TUI (48) | Yes | --mode --model --session-id --print-command --as | Repeated forms |
 | recovery | commands/recovery.ts | 80 | Daemon and runtime / inspect, resume or abort a held operation (41) | Yes | --json --color --fresh-session --reason --stop-and-archive | Repeated forms |
 | recovery-run | commands/recovery-run.ts | 71 | Daemon and runtime / internal: a detached recovery runner (36) | No | - | Internal, Repeated forms |
-| release | commands/release.ts | 80 | Tasks and review / plan and ship releases (22) | Yes | --json --color | Repeated forms |
+| release | commands/release.ts | 78 | Tasks and review / plan and ship releases (22) | Yes | --json --color | Repeated forms |
 | releases | commands/releases.ts | 80 | Tasks and review / list and prune hub runtime copies (33) | Yes | --json --kind --older-than --apply | Repeated forms |
 | remember | commands/remember.ts | 44 | Tasks and review / save a note to shared memory (28) | Yes | - | Repeated forms |
 | report | commands/report.ts | 79 | History and reports / turns, tokens, messages and task events (39) | Yes | --since --by --json --color --person-steps --dogfood | Repeated forms |

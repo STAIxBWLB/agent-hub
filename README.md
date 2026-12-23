@@ -158,6 +158,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   conductor must run interactively, and a project without one is conducted by
   the person from `ahub console`
   ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).
+  The conductor can read public board releases with `ahub release list`. For
+  a write, type an [exact release instruction](docs/operations.md#board-release-instructions-2257)
+  in its managed Claude session. Recording shipment on the board grants no
+  permission to tag or publish.
   On the person's instruction that conductor may also run the person's SDLC steps
   in its own session (`ahub sdlc accept`, `accept-departure`, `record`,
   `release-assign`, `train` (not `report`) and `plan-review`), recorded under the

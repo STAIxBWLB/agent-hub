@@ -1,6 +1,7 @@
 // #1830 S4d-1: release planning and readback. Tasks owns the board writes and supplies the host operations.
 import { isClosedTaskState, type Board, type Task } from "./board.ts";
 import { USER, type PeerId } from "./envelope.ts";
+import { instructedExecution, validReleaseName } from "./instructed-exact.ts";
 import type { PiiVerdict } from "./inference.ts";
 import { matchesPolicy } from "./path-policy.ts";
 import { actualTaskDates, type Release, type ReleaseState } from "./planning.ts";
@@ -197,13 +198,24 @@ export class ReleaseDomain {
   }
 
 
+  // Bind the host invocation itself. No tool argument or overlapping planner role can supply a grant.
+  private instructedRelease(by: PeerId, input: object): boolean {
+    const grant = instructedExecution.getStore();
+    if (!grant?.releaseInput) return false;
+    if (!grant.active || grant.peer !== by || grant.releaseInput !== input) throw new PreEffectToolRefusal("Release instruction changed. Check ahub release list and type a fresh instruction.");
+    grant.current();
+    return true;
+  }
+
   async newRelease(by: PeerId, input: { name: string; goal: string; order: number }): Promise<Release> {
-    this.host.plannerWriteAuthority(by);
-    if (typeof input.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(input.name) || typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 1000 || !Number.isSafeInteger(input.order) || input.order < 0) throw new PreEffectToolRefusal("invalid release name, goal or order");
+    const delegated = this.instructedRelease(by, input);
+    if (!delegated) this.host.plannerWriteAuthority(by);
+    if (typeof input.name !== "string" || !validReleaseName(input.name) || typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 1000 || !Number.isSafeInteger(input.order) || input.order < 0) throw new PreEffectToolRefusal("invalid release name, goal or order");
     const text = input.name + "\n" + input.goal;
     if (!this.host.nameable(text) || this.host.screenOn() && (await this.host.screenCall(text)).label !== "clear") throw new PreEffectToolRefusal("release text was not cleared for public planning");
-    this.host.plannerWriteAuthority(by); // Privacy and planner identity may change while screening.
+    if (!delegated) this.host.plannerWriteAuthority(by); // Privacy and planner identity may change while screening.
     if (this.d.board.releases().some(release => release.name === input.name)) throw new PreEffectToolRefusal("release name already exists");
+    if (delegated) this.instructedRelease(by, input);
     const release = this.host.newRelease(input.name, input.goal.trim(), input.order, by === USER ? null : by);
     this.host.planningRecorded({ by, release: release.id, fields: ["created"], revision: release.revision });
     return release;
@@ -211,23 +223,26 @@ export class ReleaseDomain {
 
 
   changeRelease(by: PeerId, input: { id: number; revision: number; state?: ReleaseState; plannedStart?: number | null; cut?: number | null; ship?: number | null }): Release {
-    this.host.planningAuthority(by);
+    const delegated = this.instructedRelease(by, input);
+    if (!delegated) this.host.planningAuthority(by);
     const release = this.d.board.release(input.id);
     if (!Number.isSafeInteger(input.id) || input.id <= 0 || !Number.isSafeInteger(input.revision) || !release || release.revision !== input.revision) throw new PreEffectToolRefusal("release revision changed");
-    this.host.planningAuthority(by, release);
+    if (!delegated) this.host.planningAuthority(by, release);
     if (["shipped", "dropped"].includes(release.state)) throw new PreEffectToolRefusal("settled release is final");
-    if (by !== USER && (release.state === "frozen" || input.state === "frozen" || input.state === "shipped" || input.state === "dropped")) throw new PreEffectToolRefusal("freeze, ship, drop and frozen changes require a person");
+    if (!delegated && by !== USER && (release.state === "frozen" || input.state === "frozen" || input.state === "shipped" || input.state === "dropped")) throw new PreEffectToolRefusal("freeze, ship, drop and frozen changes require a person");
     if (input.state === "shipped" && this.d.board.list().some(task => task.release === release.id && !isClosedTaskState(task.state))) throw new PreEffectToolRefusal("every release task must be approved, cancelled, or moved out before ship");
     if (input.state === "active" && (release.train || (this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.board.releases().some(row => row.train && ["active", "frozen"].includes(row.state))) && this.d.board.releases().some(row => row.id !== release.id && ["active", "frozen"].includes(row.state))) throw new PreEffectToolRefusal("one open release train at a time");
     if (input.state === "frozen" && (release.train || (this.d.sdlc?.config().mode ?? "off") !== "off")) throw new PreEffectToolRefusal("use the resource-admitted release cut operation");
     if (input.state === "shipped" && release.train) {
       if (release.train.history.length >= RELEASE_TRAIN_HISTORY_LIMIT) throw new PreEffectToolRefusal("release train history full; ship needs one history slot, drop this train and create a replacement");
       const readiness = releaseTrainReadiness(release, this.d.board.list());
+      if (readiness.blockers.length && delegated) throw new PreEffectToolRefusal(`Release train is not ready. The person can inspect the scope with ahub sdlc train report ${release.id}.`);
       if (readiness.blockers.length) throw new PreEffectToolRefusal(`release ship blocked: ${readiness.blockers.join("; ")}`);
     }
     const { id, revision, ...patch } = input;
     if (!Object.keys(patch).length || Object.keys(patch).some(key => !["state", "plannedStart", "cut", "ship"].includes(key))) throw new PreEffectToolRefusal("unknown or empty release fields");
     const trained = release.train && input.state === "shipped" ? releaseTrainData({ ...release.train, history: [...release.train.history, { at: Date.now(), by, event: "shipped" }] }) : undefined;
+    if (delegated) this.instructedRelease(by, input);
     const updated = this.host.updateRelease(id, { ...patch, ...(trained ? { train: trained } : {}) }, revision);
     this.host.planningRecorded({ by, release: id, fields: Object.keys(patch), revision: updated.revision });
     return updated; // a failed readback may follow a durable release write

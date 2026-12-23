@@ -53,6 +53,7 @@ test("starts, holds and assignment require daemon conductor authority, never an 
 
 test("only exact restart, upgrade, recovery and unassign forms enter the conductor family", () => {
   const conductor: readonly [string, readonly string[]][] = [
+    ["release", ["list"]],
     ["restart", ["--yes"]], ["restart", ["--yes", "--json"]],
     ["upgrade", ["--yes", "--to", "not-validated-here"]], ["upgrade", ["--to", "0.18.1", "--yes", "--json"]],
     ["recovery", ["resume"]], ["recovery", ["resume", "op-1"]], ["recovery", ["--json", "abort", "op-1"]],
@@ -68,7 +69,7 @@ test("only exact restart, upgrade, recovery and unassign forms enter the conduct
     ["upgrade", ["--yes"]], ["upgrade", ["--to", "0.18.1"]], ["upgrade", ["--yes", "--to", "0.18.1", "--dry-run"]],
     ["recovery", ["resume", "op-1", "extra"]], ["recovery", ["abort", "--reason", "text"]], ["recovery", ["dispose", "op-1"]],
     ["recovery-run", ["op-1"]],
-    ["backlog", ["list"]], ["release", ["list"]], ["sdlc", ["costs"]], ["sdlc", ["metrics"]],
+    ["backlog", ["list"]], ["sdlc", ["costs"]], ["sdlc", ["metrics"]],
     ["task", ["handoff"]],
   ];
   for (const [command, args] of refused) expect(classifyPeerCommand(command, args)).toBe("console");
@@ -329,7 +330,7 @@ const allowedForms: readonly [string, readonly string[], PeerCommandAccess][] = 
   ["backlog", ["list", "--json", "--full", "--color=always"], "console"],
   ["backlog", ["add", "implement", "a title"], "console"],
   ["backlog", ["pull", "42"], "conductor"],
-  ["release", ["list"], "console"],
+  ["release", ["list"], "conductor"],
   ["release", ["show", "0.18.0"], "allowed"],
   ["release", ["new", "0.18.0", "goal", "1"], "console"],
   ["release", ["freeze", "0.18.0", "1"], "console"],
@@ -348,6 +349,7 @@ test("#812 AC1: every ahub help command has a class, so classification never thr
 
 
 test("#494 read forms keep planner reports and malformed/mutating neighbours closed", () => {
+  expect(classifyPeerCommand("release", ["list"])).toBe("conductor");
   for (const [command, args] of [
     ["queue", ["list", "--peer", "pi", "--json"]], ["roster", ["--json"]],
     ["settings", ["get", "research.enabled", "--json"]],
@@ -358,7 +360,7 @@ test("#494 read forms keep planner reports and malformed/mutating neighbours clo
     ["settings", ["get"]], ["settings", ["get", "x", "y"]], ["settings", ["list", "--now"]],
     ["sdlc", ["queue"]], ["sdlc", ["status", "1", "2"]],
     ["sdlc", ["costs"]], ["sdlc", ["metrics"]], ["release", ["show"]],
-    ["release", ["list"]], ["backlog", ["list"]],
+    ["release", ["list", "extra"]], ["release", ["list", "--unknown"]], ["backlog", ["list"]],
   ] as [string, string[]][]) expect(classifyPeerCommand(command, args)).toBe("console");
 });
 

@@ -56,7 +56,7 @@ export function liveTestRefusal(command: string, args: readonly string[], contex
   const sub = command === "recovery" ? recoveryAction(args) : args.find(arg => arg !== "--json");
   return ["task", "role", "goal", "deliverables", "source", "broker", "schedule", "intake"].includes(command)
     || (command === "room" && !["list", "status"].includes(sub ?? ""))
-    || (command === "backlog" && sub !== "list") || (command === "release" && !["list", "show"].includes(sub ?? ""))
+    || (command === "backlog" && sub !== "list") || (command === "release" && sub !== "show")
     || (command === "memory" && sub !== "graph")
     // #601: a campaign's draft, revise, approve and close are the person's verdicts; only `show` is a read. Without this an agent shell could run them as the person through `--live-test`.
     || (command === "study" && sub !== "show" && sub !== "experiments")
