@@ -238,12 +238,16 @@ function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
 }
 
 /** Approval is a fresh, read-only lookup. No packet building, reviewer launch or ledger write. */
-export function arevApproval(cwd: string, repo: string, head: string, pr: number): boolean {
+export function arevApproval(cwd: string, repo: string, head: string, pr: number, baseHead: string | undefined): boolean {
   try {
-    if (githubOriginRepository(cwd) !== repo.toLowerCase()) return false;
+    // An absent target would let resolveReviewRange fall back to the default branch.
+    if (!baseHead || githubOriginRepository(cwd) !== repo.toLowerCase()) return false;
     assertArevContract(CORE_CONTRACT);
     const read = gatedRecord(cwd, head, pr);
-    return read?.gate.ok === true && read.event.record.verdict === "approved";
+    if (!read?.gate.ok || read.event.record.verdict !== "approved") return false;
+    const range = resolveReviewRange(cwd, head, baseHead);
+    const subject = read.event.record.packet.subject;
+    return !("unavailable" in range) && range.mergeBase === (subject.mergeBase ?? subject.base);
   } catch { return false; }
 }
 
