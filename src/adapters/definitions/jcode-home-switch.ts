@@ -37,7 +37,6 @@ const peer = "jcode";
 export function createJcodeHomeSwitch(host: SwitchHost) {
   const { config, bus, stops, launches, cwd } = host;
   const own = jcodeOwnHome(), home = hubJcodeHomePath(hubHome(), idFor(projectRoot(cwd)));
-  let recheck = false;
   let reason: HomeReason | undefined, pending = false, running: Promise<void> | undefined;
   let ordinaryFailure = false;
   let waiting: { owner: JcodePeer; rollback: boolean; options: LaunchOptions } | undefined;
@@ -67,16 +66,26 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
     report("waiting for exit");
     schedule();
   }
-  function restore(failure: HomeReason = "start failed") {
-    host.publishHome(own, settleJcodeHome(cwd, home, own, false));
+  function restore(failure?: HomeReason) {
     pending = false;
+    try { host.publishHome(own, settleJcodeHome(cwd, home, own, false)); }
+    catch {
+      // A failed compare-and-write must not replace a person's edit or prevent recovery.
+      host.publishHome(own, own);
+      failure = "local config changed";
+    }
     report(failure);
   }
-  async function firstStart(launch: Start) {
+  function cancelOptOut() {
+    if (!pending || waiting || config.jcode_home_auto !== false) return false;
+    restore();
+    return true;
+  }
+  async function firstStart(launch: Start, options: LaunchOptions) {
     // An offline init can predate roster admission. The first owned launch is the
     // last point at which to pick up its marker, even if startup skipped setup.
-    if (!pending && config.jcode_home_auto !== false && sameJcodeHome(config.jcode_home, home))
-      pending = recheck = pendingJcodeHome(home);
+    if (!pending && sameJcodeHome(config.jcode_home, home)) pending = pendingJcodeHome(home);
+    cancelOptOut();
     if (!pending || host.unavailable(peer)) {
       const result = await launch();
       if (result.ok && ordinaryFailure) { ordinaryFailure = false; if (reason === "start failed") report(); }
@@ -85,15 +94,13 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
     const held = stops.has(peer);
     stops.add(peer);
     try {
-      // A marker left by an offline init may be older than the login it verified.
-      if (recheck) {
-        const readiness = await checkJcodeLogin(config, home);
-        if (host.unavailable(peer)) return { ok: false, error: "Jcode lifecycle changed during login check" };
-        recheck = false;
-        if (readiness !== "ready") {
-          restore(readiness);
-          return await launch();
-        }
+      // Even an in-process setup can predate the actual launch options.
+      const readiness = await checkJcodeLogin(config, home, cwd, options);
+      if (host.unavailable(peer)) return { ok: false, error: "Jcode lifecycle changed during login check" };
+      if (!pending || cancelOptOut()) return await launch();
+      if (readiness !== "ready") {
+        restore(readiness);
+        return await launch();
       }
       let result;
       try { result = await launch(); }
@@ -108,7 +115,7 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
         return result;
       }
       if (waiting || host.unavailable(peer)) return result;
-      restore();
+      restore("start failed");
       return await launch();
     } finally { if (!held && !waiting) release(); }
   }
@@ -123,14 +130,14 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
       waiting = undefined;
       try {
         if (held.rollback && !host.unavailable(peer)) {
-          restore();
+          restore("start failed");
           await host.launch(peer, held.options);
         } else { ordinaryFailure = !held.rollback; report("start failed"); }
       } catch { if (!waiting) report("start failed"); }
       finally { if (!waiting) release(); }
       return;
     }
-    if (!pending) return;
+    if (!pending || cancelOptOut()) return;
     const owner = launches.get(peer);
     if (!owner || owner.state === "offline") {
       // An in-progress launch may still be probing with the previous home pinned.
@@ -139,7 +146,7 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
       return;
     }
     const idle = () => {
-      if (!pending || waiting || host.stopping()) return false;
+      if (!pending || waiting || host.stopping() || cancelOptOut()) return false;
       if (owner.nativeFrontendAttached) { report("terminal attached"); return false; }
       if (host.unavailable(peer) || host.changing(peer) || stops.has(peer) || launches.get(peer) !== owner
         || bus.peers.get(peer) !== owner || bus.stateOf(peer) !== "idle" || bus.hasInFlight(peer)) {
@@ -150,6 +157,7 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
     if (!idle()) return;
     // A busy turn may have outlived the login or the installed executable.
     // Both homes need the same command and project entry, including rollback.
+    const options = selections(owner);
     const command = [...config.jcode_cmd];
     const commandChanged = () => command.length !== config.jcode_cmd.length || command.some((arg, i) => arg !== config.jcode_cmd[i]);
     let failure: HomeReason | undefined;
@@ -158,7 +166,7 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
       if (commandChanged()) failure = "command changed";
       else if (!version.ok) failure = "version refused";
       else {
-        const login = await checkJcodeLogin(config, home);
+        const login = await checkJcodeLogin(config, home, cwd, options);
         if (login !== "ready") failure = login;
       }
     } catch { failure = "check failed"; }
@@ -174,7 +182,6 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
       return;
     }
     // Synchronous with the final idle check. This also excludes native TUI requests until handoff.
-    const options = selections(owner);
     stops.add(peer);
     try {
       try { await owner.stop("switch Jcode home"); }
@@ -184,15 +191,17 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
     finally { if (!waiting) release(); }
   }
   async function prepare(installed: boolean) {
-    if (host.unavailable(peer, installed) || waiting || pending || config.jcode_home_auto === false) return;
+    if (host.unavailable(peer, installed) || waiting || cancelOptOut() || pending) return;
     if (sameJcodeHome(config.jcode_home, home)) {
-      pending = recheck = pendingJcodeHome(home);
+      pending = pendingJcodeHome(home);
+      cancelOptOut();
       return;
     }
     if (!jcodeHomeApplicable(config, process.env, installed)) return;
     const plan = planJcodeHomeInit({ cwd, stateDir: host.stateDir, bundle: host.bundle, hubHome: hubHome(), config, env: process.env, installed }).plan;
     if (!plan || plan.home !== home) return;
-    const result = await provisionJcodeHome(plan, config, join(dirname(host.bundle), "skills"));
+    const owner = launches.get(peer);
+    const result = await provisionJcodeHome(plan, config, join(dirname(host.bundle), "skills"), cwd, owner ? selections(owner) : {});
     if (host.unavailable(peer, installed) || !jcodeHomeApplicable(config, process.env, installed)) return;
     if (result !== "ready") { report(result); return; }
     stageJcodeHome(cwd, plan);
@@ -205,7 +214,7 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
     running ??= prepare(installed).catch(() => report("setup failed")).finally(() => { running = undefined; });
     return running;
   }
-  return { init, firstStart, retain, get reason() {
+  return { init, firstStart, retain, onReload() { if (!stops.has(peer)) cancelOptOut(); }, get reason() {
     return reason === "terminal attached" && launches.get(peer)?.state === "offline" ? "next launch" : reason;
   } };
 }

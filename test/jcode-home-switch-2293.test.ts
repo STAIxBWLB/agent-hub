@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configureJcodeMcp } from "../src/cli/jcode-mcp.ts";
@@ -11,7 +11,7 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { idFor } from "../src/hub/project-id.ts";
 import { hubJcodeHomePath } from "../src/adapters/definitions/native-cli-jcode-home.ts";
-import { jcodeHomeGuidance } from "../src/adapters/definitions/jcode-provision.ts";
+import { checkJcodeLogin, jcodeHomeGuidance } from "../src/adapters/definitions/jcode-provision.ts";
 import { JcodePeer } from "../src/adapters/jcode.ts";
 
 const cleanups: (() => unknown)[] = [];
@@ -23,7 +23,7 @@ async function until(ready: () => boolean, detail?: () => unknown) {
   expect(ready(), JSON.stringify(detail?.())).toBe(true);
 }
 
-async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boolean; tui?: boolean; ordinary?: boolean; staged?: boolean; offRoster?: boolean; files?: boolean } = {}) {
+async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boolean; tui?: boolean; ordinary?: boolean; staged?: boolean; offRoster?: boolean; files?: boolean; optOut?: boolean; relative?: boolean } = {}) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-home-switch-")));
   const cwd = join(dir, "project"), stateDir = join(cwd, ".agenthub/state"), own = join(dir, "personal"), hub = join(dir, "hub");
   const saved = { JCODE_HOME: process.env.JCODE_HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME };
@@ -49,7 +49,7 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
     writeFileSync(join(target, ".ahub-first-launch"), "unset");
     writeFileSync(local, JSON.stringify({ roster: { jcode: true }, jcode_home: target }));
   }
-  const wrapper = join(dir, "probe.ts");
+  const wrapper = join(cwd, "probe.ts");
   writeFileSync(wrapper, `
     import { existsSync, writeFileSync } from "node:fs";
     const pause = ${JSON.stringify(turn + ".pause")};
@@ -61,6 +61,7 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
       console.log(JSON.stringify({ semver: "99.0.0" }));
       process.exit(0);
     }
+    if (process.argv.includes("serve")) writeFileSync(${JSON.stringify(record + ".provider")}, process.argv[process.argv.indexOf("-p") + 1]);
     if (process.argv.includes("auth")) {
       console.log(JSON.stringify({ providers: existsSync(${JSON.stringify(login)}) ?
         [{id:"claude",status:"available",credential_source:"jcode-managed file",health:"CANARY-HEALTH"}] : [] }));
@@ -69,14 +70,14 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
     if (process.argv.includes("acp") && existsSync(${JSON.stringify(fail)}) && (process.env.JCODE_HOME === ${JSON.stringify(target)} || ${!!options.ordinary})) process.exit(2);
     await import(${JSON.stringify(join(import.meta.dir, "fakes/jcode-agent.ts"))});
   `);
-  const jcode_cmd = [process.execPath, wrapper, "--record", record, ...(options.busy ? ["--steer-file", turn] : []), ...(options.tui ? ["--save-native-session"] : [])];
+  const jcode_cmd = [process.execPath, options.relative ? "./probe.ts" : wrapper, "-p", "claude", "--record", record, ...(options.busy ? ["--steer-file", turn] : []), ...(options.tui ? ["--save-native-session"] : [])];
   const roster = { jcode: !options.offRoster }, jcode_home = options.staged ? target : own;
   if (options.files) {
     // The CLI normally has JCODE_HOME set before config.ts loads its defaults.
     const prior = fileDefaults.jcode_home;
     cleanups.push(() => { fileDefaults.jcode_home = prior; });
     fileDefaults.jcode_home = own;
-    writeFileSync(local, JSON.stringify({ jcode_cmd, roster, jcode_home }));
+    writeFileSync(local, JSON.stringify({ jcode_cmd, roster, jcode_home, ...(options.optOut && { jcode_home_auto: false }) }));
     writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ batch_ms: 0, memory: { enabled: false, native: false }, inference: { enabled: false }, mlx: { enabled: false }, pi: { enabled: false, auto_start: false } }));
     writeFileSync(join(cwd, ".agenthub/routing.toml"), readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8").replace(/^pi_backend = "mlx"$/gm, 'pi_backend = "dgx"'));
   }
@@ -88,14 +89,14 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
   const send = (text: string) => daemon.bus.publish(newEnvelope("user", text, { to: ["jcode"] }));
   const rows = () => existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
   const selected = () => JSON.parse(readFileSync(local, "utf8")).jcode_home;
-  const start = () => client.request({ t: "start", peer: "jcode", args: { mode: "headless", model: "fixture-alt", providerProfile: "fixture-profile" } }, 10000);
+  const start = (providerProfile?: string) => client.request({ t: "start", peer: "jcode", args: { mode: "headless", model: "fixture-alt", providerProfile } }, 10000);
   const launch = () => (daemon.bus.peers.get("jcode") as JcodePeer).recoveryMetadata().launch;
   const setup = () => client.request({ t: "jcode_home_init" }, 10000);
   const status = async () => (await client.request({ t: "status" })).status;
   if (options.loggedIn && !options.offRoster) await until(() => selected() === target);
   else if (!options.staged || !options.offRoster) await setup();
   const trace = () => [daemon.bus.stateOf("jcode"), daemon.bus.queued("jcode"), rows().map(r => [r.kind,r.method,r.home === target])];
-  return { cwd, local, launch, trace, fail, daemon, client, rows, own, target, selected, start, setup, status, send, turn, login, stateDir };
+  return { provider: () => readFileSync(record + ".provider", "utf8"), cwd, local, launch, trace, fail, daemon, client, rows, own, target, selected, start, setup, status, send, turn, login, stateDir };
 }
 
 test("#2293 startup switches after separate login, no private data in status or log", async () => {
@@ -199,7 +200,8 @@ for (const switching of [false, true]) for (const late of [true, false]) test(`#
     if (late) {
       confirmed = true;
       await until(() => f.rows().some(r => r.method === "session/prompt" && JSON.stringify(r.params).includes("delayed delivery")), f.trace);
-      expect(f.launch()).toMatchObject({ model: "fixture-alt", providerProfile: "fixture-profile" });
+      expect(f.launch()).toMatchObject({ model: "fixture-alt" });
+      expect(f.provider()).toBe("claude");
       expect(f.selected()).toBeUndefined();
       expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([switching ? f.own : f.target, f.own]);
       expect(f.rows().filter(r => r.method === "session/prompt" && JSON.stringify(r.params).includes("delayed delivery")).map(r => r.home)).toEqual([f.own]);
@@ -222,13 +224,14 @@ test("#2293 an offline init marker cannot authorize a first start after the sepa
   expect((await f.status()).jcodeHomeReason).toBe("login needed");
 });
 
-test("#2293 automatic idle switch keeps the launch model and profile without resuming the old session", async () => {
+test("#2293 automatic idle switch keeps the launch model and provider without resuming the old session", async () => {
   const f = await fixture();
   expect((await f.start()).ok).toBe(true);
   writeFileSync(f.login, "");
   expect((await f.setup()).ok).toBe(true);
   expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([f.own, f.target]);
-  expect(f.launch()).toMatchObject({ model: "fixture-alt", providerProfile: "fixture-profile" });
+  expect(f.launch()).toMatchObject({ model: "fixture-alt" });
+  expect(f.provider()).toBe("claude");
   expect(f.rows().some(r => r.method === "session/load")).toBe(false);
 });
 
@@ -390,4 +393,113 @@ test("#2293 a caller sees the failed target's unconfirmed exit", async () => {
     expect(result.error).toContain("exit is unconfirmed");
     expect(result.error).toContain("ahub status");
   } finally { JcodePeer.prototype.stop = original; }
+});
+
+test("#2293 T5 login follows launch, command and saved defaults in order", async () => {
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-provider-")));
+  cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const home = join(cwd, "separate");
+  mkdirSync(home);
+  writeFileSync(join(cwd, "probe.ts"), `
+    import { readFileSync } from "node:fs";
+    const id = readFileSync(process.env.JCODE_HOME + "/fixture-id", "utf8");
+    console.log(JSON.stringify({ providers: [{ id, status: "available", credential_source: "app config file" }] }));
+  `);
+  const check = (id: string, saved?: string, flags: string[] = [], launch = {}) => {
+    writeFileSync(join(home, "fixture-id"), id);
+    writeFileSync(join(home, "config.toml"), saved ? "[provider]\ndefault_provider=" + JSON.stringify(saved) : "");
+    return checkJcodeLogin({ ...DEFAULT_CONFIG, jcode_cmd: [process.execPath, "./probe.ts", ...flags] }, home, cwd, launch);
+  };
+  for (const [name, id] of [["claude-oauth", "claude"], ["anthropic", "claude"], ["claude-api", "anthropic-api"],
+    ["openai-oauth", "openai"], ["ai302", "302ai"], ["hugging-face", "huggingface"], ["moonshot-ai", "moonshotai"], ["together-ai", "togetherai"]] as const) {
+    expect(await check(id, name), name).toBe("ready");
+    expect(await check("kimi", name), name).toBe("login needed");
+    expect(await check(id, "private-profile", ["-p", name]), name).toBe("ready");
+  }
+  for (const flags of [["-p", "claude"], ["--provider", "claude"], ["--provider=claude"]]) {
+    expect(await check("claude", "private-profile", flags)).toBe("ready");
+    expect(await check("anthropic-api", "private-profile", flags)).toBe("login needed");
+    expect(await check("openai", "private-profile", flags)).toBe("login needed");
+    expect(await check("openai", "private-profile", flags, { provider: "openai" })).toBe("ready");
+  }
+  expect(await check("anthropic-api", "claude", ["-p", "claude-api"])).toBe("ready");
+  expect(await check("anthropic-api", "claude-oauth")).toBe("login needed");
+  expect(await check("kimi")).toBe("ready");
+  expect(await check("kimi", "auto")).toBe("ready");
+  expect(await check("kimi", "claude", ["-p", "auto"])).toBe("ready");
+  for (const flags of [[], ["--provider-profile", "claude"], ["--provider-profile=claude"], ["--provider", "unknown"]])
+    expect(await check("claude", "private-profile", flags)).toBe("provider not supported for automatic switching");
+});
+
+for (const staged of [false, true]) test("#2293 T5 a custom launch profile keeps the old home, staged=" + staged, async () => {
+  const f = await fixture({ loggedIn: staged });
+  writeFileSync(join(f.own, "config.toml"), '[providers.fixture-profile]\nmodel="CANARY-CUSTOM"');
+  expect((await f.start("fixture-profile")).ok).toBe(true);
+  if (!staged) { writeFileSync(f.login, ""); await f.setup(); }
+  expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([f.own]);
+  expect(f.launch()).toMatchObject({ providerProfile: "fixture-profile" });
+  expect(f.selected()).toBeUndefined();
+  const reason = (await f.status()).jcodeHomeReason;
+  expect(reason).toBe("provider not supported for automatic switching");
+  const guidance = jcodeHomeGuidance(f.cwd, reason);
+  expect(guidance).not.toContain("jcode login");
+  expect(guidance).toContain("jcode_cmd");
+  expect(guidance).toContain("jcode_home");
+  expect(JSON.stringify(await f.status())).not.toContain("CANARY-CUSTOM");
+});
+
+test("#2293 T5 a project-relative wrapper overrides a saved profile in setup and at idle", async () => {
+  const f = await fixture({ relative: true });
+  expect((await f.start()).ok).toBe(true);
+  writeFileSync(join(f.target, "config.toml"), '[provider]\ndefault_provider="private-profile"');
+  expect(await f.setup()).toMatchObject({ reason: "login needed" });
+  writeFileSync(f.login, "");
+  await f.setup();
+  expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([f.own, f.target]);
+});
+
+test("#2293 T5 opt-out cancels a staged home on restart before launch", async () => {
+  const f = await fixture({ staged: true, files: true, optOut: true });
+  expect((await f.start()).ok).toBe(true);
+  expect(f.selected()).toBeUndefined();
+  expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([f.own]);
+});
+
+test("#2293 T5 rollback survives a changed local selection", async () => {
+  const f = await fixture({ loggedIn: true, fail: true });
+  const edit = JSON.stringify({ jcode_home: join(f.cwd, "manual") });
+  writeFileSync(f.local, edit);
+  expect((await f.start()).ok).toBe(true);
+  expect(f.rows().filter(r => r.kind === "serve").at(-1).home).toBe(f.own);
+  expect(readFileSync(f.local, "utf8")).toBe(edit);
+  expect((await f.status()).jcodeHomeReason).toContain("config");
+});
+
+test("#2293 T5 linked config remedy names the link and plain alternative", async () => {
+  const f = await fixture();
+  symlinkSync(join(f.own, "config.toml"), join(f.target, "config.toml"));
+  await f.setup();
+  const guidance = jcodeHomeGuidance(f.cwd, (await f.status()).jcodeHomeReason);
+  expect(guidance).toContain("link");
+  expect(guidance).toContain("plain config.toml");
+});
+
+test("#2293 T5 opting out during a busy turn cancels the switch without stopping the owner", async () => {
+  const f = await fixture({ files: true, busy: true });
+  expect((await f.start()).ok).toBe(true);
+  const owner = f.daemon.bus.peers.get("jcode");
+  f.send("stay here");
+  await until(() => existsSync(f.turn + ".busy"));
+  writeFileSync(f.login, "");
+  await f.setup();
+  expect(f.selected()).toBe(f.target);
+  writeFileSync(f.local, JSON.stringify({ ...JSON.parse(readFileSync(f.local, "utf8")), jcode_home_auto: false }));
+  const reload = await f.client.request({ t: "settings_reload" });
+  if (reload.confirmation?.token) expect((await f.client.request({ t: "settings_reload", confirm: reload.confirmation.token })).ok).toBe(true);
+  expect(f.selected()).toBe(f.own);
+  expect(existsSync(join(f.target, ".ahub-first-launch"))).toBe(false);
+  writeFileSync(f.turn, "");
+  await until(() => f.daemon.bus.stateOf("jcode") === "idle", f.trace);
+  expect(f.daemon.bus.peers.get("jcode")).toBe(owner);
+  expect(f.rows().some(r => r.kind === "term")).toBe(false);
 });

@@ -88,6 +88,7 @@ interface DaemonConfigurationScope {
   turnFreeNow: boolean | undefined;
   turnLog: Turns | undefined;
   readonly writeStatus: () => void;
+  readonly onJcodeHomeReload: () => void;
 }
 
 export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
@@ -355,6 +356,7 @@ export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
       const failure = refusal ? `${fingerprint}:${refusal}` : undefined;
       if (failure && ports.lastReloadFailure !== failure) { try { ports.notify(`config retained: ${ports.retainedConfig.map(item => item.key).join(", ")}; run ahub settings reload`); } catch { ports.log("configuration retained notice unavailable"); } }
       ports.lastReloadFailure = failure;
+      ports.onJcodeHomeReload();
       ports.writeStatus();
       const applied = [...changes.filter(change => change.applies !== "restart").map(change => change.key), ...routingChanges.filter(key => configApply(key).applies !== "restart")];
       return { ok: true, applied, pendingRestart: ports.pendingRestart, rejected: prepared.rejected,

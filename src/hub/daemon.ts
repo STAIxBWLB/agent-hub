@@ -5966,7 +5966,7 @@ export async function startDaemon(opts: DaemonOptions) {
     if (adapter?.start.daemonPort === "owned-acp") {
       const launch = () => startOwnedAcp(adapter, peer, args, executionCwd, startCurrent,
         () => ({ tui: startMode(peer) === "tui", afterCrash: crashReported }));
-      return declarations[peer] || recoveryActive() ? launch() : homeSwitch.firstStart(launch);
+      return declarations[peer] || recoveryActive() ? launch() : homeSwitch.firstStart(launch, args);
     }
     if (adapter?.start.acpCommand) {
       return startBuiltinAcp(adapter, peer, args, executionCwd, startCurrent);
@@ -7018,6 +7018,7 @@ export async function startDaemon(opts: DaemonOptions) {
   });
 
   const configurationRuntime = createDaemonConfiguration({
+    onJcodeHomeReload: homeSwitch.onReload,
     get acceptedSources() { return acceptedSources; },
     set acceptedSources(value: ConfigSources) { acceptedSources = value; },
     get actionBudgets() { return actionBudgets; },

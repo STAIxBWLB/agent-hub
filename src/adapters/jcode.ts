@@ -204,15 +204,14 @@ export function jcodeVersionAsync(command: string[], cwd: string, timeoutMs = 10
 }
 
 /** Never return the native report: it may contain private provider details. */
-export async function jcodeHomeLogin(command: string[], home: string, provider?: string): Promise<"ready" | "login needed" | "check failed"> {
-  const text = await jcodeProbe(command, home, ["auth", "status", "--json"], {
+export async function jcodeHomeLogin(command: string[], home: string, cwd: string, id?: string): Promise<"ready" | "login needed" | "check failed"> {
+  const text = await jcodeProbe(command, cwd, ["auth", "status", "--json"], {
     PATH: process.env.PATH, HOME: home, JCODE_HOME: home, ...JCODE_OWNED_ENV,
   }, 10_000);
   if (!text) return "check failed";
   try {
     const { providers } = JSON.parse(text);
     if (!Array.isArray(providers)) return "check failed";
-    const id = provider === "openai-oauth" ? "openai" : provider;
     return providers.some(row => (!id || row?.id === id) && typeof row?.id === "string" && row.status === "available"
       && (row.credential_source === "jcode-managed file" || row.credential_source === "app config file")) ? "ready" : "login needed";
   } catch { return "check failed"; }

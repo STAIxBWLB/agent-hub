@@ -40,7 +40,9 @@ const remedies = {
   "instance conflict": "Choose separate, non-nested homes for the Jcode instances",
   "MCP drift": "Check the project mcp.json hub entry and jcode_mcp_allow",
   "skills unavailable": "Check the project skills directory and its permissions",
-  "provider config unavailable": "Check config.toml syntax, ownership and permissions in both homes",
+  "provider config unavailable": "Check config.toml syntax, ownership and permissions. Remove symbolic or hard links. A plain config.toml in the project home avoids reading the personal file",
+  "provider not supported for automatic switching": "Use a built-in provider in jcode_cmd without a provider profile, or set jcode_home manually",
+  "local config changed": "The previous home is active in memory. Check jcode_home and permissions in .agenthub/config.local.json before restarting",
   "setup failed": "Check project home permissions and the untracked .agenthub/config.local.json",
   "check failed": "Check the Jcode version and auth status in the project home",
   "start failed": "Check the Jcode version, provider profile and MCP store with ahub doctor",
@@ -59,7 +61,7 @@ export function homeNotice(reason: HomeReason, cwd: string, home: string) {
 }
 
 /** Prepare only the project-owned home. No credential-file test or inherited provider environment. */
-export async function provisionJcodeHome(plan: JcodeHomePlan, config: HubConfig, skills: string): Promise<"ready" | HomeReason> {
+export async function provisionJcodeHome(plan: JcodeHomePlan, config: HubConfig, skills: string, cwd: string, launch: LoginOptions = {}): Promise<"ready" | HomeReason> {
   const { home, own } = plan;
   let failure: HomeReason = "unsafe directory";
   try {
@@ -86,17 +88,66 @@ export async function provisionJcodeHome(plan: JcodeHomePlan, config: HubConfig,
       const lines = Object.entries(selection(join(own, "config.toml"))).map(([k, v]) => k + " = " + JSON.stringify(v));
       if (lines.length) writeFileSync(file, ["[provider]", ...lines, ""].join("\n"), { flag: "wx", mode: 0o600 });
     }
-    return await checkJcodeLogin(config, home);
+    return await checkJcodeLogin(config, home, cwd, launch);
   } catch { return failure; }
 }
 
-export async function checkJcodeLogin(config: HubConfig, home: string) {
-  let provider;
-  try { provider = selection(join(home, "config.toml")).default_provider; }
-  catch { return "provider config unavailable" as const; }
-  try {
-    return await jcodeHomeLogin(config.jcode_cmd, home, provider);
-  } catch { return "check failed" as const; }
+// Jcode 1.11.7 (632b29e76): ProviderChoice, as_arg_value and PROVIDER_CHOICE_LOGIN_PROVIDERS
+// in src/cli/provider_init.rs, matched to the status ids in jcode-provider-metadata/src/{catalog,muse}.rs.
+// First spelling is the status id, followed by CLI and saved aliases. See the T5 receipt for auth modes.
+const loginNames = [
+  ["jcode", "subscription", "jcode-subscription"],
+  // 632b29e76 src/cli/provider_init.rs:1473 and crates/jcode-base/src/provider/activation.rs:228
+  // pin "claude" in JCODE_RUNTIME_PROVIDER. crates/jcode-provider-core/src/auth_mode.rs:146,259
+  // resolves it to OAuth. Only Auto falls back to a key (jcode-provider-anthropic-runtime/src/lib.rs:998).
+  ["claude", "claude-subprocess", "claude-oauth", "anthropic", "anthropic-oauth"],
+  ["anthropic-api", "claude-api", "anthropic-key", "claude-key", "anthropic-api-key", "claude-api-key"],
+  ["openai", "openai-oauth"], ["openai-api", "openai-key", "openai-apikey", "openai-platform", "openai-api-key", "platform-openai"],
+  ["openrouter"], ["bedrock", "aws-bedrock", "aws_bedrock"], ["azure", "azure-openai", "azure_openai", "aoai"],
+  ["opencode", "opencode-zen", "zen"], ["opencode-go", "opencodego"], ["zai", "z.ai", "z-ai", "zai-coding", "zhipu"],
+  ["kimi", "kimi-code", "kimi-coding", "kimi-coding-plan", "kimi-for-coding", "moonshot-coding"],
+  ["302ai", "ai302", "302.ai"], ["baseten"], ["conifer", "conifer-api"], ["cortecs"],
+  ["comtegra", "cgc", "comtegra-gpu-cloud"], ["deepseek"], ["fpt", "fpt-ai", "fptcloud", "fpt-cloud"],
+  ["firmware"], ["huggingface", "hugging-face", "hf"], ["moonshotai", "moonshot-ai", "moonshot"],
+  ["nebius"], ["scaleway"], ["stackit"], ["groq"], ["mistral", "mistralai"], ["perplexity", "pplx"],
+  ["togetherai", "together", "together-ai"], ["deepinfra", "deep-infra"], ["fireworks", "fireworks-ai", "fireworks.ai"],
+  ["novita", "novita-ai", "novita.ai"], ["minimax", "minimax-ai", "minimaxi"], ["xai", "x.ai", "x-ai", "grok"],
+  ["grok-build"], ["nvidia-nim", "nvidia", "nim"], ["xiaomi-mimo", "xiaomi", "mimo", "xiaomi-mimo-api"],
+  ["meta-muse", "meta", "muse", "muse-spark", "meta-model-api", "meta-ai"], ["muse-subscription", "muse-sub"],
+  ["celeris", "celeris-ai", "celeris1", "celeris-1"], ["venice", "venice-ai", "veniceai", "venice.ai"],
+  ["yolo-auto"], ["lmstudio", "lm-studio"], ["ollama"], ["chutes"], ["cerebras", "cerebrascode", "cerberascode"],
+  ["belvedir", "belvedir.ai", "belvedir-ai"], ["orcarouter", "orca-router"],
+  ["alibaba-coding-plan", "bailian", "aliyun-bailian", "coding-plan", "alibaba-coding"],
+  ["openai-compatible", "openai_compatible", "compat", "custom"], ["cursor"], ["copilot"], ["gemini", "gemini-code-assist"],
+  ["gemini-api", "gemini-key", "gemini-apikey", "google-ai-studio", "ai-studio"], ["antigravity"],
+];
+
+type LoginOptions = { provider?: string; providerProfile?: string };
+function requiredLogin(config: HubConfig, launch: LoginOptions, saved?: string): string | undefined | null {
+  if (launch.providerProfile || (!launch.provider && config.jcode_provider_profile)) return null;
+  let name = launch.provider;
+  if (!name) {
+    const args = config.jcode_cmd;
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i]!;
+      if (arg === "--") break;
+      if (arg === "--provider-profile" || arg.startsWith("--provider-profile=")) return null;
+      if (arg === "-p" || arg === "--provider") name = args[++i] ?? "";
+      else if (arg.startsWith("--provider=")) name = arg.slice("--provider=".length);
+    }
+  }
+  const selected = name ?? saved;
+  if (selected === undefined || selected === "auto") return undefined;
+  return loginNames.find(names => names.includes(selected))?.[0] ?? null;
+}
+
+export async function checkJcodeLogin(config: HubConfig, home: string, cwd: string, launch: LoginOptions = {}): Promise<"ready" | HomeReason> {
+  let id;
+  try { id = requiredLogin(config, launch, selection(join(home, "config.toml")).default_provider); }
+  catch { return "provider config unavailable"; }
+  if (id === null) return "provider not supported for automatic switching";
+  try { return await jcodeHomeLogin(config.jcode_cmd, home, cwd, id); }
+  catch { return "check failed"; }
 }
 
 // A pending first launch can outlive init. Never accept a pathname from a marker as a rollback target.

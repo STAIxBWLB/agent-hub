@@ -151,7 +151,7 @@ export async function run(context: CommandContext) {
             process.exitCode = 1;
           } finally { hub.close(); }
         } else {
-          const result = await provisionJcodeHome(homeInit.plan, current, join(cliDir, "..", "..", "plugins", "agent-hub", "skills"));
+          const result = await provisionJcodeHome(homeInit.plan, current, join(cliDir, "..", "..", "plugins", "agent-hub", "skills"), cwd);
           if (result === "ready") {
             try { stageJcodeHome(cwd, homeInit.plan); context.printOutput([[{ text: terminalText(`jcode_home now points at ${home}`) }]], false); }
             catch (error) { warn((error as Error).message); process.exitCode = 1; }

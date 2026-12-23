@@ -22,7 +22,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Pi 1.11.0 is verified for the model-free extension load, RPC session identity and managed tool receipt path (Refs #888).
 - `ahub projects move --confirm` now names which input changed when it refuses a stale preview (registration, database contents, database files, or marker files), and the preview token carries a short digest of each class. A token from an earlier preview still works. Pi approval tests keep an answered approval alive for the product window, so a slow runner no longer expires it (Refs #2446).
 - The usage roll-up's dedupe-table copy now checks hub.db's schema before it opens its own writer, so a database written by a newer build is refused with the usual message instead of being written to. It closes that connection once the swap is done. A repeated copy failure is logged once until the message changes or the copy succeeds. The README now says that a case-only difference in a repository name keeps the same identity (Refs #2448).
-- Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. A launch that served a terminal waits for the next owned start (Refs #2293).
+- Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).
 - The daily CLI compatibility check retries publication up to twice if main moves before the first write. If main keeps moving, the run updates the tracking issue and reports the failure (Refs #2466).
 
 ## 0.69.0
