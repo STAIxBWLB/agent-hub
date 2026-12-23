@@ -69,11 +69,13 @@ const GRANTED_COMMAND_LIMIT_MS = 15_000;
 async function runGranted(command: string, cwd: string, limitMs = GRANTED_COMMAND_LIMIT_MS) {
   const child = Bun.spawn(["/bin/sh", "-c", command], { cwd, env: { ...process.env, GIT_DIR: "/fixture-poison", RIPGREP_CONFIG_PATH: "/fixture-poison" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const started = performance.now();
-  let killed = false;
-  const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, limitMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The kill takes the shell, but a grandchild can keep the pipes open, so the reads are raced against the timer instead of waited for.
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`granted command killed by its ${limitMs} ms timeout after ${Math.round(performance.now() - started)} ms (exit 137): ${command}`)); }, limitMs);
+  });
   try {
-    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    if (killed) throw new Error(`granted command killed by its ${limitMs} ms timeout after ${Math.round(performance.now() - started)} ms (exit ${code}): ${command}`);
+    const [stdout, stderr, code] = await Promise.race([Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]), timedOut]);
     return { stdout, stderr, code };
   } finally { clearTimeout(timer); }
 }
