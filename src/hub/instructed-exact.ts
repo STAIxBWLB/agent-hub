@@ -1,3 +1,4 @@
+import { GOAL_STATES, type GoalState } from "@staix/agent-mem";
 import { stampTargets } from "./specs-stamp-targets.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseModelCommand } from "../cli/model.ts";
@@ -27,7 +28,7 @@ export function instructedMode(value: unknown): "off" | "exact" | "intent" {
   throw new Error("instructed.mode must be off, exact or intent");
 }
 
-export interface ExactForm { release?: ReleaseInstruction; argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; importApply?: true; study?: { id: string; revision: number } }
+export interface ExactForm { goal?: GoalOperation; release?: ReleaseInstruction; argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; importApply?: true; study?: { id: string; revision: number } }
 
 /** Typed operands shared by classification and host-only dispatch. Screen cancellation text before admission. */
 export function instructedTaskOperation(argv: readonly string[]) {
@@ -129,9 +130,54 @@ function releaseInstruction(sub: string, tail: string[]): ReleaseInstruction | u
 }
 
 /** Closed, syntax-checked forms only. New and unclassified forms never inherit authority. */
+export type GoalOperation =
+  | { op: "new"; title: string; milestones: string[]; dependencies: string[] }
+  | { op: "link"; id: string; task: number }
+  | { op: "state"; id: string; state: GoalState }
+  | { op: "done" | "take"; id: string };
+
+function instructedGoalOperation(sub: string, words: string[]): GoalOperation | undefined {
+  const reference = (word?: string) => /^(?:goal:)?[0-9a-f]{6,32}$/.test(word ?? "") ? word!.replace(/^goal:/, "") : undefined;
+  if (sub === "new") {
+    const title: string[] = [], milestones: string[] = [], dependencies: string[] = [];
+    let part = title;
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      if (word === "--depends" || word === "--milestone") {
+        if (!part.length) return;
+        if (part !== title) milestones.push(part.join(" "));
+        if (word === "--depends") {
+          const id = reference(words[++i]);
+          if (!id || dependencies.includes(id)) return;
+          dependencies.push(id);
+          part = title;
+        } else part = [];
+      } else {
+        if (!word.trim() || word.startsWith("-") || (part === title && dependencies.length)) return;
+        part.push(word);
+      }
+    }
+    if (!part.length) return;
+    if (part !== title) milestones.push(part.join(" "));
+    if (milestones.length > 32) return;
+    return { op: "new", title: title.join(" "), milestones, dependencies };
+  }
+  const id = reference(words[0]);
+  if (!id) return;
+  if ((sub === "done" || sub === "take") && words.length === 1) return { op: sub, id };
+  if (words.length !== 2) return;
+  const value = words[1]!;
+  if (sub === "link" && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value))) return { op: sub, id, task: Number(value) };
+  if (sub === "state" && GOAL_STATES.includes(value as GoalState)) return { op: sub, id, state: value as GoalState };
+}
+
 export function exactForm(argv: readonly string[]): ExactForm | undefined {
   if (argv.some(word => word === "--as-user" || word.startsWith("--as-user=") || word === "--project" || word.startsWith("--project=") || word === "--live-test")) return;
   const [command, sub, ...tail] = argv;
+  if (command === "goal" && sub) {
+    const goal = instructedGoalOperation(sub, tail);
+    return goal ? { argv: [...argv], screen: true, goal, ...(goal.op === "link" ? { taskId: goal.task } : {}) } : undefined;
+  }
   if (command === "release" && sub) {
     const release = releaseInstruction(sub, tail);
     return release ? { argv: [...argv], screen: true, release } : undefined;

@@ -19,6 +19,7 @@ import type { ActionMeta } from "@staix/agent-console/contract";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ControlMessage, DaemonScope, GuidanceProbeRequestContext } from "./scope.ts";
+import { linkBoardGoal } from "./goal-messages.ts";
 import { publicReleaseRow } from "./instructed-release.ts";
 
 function publicReleaseShow(scope: DaemonScope, input: Record<string, any>) {
@@ -403,9 +404,7 @@ export function goalLink(scope: DaemonScope, m: ControlMessage): void {
   if (c.role !== "console" && c.role !== "tools") return void reply({ t: msg.t, ok: false, error: "goal_link is a console command" });
     try {
       if (c.role === "tools") scope.admitOperational(sock, "goal link");
-      const text = scope.tasks.linkGoal(c.role === "console" ? USER : c.peer!, msg.task, msg.goal);
-      const linked = scope.board.get(Number(msg.task));
-      if (linked?.state === "in_progress" && !scope.tasks.isPii(linked)) scope.renewLeases(linked); // already being worked on: hold it now
+      const text = linkBoardGoal(scope, c.role === "console" ? USER : c.peer!, msg.task, msg.goal);
       return void reply({ t: msg.t, ok: true, text });
     }
     catch (e) { return void reply({ t: msg.t, ...scope.operationalFailure(e) }); }
