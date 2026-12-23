@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Exact task assignments and removals accept flags before the task ID again. Escalation refusals now explain when the person must use a terminal, and help clarifies when planner assignment needs an exact command (#2443).
 - Task history now names the configured conductor and its instruction receipt when it assigns or removes a role or escalates work. Use an exact command to name a planner or escalate a task in the managed session (#2252).
 - Releases include a standalone `ahub` executable for macOS arm64 and Linux x64. Its embedded runtime runs the CLI, daemon and MCP server without Bun on PATH. Project restart verifies and reuses the recorded executable (Refs #2385).
 - The usage roll-up's dedupe table now stores each key once, which halves its footprint (about 50% of its table and index pages on 148,000 synthetic keys, measured by `scripts/benchmarks/rollup-seen-layout.ts`). An existing database is converted a slice per roll-up pass without waiting on a busy lock and swapped atomically. The old table stays authoritative until the swap, so an older release on the same database still counts replays once and its reset restarts the copy. A converted database is not copied again. The freed pages are reusable inside `hub.db`, not returned to the filesystem (#2373).
@@ -12,6 +13,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Recording the same GitHub repository with different capitalization keeps the existing spec acceptance and PR evidence. Build entry also recognizes previously stored mixed-case acceptances (#2411).
 - `ahub status` (verbose and `--json`) now shows a Jcode peer's recovery readiness before a restart: a read-only prediction from the same refusal the recovery planner applies, so a connected, locally trusted Jcode reads `blocked` at any version and never gains a recovery claim through trust. It names distinct next steps for a crash and for a planned restart, and shows no session id, path or work. `docs/operations.md` documents the manual handoff and the outstanding native proof under #1143 (hub task 1621, Refs #2272).
 - Pi 1.11.0 is verified for the model-free extension load, RPC session identity and managed tool receipt path (Refs #888).
+- `ahub projects move --confirm` now names which input changed when it refuses a stale preview (registration, database contents, database files, or marker files), and the preview token carries a short digest of each class. A token from an earlier preview still works. Pi approval tests keep an answered approval alive for the product window, so a slow runner no longer expires it (Refs #2446).
 - The usage roll-up's dedupe-table copy now checks hub.db's schema before it opens its own writer, so a database written by a newer build is refused with the usual message instead of being written to. It closes that connection once the swap is done. A repeated copy failure is logged once per distinct message. The README now says that a case-only difference in a repository name keeps the same identity (Refs #2448).
 
 ## 0.69.0

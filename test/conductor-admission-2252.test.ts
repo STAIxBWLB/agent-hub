@@ -17,6 +17,7 @@ import { appendRecords, readStores, taskRecords } from "../src/hub/research.ts";
 import type { StampedEvent } from "../src/hub/events.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
+import { activeReviewStop, HOST_REVIEW_CONTROL } from "../src/hub/review-stop.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 import { BacklogReadyPeer } from "./helpers/backlog-ready.ts";
@@ -373,6 +374,42 @@ for (const parked of [false, true]) {
       expect(result.ok).toBe(false);
       expect(f.board.get(f.id)).toEqual(before);
       expect(result.error).toContain(parked ? "ahub sdlc accept 1 --issue 7" : "hub_sdlc_record");
+      expect(f.board.outcomes("implement", 0)).toHaveLength(0);
+    } finally { f.close(); }
+  });
+}
+
+test("#2443 a conductor cannot release a rounds hold and the refusal directs the person to a terminal", async () => {
+  const f = await assignmentFixture("run task escalate 1");
+  try {
+    const head = "a".repeat(40);
+    f.board.update(f.id, "codex", "accepted", { state: "in_progress" });
+    const filed = f.board.update(f.id, "codex", "done", { state: "in_review", refs: { commit: head } });
+    const stop = { task: f.id, created: filed.created, head, round: 4 };
+    const before = f.board.update(f.id, "arev", "changes_requested", { state: "changes_requested" }, undefined, {},
+      filed.history.length, undefined, undefined, { authority: HOST_REVIEW_CONTROL, stop });
+    const result = await f.execute();
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("ahub task escalate 1");
+    expect(result.error).toContain("terminal");
+    expect((await f.execute()).ok).toBe(false);
+    expect(f.board.get(f.id)).toEqual(before);
+    expect(activeReviewStop(f.board.get(f.id)!)).toEqual(stop);
+  } finally { f.close(); }
+});
+
+for (const conductor of ["other", "absent"]) {
+  test(`#2443 exact escalation with conductor ${conductor} gives a terminal command without writing`, async () => {
+    const f = await assignmentFixture("run task escalate 1");
+    try {
+      f.state.roles.claude.length = 0;
+      if (conductor === "other") f.state.roles.codex.push("conductor");
+      const before = f.board.get(f.id);
+      const result = await f.execute();
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain("ahub task escalate 1");
+      expect(result.error).toContain("terminal");
+      expect(f.board.get(f.id)).toEqual(before);
       expect(f.board.outcomes("implement", 0)).toHaveLength(0);
     } finally { f.close(); }
   });

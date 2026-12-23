@@ -32,8 +32,9 @@ export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: strin
 /** Typed operands shared by classification and host-only dispatch. Screen cancellation text before admission. */
 export function instructedTaskOperation(argv: readonly string[]) {
   const [command, sub, id, slot, verdict] = argv;
-  if (command !== "task" || !id || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return;
+  if (command !== "task") return;
   if (sub === "assign" || sub === "unassign") return assignmentOperation(sub, argv.slice(2));
+  if (!id || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return;
   if (sub === "escalate" && argv.length === 3) return { op: "escalate", taskId: Number(id) } as const;
   if (sub === "label" && argv.length === 4) {
     const label = LABELS.find(value => value === slot);

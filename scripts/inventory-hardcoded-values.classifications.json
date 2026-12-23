@@ -2630,6 +2630,7 @@
   "src/hub/progress.ts:spinning:inline:turns.size >= 8=8#0": "contract",
   "src/hub/progress.ts:validTurn:inline:turn.trim().slice=120#0": "safety floor",
   "src/hub/project-id.ts:idFor:inline:createHash(sha256).update(root).digest(hex).slice=24#0": "contract",
+  "src/hub/project-move.ts:CLASS_DIGEST_HEX:constant:CLASS_DIGEST_HEX=6#0": "contract",
   "src/hub/project-runtime-state.ts:TRUST_GIT_MS:constant:TRUST_GIT_MS=2000#0": "operational",
   "src/hub/project-runtime-state.ts:attempt:inline:attempt=0#0": "operational",
   "src/hub/project-runtime-state.ts:executableMetadata:inline:mode > 0o777=0o777#0": "safety floor",

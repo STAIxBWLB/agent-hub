@@ -1,6 +1,19 @@
 import { expect, test } from "bun:test";
 import { parseExactInstruction } from "../src/hub/instructed-exact.ts";
 
+for (const [op, flags, tail] of [["assign", ["--role", "reviewer"], ["kimi"]], ["unassign", ["--revision", "4"], []]] as const) {
+  test(`#2443 exact ${op} flags can precede the task id without relaxing operand checks`, async () => {
+    const { exactForm, instructedTaskOperation } = await import("../src/hub/instructed-exact.ts");
+    const argv = ["task", op, ...flags, "7", ...tail];
+    expect(exactForm(argv)).toEqual({ argv, taskId: 7 });
+    expect(instructedTaskOperation(argv)).toEqual(instructedTaskOperation(["task", op, "7", ...tail, ...flags]));
+    for (const id of ["0", "07", "7x", "9007199254740992"]) expect(exactForm(["task", op, ...flags, id, ...tail])).toBeUndefined();
+    expect(exactForm([...argv, ...flags])).toBeUndefined();
+    expect(exactForm([...argv, "--unknown", "4"])).toBeUndefined();
+    expect(instructedTaskOperation(["other", ...argv.slice(1)])).toBeUndefined();
+  });
+}
+
 test("exact instructions require run and never interpret shell syntax", () => {
   expect(parseExactInstruction("run task assign 1055 jcode")).toEqual(["task", "assign", "1055", "jcode"]);
   expect(parseExactInstruction("  run   task assign 1055 jcode  ")).toEqual(["task", "assign", "1055", "jcode"]);

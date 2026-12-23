@@ -89,6 +89,46 @@ test("project move refuses live hubs, unsettled deliveries, duplicate roots and 
   } finally { f.close(); }
 });
 
+// #2446: a confirmation that finds the plan changed names the input class that moved, so a failure on a loaded runner can be diagnosed from its message.
+test("a changed project move names the input class that moved; a real change is still refused, and an unchanged plan still applies (#2446)", () => {
+  const refusal = (f: ReturnType<typeof fixture>, token: string) => {
+    try { applyProjectMove(f.registry, f.old.id, f.newRoot, undefined, token); } catch (error) { return (error as Error).message; }
+    return "applied";
+  };
+  const cases: { change: (f: ReturnType<typeof fixture>) => void; names: string[]; absent: string[] }[] = [
+    { change: f => writeFileSync(join(f.state, "project.json"), JSON.stringify({ root: f.old.root, projectId: f.old.id, note: "edited" })), names: ["marker files"], absent: ["database", "registration"] },
+    { change: f => withDatabase(f.peerDb, db => db.run("PRAGMA user_version = 7")), names: ["database files"], absent: ["database contents", "marker", "registration"] },
+    { change: f => withDatabase(f.db, db => db.run("INSERT INTO deliveries VALUES (?, 'delivered')", [f.old.id])), names: ["database contents"], absent: ["marker", "registration"] },
+    { change: f => expect(f.registry.claim(f.peer.id, "earlier-instance", 4_194_301)).toBe(true), names: ["registration"], absent: ["database", "marker"] },
+  ];
+  for (const { change, names, absent } of cases) {
+    const f = fixture();
+    try {
+      const preview = previewProjectMove(f.registry, f.old.id, f.newRoot);
+      change(f);
+      const message = refusal(f, preview.fingerprint);
+      expect(message).toContain("project move changed");
+      expect(message).toContain("run a new preview");
+      for (const name of names) expect(message).toContain(name);
+      for (const name of absent) expect(message).not.toContain(name);
+      expect(f.registry.get(f.old.id)).toBeDefined();                                  // nothing was applied
+    } finally { f.close(); }
+  }
+  // A token issued before the class digests (timestamp and whole-plan digest) applies when nothing changed, and is refused, without class names, when something did.
+  const bareOf = (fingerprint: string) => fingerprint.split(".").slice(0, 3).join(".");
+  const unchanged = fixture();
+  try {
+    const preview = previewProjectMove(unchanged.registry, unchanged.old.id, unchanged.newRoot);
+    expect(refusal(unchanged, bareOf(preview.fingerprint))).toBe("applied");
+  } finally { unchanged.close(); }
+  const older = fixture();
+  try {
+    const preview = previewProjectMove(older.registry, older.old.id, older.newRoot);
+    withDatabase(older.db, db => db.run("INSERT INTO deliveries VALUES (?, 'delivered')", [older.old.id]));
+    expect(refusal(older, bareOf(preview.fingerprint))).toBe("project move changed; run a new preview");
+  } finally { older.close(); }
+});
+
 test("project move rolls back database rewrites before surfacing an apply failure", () => {
   const f = fixture();
   try {
