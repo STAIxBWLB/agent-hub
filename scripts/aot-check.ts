@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { text } from "node:stream/consumers";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { Board } from "../src/hub/board.ts";
@@ -181,8 +181,6 @@ await import(${JSON.stringify(fake)});
 `, { mode: 0o700 });
 }
 
-const readFileExists = (file: string) => existsSync(file);
-
 async function fixture(dir: string, cli: string[], compiled: boolean, compiledCaller?: string) {
   const home = join(dir, "home"), project = join(dir, "project"), tmp = join(dir, "tmp");
   for (const directory of [home, project, tmp]) mkdirSync(directory, { recursive: true });
@@ -251,8 +249,11 @@ async function fixture(dir: string, cli: string[], compiled: boolean, compiledCa
       command([...cli, "roster", "add", "jcode", "--yes"], project, env); // the preflight text is advice here: no jcode is installed
       const file = join(project, JCODE_MCP_FILE);
       // The start that follows the write may fail without a real jcode; only the project file is judged.
-      const launched = command([compiledCaller, "jcode", "--mode", "headless"], project, env);
-      if (!readFileExists(file)) throw new Error(`the compiled executable wrote no jcode entry (exit ${launched.code}): ${launched.err}${launched.out}`);
+      // Negative control: the fixture PATH has no Bun, so the compiled executable refuses and writes nothing.
+      const refused = command([compiledCaller, "jcode", "--mode", "headless"], project, env);
+      if (existsSync(file) || refused.code === 0 || !refused.err.includes("Bun was not found")) throw new Error("the compiled executable did not refuse a package daemon without Bun: " + refused.err);
+      const launched = command([compiledCaller, "jcode", "--mode", "headless"], project, { ...env, PATH: `${dirname(process.execPath)}:${env.PATH}` });
+      if (!existsSync(file)) throw new Error(`the compiled executable wrote no jcode entry (exit ${launched.code}): ${launched.err}${launched.out}`);
       const written = JSON.parse(readFileSync(file, "utf8")).mcpServers?.[JCODE_MCP_NAME] ?? JSON.parse(readFileSync(file, "utf8")).servers?.[JCODE_MCP_NAME];
       if (written?.command !== "bun" || written.args?.[0] !== "run" || String(written.args?.[1]).includes("$bunfs"))
         throw new Error("the compiled executable wrote a non-package entry for a package daemon: " + JSON.stringify(written));
