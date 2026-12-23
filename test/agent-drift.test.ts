@@ -7,7 +7,7 @@ import { agentVersions, agentVersionsAsync, type AgentVersionRow } from "../src/
 import { paint } from "../src/cli/console-state.ts";
 import { renderStatus, statusAttention } from "../src/cli/output.ts";
 import { COMPAT, assessVersion, hubPinnedVerified, trustFile, writeTrust, type CompatId } from "../src/adapters/compat.ts";
-import { driftedAgents, noticeDrift, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
+import { driftCardOf, driftCards, driftedAgents, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -599,4 +599,210 @@ test("hubPinnedVerified clears stale Pi drift without extra probes, and removing
     if (prevHome === undefined) delete process.env.AGENTHUB_HOME; else process.env.AGENTHUB_HOME = prevHome;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---- #2466 T5: one backlog card per upstream CLI ----
+const KIMI_IDS = ["kimi-review", "kimi-tui", "kimi-capabilities", "kimi-acp"] as const;
+
+test("#2466 two or four ids of one CLI are one card naming each id, version, state and receipt, from closed values only", () => {
+  const cards = driftCards(driftedAgents([...KIMI_IDS.map(id => row(id, "refused", "2.10.2")), row("jcode", "in-line", "9.9.9")]));
+  expect(cards.map(card => card.cli)).toEqual(["jcode", "kimi"]);
+  const kimi = cards.find(card => card.cli === "kimi")!;
+  expect(kimi.title).toBe("Agent CLI drift: kimi 2.10.2");
+  expect(kimi.detail.split("\n").slice(0, 2)).toEqual(["Agent drift key: kimi", "Agent drift versions: kimi-acp=2.10.2,kimi-capabilities=2.10.2,kimi-review=2.10.2,kimi-tui=2.10.2"]);
+  for (const id of KIMI_IDS) expect(kimi.detail).toContain(`- ${id} 2.10.2 refused; last receipt ${COMPAT[id].receipt}`);
+  expect(kimi.detail).toContain("issue #888");
+  // A version with a control character, a newline or a path never becomes a row, so it never reaches the card.
+  const hostile = driftCards(driftedAgents([row("jcode", "refused", "9.9.9\n/Users/me/.ssh"), row("pi", "refused", "../../etc/passwd"), row("qwen", "refused", "1.0.0")]));
+  expect(hostile.map(card => card.cli)).toEqual(["qwen"]);
+  expect(JSON.stringify(hostile)).not.toMatch(/\/Users|etc\/passwd|\\n\/|ssh/);
+});
+
+async function cardDaemon(initial: AgentVersionRow[], options: { planner?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-card-"));
+  const stateDir = join(dir, ".agenthub/state");
+  mkdirSync(stateDir, { recursive: true });
+  const state = { rows: initial, probes: 0 };
+  const start = () => startDaemon({
+    cwd: dir, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    config: { ...DEFAULT_CONFIG, roles: options.planner === false ? {} : { claude: ["planner"] }, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false } },
+    agentDrift: async () => { state.probes++; return state.rows; }, agentDriftEveryMs: 60,
+  });
+  const attach = async () => {
+    const planner = await ControlClient.connect(stateDir, { role: "peer", peer: "claude" });
+    planner.onPush = (message) => {
+      if (message.t !== "deliver") return;
+      void (async () => {
+        await planner.request({ t: "delivery_receipt", deliveryId: message.deliveryId, generation: message.generation, state: "accepted" });
+        await planner.request({ t: "delivery_complete", deliveryId: message.deliveryId, generation: message.generation });
+      })();
+    };
+    return planner;
+  };
+  const read = <T>(use: (board: Board) => T): T => { const board = new Board(join(stateDir, "hub.db")); try { return use(board); } finally { board.close(); } };
+  const cards = (cli?: string) => read(board => board.list().flatMap(task => { const card = driftCardOf(task); return card && (!cli || card.cli === cli) ? [{ id: task.id, state: task.state, versions: card.versions, by: task.history.at(-1)?.by, task }] : []; }));
+  const sweeps = async (more = 3) => { const before = state.probes; await until(() => state.probes >= before + more, "sweeps"); };
+  return { dir, stateDir, state, start, attach, read, cards, sweeps, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test("#2466 AC8 two drifted ids of one CLI file one card, a restart files no second, and a newer version supersedes an untouched card", async () => {
+  const f = await cardDaemon([row("kimi-review", "refused", "2.10.2"), row("kimi-acp", "refused", "2.10.2"), row("agy", "verified", COMPAT.agy.verified[0]!)]);
+  let daemon = await f.start(), planner = await f.attach();
+  try {
+    await until(() => f.cards("kimi").length === 1, "one card for two ids");
+    await f.sweeps();
+    expect(f.cards("kimi")).toHaveLength(1);
+    expect(f.cards("kimi")[0]!.versions).toBe("kimi-acp=2.10.2,kimi-review=2.10.2");
+    expect(f.cards("kimi")[0]!.task).toMatchObject({ class: "plan", state: "backlog", owner: null });          // unaccepted: nothing started, assigned or accepted
+    planner.close(); await daemon.stop();
+    daemon = await f.start(); planner = await f.attach(); await f.sweeps();
+    expect(f.cards("kimi")).toHaveLength(1);                                                                  // a restart files no second card
+    f.state.rows = [row("kimi-review", "refused", "2.10.3"), row("kimi-acp", "refused", "2.10.3")];
+    await until(() => f.cards("kimi").length === 2, "the newer version's card");
+    await until(() => f.cards("kimi").filter(card => card.state === "cancelled").length === 1, "the old untouched card is withdrawn");
+    const open = f.cards("kimi").filter(card => card.state === "backlog");
+    expect(open).toHaveLength(1); expect(open[0]!.versions).toBe("kimi-acp=2.10.3,kimi-review=2.10.3");
+    expect(f.cards("kimi").find(card => card.state === "cancelled")!.by).toBe("hub");
+  } finally { planner.close(); await daemon.stop(); f.done(); }
+});
+
+test("#2466 AC8 a started card is left alone and blocks a second one, and a verified or uninstalled CLI withdraws only an untouched card", async () => {
+  const f = await cardDaemon([row("kimi-review", "refused", "2.10.2"), row("jcode", "in-line", "9.9.9")]);
+  const daemon = await f.start(), planner = await f.attach();
+  try {
+    await until(() => f.cards().length === 2, "a card per CLI");
+    const jcode = f.cards("jcode")[0]!.id;
+    // The planner reserves the kimi card: it is theirs now.
+    const kimi = f.cards("kimi")[0]!.id;
+    f.read(board => board.update(kimi, "claude", "reserved", { reserved: "claude" }, "taking it"));
+    f.state.rows = [row("kimi-review", "refused", "2.10.3")];                  // jcode is gone (uninstalled); kimi has a newer version
+    await until(() => f.cards("jcode")[0]!.state === "cancelled", "the untouched jcode card is withdrawn");
+    await f.sweeps();
+    expect(f.cards("jcode").map(card => card.id)).toEqual([jcode]);
+    expect(f.cards("kimi")).toHaveLength(1);                                    // started: not updated, not duplicated
+    expect(f.cards("kimi")[0]!).toMatchObject({ id: kimi, state: "backlog", versions: "kimi-review=2.10.2" });
+    f.state.rows = [row("kimi-review", "verified", "2.10.3")];                  // verified: no drift, yet the started card stays
+    await f.sweeps();
+    expect(f.cards("kimi")[0]!.state).toBe("backlog");
+  } finally { planner.close(); await daemon.stop(); f.done(); }
+});
+
+test("#2466 a card the person cancelled is not filed again for the same versions, only for a newer one; a withdrawn one may return", async () => {
+  const f = await cardDaemon([row("jcode", "in-line", "9.9.9")]);
+  const daemon = await f.start(), planner = await f.attach();
+  try {
+    await until(() => f.cards("jcode").length === 1, "the card");
+    const [first] = f.cards("jcode");
+    f.read(board => board.update(first!.id, "user", "cancelled", { state: "cancelled", reserved: null, cancelled: { reason: "not now", flowRevision: first!.task.history.length + 1 } }, "not now", {}, first!.task.history.length));
+    await f.sweeps(4);
+    expect(f.cards("jcode")).toHaveLength(1);                                   // same versions: not asked again
+    f.state.rows = [row("jcode", "in-line", "9.9.10")];
+    await until(() => f.cards("jcode").length === 2, "a newer version files again");
+    // The hub's own withdrawal (the CLI vanished) does not block a later card for the same versions.
+    f.state.rows = [];
+    await until(() => f.cards("jcode").every(card => card.state === "cancelled"), "withdrawn");
+    f.state.rows = [row("jcode", "in-line", "9.9.10")];
+    await until(() => f.cards("jcode").filter(card => card.state === "backlog").length === 1, "returned after a hub withdrawal");
+  } finally { planner.close(); await daemon.stop(); f.done(); }
+});
+
+test("#2466 with no rostered planner nothing is filed, and a hostile or private card text is never filed", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-sync-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {} });
+    const drift = driftedAgents([row("jcode", "in-line", "9.9.9"), ...KIMI_IDS.map(id => row(id, "refused", "2.10.2"))]);
+    expect(await tasks.syncAgentDriftCards(drift, false)).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list()).toEqual([]);
+    const result = await tasks.syncAgentDriftCards(drift, true);
+    expect(result.filed).toHaveLength(2); expect(result.withdrawn).toEqual([]);
+    expect(await tasks.syncAgentDriftCards(drift, true)).toEqual({ filed: [], withdrawn: [] });         // the key lines are the marker: a repeat files nothing
+    for (const task of board.list()) { expect(task).toMatchObject({ class: "plan", state: "backlog", owner: null, reviewer: null }); expect(task.detail).not.toMatch(/\/Users|\/tmp|ghp_/); }
+    // With no planner the untouched cards are still withdrawn once the CLI is gone, and nothing new is filed.
+    expect((await tasks.syncAgentDriftCards([], false)).withdrawn).toHaveLength(2);
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2466 a CLI whose version cannot be read keeps its card: nothing is filed, updated or withdrawn on a guess, until a sweep can judge it", async () => {
+  expect([...unsettledClis([row("jcode", "unknown", undefined), row("kimi-review", "unknown", undefined, null), row("pi", "refused", "bad version\nx"), row("qwen", "verified", COMPAT.qwen.verified[0]!)])]).toEqual(["jcode", "pi"]);
+  const f = await cardDaemon([row("jcode", "in-line", "9.9.9")]);
+  const daemon = await f.start(), planner = await f.attach();
+  try {
+    await until(() => f.cards("jcode").length === 1, "the card");
+    const first = f.cards("jcode")[0]!.id;
+    f.state.rows = [row("jcode", "unknown", undefined)];                      // installed, version unreadable
+    await f.sweeps(4);
+    expect(f.cards("jcode").map(card => [card.id, card.state])).toEqual([[first, "backlog"]]);
+    f.state.rows = [row("jcode", "verified", COMPAT.jcode.verified[0]!)];     // now readable and verified: the untouched card is withdrawn
+    await until(() => f.cards("jcode")[0]!.state === "cancelled", "withdrawn once judged");
+  } finally { planner.close(); await daemon.stop(); f.done(); }
+});
+
+test("#2466 the card sync obeys the host holds: sweep, recovery and storage holds file and withdraw nothing", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-hold-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    let hold = false;
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => hold });
+    const drift = driftedAgents([row("jcode", "in-line", "9.9.9")]);
+    hold = true;
+    expect(await tasks.syncAgentDriftCards(drift, true)).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list()).toEqual([]);
+    hold = false;
+    expect((await tasks.syncAgentDriftCards(drift, true)).filed).toHaveLength(1);
+    hold = true;
+    expect(await tasks.syncAgentDriftCards([], true)).toEqual({ filed: [], withdrawn: [] });                // a hold also keeps an untouched card from being withdrawn
+    expect(board.list()[0]!.state).toBe("backlog");
+    hold = false;
+    expect((await tasks.syncAgentDriftCards([], true)).withdrawn).toHaveLength(1);
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2466 a hold that begins between the loop check and the write files nothing, and one unreadable id of four keeps the kimi card as it is", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-hold2-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    let calls = 0, flipAt = Infinity;
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => ++calls >= flipAt });
+    const four = [row("kimi-review", "refused", "2.10.2"), row("kimi-acp", "refused", "2.10.2"), row("kimi-tui", "refused", "2.10.2"), row("kimi-capabilities", "refused", "2.10.2")];
+    flipAt = calls + 3;                                                        // start check, loop check, then the check just before the write
+    expect(await tasks.syncAgentDriftCards(driftedAgents(four), true)).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list()).toEqual([]);
+    flipAt = Infinity;
+    const filed = (await tasks.syncAgentDriftCards(driftedAgents(four), true)).filed;
+    expect(filed).toHaveLength(1);
+    const unreadable = [...four.slice(0, -1), row(four[four.length - 1]!.id, "unknown", undefined)];
+    const unsettled = unsettledClis(unreadable);
+    expect([...unsettled]).toEqual(["kimi"]);
+    expect(await tasks.syncAgentDriftCards(driftedAgents(unreadable), true, unsettled)).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list().map(task => [task.id, task.state])).toEqual([[filed[0]!, "backlog"]]);
+    const only = [row("jcode", "unknown", undefined)];                         // a failed probe of the only id
+    expect(await tasks.syncAgentDriftCards([], true, unsettledClis([...only, ...unreadable]))).toEqual({ filed: [], withdrawn: [] });
+    expect(board.list()[0]!.state).toBe("backlog");
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2466 a hold that begins during the cancel's awaited screen leaves the untouched card in the backlog, and answered versions withdraw a stale card", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-hold3-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    let held = false;
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => held });
+    const a = driftedAgents([row("jcode", "in-line", "9.9.9")]), b = driftedAgents([row("jcode", "in-line", "9.9.10")]);
+    const first = (await tasks.syncAgentDriftCards(a, true)).filed[0]!;
+    held = true;
+    await expect(tasks.cancel(first, "hub", { reason: "test" })).rejects.toThrow(/held/);
+    expect(board.list().find(task => task.id === first)!.state).toBe("backlog");
+    held = false;
+    await tasks.cancel(first, "user", { reason: "answered by a person" });        // a person closes A
+    const second = (await tasks.syncAgentDriftCards(b, true)).filed[0]!;          // B is filed for the newer version
+    expect(board.list().find(task => task.id === second)!.state).toBe("backlog");
+    const back = await tasks.syncAgentDriftCards(a, true);                         // back to A, which was answered: B is stale
+    expect(back.filed).toEqual([]); expect(back.withdrawn).toEqual([second]);
+    expect(board.list().find(task => task.id === second)!.state).toBe("cancelled");
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
 });

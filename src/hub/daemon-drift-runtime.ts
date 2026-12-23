@@ -1,7 +1,7 @@
 import { MERGE_READBACK_INTERVAL_MS } from "./sdlc-merge.ts";
 import { COMPAT, configuredCommands, hubPinnedVerified, isCompatId, type CompatId, type CompatPolicy } from "../adapters/compat.ts";
 import { agentVersionsAsync } from "../cli/agents.ts";
-import { driftedAgents, noticeDrift, withCurrentTrust, type DriftedAgent } from "./agent-drift.ts";
+import { driftedAgents, noticeDrift, unsettledClis, withCurrentTrust, type DriftedAgent } from "./agent-drift.ts";
 import { type Board } from "./board.ts";
 import { HUB } from "./envelope.ts";
 import { conductorPeer } from "./conductor.ts";
@@ -66,6 +66,9 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
       probedPins.clear();
       for (const { id, executable } of rows) if (executable && pinned.has(id)) probedPins.set(id, executable);
       offerAgentDrift();
+      // #2466 T5: one backlog card per upstream CLI beside the notice, from the same current rows and only through Tasks. A failure leaves the notice and the next sweep tries again.
+      try { await scope.tasks.syncAgentDriftCards(currentAgentDrift(), scope.plannerPeers().some(peer => scope.bus.isRostered(peer)), unsettledClis(rows)); }
+      catch { scope.log("agent CLI drift card sync failed; the notice is unchanged and the next sweep tries again, or run ahub agents"); }
       scope.writeStatus();
     } catch { scope.log("agent CLI drift sweep failed; run ahub agents"); } finally { agentDriftRunning = false; }
   };
