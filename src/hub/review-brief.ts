@@ -4,6 +4,7 @@ import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
 import { renderLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 import type { LeanReview } from "./lean-review.ts";
+import { looksSecret } from "@staix/agent-mem";
 import { CORE_CONTRACT, buildPacket, coverageGap as coreCoverageGap } from "@staix/agent-review/core";
 import { assertArevContract } from "./arev-range.ts";
 import { packetHasPrivatePath, recordHubReview, type HubReviewRecord, type LedgerOutcome } from "./review-ledger.ts";
@@ -138,6 +139,13 @@ export function resolveReviewRange(cwd: string, head: unknown, base?: string): R
  * ponytail: the packet builds every file patch in memory (one git call per reviewable file, 8 MiB total), which the local
  * classification did not; a core export that lists the files without patches is the upgrade if brief latency shows it.
  */
+// AREV 0.25 checks the literal branch name, but validPrBaseRef is not a core export.
+function validTargetBranch(cwd: string, name: string): boolean {
+  if (name.startsWith("-") || name.startsWith("@{-") || /[\p{Cc}\p{Cf}]/u.test(name) || looksSecret(name)) return false;
+  const checked = git(cwd, ["check-ref-format", "--branch", name]);
+  return checked.status === 0 && checked.stdout.replace(/\r?\n$/, "") === name;
+}
+
 // AREV checks a named PR against origin/<branch>. Preserve the historical packet
 // identity on the default branch, whose name was never part of the packet.
 function packetBaseRef(cwd: string, name: string): string | undefined {
@@ -152,11 +160,11 @@ interface BriefOptions { target?: HubReviewRecord["target"]; private?: boolean; 
 
 export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy, options: BriefOptions = {}): ReviewBrief | { unavailable: string } {
   const target = options.target === "default" ? undefined : options.target;
-  if (target === null || target && !/^[a-f0-9]{40}$/.test(target.baseHead)) return { unavailable: "PR target is unknown. Refresh the task with ahub sdlc status <id>" };
+  if (target === null || target && (!target.baseRef || !/^[a-f0-9]{40}$/.test(target.baseHead))) return { unavailable: "PR target is unknown. Refresh the task with ahub sdlc status <id>" };
   const range = resolveReviewRange(cwd, head, target?.baseHead);
   if ("unavailable" in range) return range;
   const { commit, from, baseHead, mergeBase } = range;
-  if (target?.baseRef && git(cwd, ["check-ref-format", `refs/remotes/origin/${target.baseRef}`]).status !== 0)
+  if (target?.baseRef && !validTargetBranch(cwd, target.baseRef))
     return { unavailable: "invalid PR target branch. Correct the PR base branch on GitHub, then refresh with ahub sdlc status <id>" };
   const baseRef = target?.baseRef && packetBaseRef(cwd, target.baseRef);
   if (target) {

@@ -135,6 +135,16 @@ test("#2461 an invalid target names the branch correction and refresh", () => {
   });
 });
 
+for (const baseRef of ["-topic", "topic/token=" + "x".repeat(12)]) {
+  test("#2461 a full Git ref rejected by AREV cannot supply a brief for " + baseRef.split("=")[0], () => {
+    const { dir, head, git } = fixture();
+    const baseHead = git("rev-parse", "origin/main");
+    git("update-ref", "refs/remotes/origin/" + baseRef, baseHead);
+    const brief = buildReviewBrief(dir, head, policy, { pr: 42, target: { baseHead, baseRef } });
+    expect(brief).toMatchObject({ unavailable: expect.stringContaining("invalid PR target branch") });
+  });
+}
+
 test("#2461 a stacked review brief pins the reported target and its tracked branch", () => {
   const { dir, head, git } = fixture();
   const baseHead = git("rev-parse", "origin/main");

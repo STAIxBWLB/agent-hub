@@ -511,6 +511,20 @@ test("#2461 lifecycle off records the linked verdict against the default branch"
   });
 });
 
+test("#2461 a matching default commit cannot replace a missing PR branch name", async () => {
+  const f = await approvalFixture(true);
+  f.state.decision = "APPROVED";
+  f.state.baseRefName = "";
+  await f.status();
+  const task = f.task();
+  const brief = buildReviewBrief(f.dir, f.head, { privatePath: () => false, nameable: () => true },
+    { pr: task.sdlc!.pr, target: f.tasks.reviewTarget(task) });
+  expect((await f.approve()).state).toBe("approved");
+  expect(readLedger(f.dir).some(event => event.type === "record")).toBe(false);
+  expect(brief).toMatchObject({ unavailable: expect.stringContaining("PR target is unknown") });
+  expect(f.notices.join(" ")).toContain("PR target is unknown");
+});
+
 test("#2461 a hub verdict preserves AREV approval for a stacked PR", async () => {
   const f = await approvalFixture(true);
   f.state.policy = "arev";
