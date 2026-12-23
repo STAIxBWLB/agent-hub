@@ -4718,6 +4718,16 @@ receipt. The receipt excludes raw native stdout/stderr and private prefix paths.
 No PR is created by T1. The [T1b producer report](verification/2026-11-07-compat-receipt-producers-1248.md) maps the promoted Kimi and Qwen modules to their original receipts. Publisher integration is T2. The [Jcode reconstruction](verification/2026-11-07-jcode-receipt-reconstruction-1248.md) retains its failed native control legs and unverified Mac qualification.
 
 
+### Local account and desktop checks (#2473 E5)
+
+`bun scripts/compat-local.ts <id> <exact-version> --out <new-absolute-folder> [--yes]` runs the checks that need a person's account or desktop, one id and one exact version per run. The ids are `codex-review` (one model call), `kimi-tui` (one model call) and `qwen-dual` (one model call). `agy` and `orca-cli` keep their state outside HOME, in the desktop app's own support folder, so the script refuses them and says why instead of acting on the person's real sign-in.
+
+It is off by default. The person turns it on with `{"compat_local": {"enabled": true}}` in the machine-local `.agenthub/config.local.json`; a committed config cannot (`compat_local.enabled` is machine-local), an agent shell is refused, and nothing schedules it. It never changes `scripts/compat-receipt.ts`, which still requires a disposable runner.
+
+Without `--yes` it only prints what the run needs: the account, the number of model calls and where its own home is. The home is `~/.agenthub-compat-local/<id>` (or `AGENTHUB_LOCAL_CHECK_HOME`); it is never your own CLI home, and the script refuses a home that is or sits inside one. Sign in once under that home (run the CLI with `HOME` and its state variable, for example `CODEX_HOME`, pointed at it), run the check again with `--yes`, and delete the folder with `rm -r` to forget the sign-in. The exact version is installed with the same exact-install helper as the receipt harness, into a temporary prefix.
+
+The local receipt `local-receipt.json` in the new `--out` folder holds the id, the version, each step's status, a closed cause and an exit code. It holds no output of the CLI, no account name and no path. It changes no `COMPAT` row and records no trust: it is local evidence the person may cite, nothing more. Exit codes: 0 passed, 1 failed, 2 refused, 3 not started.
+
 ## Upgrade and crash recovery
 
 
