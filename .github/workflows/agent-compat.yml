@@ -142,6 +142,7 @@ jobs:
         run: |
           args=(--watch watch-input/watch.json --summaries receipt-input --out prepared --source-base "$SOURCE_BASE_SHA" --date "$(date -u +%F)")
           if [ "$COMPAT_DRY" = true ]; then args+=(--dry-run); fi
+          if [ "$GITHUB_JOB" = prepare2 ] || [ "$GITHUB_JOB" = prepare3 ]; then args+=(--retry); fi
           node --experimental-strip-types scripts/compat-prepare.ts "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: prepared_files

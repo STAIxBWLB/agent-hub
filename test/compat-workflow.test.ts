@@ -64,6 +64,8 @@ test("#2466 exactly two retries repeat read-only preparation and consume only th
     const prepare = jobs["prepare" + attempt]!, publish = jobs["publish" + attempt]!;
     expect(prepare.permissions).toEqual({ contents: "read" });
     expect(prepare.steps).toEqual(jobs.prepare!.steps);
+    expect(prepare.steps.find(step => step.run?.includes("scripts/compat-prepare.ts"))?.run)
+      .toContain('if [ "$GITHUB_JOB" = prepare2 ] || [ "$GITHUB_JOB" = prepare3 ]; then args+=(--retry); fi');
     expect(JSON.stringify(prepare)).toContain((attempt === 2 ? "publish" : "publish2") + ".outputs.retry");
     expect(publish.permissions).toEqual(jobs.publish!.permissions);
     expect(publish.steps).toEqual(jobs.publish!.steps);

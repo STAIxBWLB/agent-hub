@@ -4581,7 +4581,10 @@ dispatch succeed.
 
 If main advances before the first write, the workflow prepares a new bundle from
 the latest main and the same watch and receipt artifacts. It retries at most
-twice. If all three attempts see a moving base, the workflow updates the
+twice. Each retry validates the original batch before skipping exact versions
+already verified on the new main. The run summary lists those versions and the
+tracker still updates even if no PR remains to publish.
+If all three attempts see a moving base, the workflow updates the
 [tracking issue](https://github.com/STAIxBWLB/agent-hub/issues/888) from the watch
 report alone and fails with `main-moved`. Once a write has been attempted, even
 a Git blob upload, the workflow stops on a base change and lists any PRs already
