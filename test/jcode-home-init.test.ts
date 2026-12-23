@@ -293,3 +293,26 @@ test("#2293 model variants are preserved and an unsupported model cannot block t
     expect(JSON.parse(readFileSync(join(f.project, ".agenthub/config.local.json"), "utf8")).jcode_home).toBe(f.home);
   }
 });
+
+test("#2293 init accepts the selected provider's home-local API key login without an OAuth store", () => {
+  const f = fixture(); stageJcode(f.project);
+  writeFileSync(join(f.own, "config.toml"), '[provider]\ndefault_provider="cerebras"\n');
+  const before = f.digest(f.own);
+  expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+  const local = join(f.project, ".agenthub", "config.local.json");
+  const report = (id: string, status: string, source: string) => {
+    writeFileSync(join(f.home, "report"), JSON.stringify({ providers: [
+      { id, status, auth_kind: "API key", credential_source: source, health: "CANARY-REPORT" },
+    ] }));
+    const result = f.run(["init", "--yes"]);
+    expect(result.exitCode).toBe(0);
+    expect(text(result)).not.toContain("CANARY");
+    return JSON.parse(readFileSync(local, "utf8")).jcode_home;
+  };
+  expect(report("openai", "available", "app config file")).toBeUndefined();
+  expect(report("cerebras", "not_configured", "app config file")).toBeUndefined();
+  expect(report("cerebras", "available", "environment variable")).toBeUndefined();
+  expect(report("cerebras", "available", "app config file")).toBe(f.home);
+  expect(existsSync(join(f.home, "auth.json"))).toBe(false);
+  expect(f.digest(f.own)).toBe(before);
+});

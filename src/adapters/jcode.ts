@@ -214,7 +214,7 @@ export async function jcodeHomeLogin(command: string[], home: string, provider?:
     if (!Array.isArray(providers)) return "check failed";
     const id = provider === "openai-oauth" ? "openai" : provider;
     return providers.some(row => (!id || row?.id === id) && typeof row?.id === "string" && row.status === "available"
-      && row.credential_source === "jcode-managed file") ? "ready" : "login needed";
+      && (row.credential_source === "jcode-managed file" || row.credential_source === "app config file")) ? "ready" : "login needed";
   } catch { return "check failed"; }
 }
 
