@@ -169,9 +169,11 @@ export async function runCompatReceipt(input: { id: string; version: string; out
           for (const leg of members) legs[entry.legs.indexOf(leg)] = proof(status, cause, leg.id, leg.requiredForAdmission, diagnostic);
         };
         if (!ownedStopConfirmed || survivorDetected || controller.signal.aborted) { fail("cancelled", undefined, "not-run"); return; }
+        // `bounded` returns at the group's deadline while the proof may still be tearing down its commands, so the next wave waits for the proof itself to settle (#2466).
+        let running: Promise<unknown> | undefined;
         try {
-          const results = await bounded(controller.signal, plan.groupMs, signal => (ports.proofs ?? runManifestProofs)({ ...context, limits: { ...limits, legMs: plan.groupMs }, signal, artifact: artifact!,
-            ...(groups.length > 1 ? { group: group.name } : {}), entry: { ...entry, legs: members } }));
+          const results = await bounded(controller.signal, plan.groupMs, signal => (running = (ports.proofs ?? runManifestProofs)({ ...context, limits: { ...limits, legMs: plan.groupMs }, signal, artifact: artifact!,
+            ...(groups.length > 1 ? { group: group.name } : {}), entry: { ...entry, legs: members } })));
           const settled = new Map<string, LegResult>();
           for (const leg of members) {
             if (!Object.hasOwn(results, leg.id)) continue;
@@ -187,7 +189,7 @@ export async function runCompatReceipt(input: { id: string; version: string; out
           const cause = error instanceof ReceiptError ? error.causeCode : "proof-failed";
           if (cause === "cleanup") ownedStopConfirmed = false;
           fail(cause, error instanceof ReceiptError ? error.diagnostic ?? (cause === "timeout" ? { phase: "worker", errorClass: "timeout" } : { phase: "worker", errorClass: "proof-error" }) : { phase: "worker", errorClass: "proof-error" });
-        }
+        } finally { await Promise.allSettled([running]); }
       };
       // Waves of at most `parallel` groups; a wave starts only when the one before left no owned process behind.
       for (let at = 0; at < groups.length; at += plan.parallel) await Promise.all(groups.slice(at, at + plan.parallel).map(settle));

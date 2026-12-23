@@ -316,3 +316,17 @@ test("#2466 a group that leaves an owned process behind stops later groups from 
   expect(started).toHaveLength(1);
   expect(summary.legs.filter(leg => leg.status === "not-run").every(leg => leg.cause === "cancelled")).toBe(true);
 });
+
+test("#2466 the next group does not start until a timed-out group's proof has finished tearing down", async () => {
+  const events: string[] = [];
+  const { summary } = await groupedRun(async context => {
+    events.push(`start:${context.group}`);
+    if (context.group === "write") {
+      await stall(context.signal).catch(async () => { await Bun.sleep(300); events.push("write-torn-down"); throw new ReceiptError("timeout"); });
+    }
+    return Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "pass" as const, cause: "ok" as const }]));
+  });
+  expect(events).toEqual(["start:write", "write-torn-down", "start:wrapper"]);          // the second wave begins after the first group's teardown, not at its deadline
+  expect(summary.legs.find(leg => leg.id === "write-allow")).toMatchObject({ status: "fail", cause: "timeout" });
+  expect(summary.legs.find(leg => leg.id === "wrapper-cwd")).toMatchObject({ status: "pass", cause: "ok" });
+});
