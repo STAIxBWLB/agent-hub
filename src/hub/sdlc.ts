@@ -531,7 +531,7 @@ export function sdlcStatus(config: SdlcConfig, receipt: SdlcReceipt | undefined,
     } else if (evidence.review !== "approved") {
       if (!evidence.reviewAbsent) blockers.push("GitHub review decision unavailable. Check PR access and refresh the review evidence");
       else if (config.githubReview !== "arev") blockers.push("GitHub review approval missing. Request approval from a non-author account or configure github_review = \"arev\" in .agenthub/sdlc.toml");
-      else if (!arevApproved) blockers.push("GitHub review approval missing. Obtain a non-author approval or an approved AREV record with a passing gate for this PR, head and current merge base. If the target commit is unavailable, fetch the target branch in the owner's checkout and refresh status. If the merge base changed, request a new AREV review of the current range");
+      else if (!arevApproved) blockers.push("GitHub review approval missing. Obtain a non-author approval or an approved AREV record with a passing gate for this PR, head and current merge base. If the target commit is unavailable, fetch the target branch in the owner's checkout and refresh status. If the merge base changed, request a new AREV review of the current range at a new head SHA. If rebasing changes nothing, push an additional commit and submit that head for review");
     }
     if (evidence.pendingReviews !== 0) blockers.push("review requests pending or unknown");
     if (evidence.unresolved !== 0) blockers.push("review threads unresolved or unknown");

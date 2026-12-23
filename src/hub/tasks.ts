@@ -5859,6 +5859,14 @@ export class Tasks {
     return { ...report, accepted: !!acceptance, earlierPushes: "unknown" as const,
       ...(observation && observation.repo === task.sdlc?.repo && observation.pr === task.sdlc?.pr ? { revisionsAfterFirstObservedPush: Math.max(0, (revision ?? 0) - observation.revision) } : {}) };
   }
+  reviewTarget(task: Task, head = task.refs.commit): HubReviewRecord["target"] {
+    if (!task.sdlc?.pr) return undefined;
+    if (this.isPii(task)) return null;
+    if ((this.d.sdlc?.config().mode ?? "off") === "off") return "default";
+    const read = this.planReads.get(task.id);
+    if (!read || read.identity !== this.planReadIdentity(task) || read.evidence.head !== head || !read.evidence.baseHead) return null;
+    return { baseHead: read.evidence.baseHead, baseRef: read.evidence.base };
+  }
   private capturePlanRead(task: Task, evidence: PrEvidence | undefined): void {
     if ((this.d.sdlc?.config().mode ?? "off") === "off" || !evidence || this.isPii(task) || !task.sdlc?.repo || !task.sdlc.pr) return;
     if (this.planReads.size >= 256 && !this.planReads.has(task.id)) this.planReads.delete(this.planReads.keys().next().value!);
@@ -5959,6 +5967,7 @@ export class Tasks {
     const evalResult = task.sdlc && !this.isPii(task) ? await readEvalFor(config, evidence, task.sdlc.repo, read) : undefined;
     const current = valid();
     if (this.planIdentity(current) !== this.planIdentity(task) || current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed during lifecycle readback");
+    if (refresh && !evidence) this.planReads.delete(current.id);
     this.capturePlanRead(current, evidence);
     return this.displayLifecycle(current, sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
       config.mode !== "off" ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, integrity, evalResult, this.securityView(current, evidence), this.readbackView(current, edit),
@@ -6036,6 +6045,7 @@ export class Tasks {
     if (config.mode === "enforce" && (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || current.state !== task.state)) throw new PreEffectToolRefusal(`task #${task.id}: changed during lifecycle readback; retry on current work`);
     // Advise may continue on the current task, but evidence from its previous link cannot admit that task's review.
     if (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || current.state !== task.state || this.isPii(current) !== this.isPii(task)) return;
+    if (!evidence) this.planReads.delete(current.id);
     this.capturePlanRead(current, evidence);
     const planReport = this.planReport(current, evidence);
     const status = sdlcStatus(config, receipt, evidence, this.workflowView(current), undefined, this.isPii(current) ? [] : findings ?? this.reviewFindingSets(current), current.refs.commit, planReport, integrity, evalResult, this.securityView(current, evidence, transition === "approval" ? securityPass : undefined),
@@ -7731,7 +7741,7 @@ export class Tasks {
     let findingGuard: ((task: Task) => void) | undefined;
     // #520: what the coverage was checked against, pinned through every await: the commit and the lifecycle receipt (the
     // inherited reviewedHead lives there).
-    let covered: { commit: string | undefined; receipt: string } | undefined;
+    let covered: { commit: string | undefined; receipt: string; target?: string; head: string } | undefined;
     let ledgerCoverageGap: string[] | undefined;
     const list = (paths: string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", ..." : ""}`;
     const refuseCoverageGap = (gap: string[]): never => {
@@ -7753,6 +7763,7 @@ export class Tasks {
       if (withdrawalRevision !== undefined && t.history.length !== withdrawalRevision) throw new PreEffectToolRefusal(`task #${t.id}: approval changed during withdrawal`);
       if (reviewRound !== undefined && this.reviewRequestRevision(t) !== reviewRound) throw new PreEffectToolRefusal(`task #${t.id}: review request changed during the verdict; review the new head`);
       if (covered && (t.refs.commit !== covered.commit || JSON.stringify(t.sdlc ?? null) !== covered.receipt)) throw new PreEffectToolRefusal(`task #${t.id}'s commit or lifecycle receipt changed during the verdict: review the new head`);
+      if (covered?.target && covered.target !== JSON.stringify(this.reviewTarget(t, covered.head))) throw new PreEffectToolRefusal(`PR target changed during the verdict. Run ahub review brief ${t.id} and check coverage again.`);
       if (!arevVerdict) this.mine(t, by, "reviewer", true);
       else if (this.isPii(t) || this.reviewHead(t) !== arevVerdict.head) throw new PreEffectToolRefusal(`Review head or privacy changed. Check hub_task_show {id: ${t.id}} before retrying.`);
       if (verdict !== "approved" && verdict !== "changes_requested") throw new PreEffectToolRefusal('verdict must be "approved" or "changes_requested"');
@@ -7850,7 +7861,7 @@ export class Tasks {
         const effective = typeof head === "string" ? head : t.sdlc?.reviewedHead;
         if (effective !== undefined && effective !== brief.head && enforce) throw new PreEffectToolRefusal(`coverage: the verdict ${typeof head === "string" ? "names" : "inherits"} head ${effective}, but the review brief is for ${brief.head} (the commit under review)`);
         // The commit and the lifecycle receipt are pinned for a rejection too: the coverage it records is checked against them.
-        covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null) };
+        covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null), head: brief.head, target: JSON.stringify(this.reviewTarget(t, brief.head)) };
         if (approving) checkout = this.checkoutEvidence(brief, by);
         const gap = coverageGap(brief, coverage);
         if (gap.length) {
@@ -8151,7 +8162,7 @@ export class Tasks {
     let rounds: HubRounds | undefined;
     const family: string = by === USER ? "human" : (this.d.adapterCatalog?.familyOf ?? familyOf)(by, this.d.instances?.()) ?? by;
     const implementerFamily = task.owner ? (this.d.adapterCatalog?.familyOf ?? familyOf)(task.owner, this.d.instances?.()) : undefined;
-    const input: HubReviewRecord = { task: task.id, head, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
+    const input: HubReviewRecord = { task: task.id, head, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr, target: this.reviewTarget(task, head) } : {}), reviewer: by, family,
       ...(task.owner ? { implementer: task.owner } : {}), ...(implementerFamily ? { implementerFamily } : {}), verdict, findings, unmet, coverage, person: by === USER };
     const queue = this.ledgerPending.get(task.id) ?? [];
     if (!coverageUnknown) queue.push(input);
