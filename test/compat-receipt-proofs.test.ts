@@ -38,7 +38,7 @@ function fixture(): ProofContext & { marker: string } {
     limits: { totalMs: 10_000, installMs: 5_000, legMs: 5_000, outputBytes: 64 * 1024, artifactBytes: 1024, expandedBytes: 1024, archiveEntries: 10 },
     run: async () => { throw Error("unexpected command port"); } };
 }
-type Fault = "exit" | "case-fail" | "command-cleanup" | "missing-native-cleanup" | "native-cleanup" | "wrapper-cleanup" | "lifetime-unproven";
+type Fault = "exit" | "case-fail" | "short-rows" | "command-cleanup" | "missing-native-cleanup" | "native-cleanup" | "wrapper-cleanup" | "lifetime-unproven";
 function claudePort(f: ProofContext, calls: string[][], fault?: Fault): ReceiptCommand {
   return async argv => {
     calls.push([...argv]);
@@ -51,7 +51,7 @@ function claudePort(f: ProofContext, calls: string[][], fault?: Fault): ReceiptC
       ...(fault === "missing-native-cleanup" ? {} : { nativeGroupEmpty: fault !== "native-cleanup" }),
       ...(wrapper ? { hostStopped: fault !== "wrapper-cleanup", persistentCwd: true, rewrite: true, priorCd: true,
         environmentIsolation: true, replayRefused: true, effects: 1, quotedPaths: true } : {}) }));
-    writeFileSync(join(output, "receipt.json"), JSON.stringify({ account: false, inference: false, certified: true, cases: rows }), { mode: 0o600 });
+    writeFileSync(join(output, "receipt.json"), JSON.stringify({ account: false, inference: false, certified: true, cases: fault === "short-rows" ? rows.slice(0, -1) : rows }), { mode: 0o600 });
     return { exitCode: fault === "exit" ? 1 : fault === "case-fail" ? 2 : 0, stdout: "fixture output", stderr: "", timedOut: false, ownedStopConfirmed: fault !== "command-cleanup",
       processCleanup: fault === "lifetime-unproven" ? "unproven" : "proven",
       processCleanupReason: fault === "lifetime-unproven" ? "fixture lifetime is unproven" : "fixture runner attests lifetime cleanup" };
@@ -192,4 +192,9 @@ test("#2466 a failed Claude group names its first unpassed case by our own leg i
   expect(Object.keys(results).sort()).toEqual(CASES.map(name => `write-${name}`).sort());
   for (const row of Object.values(results)) expect(row).toMatchObject({ status: "fail", cause: "proof-failed", diagnostic: { phase: "producer", errorClass: "exit-nonzero", exitCode: 2, assertion: "write-deny" } });
   expect(JSON.stringify(results)).not.toContain("fixture output");
+});
+
+test("#2466 a producer that exits 0 with the wrong number of case rows is a malformed receipt, not a failed assertion", async () => {
+  const f = fixture(), results = await runClaudeProofs({ ...f, group: "write", run: claudePort(f, [], "short-rows") });
+  for (const row of Object.values(results)) expect(row).toMatchObject({ status: "fail", cause: "proof-failed", diagnostic: { phase: "receipt", errorClass: "output-malformed" } });
 });

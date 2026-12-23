@@ -13,7 +13,9 @@ export interface ManifestEntry {
   legs: ManifestLeg[];
 }
 export interface ReceiptLimits { totalMs: number; installMs: number; legMs: number; /** The limit of one proof group; the proof context's legMs carries it to a worker. */ groupMs?: number; outputBytes: number; artifactBytes: number; expandedBytes: number; archiveEntries: number }
-export interface CommandOptions { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; timeoutMs: number; maxBytes?: number }
+export interface CommandOptions { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; timeoutMs: number; maxBytes?: number;
+  /** A path only this command and its helpers carry in their argv. When set, a process counts as this command's survivor only if its command line names it, so a sibling group under the same run root is never mistaken for one (#2466). */
+  ownedMarker?: string }
 export interface CommandResult { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; ownedStopConfirmed: boolean; processCleanup: "proven" | "unproven"; processCleanupReason: string; survivorDetected?: boolean }
 export type ReceiptFetch = (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
 export type ReceiptCommand = (argv: readonly string[], options: CommandOptions) => Promise<CommandResult>;

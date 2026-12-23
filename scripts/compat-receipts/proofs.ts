@@ -35,6 +35,7 @@ export async function runManifestProofs(context: ProofContext): Promise<ProofRes
   try {
     const result = await context.run([process.execPath, fileURLToPath(new URL("./proof-worker.ts", import.meta.url)), request], {
       cwd: context.cwd, env: context.env, signal: context.signal, timeoutMs: context.limits.legMs, maxBytes: context.limits.outputBytes,
+      ...(context.group ? { ownedMarker: request } : {}),
     });
     const exitCode = typeof result.exitCode === "number" && Number.isInteger(result.exitCode) && result.exitCode >= 0 && result.exitCode <= 255 ? result.exitCode : undefined;
     if (!result.ownedStopConfirmed) throw new ReceiptError("cleanup", { phase: "cleanup", errorClass: "cleanup-unconfirmed" });

@@ -23,6 +23,11 @@ async function cleanProcessTable(): Promise<ProcRow[] | undefined> {
 
 /** Commands of this process that are still running or tearing down. Two proof groups may run at once under one run root (#2466), so a command must not read a sibling's live process as its own survivor. */
 const runningCommands = new Set<number>();
+/** The whole-run check after every group has settled: anything still running whose command line names the run root is a real leftover, whichever group left it. `undefined` when the process table cannot be read. */
+export async function runRootHasSurvivor(runRoot: string): Promise<boolean | undefined> {
+  const table = await cleanProcessTable();
+  return table?.some(row => row.pid !== process.pid && row.command.includes(`${runRoot}/`));
+}
 /** Uses the production owned-group/descendant teardown, including on normal exit. */
 export const runBoundedReceiptCommand: ReceiptCommand = async (argv, options) => {
   if (!argv.length || options.signal.aborted) return { exitCode: null, stdout: "", stderr: "", timedOut: false, ownedStopConfirmed: true, processCleanup: "proven", processCleanupReason: "No process was started." };
@@ -51,7 +56,7 @@ export const runBoundedReceiptCommand: ReceiptCommand = async (argv, options) =>
             // A sibling command still running under the same run root is its own to stop and judge, not this command's survivor.
             const siblings = new Set((after && child.pid ? [...runningCommands].filter(pid => pid !== child.pid).flatMap(pid => [pid, ...descendantsOf(after, pid).map(row => row.pid)]) : []));
             survivorDetected = !!after?.some(row => known.some(owned => owned.pid === row.pid && owned.started === row.started) ||
-              row.pid !== process.pid && !siblings.has(row.pid) && runRoot?.includes("/ahub-compat-receipt-") && row.command.includes(`${runRoot}/`));
+              row.pid !== process.pid && !siblings.has(row.pid) && runRoot?.includes("/ahub-compat-receipt-") && row.command.includes(options.ownedMarker ?? `${runRoot}/`));
             return !!before && !!after && !survivorDetected;
           } catch { return false; }
         })(),

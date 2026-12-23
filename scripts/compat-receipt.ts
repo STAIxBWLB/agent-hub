@@ -7,7 +7,7 @@ import { realPath } from "../src/hub/project.ts";
 import { openReceiptOutput, RECEIPT_OUTPUT_MS } from "./compat-receipts/output.ts";
 import { installCompatArtifact } from "./compat-receipts/install.ts";
 import { PARALLEL_GROUP_IDS, proofGroups, runManifestProofs, type ProofGroup } from "./compat-receipts/proofs.ts";
-import { RECEIPT_CLEANUP_MS, runBoundedReceiptCommand } from "./compat-receipts/runner.ts";
+import { RECEIPT_CLEANUP_MS, runBoundedReceiptCommand, runRootHasSurvivor } from "./compat-receipts/runner.ts";
 import { ReceiptError, parseDiagnostic, type Cause, type Diagnostic, type LegResult, type ManifestEntry, type ReceiptContext, type ReceiptLimits, type ReceiptPorts, type ReceiptSummary, type InstalledArtifact } from "./compat-receipts/types.ts";
 
 const DEFAULT_LIMITS: ReceiptLimits = { totalMs: 15 * 60_000, installMs: 3 * 60_000, legMs: 2 * 60_000, groupMs: 5 * 60_000,
@@ -193,6 +193,8 @@ export async function runCompatReceipt(input: { id: string; version: string; out
       };
       // Waves of at most `parallel` groups; a wave starts only when the one before left no owned process behind.
       for (let at = 0; at < groups.length; at += plan.parallel) await Promise.all(groups.slice(at, at + plan.parallel).map(settle));
+      // Each group judged only its own survivors, so one check over the whole run root after every group settled still catches a real leftover.
+      if (groups.length > 1 && !ports.run && !controller.signal.aborted && await runRootHasSurvivor(`${root}`)) { survivorDetected = true; ownedStopConfirmed = false; }
     }
   } finally {
     controller.abort();

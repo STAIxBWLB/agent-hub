@@ -47,6 +47,8 @@ export async function runClaudeProofs(context: ProofContext): Promise<ProofResul
     const producer = fileURLToPath(new URL(`../../../docs/verification/${group.producer}`, import.meta.url));
     const run = await context.run([python, "-I", "-c", PYTHON_BRIDGE, producer, destination, "--claude", binary, "--expected-version", context.version, "--runtime-path", context.env.PATH ?? "", ...group.args], {
       cwd: context.cwd, env: context.env, signal: context.signal, timeoutMs: context.limits.legMs, maxBytes: context.limits.outputBytes,
+      // This group's own output directory is on the producer's command line: only what names it is this group's survivor.
+      ...(context.group ? { ownedMarker: destination } : {}),
     });
     const rows = receiptCases(join(destination, "receipt.json"), context.limits.outputBytes);
     const cause = !run.ownedStopConfirmed ? "cleanup" : run.timedOut ? "timeout" : context.signal.aborted ? "cancelled" : "proof-failed";
@@ -60,7 +62,8 @@ export async function runClaudeProofs(context: ProofContext): Promise<ProofResul
     const why: Diagnostic = !run.ownedStopConfirmed ? { phase: "cleanup", errorClass: "cleanup-unconfirmed" }
       : run.timedOut ? { phase: "producer", errorClass: "timeout" } : context.signal.aborted ? { phase: "producer", errorClass: "aborted" }
       : run.exitCode !== 0 ? { phase: "producer", errorClass: "exit-nonzero", ...exitOf(run.exitCode), ...(firstUnpassed() ? { assertion: firstUnpassed()! } : {}) }
-      : !rows ? { phase: "receipt", errorClass: "receipt-unreadable" } : { phase: "assertion", errorClass: "assertion-failed" };
+      : !rows ? { phase: "receipt", errorClass: "receipt-unreadable" }
+      : rows.length !== group.cases.length ? { phase: "receipt", errorClass: "output-malformed" } : { phase: "assertion", errorClass: "assertion-failed" };
     for (const id of group.ids) output[id] = result("fail", cause, why);
     if (run.exitCode !== 0 || !run.ownedStopConfirmed || run.timedOut || context.signal.aborted || !rows || rows.length !== group.cases.length) continue;
     const byCase = new Map(rows.map(row => [row.case, row]));
