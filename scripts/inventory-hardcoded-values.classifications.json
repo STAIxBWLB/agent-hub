@@ -425,7 +425,7 @@
   "scripts/compat-receipts/python-startup-measure.mjs:elapsedMs:inline:Math.max=0#0": "operational",
   "scripts/compat-receipts/runner.ts:KILL_MS:constant:KILL_MS=1000#0": "operational",
   "scripts/compat-receipts/runner.ts:RECEIPT_CLEANUP_MS:constant:RECEIPT_CLEANUP_MS=10000#0": "operational",
-  "scripts/compat-receipts/runner.ts:TABLE_MS:constant:TABLE_MS=2000#0": "operational",
+  "scripts/compat-receipts/runner.ts:RECEIPT_TABLE_MS:constant:RECEIPT_TABLE_MS=2000#0": "operational",
   "scripts/compat-receipts/runner.ts:TERM_MS:constant:TERM_MS=250#0": "operational",
   "scripts/compat-receipts/runner.ts:cap:inline:options.maxBytes ?? 1024 * 1024=1024 * 1024#0": "safety floor",
   "scripts/compat-receipts/write-output.py:FD:constant:FD=3#0": "contract",
