@@ -196,3 +196,25 @@ test("unrecognized writer details keep the legacy fallback without claiming a re
     expect(line).not.toContain(canary);
   }
 });
+
+// #2454 item 2: the manual `ahub memory sync` gives the same next step as `ahub status`, and claims no layout of its own (the CLI is not the daemon).
+test("host package, missing: the CLI text and JSON give the upgrade remedy and name no layout (#2454 AC2)", () => {
+  const render = refusalRenderers();
+  const refusal: WriterRefusal = { category: "host package", causeClass: "missing" };
+  const text = render.text(new Error(canary), refusal);
+  const json = JSON.parse(render.json(JSON.stringify({ ok: false, pushed: false, entries: 0, error: canary }), refusal)) as { error: string; nextStep: string };
+  for (const line of [text, json.error, json.nextStep]) {
+    expect(line).toContain("not an admitted writer");
+    expect(line).toContain("ahub upgrade --to");
+    expect(line).not.toContain("repair the amem install");
+    expect(line).not.toContain("source-<digest>");
+  }
+});
+
+test("the other writer refusals keep their text (#2454 AC2)", () => {
+  const render = refusalRenderers();
+  for (const refusal of [{ category: "host package", causeClass: "changed" }, { category: "running CLI", causeClass: "missing" }, { category: "declared writer", causeClass: "changed" }] as WriterRefusal[]) {
+    expect(render.text(new Error(canary), refusal)).toContain("repair the amem install");
+    expect(JSON.parse(render.json(JSON.stringify({ ok: false, pushed: false, entries: 0 }), refusal)).nextStep).toContain("repair the amem install");
+  }
+});
