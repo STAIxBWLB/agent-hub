@@ -18,7 +18,7 @@ import { SCREEN_MAX_BYTES } from "../inference.ts";
 import { InstructionRefusal, screenInstruction } from "./instructed-screen.ts";
 import { isPlannerOnly } from "../instances.ts";
 import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
-import { executeInstructedRelease } from "./instructed-release.ts";
+import { bindRelease } from "./instructed-release.ts";
 import { executeInstructedTask, taskInstructionOrigin, TaskInstructionRefusal } from "./instructed-task.ts";
 import { requireNativeTaskChangeConductor, retireRefusedNativeOperation, taskChangeScreenRefusal } from "./native-instructed-task-change.ts";
 import { instructedRoadmapImport } from "./roadmap-instruction.ts";
@@ -432,9 +432,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const handoff = typedExact && argv ? exactHandoff(argv, msg.handoff) : undefined;
       if (msg.handoff !== undefined && !handoff) return { ok: false, error: "handoff does not match an exact instruction, type /agent-hub:ahub run task handoff again with the intended target and operands" };
       const form = argv && (handoff ? { argv, screen: true, taskId: handoff.taskId } as ExactForm : typedExact || initialMode === "exact" ? exactForm(argv) : intentForm(argv));
-      const release = typedExact ? (form as ExactForm | undefined)?.release : undefined;
-      if (!release && (argv?.[0] === "release" || /^\s*run\s+release(?:\s|$)/u.test(receipt.args)))
-        return { ok: false, error: "Invalid board release instruction. Check ahub release --help for exact names, revisions and dates. For a public list use ahub release list." };
+      const release = bindRelease(scope, sock, peer, taskOrigin, receipt, typedExact, argv, form);
       if (!argv) {
         const raw = receipt.args.startsWith("run ") ? receipt.args.slice("run ".length).trim() : "";
         if (!raw || /[\p{Cc}\p{Cf}]/u.test(raw) || raw.includes("~~~")) return { ok: false, error: "instruction syntax is not supported for exact mode; the original command cannot be rendered safely" };
@@ -452,7 +450,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       conductor?.current();
       const targets = handoff ? bindHandoff(scope, handoff) : undefined;
       const screened = "screen" in form && form.screen === true;
-      const screenRefusal = release ? "Release text did not clear privacy screening. Review it in a terminal." : taskChange ? taskChangeScreenRefusal(form.taskId) : `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
+      const screenRefusal = release ? release.screenRefusal : taskChange ? taskChangeScreenRefusal(form.taskId) : `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
       const titleOwner = (form as ExactForm).titleTarget && form.targetPeer ? scope.bus.peers.get(form.targetPeer) : undefined;
       const previousTitle = titleOwner?.sessionTitle;
       const titleSession = titleOwner?.titleSession;
@@ -493,14 +491,11 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
           guarded();
         }
       } catch (error) {
-        if (release && scope.instructionReceipts.consumeExact(receipt.id, Date.now())) {
-          scope.instructionReceipts.finishExact(receipt.id);
-          scope.event({ type: "agent_cli", peer, command: "release " + release.op, refused: true, instructed: true, instructionReceipt: receipt.id });
-        }
+        release?.refuse();
         retireRefusedNativeOperation(scope, operation, receipt.id, typedExact);
         throw error;
       }
-      if (release) return await executeInstructedRelease(scope, sock, peer, release, taskOrigin, receipt.id, guarded);
+      if (release) return await release.execute(guarded);
       if (operation) {
         const decision = await executeInstructedTask(scope, sock, peer, operation, taskOrigin, receipt.id, guarded, receiptRefusal, typedExact);
         if (decision) return decision;

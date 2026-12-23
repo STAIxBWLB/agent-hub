@@ -1,8 +1,9 @@
 import { conductorPeer } from "../conductor-peer.ts";
 import type { Sock } from "../daemon.ts";
-import { instructedExecution, type InstructedExecution, type ReleaseInstruction } from "../instructed-exact.ts";
+import { instructedExecution, type ExactForm, type InstructedExecution, type ReleaseInstruction } from "../instructed-exact.ts";
 import type { Release } from "../planning.ts";
 import { PreEffectToolRefusal } from "../tool-refusal.ts";
+import { InstructionRefusal } from "./instructed-screen.ts";
 import type { taskInstructionOrigin } from "./instructed-task.ts";
 import type { DaemonScope } from "./scope.ts";
 
@@ -15,7 +16,23 @@ export function publicReleaseRow(scope: DaemonScope, release: Release) {
 }
 
 // Only the daemon constructs this binding. Never forward a release write to the console child.
-export async function executeInstructedRelease(scope: DaemonScope, sock: Sock, peer: string, operation: ReleaseInstruction,
+export function bindRelease(scope: DaemonScope, sock: Sock, peer: string, origin: ReturnType<typeof taskInstructionOrigin>,
+  receipt: { args: string; id: string }, typedExact: boolean, argv: string[] | undefined, form: ExactForm | undefined) {
+  if (argv?.[0] !== "release" && !/^\s*run\s+release(?:\s|$)/u.test(receipt.args)) return;
+  const operation = typedExact ? form?.release : undefined;
+  if (!operation) throw new InstructionRefusal("Invalid board release instruction. Check ahub release --help for exact names, revisions and dates. For a public list use ahub release list.");
+  return {
+    screenRefusal: "Release text did not clear privacy screening. Review it in a terminal.",
+    refuse() {
+      if (!scope.instructionReceipts.consumeExact(receipt.id, Date.now())) return;
+      scope.instructionReceipts.finishExact(receipt.id);
+      scope.event({ type: "agent_cli", peer, command: "release " + operation.op, refused: true, instructed: true, instructionReceipt: receipt.id });
+    },
+    execute: (guarded: () => void) => executeInstructedRelease(scope, sock, peer, operation, origin, receipt.id, guarded),
+  };
+}
+
+async function executeInstructedRelease(scope: DaemonScope, sock: Sock, peer: string, operation: ReleaseInstruction,
   origin: ReturnType<typeof taskInstructionOrigin>, receipt: string, guarded: () => void) {
   const receipts = scope.instructionReceipts, command = "release " + operation.op;
   const refused = "Release instruction unavailable. Check ahub release list and type a fresh exact instruction in the configured conductor session.";
