@@ -95,21 +95,21 @@ async function runGranted(command: string, cwd: string, label = "granted command
 }
 
 test("runGranted names its own timeout, without the command text, when a descendant keeps the pipes open (#1260)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "granted-timeout-"));
+  const dir = mkdtempSync(join(tmpdir(), "granted timeout-"));                                // a space in the path covers the quoting
   const pidFile = join(dir, "pid");
-  const budget = grantedBudget(); budget.spentMs = GRANTED_BUDGET_MS - 300;                  // 300 ms left
-  let message = "", pid = 0;
-  const started = performance.now();
+  const budget = grantedBudget(); budget.spentMs = GRANTED_BUDGET_MS - 2000;                  // 2 s left: the pid file is written within milliseconds, long before the kill
+  const descendant = () => { try { return Number(readFileSync(pidFile, "utf8")) || 0; } catch { return 0; } };
+  let message = "";
   try {
-    // The background sleep inherits the shell's pipes and is the descendant this test owns; it is stopped below.
-    try { await runGranted(`sleep 8 & echo $! > ${pidFile}; wait`, process.cwd(), "held-pipe case", budget); } catch (error) { message = (error as Error).message; }
-    pid = Number(readFileSync(pidFile, "utf8"));
+    // The background sleep inherits the shell's pipes and is the descendant this test owns; finally stops it on every path.
+    const call = runGranted(`sleep 8 & echo $! > ${shellQuote(pidFile)}; wait`, process.cwd(), "held-pipe case", budget);
+    await until(() => descendant() > 0, "descendant pid written");                            // bounded readiness, before the deadline can fire
+    try { await call; } catch (error) { message = (error as Error).message; }
     expect(message).toContain("held-pipe case used its 12000 ms command budget");
     expect(message).toMatch(/killed, exit code 137/);                                         // the observed code, as the macOS runs reported
     expect(message).not.toContain(pidFile); expect(message).not.toContain("sleep 8");         // the command text never reaches the message
-    expect(performance.now() - started).toBeLessThan(2000);                                    // the kill returned while the descendant still holds the pipes
-    expect(() => process.kill(pid, 0)).not.toThrow();                                          // proof the pipes were still held
-  } finally { if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } } rmSync(dir, { recursive: true, force: true }); }
+    expect(() => process.kill(descendant(), 0)).not.toThrow();                                // still alive after the throw: the reads were not waited for
+  } finally { const pid = descendant(); if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } } rmSync(dir, { recursive: true, force: true }); }
 });
 
 test.skipIf(!sandboxAvailable())("#845 current task Bash grants use a single-use host wrapper and persist their branch binding", async () => {
