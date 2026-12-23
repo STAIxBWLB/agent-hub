@@ -514,7 +514,7 @@ test("the compatibility probe before the copy connection waits only as long as t
   const holder = new Database(file);
   holder.run("CREATE TABLE t (x)"); holder.run("BEGIN EXCLUSIVE");                    // a rollback-journal exclusive lock blocks readers
   const started = performance.now();
-  expect(() => assertHubDbCompatible(file, undefined, 1)).toThrow();
+  expect(() => assertHubDbCompatible(file, undefined, true)).toThrow();
   expect(performance.now() - started).toBeLessThan(500);                               // not the full hub.db busy timeout
   holder.run("ROLLBACK"); holder.close(); rmSync(dir, { recursive: true, force: true });
 });

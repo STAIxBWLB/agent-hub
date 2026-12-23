@@ -165,7 +165,7 @@ export class UsageRollup {
    */
   private copyConnection(): Database {
     if (!this.copyDb) {
-      assertHubDbCompatible(this.dbPath, undefined, USAGE_COPY_BUSY_TIMEOUT_MS); // the probe waits only as long as the copy does
+      assertHubDbCompatible(this.dbPath, undefined, true); // the probe waits only as long as the copy does
       const db = new Database(this.dbPath, { readwrite: true });
       db.run(`PRAGMA busy_timeout = ${USAGE_COPY_BUSY_TIMEOUT_MS}`);
       this.copyDb = db;
