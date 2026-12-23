@@ -308,3 +308,13 @@ const runsMain = Number(/^v(\d+)/.exec(Bun.spawnSync(["node", "--version"]).stdo
 test.skipIf(!runsMain)("#2466 each script agent-compat runs with Node reaches its own refusal", () => {
   for (const [script, stderr] of Object.entries(NODE_SCRIPTS)) expect({ script, ...node(script) }).toEqual({ script, code: 1, stderr });
 });
+
+test("#2466 T3 preparation refuses unknown control outcomes before forwarding any text", async () => {
+  const f = fixture(), file = join(f.summariesDir, "compat-receipt-pi-1.1.0", "summary.json");
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  raw.control = "PRIVATE_CONTROL"; raw.outcome = "fail"; raw.legs[0].status = "fail"; raw.legs[0].cause = "proof-failed";
+  writeFileSync(file, JSON.stringify(raw));
+  const result = await prepareCompatArtifacts(f.input, { head: () => head, build: f.build });
+  expect(result.rejectedBatch).toBe(true);
+  expect(JSON.stringify(result)).not.toContain("PRIVATE_CONTROL");
+});

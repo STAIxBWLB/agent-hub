@@ -171,3 +171,13 @@ test("unsafe candidate/PR identities, ambiguous PRs and more than eight IDs refu
   f.input.existingPullRequests = []; f.input.candidates = Array.from({ length: 9 }, (_, i) => ({ id: `agent-${i}`, version: "1.0.0" }));
   expect(() => planCompatPublish(f.input)).toThrow(CompatPublishInputError);
 });
+
+test("#2466 T3 a control cannot authorize a failed proof or be attached to a passing one", () => {
+  const f = fixture();
+  for (const control of ["candidate-only", "both", "control-unavailable"]) {
+    const raw = { ...f.summary, control };
+    expect(planCompatPublish({ ...f.input, artifacts: [raw] }).actions[0]).toMatchObject({ kind: "update-drift", cause: "malformed-artifact" });
+    const failed = { ...raw, eligible: true, outcome: "fail", legs: raw.legs.map(leg => ({ ...leg, status: "fail", cause: "proof-failed" })) };
+    expect(planCompatPublish({ ...f.input, artifacts: [failed] }).actions).toEqual([expect.objectContaining({ kind: "update-drift", cause: "proof-failed", control })]);
+  }
+});

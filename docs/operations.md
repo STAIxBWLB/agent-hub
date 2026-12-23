@@ -4609,6 +4609,26 @@ JSON directly; matrix construction never parses report prose. At most sixteen ID
 publish scripts reads it) are considered, with two hosted jobs at once. An unspecified manifest OS stays
 not-run rather than receiving an invented native-platform proof.
 
+For one receipt, set both manual inputs, for example `id=pi` and
+`version=1.11.0`. The workflow checks the manifest id, supported runner and
+exact version before installation. A partial or invalid pair stops the run.
+This mode accepts a verified version, runs only that receipt and skips all
+preparation, publication and tracker jobs even with `dry: false`.
+
+In an ordinary run, a failed proof or timeout triggers one comparison of the
+failed groups with the newest verified version for that id. The comparison
+gets a fresh home and only the time left in the receipt deadline. Read the
+receipt or the #888 row for the result (#2466).
+
+- `candidate-only` means the failing legs passed on the verified version. Check for a CLI change.
+- `both` means a failing leg also failed on the verified version. Check the harness first.
+- `control-unavailable` means there was no usable comparison, including a timeout, a failed control install or an unconfirmed stop.
+
+The comparison never changes candidate eligibility. On a failed publication
+the tracker reports the failure from the validated watch report when the base
+check permits it. The job still fails. Updating an existing tracker also
+restores a missing `agent-compat` label without replacing other labels.
+
 The candidate matrix has only `contents: read`, no supplied secrets, checkout
 credentials disabled and a 20-minute job bound. It runs the disposable harness and
 uploads JSON/Markdown even for failed or not-run legs. A separate trusted read-only

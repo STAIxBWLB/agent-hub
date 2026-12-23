@@ -129,7 +129,7 @@ function canonicalEnvelopes(raw: unknown[], plan: CompatPublishPlan, candidates:
     if (!legs.length) return rejected();
     const policy = projected?.autoAdmit ?? (spec.autoAdmit && candidate.id !== "codex-review" && candidate.id !== "agy"
       && !spec.legs.some(leg => leg.requiredForAdmission && ["account-or-model", "tui-desktop"].includes(leg.category)));
-    artifacts.push({ schemaVersion: 1, id: candidate.id, version: candidate.version, generatedAt: value.generatedAt, bounds, elapsedMs: value.elapsedMs,
+    artifacts.push({ ...(action.kind === "update-drift" && action.control ? { control: action.control } : {}), schemaVersion: 1, id: candidate.id, version: candidate.version, generatedAt: value.generatedAt, bounds, elapsedMs: value.elapsedMs,
       procedureReceipt: spec.receipt, runnerOS: projected?.runnerOS ?? value.runnerOS, architecture: projected?.architecture ?? value.architecture,
       ownedStopConfirmed: projected?.ownedStopConfirmed ?? (action.kind === "update-drift" ? action.ownedStopConfirmed : undefined),
       processCleanup: projected?.processCleanup ?? (action.kind === "update-drift" ? action.processCleanup : undefined), processCleanupReason: "",

@@ -140,3 +140,15 @@ test("#1968 advisory 4: a same-repo bot compat PR with a changed title or base s
   // A person's PR and a fork head are neither class, and an intact bot PR blocks nothing.
   expect((await read([bot({ user: { login: "a-person", type: "User" }, title: "other" }), bot({ head: { ref: "compat/pi-1.6.1", sha: head, repo: { full_name: "x/fork" } }, title: "other" }), bot({})])).blocking).toEqual([]);
 });
+
+test("#2466 T3 dispatch refuses partial pairs and shell input before watching and selects one verified version", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dispatch-")); roots.push(root);
+  const file = join(root, "result");
+  let reads = 0;
+  const dispatch = (id: string, value: string) => runWatchCli(["--output", file, "--github-output", join(root, "output")], async () => { reads++; throw Error(); }, { id, version: value });
+  for (const [id, value] of [["missing", "1.0.0"], ["pi", ""], ["", "1.0.0"], ["pi;id", "1.0.0"], ["pi", "1.0.0$(id)"], ["pi", "1.2"], ["pi", "1.2.3-.."]] as const)
+    expect(await dispatch(id, value)).toBe(1);
+  expect(await dispatch("pi", "1.11.0")).toBe(0);
+  expect(reads).toBe(0);
+  expect(JSON.parse(readFileSync(file, "utf8")).matrix.include).toEqual([expect.objectContaining({ id: "pi", version: "1.11.0" })]);
+});

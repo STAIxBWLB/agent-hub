@@ -1,3 +1,4 @@
+import { COMPAT } from "../src/adapters/compat.ts";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -398,4 +399,36 @@ test("#2466 after a failed install a leg of an id with no producer keeps produce
     expect(runnable.length).toBeGreaterThan(0);
     for (const leg of runnable) expect(summary.legs.find(row => row.id === leg.id)?.cause).toBe(expected);
   }
+});
+
+for (const expected of ["both", "candidate-only", "control-unavailable"]) test(`#2466 T3 ${expected} repeats only the failed group in a fresh home`, async () => {
+  const f = fixture(), groups: string[] = [];
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, entry: groupedEntry(), scanRoot: async () => false,
+    proofs: async context => {
+      groups.push(context.group!);
+      const candidate = context.version === version;
+      if (!candidate && expected === "control-unavailable") throw new ReceiptError("timeout");
+      const results: ProofResults = {};
+      for (const leg of context.entry.legs) results[leg.id] = leg.id === "write-deny" && (candidate || expected === "both")
+        ? { status: "fail", cause: "proof-failed" } : { status: "pass", cause: "ok" };
+      return results;
+    },
+  });
+  expect(groups).toEqual(["write", "wrapper", "write"]);
+  expect(f.contexts[0]!.home).not.toBe(f.contexts[1]!.home);
+  expect(f.contexts[1]!.version).toBe(COMPAT["claude-implementer"].verified.at(-1)!);
+  expect(summary).toMatchObject({ control: expected, eligible: false, outcome: "fail", version });
+  expect(output(summary, f.out).markdown).toContain(expected);
+});
+
+test("#2466 T3 an exhausted deadline keeps the failed candidate and starts no control", async () => {
+  const f = fixture();
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, entry: groupedEntry(), limits: { totalMs: 1000, groupMs: 1000 },
+    proofs: async context => { await stall(context.signal); return {}; }, scanRoot: async () => false,
+  });
+  expect(f.contexts).toHaveLength(1);
+  expect(summary).toMatchObject({ control: "control-unavailable", eligible: false, outcome: "fail", version });
+  expect(output(summary, f.out).json).toMatchObject({ control: "control-unavailable" });
 });

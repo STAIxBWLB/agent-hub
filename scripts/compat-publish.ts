@@ -20,14 +20,14 @@ export interface PublishedReceipt extends PublishCandidate {
   artifact: { method: string; integrity: string } | null;
   installation: { status: PublishStatus; cause: PublishCause };
   ownedStopConfirmed: boolean; processCleanup: "proven" | "unproven"; containment: "disposable-runner-lifetime";
-  outcome: PublishStatus; autoAdmit: boolean; legs: PublishedLeg[];
+  control?: ControlOutcome; outcome: PublishStatus; autoAdmit: boolean; legs: PublishedLeg[];
 }
 export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "proof-failed" | "contract-drift" | "not-run" | "policy" | "newer-pr" | "already-published";
 export type CompatPublishAction =
   | (PublishCandidate & { kind: "create-pr"; branch: string; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "update-pr"; branch: string; number: number; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string })
-  | (PublishCandidate & { kind: "update-drift"; cause: PublishDriftCause; legs: PublishedLeg[]; processCleanup?: "proven" | "unproven"; ownedStopConfirmed?: boolean });
+  | (PublishCandidate & { kind: "update-drift"; control?: ControlOutcome; cause: PublishDriftCause; legs: PublishedLeg[]; processCleanup?: "proven" | "unproven"; ownedStopConfirmed?: boolean });
 export interface CompatPublishInput {
   manifest: Readonly<Record<string, PublishManifestEntry>>; candidates: readonly PublishCandidate[];
   artifacts: readonly unknown[]; existingPullRequests: readonly CompatPullRequest[]; dryRun: boolean;
@@ -63,6 +63,22 @@ function compare(a: string, b: string): number {
   }
   return 0;
 }
+export function dispatchCandidate(id: string, requested: string, entries: Record<string, { runnerOS: string[] }>): PublishCandidate | undefined {
+  if (!id && !requested) return;
+  if (!ID.test(id) || !Object.hasOwn(entries, id) || !version(requested) ||
+      !entries[id]?.runnerOS.some(os => os === "linux" || os === "macos")) throw new CompatPublishInputError();
+  return { id, version: requested };
+}
+
+export function newestControl(verified: readonly string[]): string | undefined {
+  return verified.filter(version).sort(compare).at(-1);
+}
+
+export type ControlOutcome = "candidate-only" | "both" | "control-unavailable";
+export function isControl(value: unknown): value is ControlOutcome {
+  return value === "candidate-only" || value === "both" || value === "control-unavailable";
+}
+
 function record(value: unknown, allowed?: readonly string[]): Record<string, unknown> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length) return;
   const fields = Object.getOwnPropertyDescriptors(value);
@@ -104,7 +120,7 @@ function blocked(leg: PublishManifestEntry["legs"][number], os: string, arch: st
 }
 function receipt(value: unknown, candidate: PublishCandidate, entry: PublishManifestEntry): PublishedReceipt | undefined {
   const row = record(value, ["schemaVersion", "id", "version", "runnerOS", "architecture", "procedureReceipt", "generatedAt", "bounds", "ownedStopConfirmed",
-    "processCleanup", "processCleanupReason", "containment", "installation", "artifact", "integrity", "autoAdmit", "eligible", "outcome", "elapsedMs", "legs", "survivorDetected"]);
+    "processCleanup", "processCleanupReason", "containment", "installation", "artifact", "integrity", "autoAdmit", "eligible", "outcome", "elapsedMs", "legs", "survivorDetected", "control"]);
   if (!row || row.schemaVersion !== 1 || row.id !== candidate.id || row.version !== candidate.version || row.procedureReceipt !== entry.receipt
     || !["linux", "macos"].includes(row.runnerOS as string) || !["arm64", "x64"].includes(row.architecture as string)
     || typeof row.ownedStopConfirmed !== "boolean" || !["proven", "unproven"].includes(row.processCleanup as string)
@@ -135,6 +151,8 @@ function receipt(value: unknown, candidate: PublishCandidate, entry: PublishMani
     if (refusal && (check.status !== "not-run" || check.cause !== refusal)) return;
     seen.add(spec.id); legs.push({ id: spec.id, category: spec.category, requiredForAdmission: spec.requiredForAdmission, ...check });
   }
+  if (row.control !== undefined && (!isControl(row.control) || installation.status !== "pass" ||
+      !legs.some(leg => leg.status === "fail" && (leg.cause === "proof-failed" || leg.cause === "timeout")))) return;
   const required = legs.filter(leg => leg.requiredForAdmission);
   const expected = !row.ownedStopConfirmed || row.survivorDetected === true || installation.status === "fail" || required.some(leg => leg.status === "fail") ? "fail"
     : installation.status !== "pass" || required.some(leg => leg.status === "not-run") ? "not-run" : "pass";
@@ -144,7 +162,7 @@ function receipt(value: unknown, candidate: PublishCandidate, entry: PublishMani
   return { schemaVersion: 1, id: candidate.id, version: candidate.version, procedureReceipt: entry.receipt,
     runnerOS: row.runnerOS as string, architecture: row.architecture as string, artifact, installation,
     ownedStopConfirmed: row.ownedStopConfirmed, processCleanup: row.processCleanup as "proven" | "unproven", containment: "disposable-runner-lifetime",
-    outcome: expected, autoAdmit: autoAdmit(candidate.id, entry), legs };
+    ...(row.control ? { control: row.control } : {}), outcome: expected, autoAdmit: autoAdmit(candidate.id, entry), legs };
 }
 
 function unavailableRunnerCause(category: string): PublishCause {
@@ -185,6 +203,7 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
   const actions: CompatPublishAction[] = [];
   const drift = (candidate: PublishCandidate, cause: PublishDriftCause, summary?: PublishedReceipt) => {
     actions.push({ kind: "update-drift", id: candidate.id, version: candidate.version, cause, legs: summary?.legs ?? [],
+      ...(summary?.control ? { control: summary.control } : {}),
       ...(summary ? { processCleanup: summary.processCleanup, ownedStopConfirmed: summary.ownedStopConfirmed } : {}) });
   };
   for (const candidate of input.candidates) {
