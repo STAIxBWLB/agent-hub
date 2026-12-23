@@ -75,6 +75,13 @@ Model-suggested edges are off by default (`"memory": { "suggest_edges": true }`)
 
 ## Long-term task integration
 
+In the configured conductor's managed session, type one exact instruction per change. For example, type
+`/agent-hub:ahub run goal new Ship docs --milestone Draft outline --depends 1a2b3c4d`.
+Use plain words without shell quoting. For an existing goal, replace the part after `run goal` with
+`link 1a2b3c4d 12`, `state 1a2b3c4d active`, `done 1a2b3c4d` or `take 1a2b3c4d`.
+Use the id in the reply. Only public board tasks and visible goals and dependencies owned by this project qualify.
+The running daemon must have native memory enabled. Sharing and forced takeover remain terminal operations.
+
 Goal storage and leases are supplied by agent-mem. The hub integrates them with board tasks:
 
 - **Titles** and milestones are kept to one line (whatever another machine wrote), and recall lines are sanitized, so

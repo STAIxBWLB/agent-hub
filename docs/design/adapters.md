@@ -57,6 +57,8 @@ In a configured conductor's session, the daemon handles [task role changes and e
 
 A managed Claude session may request one exact command from a confirmed instruction receipt. The daemon derives the command from the session transcript, never from the tools client's request. It admits only explicitly classified console or conductor forms outside the closed trust, permission, machine-local path, irreversible deletion, release, identity and PII classes. Unknown forms stay closed. Exact mode consumes the receipt before execution; Stop, expiry, a session replacement, privacy changes or loss of managed-launch proof revoke an in-flight operation.
 
+Exact project goal instructions (#2321) run within the daemon. They never delegate a goal write to the CLI child. The [goal rules](../memory.md#long-term-task-integration) apply under the live receipt and the configured conductor's identity.
+
 For a reviewed stamp (#2253), the unique configured conductor's exact receipt
 binds the digest and ordered targets. The installed child uses one inherited
 channel for admission and commit. The daemon uses only the receipt's targets in
