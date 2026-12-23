@@ -12,6 +12,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Recording the same GitHub repository with different capitalization keeps the existing spec acceptance and PR evidence. Build entry also recognizes previously stored mixed-case acceptances (#2411).
 - `ahub status` (verbose and `--json`) now shows a Jcode peer's recovery readiness before a restart: a read-only prediction from the same refusal the recovery planner applies, so a connected, locally trusted Jcode reads `blocked` at any version and never gains a recovery claim through trust. It names distinct next steps for a crash and for a planned restart, and shows no session id, path or work. `docs/operations.md` documents the manual handoff and the outstanding native proof under #1143 (hub task 1621, Refs #2272).
 - Pi 1.11.0 is verified for the model-free extension load, RPC session identity and managed tool receipt path (Refs #888).
+- `ahub projects move --confirm` now names which input changed when it refuses a stale preview (registration, database contents, database files, or marker files), and the preview token carries a short digest of each class. A token from an earlier preview still works. Pi approval tests keep an answered approval alive for the product window, so a slow runner no longer expires it (Refs #2446).
 
 ## 0.69.0
 

@@ -114,6 +114,10 @@ function inspectStore(project: Project, old: Project, own: boolean): Store | und
   } finally { db.close(); }
 }
 
+/** The input classes a project move fingerprint covers, in the order of the digests the token carries. */
+const MOVE_INPUT_CLASSES = ["registration", "database contents", "database files (hub.db or hub.db-wal)", "marker files"] as const;
+const CLASS_DIGEST_HEX = 6;
+
 function planMove(registry: Registry, oldRef: string, newRoot: string, state?: string, timestamp = new Date().toISOString().replaceAll(":", "-")) {
   const projects = registry.list();
   // Prefer the registered spelling. An old path can now be a symlink to the new path.
@@ -152,8 +156,12 @@ function planMove(registry: Registry, oldRef: string, newRoot: string, state?: s
     const stat = lstatSync(file, { bigint: true });
     return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String);
   });
-  const fingerprint = `${timestamp}.${hash(JSON.stringify({ timestamp, old, next, stores, databaseVersions, markers: markers.map(item => hash(item.before)) }))}`;
-  return { old, next, stores, markers, fingerprint, archive: join(root, ".agenthub", "archive", `move-${timestamp}`) };
+  const digest = hash(JSON.stringify({ timestamp, old, next, stores, databaseVersions, markers: markers.map(item => hash(item.before)) }));
+  // #2446: the token also carries a short digest of each input class, so a confirmation that finds the plan changed can say which class moved.
+  const classes = [JSON.stringify({ old, next, projects: stores.map(store => store.project) }), JSON.stringify(stores.map(({ file, rewrites, pending }) => ({ file, rewrites, pending }))),
+    JSON.stringify(databaseVersions), JSON.stringify(markers.map(item => hash(item.before)))].map(part => hash(part).slice(0, CLASS_DIGEST_HEX)).join("");
+  const fingerprint = `${timestamp}.${digest}.${classes}`;
+  return { old, next, stores, markers, fingerprint, digest, classes, archive: join(root, ".agenthub", "archive", `move-${timestamp}`) };
 }
 
 type ProjectMovePreview = ReturnType<typeof planMove>;
@@ -212,10 +220,15 @@ export function applyProjectMove(registry: Registry, oldRef: string, root: strin
   afterRewrite?: () => void): ProjectMovePreview {
   try {
     return registry.runtimeCaptureLocked(() => {
-      const timestamp = /^([0-9-]+T[0-9-]+\.[0-9]+Z)\.[a-f0-9]{64}$/.exec(fingerprint)?.[1];
-      if (!timestamp) throw new Error("invalid project move fingerprint; run a new preview");
+      const parts = new RegExp(`^([0-9-]+T[0-9-]+\\.[0-9]+Z)\\.([a-f0-9]{64})(?:\\.([a-f0-9]{${CLASS_DIGEST_HEX * MOVE_INPUT_CLASSES.length}}))?$`).exec(fingerprint);
+      const timestamp = parts?.[1];
+      if (!parts || !timestamp) throw new Error("invalid project move fingerprint; run a new preview");
       const plan = planMove(registry, oldRef, root, state, timestamp);
-      if (plan.fingerprint !== fingerprint) throw new Error("project move changed; run a new preview");
+      if (plan.digest !== parts[2]) {
+        // Name what changed since the preview. A token from before the class digests was issued only has the whole-plan digest.
+        const changed = parts[3] ? MOVE_INPUT_CLASSES.filter((_, i) => plan.classes.slice(i * CLASS_DIGEST_HEX, (i + 1) * CLASS_DIGEST_HEX) !== parts[3]!.slice(i * CLASS_DIGEST_HEX, (i + 1) * CLASS_DIGEST_HEX)) : [];
+        throw new Error(`project move changed${changed.length ? ` (${changed.join(", ")})` : ""}; run a new preview`);
+      }
       const { archive, old, next, stores, markers } = plan;
       const parent = dirname(archive);
       mkdirSync(parent, { recursive: true, mode: 0o700 });

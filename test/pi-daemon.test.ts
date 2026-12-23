@@ -824,12 +824,18 @@ for (const phase of ["startup", "active"] as const) {
 }
 
 
+// #2446: an approval a case answers must outlive a loaded runner (the product's own floor is 30 s, approvals.timeout_s); only the approvals a case
+// waits to see expire use the short window, and the parallel case needs its expiries to outlast the answer.
+const ANSWER_WINDOW_MS = 30_000;
+const PARALLEL_EXPIRY_WINDOW_MS = 3_000;
+
 // Exercise the real approval registry and authenticated Pi bridge without a native model/account.
 async function approvalPi(timeout = 20, approvalTurnAbort = false) {
   const dir = mkdtempSync(join(tmpdir(), "agenthub-pi-approval-"));
   const config = { ...DEFAULT_CONFIG, pi: { ...DEFAULT_CONFIG.pi, enabled: true, cmd: [process.execPath, fakePi(dir)] }, memory: { ...DEFAULT_CONFIG.memory, enabled: false } };
   const instanceId = `approval-${Math.random()}`;
-  const daemon = await startDaemon({ boundedTools: fakeSpecTools(), cwd: dir, stateDir: dir, projectId: "approval-project", instanceId, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, permissionTimeoutMs: timeout, config });
+  const options = { boundedTools: fakeSpecTools(), cwd: dir, stateDir: dir, projectId: "approval-project", instanceId, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, permissionTimeoutMs: timeout, config };
+  const daemon = await startDaemon(options);
   cleanup.push(() => daemon.stop());
   const console_ = await ControlClient.connect(dir, { role: "console" });
   cleanup.push(() => console_.close());
@@ -848,7 +854,10 @@ async function approvalPi(timeout = 20, approvalTurnAbort = false) {
   const asked = async (n: number) => { for (let i = 0; i < 200 && asks.length < n; i++) await Bun.sleep(5); expect(asks.length).toBe(n); return asks[n - 1]; };
   const inspect = async () => (await console_.request({ t: "recovery", op: "inspect", expectedInstanceId: instanceId })).recovery;
   const nextCommand = async () => (await (await fetch(`${bridgeUrl}/commands`, { headers })).json() as any).command;
-  return { dir, daemon, console_, pi, event, post, call, asked, asks, inspect, bridgeUrl, headers, nextCommand };
+  // #2446: the daemon reads the window when a request opens. A request a case answers gets ANSWER_WINDOW_MS, so a slow runner cannot expire it before the answer;
+  // a request the case waits to see expire keeps the short window the helper was built with. Every assertion keeps its meaning.
+  const window = (ms: number) => { options.permissionTimeoutMs = ms; };
+  return { dir, daemon, console_, pi, event, post, call, asked, asks, inspect, bridgeUrl, headers, nextCommand, window, expiryWindow: timeout };
 }
 
 test("two Pi approval expiries return distinct results including the second, then stop the turn without retry", async () => {
@@ -973,7 +982,9 @@ test("Pi approval expiry count resets on an answered denial and at the actual ne
   const h = await approvalPi(150);
   await h.event("agent_start", { generation: 1 });
   expect((await h.call("reset-expiry-one")).text).toContain("approval expired");
+  h.window(ANSWER_WINDOW_MS);
   const denied = h.call("reset-denial"), ask = await h.asked(2);
+  h.window(h.expiryWindow);
   expect((await h.console_.request({ t: "permit", id: ask.id, option: "deny", surface: "console" })).ok).toBe(true);
   expect((await denied).text).toContain("did not approve");
   expect((await h.call("reset-expiry-two")).text).toContain("approval expired");
@@ -1007,7 +1018,9 @@ test("a failed approval event audit neither strands the grant nor logs private a
 test("a person answering one of several parallel Pi requests keeps their expiries from stopping the turn", async () => {
   const h = await approvalPi(400);
   await h.event("agent_start", { generation: 1 });
+  h.window(ANSWER_WINDOW_MS);
   const answered = h.call("parallel-answered"); const a = await h.asked(1);
+  h.window(PARALLEL_EXPIRY_WINDOW_MS);
   const first = h.call("parallel-expiry-one"); await h.asked(2);
   const second = h.call("parallel-expiry-two"); await h.asked(3);
   expect((await h.console_.request({ t: "permit", id: a.id, option: "allow", surface: "console" })).ok).toBe(true);
@@ -1016,6 +1029,7 @@ test("a person answering one of several parallel Pi requests keeps their expirie
   // Both parallel expiries were pending while the person answered: neither counts toward the streak.
   expect((await first).text).toContain("approval expired");
   expect((await second).text).toContain("approval expired");
+  h.window(ANSWER_WINDOW_MS);
   const later = h.call("parallel-later"); const l = await h.asked(4);
   expect((await h.console_.request({ t: "permit", id: l.id, option: "deny", surface: "console" })).ok).toBe(true);
   expect((await later).text).toContain("did not approve");
@@ -1029,7 +1043,9 @@ test("an always-cache grant is not an answer: it does not reset the expiry strea
   await h.event("agent_start", { generation: 1 });
   writeFileSync(join(h.dir, "streak-expiry-one.txt"), "a");
   writeFileSync(join(h.dir, "streak-expiry-two.txt"), "a");
+  h.window(ANSWER_WINDOW_MS);
   const seed = h.call("cache-seed"); const a = await h.asked(1);
+  h.window(h.expiryWindow);
   expect((await h.console_.request({ t: "permit", id: a.id, option: "always", surface: "console" })).ok).toBe(true);
   expect((await seed).failed).toBe(false);
   expect((await h.call("streak-expiry-one", "edit")).text).toContain("approval expired"); // streak 1
@@ -1121,6 +1137,7 @@ test("two expiries abort the Pi turn through the budget path when the extension 
   // The next delivery runs normally on the same attached Pi.
   await h.pi.deliver([newEnvelope("user", "next turn", { to: ["pi"] })], "next-delivery");
   await h.event("agent_start", { generation: 2 });
+  h.window(ANSWER_WINDOW_MS);
   const again = h.call("turn-abort-next-turn"); const ask = await h.asked(3);
   expect((await h.console_.request({ t: "permit", id: ask.id, option: "allow", surface: "console" })).ok).toBe(true);
   expect((await again).failed).toBe(false);
