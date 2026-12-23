@@ -51,7 +51,16 @@ async function fixture(options: { loggedIn?: boolean; fail?: boolean; busy?: boo
   }
   const wrapper = join(dir, "probe.ts");
   writeFileSync(wrapper, `
-    import { existsSync } from "node:fs";
+    import { existsSync, writeFileSync } from "node:fs";
+    const pause = ${JSON.stringify(turn + ".pause")};
+    if (process.argv.includes("version") && existsSync(pause)) {
+      writeFileSync(pause + ".started", "");
+      while (existsSync(pause)) await Bun.sleep(20);
+    }
+    if (process.argv.includes("version") && existsSync(${JSON.stringify(turn + ".untrusted")})) {
+      console.log(JSON.stringify({ semver: "99.0.0" }));
+      process.exit(0);
+    }
     if (process.argv.includes("auth")) {
       console.log(JSON.stringify({ providers: existsSync(${JSON.stringify(login)}) ?
         [{id:"claude",status:"available",credential_source:"jcode-managed file",health:"CANARY-HEALTH"}] : [] }));
@@ -285,4 +294,97 @@ test("#2293 setup names the failing config without exposing its contents", async
   expect(guidance).toContain("config.toml");
   expect(guidance).toContain("ahub init");
   expect(guidance).not.toContain("CANARY");
+});
+
+for (const cause of ["version", "project MCP", "login"] as const) {
+  test("#2293 idle preflight keeps the working owner after a change to " + cause, async () => {
+    const f = await fixture({ busy: true });
+    expect((await f.start()).ok).toBe(true);
+    const owner = f.daemon.bus.peers.get("jcode");
+    f.send("busy during setup");
+    await until(() => existsSync(f.turn + ".busy"));
+    writeFileSync(f.login, "");
+    await f.setup();
+    expect((await f.status()).jcodeHomeReason).toBe("waiting for idle");
+    const mcp = join(f.cwd, ".jcode/mcp.json"), original = readFileSync(mcp);
+    if (cause === "version") writeFileSync(f.turn + ".untrusted", "");
+    if (cause === "project MCP") writeFileSync(mcp, "{}");
+    if (cause === "login") rmSync(f.login);
+    writeFileSync(f.turn, "");
+    await until(() => f.selected() === undefined || f.rows().some(r => r.kind === "term"), f.trace);
+    expect(f.rows().some(r => r.kind === "term")).toBe(false);
+    expect(f.selected()).toBeUndefined();
+    expect(f.daemon.bus.peers.get("jcode")).toBe(owner);
+    expect(f.daemon.bus.stateOf("jcode")).toBe("idle");
+    expect((await f.status()).jcodeHomeReason).toContain(cause);
+    writeFileSync(mcp, original);
+    rmSync(f.turn + ".untrusted", { force: true });
+    writeFileSync(f.login, "");
+    await f.setup();
+    expect(f.selected()).toBe(f.target);
+    expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([f.own, f.target]);
+  });
+}
+
+test("#2293 failed rollback with an unconfirmed exit retains the recovery guidance", async () => {
+  const f = await fixture({ ordinary: true });
+  rmSync(f.fail);
+  expect((await f.start()).ok).toBe(true);
+  writeFileSync(f.fail, ""); writeFileSync(f.login, "");
+  const original = JcodePeer.prototype.stop;
+  JcodePeer.prototype.stop = async function(reason) {
+    await original.call(this, reason);
+    if (f.selected() === undefined) throw new Error("unconfirmed fixture rollback");
+  };
+  try {
+    await f.setup();
+    expect((await f.status()).jcodeHomeReason).toBe("waiting for exit");
+    expect((await f.start()).ok).toBe(false);
+  } finally { JcodePeer.prototype.stop = original; }
+});
+
+test("#2293 a turn arriving during the version probe defers handoff", async () => {
+  const f = await fixture({ busy: true });
+  expect((await f.start()).ok).toBe(true);
+  writeFileSync(f.login, "");
+  writeFileSync(f.turn + ".pause", "");
+  const setup = f.setup();
+  try {
+    await until(() => existsSync(f.turn + ".pause.started"));
+    f.send("during preflight");
+    await until(() => existsSync(f.turn + ".busy"));
+  } finally { rmSync(f.turn + ".pause", { force: true }); await setup; }
+  expect((await f.status()).jcodeHomeReason).toBe("waiting for idle");
+  expect(f.rows().some(r => r.kind === "term")).toBe(false);
+  writeFileSync(f.turn, "");
+  await until(() => f.rows().some(r => r.kind === "serve" && r.home === f.target), f.trace);
+  expect(f.rows().filter(r => r.method === "session/prompt").map(r => r.home)).toEqual([f.own]);
+});
+
+test("#2293 after a served TUI stops the pending command starts it directly", async () => {
+  const f = await fixture({ tui: true });
+  expect((await f.start()).ok).toBe(true);
+  f.send("save session");
+  await until(() => existsSync(join(f.own, "sessions/jcode-s1.json")) && f.daemon.bus.stateOf("jcode") === "idle");
+  expect((await f.client.request({ t: "native_tui_launch", peer: "jcode" })).ok).toBe(true);
+  writeFileSync(f.login, "");
+  await f.setup();
+  expect((await f.client.request({ t: "peer_stop", peer: "jcode" })).ok).toBe(true);
+  const guidance = jcodeHomeGuidance(f.cwd, (await f.status()).jcodeHomeReason);
+  expect(guidance).toContain(`cd '${f.cwd}' && ahub jcode`);
+  expect(guidance).not.toContain("ahub stop");
+});
+
+test("#2293 a caller sees the failed target's unconfirmed exit", async () => {
+  const f = await fixture({ loggedIn: true, fail: true });
+  const original = JcodePeer.prototype.stop;
+  JcodePeer.prototype.stop = async function(reason) {
+    await original.call(this, reason);
+    throw new Error("fixture withholds exit proof");
+  };
+  try {
+    const result = await f.start();
+    expect(result.error).toContain("exit is unconfirmed");
+    expect(result.error).toContain("ahub status");
+  } finally { JcodePeer.prototype.stop = original; }
 });

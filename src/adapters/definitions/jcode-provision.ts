@@ -33,6 +33,9 @@ function selection(file: string): Selection {
 }
 
 const remedies = {
+  "version refused": "Restore a supported Jcode version and check jcode_cmd",
+  "command changed": "Check the new jcode_cmd with ahub doctor",
+  "project MCP stale": "Repair the project MCP entry with ahub jcode",
   "unsafe directory": "Check the project home ownership and remove directory links",
   "instance conflict": "Choose separate, non-nested homes for the Jcode instances",
   "MCP drift": "Check the project mcp.json hub entry and jcode_mcp_allow",
@@ -42,10 +45,11 @@ const remedies = {
   "check failed": "Check the Jcode version and auth status in the project home",
   "start failed": "Check the Jcode version, provider profile and MCP store with ahub doctor",
 };
-export type HomeReason = keyof typeof remedies | "login needed" | "waiting for idle" | "terminal attached" | "waiting for exit";
+export type HomeReason = keyof typeof remedies | "login needed" | "waiting for idle" | "terminal attached" | "next launch" | "waiting for exit";
 export function homeNotice(reason: HomeReason, cwd: string, home: string) {
   const cd = "cd " + shellQuote(cwd) + " && ";
   const command = reason === "login needed" ? jcodeLoginCommand(home)
+    : reason === "next launch" ? cd + "ahub jcode"
     : reason === "terminal attached" ? cd + "ahub stop jcode && ahub jcode"
     : reason === "waiting for exit" ? cd + "ahub jcode --mode headless"
     : reason === "waiting for idle" ? cd + "ahub status"

@@ -138,6 +138,9 @@ export async function run(context: CommandContext) {
               const notice = homeNotice(response.reason, cwd, home);
               warn(terminalText(`Jcode home: ${notice.reason}. ${notice.command}`));
             }
+          } catch {
+            warn("Jcode home setup was not confirmed and may still be running. Check ahub status before retrying.");
+            process.exitCode = 1;
           } finally { hub.close(); }
         } else {
           const result = await provisionJcodeHome(homeInit.plan, current, join(cliDir, "..", "..", "plugins", "agent-hub", "skills"));

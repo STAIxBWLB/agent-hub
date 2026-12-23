@@ -254,7 +254,7 @@ Permission decisions are bound to the authenticated caller and current session. 
 
 Init, daemon start and upgrade after recovery release prepare the base Jcode peer's project home. The hub copies only allowed MCP entries and provider/model defaults, installs skills and checks the separate login through bounded Jcode status. It never inspects or transfers credentials. An explicit other home, named instances and the local opt-out keep their settings.
 
-The switch stages the local home only after readiness. A headless owner must be idle with no delivery in flight. Once a launch has served a TUI, only an independently requested restart can move it. A failed first launch rolls back before starting the previous home. A new init or daemon start is required to retry the switch.
+The switch stages the local home only after readiness. Before stopping a headless owner, the hub rechecks the command, version, login and MCP prerequisites for the handoff. After the asynchronous checks the same owner must still be idle with no delivery in flight. Once a launch has served a TUI, only an independently requested restart can move it. A failed first launch rolls back before starting the previous home. A new init or daemon start is required to retry the switch.
 
 If stopping the working owner or cleaning up a failed launch leaves exit unconfirmed, Jcode stays stopped. The daemon retains that owner, blocks competing starts and holds deliveries while checking only that owner's exit. After confirmation it restores the previous setting, starts the previous home under the same fence and drains the queue once. Doctor and status show the reason and the guarded headless start command.
 

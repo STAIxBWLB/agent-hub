@@ -1,5 +1,7 @@
 import { dirname, join } from "node:path";
-import type { JcodePeer } from "../jcode.ts";
+import { existsSync } from "node:fs";
+import { jcodeVersionAsync, type JcodePeer } from "../jcode.ts";
+import { jcodeMcpReady } from "./native-cli-jcode-mcp.ts";
 import { hubJcodeHomePath, jcodeOwnHome, sameJcodeHome } from "./native-cli-jcode-home.ts";
 import { jcodeHomeApplicable, planJcodeHomeInit } from "./native-cli-jcode-home-init.ts";
 import { type HomeReason, checkJcodeLogin, pendingJcodeHome, provisionJcodeHome, settleJcodeHome, stageJcodeHome } from "./jcode-provision.ts";
@@ -95,7 +97,10 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
       }
       let result;
       try { result = await launch(); }
-      catch { result = { ok: false, error: "Jcode start failed" }; }
+      catch (error) {
+        if (waiting) throw error; // startOwnedAcp already withheld native details and named the exit hold
+        result = { ok: false, error: "Jcode start failed" };
+      }
       if (result.ok) {
         pending = false;
         report();
@@ -121,17 +126,52 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
           restore();
           await host.launch(peer, held.options);
         } else { ordinaryFailure = !held.rollback; report("start failed"); }
-      } catch { report("start failed"); }
+      } catch { if (!waiting) report("start failed"); }
       finally { if (!waiting) release(); }
       return;
     }
     if (!pending) return;
     const owner = launches.get(peer);
-    if (owner?.nativeFrontendAttached) { report("terminal attached"); return; }
-    if (host.unavailable(peer) || host.changing(peer) || stops.has(peer)) { report("waiting for idle"); schedule(); return; }
-    if (!owner || owner.state === "offline") return; // the next ordinary owned start consumes the marker
-    if (bus.peers.get(peer) !== owner || bus.stateOf(peer) !== "idle" || bus.hasInFlight(peer)) {
-      report("waiting for idle"); schedule(); return;
+    if (!owner || owner.state === "offline") {
+      // An in-progress launch may still be probing with the previous home pinned.
+      if (host.changing(peer)) { report("waiting for idle"); schedule(); }
+      else if (owner || reason === "waiting for idle") report("next launch");
+      return;
+    }
+    const idle = () => {
+      if (!pending || waiting || host.stopping()) return false;
+      if (owner.nativeFrontendAttached) { report("terminal attached"); return false; }
+      if (host.unavailable(peer) || host.changing(peer) || stops.has(peer) || launches.get(peer) !== owner
+        || bus.peers.get(peer) !== owner || bus.stateOf(peer) !== "idle" || bus.hasInFlight(peer)) {
+        report("waiting for idle"); schedule(); return false;
+      }
+      return true;
+    };
+    if (!idle()) return;
+    // A busy turn may have outlived the login or the installed executable.
+    // Both homes need the same command and project entry, including rollback.
+    const command = [...config.jcode_cmd];
+    const commandChanged = () => command.length !== config.jcode_cmd.length || command.some((arg, i) => arg !== config.jcode_cmd[i]);
+    let failure: HomeReason | undefined;
+    try {
+      const version = await jcodeVersionAsync(command, cwd);
+      if (commandChanged()) failure = "command changed";
+      else if (!version.ok) failure = "version refused";
+      else {
+        const login = await checkJcodeLogin(config, home);
+        if (login !== "ready") failure = login;
+      }
+    } catch { failure = "check failed"; }
+    if (!idle()) return;
+    if (commandChanged()) failure = "command changed";
+    if (!failure && (!existsSync(join(home, "mcp.json")) || !existsSync(join(own, "mcp.json")))) failure = "MCP drift";
+    if (!failure) {
+      try { if (!jcodeMcpReady(cwd, host.stateDir, host.bundle)) failure = "project MCP stale"; }
+      catch { failure = "project MCP stale"; }
+    }
+    if (failure) {
+      try { restore(failure); } catch { report("setup failed"); }
+      return;
     }
     // Synchronous with the final idle check. This also excludes native TUI requests until handoff.
     const options = selections(owner);
@@ -140,7 +180,7 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
       try { await owner.stop("switch Jcode home"); }
       catch { retain(owner, options); return; }
       if (!host.unavailable(peer)) await host.launch(peer, options);
-    } catch { report("start failed"); }
+    } catch { if (!waiting) report("start failed"); }
     finally { if (!waiting) release(); }
   }
   async function prepare(installed: boolean) {
@@ -165,5 +205,7 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
     running ??= prepare(installed).catch(() => report("setup failed")).finally(() => { running = undefined; });
     return running;
   }
-  return { init, firstStart, retain, get reason() { return reason; } };
+  return { init, firstStart, retain, get reason() {
+    return reason === "terminal attached" && launches.get(peer)?.state === "offline" ? "next launch" : reason;
+  } };
 }
