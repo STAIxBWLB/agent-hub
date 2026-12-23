@@ -145,9 +145,9 @@ test("required model legs remain not-run before dispatch even if a fake producer
 
 for (const bound of ["leg", "total"] as const) test(`the ${bound} deadline settles owned fake descendants before private workspace cleanup`, async () => {
   const f = fixture("hang");
-  f.ports.limits = { totalMs: bound === "total" ? 2000 : 8000, legMs: bound === "leg" ? 2000 : 6000, groupMs: bound === "leg" ? 2000 : 6000, installMs: 1000 };
+  f.ports.limits = { totalMs: bound === "total" ? 2000 : 15_000, legMs: bound === "leg" ? 2000 : 6000, groupMs: bound === "leg" ? 2000 : 6000, installMs: 1000 };
   const started = Date.now(), summary = await f.run(), elapsed = Date.now() - started;
-  if (bound === "leg") expect(elapsed).toBeLessThan(7000);                       // the 2 s group limit expired, not the 8 s total budget
+  if (bound === "leg") expect(elapsed).toBeLessThan(10_000);                    // the 2 s group limit expired: the 15 s total budget would take longer than this bound
   expect(summary.eligible).toBe(false); expect(summary.outcome).toBe("fail"); expect(summary.ownedStopConfirmed).toBe(true); expect(summary.processCleanup).toBe("proven");
   expect(summary.legs.find(leg => leg.id === nativeLeg)).toMatchObject({ status: "fail", cause: "timeout" });
   expect(existsSync(`${f.observed}.children.json`)).toBe(true);

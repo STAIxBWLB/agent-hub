@@ -35,7 +35,8 @@ function work(f: ReturnType<typeof fixture>, args: string[]): Promise<CommandRes
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [f.worker, ...args], { cwd: f.root, env: f.env, stdio: ["ignore", "pipe", "pipe"] });
     let out = ""; child.stdout.on("data", chunk => { out += chunk.toString(); }); child.once("error", fail);
-    child.once("close", () => { try { done(JSON.parse(out) as CommandResult); } catch (error) { fail(error as Error); } });
+    const deadline = setTimeout(() => child.kill("SIGKILL"), 12_000);          // bounded below the test timeout; kills only the worker this call started
+    child.once("close", () => { clearTimeout(deadline); try { done(JSON.parse(out) as CommandResult); } catch (error) { fail(error as Error); } });
   });
 }
 
@@ -44,17 +45,17 @@ test("a group's command in its own worker process never reports a sibling worker
   const [first, second] = await Promise.all([work(f, ["wait", a, "300", "marker"]), work(f, ["wait", b, "2500", "marker"])]);
   expect(first.survivorDetected).toBe(false); expect(first.ownedStopConfirmed).toBe(true);
   expect(second.survivorDetected).toBe(false); expect(second.ownedStopConfirmed).toBe(true);
-}, 30_000);
+}, 20_000);
 
 test("without an owned marker the same two workers still judge by the whole run root, so the marker is what separates the groups", async () => {
   const f = fixture(), [a, b] = [join(f.root, "group-a"), join(f.root, "group-b")];
   const [first] = await Promise.all([work(f, ["wait", a, "300", "plain"]), work(f, ["wait", b, "2500", "plain"])]);
   expect(first.survivorDetected).toBe(true);
-}, 30_000);
+}, 20_000);
 
 test("a real leftover carrying the group's own marker is still a survivor", async () => {
   const f = fixture(), marker = join(f.root, "group-a");
   const result = await work(f, ["leftover", marker, "0", "marker"]);
   const pid = Number(result.stdout); if (Number.isInteger(pid) && pid > 0) pids.push(pid);
   expect(result.survivorDetected).toBe(true); expect(result.ownedStopConfirmed).toBe(false);
-}, 30_000);
+}, 20_000);
