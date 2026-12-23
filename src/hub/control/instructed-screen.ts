@@ -1,8 +1,21 @@
+import { shellQuote } from "../../cli/terminal-recovery.ts";
+import type { ExactForm } from "../instructed-exact.ts";
 import { ensureMlx } from "../../models/mlx.ts";
 import { SCREEN_TIMEOUT_MS, screenPii } from "../inference.ts";
 import type { DaemonScope } from "./scope.ts";
 
 export class InstructionRefusal extends Error {}
+
+export function commandScreenRefusal(cwd: string, argv: string[]) {
+  return `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
+}
+
+export function screenInputs(args: string, form: ExactForm, context?: string) {
+  const inputs = [args, JSON.stringify(form.argv)];
+  if (form.goal?.op === "new") inputs.push([form.goal.title, ...form.goal.milestones].join("\n"));
+  if (context) inputs.push(context);
+  return inputs;
+}
 
 /** Recheck the live session and the original instruction after screening each input. */
 export async function screenInstruction(

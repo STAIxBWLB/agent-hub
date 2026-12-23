@@ -15,9 +15,10 @@ import { claudeStateFile } from "../claude-state.ts";
 import { conductorPeer } from "../conductor-peer.ts";
 import { USER } from "../envelope.ts";
 import { SCREEN_MAX_BYTES } from "../inference.ts";
-import { InstructionRefusal, screenInstruction } from "./instructed-screen.ts";
+import { commandScreenRefusal, InstructionRefusal, screenInstruction, screenInputs } from "./instructed-screen.ts";
 import { isPlannerOnly } from "../instances.ts";
 import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
+import { bindGoal } from "./goal-messages.ts";
 import { bindRelease } from "./instructed-release.ts";
 import { executeInstructedTask, taskInstructionOrigin, TaskInstructionRefusal } from "./instructed-task.ts";
 import { requireNativeTaskChangeConductor, retireRefusedNativeOperation, taskChangeScreenRefusal } from "./native-instructed-task-change.ts";
@@ -432,7 +433,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const handoff = typedExact && argv ? exactHandoff(argv, msg.handoff) : undefined;
       if (msg.handoff !== undefined && !handoff) return { ok: false, error: "handoff does not match an exact instruction, type /agent-hub:ahub run task handoff again with the intended target and operands" };
       const form = argv && (handoff ? { argv, screen: true, taskId: handoff.taskId } as ExactForm : typedExact || initialMode === "exact" ? exactForm(argv) : intentForm(argv));
-      const release = bindRelease(scope, sock, peer, taskOrigin, receipt, typedExact, argv, form);
+      const hostWrite = bindRelease(scope, sock, peer, taskOrigin, receipt, typedExact, argv, form)
+        ?? bindGoal(scope, sock, peer, taskOrigin, receipt, typedExact, argv, form);
       if (!argv) {
         const raw = receipt.args.startsWith("run ") ? receipt.args.slice("run ".length).trim() : "";
         if (!raw || /[\p{Cc}\p{Cf}]/u.test(raw) || raw.includes("~~~")) return { ok: false, error: "instruction syntax is not supported for exact mode; the original command cannot be rendered safely" };
@@ -450,7 +452,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       conductor?.current();
       const targets = handoff ? bindHandoff(scope, handoff) : undefined;
       const screened = "screen" in form && form.screen === true;
-      const screenRefusal = release ? release.screenRefusal : taskChange ? taskChangeScreenRefusal(form.taskId) : `instruction privacy screening did not clear the command. The person runs it in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.`;
+      const screenRefusal = hostWrite?.screenRefusal ?? (taskChange ? taskChangeScreenRefusal(form.taskId) : commandScreenRefusal(scope.opts.cwd, argv));
       const titleOwner = (form as ExactForm).titleTarget && form.targetPeer ? scope.bus.peers.get(form.targetPeer) : undefined;
       const previousTitle = titleOwner?.sessionTitle;
       const titleSession = titleOwner?.titleSession;
@@ -464,7 +466,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const initialStudyBindings = studyBindings();
       const studyTasks = campaign ? [...new Set([campaign.parentTaskId, ...campaign.contract.units.flatMap(unit => { const previous = scope.board.researchLatestUnitBinding(campaign.id, unit.id); return [...(unit.adoptTaskId === undefined ? [] : [unit.adoptTaskId]), ...(previous ? [previous.taskId] : [])]; }), ...scope.board.researchCampaignBindings(campaign.id, campaign.revision).map(unit => unit.taskId)])] : [];
       const studyHash = campaign?.hash;
-      const screenedInputs = screened ? [receipt.args, JSON.stringify(argv), ...(campaign ? [JSON.stringify(campaign.contract)] : previousTitle ? [previousTitle] : [])] : [];
+      const screenedInputs = screened ? screenInputs(receipt.args, form, campaign ? JSON.stringify(campaign.contract) : previousTitle) : [];
       let studyEffectStarted = false;
       const roadmapImport = (form as ExactForm).importApply ? instructedRoadmapImport(scope, peer, argv) : undefined;
       const guarded = () => {
@@ -491,11 +493,11 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
           guarded();
         }
       } catch (error) {
-        release?.refuse();
+        hostWrite?.refuse();
         retireRefusedNativeOperation(scope, operation, receipt.id, typedExact);
         throw error;
       }
-      if (release) return await release.execute(guarded);
+      if (hostWrite) return await hostWrite.execute(guarded);
       if (operation) {
         const decision = await executeInstructedTask(scope, sock, peer, operation, taskOrigin, receipt.id, guarded, receiptRefusal, typedExact);
         if (decision) return decision;

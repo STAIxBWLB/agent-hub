@@ -2430,6 +2430,8 @@ ahub goal                                                            # open ones
 ahub goal take 1a2b3c4d --force                                      # take one over from another machine
 ```
 
+For [exact goal changes](memory.md#long-term-task-integration) in the configured conductor session, check the goal id and peer in the reply. The daemon records both with the operation and instruction receipt in `events.jsonl`. If the reply is interrupted, check `ahub goal list` before issuing another instruction.
+
 Without a remote the periodic sync stays quiet. A failure writes `hub memory sync failed: <cause>` and safe diagnostic fields to `hub.log` (task 401). See [Memory sync diagnosis](#memory-sync-diagnosis-1173).
 
 ## Benchmarks
