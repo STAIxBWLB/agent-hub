@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { COMPAT, readTrust } from "../src/adapters/compat.ts";
 import { loadConfig } from "../src/hub/config.ts";
 import { realPath } from "../src/hub/project.ts";
+import { createHash } from "node:crypto";
+import { runBoundedReceiptCommand } from "../scripts/compat-receipts/runner.ts";
+import type { ManifestEntry, ReceiptFetch } from "../scripts/compat-receipts/types.ts";
 import { LOCAL_CHECKS, LocalRefused, runCompatLocal, type LocalInput, type LocalPorts } from "../scripts/compat-local.ts";
 
 // #2473 E5: fixture CLIs only. No real account, model call or desktop action runs here.
@@ -145,4 +148,27 @@ test("a prerelease is not the asked version, a dotted child name stays inside, a
   const dotted = fixture(), odd = join(dotted.person, "..x");
   mkdirSync(odd, { recursive: true });
   expect((await runCompatLocal({ ...dotted.input, home: join(odd, "iso") }, dotted.ports)).status).toBe("pass");
+});
+
+test("the real installer runs with its home inside the run root, then the check steps use the signed-in home", async () => {
+  const f = fixture(), data = Buffer.from("package"), integrity = `sha512-${createHash("sha512").update(data).digest("base64")}`;
+  const entry: ManifestEntry = { receipt: "fixture", runnerOS: ["linux"], nativePlatform: "fixture", autoAdmit: false, install: { method: "npm-exact", package: "@openai/codex" }, legs: [] };
+  const fetcher = (async (url: any) => String(url).endsWith("/9.8.7")
+    ? Response.json({ name: "@openai/codex", version: "9.8.7", dist: { integrity, tarball: "https://registry.npmjs.org/codex.tgz" } })
+    : new Response(data)) as ReceiptFetch;
+  let installHome = "", prefix = "";
+  const run: LocalPorts["run"] = async (argv, options) => {
+    if (argv[0] !== "npm") return runBoundedReceiptCommand(argv, options);
+    installHome = options.env.HOME ?? ""; prefix = argv.find(item => item.endsWith("/prefix")) ?? "";
+    const target = join(prefix, "node_modules", "@openai", "codex");
+    mkdirSync(target, { recursive: true }); mkdirSync(join(prefix, "node_modules", ".bin"));
+    writeFileSync(join(target, "package.json"), JSON.stringify({ name: "@openai/codex", version: "9.8.7", bin: { codex: "cli.js" } }));
+    writeFileSync(join(target, "cli.js"), readFileSync(f.cli), { mode: 0o700 });
+    symlinkSync("../@openai/codex/cli.js", join(prefix, "node_modules", ".bin", "codex"));
+    return { exitCode: 0, stdout: "", stderr: "", timedOut: false, ownedStopConfirmed: true, processCleanup: "proven", processCleanupReason: "fixture" };
+  };
+  const { install: _replaced, ...ports } = f.ports;
+  const receipt = await runCompatLocal(f.input, { ...ports, entry, fetch: fetcher, run });
+  expect(receipt.status).toBe("pass");
+  expect(installHome.startsWith(prefix.replace(/\/prefix$/, "/home"))).toBe(true); expect(installHome).not.toBe(f.home);
 });

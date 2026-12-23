@@ -51,6 +51,7 @@ export interface LocalPorts {
   enabled?: () => boolean;
   install?: (context: ReceiptContext, entry: ManifestEntry, fetcher: ReceiptFetch) => Promise<InstalledArtifact>;
   run?: ReceiptCommand;
+  fetch?: ReceiptFetch;
   say?: (line: string) => void;
   entry?: ManifestEntry;
   /** Folders of the person's own CLIs, which the isolated home must never be or sit inside. */
@@ -143,7 +144,7 @@ export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}):
     const context: ReceiptContext = { id: input.id as never, version: input.version, root, home: installHome, prefix, cwd, env: isolated, signal: controller.signal, run,
       limits: { totalMs: 10 * 60_000, installMs: 3 * 60_000, legMs: stepMs, outputBytes: 64 * 1024, artifactBytes: 512 * 1024 * 1024, expandedBytes: 1024 * 1024 * 1024, archiveEntries: 20_000 } };
     let artifact: InstalledArtifact | undefined;
-    try { artifact = await (ports.install ?? installCompatArtifact)(context, entry, fetch); }
+    try { artifact = await (ports.install ?? installCompatArtifact)(context, entry, ports.fetch ?? fetch); }
     catch { receipt.status = "fail"; for (const step of receipt.steps) { step.status = "not-run"; step.cause = "install-failed"; } }
     const executable = artifact?.command[0];
     for (const [index, step] of executable ? check.steps.entries() : []) {
