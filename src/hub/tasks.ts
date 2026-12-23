@@ -8063,10 +8063,10 @@ export class Tasks {
     return await this.review(AREV_REVIEWER, task.id, input.verdict, note, input.verdict === "approved" ? undefined : input.blockingIds, input.head, input.coverage, undefined, undefined, { [HOST_AREV_VERDICT]: input });
   }
 
-  /** #2004: one console notice and the conductor's, ids only, for an AREV review that could not run or be applied. The task stays in_review; no peer is asked. */
   /** The project directory for text shown to this peer, or none for a remote peer: a local path never leaves the machine. */
   private localRoot(by: PeerId): string | undefined { return isRemotePeerId(by) ? undefined : this.d.cwd; }
 
+  /** #2004: one console notice and the conductor's, ids only, for an AREV review that could not run or be applied. The task stays in_review; no peer is asked. */
   tellArev(task: Task, text: string, notifyOwner = false): void {
     const line = sanitize(text);
     this.releaseNotice(line);

@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { packageDigest } from "../src/cli/recovery-package.ts";
+import { exactVersion, packageDigest } from "../src/cli/recovery-package.ts";
 import { makeRecoveryDriver, preserveSource } from "../src/cli/upgrade-runtime.ts";
 import hubPackage from "../package.json";
 import { abortRecovery, createOperation, planFingerprint, type RecoveryOperation, type UpgradePlan } from "../src/cli/upgrade.ts";
@@ -188,7 +188,11 @@ test("a changed restart capture is refused with its name, that nothing restarted
     expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
     expect(message).toContain("changed before operation creation");
     expect(message).toContain("Nothing was restarted and no recovery receipt was published");
-    expect(message).toContain("ahub upgrade");
+    // The named step works and the repeated one does not: another restart of the same runtime stages the same directory and is refused again.
+    expect(message).toContain("refuses it again"); expect(message).toContain("ahub upgrade --to <version>");
+    expect(message).toContain("Do not delete the directory while a hub may still run from it");
+    expect(() => preserveSource(restart, home)).toThrow("preserved runtime changed; refusing it");
+    expect(() => exactVersion("1.2.4")).not.toThrow();                                         // the version form the step names is accepted by the CLI
     expect(message).not.toContain(home);
     expect(existsSync(operationPath(id, home))).toBe(false);                                   // no receipt
   } finally { registry.close(); }
@@ -207,6 +211,7 @@ test("a pruned capture whose planned source is gone too is refused the same way,
     expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
     expect(message).toContain("was pruned");
     expect(message).toContain("Nothing was restarted and no recovery receipt was published");
+    expect(message).toContain("Run ahub restart again"); expect(message).not.toContain("ahub upgrade --to");
     expect(message).not.toContain(home);
     expect(existsSync(operationPath(id, home))).toBe(false);
   } finally { registry.close(); }
@@ -223,9 +228,10 @@ for (const [label, damage] of [["a file missing inside it", (capture: string) =>
       let message = "";
       try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
       expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
-      expect(message).toMatch(/could not be verified|changed before operation creation/);
+      expect(message).toContain("was changed or is incomplete");                                // a file lost inside a present capture is a change, not a prune
+      expect(message).not.toContain("was pruned");
       expect(message).toContain("Nothing was restarted and no recovery receipt was published");
-      expect(message).toContain("ahub upgrade");
+      expect(message).toContain("ahub upgrade --to <version>");
       expect(message).not.toContain(home); expect(message).not.toContain(capture);              // no path, even from the verifier's own error
       expect(existsSync(operationPath(id, home))).toBe(false);
     } finally { registry.close(); }

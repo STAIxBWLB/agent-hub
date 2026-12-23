@@ -67,9 +67,8 @@ export function activeReviewStop(task: Task): ReviewStop | undefined {
   return active;
 }
 
-/** The board disposition and the review checkout's decision are independent. */
 /**
- * `root` is the hub project's directory, for text that stays on this machine (console, a local conductor, a refusal to a local peer): the person may run the
+ * The board disposition and the review checkout's decision are independent. `root` is the hub project's directory, for text that stays on this machine (console, a local conductor, a refusal to a local peer): the person may run the
  * command from anywhere, and a bare `ahub task escalate` reaches another hub or none. Published text passes none and keeps the bare command.
  */
 export function roundsAction(task: Task, board: boolean, root?: string): string {
