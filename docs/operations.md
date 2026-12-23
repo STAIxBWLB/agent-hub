@@ -4648,6 +4648,16 @@ receipts cannot qualify a candidate while required work is missing. Source/lifec
 semantic review is not a fetched-diff pass. Synthetic loopback fixture sentinels are
 not real provider API keys; parent account/model variables never reach a worker.
 
+For GitHub release installs (#2466), each metadata, archive or checksum download
+gets at most three attempts within the same installation deadline. Network errors
+and HTTP 5xx responses retry after 100 and 200 ms. A server's Retry-After takes
+precedence and must be an integer from 0 to 2 seconds. A rate limit (429 or a
+403 with Retry-After or zero remaining quota) retries only with that short wait.
+Other 4xx responses, missing assets, digest or checksum mismatches and extraction
+failures stop immediately. The install diagnostic distinguishes `network`,
+`http-4xx`, `http-5xx`, `rate-limit`, `missing-asset`, `digest-mismatch`,
+`checksum-mismatch` and `extraction`. No response text is included.
+
 Default execution deadlines are 15 minutes overall, 3 minutes for installation
 and 5 minutes per proof group (#2466), never more than the time left. An id with
 several proof groups (Claude's `write`, `bash`, `rewrite` and `wrapper`) runs each
