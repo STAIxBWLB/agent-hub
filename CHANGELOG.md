@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Retargeting a PR to a different merge base now restores the GitHub approval requirement in both SDLC status and the approval gate when the previous AREV review covered a different diff (Refs #2394).
 - An approved AREV record with only unresolved findings carried from earlier heads keeps its task in review. The owner resolves the recorded IDs, and the next normal review pass re-gates the existing record without filing another run (hub task 1644, Refs #2306).
 - Package restarts now use the versioned runtime so memory sync can verify its registry receipt. If the running hub is missing writer approval, status and the dashboard explain how to select a verified release (Refs #2450).
 - Exact task assignments and removals accept flags before the task ID again. Escalation refusals now explain when the person must use a terminal, and help clarifies when planner assignment needs an exact command (#2443).

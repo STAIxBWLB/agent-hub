@@ -5944,7 +5944,7 @@ export class Tasks {
     if (config.githubReview !== "arev" || !evidence?.reviewAbsent || !receipt?.repo || !receipt.pr
       || receipt.reviewedHead !== evidence.head || this.isPii(task) || !task.owner) return false;
     const root = this.d.executionRoot ? this.d.executionRoot(task.owner) : this.d.cwd;
-    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr);
+    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead);
   }
 
   private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<PrEvidence | undefined> {

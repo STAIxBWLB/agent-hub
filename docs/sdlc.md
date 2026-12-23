@@ -188,10 +188,16 @@ Omitting the key or setting it to `"required"` keeps the default. With
 `"arev"`, a GitHub approval still counts. If GitHub explicitly returns
 `null` or `REVIEW_REQUIRED`, the hub checks the owner's verified checkout.
 The latest AREV record for that repository, PR number and current head must
-say `approved`, and the gate for that record must pass. Missing or unreadable
-evidence blocks the substitution. A hub verdict alone cannot supply this proof.
-`ahub sdlc status` evaluates the substitution at the PR's current head before
-any hub verdict; the separate "current head has not been reviewed" blocker stays
+say `approved`, and the gate for that record must pass. The reviewed merge
+base must match the merge base of the head and the target commit GitHub reports.
+A target advance that preserves the merge base keeps the approval. A missing
+target or unreadable evidence blocks the substitution. If the owner's checkout
+lacks the target commit, fetch the target branch there and rerun `ahub sdlc status <id>`.
+A hub verdict alone cannot supply this proof.
+
+The list form (including `--all`) does not fetch PR evidence.
+`ahub sdlc status <id>` evaluates the substitution before any hub verdict.
+The separate "current head has not been reviewed" blocker stays
 until a verdict binds that head. The draft deferral applies under either
 setting, so an authorized override verdict on a proven draft is not blocked by
 the missing GitHub approval (#2391).

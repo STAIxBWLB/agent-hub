@@ -325,6 +325,8 @@ async function approvalFixture() {
   writeFileSync(join(dir, "REVIEW.md"), "# Review\nRules\n");
   git("add", "."); git("commit", "-qm", "base");
   git("update-ref", "refs/remotes/origin/main", "main");
+  writeFileSync(join(dir, "shared.ts"), "export const shared = true;\n");
+  git("add", "."); git("commit", "-qm", "shared with the alternate target");
   writeFileSync(join(dir, "code.ts"), "export const a = 2;\n");
   git("add", "."); git("commit", "-qm", "change");
   const head = git("rev-parse", "HEAD");
@@ -345,10 +347,11 @@ async function approvalFixture() {
   const root = scratch("ahub-sdlc-host-"), board = new Board(join(root, "hub.db")), bus = new Bus({ batchMs: 0 });
   const state = {
     policy: undefined as string | undefined, decision: null as string | null | undefined, requests: [] as unknown[] | undefined,
+    baseRefOid: git("rev-parse", "origin/main") as string | undefined,
     thread: false, check: "SUCCESS", head, root: dir as string | undefined, graphDecision: undefined as string | null | undefined,
   };
   const gh: SdlcGh = async args => ({ code: 0, stdout: JSON.stringify(args[0] === "pr"
-    ? { ...raw(state.head, state.check), reviewDecision: state.decision, reviewRequests: state.requests, isDraft: false }
+    ? { ...raw(state.head, state.check), baseRefOid: state.baseRefOid, reviewDecision: state.decision, reviewRequests: state.requests, isDraft: false }
     : { data: { repository: { pullRequest: { headRefOid: state.head, reviewDecision: state.graphDecision,
       reviewThreads: { nodes: state.thread ? [{ isResolved: false }] : [], pageInfo: { hasNextPage: false } } },
       issue: { number: 2, labels: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) });
@@ -375,6 +378,34 @@ for (const decision of [null, "REVIEW_REQUIRED"]) test("#2260 exact-head approva
   f.state.policy = "arev";
   expect((await f.approve()).state).toBe("approved");
   expect((await f.status()).ready).toBe(true);
+});
+
+for (const route of ["status", "approval"]) test(`#2394 ${route} rejects an old AREV diff after retargeting the same head`, async () => {
+  const f = await approvalFixture();
+  f.state.policy = "arev";
+  f.record(1, "approved");
+  f.state.baseRefOid = f.git("rev-parse", "HEAD^");
+  if (route === "status") {
+    expect((await f.status()).blockers.some(b => b.startsWith("GitHub review approval missing"))).toBe(true);
+  } else {
+    await expect(f.approve()).rejects.toThrow("AREV");
+    expect(f.task().state).toBe("in_review");
+  }
+});
+
+test("#2394 missing or unfetched target blocks approval, a fetched advance with the same merge base preserves it", async () => {
+  const f = await approvalFixture();
+  f.state.policy = "arev";
+  f.record(1, "approved");
+  const blocked = async () => (await f.status()).blockers.some(b => b.startsWith("GitHub review approval missing"));
+  for (const base of [undefined, "d".repeat(40)]) {
+    f.state.baseRefOid = base;
+    expect(await blocked()).toBe(true);
+    await expect(f.approve()).rejects.toThrow("AREV");
+  }
+  f.state.baseRefOid = f.git("commit-tree", "origin/main^{tree}", "-p", "origin/main", "-m", "advance");
+  expect(await blocked()).toBe(false);
+  expect((await f.approve()).state).toBe("approved");
 });
 
 test("#2391 status shows the AREV substitution before a hub verdict and keeps the unreviewed-head blocker", async () => {

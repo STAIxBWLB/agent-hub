@@ -129,7 +129,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   the conductor (`hub_task_assign`) can ask for one more run. Before retrying,
   [inspect the retained output](docs/sdlc.md#inspect-a-failed-arev-run-2299)
   at the path in the notice. Treat the transcript as sensitive. AREV approval requires
-  a passing gate and an approving record. If the gate names only verified
+  a passing gate and an approving record. With `github_review = "arev"`, that
+  record satisfies the GitHub approval requirement for the same PR, head and
+  merge base. Check `ahub sdlc status <id>` before the hub verdict.
+  If the gate names only verified
   blockers carried from earlier heads of the same PR, the approved record
   stays in review without another rejection. Once those findings are
   settled, the hub checks the record again without a new run or submission.
