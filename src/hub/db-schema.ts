@@ -90,8 +90,19 @@ function noSidecars(file: string): boolean {
   }
   return true;
 }
-function probeCompatible(file: string, reader: HubDbSchemaReader, quiet: boolean): void {
+const COMPAT_PROBE_BRIEF_BUSY_TIMEOUT_MS = 1; // the usage roll-up's copy connection waits this long, so its probe must not wait longer
+
+function probeCompatible(file: string, reader: HubDbSchemaReader, quiet: boolean, brief: boolean): void {
   const uri = pathToFileURL(file); uri.searchParams.set("immutable", "1");
+  // The guard in test/db-busy-timeout.test.ts wants one literal named timeout per open, so the two waits are two opens.
+  if (brief) {
+    const db = quiet ? new Database(uri.href, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI) : new Database(file, { readonly: true, create: false });
+    try {
+      db.run(`PRAGMA busy_timeout = ${COMPAT_PROBE_BRIEF_BUSY_TIMEOUT_MS}`); // connection-local, not persisted
+      checkOn(db, reader);
+    } finally { db.close(); }
+    return;
+  }
   const db = quiet ? new Database(uri.href, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI) : new Database(file, { readonly: true, create: false });
   try {
     db.run(`PRAGMA busy_timeout = ${HUB_DB_BUSY_TIMEOUT_MS}`); // connection-local, not persisted
@@ -100,18 +111,18 @@ function probeCompatible(file: string, reader: HubDbSchemaReader, quiet: boolean
 }
 
 /** Live WAL reads may take SHM read locks. Refusal performs no SQL/schema/data or DB/WAL write; SHM locks are SQLite's ceiling. */
-export function assertHubDbCompatible(file: string, reader: HubDbSchemaReader = defaultReader()): void {
+export function assertHubDbCompatible(file: string, reader: HubDbSchemaReader = defaultReader(), brief = false): void {
   const supported = readerValue(reader);
   if (!existingFile(file)) return;
   if (checkpointedWal(file) && noSidecars(file)) {
     // This handle is short-lived and never escapes. A live returned handle must continue observing later WAL commits.
     let failure: unknown, failed = false;
-    try { probeCompatible(file, supported, true); } catch (error) { failure = error; failed = true; }
-    if (!noSidecars(file)) { probeCompatible(file, supported, false); return; }
+    try { probeCompatible(file, supported, true, brief); } catch (error) { failure = error; failed = true; }
+    if (!noSidecars(file)) { probeCompatible(file, supported, false, brief); return; }
     if (failed) throw failure;
     return;
   }
-  probeCompatible(file, supported, false);
+  probeCompatible(file, supported, false, brief);
 }
 
 /** Every hub.db writer enters here before its own persistent PRAGMAs, migrations or maintenance writes. */

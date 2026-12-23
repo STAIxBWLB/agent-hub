@@ -175,6 +175,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   coverage ledger ([security pass and audit](docs/sdlc.md#security-pass-for-sensitive-paths-hub-task-895-1403-a2)).
   For a PR already merged outside the hub, [merged PR adoption](docs/sdlc.md#adopting-a-pr-merged-outside-the-hub-1328-t3) verifies its recorded head and releases dependents: `ahub sdlc adopt-merge <task> --pr <n>`.
   An explicitly superseding task may [carry existing spec consent](docs/sdlc.md#spec-acceptance-481-s1) for the same repository and issue when the host verifies an unchanged body.
+  A case-only difference in a GitHub owner or repository name keeps the same identity in SDLC receipts and build-entry checks and does not invalidate evidence ([entry diagnostics](docs/design/task-board.md#entry-diagnostics-1328-t2)).
   `ahub sdlc readback start|show` asks a fresh reader to state a spec issue back before you accept it, as a report and never a gate ([spec read-back](docs/sdlc.md#spec-read-back-1658)), and an optional `[risk]` table sets the minimum review a change owes ([risk tier](docs/sdlc.md#minimum-review-by-risk-tier-1645)).
   Fresh Kimi reviews run periodic isolation checks off the hub event loop;
   verdict and task-tool authority still require the complete synchronous fence

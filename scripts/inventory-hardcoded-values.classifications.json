@@ -1966,6 +1966,7 @@
   "src/hub/daemon.ts:watch:inline:opts.handoffWatchMs ?? 15_000=15_000#0": "test seam",
   "src/hub/daemon.ts:wipLimit:inline:wipLimit=1#0": "operational",
   "src/hub/daemon.ts:writeRequestId:inline:msg.requestId.length <= 256=256#0": "contract",
+  "src/hub/db-schema.ts:COMPAT_PROBE_BRIEF_BUSY_TIMEOUT_MS:constant:COMPAT_PROBE_BRIEF_BUSY_TIMEOUT_MS=1#0": "safety floor",
   "src/hub/db-schema.ts:safeVersion:inline:value.length <= 64=64#0": "safety floor",
   "src/hub/db-timeout.ts:HUB_DB_BUSY_TIMEOUT_MS:constant:HUB_DB_BUSY_TIMEOUT_MS=3000#0": "operational",
   "src/hub/decline.ts:validDeclineRecord:inline:row.accepted.length <= 1000=1000#0": "safety floor",
