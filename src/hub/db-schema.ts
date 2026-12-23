@@ -90,28 +90,28 @@ function noSidecars(file: string): boolean {
   }
   return true;
 }
-function probeCompatible(file: string, reader: HubDbSchemaReader, quiet: boolean): void {
+function probeCompatible(file: string, reader: HubDbSchemaReader, quiet: boolean, busyMs: number = HUB_DB_BUSY_TIMEOUT_MS): void {
   const uri = pathToFileURL(file); uri.searchParams.set("immutable", "1");
   const db = quiet ? new Database(uri.href, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI) : new Database(file, { readonly: true, create: false });
   try {
-    db.run(`PRAGMA busy_timeout = ${HUB_DB_BUSY_TIMEOUT_MS}`); // connection-local, not persisted
+    db.run(`PRAGMA busy_timeout = ${busyMs}`); // connection-local, not persisted
     checkOn(db, reader);
   } finally { db.close(); }
 }
 
 /** Live WAL reads may take SHM read locks. Refusal performs no SQL/schema/data or DB/WAL write; SHM locks are SQLite's ceiling. */
-export function assertHubDbCompatible(file: string, reader: HubDbSchemaReader = defaultReader()): void {
+export function assertHubDbCompatible(file: string, reader: HubDbSchemaReader = defaultReader(), busyMs: number = HUB_DB_BUSY_TIMEOUT_MS): void {
   const supported = readerValue(reader);
   if (!existingFile(file)) return;
   if (checkpointedWal(file) && noSidecars(file)) {
     // This handle is short-lived and never escapes. A live returned handle must continue observing later WAL commits.
     let failure: unknown, failed = false;
-    try { probeCompatible(file, supported, true); } catch (error) { failure = error; failed = true; }
-    if (!noSidecars(file)) { probeCompatible(file, supported, false); return; }
+    try { probeCompatible(file, supported, true, busyMs); } catch (error) { failure = error; failed = true; }
+    if (!noSidecars(file)) { probeCompatible(file, supported, false, busyMs); return; }
     if (failed) throw failure;
     return;
   }
-  probeCompatible(file, supported, false);
+  probeCompatible(file, supported, false, busyMs);
 }
 
 /** Every hub.db writer enters here before its own persistent PRAGMAs, migrations or maintenance writes. */

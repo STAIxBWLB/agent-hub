@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { appendFileSync, mkdtempSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { assertHubDbCompatible } from "../src/hub/db-schema.ts";
 import { UsageRollup, USAGE_GROUPS } from "../src/hub/usage-rollup.ts";
 import { createDaemonUsageRotation } from "../src/hub/daemon-usage-rotation.ts";
 import { readEvents, type HubEvent } from "../src/hub/events.ts";
@@ -505,6 +506,17 @@ test("a copy that cannot take the write lock is deferred: poll returns at once a
   drain(f.dir, r);
   expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
   r.close();
+});
+
+test("the compatibility probe before the copy connection waits only as long as the copy does (#2448)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "probe-wait-"));
+  const file = join(dir, "hub.db");
+  const holder = new Database(file);
+  holder.run("CREATE TABLE t (x)"); holder.run("BEGIN EXCLUSIVE");                    // a rollback-journal exclusive lock blocks readers
+  const started = performance.now();
+  expect(() => assertHubDbCompatible(file, undefined, 1)).toThrow();
+  expect(performance.now() - started).toBeLessThan(500);                               // not the full hub.db busy timeout
+  holder.run("ROLLBACK"); holder.close(); rmSync(dir, { recursive: true, force: true });
 });
 
 test("a busy writer does not make a fold pass wait on the copy, and the next pass still folds (#2373 C)", () => {
