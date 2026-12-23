@@ -11,6 +11,8 @@ import { handoffCatchUpRow } from "../handoff.ts";
 import { CAPABILITY_TOOLS } from "../hub-tools.ts";
 import { unavailableMemoryCodeOverlay } from "../memory-code-overlay.ts";
 import { memoryReviewTask } from "../memory-review.ts";
+import { instructedExecution } from "../instructed-exact.ts";
+import { publicReleaseRow } from "./instructed-release.ts";
 import { CONDUCTOR_TASK_OPS } from "../operational-authority.ts";
 import { MEMORY_READ_TOOLS, memoryRead, sourceRead, validateMemoryRead, validateSourceRead } from "../read-tools.ts";
 import { sdlcGh } from "../sdlc.ts";
@@ -598,6 +600,16 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     // forms are unchanged.
     if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(key => !["repo", "apply"].includes(key))) throw new PreEffectToolRefusal("roadmap import preview accepts only a repository; run ahub roadmap import-github --repo <owner/repo>");
     return JSON.stringify(await scope.tasks.roadmapImportGitHub(by, a));
+  }
+  // #2257: a raw tools message cannot supply the host's exact operand object or use the console readback.
+  if (by !== USER && (op === "release_new" || op === "release_change")) {
+    const grant = instructedExecution.getStore(), input = grant?.releaseInput;
+    if (!input || input !== a || grant.peer !== by || !grant.active || (op === "release_new") !== ("goal" in input))
+      throw new PreEffectToolRefusal("The person must type an exact release instruction in the configured conductor session or run ahub release in a terminal.");
+    grant.current();
+    const row = "goal" in input ? await scope.tasks.newRelease(by, input) : scope.tasks.changeRelease(by, input);
+    grant.current();
+    return JSON.stringify({ ...publicReleaseRow(scope, row), actor: by, instructed: true });
   }
   if (by !== USER && !(Object.hasOwn(CONDUCTOR_TASK_OPS, op) && scope.operationalContext.getStore()?.actor === by)) throw new Error(`${op} is a console command`);
   return taskOpPart2(scope, by, op, a, inProcess, piiTurn, toolSocket, onPrem, line, need);

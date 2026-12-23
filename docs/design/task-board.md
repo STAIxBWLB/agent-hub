@@ -243,6 +243,17 @@ A person can create and sync handoffs in a terminal. A configured planner indepe
 
 For each write the person types `/agent-hub:ahub run` followed by the command above without the leading `ahub` in the conductor's managed Claude session. The daemon screens and consumes that exact instruction once. It binds the origin, session, operation, resolved destination and all operands. Only leading and trailing presentation flags are excluded from operand matching. A sync covers the eligible outgoing rows present at admission. A missing or private source blocks instructed sync without exposing the row. The 20-second response limit ends further instructed dispatch. The person can start a separate sync in the origin terminal. Each dispatch and retry checks authority and privacy again. Once sent, the target owns the result. A lost answer can still be reconciled by key. A task, peer message, file or review cannot authorize these effects. Other task decisions keep their existing authority; the backlog forms the conductor gained are the next section.
 
+## Board release decisions (#2257)
+
+The configured conductor reads ordered rows through `release_list` with the
+same public fields as `release_show`. The planner tool `hub_release_list` keeps
+its own role check. For `new`, `plan`, `activate`, `freeze`, `ship` and `drop`, the
+daemon binds the exact [typed operands](../operations.md#board-release-instructions-2257)
+to one managed session and project. It screens the text, consumes one receipt,
+audits the peer and receipt ID, and checks authority again at the board write.
+A stale revision, a revoked instruction or a failed conductor check stops the
+change. No board state authorizes a tag, publication or train cut.
+
 ## Conductor backlog decisions (#2252)
 
 | CLI form | Conductor admission | Recorded actor |

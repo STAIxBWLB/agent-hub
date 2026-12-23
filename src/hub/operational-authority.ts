@@ -40,7 +40,7 @@ type ConductorLocalAction = typeof CONDUCTOR_LOCAL_ACTIONS[number];
 const conductorLocalAction = (value:unknown): value is ConductorLocalAction => typeof value==="string" && (CONDUCTOR_LOCAL_ACTIONS as readonly string[]).includes(value);
 /** Daemon-authorized labels. Recovery labels pass the initial role check, then require their separate per-operation proof. */
 export const CONDUCTOR_DAEMON_OPERATIONS = ["roster add","roster remove","stop","queue show","queue resolve","queue discard","settings set","doctor orphans kill","logs","export",
-  "sdlc configure",
+  "sdlc configure","release list",
   "board import","intake approve","schedule run","schedule pause","schedule resume","goal link","task unassign","task handoff","task handoff sync","roadmap sync","roadmap export","guidance probe register","guidance probe start","guidance probe show","guidance probe receipts","guidance probe cancel","restart","upgrade","recovery resume","recovery abort","sdlc survey start","sdlc survey show","sdlc audit start","sdlc audit show",
   // #2252: the backlog decisions the configured conductor runs as the person's delegate. `backlog list|groom|add` stay the person's, and so do
   // `backlog pin` (only the person plans pinned work) and `backlog person` (#1176 keeps the person-run mark the person's): a conductor can never
@@ -89,6 +89,7 @@ const conductorBacklogForm = (value:unknown): value is typeof CONDUCTOR_BACKLOG_
 export function conductorOperation(command:string,args:readonly string[]): ConductorOperation | undefined {
   const words=args.filter(arg=>!arg.startsWith("--"));
   const sub=words[0];
+  if (command === "release" && sub === "list" && words.length === 1 && args.every(a => a === "list" || a === "--json" || a === "--ascii" || /^--color=(auto|always|never)$/.test(a))) return "release list";
   if (command === "roadmap" && args.includes("--apply") && (sub === "sync" || sub === "export")) return `roadmap ${sub}`;
   if (command === "sdlc" && args[0] === "survey" && (args[1] === "start" || args[1] === "show")) return `sdlc survey ${args[1]}`;
   if (command === "sdlc" && args[0] === "audit" && (args[1] === "start" || args[1] === "show")) return `sdlc audit ${args[1]}`;
@@ -175,6 +176,7 @@ export function operationalRequestLabel(value:unknown):string|undefined {
   if(message.t === "sdlc" && message.op === "configure") return "sdlc configure";
   if(message.t==="sdlc" && (message.op==="survey-start"||message.op==="survey-show"))return message.op==="survey-start"?"sdlc survey start":"sdlc survey show";
   if(message.t==="sdlc" && (message.op==="audit-start"||message.op==="audit-show"))return message.op==="audit-start"?"sdlc audit start":"sdlc audit show";
+  if(message.t==="task" && message.op==="release_list")return "release list";
   if(message.t==="goal_link")return "goal link";
   // Audit labels alone never confer access. A raw task tool keeps its independent planner/console checks.
   if(message.t==="task" && message.op==="hub_task_handoff")return "task handoff";
