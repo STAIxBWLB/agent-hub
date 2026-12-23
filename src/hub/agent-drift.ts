@@ -1,5 +1,6 @@
 import { COMPAT, assessVersion, readTrust, type CompatId, type TrustEntry } from "../adapters/compat.ts";
 import type { AgentVersionRow } from "../cli/agents.ts";
+import type { Task } from "./board-types.ts";
 import { HUB, newEnvelope, sanitize, type PeerId } from "./envelope.ts";
 
 /** #843 AC3: an installed gated CLI whose version is not `verified`. Ids, version, state and one receipt path, never output of the CLI. */
@@ -85,4 +86,45 @@ export function noticeDrift(drift: readonly DriftedAgent[], deps: DriftDeps): nu
     } catch { deps.forget(marker); }
   }
   return sent;
+}
+
+// #2466 T5: one backlog card per upstream CLI. The card is text from our own closed values (ids, versions already accepted by SAFE_VERSION, states, receipt paths), never CLI output or a local path.
+
+/** The upstream CLI of a gated id: its default executable name, so the four Kimi ids are one `kimi`. */
+export const driftCli = (id: CompatId): string => ((COMPAT[id].probe[0] ?? id).split("/").pop() ?? id).toLowerCase().replace(/[^a-z0-9-]/g, "") || id;
+/** The first detail line of a card is its durable key, the second its versions: a repeat sweep and a restart find the same card by them. */
+export const DRIFT_CARD_KEY = "Agent drift key: ";
+export const DRIFT_CARD_VERSIONS = "Agent drift versions: ";
+/** The tracking issue the daily compatibility run reports to; the card points there for the CI result. */
+const DRIFT_TRACKING_ISSUE = 888;
+export interface DriftCardDraft { cli: string; versions: string; title: string; detail: string }
+
+/** Pure: the cards the current drift asks for, one per CLI in name order, each naming its ids with version, state and last receipt. */
+export function driftCards(drift: readonly DriftedAgent[]): DriftCardDraft[] {
+  const byCli = new Map<string, DriftedAgent[]>();
+  for (const agent of drift) byCli.set(driftCli(agent.id), [...byCli.get(driftCli(agent.id)) ?? [], agent]);
+  return [...byCli].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([cli, agents]) => {
+    const rows = [...agents].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const versions = rows.map(agent => `${agent.id}=${agent.version}`).join(",");
+    const newest = [...new Set(rows.map(agent => agent.version))].join(", ");
+    const lines = rows.map(agent => `- ${agent.id} ${agent.version} ${agent.state}; last receipt ${agent.receipt}`);
+    const detail = sanitize([`${DRIFT_CARD_KEY}${cli}`, `${DRIFT_CARD_VERSIONS}${versions}`,
+      `The installed ${cli} CLI is on a version that is not verified. Ids, state and the receipt to repeat:`, ...lines,
+      `The CI result of the daily compatibility run is on issue #${DRIFT_TRACKING_ISSUE}. This backlog card is a proposal: it starts, assigns and accepts nothing, and changes no trust. Repeat the receipt, then the person decides whether to trust the version.`].join("\n"));
+    return { cli, versions, title: sanitize(`Agent CLI drift: ${cli} ${newest}`), detail };
+  });
+}
+
+/** The card a task is, when the hub filed it for drift: a plan card whose first history entry is the hub's and whose detail starts with the key lines. */
+export function driftCardOf(task: Pick<Task, "class" | "detail" | "history">): { cli: string; versions: string } | undefined {
+  if (task.class !== "plan" || task.history[0]?.by !== HUB) return undefined;
+  const [key, versions] = (task.detail ?? "").split("\n");
+  const cli = key?.startsWith(DRIFT_CARD_KEY) ? key.slice(DRIFT_CARD_KEY.length) : undefined;
+  if (!cli || !/^[a-z0-9-]{1,32}$/.test(cli) || !versions?.startsWith(DRIFT_CARD_VERSIONS)) return undefined;
+  return { cli, versions: versions.slice(DRIFT_CARD_VERSIONS.length) };
+}
+
+/** Nobody has started it: still in the backlog with no owner, reviewer or reservation, and only the hub ever wrote to it. A person or planner touch makes it theirs. */
+export function driftCardUntouched(task: Pick<Task, "state" | "owner" | "reviewer" | "reserved" | "draft" | "history">): boolean {
+  return task.state === "backlog" && !task.owner && !task.reviewer && task.reserved == null && !task.draft && task.history.every(entry => entry.by === HUB);
 }

@@ -108,6 +108,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import { captureSessionKey, candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
+import { driftCardOf, driftCardUntouched, driftCards, type DriftedAgent } from "./agent-drift.ts";
 import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
@@ -1631,6 +1632,42 @@ export class Tasks {
       this.incomingBacklog.add(proposal.id); keys.add(key); created.push(proposal.id);
     }
     for (const id of created) this.releaseNotice(`task #${id}: finding follow-up proposed in the backlog`);
+  }
+
+  /**
+   * #2466 T5: one backlog card per upstream CLI that has drift, found again by its key lines so a repeat sweep or a restart never files a second. A newer version supersedes a card nobody has started
+   * (the board has no text edit, so the old card is withdrawn and the new one names the new versions); a started card is left alone and blocks a second one. A version that became verified, or a CLI
+   * that is no longer installed, withdraws only an untouched card. Nothing is filed without a rostered planner, and the card never starts, assigns, accepts or trusts anything.
+   */
+  async syncAgentDriftCards(drift: readonly DriftedAgent[], plannerReady: boolean): Promise<{ filed: number[]; withdrawn: number[] }> {
+    const filed: number[] = [], withdrawn: number[] = [];
+    const wanted = new Map(driftCards(drift).map(card => [card.cli, card]));
+    const mine = this.d.board.list().flatMap(row => { const card = driftCardOf(row); return card ? [{ row, card }] : []; });
+    for (const cli of new Set([...wanted.keys(), ...mine.map(entry => entry.card.cli)])) {
+      const want = wanted.get(cli), ofCli = mine.filter(entry => entry.card.cli === cli).sort((a, b) => a.row.id - b.row.id);
+      const open = ofCli.filter(entry => !isClosedTaskState(entry.row.state));
+      let replacement = open.find(entry => want && entry.card.versions === want.versions)?.row.id;
+      if (want && plannerReady && replacement === undefined && !open.some(entry => !driftCardUntouched(entry.row))) {
+        // The same versions already had a card that was started, finished or cancelled by a person: it is not asked for again. A card the hub withdrew itself may come back.
+        const answered = ofCli.some(entry => entry.card.versions === want.versions && isClosedTaskState(entry.row.state) && !(entry.row.state === "cancelled" && entry.row.history.findLast(item => item.event === "cancelled")?.by === HUB));
+        const draft = { title: want.title, detail: want.detail, refs: {} };
+        const signals = this.signalsFor(draft);
+        if (!answered && !this.isPii({ signals }) && this.candidateTextAllowed(`${draft.title}\n${draft.detail}`)) {
+          // The key lines are the durable marker and live in the card itself, so one write is the card and its marker together.
+          const proposal = this.d.board.propose(HUB, { ...draft, class: "plan", backlog: true, signals });
+          this.incomingBacklog.add(proposal.id); filed.push(proposal.id); replacement = proposal.id;
+        }
+      }
+      // Withdraw only what nobody touched: an old version once its replacement exists, a duplicate of the kept card, or a card whose CLI no longer drifts.
+      for (const entry of open) {
+        const keep = want && entry.card.versions === want.versions && entry.row.id === replacement;
+        if (keep || !driftCardUntouched(entry.row) || (want && replacement === undefined)) continue;
+        try { await this.cancel(entry.row.id, HUB, { reason: want ? "Superseded by a card for the newer drift versions." : "The CLI is verified or no longer installed.", ...(want && replacement !== undefined ? { supersededBy: `task #${replacement}` } : {}) }); withdrawn.push(entry.row.id); }
+        catch { /* the next sweep tries again: the card is still untouched */ }
+      }
+    }
+    for (const id of filed) this.releaseNotice(`task #${id}: agent CLI drift proposed in the backlog`);
+    return { filed, withdrawn };
   }
 
   private publicClaimBindings(task: Task): ReturnType<typeof taskClaimIdentity>[] | undefined {
@@ -4299,7 +4336,10 @@ export class Tasks {
       else if (by === HUB) {
         // Audit setup uses host authority only to remove its just-created card when assignment or ledger creation fails.
         const auditTask = task.class === "review" && task.title.startsWith("Security audit (") && !this.d.board.auditOfTask(task.id, task.created);
-        if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
+        // #2466 T5: the hub may also withdraw its own drift card, and only while nobody has touched it.
+        const driftCard = !!driftCardOf(task) && driftCardUntouched(task);
+        if (driftCard && !taskHasWorkEvidence(task)) { /* withdrawn by the drift sweep */ }
+        else if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
       }
       else if (by !== USER) {
         // The conductor without the planner role is refused with its own rule (#1175): the planner sentence below would point it at a role it does not hold.

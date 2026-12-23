@@ -790,6 +790,10 @@ require the person's separate instruction.
 
 Survey reports accept at most 64 candidates and 64 KiB per normalized request. A candidate has at most 64 literal paths (512 bytes each) and 2048-byte narrative fields. Generated card detail, including any reopening reason, is at most 8 KiB; oversized combinations refuse with a shortening next step. Historical readback returns at most 16 reasons per key; a 1000-row history window that cannot be read completely remains unknown and suppressed. The bounded 32-key/3072-byte brief is a summary, not a complete rejection inventory. `advisor_surveys` advertises parser/recovery support independently of lifecycle mode, but survey tools and task metadata are published only when enabled. Persisted survey or considered state requires that feature and its conditional integrity proof on recovery; empty legacy stores keep their existing format floor.
 
+## Agent CLI drift cards (#2466 T5)
+
+The daily local drift check files at most one unaccepted backlog card per upstream CLI while a planner is rostered. Only `Tasks` writes it, through the same privacy gates as the other hub-filed backlog cards. The card text is our own ids, versions already accepted by the version grammar, states, receipt paths and issue #888; nothing a CLI printed and no local path. Its first two detail lines are its durable key, so a repeat check and a restart find it instead of filing another. A newer version supersedes a card only while nobody has touched it (backlog, no owner, reviewer or reservation, only hub history entries): the hub withdraws it and files the new one. A version that became verified, or an uninstalled CLI, withdraws only an untouched card. A touched card is left alone and blocks a second. The card starts, assigns and accepts nothing and changes no trust.
+
 ## Roadmap milestones (#1479)
 
 The [roadmap module](roadmap.md) defines additive milestone storage, Tasks-only writes, inherited membership, public count-only private scope and computed task/issue/spec/train progress. It adds no GitHub writes or model calls and changes no release train or routing rules.

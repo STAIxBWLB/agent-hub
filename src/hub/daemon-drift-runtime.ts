@@ -66,6 +66,9 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
       probedPins.clear();
       for (const { id, executable } of rows) if (executable && pinned.has(id)) probedPins.set(id, executable);
       offerAgentDrift();
+      // #2466 T5: one backlog card per upstream CLI beside the notice, from the same current rows and only through Tasks. A failure leaves the notice and the next sweep tries again.
+      try { await scope.tasks.syncAgentDriftCards(currentAgentDrift(), scope.plannerPeers().some(peer => scope.bus.isRostered(peer))); }
+      catch { scope.log("agent CLI drift card sync failed; the notice is unchanged"); }
       scope.writeStatus();
     } catch { scope.log("agent CLI drift sweep failed; run ahub agents"); } finally { agentDriftRunning = false; }
   };
