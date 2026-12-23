@@ -844,9 +844,18 @@ async function stoppedUpgrade(to: string, all: boolean, display: ReturnType<type
 }
 
 async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
-  // refusal:by-design operator-knowledge: the Suite installer owns replacement of the compiled executable
-  if (isCompiledCli && kind === "upgrade") fail("this executable is compiled; run asuite update ahub");
-  if (isCompiledCli && liveTest) fail("compiled restart does not support live-test delegation; run ahub restart with the npm CLI");
+  if (isCompiledCli) {
+    if (kind === "restart" && liveTest) fail("compiled restart does not support live-test delegation; run ahub restart with the npm CLI");
+    const { delegateUpgrade, packageRestart } = await import("./upgrade-coordinator.ts");
+    if (kind === "upgrade" || (caller.role === "console" && packageRestart(cwd))) {
+      try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2))); }
+      catch (error) {
+        const { shellQuote } = await import("../primitives.ts");
+        const command = kind === "upgrade" ? `upgrade --to ${VERSION}` : "restart";
+        fail(`${(error as Error).message}. asuite update ahub updates the CLI. ahub upgrade upgrades a project. Run the npm CLI: bun x --package @staix/agent-hub@${VERSION} ahub --project ${shellQuote(cwd)} ${command} --dry-run`);
+      }
+    }
+  }
   const display = recoveryDisplay();
   const { one, rest } = takeFlags(display.args, ["--to"], []);
   if (rest.some((a) => !["--dry-run", "--yes", ...(kind === "upgrade" ? ["--all-stopped", "--recreate"] : [])].includes(a)) || (kind === "restart" && one["--to"])) fail("usage: ahub upgrade [--project <path|id> | --all-stopped] [--to <version>] [--recreate] [--dry-run] [--yes] | ahub restart [--dry-run] [--yes]");

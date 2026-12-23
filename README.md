@@ -291,9 +291,10 @@ Background: on 2026-12-07 the hub pinned agent-review 0.20.1 (contract 1.1.0) wh
 Run `ahub upgrade` in a project while its hub is running (`--project` selects
 another); other projects keep their version. Update the CLI with `asuite update ahub` for a Suite installation or
 `bun add -g @staix/agent-hub@<version>` for a standalone Bun installation.
-Run `ahub setup` yourself to update the plugin. The standalone executable
-refuses `ahub upgrade` and full `ahub setup`: update it with `asuite update ahub`,
-and run `ahub setup` with the npm CLI. `ahub upgrade` names the
+Run `ahub setup` with the npm CLI to update the plugin. With the compiled
+0.70.0 CLI, run `bun x --package @staix/agent-hub@0.70.0 ahub upgrade --to 0.70.0` in the project.
+Starting with the next release, the Suite executable can run project upgrades
+through its matching npm package with Bun on PATH. `ahub upgrade` names the
 required step when either is older than the daemon it installed. Read the notes for your version in
 the [Quickstart](docs/quickstart.md) ("Upgrading to ...") and the
 [Changelog](CHANGELOG.md) first: some releases need a one-time step, such as
