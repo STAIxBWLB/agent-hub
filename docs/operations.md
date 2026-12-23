@@ -2620,8 +2620,8 @@ Use the program with the matching installed npm package through Bun's
 
 | Target | Archive example | Checksum example |
 | --- | --- | --- |
-| macOS arm64 | `ahub-check-path-v0.69.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.69.0-aarch64-apple-darwin.tar.gz.sha256` |
-| Linux x64 | `ahub-check-path-v0.69.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.69.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+| macOS arm64 | `ahub-check-path-v0.70.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.70.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.70.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.70.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
 
 The checksum file has one line containing the lowercase SHA-256 of the exact
 archive bytes, two spaces, the archive basename, and a final newline. Verify it
@@ -4898,14 +4898,24 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.69.0 | 2026-12-22 |
+| 17 | v0.26.0 | 2026-11-01 | v0.70.0 | 2026-12-24 |
 
-Through 2026-12-22, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-24, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.69.x, N-1 is 0.68.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.70.x, N-1 is 0.69.0,
+the latest published patch of 0.69.x. Both declare `@staix/agent-mem`
+`>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Both use protocol 17 with
+descriptor floor 16 and the same memory formats and MCP tool names. The new
+daemon converts the `rollup_seen` table to `WITHOUT ROWID`. 0.69.0 reads and
+writes either layout, so the usage roll-up continues after a rollback. 0.69.0
+refuses a project runtime record that names the standalone executable, and its
+daemon refuses the configured conductor's `release list` and exact release and
+goal instructions. See the [upgrade notes](quickstart.md#upgrading-to-0700).
+
+For 0.69.x, N-1 is 0.68.0,
 the latest published patch of 0.68.x. Both declare `@staix/agent-mem`
 `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Both use protocol 17 with
 descriptor floor 16 and the same memory formats and MCP tool names. The new

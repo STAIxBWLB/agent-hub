@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.70.0
+
+- Release N-1 for 0.70.x is published 0.69.0. Both declare `@staix/agent-mem` `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Control protocol 17, descriptor floor 16, the daemon feature list, memory formats and MCP tool names are unchanged. `hub.db` converts `rollup_seen` to `WITHOUT ROWID`; 0.69.0 reads and writes either layout. A 0.69.0 daemon refuses a project runtime selection that names the standalone executable, and refuses the configured conductor's release list and exact release and goal instructions as before. See the [upgrade notes](docs/quickstart.md#upgrading-to-0700).
 - Review follow-ups. The escalation refusals and the rounds-stop notices print the complete `cd <project> && ahub task escalate <id>` command (published text and refusals to remote peers keep the bare command). A manual `ahub memory sync` gives the same next step as `ahub status` for a refused writer and claims no layout. A changed or pruned restart capture is refused with the capture's name, that nothing restarted and how to recover. A daemon under a prerelease `releases/<version>/source-<digest>` reports the versioned layout. The usage roll-up's copy now refuses to continue when another process advanced the database's schema marker between two slices, and a finished copy no longer keeps reporting an old error (Refs #2454).
 - In `advise` and `enforce`, review briefs and verdicts for stacked PRs now use the reported target. Lifecycle `off` keeps the default branch. If the target is unavailable, the hub keeps the board verdict and explains why it could not record it in AREV (Refs #2461).
 - A missing PR base branch name now produces one notice per verdict. The hub skips the incomplete record and explains when its stricter secret screen rejects a branch name AREV may accept (Refs #2478).

@@ -5,7 +5,7 @@ Code, Codex, Kimi Code, Pi and a hub-owned local worker (plus Qwen Code, Jcode a
 Antigravity if you want them) share a message bus, a task board and a memory, each
 connected through its own native interface.
 
-Status: 0.69.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
+Status: 0.70.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
 project. Site: [agent-hub.staix.net](https://agent-hub.staix.net).
 
 Inspect bounded task and attempt metadata with `ahub lineage show`; admit external
@@ -291,7 +291,9 @@ Background: on 2026-12-07 the hub pinned agent-review 0.20.1 (contract 1.1.0) wh
 Run `ahub upgrade` in a project while its hub is running (`--project` selects
 another); other projects keep their version. Update the CLI with `asuite update ahub` for a Suite installation or
 `bun add -g @staix/agent-hub@<version>` for a standalone Bun installation.
-Run `ahub setup` yourself to update the plugin. `ahub upgrade` names the
+Run `ahub setup` yourself to update the plugin. The standalone executable
+refuses `ahub upgrade` and full `ahub setup`: update it with `asuite update ahub`,
+and run `ahub setup` with the npm CLI. `ahub upgrade` names the
 required step when either is older than the daemon it installed. Read the notes for your version in
 the [Quickstart](docs/quickstart.md) ("Upgrading to ...") and the
 [Changelog](CHANGELOG.md) first: some releases need a one-time step, such as

@@ -18,7 +18,7 @@ command -v ahub
 ahub version
 ```
 
-Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. Skip the standalone commands below.
+Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. If Suite installed the standalone executable, full `ahub setup` refuses: run it with the npm CLI, or use `asuite sync` for Suite-managed registrations. This applies to every `ahub setup` step below. Skip the standalone commands below.
 
 ### Standalone install
 
@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.69.0
+bun add -g github:STAIxBWLB/agent-hub#v0.70.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -84,7 +84,8 @@ For managed launchers, two-agent task/review work, approvals, graceful shutdown,
 and upgrade or crash recovery, see the [operations guide](operations.md). To
 move a running project to a newer release later, run `ahub upgrade` in a
 terminal in that project: it reviews the plan with you, applies it and follows
-it. Other projects keep their version. If your CLI or plugin is older than
+it. The standalone executable refuses `ahub upgrade`; update it with
+`asuite update ahub`. Other projects keep their version. If your CLI or plugin is older than
 the daemon, follow the [installer-specific steps](#choose-the-matching-upgrade-command).
 A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
@@ -107,6 +108,16 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.70.0
+
+Run `ahub upgrade --to 0.70.0` in the project and verify the running version with `ahub status --json`. Most changes apply only when you use something new; the [changelog](../CHANGELOG.md#0700) lists every change. These apply on upgrade without new use. First, where `github_review = "arev"` lets an AREV approval stand in for the GitHub one, that approval counts only while the PR keeps the merge base it was reviewed against: a target that advances without moving the merge base keeps the approval, while a retarget or rebase that moves it needs a new review (#2394). Second, an approved AREV record that still carries unresolved findings from earlier heads keeps its task in review until the owner resolves them (#2306). Third, the daily agent CLI drift check also files one unaccepted backlog card per upstream CLI for a rostered planner (#2466). Fourth, a peer's newest capacity decline replaces its older one (#2383). Fifth, a package restart uses the versioned runtime, which memory sync needs to verify its writer (#2450).
+
+Releases now include a standalone `ahub` executable for macOS arm64 and Linux x64 that needs no Bun on PATH. It refuses `ahub upgrade` and full `ahub setup`: update it with `asuite update ahub`, and see [compiled CLI assets](operations.md#compiled-cli-assets) for its limits. The npm package remains available.
+
+Upgrade the hub before the global CLI and plugin if the configured conductor will list releases or run an exact release or goal instruction: a 0.69.0 daemon refuses them from the conductor, as before. Rolling back to 0.69.0 keeps the board readable. The upgraded daemon converts the usage roll-up's `rollup_seen` table in slices, and 0.69.0 reads and writes either layout. 0.69.0 refuses a project runtime selection that names the standalone executable, so a project started with that executable cannot be rolled back to 0.69.0 in place. 0.69.0 also applies the earlier merge-base and carried-finding rules.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.70.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.69.0
 
