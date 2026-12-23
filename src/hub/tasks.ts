@@ -1673,7 +1673,15 @@ export class Tasks {
         const keep = want && entry.card.versions === want.versions && entry.row.id === replacement;
         if (keep || !driftCardUntouched(entry.row) || (want && replacement === undefined && !answered) || held()) continue;
         try { await this.cancel(entry.row.id, HUB, { reason: want ? (replacement === undefined ? "These drift versions were already answered, so this card for other versions is stale." : "Superseded by a card for the newer drift versions.") : "The CLI is verified or no longer installed.", ...(want && replacement !== undefined ? { supersededBy: `task #${replacement}` } : {}) }); withdrawn.push(entry.row.id); }
-        catch (error) { failure ??= error; }
+        catch (error) {
+          // A planner started the old card between the check and the write: it stays, and now blocks a second card, so the replacement this call filed goes (#2466).
+          const now = this.d.board.list().find(row => row.id === entry.row.id);
+          const started = !!now && !isClosedTaskState(now.state) && !driftCardUntouched(now);
+          if (started && replacement !== undefined && filed.includes(replacement) && !held()) {
+            try { await this.cancel(replacement, HUB, { reason: "A card for this CLI was started meanwhile, so that one stays and this one is withdrawn.", supersededBy: `task #${entry.row.id}` }); filed.splice(filed.indexOf(replacement), 1); }
+            catch (second) { failure ??= second; }
+          } else failure ??= error;
+        }
       }
     }
     for (const id of filed) this.releaseNotice(`task #${id}: agent CLI drift proposed in the backlog`);

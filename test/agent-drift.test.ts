@@ -878,3 +878,24 @@ test("#2466 the card sync log line names ahub board, a command that exists, and 
   const line = driftSyncLogLine("storage");
   expect(line).toContain("(storage)"); expect(line).toContain("ahub board"); expect(line).not.toContain("task list");
 });
+
+test("#2466 a planner that starts the old card while it is being superseded keeps it, and the replacement this call filed is withdrawn", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-start-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    let injected = false;
+    const jcode = () => board.list().filter(task => driftCardOf(task)?.cli === "jcode");
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => {
+      // Once the replacement is filed, a planner starts the old card before the hub can withdraw it.
+      if (!injected && jcode().length === 2) { injected = true; board.update(jcode()[0]!.id, "claude", "reserved", { reserved: "claude" }, "taking it"); }
+      return false;
+    } });
+    const old = (await tasks.syncAgentDriftCards(driftedAgents([row("jcode", "in-line", "9.9.9")]), true)).filed[0]!;
+    const result = await tasks.syncAgentDriftCards(driftedAgents([row("jcode", "in-line", "9.9.10")]), true);
+    expect(injected).toBe(true);
+    expect(result.failure).toBeUndefined(); expect(result.filed).toEqual([]);                  // the replacement is not reported as filed
+    expect(jcode().filter(task => task.state !== "cancelled").map(task => task.id)).toEqual([old]);   // only the started card is open
+    expect(jcode()).toHaveLength(2);
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
