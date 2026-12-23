@@ -477,9 +477,7 @@ export function createOperation(plan: UpgradePlan, sourceRoot: string, home = hu
       // Name the capture by version and a digest prefix, never a path. The guard runs before any receipt or runtime change, so a refusal publishes and restarts nothing.
       const name = `${plan.version}/source-${plan.sourceDigest.slice(0, 12)}`;
       const nothing = "Nothing was restarted and no recovery receipt was published.";
-      // Each next step is the one that works for its case: a restart plans afresh from the installed runtime, but a capture that is present and changed is refused again by
-      // every restart of the same runtime (it stages to the same directory), so that one needs another release. A hub may still run from the directory, so none is deleted.
-      const pruned = (why: string) => new Error(`the preserved restart capture ${name} ${why}. ${nothing} Run ahub restart again from the installed ahub: it stages the current runtime afresh`);
+      const pruned = (why: string) => new Error(`the preserved restart capture ${name} ${why}. ${nothing} Run ahub restart again from a complete installation of ahub to stage the current runtime afresh`);
       const changed = (why: string) => new Error(`the preserved restart capture ${name} ${why}. ${nothing} Running ahub restart again refuses it again, because it stages the same directory. Do not delete the directory while a hub may still run from it; run ahub upgrade --to <version> to stage another release, then remove this directory once no hub runs from it`);
       const missing = (error: unknown) => (error as { code?: string }).code === "ENOENT";
       // A failing check names its reason with no path in it: the capture and home directories are replaced, and only the first line is kept.
@@ -489,7 +487,13 @@ export function createOperation(plan: UpgradePlan, sourceRoot: string, home = hu
       if (dangling) throw changed("is a dangling link, not a capture");
       if (!existsSync(sourceRoot)) {
         try { stageCurrentRuntime(plan.sourceRoot, plan.version, home, registry, plan.sourceDigest); }
-        catch (error) { throw pruned(missing(error) ? "was pruned and the runtime it was planned from is gone too" : `was pruned and could not be restored (${reason(error)})`); }
+        catch (error) {
+          if (!missing(error)) throw pruned(`was pruned and could not be restored (${reason(error)})`);
+          try { lstatSync(plan.sourceRoot); } catch (probe) {
+            throw pruned(missing(probe) ? "was pruned and the runtime it was planned from is gone too" : "was pruned and the original runtime could not be inspected");
+          }
+          throw pruned("was pruned and the original runtime is missing a required file");
+        }
       } else {
         let intact: boolean;
         // Verification throws for an unreadable, incomplete or malformed capture as well as returning another digest: every one is a refusal with the same next step.

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,9 +12,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const JSON_CAP = 4 * 1024 * 1024, ASSET_CAP = 64 * 1024 * 1024, MAX_FILES = 64, MAX_DEPTH = 3, TOTAL_MS = 20 * 60_000;
 const SOURCE = "src/adapters/compat.ts";
 const ASSETS = ["plugins/agent-hub/server.js", "plugins/agent-hub/.claude-plugin/plugin.json", "plugins/agent-hub/ROLE-NOTICE.md"];
-export interface PrepareCompatInput { root?: string; watchFile: string; summariesDir: string; out: string; sourceBaseSha: string; date: string; dryRun?: boolean }
+export interface PrepareCompatInput { root?: string; watchFile: string; summariesDir: string; out: string; sourceBaseSha: string; date: string; dryRun?: boolean; retry?: boolean }
 export interface CompatBuildContext { root: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal: AbortSignal }
-export interface PrepareCompatPorts { build?(context: CompatBuildContext): Promise<void>; head?(): string }
+export interface PrepareCompatPorts { build?(context: CompatBuildContext): Promise<void>; head?(): string; onVerified?(message: string): void }
 export interface PreparedBundleDescriptor {
   schemaVersion: 1; id: string; version: string; sourceBaseSha: string; originalSourceSha256: string; receiptPath: string;
   files: Record<string, { sha256: string; size: number }>;
@@ -171,6 +171,23 @@ async function build(context: CompatBuildContext): Promise<void> {
 }
 function write(file: string, bytes: Uint8Array | string): void { writeFileSync(file, bytes, { flag: "wx", mode: 0o600 }); }
 
+// Reconcile only the validated, canonical batch. Never rescue an invalid receipt by dropping its candidate.
+function reconcileRetry(result: PreparedCompatArtifact, source: string, manifest: Record<string, PublishManifestEntry>, ports: PrepareCompatPorts) {
+  if (result.rejectedBatch) return;
+  const dropped = result.watch.candidates.filter(({ id, version }) =>
+    !manifest[id]!.observe && readCompatVerified(source, id).includes(version));
+  if (!dropped.length) return;
+  const ids = new Set(dropped.map(row => row.id));
+  result.watch.candidates = result.watch.candidates.filter(row => !ids.has(row.id));
+  result.watch.verified.push(...ids);
+  result.artifacts = result.artifacts.filter(row => !object(row) || !ids.has(String(row.id)));
+  result.plan = planCompatPublish({ manifest, candidates: result.watch.candidates, artifacts: result.artifacts, existingPullRequests: [], dryRun: result.dryRun });
+  result.projections = result.plan.actions;
+  const message = `Already verified on fresh main, skipped ${dropped.map(row => row.id + " " + row.version).join(", ")}.`;
+  result.watch.report = message + "\n\nOriginal watch report before the retry\n\n" + result.watch.report;
+  ports.onVerified?.(message);
+}
+
 /** Trusted read-only job only; native summaries never provide executable source or generated bundle bytes. */
 async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Promise<PreparedCompatArtifact> {
   const root = resolve(input.root ?? ROOT), out = resolve(input.out);
@@ -188,13 +205,14 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
   const originals = new Map([SOURCE, ...ASSETS].map(file => [file, read(join(root, file), ASSET_CAP)]));
   const source = originals.get(SOURCE)!.bytes.toString("utf8"), result: PreparedCompatArtifact = { schemaVersion: 1, sourceBaseSha: input.sourceBaseSha,
     dryRun: !!input.dryRun, watch: observed, ...canonical, plan, projections: plan.actions, bundles: [] };
+  if (input.retry === true) reconcileRetry(result, source, manifest, ports);
   const parent = dirname(out); ownedDirectory(parent); mkdirSync(out, { mode: 0o700 });
   const home = mkdtempSync(join(tmpdir(), "ahub-compat-prepare-")), controller = new AbortController(), deadline = performance.now() + TOTAL_MS;
   const timer = setTimeout(() => controller.abort(), TOTAL_MS);
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, XDG_DATA_HOME: home,
     LANG: "C", LC_ALL: "C", TZ: "UTC", TERM: "dumb", AHUB_BUILD_PINNED_BUN: "1" };
   try {
-    for (const action of plan.actions) {
+    for (const action of result.plan.actions) {
       if (action.kind !== "create-pr" && action.kind !== "update-pr") continue;
       if (readCompatVerified(source, action.id).includes(action.version)) throw new CompatPrepareError("input");
       const receiptPath = `docs/verification/${input.date}-compat-${action.id}-${action.version}.md`;
@@ -233,11 +251,14 @@ export async function prepareCompatArtifacts(input: PrepareCompatInput, ports: P
 
 if (import.meta.main) {
   try {
-    const args = process.argv.slice(2), fields: Record<string, string> = {}; let dryRun = false;
+    const args = process.argv.slice(2), fields: Record<string, string> = {}; let dryRun = false, retry = false;
     while (args.length) { const key = args.shift()!; if (key === "--dry-run" && !dryRun) { dryRun = true; continue; }
+      if (key === "--retry" && !retry) { retry = true; continue; }
       if (!["--watch", "--summaries", "--out", "--source-base", "--date"].includes(key) || fields[key] || !args.length) throw new CompatPrepareError("input"); fields[key] = args.shift()!; }
     if (["--watch", "--summaries", "--out", "--source-base", "--date"].some(key => !fields[key])) throw new CompatPrepareError("input");
-    const result = await prepareCompatArtifacts({ watchFile: fields["--watch"]!, summariesDir: fields["--summaries"]!, out: fields["--out"]!, sourceBaseSha: fields["--source-base"]!, date: fields["--date"]!, dryRun });
+    const result = await prepareCompatArtifacts({ watchFile: fields["--watch"]!, summariesDir: fields["--summaries"]!, out: fields["--out"]!, sourceBaseSha: fields["--source-base"]!, date: fields["--date"]!, dryRun, retry }, {
+      onVerified(message) { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n"); },
+    });
     console.log(JSON.stringify({ schemaVersion: 1, bundles: result.bundles.length }));
   } catch (error) { console.error(error instanceof CompatPrepareError ? error.message : "compat preparation input invalid; no GitHub operation performed"); process.exitCode = 1; }
 }

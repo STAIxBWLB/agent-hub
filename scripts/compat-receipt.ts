@@ -173,7 +173,7 @@ export async function runCompatReceipt(input: { id: string; version: string; out
         let running: Promise<unknown> | undefined;
         try {
           const results = await bounded(controller.signal, plan.groupMs, signal => (running = (ports.proofs ?? runManifestProofs)({ ...context, limits: { ...limits, legMs: plan.groupMs }, signal, artifact: artifact!,
-            ...(groups.length > 1 ? { group: group.name } : {}), entry: { ...entry, legs: members } })));
+            ...(group.name !== "all" ? { group: group.name } : {}), entry: { ...entry, legs: members } })));
           const settled = new Map<string, LegResult>();
           for (const leg of members) {
             if (!Object.hasOwn(results, leg.id)) continue;

@@ -198,6 +198,30 @@ test("a changed restart capture is refused with its name, that nothing restarted
   } finally { registry.close(); }
 });
 
+test("a pruned capture with a missing source manifest reports an incomplete runtime (#2454 AC3)", () => {
+  const { home, registry, project, restart } = restartFixture(true);
+  try {
+    const capture = preserveSource(restart, home);
+    rmSync(capture, { recursive: true });
+    rmSync(join(restart.sourceRoot, "plugins/agent-hub/.claude-plugin/plugin.json"));
+    const id = randomUUID();
+    let message = "";
+    try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
+    expect(message).toContain("was pruned");
+    expect(message).toContain("missing a required file");
+    expect(message).not.toContain("is gone");
+    expect(message).toContain("Nothing was restarted and no recovery receipt was published");
+    expect(message).toContain("complete installation");
+    expect(message).toContain("ahub restart");
+    expect(message).not.toContain(restart.sourceRoot);
+    expect(message).not.toContain(home);
+    expect(existsSync(capture)).toBe(false);
+    expect(existsSync(operationPath(id, home))).toBe(false);
+    expect(recoveryLock(home, project.root)).toBeUndefined();
+  } finally { registry.close(); }
+});
+
 test("a pruned capture whose planned source is gone too is refused the same way, not with a raw ENOENT (#2454 AC3)", () => {
   const { home, registry, restart } = restartFixture(true);
   try {
@@ -209,6 +233,7 @@ test("a pruned capture whose planned source is gone too is refused the same way,
     try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
     expect(message).not.toContain("ENOENT");
     expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
+    expect(message).toContain("the runtime it was planned from is gone too");
     expect(message).toContain("was pruned");
     expect(message).toContain("Nothing was restarted and no recovery receipt was published");
     expect(message).toContain("Run ahub restart again"); expect(message).not.toContain("ahub upgrade --to");

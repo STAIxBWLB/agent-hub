@@ -230,3 +230,56 @@ test("#2466 a closed diagnostic code on a failed leg is accepted and never forwa
   const f = mark(summary => { summary.installation.diagnostic = { phase: "install", errorClass: "nonsense" }; });
   expect((await prepareCompatArtifacts(f.input, { head: () => head, build: f.build })).rejectedBatch).toBe(true);
 });
+
+function mergedCandidate(ids: string[]) {
+  const f = fixture(ids);
+  const source = f.originals[SOURCE]!.bytes.toString().replace('verified: ["1.0.0"]', 'verified: ["1.0.0", "1.1.0"]');
+  writeFileSync(join(f.root, SOURCE), source);
+  return { ...f, source, retry: { ...f.input, retry: true } };
+}
+
+test("#2466 retry prepares only the remaining candidate after a verification merges", async () => {
+  const f = mergedCandidate(["pi", "qwen"]);
+  const result = await prepareCompatArtifacts(f.retry, { head: () => head, build: async () => {
+    const patched = readFileSync(join(f.root, SOURCE), "utf8");
+    expect(patched.split("\n")[1]).toBe(f.source.split("\n")[1]);
+    expect(readCompatVerified(patched, "qwen")).toContain("1.1.0");
+  } });
+  expect(result.watch.verified).toEqual(["pi"]);
+  expect(result.watch.candidates).toEqual([{ id: "qwen", version: "1.1.0" }]);
+  expect(result.artifacts).toHaveLength(1);
+  expect(result.plan.actions).toMatchObject([{ kind: "create-pr", id: "qwen" }]);
+  expect(result.bundles.map(bundle => bundle.id)).toEqual(["qwen"]);
+  expect(readFileSync(join(f.root, SOURCE), "utf8")).toBe(f.source);
+});
+
+test("#2466 retry with every candidate merged still prepares a tracker artifact", async () => {
+  const f = mergedCandidate(["pi"]);
+  const notes: string[] = [];
+  const result = await prepareCompatArtifacts(f.retry, { head: () => head, build: f.build, onVerified: message => notes.push(message) });
+  expect(notes).toEqual(["Already verified on fresh main, skipped pi 1.1.0."]);
+  expect(result.watch.report).toContain(notes[0]!);
+  expect(result.watch.verified).toEqual(["pi"]);
+  expect(result.watch.candidates).toEqual([]);
+  expect(result.plan.actions).toEqual([]);
+  expect(result.artifacts).toEqual([]);
+  expect(result.bundles).toEqual([]);
+  expect(existsSync(join(f.out, "index.json"))).toBe(true);
+  expect(f.calls).toEqual([]);
+});
+
+test("#2466 retry cannot hide a malformed merged candidate summary", async () => {
+  const f = mergedCandidate(["pi", "qwen"]);
+  writeFileSync(join(f.summariesDir, "compat-receipt-pi-1.1.0/summary.json"), '{"id":"pi","version":"1.1.0"}');
+  const result = await prepareCompatArtifacts(f.retry, { head: () => head, build: f.build });
+  expect(result.rejectedBatch).toBe(true);
+  expect(result.watch.verified).toEqual([]);
+  expect(result.plan.actions.map(action => action.kind)).toEqual(["update-drift", "update-drift"]);
+  expect(f.calls).toEqual([]);
+});
+
+test("#2466 first preparation still refuses a duplicate verification", async () => {
+  const f = mergedCandidate(["pi"]);
+  await expect(prepareCompatArtifacts(f.input, { head: () => head, build: f.build })).rejects.toMatchObject({ cause: "input" });
+  expect(f.calls).toEqual([]);
+});

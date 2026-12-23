@@ -34,7 +34,7 @@ function fixture(mode: "pass" | "fail" | "hang" | "detach-normal" = "pass", with
   const knownPids = (): number[] => existsSync(`${observed}.children.json`)
     ? Object.values(JSON.parse(readFileSync(`${observed}.children.json`, "utf8")) as { leader: number; descendant: number })
     : observations().map(row => row.pid);
-  const ports: ReceiptPorts = { disposable: true, entry, platform: "darwin", architecture: "arm64", limits: { totalMs: 10_000, installMs: 2000, legMs: 3000 },
+  const ports: ReceiptPorts = { disposable: true, entry, platform: "darwin", architecture: "arm64", limits: { totalMs: 10_000, installMs: 2000, legMs: 3000, groupMs: 3000 },
     run: async (argv, options) => {
       const result = await runBoundedReceiptCommand(argv, options);
       const controlled = ["pass", "fail", "hang"].includes(mode);
@@ -341,4 +341,15 @@ test("#2466 a command that finishes while a sibling still runs under the same ru
   const short = await runBoundedReceiptCommand([process.execPath, "-e", "0", `${root}/short-group`], options);
   expect(short).toMatchObject({ exitCode: 0, survivorDetected: false, ownedStopConfirmed: true });
   expect(await long).toMatchObject({ exitCode: 0, survivorDetected: false, ownedStopConfirmed: true });
+});
+
+test("#2466 a Claude entry with one runnable group still names that group, so only its producer runs", async () => {
+  const seen: (string | undefined)[] = [];
+  const f = fixture();
+  const leg = (id: string) => ({ id, label: id, category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true });
+  const ports: ReceiptPorts = { ...f.ports, entry: { ...fixtureEntry(), legs: [leg("wrapper-cwd"), leg("wrapper-root")] },
+    proofs: async context => { seen.push(context.group); return Object.fromEntries(context.entry.legs.map(row => [row.id, { status: "pass" as const, cause: "ok" as const }])); } };
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports);
+  expect(seen).toEqual(["wrapper"]);                                            // a lone group is named: an unnamed call would run every Claude producer
+  expect(summary.legs.map(row => row.status)).toEqual(["pass", "pass"]);
 });
