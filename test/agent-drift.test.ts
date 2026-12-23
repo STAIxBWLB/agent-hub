@@ -784,3 +784,25 @@ test("#2466 a hold that begins between the loop check and the write files nothin
     expect(board.list()[0]!.state).toBe("backlog");
   } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("#2466 a hold that begins during the cancel's awaited screen leaves the untouched card in the backlog, and answered versions withdraw a stale card", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-hold3-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    let held = false;
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => held });
+    const a = driftedAgents([row("jcode", "in-line", "9.9.9")]), b = driftedAgents([row("jcode", "in-line", "9.9.10")]);
+    const first = (await tasks.syncAgentDriftCards(a, true)).filed[0]!;
+    held = true;
+    await expect(tasks.cancel(first, "hub", { reason: "test" })).rejects.toThrow(/held/);
+    expect(board.list().find(task => task.id === first)!.state).toBe("backlog");
+    held = false;
+    await tasks.cancel(first, "user", { reason: "answered by a person" });        // a person closes A
+    const second = (await tasks.syncAgentDriftCards(b, true)).filed[0]!;          // B is filed for the newer version
+    expect(board.list().find(task => task.id === second)!.state).toBe("backlog");
+    const back = await tasks.syncAgentDriftCards(a, true);                         // back to A, which was answered: B is stale
+    expect(back.filed).toEqual([]); expect(back.withdrawn).toEqual([second]);
+    expect(board.list().find(task => task.id === second)!.state).toBe("cancelled");
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});

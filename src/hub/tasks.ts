@@ -1653,9 +1653,9 @@ export class Tasks {
       const want = wanted.get(cli), ofCli = mine.filter(entry => entry.card.cli === cli).sort((a, b) => a.row.id - b.row.id);
       const open = ofCli.filter(entry => !isClosedTaskState(entry.row.state));
       let replacement = open.find(entry => want && entry.card.versions === want.versions)?.row.id;
+      // The same versions already had a card that was started, finished or cancelled by a person: it is not asked for again. A card the hub withdrew itself may come back.
+      const answered = !!want && ofCli.some(entry => entry.card.versions === want.versions && isClosedTaskState(entry.row.state) && !(entry.row.state === "cancelled" && entry.row.history.findLast(item => item.event === "cancelled")?.by === HUB));
       if (want && plannerReady && replacement === undefined && !open.some(entry => !driftCardUntouched(entry.row))) {
-        // The same versions already had a card that was started, finished or cancelled by a person: it is not asked for again. A card the hub withdrew itself may come back.
-        const answered = ofCli.some(entry => entry.card.versions === want.versions && isClosedTaskState(entry.row.state) && !(entry.row.state === "cancelled" && entry.row.history.findLast(item => item.event === "cancelled")?.by === HUB));
         const draft = { title: want.title, detail: want.detail, refs: {} };
         const signals = this.signalsFor(draft);
         if (!answered && !held() && !this.isPii({ signals }) && this.candidateTextAllowed(`${draft.title}\n${draft.detail}`)) {
@@ -1667,8 +1667,8 @@ export class Tasks {
       // Withdraw only what nobody touched: an old version once its replacement exists, a duplicate of the kept card, or a card whose CLI no longer drifts.
       for (const entry of open) {
         const keep = want && entry.card.versions === want.versions && entry.row.id === replacement;
-        if (keep || !driftCardUntouched(entry.row) || (want && replacement === undefined) || held()) continue;
-        try { await this.cancel(entry.row.id, HUB, { reason: want ? "Superseded by a card for the newer drift versions." : "The CLI is verified or no longer installed.", ...(want && replacement !== undefined ? { supersededBy: `task #${replacement}` } : {}) }); withdrawn.push(entry.row.id); }
+        if (keep || !driftCardUntouched(entry.row) || (want && replacement === undefined && !answered) || held()) continue;
+        try { await this.cancel(entry.row.id, HUB, { reason: want ? (replacement === undefined ? "These drift versions were already answered, so this card for other versions is stale." : "Superseded by a card for the newer drift versions.") : "The CLI is verified or no longer installed.", ...(want && replacement !== undefined ? { supersededBy: `task #${replacement}` } : {}) }); withdrawn.push(entry.row.id); }
         catch { /* the next sweep tries again: the card is still untouched */ }
       }
     }
@@ -4344,6 +4344,8 @@ export class Tasks {
         const auditTask = task.class === "review" && task.title.startsWith("Security audit (") && !this.d.board.auditOfTask(task.id, task.created);
         // #2466 T5: the hub may also withdraw its own drift card, and only while nobody has touched it.
         const driftCard = !!driftCardOf(task) && driftCardUntouched(task);
+        // validate() runs again after the awaited privacy screen, right before the write, so a hold that began meanwhile stops it here.
+        if (driftCard && (this.d.sweepHeld?.() || this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError)) throw new PreEffectToolRefusal(`task #${task.id} is not withdrawn while the hub is held (recovery, shutdown or a storage fault); the next sweep tries again`);
         if (driftCard && !taskHasWorkEvidence(task)) { /* withdrawn by the drift sweep */ }
         else if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
       }
