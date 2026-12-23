@@ -145,6 +145,16 @@ for (const baseRef of ["-topic", "topic/token=" + "x".repeat(12)]) {
   });
 }
 
+test("#2478 the stricter hub screen explains a valid branch without disclosing it", () => {
+  const { dir, head, git } = fixture();
+  // AREV 0.25 exempts a lowercase word with trailing prose punctuation.
+  const baseRef = "topic/token=abcdefgh,", baseHead = git("rev-parse", "origin/main");
+  git("update-ref", "refs/remotes/origin/" + baseRef, baseHead);
+  const brief = buildReviewBrief(dir, head, policy, { pr: 42, target: { baseRef, baseHead } });
+  expect(brief).toMatchObject({ unavailable: expect.stringMatching(/hub.*stricter.*AREV/i) });
+  expect(JSON.stringify(brief)).not.toContain(baseRef);
+});
+
 test("#2461 a stacked review brief pins the reported target and its tracked branch", () => {
   const { dir, head, git } = fixture();
   const baseHead = git("rev-parse", "origin/main");

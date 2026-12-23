@@ -141,7 +141,7 @@ export function resolveReviewRange(cwd: string, head: unknown, base?: string): R
  */
 // AREV 0.25 checks the literal branch name, but validPrBaseRef is not a core export.
 function validTargetBranch(cwd: string, name: string): boolean {
-  if (name.startsWith("-") || name.startsWith("@{-") || /[\p{Cc}\p{Cf}]/u.test(name) || looksSecret(name)) return false;
+  if (name.startsWith("-") || name.startsWith("@{-") || /[\p{Cc}\p{Cf}]/u.test(name)) return false;
   const checked = git(cwd, ["check-ref-format", "--branch", name]);
   return checked.status === 0 && checked.stdout.replace(/\r?\n$/, "") === name;
 }
@@ -164,6 +164,9 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   const range = resolveReviewRange(cwd, head, target?.baseHead);
   if ("unavailable" in range) return range;
   const { commit, from, baseHead, mergeBase } = range;
+  // Unlike AREV 0.25, looksSecret does not exempt lowercase words ending in prose punctuation.
+  if (target?.baseRef && looksSecret(target.baseRef))
+    return { unavailable: "invalid PR target branch for hub review. The hub's secret screen is stricter than AREV's and can reject a valid name. Use a branch name without credential-like text, then refresh with ahub sdlc status <id>" };
   if (target?.baseRef && !validTargetBranch(cwd, target.baseRef))
     return { unavailable: "invalid PR target branch. Correct the PR base branch on GitHub, then refresh with ahub sdlc status <id>" };
   const baseRef = target?.baseRef && packetBaseRef(cwd, target.baseRef);

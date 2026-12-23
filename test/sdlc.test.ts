@@ -367,6 +367,7 @@ async function approvalFixture(ledger = false, mode: "enforce" | "off" = "enforc
   tasks.recordLifecycle(USER, id, { repo: "owner/repo", issue: 2, pr: 1, localHead: head, localResult: "passed", stage: "implement" });
   await tasks.done("codex", id, "checked");
   return { state, head, dir, git, record, notices, tasks, approve: () => tasks.review(USER, id, "approved", undefined, undefined, head),
+    refile: () => board.update(id, "codex", "done", { state: "in_review", reviewer: USER }, "checked again"),
     status: () => tasks.lifecycleStatus(id), task: () => board.get(id)! };
 }
 
@@ -523,6 +524,23 @@ test("#2461 a matching default commit cannot replace a missing PR branch name", 
   expect(readLedger(f.dir).some(event => event.type === "record")).toBe(false);
   expect(brief).toMatchObject({ unavailable: expect.stringContaining("PR target is unknown") });
   expect(f.notices.join(" ")).toContain("PR target is unknown");
+});
+
+test("#2478 a missing branch name skips once and leaves no frozen verdict to retry", async () => {
+  const f = await approvalFixture(true);
+  f.state.baseRefName = "";
+  await f.status();
+  const id = f.task().id;
+  await f.tasks.review(USER, id, "changes_requested", "Check again", undefined, f.head);
+  expect(readLedger(f.dir).some(event => event.type === "record")).toBe(false);
+  f.refile();
+  f.state.baseRefName = "main";
+  f.state.decision = "APPROVED";
+  expect((await f.approve()).state).toBe("approved");
+  expect(readLedger(f.dir).filter(event => event.type === "record")).toHaveLength(1);
+  expect(f.notices.filter(line => line.includes("PR target is unknown"))).toHaveLength(1);
+  expect(f.notices.join(" ")).not.toContain("was not written");
+  expect(f.tasks["ledgerPending"].has(id)).toBe(false);
 });
 
 test("#2461 a hub verdict preserves AREV approval for a stacked PR", async () => {
