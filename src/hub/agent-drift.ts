@@ -145,3 +145,8 @@ export function unsettledClis(rows: readonly AgentVersionRow[]): ReadonlySet<str
 export function driftSyncCause(error: unknown, bus: { storageError?: string; isRecoveryHeld: boolean }): "refused" | "storage" | "recovery" | "unexpected" {
   return error instanceof PreEffectToolRefusal ? "refused" : bus.storageError ? "storage" : bus.isRecoveryHeld ? "recovery" : "unexpected";
 }
+
+/** The one log line for a failed card sync: a closed cause word and a step that applies to the board, where the card write happens (`ahub agents` reads versions only). */
+export function driftSyncLogLine(cause: ReturnType<typeof driftSyncCause>): string {
+  return `agent CLI drift card sync failed (${cause}); the notice is unchanged and the next sweep tries again. Check ahub status, then ahub board`;
+}

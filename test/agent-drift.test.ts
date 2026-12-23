@@ -8,7 +8,7 @@ import { paint } from "../src/cli/console-state.ts";
 import { renderStatus, statusAttention } from "../src/cli/output.ts";
 import { COMPAT, assessVersion, hubPinnedVerified, trustFile, writeTrust, type CompatId } from "../src/adapters/compat.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
-import { driftCardOf, driftCards, driftedAgents, driftSyncCause, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
+import { driftCardOf, driftCards, driftedAgents, driftSyncCause, driftSyncLogLine, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -852,4 +852,29 @@ test("#2466 a failed card sync logs one closed cause word and never the error's 
   expect(driftSyncCause(new Error("x"), { ...quiet, storageError: "disk" })).toBe("storage");
   expect(driftSyncCause(new Error("x"), { isRecoveryHeld: true })).toBe("recovery");
   expect(driftSyncCause(new PreEffectToolRefusal("secret words"), quiet)).toBe("refused");
+});
+
+test("#2466 a withdrawal that fails does not stop the other cards, and the sync hands its error back for the closed log line", async () => {
+  const { Bus } = await import("../src/hub/bus.ts"), { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-failure-"));
+  const board = new Board(join(dir, "hub.db"));
+  try {
+    let calls = 0, failAt = Infinity;
+    const tasks = new Tasks({ board, bus: new Bus({ batchMs: 0 }), routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, sweepHeld: () => ++calls === failAt });
+    const both = driftedAgents([row("jcode", "in-line", "9.9.9"), row("kimi-review", "refused", "2.10.2")]);
+    await tasks.syncAgentDriftCards(both, true);
+    expect(board.list()).toHaveLength(2);
+    failAt = calls + 4;                                                        // start, loop check, withdraw check, then the check inside the first cancel
+    const result = await tasks.syncAgentDriftCards([], true);
+    expect(result.failure).toBeInstanceOf(PreEffectToolRefusal);               // the first card could not be withdrawn
+    expect(result.withdrawn).toHaveLength(1);                                  // the other card was still tried and withdrawn
+    expect(board.list().filter(task => task.state === "backlog")).toHaveLength(1);
+    expect(driftSyncCause(result.failure, { isRecoveryHeld: false })).toBe("refused");
+    expect(Object.keys(await tasks.syncAgentDriftCards([], true))).not.toContain("failure");   // a clean retry reports none
+  } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2466 the card sync log line names ahub board, a command that exists, and no error text", () => {
+  const line = driftSyncLogLine("storage");
+  expect(line).toContain("(storage)"); expect(line).toContain("ahub board"); expect(line).not.toContain("task list");
 });
