@@ -342,6 +342,7 @@ test.skipIf(!aot)("an installed package compiles the hook once, answers as the s
   expect(lines.map(line => line.trim()).join("").endsWith(program)).toBe(true);
 
   assertRelocatedHook(pkg, program, env, "current");
+  // #1260: 60 s is sized from the runs on macOS shard 2/5: 11.7 s, 15.8 s and 18.2 s passed, and 20.0 s was cut off by the old 20 s limit (the child running was killed).
 }, 60_000);
 
 /** Move the installed package and its AOT program to another key. Measure source and compiled runs from the same destination. */
@@ -426,4 +427,5 @@ test.skipIf(!taggedInstall)("the published tagged hook program runs after deleti
     expect(built.stdout.toString()).toStartWith("compiled the check-path hook");
   }
   assertRelocatedHook(producer, program, env, "tagged");
+  // Same limit, same sizing: see the installed-package case above (#1260).
 }, 60_000);
