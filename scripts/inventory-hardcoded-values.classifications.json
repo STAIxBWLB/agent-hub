@@ -1163,6 +1163,7 @@
   "src/cli/upgrade-wait.ts:RUNNER_APPEARS_MS:constant:RUNNER_APPEARS_MS=10000#0": "operational",
   "src/cli/upgrade-wait.ts:awaitOperationEnd:inline:ports.sleep=250#0": "operational",
   "src/cli/upgrade.ts:MAX_RECOVERY_DELEGATIONS:constant:MAX_RECOVERY_DELEGATIONS=256#0": "safety floor",
+  "src/cli/upgrade.ts:reason:inline:String((error as Error)?.message ?? error).replaceAll(sourceRoot, <capture>).replaceAll(home, <home>).split(\\n)[0]!.slice=160#0": "contract",
   "src/cli/upgrade.ts:refusal:inline:plan.sourceDigest.slice=12#0": "contract",
   "src/cli/upgrade.ts:runRecovery:inline:idleTimeoutMs=600_000#0": "test seam",
   "src/cli/watch.ts:time:inline:new Date(item.at).toISOString().slice=19#0": "contract",
