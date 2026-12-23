@@ -91,13 +91,13 @@ export function noticeDrift(drift: readonly DriftedAgent[], deps: DriftDeps): nu
 // #2466 T5: one backlog card per upstream CLI. The card is text from our own closed values (ids, versions already accepted by SAFE_VERSION, states, receipt paths), never CLI output or a local path.
 
 /** The upstream CLI of a gated id: its default executable name, so the four Kimi ids are one `kimi`. */
-export const driftCli = (id: CompatId): string => ((COMPAT[id].probe[0] ?? id).split("/").pop() ?? id).toLowerCase().replace(/[^a-z0-9-]/g, "") || id;
+const driftCli = (id: CompatId): string => ((COMPAT[id].probe[0] ?? id).split("/").pop() ?? id).toLowerCase().replace(/[^a-z0-9-]/g, "") || id;
 /** The first detail line of a card is its durable key, the second its versions: a repeat sweep and a restart find the same card by them. */
 export const DRIFT_CARD_KEY = "Agent drift key: ";
-export const DRIFT_CARD_VERSIONS = "Agent drift versions: ";
+const DRIFT_CARD_VERSIONS = "Agent drift versions: ";
 /** The tracking issue the daily compatibility run reports to; the card points there for the CI result. */
 const DRIFT_TRACKING_ISSUE = 888;
-export interface DriftCardDraft { cli: string; versions: string; title: string; detail: string }
+interface DriftCardDraft { cli: string; versions: string; title: string; detail: string }
 
 /** Pure: the cards the current drift asks for, one per CLI in name order, each naming its ids with version, state and last receipt. */
 export function driftCards(drift: readonly DriftedAgent[]): DriftCardDraft[] {
