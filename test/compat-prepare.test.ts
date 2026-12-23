@@ -283,3 +283,28 @@ test("#2466 first preparation still refuses a duplicate verification", async () 
   await expect(prepareCompatArtifacts(f.input, { head: () => head, build: f.build })).rejects.toMatchObject({ cause: "input" });
   expect(f.calls).toEqual([]);
 });
+
+// The workflow runs these through Node, whose strip-only mode refuses syntax that Bun accepts, in any module they load.
+const NODE_SCRIPTS: Record<string, string> = {
+  "scripts/agent-compat-issue.ts": "agent-compat: malformed JSON open-issue inventory\n",
+  "scripts/compat-prepare.ts": "compat preparation input; no GitHub operation performed\n",
+  "scripts/compat-publish-run.ts": "compat publisher refused (repository); inspect the trusted preparation and bot branch before retrying\n",
+};
+const node = (...args: string[]) => {
+  const proc = Bun.spawnSync(["node", "--no-warnings", "--experimental-strip-types", ...args],
+    { cwd: join(import.meta.dir, ".."), env: { PATH: process.env.PATH }, stdin: Buffer.from("{"), stdout: "pipe", stderr: "pipe" });
+  return { code: proc.exitCode, stderr: proc.stderr.toString() };
+};
+test("#2466 every script agent-compat runs with Node loads in Node", () => {
+  const workflow = readFileSync(join(import.meta.dir, "../.github/workflows/agent-compat.yml"), "utf8");
+  const run = new Set([...workflow.matchAll(/node --experimental-strip-types ([\w./-]+)/g)].map(match => match[1]!));
+  expect([...run].sort()).toEqual(Object.keys(NODE_SCRIPTS));
+  for (const script of run)
+    expect({ script, ...node("--input-type=module", "-e", `await import("./${script}")`) }).toEqual({ script, code: 0, stderr: "" });
+});
+
+// The workflow pins Node 24. Older Node has no import.meta.main, so a direct run does nothing there.
+const runsMain = Number(/^v(\d+)/.exec(Bun.spawnSync(["node", "--version"]).stdout.toString())?.[1]) >= 24;
+test.skipIf(!runsMain)("#2466 each script agent-compat runs with Node reaches its own refusal", () => {
+  for (const [script, stderr] of Object.entries(NODE_SCRIPTS)) expect({ script, ...node(script) }).toEqual({ script, code: 1, stderr });
+});

@@ -98,5 +98,8 @@ export interface ReceiptPorts {
 
 /** Closed diagnostic cause only: native stdout/config text is never an error message. */
 export class ReceiptError extends Error {
-  constructor(readonly causeCode: Cause, readonly diagnostic?: Diagnostic) { super(causeCode); this.name = "ReceiptError"; }
+  // Plain fields: agent-compat loads this module with Node, which strips types but refuses parameter properties.
+  readonly causeCode: Cause;
+  readonly diagnostic: Diagnostic | undefined;
+  constructor(causeCode: Cause, diagnostic?: Diagnostic) { super(causeCode); this.name = "ReceiptError"; this.causeCode = causeCode; this.diagnostic = diagnostic; }
 }
