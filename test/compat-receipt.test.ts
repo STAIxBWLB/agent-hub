@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { runCompatReceipt } from "../scripts/compat-receipt.ts";
 import { runBoundedReceiptCommand } from "../scripts/compat-receipts/runner.ts";
+import { ReceiptError } from "../scripts/compat-receipts/types.ts";
 import type { CommandResult, InstalledArtifact, ManifestEntry, ProofResults, ReceiptContext, ReceiptPorts, ReceiptSummary } from "../scripts/compat-receipts/types.ts";
 
 const roots: string[] = [], cleanup: (() => Promise<void>)[] = [];
@@ -33,7 +34,7 @@ function fixture(mode: "pass" | "fail" | "hang" | "detach-normal" = "pass", with
   const knownPids = (): number[] => existsSync(`${observed}.children.json`)
     ? Object.values(JSON.parse(readFileSync(`${observed}.children.json`, "utf8")) as { leader: number; descendant: number })
     : observations().map(row => row.pid);
-  const ports: ReceiptPorts = { disposable: true, entry, platform: "darwin", architecture: "arm64", limits: { totalMs: 10_000, installMs: 2000, legMs: 3000 },
+  const ports: ReceiptPorts = { disposable: true, entry, platform: "darwin", architecture: "arm64", limits: { totalMs: 10_000, installMs: 2000, legMs: 3000, groupMs: 3000 },
     run: async (argv, options) => {
       const result = await runBoundedReceiptCommand(argv, options);
       const controlled = ["pass", "fail", "hang"].includes(mode);
@@ -144,8 +145,9 @@ test("required model legs remain not-run before dispatch even if a fake producer
 
 for (const bound of ["leg", "total"] as const) test(`the ${bound} deadline settles owned fake descendants before private workspace cleanup`, async () => {
   const f = fixture("hang");
-  f.ports.limits = { totalMs: bound === "total" ? 2000 : 8000, legMs: bound === "leg" ? 2000 : 6000, installMs: 1000 };
-  const summary = await f.run();
+  f.ports.limits = { totalMs: bound === "total" ? 2000 : 30_000, legMs: bound === "leg" ? 2000 : 6000, groupMs: bound === "leg" ? 2000 : 6000, installMs: 1000 };
+  const started = Date.now(), summary = await f.run(), elapsed = Date.now() - started;
+  if (bound === "leg") expect(elapsed).toBeLessThan(15_000);                    // the 2 s group limit expired, with room for teardown: the 30 s total budget would take longer than this bound
   expect(summary.eligible).toBe(false); expect(summary.outcome).toBe("fail"); expect(summary.ownedStopConfirmed).toBe(true); expect(summary.processCleanup).toBe("proven");
   expect(summary.legs.find(leg => leg.id === nativeLeg)).toMatchObject({ status: "fail", cause: "timeout" });
   expect(existsSync(`${f.observed}.children.json`)).toBe(true);
@@ -205,7 +207,7 @@ test("a local Mac cannot use the disposable flag without trusted disposable cont
 
 test("normal leader exit and an empty old PGID never prove a detached helper's lifetime cleanup", async () => {
   const f = fixture("detach-normal");
-  f.ports.limits = { totalMs: 15_000, legMs: 8000, installMs: 2000 };
+  f.ports.limits = { totalMs: 15_000, legMs: 8000, groupMs: 8000, installMs: 2000 };
   const summary = await f.run();
   expect(summary.processCleanup).toBe("unproven");
   expect(summary.processCleanupReason.length).toBeGreaterThan(0);
@@ -232,3 +234,152 @@ test("normal leader exit and an empty old PGID never prove a detached helper's l
   // observes that exit before deleting only this fixture's retained workspace.
   writeFileSync(`${f.observed}.stop`, "fixture-owned stop request");
 }, 20_000);
+
+/** #2466: a claude-implementer entry with two proof groups, for the group limit, the kept results and the install cause. */
+function groupedEntry(): ManifestEntry {
+  const leg = (id: string) => ({ id, label: id, category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true });
+  return { ...fixtureEntry(), legs: [leg("write-allow"), leg("write-deny"), leg("wrapper-cwd")] };
+}
+async function groupedRun(proofs: ReceiptPorts["proofs"], overrides: Partial<ReceiptPorts> = {}) {
+  const f = fixture();
+  const ports: ReceiptPorts = { ...f.ports, entry: groupedEntry(), limits: { totalMs: 9000, installMs: 2000, legMs: 1000, groupMs: 1000 }, proofs, ...overrides };
+  return { f, summary: await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports) };
+}
+const stall = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true }));
+
+test("#2466 AC1 a slow proof group times out alone and the fast group keeps its results", async () => {
+  const seen: (string | undefined)[] = [];
+  const { summary } = await groupedRun(async context => {
+    seen.push(context.group);
+    if (context.group === "wrapper") await stall(context.signal);
+    return Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "pass" as const, cause: "ok" as const }]));
+  });
+  expect(seen.sort()).toEqual(["wrapper", "write"]);
+  const byId = Object.fromEntries(summary.legs.map(leg => [leg.id, leg]));
+  expect(byId["write-allow"]).toMatchObject({ status: "pass", cause: "ok" }); expect(byId["write-deny"]).toMatchObject({ status: "pass", cause: "ok" });
+  expect(byId["wrapper-cwd"]).toMatchObject({ status: "fail", cause: "timeout", diagnostic: { phase: "worker", errorClass: "timeout" } });
+  expect(summary.outcome).toBe("fail"); expect(summary.eligible).toBe(false);          // a partial receipt stays ineligible
+});
+
+test("#2466 AC2 a failed install puts its cause on every leg it prevented, and producer-not-committed stays for a leg no producer answered", async () => {
+  const failed = await groupedRun(async () => ({}), { install: async () => { throw new ReceiptError("integrity"); } });
+  expect(failed.summary.installation).toMatchObject({ status: "fail", cause: "integrity" });
+  for (const leg of failed.summary.legs) expect(leg).toMatchObject({ status: "fail", cause: "integrity", diagnostic: { phase: "install", errorClass: "install-failed" } });
+  expect(failed.summary.legs.some(leg => leg.cause === "producer-not-committed")).toBe(false);
+  const unanswered = await groupedRun(async context => context.group === "write" ? { "write-allow": { status: "pass" as const, cause: "ok" as const } } as ProofResults : {} as ProofResults);
+  const byId = Object.fromEntries(unanswered.summary.legs.map(leg => [leg.id, leg]));
+  expect(byId["write-allow"]!.cause).toBe("ok"); expect(byId["write-deny"]!.cause).toBe("producer-not-committed"); expect(byId["wrapper-cwd"]!.cause).toBe("producer-not-committed");
+});
+
+test("#2466 AC3 a fixture CLI that prints a marker, a path and a token reaches neither the receipt nor its diagnostic", async () => {
+  const marker = "UNTRUSTED_CLI_MARKER_2466", token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789", secretPath = "/Users/victim/.ssh/id_rsa";
+  const f = fixture();
+  const ports: ReceiptPorts = { ...f.ports, entry: groupedEntry(), limits: { totalMs: 9000, installMs: 2000, legMs: 2000, groupMs: 2000 },
+    proofs: async context => {
+      const run = await context.run([process.execPath, "-e", `console.log(${JSON.stringify(`${marker} ${token} ${secretPath}`)}); console.error(${JSON.stringify(marker)}); process.exit(7)`],
+        { cwd: context.cwd, env: context.env, signal: context.signal, timeoutMs: 1500, maxBytes: context.limits.outputBytes });
+      // A proof maps what happened onto closed codes; the printed text is not carried.
+      return Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail" as const, cause: "proof-failed" as const,
+        diagnostic: { phase: "producer" as const, errorClass: "exit-nonzero" as const, ...(run.exitCode === 7 ? { exitCode: 7 } : {}), assertion: leg.id } }]));
+    } };
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports);
+  expect(summary.legs[0]).toMatchObject({ status: "fail", diagnostic: { phase: "producer", errorClass: "exit-nonzero", exitCode: 7, assertion: "write-allow" } });
+  const written = readFileSync(join(f.out, "summary.json"), "utf8") + readFileSync(join(f.out, "receipt.md"), "utf8");
+  for (const secret of [marker, token, secretPath]) expect(written).not.toContain(secret);
+  expect(written).toContain("producer / exit-nonzero / exit 7 / write-allow");
+});
+
+test("#2466 a proof that returns a free-text or unknown diagnostic fails its group instead of carrying the text", async () => {
+  for (const diagnostic of [{ phase: "producer", errorClass: "UNTRUSTED_TEXT" }, { phase: "producer", errorClass: "timeout", assertion: "not-a-leg" }, { phase: "producer", errorClass: "timeout", exitCode: 300 }]) {
+    const { f, summary } = await groupedRun(async context => Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail" as const, cause: "proof-failed" as const, diagnostic: diagnostic as never }])));
+    for (const leg of summary.legs) expect(leg).toMatchObject({ status: "fail", cause: "proof-failed", diagnostic: { phase: "worker", errorClass: "proof-error" } });
+    expect(readFileSync(join(f.out, "summary.json"), "utf8")).not.toContain("UNTRUSTED_TEXT");
+  }
+});
+
+test("#2466 groups run one at a time when they fit and at most two at a time when they do not", async () => {
+  const { planProofGroups } = await import("../scripts/compat-receipt.ts");
+  const limits = { totalMs: 15 * 60_000, installMs: 180_000, legMs: 120_000, groupMs: 300_000, outputBytes: 1, artifactBytes: 1, expandedBytes: 1, archiveEntries: 1 };
+  expect(planProofGroups("claude-implementer", 2, limits, 12 * 60_000)).toEqual({ parallel: 1, groupMs: 300_000 });
+  expect(planProofGroups("claude-implementer", 4, limits, 12 * 60_000)).toEqual({ parallel: 2, groupMs: 300_000 });
+  expect(planProofGroups("claude-implementer", 4, limits, 6 * 60_000)).toEqual({ parallel: 2, groupMs: 180_000 });
+  expect(planProofGroups("pi", 4, limits, 6 * 60_000)).toEqual({ parallel: 1, groupMs: 90_000 });   // only Claude's groups may overlap
+});
+
+test("#2466 a group that leaves an owned process behind stops later groups from starting", async () => {
+  const started: string[] = [];
+  const { summary } = await groupedRun(async context => {
+    started.push(context.group!);
+    const run = await context.run([process.execPath, "-e", "setTimeout(()=>{},50)"], { cwd: context.cwd, env: context.env, signal: context.signal, timeoutMs: 1000 });
+    expect(run.exitCode).toBe(0);
+    return Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail" as const, cause: "cleanup" as const }]));
+  });
+  expect(started).toHaveLength(1);
+  expect(summary.legs.filter(leg => leg.status === "not-run").every(leg => leg.cause === "cancelled")).toBe(true);
+});
+
+test("#2466 the next group does not start until a timed-out group's proof has finished tearing down", async () => {
+  const events: string[] = [];
+  const { summary } = await groupedRun(async context => {
+    events.push(`start:${context.group}`);
+    if (context.group === "write") {
+      await stall(context.signal).catch(async () => { await Bun.sleep(300); events.push("write-torn-down"); throw new ReceiptError("timeout"); });
+    }
+    return Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "pass" as const, cause: "ok" as const }]));
+  });
+  expect(events).toEqual(["start:write", "write-torn-down", "start:wrapper"]);          // the second wave begins after the first group's teardown, not at its deadline
+  expect(summary.legs.find(leg => leg.id === "write-allow")).toMatchObject({ status: "fail", cause: "timeout" });
+  expect(summary.legs.find(leg => leg.id === "wrapper-cwd")).toMatchObject({ status: "pass", cause: "ok" });
+});
+
+test("#2466 a command that finishes while a sibling still runs under the same run root does not report the sibling as its survivor", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ahub-compat-receipt-")); roots.push(root);
+  const home = join(root, "hub-home"); mkdirSync(home);
+  const options = { cwd: root, env: { PATH: process.env.PATH, HOME: home, AGENTHUB_HOME: home } as NodeJS.ProcessEnv, signal: new AbortController().signal, timeoutMs: 8000 };
+  // Both command lines name the run root, as the real group producers do; the long one is still alive when the short one finishes.
+  const long = runBoundedReceiptCommand([process.execPath, "-e", "setTimeout(() => {}, 1500)", `${root}/long-group`], { ...options, ownedMarker: `${root}/long-group` });
+  await Bun.sleep(200);
+  const short = await runBoundedReceiptCommand([process.execPath, "-e", "0", `${root}/short-group`], { ...options, ownedMarker: `${root}/short-group` });
+  expect(short).toMatchObject({ exitCode: 0, survivorDetected: false, ownedStopConfirmed: true });
+  expect(await long).toMatchObject({ exitCode: 0, survivorDetected: false, ownedStopConfirmed: true });
+});
+
+test("#2466 a Claude entry with one runnable group still names that group, so only its producer runs", async () => {
+  const seen: (string | undefined)[] = [];
+  const f = fixture();
+  const leg = (id: string) => ({ id, label: id, category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true });
+  const ports: ReceiptPorts = { ...f.ports, entry: { ...fixtureEntry(), legs: [leg("wrapper-cwd"), leg("wrapper-root")] },
+    proofs: async context => { seen.push(context.group); return Object.fromEntries(context.entry.legs.map(row => [row.id, { status: "pass" as const, cause: "ok" as const }])); } };
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports);
+  expect(seen).toEqual(["wrapper"]);                                            // a lone group is named: an unnamed call would run every Claude producer
+  expect(summary.legs.map(row => row.status)).toEqual(["pass", "pass"]);
+});
+
+for (const [name, scan] of [["an unreadable process table", async () => undefined], ["a leftover without any group marker", async () => true]] as const) {
+  test(`#2466 the whole-run check after a lone Claude group: ${name} is not a clean receipt`, async () => {
+    const f = fixture();
+    const leg = (id: string) => ({ id, label: id, category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true });
+    const ports: ReceiptPorts = { ...f.ports, scanRoot: scan, entry: { ...fixtureEntry(), legs: [leg("wrapper-cwd")] },
+      proofs: async context => Object.fromEntries(context.entry.legs.map(row => [row.id, { status: "pass" as const, cause: "ok" as const }])) };
+    const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports);
+    expect(summary.ownedStopConfirmed).toBe(false); expect(summary.eligible).toBe(false);
+  });
+}
+test("#2466 a clean whole-run check leaves a lone Claude group's receipt as it was", async () => {
+  const f = fixture();
+  const ports: ReceiptPorts = { ...f.ports, scanRoot: async () => false, entry: { ...fixtureEntry(), legs: [{ id: "wrapper-cwd", label: "x", category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true }] },
+    proofs: async context => Object.fromEntries(context.entry.legs.map(row => [row.id, { status: "pass" as const, cause: "ok" as const }])) };
+  expect((await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports)).ownedStopConfirmed).toBe(true);
+});
+
+test("#2466 after a failed install a leg of an id with no producer keeps producer-not-committed, and a producer id's legs carry the install cause", async () => {
+  const manifest = JSON.parse(readFileSync(join(import.meta.dir, "../scripts/compat-receipts/manifest.json"), "utf8")) as { entries: Record<string, ManifestEntry> };
+  for (const [id, expected, platform, os] of [["kimi-tui", "producer-not-committed", "linux", "linux"], ["claude-implementer", "install-unavailable", "darwin", "macos"]] as const) {
+    const f = fixture(), entry = manifest.entries[id]!;
+    const ports: ReceiptPorts = { ...f.ports, entry, platform, architecture: "arm64", install: async () => { throw new ReceiptError("install-unavailable"); } };
+    const summary = await runCompatReceipt({ id: id as never, version, out: f.out, disposableRunner: true }, ports);
+    const runnable = entry.legs.filter(leg => leg.runnerOS.includes(os) && !["account-or-model", "tui-desktop"].includes(leg.category) && !["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"].includes(leg.id));
+    expect(runnable.length).toBeGreaterThan(0);
+    for (const leg of runnable) expect(summary.legs.find(row => row.id === leg.id)?.cause).toBe(expected);
+  }
+});
