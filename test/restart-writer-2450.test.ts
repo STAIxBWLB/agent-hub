@@ -300,5 +300,6 @@ for (const place of ["outside home", "inside home"] as const) test(`a pruned cap
     expect(message).toContain("was pruned and could not be restored");
     expect(message).not.toContain(plan.sourceRoot); expect(message).not.toContain(runtime); expect(message).not.toContain(home);
     expect(message).not.toContain(dirname(home));
+    if (place === "inside home") expect(message).not.toContain("original-runtime");           // longest path first: no partial path after <home>
   } finally { registry.close(); }
 });

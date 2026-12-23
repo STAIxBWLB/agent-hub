@@ -480,8 +480,9 @@ export function createOperation(plan: UpgradePlan, sourceRoot: string, home = hu
       const pruned = (why: string) => new Error(`the preserved restart capture ${name} ${why}. ${nothing} Run ahub restart again from a complete installation of ahub to stage the current runtime afresh`);
       const changed = (why: string) => new Error(`the preserved restart capture ${name} ${why}. ${nothing} Running ahub restart again refuses it again, because it stages the same directory. Do not delete the directory while a hub may still run from it; run ahub upgrade --to <version> to stage another release, then remove this directory once no hub runs from it`);
       const missing = (error: unknown) => (error as { code?: string }).code === "ENOENT";
-      // A failing check names its reason with no path in it: the capture and home directories are replaced, and only the first line is kept.
-      const reason = (error: unknown) => String((error as Error)?.message ?? error).replaceAll(sourceRoot, "<capture>").replaceAll(home, "<home>").split("\n")[0]!.slice(0, 160);
+      // A failing check names its reason with no path in it: the capture, the original runtime and the home directories are replaced, longest first so a runtime inside home leaves no partial path, and only the first line is kept.
+      const reason = (error: unknown) => [[sourceRoot, "<capture>"], [plan.sourceRoot, "<runtime>"], [home, "<home>"]].sort((x, y) => y[0]!.length - x[0]!.length)
+        .reduce((text, [path, name]) => text.replaceAll(path!, name!), String((error as Error)?.message ?? error)).split("\n")[0]!.slice(0, 160);
       // A dangling link at the capture path is present, not pruned: staging would replace nothing and every restart meets the same link, so it is a change.
       const dangling = !existsSync(sourceRoot) && (() => { try { lstatSync(sourceRoot); return true; } catch { return false; } })();
       if (dangling) throw changed("is a dangling link, not a capture");
