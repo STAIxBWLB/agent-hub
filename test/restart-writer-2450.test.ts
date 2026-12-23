@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -212,6 +212,23 @@ test("a pruned capture whose planned source is gone too is refused the same way,
     expect(message).toContain("was pruned");
     expect(message).toContain("Nothing was restarted and no recovery receipt was published");
     expect(message).toContain("Run ahub restart again"); expect(message).not.toContain("ahub upgrade --to");
+    expect(message).not.toContain(home);
+    expect(existsSync(operationPath(id, home))).toBe(false);
+  } finally { registry.close(); }
+});
+
+test("a dangling link at the capture path is a change with the upgrade step, never a retryable prune (#2454 AC3)", () => {
+  const { home, registry, restart } = restartFixture(true);
+  try {
+    const capture = preserveSource(restart, home);
+    rmSync(capture, { recursive: true, force: true });
+    symlinkSync(join(home, "gone-target"), capture);
+    const id = randomUUID();
+    let message = "";
+    try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain("is a dangling link");
+    expect(message).not.toContain("was pruned");
+    expect(message).toContain("refuses it again"); expect(message).toContain("ahub upgrade --to <version>");
     expect(message).not.toContain(home);
     expect(existsSync(operationPath(id, home))).toBe(false);
   } finally { registry.close(); }

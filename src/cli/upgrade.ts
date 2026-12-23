@@ -11,7 +11,7 @@ import { checkedSessionPath } from "./recovery-session-file.ts";
 import { canChooseFresh, decodeRestoreReceipt, restoreReceiptStatus } from "./upgrade-restore-state.ts";
 import { databaseBusySite, isDatabaseBusy, RecoveryDatabaseBusy } from "../hub/recovery-error.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { Registry, registeredProjects, type Project } from "../hub/registry.ts";
 export { registeredProjects } from "../hub/registry.ts";
@@ -484,6 +484,9 @@ export function createOperation(plan: UpgradePlan, sourceRoot: string, home = hu
       const missing = (error: unknown) => (error as { code?: string }).code === "ENOENT";
       // A failing check names its reason with no path in it: the capture and home directories are replaced, and only the first line is kept.
       const reason = (error: unknown) => String((error as Error)?.message ?? error).replaceAll(sourceRoot, "<capture>").replaceAll(home, "<home>").split("\n")[0]!.slice(0, 160);
+      // A dangling link at the capture path is present, not pruned: staging would replace nothing and every restart meets the same link, so it is a change.
+      const dangling = !existsSync(sourceRoot) && (() => { try { lstatSync(sourceRoot); return true; } catch { return false; } })();
+      if (dangling) throw changed("is a dangling link, not a capture");
       if (!existsSync(sourceRoot)) {
         try { stageCurrentRuntime(plan.sourceRoot, plan.version, home, registry, plan.sourceDigest); }
         catch (error) { throw pruned(missing(error) ? "was pruned and the runtime it was planned from is gone too" : `was pruned and could not be restored (${reason(error)})`); }
