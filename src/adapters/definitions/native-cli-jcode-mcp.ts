@@ -56,7 +56,7 @@ export function jcodeMcpEntry(cwd: string, stateDir: string, bundle: string, for
 
 type JcodeMcpTarget = { version: unknown; pluginBundle: unknown; mcpExecutable?: unknown; fallback: string };
 /** Who is writing: a compiled executable or a package CLI, and where it finds Bun. Tests pass it instead of mocking the module (#2495). */
-export interface JcodeMcpCaller { compiled: boolean; bun: () => string | undefined }
+interface JcodeMcpCaller { compiled: boolean; bun: () => string | undefined }
 const CURRENT_CALLER: JcodeMcpCaller = { compiled: isCompiledCli, bun: bunCommand };
 
 /** The entry a package daemon compares with JSON.stringify in jcodeMcpReady: the literal Bun form, whoever writes it (#2495). */
