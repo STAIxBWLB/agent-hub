@@ -2024,7 +2024,7 @@ export async function startDaemon(opts: DaemonOptions) {
     instances: () => declarations,
     adapterCatalog,
     arevReview: opts.arevReview,
-    ...(opts.arevReview ? { arevRetry: (task: Task) => arevReviewer!.retry(task) } : {}),
+    ...(opts.arevReview ? { arevRetry: (task: Task, root?: string) => arevReviewer!.retry(task, root) } : {}),
     reviewOnly: reviewOnlyPeer,
     reviewScope: reviewScopeOf,
     // #223: a headless reviewer's verdict holds only while the same child it started with still runs for that task.
@@ -5099,6 +5099,7 @@ export async function startDaemon(opts: DaemonOptions) {
     tasks: () => board.list("in_review"),
     get: id => board.get(id),
     root: task => executionRoot(task.owner ?? ""),
+    projectRoot: opts.cwd,
     privatePath: (task, path) => briefPolicy(executionRoot(task.owner ?? "")).privatePath(path),
     isPrivate: task => tasks.isPii(task) || !!(task.owner && turns.get(task.owner)?.private),
     apply: verdict => tasks.applyArevVerdict(verdict),

@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { packageDigest } from "../src/cli/recovery-package.ts";
+import { exactVersion, packageDigest } from "../src/cli/recovery-package.ts";
 import { makeRecoveryDriver, preserveSource } from "../src/cli/upgrade-runtime.ts";
 import hubPackage from "../package.json";
 import { abortRecovery, createOperation, planFingerprint, type RecoveryOperation, type UpgradePlan } from "../src/cli/upgrade.ts";
@@ -165,3 +165,117 @@ test("#2450 status, daemon and console identify the running writer layout withou
   expect(memorySyncFailureLine({ ...outcome, writerCauseClass: "changed" })).toContain("repair the amem install");
   expect(memorySyncFailureLine({ ...outcome, writerCategory: "running CLI" })).toContain("repair the amem install");
 });
+
+test("a daemon under releases/<prerelease>/source-<digest> reports the versioned layout (#2454 AC4)", async () => {
+  const home = temporaryHome();
+  const outcome = { state: "failed", at: 1, cause: "writer", category: "writer-pin", writerCategory: "host package", writerCauseClass: "missing" } as const;
+  const dir = join(home, "releases", "1.2.3-rc.1", "source-" + "a".repeat(64), "src/hub");
+  mkdirSync(dir, { recursive: true });
+  const module = join(dir, "memory-sync-state.ts");
+  cpSync(join(import.meta.dir, "../src/hub/memory-sync-state.ts"), module);
+  const daemon = await import(module);
+  expect(daemon.memorySyncFailureLine(outcome)).toContain("releases/<version>/source-<digest> root");
+});
+
+test("a changed restart capture is refused with its name, that nothing restarted and the recovery (#2454 AC3)", () => {
+  const { home, registry, restart } = restartFixture(true);
+  try {
+    const capture = preserveSource({ ...restart, sourceRoot: restart.sourceRoot }, home);
+    writeFileSync(join(capture, "src/cli/main.js"), "// tampered");
+    const id = randomUUID();
+    let message = "";
+    try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
+    expect(message).toContain("changed before operation creation");
+    expect(message).toContain("Nothing was restarted and no recovery receipt was published");
+    // The named step works and the repeated one does not: another restart of the same runtime stages the same directory and is refused again.
+    expect(message).toContain("refuses it again"); expect(message).toContain("ahub upgrade --to <version>");
+    expect(message).toContain("Do not delete the directory while a hub may still run from it");
+    expect(() => preserveSource(restart, home)).toThrow("preserved runtime changed; refusing it");
+    expect(() => exactVersion("1.2.4")).not.toThrow();                                         // the version form the step names is accepted by the CLI
+    expect(message).not.toContain(home);
+    expect(existsSync(operationPath(id, home))).toBe(false);                                   // no receipt
+  } finally { registry.close(); }
+});
+
+test("a pruned capture with a missing source manifest reports an incomplete runtime (#2454 AC3)", () => {
+  const { home, registry, project, restart } = restartFixture(true);
+  try {
+    const capture = preserveSource(restart, home);
+    rmSync(capture, { recursive: true });
+    rmSync(join(restart.sourceRoot, "plugins/agent-hub/.claude-plugin/plugin.json"));
+    const id = randomUUID();
+    let message = "";
+    try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
+    expect(message).toContain("was pruned");
+    expect(message).toContain("missing a required file");
+    expect(message).not.toContain("is gone");
+    expect(message).toContain("Nothing was restarted and no recovery receipt was published");
+    expect(message).toContain("complete installation");
+    expect(message).toContain("ahub restart");
+    expect(message).not.toContain(restart.sourceRoot);
+    expect(message).not.toContain(home);
+    expect(existsSync(capture)).toBe(false);
+    expect(existsSync(operationPath(id, home))).toBe(false);
+    expect(recoveryLock(home, project.root)).toBeUndefined();
+  } finally { registry.close(); }
+});
+
+test("a pruned capture whose planned source is gone too is refused the same way, not with a raw ENOENT (#2454 AC3)", () => {
+  const { home, registry, restart } = restartFixture(true);
+  try {
+    const capture = preserveSource(restart, home);
+    rmSync(capture, { recursive: true, force: true });
+    rmSync(restart.sourceRoot, { recursive: true, force: true });
+    const id = randomUUID();
+    let message = "";
+    try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
+    expect(message).not.toContain("ENOENT");
+    expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
+    expect(message).toContain("the runtime it was planned from is gone too");
+    expect(message).toContain("was pruned");
+    expect(message).toContain("Nothing was restarted and no recovery receipt was published");
+    expect(message).toContain("Run ahub restart again"); expect(message).not.toContain("ahub upgrade --to");
+    expect(message).not.toContain(home);
+    expect(existsSync(operationPath(id, home))).toBe(false);
+  } finally { registry.close(); }
+});
+
+test("a dangling link at the capture path is a change with the upgrade step, never a retryable prune (#2454 AC3)", () => {
+  const { home, registry, restart } = restartFixture(true);
+  try {
+    const capture = preserveSource(restart, home);
+    rmSync(capture, { recursive: true, force: true });
+    symlinkSync(join(home, "gone-target"), capture);
+    const id = randomUUID();
+    let message = "";
+    try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain("is a dangling link");
+    expect(message).not.toContain("was pruned");
+    expect(message).toContain("refuses it again"); expect(message).toContain("ahub upgrade --to <version>");
+    expect(message).not.toContain(home);
+    expect(existsSync(operationPath(id, home))).toBe(false);
+  } finally { registry.close(); }
+});
+
+for (const [label, damage] of [["a file missing inside it", (capture: string) => rmSync(join(capture, "package.json"))],
+  ["a malformed package.json", (capture: string) => writeFileSync(join(capture, "package.json"), "{ not json")]] as const) {
+  test(`a capture with ${label} is refused with its name and next step, whatever the verifier throws (#2454 AC3)`, () => {
+    const { home, registry, restart } = restartFixture(true);
+    try {
+      const capture = preserveSource(restart, home);
+      damage(capture);
+      const id = randomUUID();
+      let message = "";
+      try { createOperation(restart, capture, home, undefined, id); } catch (error) { message = (error as Error).message; }
+      expect(message).toContain(`${restart.version}/source-${restart.sourceDigest.slice(0, 12)}`);
+      expect(message).toContain("was changed or is incomplete");                                // a file lost inside a present capture is a change, not a prune
+      expect(message).not.toContain("was pruned");
+      expect(message).toContain("Nothing was restarted and no recovery receipt was published");
+      expect(message).toContain("ahub upgrade --to <version>");
+      expect(message).not.toContain(home); expect(message).not.toContain(capture);              // no path, even from the verifier's own error
+      expect(existsSync(operationPath(id, home))).toBe(false);
+    } finally { registry.close(); }
+  });
+}

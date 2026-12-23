@@ -61,6 +61,8 @@ function checkOn(db: Database, reader: HubDbSchemaReader): HubDbSchema | undefin
   if (stored && stored.schema > reader.schema) throw new HubDbSchemaError(`this project was opened by agent-hub ${stored.requiredVersion}; use ${stored.requiredVersion} or later`, stored.requiredVersion);
   return stored;
 }
+/** The marker check of an already open connection, for a writer that stays open across transactions: call it first thing inside the transaction, before any write. */
+export function assertOpenHubDbCompatible(db: Database, reader: HubDbSchemaReader = defaultReader()): void { checkOn(db, readerValue(reader)); }
 function existingFile(file: string): boolean {
   if (file === ":memory:") return false;
   let info;

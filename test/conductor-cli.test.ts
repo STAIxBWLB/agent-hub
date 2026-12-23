@@ -10,7 +10,7 @@ import { runCliAsCodex10s as run } from "./helpers/cli-rig.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-function fixture(options: { helloMs?: number; authorizeMs?: number; incomplete?: boolean; error?: string; deny?: boolean; live?: boolean; orphans?: Record<string, unknown> } = {}) {
+function fixture(options: { legacyRelease?: boolean; helloMs?: number; authorizeMs?: number; incomplete?: boolean; error?: string; deny?: boolean; live?: boolean; orphans?: Record<string, unknown> } = {}) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-conductor-cli-"))), stateDir = join(root, ".agenthub/state");
   mkdirSync(stateDir, { recursive: true }); mkdirSync(join(root, "home"));
   writeFileSync(join(root, ".agenthub/config.json"), "{}");
@@ -21,6 +21,8 @@ function fixture(options: { helloMs?: number; authorizeMs?: number; incomplete?:
       const message = JSON.parse(String(value)); messages.push(message);
       const send = (reply: Record<string, unknown>, ms = 0) => { const timer = setTimeout(() => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ rid: message.rid, ...reply })); }, ms); timers.push(timer); };
       if (message.t === "hello") return send({ t: "welcome", ok: true, cwd: root, projectId: "fixture", instanceId: "fixture", protocol: PROTOCOL, features: DAEMON_FEATURES }, options.helloMs);
+      if (options.legacyRelease && message.t === "conductor_operational" && message.op === "authorize" && message.command === "release list")
+        return send({ ok: false, error: "unknown operational command" });
       if (message.t === "conductor_operational" && message.op === "authorize") return send(options.deny
         ? { ok: false, authorityRefused: true, refusalAudited: true, error: "codex cannot run ahub logs; the person runs it in ahub console or a terminal; this operation requires the explicit conductor role" }
         : { ok: true, instanceId: "fixture" }, options.authorizeMs);
@@ -97,4 +99,12 @@ test("a dead descriptor refuses promptly before opening a control connection", a
   const f = fixture({ live: false }), started = Date.now(), result = await run(f.root, ["logs"]);
   expect(result.code).toBe(1); expect(Date.now() - started).toBeLessThan(2500);
   expect(result.stderr).toContain("the person runs it in ahub console or a terminal"); expect(f.messages).toHaveLength(0);
+});
+
+test("#2257 a 0.66.0 daemon rejecting release list authorization gets no planner or console fallback", async () => {
+  const f = fixture({ legacyRelease: true }), result = await run(f.root, ["release", "list", "--json"]);
+  expect(result.code).toBe(1);
+  expect(result.stderr + result.stdout).toContain("conductor authorization unavailable");
+  expect(f.messages.filter(m => m.t === "conductor_operational").map(m => m.command)).toEqual(["release list"]);
+  expect(f.messages.some(m => m.t === "task" || (m.t === "hello" && m.role === "console"))).toBe(false);
 });

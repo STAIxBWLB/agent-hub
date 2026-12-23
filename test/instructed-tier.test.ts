@@ -226,7 +226,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import" | "release" | "release-planner" | "release-denied", goal?: "enabled" | "disabled" | "denied" | "link-active" | "held"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -258,12 +258,15 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
   cpSync(dirname(dirname(reviewFile)), join(install, "node_modules", "@staix", "agent-review"), { recursive: true });
   mkdirSync(join(cwd, ".agenthub"));
   // #2254: configure import fixtures separately so the legacy IPC checks retain their original roles.
-  const roles = mode === "conductor" ? { codex: ["conductor"] }
+  const roles = mode === "release-planner" ? { claude: ["conductor", "planner"] }
+    : mode === "release" ? { claude: ["conductor"], codex: ["planner"] }
+    : mode === "release-denied" || mode === "conductor" ? { codex: ["conductor"] }
     : mode === "import" ? { claude: ["conductor"] }
     : mode === "stamp" || mode === "handoff" ? { claude: ["conductor"], codex: ["planner"] }
     : undefined;
-  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles, memory: { enabled: true }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
-  writeFileSync(join(cwd, ".agenthub/routing.toml"), readFileSync(join(repo, "templates/routing.toml"), "utf8").replace('pii = "local_only"', 'pii = "off"').replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"'));
+  writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles, ...(mode === "release" ? { pii: { paths: ["private-note.txt"] } } : {}), memory: { enabled: true, ...(goal ? { native: goal !== "disabled" } : {}) }, inference: { enabled: false }, mlx: { enabled: false }, task_sweep: { enabled: false }, tasks: { wip_limits: { claude: 8 } } }));
+  const routing = readFileSync(join(repo, "templates/routing.toml"), "utf8").replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"');
+  writeFileSync(join(cwd, ".agenthub/routing.toml"), mode === "release" ? routing.replace('pii_screen = "off"', 'pii_screen = "local"') : routing.replace('pii = "local_only"', 'pii = "off"'));
   const keys = ["HOME", "CLAUDE_CONFIG_DIR", "AGENTHUB_HOME", "AMEM_HOME"] as const, previous = keys.map(key => process.env[key]);
   Object.assign(process.env, { HOME: home, CLAUDE_CONFIG_DIR: config, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem") });
   const stateDir = stateDirFor(cwd); mkdirSync(stateDir, { recursive: true });
@@ -322,7 +325,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
       const assigned = new Board(join(stateDir, "hub.db"));
       try {
         const entry = assigned.get(task.id)!.history.findLast(entry => entry.event === "reassigned");
-        const actor = mode === "stamp" || mode === "handoff" || mode === "import" ? "claude" : "user";
+        const actor = mode === "release" || mode === "release-planner" || mode === "stamp" || mode === "handoff" || mode === "import" ? "claude" : "user";
         expect(entry).toMatchObject({ by: actor, instructed: true, instructedPeer: "claude", owner: "claude" });
       } finally { assigned.close(); }
       expect((await tools.request({ t: "instruction_execute", session })).ok).toBe(false);
@@ -346,6 +349,197 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
         writeFileSync(transcript, JSON.stringify({ type: "user", uuid: crypto.randomUUID(), sessionId: session, promptId, version: "2.1.329", timestamp: new Date(created + 1).toISOString(), cwd, isSidechain: false, origin: { kind: "human" }, message: { role: "user", content: `<command-message>agent-hub:ahub</command-message>\n<command-name>/agent-hub:ahub</command-name>\n<command-args>${command}</command-args>` } }) + "\n");
         await Bun.sleep(5);
       };
+      if (mode === "release" || mode === "release-planner" || mode === "release-denied") {
+        const read = new Board(join(stateDir, "hub.db"));
+        const execute = () => tools.request({ t: "instruction_execute", session }, 15000);
+        const run = async (args: string) => { await typed("run release " + args); return execute(); };
+        const cli = async (...args: string[]) => {
+          const child = Bun.spawn([process.execPath, join(repo, "src/cli/main.ts"), ...args], {
+            cwd, env: { ...personEnv(), CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session, AGENTHUB_PEER_ID: "claude", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd },
+            stdin: "ignore", stdout: "pipe", stderr: "pipe",
+          });
+          const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+          return { code, out, err };
+        };
+        try {
+          if (goal) {
+            const { memoryProjectFor, openProfileMemory } = await import("../src/hub/memory-profile.ts");
+            const project = memoryProjectFor(cwd), { store } = openProfileMemory({ project });
+            const submit = async (line: string) => { await typed("run goal " + line); return execute(); };
+            const created = "new Ship public docs --milestone Review";
+            try {
+              // Unapplied settings cannot enable writes or remove the daemon's privacy rule.
+              writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ roles, memory: { native: true } }));
+              expect((await execute()).ok).toBe(false);
+              if (goal === "link-active") {
+                read.update(task.id, "user", "accepted", { state: "in_progress", owner: "claude" });
+                const id = store.goal({ title: "Link active work", project, scope: "project", actor: "user", milestones: [], dependsOn: [] });
+                expect(store.goalOf(id)?.lease.holder).toBeNull();
+                const reply = await submit(`link ${id} ${task.id}`);
+                expect(reply.ok, reply.error).toBe(true);
+                expect(store.goalOf(id)?.links).toHaveLength(1);
+                expect(store.goalOf(id)?.lease.holder).toBe(store.machine.id);
+                return;
+              }
+              if (goal === "held") {
+                const { MemoryStore } = await import("@staix/agent-mem");
+                const other = new MemoryStore({ home: join(root, "other-machine") });
+                try {
+                  const id = other.goal({ title: "Leased work", project, scope: "project", actor: "user", milestones: [], dependsOn: [] });
+                  expect(other.take(id, "agent").ok).toBe(true);
+                  const file = other.machine.id + ".jsonl";
+                  cpSync(join(other.dir, "log", file), join(store.dir, "log", file));
+                  store.refresh();
+                  expect(store.goalOf(id)?.lease.holder).toBe(other.machine.id);
+                  const reply = await submit(`take ${id}`);
+                  expect(reply.ok).toBe(false);
+                  expect(reply.error).toContain("another machine");
+                  expect(reply.error).toContain(`ahub goal take ${id} --force`);
+                  expect(reply.error).not.toContain(other.machine.id);
+                  expect((await execute()).ok).toBe(false);
+                  expect((await submit(`take ${id} --force`)).ok).toBe(false);
+                  expect(store.goalOf(id)?.lease.holder).toBe(other.machine.id);
+                } finally { other.close(); }
+                return;
+              }
+              if (goal !== "enabled") {
+                expect((await submit(created)).ok).toBe(false);
+                expect(store.goals()).toHaveLength(0);
+                return;
+              }
+              expect((await cli("goal", "new", "direct")).code).not.toBe(0);
+              await typed("run goal " + created);
+              const result = await cli("instructed", "run");
+              expect(result.code, result.err).toBe(0);
+              const saved = store.goals(project)[0]!;
+              expect(saved).toMatchObject({ title: "Ship public docs", milestones: ["Review"], project, scope: "project" });
+              expect(result.out).toContain(saved.id);
+              expect(result.out).toContain("claude");
+              expect((await execute()).ok).toBe(false);
+              for (const args of [`link ${saved.id} ${task.id}`, `state ${saved.id} active`, `take ${saved.id}`, `done ${saved.id}`]) {
+                const reply = await submit(args);
+                expect(reply.ok, reply.error).toBe(true);
+                expect(reply.output).toContain("claude");
+              }
+              const log = readFileSync(join(store.dir, "log", store.machine.id + ".jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+              const writes = log.filter(e => e.id === saved.id || e.target === saved.id);
+              for (const op of ["goal", "goal_link", "goal_state", "lease"]) expect(writes.some(e => e.op === op && e.actor === "agent"), op).toBe(true);
+              expect(writes.some(e => e.actor === "user")).toBe(false);
+              const updated = store.goalOf(saved.id)!;
+              expect(updated.state).toBe("done");
+              expect(updated.links).toHaveLength(1);
+              const events = readFileSync(join(stateDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+              expect(events.filter(e => e.goalId === saved.id && e.instructionReceipt && e.peer === "claude" && !e.refused).map(e => e.command))
+                .toEqual(["goal new", "goal link", "goal state", "goal take", "goal done"]);
+              const seed = (title: string, owner = project, dependsOn: string[] = []) => store.goal({ title, project: owner, scope: "shared", actor: "user", milestones: [], dependsOn });
+              const hidden = seed("private-note.txt"), foreign = seed("shared", "another-project"), dependent = seed("public", project, [hidden]);
+              for (const id of [hidden, foreign, dependent]) {
+                for (const args of [`new child --depends ${id}`, `state ${id} active`, `take ${id}`, `link ${id} ${task.id}`]) expect((await submit(args)).ok).toBe(false);
+                expect(store.goalOf(id)?.state).toBe("open");
+                expect(store.goalOf(id)?.links).toHaveLength(0);
+              }
+              expect((await submit(`take ${saved.id} --force`)).ok).toBe(false);
+              const receipts = captured!, check = receipts.exactCurrent.bind(receipts);
+              let checks = 0;
+              receipts.exactCurrent = (id, now) => {
+                if (++checks === 2) receipts.stop(session);
+                return check(id, now);
+              };
+              try {
+                expect((await submit("new stopped at mutation")).ok).toBe(false);
+                expect(checks).toBe(2);
+              } finally { receipts.exactCurrent = check; }
+              screenInput = async text => ({ label: text === "withheld text" ? "pii" : "clear", ms: 0 });
+              expect((await submit("new withheld text")).ok).toBe(false);
+              screenInput = async () => { captured!.stop(session); return { label: "clear", ms: 0 }; };
+              expect((await submit("new revoked")).ok).toBe(false);
+              expect(store.goals()).toHaveLength(4);
+            } finally { store.close(); }
+            return;
+          }
+          const before = read.newRelease("later", "safe", 2);
+          if (mode === "release-planner") {
+            captured!.setMode("off");
+            expect((await tools.request({ t: "task", op: "release_new", args: { name: "denied", goal: "blocked", order: 0 } })).ok).toBe(false);
+            expect((await execute()).ok).toBe(false);
+            for (const fields of [{ cut: 10 }, { state: "active" }]) {
+              expect((await tools.request({ t: "task", op: "release_change", args: { name: "later", revision: 0, fields } })).ok).toBe(false);
+              expect((await tools.request({ t: "sdlc", op: "step", tool: "release_change", args: { name: "later", revision: 0, fields } })).ok).toBe(false);
+            }
+            expect(read.release(before.id)).toEqual(before);
+            expect((await tools.request({ t: "task", op: "hub_release_list", args: {} })).ok).toBe(true);
+            return;
+          }
+          const create = "new Spring Wave --goal Deliver first phase --order 1";
+          if (mode === "release-denied") {
+            expect((await run(create)).ok).toBe(false);
+            expect((await execute()).ok).toBe(false);
+            const log = readFileSync(join(stateDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+            expect(log.some(e => e.command === "release new" && e.refused && e.peer === "claude" && e.instructionReceipt)).toBe(true);
+            expect(JSON.stringify(log)).not.toContain("Deliver first phase");
+            expect((await cli("release", "list", "--json")).code).not.toBe(0);
+            expect(read.releases()).toEqual([before]);
+            return;
+          }
+          expect((await tools.request({ t: "task", op: "hub_release_list", args: {} })).ok).toBe(false);
+          await typed("run release " + create);
+          const created = await cli("instructed", "run");
+          expect(created.code, created.err).toBe(0);
+          expect((await execute()).ok).toBe(false);
+          expect(screenInputs.some(text => text.includes("Deliver first phase"))).toBe(true);
+          const [row] = read.releases();
+          expect(row).toMatchObject({ name: "Spring Wave", goal: "Deliver first phase", planner: "claude", revision: 0 });
+          const listing = await cli("release", "list", "--json");
+          expect(listing.code, listing.err).toBe(0);
+          expect(JSON.parse(listing.out).map((r: any) => r.name)).toEqual(["Spring Wave", "later"]);
+          expect(JSON.parse(listing.out)[0]).not.toHaveProperty("tasks");
+          expect((await cli("release", "list")).out).toContain("withheld");
+          expect((await run("plan Spring Wave 0 start=2026-02-30")).ok).toBe(false);
+          const edit = await run("plan Spring Wave 0 start=2026-01-01 cut=2026-01-02 ship=none");
+          expect(edit.ok, edit.error).toBe(true);
+          expect(JSON.parse(edit.output)).toMatchObject({ actor: "claude", revision: 1, public: true, plannedStart: Date.UTC(2026, 0, 1), ship: null });
+          expect(JSON.parse(edit.output)).not.toHaveProperty("planner");
+          expect((await run("drop Spring Wave 0")).ok).toBe(false);
+          expect((await run("activate Spring Wave 1")).ok).toBe(true);
+          expect((await run("freeze Spring Wave 2")).ok).toBe(true);
+          expect((await run("ship Spring Wave 3")).ok).toBe(true);
+          expect((await run("drop later 0")).ok).toBe(true);
+          expect(read.releases().map(r => r.state)).toEqual(["shipped", "dropped"]);
+          const hidden = read.newRelease("secret", "private-note.txt", 3);
+          const list = await tools.request({ t: "task", op: "release_list" });
+          const show = await tools.request({ t: "task", op: "release_show", args: { id: hidden.id } });
+          expect(JSON.parse(list.text).at(-1)).toEqual(JSON.parse(show.text));
+          expect(list.text).not.toContain("private-note.txt");
+          expect((await run("drop secret 0")).ok).toBe(false);
+          const train = read.newRelease("train", "guarded", 4);
+          read.updateRelease(train.id, { state: "active", train: { history: [] } }, 0);
+          expect((await run("freeze train 1")).ok).toBe(false);
+          read.updateRelease(train.id, { state: "frozen", train: { history: [], scope: [task.id] } }, 1);
+          const blocked = await run("ship train 2");
+          expect(blocked.ok).toBe(false);
+          expect(blocked.error).not.toContain("task #");
+          expect(read.release(train.id)?.state).toBe("frozen");
+          const events = readFileSync(join(stateDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+          expect(events.some(e => e.command === "release ship" && e.instructionReceipt && e.peer === "claude" && e.instructed)).toBe(true);
+          screenInput = async () => ({ label: "pii", ms: 0 });
+          expect((await run("new private --goal private goal --order 3")).ok).toBe(false);
+          expect(read.releases()).toHaveLength(4);
+          expect((await execute()).ok).toBe(false);
+          let revoked = false;
+          screenInput = async text => {
+            // Revoke only on the domain's final screen, after the transcript checks and admission.
+            if (text === "revoked\nlate change") {
+              captured!.stop(session);
+              revoked = true;
+            }
+            return { label: "clear", ms: 0 };
+          };
+          expect((await run("new revoked --goal late change --order 5")).ok).toBe(false);
+          expect(revoked).toBe(true);
+          expect(read.releases()).toHaveLength(4);
+        } finally { read.close(); }
+        return;
+      }
       if (mode === "handoff") {
         const { Registry } = await import("../src/hub/registry.ts");
         const target = join(root, "destination");
@@ -884,6 +1078,24 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
   }
 }
 
+test("#2257 release syntax binds exact names, UTC dates and revisions and stays closed to intent and live-test", async () => {
+  const { exactForm } = await import("../src/hub/instructed-exact.ts");
+  const { intentForm } = await import("../src/hub/instructed-intent.ts");
+  const { liveTestRefusal } = await import("../src/cli/identity.ts");
+  expect(exactForm(["release", "new", "wave", "deliver", "0"])?.release).toMatchObject({ input: { name: "wave", goal: "deliver", order: 0 } });
+  for (const line of ["new wave deliver 1", "plan wave 0 ship=none", "activate wave 1", "freeze wave 2", "ship wave 3", "drop wave 0"]) {
+    const args = line.split(" ");
+    expect(intentForm(["release", ...args])).toBeUndefined();
+    expect(liveTestRefusal("release", args)).toBe(true);
+  }
+  expect(liveTestRefusal("release", ["list"])).toBe(true);
+  for (const line of ["new wave --goal --order 1", "new wave --goal x --goal y --order 1", "plan wave 0", "plan wave 1 cut=none cut=none",
+    "plan wave 1 start=2026-02-29", "plan wave 1 state=shipped", "activate wave -1", "ship wave 9007199254740992", "drop wave 0 --yes", "cut wave 1"])
+    expect(exactForm(["release", ...line.split(" ")]), line).toBeUndefined();
+});
+
+for (const mode of ["release", "release-planner", "release-denied"] as const)
+  test(`#2257 board ${mode} uses only its own release authority`, () => instructedE2E(mode), 20_000);
 test("#2252 managed handoff binds exact operands and one-use receipts to the conductor session", () => instructedE2E("handoff"), 30_000);
 test("#2253 the daemon revokes and commits distinct stamp receipts over inherited IPC", () => instructedE2E("stamp"), 20000);
 test("the daemon executes confirmed exact and intent commands through its inherited installed CLI socket", () => instructedE2E("main"), 30_000);
@@ -1086,3 +1298,18 @@ test("a lost witness seeds off or exact from the display but leaves intent and a
     rmSync(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+for (const goal of ["enabled", "disabled", "denied", "link-active", "held"] as const)
+  test(`#2321 instructed goal writes use live daemon policy (${goal})`, () => instructedE2E(goal === "denied" ? "release-denied" : "release", goal), 30_000);
+
+test("#2321 only complete project-local goal operands enter exact dispatch", async () => {
+  const { exactForm } = await import("../src/hub/instructed-exact.ts");
+  const form = (line: string) => exactForm(["goal", ...line.split(" ")]);
+  expect(form("new Release docs --milestone Draft outline --depends abcdef12 --milestone Ship")?.goal)
+    .toEqual({ op: "new", title: "Release docs", milestones: ["Draft outline", "Ship"], dependencies: ["abcdef12"] });
+  for (const args of ["list", "show abcdef12", "new", "new --milestone title", "new x --shared", "new x --milestone",
+    "new x --milestone --depends abcdef12", "new x --depends abcdef12 tail", "new x --depends abcdef12 --depends abcdef12",
+    "link abcdef12 0", "link abcdef12 3 extra", "state abcdef12 active extra", "state abcdef12 bad", "done abcdef12 extra",
+    "take abcdef12 --force", "take --force abcdef12", "take abcdef12 extra", "take abcde", "take abcdef12 --json"])
+    expect(form(args), args).toBeUndefined();
+});

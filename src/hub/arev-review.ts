@@ -100,6 +100,8 @@ export interface ArevReviewDeps {
   get: (id: number) => Task | undefined;
   /** The checkout the head lives in (the owner's execution root); also where the ledger is read, as for `reviewLedger`. */
   root: (task: Task) => string;
+  /** The hub project's directory, quoted into the commands of local notices so the person can run them from anywhere. Never put it in published text. */
+  projectRoot?: string;
   /** A [pii] task or an owner in a private turn starts no run and writes nothing. */
   isPrivate: (task: Task) => boolean;
   /** Screen the paths in the reviewed range, including both names of a move. */
@@ -236,12 +238,16 @@ function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
 }
 
 /** Approval is a fresh, read-only lookup. No packet building, reviewer launch or ledger write. */
-export function arevApproval(cwd: string, repo: string, head: string, pr: number): boolean {
+export function arevApproval(cwd: string, repo: string, head: string, pr: number, baseHead: string | undefined): boolean {
   try {
-    if (githubOriginRepository(cwd) !== repo.toLowerCase()) return false;
+    // An absent target would let resolveReviewRange fall back to the default branch.
+    if (!baseHead || githubOriginRepository(cwd) !== repo.toLowerCase()) return false;
     assertArevContract(CORE_CONTRACT);
     const read = gatedRecord(cwd, head, pr);
-    return read?.gate.ok === true && read.event.record.verdict === "approved";
+    if (!read?.gate.ok || read.event.record.verdict !== "approved") return false;
+    const range = resolveReviewRange(cwd, head, baseHead);
+    const subject = read.event.record.packet.subject;
+    return !("unavailable" in range) && range.mergeBase === (subject.mergeBase ?? subject.base);
   } catch { return false; }
 }
 
@@ -377,13 +383,14 @@ export class ArevReviewer {
    * #2124: one more run for a head AREV stopped on. Throws the reason it cannot start, before any write; the returned function starts the run once
    * the caller has recorded the request. A start that cannot run yet (no host, a held slot) keeps the one attempt for the next pass.
    */
-  retry(task: Task): () => void {
+  /** `root` is the hub project's directory when the caller is local, so the refusal's command works from any directory; a remote caller passes none. */
+  retry(task: Task, root?: string): () => void {
     const head = task.refs.commit;
     if (this.stopped) throw new Error("the hub is stopping; request the AREV retry again once it is up");
     if (task.state !== "in_review" || !head || !FULL.test(head)) throw new Error(`task #${task.id} is ${task.state}${task.state === "in_review" ? " without a full head" : ""}: AREV starts by itself when hub_task_done files a full head, so there is no run to retry`);
     if (this.d.isPrivate(task)) throw new Error(`task #${task.id} is private, so AREV does not review it; a person gives the verdict through hub_review`);
     const stop = activeReviewStop(task);
-    if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true)}`);
+    if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true, root)}`);
     const localStop = task.sdlc?.pr === undefined ? undefined : localLatchedRounds(this.d.root(task), head, task.sdlc.pr);
     if (localStop?.latched) throw new Error(`task #${task.id} has an AREV rounds stop latched in its execution root for PR #${task.sdlc!.pr} (record ${localStop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, false)}`);
     const key = `${task.id}:${head}`;
@@ -436,7 +443,7 @@ export class ArevReviewer {
     let kept: string | undefined, keptNote = "";
     const held = activeReviewStop(task);
     if (held) {
-      this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. ${roundsAction(task, true)}`);
+      this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. ${roundsAction(task, true, this.d.projectRoot)}`);
       return;
     }
     let read: ReturnType<typeof readArevRecord>;
@@ -508,7 +515,7 @@ export class ArevReviewer {
         if (!task || task.sdlc?.pr !== pr || this.d.root(task) !== root || this.stopped) return;
         const boardHeld = !!activeReviewStop(task);
         if (boardHeld || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
-          this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld)}`);
+          this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld, this.d.projectRoot)}`);
           return;
         }
         out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));

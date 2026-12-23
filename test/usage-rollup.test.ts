@@ -687,6 +687,40 @@ test("a hub.db written by a newer build is refused by the copy connection, which
   check.close(); r.close();
 });
 
+test("a schema marker advanced after the first slice stops the next slice before any write (#2454 AC5)", () => {
+  const f = legacyFixture();
+  const r = f.open(); r.poll();                                                        // the first slice copies and opens the copy writer
+  const raw = new Database(join(f.dir, "hub.db"));
+  const before = { cursor: raw.query("SELECT after_rowid AS n FROM rollup_seen_copy").get(), copied: raw.query("SELECT count(*) AS n FROM rollup_seen_wr").get() };
+  raw.run("UPDATE hub_schema SET schema = 99, required_version = '99.0.0'");
+  expect(() => r.poll()).not.toThrow();                                                // an idle log: only the copy slice could write
+  expect(r.copyError).toContain("99.0.0");
+  expect({ cursor: raw.query("SELECT after_rowid AS n FROM rollup_seen_copy").get(), copied: raw.query("SELECT count(*) AS n FROM rollup_seen_wr").get() }).toEqual(before);
+  expect(seenLayout(f.dir)).toMatchObject({ rowid: true, copying: true, keys: 5002 });   // no swap
+  raw.close(); r.close();
+});
+
+test("a finished copy by another opener clears an old copy error, a busy probe and a skipped pass do not (#2454 AC6)", () => {
+  const f = legacyFixture();
+  const first = f.open();
+  const raw = new Database(join(f.dir, "hub.db"));
+  raw.run("CREATE TRIGGER inject_copy BEFORE INSERT ON rollup_seen_wr BEGIN SELECT RAISE(ABORT, 'injected copy failure'); END");
+  first.poll();
+  expect(first.copyError).toContain("injected copy failure");                          // a failed slice
+  raw.run("BEGIN EXCLUSIVE");                                                          // a lock held elsewhere: a deferral, the error stays
+  (first as unknown as { migrateSeen(deadline: number): void }).migrateSeen(performance.now() + 1000);
+  expect(first.copyError).toContain("injected copy failure");
+  (first as unknown as { migrateSeen(deadline: number): void }).migrateSeen(0);        // a skipped pass: the error stays too
+  expect(first.copyError).toContain("injected copy failure");
+  raw.run("ROLLBACK"); raw.run("DROP TRIGGER inject_copy"); raw.close();
+  const second = f.open();                                                             // another opener finishes the swap
+  drain(f.dir, second);
+  expect(seenLayout(f.dir)).toEqual({ rowid: false, copying: false, keys: 5002 });
+  first.poll();
+  expect(first.copyError).toBeUndefined();
+  first.close(); second.close();
+});
+
 test("no copy connection stays open after the swap, and later polls and folds still work (#2448 AC3)", () => {
   const f = legacyFixture();
   const r = f.open();

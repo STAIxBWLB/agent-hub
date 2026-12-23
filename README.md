@@ -129,7 +129,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   the conductor (`hub_task_assign`) can ask for one more run. Before retrying,
   [inspect the retained output](docs/sdlc.md#inspect-a-failed-arev-run-2299)
   at the path in the notice. Treat the transcript as sensitive. AREV approval requires
-  a passing gate and an approving record. If the gate names only verified
+  a passing gate and an approving record. With `github_review = "arev"`, that
+  record satisfies the GitHub approval requirement for the same PR, head and
+  merge base. Check `ahub sdlc status <id>` before the hub verdict.
+  If the gate names only verified
   blockers carried from earlier heads of the same PR, the approved record
   stays in review without another rejection. Once those findings are
   settled, the hub checks the record again without a new run or submission.
@@ -162,6 +165,14 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   conductor must run interactively, and a project without one is conducted by
   the person from `ahub console`
   ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).
+  To [record a project goal](docs/memory.md#long-term-task-integration), type
+  `/agent-hub:ahub run goal new Ship public docs` in the conductor's managed Claude session.
+  Each link, state change, completion or lease claim needs its own exact instruction.
+  Only the person can override another machine's lease in a terminal.
+  The conductor can read public board releases with `ahub release list`. For
+  a write, type an [exact release instruction](docs/operations.md#board-release-instructions-2257)
+  in its managed Claude session. Recording shipment on the board grants no
+  permission to tag or publish.
   On the person's instruction that conductor may also run the person's SDLC steps
   in its own session (`ahub sdlc accept`, `accept-departure`, `record`,
   `release-assign`, `train` (not `report`) and `plan-review`), recorded under the

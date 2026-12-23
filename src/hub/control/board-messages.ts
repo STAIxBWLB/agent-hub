@@ -19,16 +19,14 @@ import type { ActionMeta } from "@staix/agent-console/contract";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ControlMessage, DaemonScope, GuidanceProbeRequestContext } from "./scope.ts";
+import { linkBoardGoal } from "./goal-messages.ts";
+import { publicReleaseRow } from "./instructed-release.ts";
 
 function publicReleaseShow(scope: DaemonScope, input: Record<string, any>) {
   const release = input.id !== undefined ? Number.isSafeInteger(input.id) && input.id > 0 ? scope.board.release(input.id) : undefined
     : scope.board.releases().find(row => row.name === input.name);
   if (!release) throw new PreEffectToolRefusal("no such release");
-  const shown = scope.tasks.publicRelease(release);
-  return { id: shown.id, name: scope.publicReadValue(shown.name), goal: scope.publicReadValue(shown.goal), order: shown.order, state: shown.state,
-    plannedStart: shown.plannedStart, cut: shown.cut, ship: shown.ship, activatedAt: shown.activatedAt, frozenAt: shown.frozenAt,
-    shippedAt: shown.shippedAt, created: shown.created, updated: shown.updated, revision: shown.revision,
-    public: true, complete: false, withheld: ["train", "tasks", "afterCut", "afterCutUnknown", "planner"] };
+  return publicReleaseRow(scope, release);
 }
 // conductor_operational
 export function conductorOperational(scope: DaemonScope, m: ControlMessage): void {
@@ -341,6 +339,15 @@ export function taskMessage(ds: DaemonScope, m: ControlMessage): void {
       } catch (error) { reply({ t: "task", ok: false, error: error instanceof Error ? error.message : "unassign refused" }); }
       return;
     }
+    if (c.role === "tools" && msg.op === "release_list") {
+      try {
+        if (!c.peer || c.externalOwner || ds.turns.get(c.peer)?.private || ds.reviewObserverInput(c.peer)) throw new PreEffectToolRefusal("Public release list unavailable. Check ahub status and retry in a public conductor session.");
+        const current = ds.admitOperational(sock, "release list");
+        const releases = ds.board.releases().map(row => publicReleaseRow(ds, row));
+        current();
+        return void reply({ t: "task", ok: true, text: JSON.stringify(releases) });
+      } catch (error) { return void reply({ t: "task", ...ds.operationalFailure(error, "Public release list unavailable. Check ahub status and retry in a public conductor session.") }); }
+    }
     if (c.role === "tools" && msg.op === "release_show") {
       try { const current = ds.publicReadCurrent(sock); current(); const release = publicReleaseShow(ds, msg.args ?? {}); current(); return void reply({ t: "task", ok: true, text: JSON.stringify(release) }); }
       catch { return void reply({ t: "task", ok: false, error: "public release read unavailable" }); }
@@ -397,9 +404,7 @@ export function goalLink(scope: DaemonScope, m: ControlMessage): void {
   if (c.role !== "console" && c.role !== "tools") return void reply({ t: msg.t, ok: false, error: "goal_link is a console command" });
     try {
       if (c.role === "tools") scope.admitOperational(sock, "goal link");
-      const text = scope.tasks.linkGoal(c.role === "console" ? USER : c.peer!, msg.task, msg.goal);
-      const linked = scope.board.get(Number(msg.task));
-      if (linked?.state === "in_progress" && !scope.tasks.isPii(linked)) scope.renewLeases(linked); // already being worked on: hold it now
+      const text = linkBoardGoal(scope, c.role === "console" ? USER : c.peer!, msg.task, msg.goal);
       return void reply({ t: msg.t, ok: true, text });
     }
     catch (e) { return void reply({ t: msg.t, ...scope.operationalFailure(e) }); }

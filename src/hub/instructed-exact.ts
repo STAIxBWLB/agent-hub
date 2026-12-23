@@ -1,3 +1,4 @@
+import { GOAL_STATES, type GoalState } from "@staix/agent-mem";
 import { stampTargets } from "./specs-stamp-targets.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseModelCommand } from "../cli/model.ts";
@@ -27,7 +28,7 @@ export function instructedMode(value: unknown): "off" | "exact" | "intent" {
   throw new Error("instructed.mode must be off, exact or intent");
 }
 
-export interface ExactForm { argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; importApply?: true; study?: { id: string; revision: number } }
+export interface ExactForm { goal?: GoalOperation; release?: ReleaseInstruction; argv: string[]; taskId?: number; targetPeer?: string; screen?: true; titleTarget?: true; importApply?: true; study?: { id: string; revision: number } }
 
 /** Typed operands shared by classification and host-only dispatch. Screen cancellation text before admission. */
 export function instructedTaskOperation(argv: readonly string[]) {
@@ -80,10 +81,107 @@ function assignmentOperation(sub: "assign" | "unassign", tail: readonly string[]
   if (role !== "planner") return { op: sub, taskId, role, expected } as const;
 }
 
+const releaseStates = { activate: "active", freeze: "frozen", ship: "shipped", drop: "dropped" } as const;
+type Dates = Partial<Record<"plannedStart" | "cut" | "ship", number | null>>;
+export type ReleaseInstruction =
+  | { op: "new"; name: string; input: { name: string; goal: string; order: number } }
+  | { op: "plan" | keyof typeof releaseStates; name: string; revision: number; fields: Dates | { state: typeof releaseStates[keyof typeof releaseStates] } };
+
+export function validReleaseName(name: string): boolean {
+  return name.length <= 64 && /^[A-Za-z0-9][A-Za-z0-9._-]*(?: [A-Za-z0-9][A-Za-z0-9._-]*)*$/.test(name);
+}
+
+// Keep the original transcript words as the receipt. Only the release grammar joins words into operands.
+function releaseInstruction(sub: string, tail: string[]): ReleaseInstruction | undefined {
+  const count = (word: string | undefined) => word && /^\d+$/.test(word) && Number.isSafeInteger(Number(word)) ? Number(word) : undefined;
+  const nameOf = (words: string[]) => {
+    const name = words.join(" ");
+    return validReleaseName(name) ? name : undefined;
+  };
+  if (sub === "new") {
+    const split = tail.indexOf("--goal"), order = count(tail.at(-1));
+    const positional = split === -1 && tail.length === 3;
+    if (order === undefined || !positional && (split < 1 || tail.at(-2) !== "--order")) return;
+    const name = nameOf(tail.slice(0, positional ? 1 : split));
+    const words = positional ? tail.slice(1, 2) : tail.slice(split + 1, -2), goal = words.join(" ");
+    if (!name || !goal || goal.length > 1000 || words.some(word => word.startsWith("--"))) return;
+    return { op: "new", name, input: { name, goal, order } };
+  }
+  const end = sub === "plan" ? tail.findIndex(word => word.includes("=")) : tail.length;
+  if (end < 2) return;
+  const name = nameOf(tail.slice(0, end - 1)), revision = count(tail[end - 1]);
+  if (!name || revision === undefined) return;
+  if (sub === "plan") {
+    const fields: Dates = {};
+    for (const word of tail.slice(end)) {
+      const match = /^(start|cut|ship)=(none|\d{4}-\d{2}-\d{2})$/.exec(word);
+      if (!match) return;
+      const key = match[1] === "start" ? "plannedStart" : match[1] === "cut" ? "cut" : "ship";
+      if (Object.hasOwn(fields, key)) return;
+      const date = match[2]!, ms = date === "none" ? null : Date.parse(date);
+      if (ms !== null && (!(ms > 0) || new Date(ms).toISOString().slice(0, 10) !== date)) return;
+      fields[key] = ms;
+    }
+    return { op: sub, name, revision, fields };
+  }
+  if (!Object.hasOwn(releaseStates, sub)) return;
+  const op = sub as keyof typeof releaseStates;
+  return { op, name, revision, fields: { state: releaseStates[op] } };
+}
+
 /** Closed, syntax-checked forms only. New and unclassified forms never inherit authority. */
+export type GoalOperation =
+  | { op: "new"; title: string; milestones: string[]; dependencies: string[] }
+  | { op: "link"; id: string; task: number }
+  | { op: "state"; id: string; state: GoalState }
+  | { op: "done" | "take"; id: string };
+
+function instructedGoalOperation(sub: string, words: string[]): GoalOperation | undefined {
+  const reference = (word?: string) => /^(?:goal:)?[0-9a-f]{6,32}$/.test(word ?? "") ? word!.replace(/^goal:/, "") : undefined;
+  if (sub === "new") {
+    const title: string[] = [], milestones: string[] = [], dependencies: string[] = [];
+    let part = title;
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      if (word === "--depends" || word === "--milestone") {
+        if (!part.length) return;
+        if (part !== title) milestones.push(part.join(" "));
+        if (word === "--depends") {
+          const id = reference(words[++i]);
+          if (!id || dependencies.includes(id)) return;
+          dependencies.push(id);
+          part = title;
+        } else part = [];
+      } else {
+        if (!word.trim() || word.startsWith("-") || (part === title && dependencies.length)) return;
+        part.push(word);
+      }
+    }
+    if (!part.length) return;
+    if (part !== title) milestones.push(part.join(" "));
+    if (milestones.length > 32) return;
+    return { op: "new", title: title.join(" "), milestones, dependencies };
+  }
+  const id = reference(words[0]);
+  if (!id) return;
+  if ((sub === "done" || sub === "take") && words.length === 1) return { op: sub, id };
+  if (words.length !== 2) return;
+  const value = words[1]!;
+  if (sub === "link" && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value))) return { op: sub, id, task: Number(value) };
+  if (sub === "state" && GOAL_STATES.includes(value as GoalState)) return { op: sub, id, state: value as GoalState };
+}
+
 export function exactForm(argv: readonly string[]): ExactForm | undefined {
   if (argv.some(word => word === "--as-user" || word.startsWith("--as-user=") || word === "--project" || word.startsWith("--project=") || word === "--live-test")) return;
   const [command, sub, ...tail] = argv;
+  if (command === "goal" && sub) {
+    const goal = instructedGoalOperation(sub, tail);
+    return goal ? { argv: [...argv], screen: true, goal, ...(goal.op === "link" ? { taskId: goal.task } : {}) } : undefined;
+  }
+  if (command === "release" && sub) {
+    const release = releaseInstruction(sub, tail);
+    return release ? { argv: [...argv], screen: true, release } : undefined;
+  }
   const operation = instructedTaskOperation(argv);
   if (operation) return { argv: [...argv], taskId: operation.taskId, ...(operation.op === "cancel" ? { screen: true } : {}) };
   if (command === "backlog" && (sub === "pull" || sub === "return") && tail.length === 1 && /^[1-9]\d*$/.test(tail[0]!) && Number.isSafeInteger(Number(tail[0]))) return { argv: [...argv], taskId: Number(tail[0]) };
@@ -145,6 +243,7 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
 }
 
 export interface InstructedExecution {
+  releaseInput?: { name: string; goal: string; order: number } | ({ id: number; revision: number } & (Dates | { state: typeof releaseStates[keyof typeof releaseStates] }));
   /** Bound by the daemon only for a single task write as the actual peer. */
   taskOperation?: InstructedTaskOperation & { revision: number; board: import("./board.ts").Board };
   /** Exact operands from the consumed transcript. Never accept target names from the control message. */

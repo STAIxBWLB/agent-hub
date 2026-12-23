@@ -1,3 +1,4 @@
+import { shellQuote } from "../src/primitives.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -164,6 +165,16 @@ async function assignmentFixture(command: string, mode: "intent" | "exact" = "ex
   }
   return f;
 }
+
+test("#2454 the escalation refusal gives the complete command with the project directory quoted (AC1)", async () => {
+  const f = await assignmentFixture("run task escalate 1");
+  try {
+    f.state.roles.claude.length = 0;                                   // no conductor: the refusal that sends the person to a terminal
+    const result = await f.execute();
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain(`cd ${shellQuote(f.scope.opts.cwd)} && ahub task escalate 1`);
+  } finally { f.close(); }
+});
 
 test("#2252 exact role changes and escalation are one-use conductor writes", async () => {
   for (const [command, event, patch] of [

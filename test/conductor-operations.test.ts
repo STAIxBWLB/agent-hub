@@ -495,3 +495,22 @@ test("a conductor without the planner role gets a release-change refusal that na
     expect(board.get(card.id)!.release).toBeFalsy();
   } finally {board.close();await f.close();}
 },30000);
+
+test("#2257 release list rechecks conductor authority on the same socket and never falls back to planner or console", async () => {
+  const f = await operationalFixture(), board = new Board(join(f.stateDir, "hub.db"));
+  try {
+    board.newRelease("wave", "fixture", 1);
+    const lead = await f.connect("codex"), other = await f.connect("claude"), person = await f.connect();
+    const list = { t: "task", op: "release_list", args: {} };
+    expect((await other.request(list)).ok).toBe(false);
+    expect((await lead.request({ t: "conductor_operational", op: "authorize", command: "release list" })).ok).toBe(true);
+    writeFileSync(join(f.root, ".agenthub/config.local.json"), JSON.stringify({ roles: { ...DEFAULT_CONFIG.roles, codex: ["planner"], claude: ["conductor"] } }));
+    let reload = await person.request({ t: "settings_reload" });
+    if (reload.confirmation) reload = await person.request({ t: "settings_reload", confirm: reload.confirmation.token });
+    expect(reload.ok).toBe(true);
+    expect((await lead.request(list)).ok).toBe(false);
+    expect((await lead.request({ t: "task", op: "hub_release_list", args: {} })).ok).toBe(true);
+    expect((await other.request(list)).ok).toBe(true);
+    expect((await other.request({ t: "task", op: "hub_release_list", args: {} })).ok).toBe(false);
+  } finally { board.close(); await f.close(); }
+});
