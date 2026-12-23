@@ -28,7 +28,7 @@ export function renderFindingAnchor(finding: ReviewFinding, placement: ReviewAnc
 
 /**
  * #520: the review brief ahub builds itself, in place of `ocr delegate preview` and `rule`. Every reviewer gets the same
- * one: the changed files of the head against the default branch it merges into, the files left out and why, the review rules
+ * one: the changed files of the head against its review target, the files left out and why, the review rules
  * that apply to each file, and the files the plain name list shows that the brief does not. The head and the merge base are
  * full commit ids and the list does not depend on any checkout's state, so the same pair always gives the same brief. Only
  * git is read, bounded; nothing here touches the board.
@@ -41,8 +41,9 @@ export interface ReviewBrief {
   leanQuality?: LeanDelta;
   symbols?: { state: "known" | "unknown"; provider?: "alean"; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
   head: string;
-  /** The default branch the head is compared with: origin/HEAD, origin/main or origin/master. */
+  /** The reported PR target commit, or the default branch for an unlinked review. */
   base: string;
+  baseRef?: string;
   mergeBase: string;
   reviewable: BriefFile[];
   excluded: BriefExcluded[];
@@ -137,19 +138,38 @@ export function resolveReviewRange(cwd: string, head: unknown, base?: string): R
  * ponytail: the packet builds every file patch in memory (one git call per reviewable file, 8 MiB total), which the local
  * classification did not; a core export that lists the files without patches is the upgrade if brief latency shows it.
  */
-interface BriefOptions { private?: boolean; pr?: number; buildPacket?: typeof buildPacket; contract?: string }
+// AREV checks a named PR against origin/<branch>. Preserve the historical packet
+// identity on the default branch, whose name was never part of the packet.
+function packetBaseRef(cwd: string, name: string): string | undefined {
+  for (const ref of ["origin/HEAD", "origin/main", "origin/master"]) {
+    const resolved = git(cwd, ["rev-parse", "--symbolic-full-name", "--verify", "-q", ref]);
+    if (resolved.status === 0) return resolved.stdout.trim() === `refs/remotes/origin/${name}` ? undefined : name;
+  }
+  return name;
+}
+
+interface BriefOptions { target?: HubReviewRecord["target"]; private?: boolean; pr?: number; buildPacket?: typeof buildPacket; contract?: string }
 
 export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy, options: BriefOptions = {}): ReviewBrief | { unavailable: string } {
-  const range = resolveReviewRange(cwd, head);
+  const target = options.target;
+  if (target === null || target && !/^[a-f0-9]{40}$/.test(target.baseHead)) return { unavailable: "PR target is unknown. Refresh the task with ahub sdlc status <id>" };
+  const range = resolveReviewRange(cwd, head, target?.baseHead);
   if ("unavailable" in range) return range;
   const { commit, from, baseHead, mergeBase } = range;
+  if (target?.baseRef && git(cwd, ["check-ref-format", `refs/remotes/origin/${target.baseRef}`]).status !== 0)
+    return { unavailable: "invalid PR target branch" };
+  const baseRef = target?.baseRef && packetBaseRef(cwd, target.baseRef);
+  if (target) {
+    const tracked = resolveReviewRange(cwd, head, baseRef ? `refs/remotes/origin/${baseRef}` : undefined);
+    if ("unavailable" in tracked || tracked.mergeBase !== mergeBase) return { unavailable: "fetch the PR target branch in this checkout and refresh status" };
+  }
   const groups = changedPathGroups(cwd, commit, baseHead, mergeBase);
   if (!groups) return { unavailable: `the changes of ${head} could not be read` };
   if (!groups.length) return { unavailable: `commit ${head} has no changes against ${from}` };
   const shown = groups.filter(g => !g.paths.some(path => policy.privatePath(path) || !policy.nameable(path)));
   if (shown.length > MAX_FILES) return { unavailable: `${shown.length} changed files, over the brief's ${MAX_FILES}` };
   let withheld = groups.length - shown.length;
-  const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head, policy, options);
+  const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head, policy, options, baseRef);
   if ("unavailable" in classified) return classified;
   const { reviewable, excluded, scopedRules, ledgerSkipsPrivatePaths } = classified;
   withheld += classified.withheld;
@@ -184,15 +204,16 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   const listed = new Set(shown.flatMap(g => g.paths)), hidden = new Set(groups.filter(g => !shown.includes(g)).flatMap(g => g.paths));
   const unlisted = plain.stdout.split("\0").filter(path => path && !listed.has(path) && !hidden.has(path));
   const structure = reviewStructure(cwd, mergeBase, commit, policy);
-  return { ...(structure?.length ? { structure } : {}), head: commit, base: from, mergeBase, reviewable, excluded, withheld, ...(ledgerSkipsPrivatePaths ? { ledgerSkipsPrivatePaths } : {}), rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
+  return { ...(structure?.length ? { structure } : {}), head: commit, base: from, ...(baseRef && { baseRef }), mergeBase, reviewable, excluded, withheld, ...(ledgerSkipsPrivatePaths ? { ledgerSkipsPrivatePaths } : {}), rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
 }
 
 /** Use the brief's changed-path inventory to decide whether its subject can be recorded. */
 export function recordHubReviewFromBrief(cwd: string, input: HubReviewRecord, policy: BriefPolicy): LedgerOutcome {
-  const brief = buildReviewBrief(cwd, input.head, policy, { pr: input.pr });
+  if (input.pr !== undefined && !input.target) return { kind: "skipped", why: `PR target is unknown. Refresh with ahub sdlc status ${input.task} before reviewing again.` };
+  const brief = buildReviewBrief(cwd, input.head, policy, { pr: input.pr, target: input.target });
   if ("unavailable" in brief) throw new Error(`the review brief is unavailable (${brief.unavailable}); nothing was recorded`);
   // ponytail: public subjects build the packet again for recording. The upgrade is passing a validated brief packet bundle to the recorder.
-  return recordHubReview(input, { cwd, base: brief.base, privatePath: policy.privatePath, hasWithheldPaths: brief.withheld > 0 || brief.ledgerSkipsPrivatePaths === true });
+  return recordHubReview(input, { cwd, base: brief.base, baseRef: brief.baseRef, privatePath: policy.privatePath, hasWithheldPaths: brief.withheld > 0 || brief.ledgerSkipsPrivatePaths === true });
 }
 
 interface Classified { reviewable: BriefFile[]; excluded: BriefExcluded[]; withheld: number; ledgerSkipsPrivatePaths?: true; scopedRules: (file: BriefFile) => string[]; missing: { source: string; reason: string }[] }
@@ -223,11 +244,11 @@ function classifyLocally(cwd: string, commit: string, from: string, mergeBase: s
 }
 
 /** The AREV packet of the same head and merge base decides which files are reviewable, which are excluded and why (its reason names, verbatim), and which rules apply to each. */
-function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown, policy: BriefPolicy, options: BriefOptions): Classified | { unavailable: string } {
+function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown, policy: BriefPolicy, options: BriefOptions, baseRef?: string): Classified | { unavailable: string } {
   try { assertArevContract(options.contract ?? CORE_CONTRACT); }
   catch (error) { return { unavailable: (error as Error).message }; }
   let bundle: ReturnType<typeof buildPacket>;
-  try { bundle = (options.buildPacket ?? buildPacket)(cwd, { kind: "range", base: from, head: commit, ...(options.pr === undefined ? {} : { pr: options.pr }) }); }
+  try { bundle = (options.buildPacket ?? buildPacket)(cwd, { kind: "range", base: from, head: commit, ...(baseRef && { baseRef }), ...(options.pr === undefined ? {} : { pr: options.pr }) }); }
   catch (error) {
     // AREV's own refusal (over its file or patch limit, an unreadable subject) is the cause a reviewer needs; it is screened first.
     const cause = sanitize(error instanceof Error ? error.message : "unknown error").slice(0, CAUSE_CHARS);

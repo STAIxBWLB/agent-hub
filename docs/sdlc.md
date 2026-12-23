@@ -199,7 +199,11 @@ lacks the target commit, fetch the target branch there and rerun `ahub sdlc stat
 If retargeting changes the merge base, get a new AREV review of the current range
 or request a non-author GitHub approval. The hub can reuse the old record at
 an unchanged head, so a retry alone cannot refresh it. To trigger a new hub
-review, rebase onto the intended target and submit the new head for review.
+review, rebase onto the intended target and push the new head. If the rebase
+changes nothing, push an additional commit to create a new head SHA, then
+submit that head for review. For a linked PR, the review brief and verdict use
+the reported target commit. If that target is unknown or unavailable locally,
+the board keeps the verdict and reports why the ledger record was omitted.
 A hub verdict alone cannot supply this proof.
 
 The list form (including `--all`) does not fetch PR evidence.
