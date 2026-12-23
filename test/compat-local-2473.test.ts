@@ -172,3 +172,34 @@ test("the real installer runs with its home inside the run root, then the check 
   expect(receipt.status).toBe("pass");
   expect(installHome.startsWith(prefix.replace(/\/prefix$/, "/home"))).toBe(true); expect(installHome).not.toBe(f.home);
 });
+
+test("agy runs only through the account-free controller, with its own binary copy, and keeps nothing it prints", async () => {
+  const f = fixture(), repo = join(f.root, "repo"), copy = join(f.root, "agy-copy"), sha = "a".repeat(64);
+  mkdirSync(join(repo, ".git"), { recursive: true }); mkdirSync(join(repo, "docs/verification/agy"), { recursive: true });
+  writeFileSync(join(repo, "docs/verification/agy/run-probe.py"), "#"); writeFileSync(copy, "bin", { mode: 0o700 });
+  const agy = { binary: copy, sha256: sha }, base = { ...f.input, id: "agy", version: "1.5.21" };
+  const seen: string[][] = [];
+  const run = (exitCode: number): LocalPorts["run"] => async argv => { seen.push([...argv]); return { exitCode, stdout: MARKER, stderr: MARKER, timedOut: false, ownedStopConfirmed: true, processCleanup: "proven", processCleanupReason: "fixture" }; };
+  expect(await refusal(runCompatLocal(base, { ...f.ports, repoRoot: repo }))).toBe("not-isolatable");                      // no copy and sha: still refused
+  expect(await refusal(runCompatLocal({ ...f.input, agy }, { ...f.ports, repoRoot: repo }))).toBe("bad-agy");                // other ids refuse the arguments
+  expect(await refusal(runCompatLocal({ ...base, agy: { binary: copy, sha256: "xyz" } }, { ...f.ports, repoRoot: repo }))).toBe("bad-agy");
+  symlinkSync(copy, join(f.root, "agy-link"));
+  expect(await refusal(runCompatLocal({ ...base, agy: { binary: join(f.root, "agy-link"), sha256: sha } }, { ...f.ports, repoRoot: repo }))).toBe("bad-agy");
+  const installed = join(f.person, ".local/bin/agy"); mkdirSync(join(f.person, ".local/bin"), { recursive: true }); writeFileSync(installed, "bin");
+  expect(await refusal(runCompatLocal({ ...base, agy: { binary: installed, sha256: sha } }, { ...f.ports, repoRoot: repo }))).toBe("bad-agy");
+  expect(await refusal(runCompatLocal({ ...base, agy }, { ...f.ports, repoRoot: join(f.root, "no-checkout") }))).toBe("bad-agy");
+  expect(seen).toEqual([]);
+  const preview = await runCompatLocal({ ...base, agy, confirm: false }, { ...f.ports, repoRoot: repo, run: run(0) });
+  expect(preview.status).toBe("not-started"); expect(seen).toEqual([]); expect(existsSync(f.out)).toBe(false);
+  const passed = await runCompatLocal(base as LocalInput & { agy: typeof agy }, { ...f.ports, repoRoot: repo, run: run(0) }).catch(() => undefined);
+  expect(passed).toBeUndefined();                                                                                        // base has no agy arguments
+  const ok = await runCompatLocal({ ...base, agy }, { ...f.ports, repoRoot: repo, run: run(0) });
+  expect(ok.status).toBe("pass"); expect(ok.modelCalls).toBe(0);
+  const argv = seen[0]!;
+  expect(argv.slice(0, 1)).toEqual(["python3"]); expect(argv).toContain("--execute"); expect(argv[argv.indexOf("--leg") + 1]).toBe("cli");
+  expect(argv[argv.indexOf("--agy") + 1]).toBe(copy); expect(argv[argv.indexOf("--expected-sha256") + 1]).toBe(sha); expect(argv[argv.indexOf("--version") + 1]).toBe("1.5.21");
+  expect(readFileSync(join(f.out, "local-receipt.json"), "utf8")).not.toContain(MARKER);
+  const g = fixture(); mkdirSync(join(repo, "x"), { recursive: true });
+  const bad = await runCompatLocal({ ...base, out: g.out, agy }, { ...g.ports, repoRoot: repo, run: run(1) });
+  expect(bad.status).toBe("fail"); expect(bad.steps[0]).toMatchObject({ status: "fail", cause: "step-failed", exitCode: 1 });
+});

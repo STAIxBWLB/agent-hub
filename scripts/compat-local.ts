@@ -15,7 +15,7 @@ import type { CommandResult, InstalledArtifact, ManifestEntry, ReceiptCommand, R
  * account data. It changes no COMPAT row, writes no trust and never touches the disposable-runner refusal of scripts/compat-receipt.ts.
  */
 export type LocalCause = "ok" | "step-failed" | "timeout" | "cleanup" | "install-failed";
-export type LocalRefusal = "agent-shell" | "off" | "unknown-id" | "bad-version" | "not-isolatable" | "personal-home" | "bad-output" | "no-desktop";
+export type LocalRefusal = "agent-shell" | "off" | "unknown-id" | "bad-version" | "not-isolatable" | "personal-home" | "bad-output" | "no-desktop" | "bad-agy";
 export class LocalRefused extends Error { constructor(readonly refusal: LocalRefusal, message: string) { super(message); } }
 
 interface LocalStep { name: string; /** argv after the executable */ args: string[]; modelCall: boolean; desktop: boolean; /** What a real answer looks like; the output itself is never kept. */ expect?: RegExp }
@@ -45,7 +45,8 @@ export const LOCAL_CHECKS: Readonly<Record<string, LocalCheck>> = {
     steps: [VERSION(), { name: "desktop-status", args: ["status"], modelCall: false, desktop: true }] },
 };
 
-export interface LocalInput { id: string; version: string; out: string; /** True once the person has read what the run needs and agreed. */ confirm: boolean; cwd?: string; home?: string }
+export interface LocalInput { id: string; version: string; out: string; /** True once the person has read what the run needs and agreed. */ confirm: boolean; cwd?: string; home?: string;
+  /** agy only: a scratch copy of the binary and its expected sha256, for the account-free controller. */ agy?: { binary: string; sha256: string } }
 export interface LocalPorts {
   env?: NodeJS.ProcessEnv;
   enabled?: () => boolean;
@@ -58,6 +59,7 @@ export interface LocalPorts {
   personalHomes?: readonly string[];
   hasDesktop?: () => boolean;
   stepMs?: number;
+  /** The checkout holding docs/verification/agy; tests point it at a fixture. */ repoRoot?: string;
 }
 export interface LocalReceipt {
   schema: 1; kind: "local-compat"; id: string; version: string; generatedAt: string;
@@ -95,7 +97,8 @@ function refuse(input: LocalInput, ports: LocalPorts, env: NodeJS.ProcessEnv): {
   const check = Object.hasOwn(LOCAL_CHECKS, input.id) ? LOCAL_CHECKS[input.id] : undefined;
   if (!check) throw new LocalRefused("unknown-id", `unknown check id; the local checks are ${Object.keys(LOCAL_CHECKS).join(", ")}`);
   if (!exactVersion.test(input.version)) throw new LocalRefused("bad-version", "give one exact version such as 1.2.3, not a range or a tag");
-  if (!check.isolatable) throw new LocalRefused("not-isolatable", `${input.id} cannot be isolated from the person's own state: ${check.why ?? "its state is outside HOME"}`);
+  if (input.agy && input.id !== "agy") throw new LocalRefused("bad-agy", "the binary copy and its sha256 are for agy only");
+  if (!check.isolatable && !(input.id === "agy" && input.agy)) throw new LocalRefused("not-isolatable", `${input.id} cannot be isolated from the person's own state: ${check.why ?? "its state is outside HOME"}`);
   const home = input.home ?? join(env.AGENTHUB_LOCAL_CHECK_HOME ?? join(env.HOME ?? homedir(), ".agenthub-compat-local"), input.id);
   const resolved = looseReal(home), mine = ports.personalHomes ? { within: [...ports.personalHomes], exact: [] } : personalHomes(env);
   if (mine.exact.includes(resolved) || mine.within.some(personal => inside(personal, resolved))) throw new LocalRefused("personal-home", `the isolated home ${resolved} is, or sits inside, one of the person's own CLI homes; choose another folder`);
@@ -105,6 +108,7 @@ function refuse(input: LocalInput, ports: LocalPorts, env: NodeJS.ProcessEnv): {
 export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}): Promise<LocalReceipt> {
   const env = ports.env ?? process.env, say = ports.say ?? (() => {});
   const { check, home } = refuse(input, ports, env);
+  if (input.id === "agy") return runAgy(input, ports, env, say);
   const modelCalls = check.steps.filter(step => step.modelCall).length, desktop = check.steps.some(step => step.desktop);
   // Said before anything starts: the account, the number of model calls and where the signed-in state lives and how to remove it.
   say(`${input.id} ${input.version} needs ${check.account}, ${modelCalls} model call${modelCalls === 1 ? "" : "s"}${desktop ? " and a visible desktop session" : ""}.`);
@@ -164,6 +168,35 @@ export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}):
   } finally { controller.abort(); rmSync(root, { recursive: true, force: true }); }
 }
 
+const AGY_PROBE = "docs/verification/agy/run-probe.py";
+/** agy through the repository's own account-free controller: no sign-in, no model call, and nothing it prints is kept. It does not cover the signed-in TUI. */
+async function runAgy(input: LocalInput, ports: LocalPorts, env: NodeJS.ProcessEnv, say: (line: string) => void): Promise<LocalReceipt> {
+  const { binary, sha256 } = input.agy!;
+  const repo = ports.repoRoot ?? fileURLToPath(new URL("..", import.meta.url));
+  if (!isAbsolute(binary) || !/^[0-9a-f]{64}$/.test(sha256)) throw new LocalRefused("bad-agy", "give the absolute path of a scratch copy of agy and its 64-digit sha256");
+  const info = lstatSync(binary, { throwIfNoEntry: false });
+  if (!info || info.isSymbolicLink() || !info.isFile()) throw new LocalRefused("bad-agy", "the agy copy must be a regular file, not a link");
+  if (realPath(binary) === looseReal(join(env.HOME ?? homedir(), ".local/bin/agy"))) throw new LocalRefused("bad-agy", "that is the installed agy; pass a scratch copy of it");
+  if (!existsSync(join(repo, ".git")) || !existsSync(join(repo, AGY_PROBE))) throw new LocalRefused("bad-agy", "the agy controller needs a git checkout of the repository; run this from one");
+  say(`agy ${input.version} runs the account-free controller: no account, 0 model calls, binary ${binary}. It does not cover the signed-in TUI.`);
+  const receipt: LocalReceipt = { schema: 1, kind: "local-compat", id: "agy", version: input.version, generatedAt: new Date().toISOString(), status: "pass", modelCalls: 0, desktop: false,
+    steps: [{ name: "account-free-cli", status: "not-run", cause: "ok" }], trust: "none", compatChanged: false };
+  if (!input.confirm) { receipt.status = "not-started"; return receipt; }
+  const out = realPathOutput(input.out), results = mkdtempSync(join(realPath(tmpdir()), "ahub-agy-results-"));
+  try {
+    if (inside(realPath(repo), realPath(results))) throw new LocalRefused("bad-output", "the controller's results folder must be outside the repository");
+    // The controller bounds itself at 95 s; ours is longer so a cleanup in progress is not cut off.
+    const result = await (ports.run ?? runBoundedReceiptCommand)(["python3", join(repo, AGY_PROBE), "--leg", "cli", "--bun", process.execPath, "--agy", binary, "--expected-sha256", sha256, "--version", input.version, "--results-dir", results, "--execute"],
+      { cwd: repo, env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" }, signal: new AbortController().signal, timeoutMs: ports.stepMs ?? 300_000, maxBytes: 64 * 1024 });
+    const row = receipt.steps[0]!, passed = result.exitCode === 0 && !result.timedOut && result.ownedStopConfirmed;
+    if (result.exitCode !== null && result.exitCode !== undefined) row.exitCode = result.exitCode;
+    row.status = passed ? "pass" : "fail"; row.cause = passed ? "ok" : result.timedOut ? "timeout" : !result.ownedStopConfirmed ? "cleanup" : "step-failed";
+    receipt.status = passed ? "pass" : "fail"; receipt.generatedAt = new Date().toISOString();
+    writeFileSync(join(out, "local-receipt.json"), JSON.stringify(receipt, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    return receipt;
+  } finally { rmSync(results, { recursive: true, force: true }); }
+}
+
 /** The output folder must be new, owned and absolute, so a receipt never overwrites anything. */
 function realPathOutput(out: string): string {
   if (!isAbsolute(out)) throw new LocalRefused("bad-output", "give --out as an absolute folder that does not exist yet");
@@ -174,12 +207,14 @@ function realPathOutput(out: string): string {
 
 if (import.meta.main) {
   const [id, version, ...rest] = process.argv.slice(2);
-  const outAt = rest.indexOf("--out"), confirm = rest.includes("--yes");
+  const outAt = rest.indexOf("--out"), confirm = rest.includes("--yes"), agyAt = rest.indexOf("--agy"), shaAt = rest.indexOf("--agy-sha256");
   const out = outAt >= 0 ? rest[outAt + 1] : undefined;
-  if (!id || !version || !out || rest.some((arg, at) => at !== outAt && at !== outAt + 1 && arg !== "--yes")) {
-    console.error("Next: bun scripts/compat-local.ts <id> <version> --out <new absolute folder> [--yes]. Without --yes it only says what the run needs."); process.exitCode = 2;
+  const agy = agyAt >= 0 && shaAt >= 0 && rest[agyAt + 1] && rest[shaAt + 1] ? { binary: rest[agyAt + 1]!, sha256: rest[shaAt + 1]! } : undefined;
+  const taken = new Set([outAt, outAt + 1, ...(agy ? [agyAt, agyAt + 1, shaAt, shaAt + 1] : [])]);
+  if (!id || !version || !out || rest.some((arg, at) => !taken.has(at) && arg !== "--yes")) {
+    console.error("Next: bun scripts/compat-local.ts <id> <version> --out <new absolute folder> [--yes] (agy also takes --agy <scratch copy> --agy-sha256 <64 hex>). Without --yes it only says what the run needs."); process.exitCode = 2;
   } else try {
-    const receipt = await runCompatLocal({ id, version, out, confirm }, { say: line => console.log(line) });
+    const receipt = await runCompatLocal({ id, version, out, confirm, ...(agy ? { agy } : {}) }, { say: line => console.log(line) });
     if (receipt.status === "not-started") { console.log("Nothing was started. Next: run the same command with --yes to start."); process.exitCode = 3; }
     else { console.log(JSON.stringify(receipt)); process.exitCode = receipt.status === "pass" ? 0 : 1; }
   } catch (error) {
