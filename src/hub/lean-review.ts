@@ -109,6 +109,8 @@ export class LeanReview {
           const now = this.subject(task, root, brief);
           if (now?.key === key && now.stored.history.length === stored.history.length && now.stored.updated === stored.updated
             && now.stored.state === stored.state && now.stored.refs.commit === stored.refs.commit) return true;
+          // The admitted done this read was prepared for replaces the previous board head with the staged one (and writes its own history and state): that is the same subject, not a stale read.
+          if (now?.key === key && stored.refs.commit !== brief.head && now.stored.refs.commit === brief.head && this.subject(now.stored, root, brief)?.key === key) return true;
         } catch { /* unavailable */ }
         revoked = true;
         this.host.observations.delete(key);

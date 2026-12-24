@@ -71,7 +71,7 @@ function rig(mode: "advise" | "off", options: { pii?: boolean } = {}) {
   });
   const t = board.propose("user", { title: "fixture", class: "implement", ...(options.pii ? { signals: ["pii_path"] } : {}), refs: { paths: ["a.ts"], commit: OLD } });
   board.update(t.id, "codex", "accepted", { state: "in_progress", owner: "codex", reviewer: "claude" });
-  return { tasks, board, counts, id: t.id };
+  return { tasks, board, counts, id: t.id, lean, cwd, stage };
 }
 
 test("done in advise mode stores alean symbols for a new commit without any ripwire read", async () => {
@@ -100,4 +100,20 @@ test("the daemon passes the staged flag only on the storage path", () => {
   expect(source).toContain("leanReview.lookup(task, root, brief, staged)");
   // The memory candidates are read for the head a done is about to store, so they take the staged rule too.
   expect(source).toContain("tasks.memorySymbolCandidates(task, true)");
+});
+
+test("the prepared read survives the admitted done that replaces the board head, but not an unrelated change", async () => {
+  const f = rig("advise");
+  const before = f.board.get(f.id)!, staged = { ...before, refs: { ...before.refs, commit: NEW } }, brief = f.stage(staged);
+  const current = await f.lean!.prepare(staged, f.cwd, brief);
+  expect(current()).toBe(true);
+  f.board.update(f.id, "codex", "done (checking)", { refs: { ...before.refs, commit: NEW } });
+  f.board.update(f.id, "codex", "done", { state: "in_review" });
+  expect(current()).toBe(true);
+  expect(f.lean!.lookup(staged, f.cwd, brief, true)).toMatchObject({ state: "known", provider: "alean" });
+  const other = rig("advise"), o = other.board.get(other.id)!, os = { ...o, refs: { ...o.refs, commit: NEW } }, ob = other.stage(os);
+  const oc = await other.lean!.prepare(os, other.cwd, ob);
+  other.board.update(other.id, "claude", "reassigned", { owner: "claude" });
+  expect(oc()).toBe(false);
+  expect(other.lean!.lookup(os, other.cwd, ob, true)).toMatchObject({ state: "unknown" });
 });
