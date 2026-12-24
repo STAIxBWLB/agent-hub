@@ -1801,6 +1801,8 @@ model-input diagnostic screens run once only when tracing can admit the observat
 
 Board-write, queue/status, memory and external-call phases locate an observed
 boundary; they do not weaken its existing authority, privacy or execution gates.
+From 0.71.0 the `record-capture` phase times the synchronous capture of a headless
+peer's final answer, under the same peer privacy guard and log limits (#2287).
 The probe is unref'd and stopped at daemon shutdown or failed startup. The
 [historical window correlation](verification/2026-11-03-control-write-stall-windows.md)
 separates one 60-second all-event gap from review waits with continuing periodic
@@ -2605,14 +2607,15 @@ with a verified release after the reset to create a fresh selection. Managed ter
 source-only version preflight and conductor recovery remain on the npm
 recovery path.
 
-`asuite update ahub` updates the executable. To move a project to 0.70.0
-with the compiled 0.70.0 CLI, run this in the project directory.
+`asuite update ahub` updates the executable. The compiled 0.70.0 CLI refuses
+`ahub upgrade`: update it first, or run the versioned npm command in the
+project directory.
 
 ```sh
-bun x --package @staix/agent-hub@0.70.0 ahub upgrade --to 0.70.0
+bun x --package @staix/agent-hub@0.71.0 ahub upgrade --to 0.71.0
 ```
 
-Starting with the next release, the Suite executable runs `ahub upgrade`
+From 0.71.0, the Suite executable runs `ahub upgrade`
 through Bun and the matching npm package in its own version directory.
 A stopped project's selection changes only after confirmation and the
 project stays stopped. For a package runtime matching the CLI version,
@@ -2630,10 +2633,10 @@ dependency helpers that run Bun directly require Bun on PATH.
 
 Run full `ahub setup` explicitly in your terminal to install the Claude plugin
 and register Acon. With the compiled 0.70.0 CLI, run
-`bun x --package @staix/agent-hub@0.70.0 ahub setup`. In later releases,
-the Suite executable delegates to its own verified, matching npm package
-with Bun on PATH. If either is unavailable, install Bun as needed and use
-the versioned npm command printed by setup. The standalone `--undo` and
+`bun x --package @staix/agent-hub@0.70.0 ahub setup`. From 0.71.0, the Suite
+executable delegates to its own verified, matching npm package with Bun on
+PATH. If either is unavailable, install Bun as needed and use the versioned
+npm command printed by setup. The standalone `--undo` and
 `--action-policy-enabled` modes still run inside the executable.
 
 `asuite sync` places Suite-managed registrations. To check the installed
@@ -2650,8 +2653,8 @@ Use the program with the matching installed npm package through Bun's
 
 | Target | Archive example | Checksum example |
 | --- | --- | --- |
-| macOS arm64 | `ahub-check-path-v0.70.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.70.0-aarch64-apple-darwin.tar.gz.sha256` |
-| Linux x64 | `ahub-check-path-v0.70.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.70.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+| macOS arm64 | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
 
 The checksum file has one line containing the lowercase SHA-256 of the exact
 archive bytes, two spaces, the archive basename, and a final newline. Verify it

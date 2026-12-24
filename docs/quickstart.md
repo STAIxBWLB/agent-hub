@@ -18,7 +18,7 @@ command -v ahub
 ahub version
 ```
 
-Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. If Suite installed the standalone executable, full `ahub setup` refuses: run it with the npm CLI, or use `asuite sync` for Suite-managed registrations. This applies to every `ahub setup` step below. Skip the standalone commands below.
+Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. If Suite installed the standalone executable, `ahub setup` runs through the matching npm package in the same Suite installation and needs Bun on PATH. If either is missing, or the executable was downloaded on its own, setup prints the versioned npm command to run instead. This applies to every `ahub setup` step below. Skip the standalone commands below.
 
 ### Standalone install
 
@@ -84,7 +84,7 @@ For managed launchers, two-agent task/review work, approvals, graceful shutdown,
 and upgrade or crash recovery, see the [operations guide](operations.md). To
 move a running project to a newer release later, run `ahub upgrade` in a
 terminal in that project: it reviews the plan with you, applies it and follows
-it. Starting with the release after 0.70.0, Suite's compiled CLI uses Bun
+it. From 0.71.0, Suite's compiled CLI uses Bun
 and its matching npm package for project upgrades. `asuite update ahub`
 updates the CLI separately. Other projects keep their version. If your CLI or plugin is older than
 the daemon, follow the [installer-specific steps](#choose-the-matching-upgrade-command).
