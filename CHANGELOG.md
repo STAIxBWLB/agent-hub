@@ -6,6 +6,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The console shows the global version of a Suite-installed compiled CLI, and `ahub status` suggests a restart when the daemon is older (Refs #2493).
 - `ahub jcode` from the compiled executable now writes the entry a same-version package daemon accepts (literal `bun run <script>`), instead of refusing or writing its own executable. A compiled caller first checks the daemon's script is a readable file outside the executable and that Bun is found, and refuses before any write. Kimi and agy keep their refusal (Refs #2495).
+- Review evidence now accepts alean 0.5.0 or later through one version rule for every alean call: the exact `alean X.Y.Z` output, and a facts answer's `engine` must name that same version (a delta's `quality.engine` is a binary digest and is not compared). The selected version is read before each review and is part of the cache identity, so a suite that switches versions behind an unchanged launcher is not served old answers. It is in the review brief and the changed-symbols value instead of the literal 0.5.0, and the other checks of fields, root, head, base and scope stay strict. A `callers` lookup may also carry `total` and `has_more` together, and the rows it left out count as hidden. `[lean] mode` is unchanged (Refs #2485).
 
 ## 0.70.0
 

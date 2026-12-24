@@ -308,7 +308,7 @@ Earlier notes stay immutable. The completion note and earlier notes share the ta
 
 ponytail: the symbol -> task bridge expires with the existing short-term completion finding; afterward a long-term note is found by symbol only through its own `about`. The upgrade path is phase 4 (#367), deriving edges from recorded changed symbols at read time without storing them.
 
-By default, ripwire 0.6.7 supplies memory lookups and a qualified-name miss stays unknown. With `[lean] mode = "advise"` (#2220), the hub uses the external alean 0.5.0 or later for anchor and neighbour lookups. It checks the engine version, root, exact commit and query before using any evidence. An unavailable provider returns unknown.
+By default, ripwire 0.6.7 supplies memory lookups and a qualified-name miss stays unknown. With `[lean] mode = "advise"` (#2220), the hub uses the external alean 0.5.0 or later for anchor and neighbour lookups. A `callers` answer may carry `total` and `has_more` together (`has_more` true and `total` above the rows given): the rows left out count as hidden, and either field alone, or on `callees`, is refused. It checks the engine version, root, exact commit and query before using any evidence. An unavailable provider returns unknown.
 
 The doctor checks Owner.name, Owner::name and Owner#name across the commit. A unique match in the anchor's file gives `present`. A match only elsewhere stays `present-path-unverified` and reveals no other path. Bare names are scoped to the anchor file. Only a `symbol-not-found` answer with all five skipped-file counts present and zero can mark a lookup stale. Both incoming and outgoing calls must identify the same single definition in the seed file. Edges remain lower bounds.
 

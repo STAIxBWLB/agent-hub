@@ -13,7 +13,7 @@ import { decodeLeanLookup, leanLookup, leanMemoryVersion } from "./lean-memory-f
 import { decodeLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
-export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean } | { state: "unknown"; provider?: "alean" };
+export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean; version?: string } | { state: "unknown"; provider?: "alean" };
 interface CodeLocation { repo: string; head: string; private?: boolean; priority?: "optional" }
 interface MemoryOptions extends Omit<CodeLocation, "repo" | "head"> {
   lean?: boolean;
@@ -24,7 +24,10 @@ interface LeanOptions extends Omit<CodeLocation, "repo" | "head"> {
   current?: () => boolean;
   allowed?: (text: string) => boolean;
   binding?: string;
+  /** The version one review selected for itself (selectLeanVersion). Absent: the call is unselected and nothing is cached or retained for it. */
+  selection?: LeanSelection;
 }
+type LeanSelection = Readonly<{ stamp: string; version: string }>;
 // used-by: test/code-facts-priority-684.test.ts
 export const OPTIONAL_CODE_UNKNOWN_TTL_MS = 5000;
 const unknown = (): {state:"unknown"} => ({state:"unknown"});
@@ -229,8 +232,9 @@ export class CodeFacts {
           if(!leanPrContextCurrent(workspace))throw Error();
           const version=await this.run(workspace.bin,["--version"],workspace.root,"alean");
           if(active.cancelled || version.code!==0 || !leanPrContextCurrent(workspace))throw Error();
-          if(!workspace.memory && !/^alean 0\.5\.0(?:\s|$)/.test(version.out))throw Error();
-          const value=await read(workspace.root,workspace.bin,workspace.memory ? leanMemoryVersion(version.out) : undefined);
+          const selected=leanMemoryVersion(version.out); // one rule for every alean call: 0.5.0 or later, exact output
+          if(workspace.version!==undefined && workspace.version!==selected)throw Error(); // the selection changed since the identity was built
+          const value=await read(workspace.root,workspace.bin,selected);
           if(active.cancelled || !leanPrContextCurrent(workspace))throw Error();
           answer={state:"known",value};
         } else {
@@ -265,17 +269,30 @@ export class CodeFacts {
     if(!SHA.test(base))return Promise.resolve(unknown());
     return this.query({...options,repo,head},`changed:${base}`,async(cwd,bin)=>{const r=await this.run(bin,[cwd,`--pr-context=${base}`,"--no-cache"],cwd);if(r.code!==0)throw Error();return changed(r.out,head,base,cwd);});
   }
-  private leanInput(repo: string, root: string, base: string, head: string, paths: readonly string[]) {
-    return prepareLeanPrContext(repo, root, base, head, paths, this.options.env ?? process.env, leanLimits);
+  private leanInput(repo: string, root: string, base: string, head: string, paths: readonly string[], selection?: LeanSelection) {
+    return prepareLeanPrContext(repo, root, base, head, paths, this.options.env ?? process.env, leanLimits, new Map(selection ? [[selection.stamp, selection.version]] : []));
   }
-  leanIdentity(root: string, base: string, head: string, paths: readonly string[]): string | undefined {
-    try { return this.leanInput(root, root, base, head, paths).identity; } catch { return; }
+  private unselected = 0;
+  /** Read the selected alean version for one review, through the managed query slot: close() waits for the child, a failed stop is retained and a busy slot gives unknown. The answer belongs to the caller: nothing is stored here, so one review's failed or busy probe never changes another review's identity. */
+  async selectLeanVersion(root: string, head: string): Promise<LeanSelection | undefined> {
+    try {
+      const canonical = realPath(root), launcher = prepareLeanLauncher(canonical, this.options.env ?? process.env);
+      const result = await this.query<string>({ repo: canonical, head }, JSON.stringify(["alean", "version", launcher.stamp, ++this.unselected]), async (_cwd, _bin, version) => {
+        if (!version) throw Error();
+        return version;
+      }, launcher, false);
+      if (result.state === "known") return { stamp: launcher.stamp, version: result.value };
+    } catch { /* unknown */ }
+  }
+  /** No identity without a version this review selected, so nothing is keyed, read or served for an unknown version. */
+  leanIdentity(root: string, base: string, head: string, paths: readonly string[], selection?: LeanSelection): string | undefined {
+    try { const prepared = this.leanInput(root, root, base, head, paths, selection); return prepared.version ? prepared.identity : undefined; } catch { return; }
   }
   /** One background worker shares the bounded launcher and shutdown, leaving the facts slot available to review and memory. */
   async qualityDelta(root: string, base: string, head: string, paths: readonly string[], options: LeanOptions): Promise<LeanDelta | undefined> {
     if (this.closing || options.private) return;
     try {
-      const prepared = this.leanInput(root, root, base, head, paths);
+      const prepared = this.leanInput(root, root, base, head, paths, options.selection);
       prepared.current = options.current;
       const worker = this.qualityWorker ??= new CodeFacts(this.options);
       const result = await worker.query({ repo: root, head }, prepared.identity, async (cwd, bin) => {
@@ -302,17 +319,19 @@ export class CodeFacts {
     const unavailable = { state: "unknown", provider: "alean" } as const;
     try {
       if (options.private || options.current && !options.current()) return unavailable;
-      const prepared = this.leanInput(repo, root, base, head, reviewable);
+      const prepared = this.leanInput(repo, root, base, head, reviewable, options.selection);
       prepared.current = options.current;
-      const key = JSON.stringify(["alean", prepared.identity, options.binding]);
-      const result = await this.query<LeanPrContextValue>({ ...options, repo, head }, key, async (cwd, bin) => {
+      // Without a selected version the call reads and writes no cache: its key is unique and the answer is not retained.
+      const key = prepared.version ? JSON.stringify(["alean", prepared.identity, options.binding]) : JSON.stringify(["alean", "unselected", ++this.unselected]);
+      const result = await this.query<LeanPrContextValue>({ ...options, repo, head }, key, async (cwd, bin, version) => {
+        if (!version) throw Error();
         const r = await this.run(bin, prepared.args, cwd, "alean");
         if (r.code !== 0 || !leanPrContextCurrent(prepared)) throw Error();
-        return screenLeanSymbols(decodeLeanPrContext(r.out, prepared, base, head, leanLimits), options.allowed);
-      }, prepared);
+        return screenLeanSymbols(decodeLeanPrContext(r.out, prepared, base, head, leanLimits, version), options.allowed);
+      }, prepared, !!prepared.version);
       if (result.state !== "known" || !leanPrContextCurrent(prepared)) return unavailable;
       const screened = screenLeanSymbols(result.value, options.allowed);
-      return { state: "known", value: screened.items, complete: screened.complete, provider: "alean" };
+      return { state: "known", value: screened.items, complete: screened.complete, provider: "alean", version: screened.version };
     } catch { return unavailable; }
   }
   enclosing(repo:string,head:string,file:string,line:number,options:Omit<CodeLocation,"repo"|"head">={}):Promise<CodeFactResult<CodeSymbol[]>> {

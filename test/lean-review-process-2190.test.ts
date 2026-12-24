@@ -51,9 +51,10 @@ JSON
   }
   install("before");
   const calls = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+  let selection: Awaited<ReturnType<CodeFacts["selectLeanVersion"]>>;
   const read = (policy: Parameters<CodeFacts["changedSymbolsLean"]>[5] = {}) =>
-    facts.changedSymbolsLean(repo, repo, base, head, ["a.ts"], { binding: "task-1", ...policy });
-  return { home, install, calls, read };
+    facts.changedSymbolsLean(repo, repo, base, head, ["a.ts"], { binding: "task-1", selection, ...policy });
+  return { home, install, calls, read, select: async () => (selection = await facts.selectLeanVersion(repo, head)) };
 }
 
 for (const local of ["directory", "target"] as const) {
@@ -87,12 +88,13 @@ for (const stage of ["--version", "facts"]) {
 
 test("alean rechecks privacy and metadata policy before returning a cached result", async () => {
   const f = fixture();
+  expect((await f.select())?.version).toBe("0.5.0");              // #2485: only a call that follows a selected version is cached
   expect((await f.read()).state).toBe("known");
   let current = true;
   const pending = f.read({ current: () => current });
   current = false;
   expect(await pending).toEqual(unavailable);
-  expect(f.calls()).toEqual(["--version", "facts"]);
+  expect(f.calls()).toEqual(["--version", "--version", "facts"]);
   const screened = await f.read({ allowed: text => !text.includes("before") });
   expect(JSON.stringify(screened)).not.toContain("before");
 }, 20_000);

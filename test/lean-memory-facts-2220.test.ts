@@ -40,7 +40,10 @@ function fixture(version = "0.5.0", engine = version, leanMemory = false) {
     "const symbols = [edge,{...edge,name:'maybe',ambiguous:true}];",
     "if (arg.includes('crossed') && verb==='callees') def.line = 4;",
     "if (arg.includes('badfile')) edge.path = '../outside';",
-    "console.log(JSON.stringify({...answer,status:'known',floor:true,defs:definitions.length,definitions,symbols}));",
+    "const bounds = {bounded:{total:5,has_more:true},totalonly:{total:5},moreonly:{has_more:true},notmore:{total:5,has_more:false},small:{total:2,has_more:true},zero:{total:0,has_more:true},fraction:{total:5.5,has_more:true}};",
+    "const extra = Object.entries(bounds).find(([name]) => arg.includes(name))?.[1] ?? {};",
+    "if (verb !== (arg.includes('callee') ? 'callees' : 'callers')) Object.keys(extra).forEach(key => delete extra[key]);",
+    "console.log(JSON.stringify({...answer,status:'known',floor:true,defs:definitions.length,definitions,symbols,...extra}));",
   ];
   writeFileSync(join(bin, "alean"), script.join("\n"), { mode: 0o755 });
   const facts = new CodeFacts({ leanMemory, env: { ...process.env, PATH: bin + ":" + process.env.PATH } });
@@ -123,4 +126,13 @@ test("private, revoked, unsupported, unbound or conflicting answers cannot suppl
   const current = () => !calls().some(args => args.includes("Box#run"));
   expect(await ask("Box#run", { current })).toEqual({ state: "unknown" });
   expect(calls().filter(args => args.includes("Box#run"))).toHaveLength(1);
+});
+
+test("a bounded callers answer counts the rows it left out, and only that exact shape is read", async () => {
+  const { repo, facts } = fixture();
+  const ask = (name: string) => facts.neighbours(repo, head, "a.ts:" + name, 1, { lean: true });
+  const bounded = await ask("Box.bounded");
+  expect(bounded).toMatchObject({ state: "known", value: { hiddenAmbiguous: 5 } });                       // callers: total 5 minus the one row that is not ambiguous, plus the one ambiguous callee
+  expect(await ask("Box.run")).toMatchObject({ state: "known", value: { hiddenAmbiguous: 2 } });        // without the fields, read as before: one ambiguous row each way
+  for (const name of ["Box.totalonly", "Box.moreonly", "Box.notmore", "Box.small", "Box.zero", "Box.fraction", "Box.calleebounded"]) expect(await ask(name)).toEqual({ state: "unknown" });
 });
