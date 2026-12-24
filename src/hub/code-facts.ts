@@ -13,7 +13,7 @@ import { decodeLeanLookup, leanLookup, leanMemoryVersion } from "./lean-memory-f
 import { decodeLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
-export type CodeFactReason = "unsupported version" | "shortened answer" | "tree too large";
+type CodeFactReason = "unsupported version" | "shortened answer" | "tree too large";
 export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean; version?: string } | { state: "unknown"; provider?: "alean"; reason?: CodeFactReason };
 interface CodeLocation { repo: string; head: string; private?: boolean; priority?: "optional" }
 interface MemoryOptions extends Omit<CodeLocation, "repo" | "head"> {
