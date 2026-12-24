@@ -34,14 +34,16 @@ export function buildTaskCodeSymbols(brief: ReviewBrief | undefined, repositoryK
   if (privateTask || !brief || !sha(brief.head) || !sha(brief.mergeBase) || !text(repositoryKey)) return;
   const unknown: TaskCodeSymbols = { head: brief.head, mergeBase: brief.mergeBase, repositoryKey, state: "unknown", complete: false, countsFloor: true, symbols: [] };
   try {
-    if (brief.symbols?.state !== "known") return unknown;
-    if (!Array.isArray(brief.symbols.files) || brief.symbols.files.length > 500 || !Array.isArray(brief.reviewable) || brief.reviewable.length > 500) return unknown;
+    // Advise mode: the alean reader is the only source, an unknown answer stays unknown and never falls back to ripwire.
+    const source = brief.leanSymbols ?? brief.symbols;
+    if (source?.state !== "known") return unknown;
+    if (!Array.isArray(source.files) || source.files.length > 500 || !Array.isArray(brief.reviewable) || brief.reviewable.length > 500) return unknown;
     const reviewable = new Set(brief.reviewable.map(file => file.path)), files = new Set<string>();
     if ([...reviewable].some(value => !path(value))) return unknown;
-    let complete = brief.symbols.complete === true && brief.withheld === 0 && brief.unlisted.length === 0;
+    let complete = source.complete === true && brief.withheld === 0 && brief.unlisted.length === 0;
     const symbols: TaskCodeSymbol[] = [], ids = new Set<string>();
     let observed = 0;
-    for (const file of brief.symbols.files) {
+    for (const file of source.files) {
       if (!path(file.path) || !reviewable.has(file.path) || files.has(file.path) || !Array.isArray(file.symbols)) return unknown;
       files.add(file.path);
       for (const symbol of file.symbols) {

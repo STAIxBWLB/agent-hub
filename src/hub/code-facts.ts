@@ -13,7 +13,8 @@ import { decodeLeanLookup, leanLookup, leanMemoryVersion } from "./lean-memory-f
 import { decodeLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
-export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean; version?: string } | { state: "unknown"; provider?: "alean" };
+export type CodeFactReason = "unsupported version" | "shortened answer" | "tree too large";
+export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean; version?: string } | { state: "unknown"; provider?: "alean"; reason?: CodeFactReason };
 interface CodeLocation { repo: string; head: string; private?: boolean; priority?: "optional" }
 interface MemoryOptions extends Omit<CodeLocation, "repo" | "head"> {
   lean?: boolean;
@@ -27,7 +28,9 @@ interface LeanOptions extends Omit<CodeLocation, "repo" | "head"> {
 }
 // used-by: test/code-facts-priority-684.test.ts
 export const OPTIONAL_CODE_UNKNOWN_TTL_MS = 5000;
-const unknown = (): {state:"unknown"} => ({state:"unknown"});
+const unknown = (reason?:CodeFactReason): {state:"unknown";reason?:CodeFactReason} => reason?{state:"unknown",reason}:{state:"unknown"};
+/** Coarse, fixed causes only: raw output, versions and paths never reach a person through these. */
+const reasons=new Set<string>(["unsupported version","shortened answer","tree too large"]);
 const SHA = /^[a-f0-9]{40}$/;
 export const unindexedSymbolSyntax = (name: string, lean = false): boolean => name.includes("->") || !lean && /#|:/.test(name);
 // Keep the owned group leader alive after the CLI exits, until the host has stopped every group member.
@@ -75,6 +78,8 @@ function cleanSymbol(name:unknown,kind:unknown,position:unknown,via?:unknown): C
 }
 function changed(raw:string,head:string,base:string,cwd:string): CodeSymbol[] {
   const root=xml(raw),a=root.attrs;
+  // A budgeted or trimmed answer is a shortened one: name that cause, not a generic failure.
+  if(root.tag==="pr-context" && (![undefined,"0","false","none"].includes(a.truncated) || ![undefined,"0"].includes(a.trim_level)))throw Error("shortened answer");
   if(root.tag!=="pr-context" || a.schema!=="ripwire.pr-context/v1" || !a.root || realPath(a.root)!==realPath(cwd) || !a.at || !head.startsWith(a.at) || a.at.length<9 || !a.base_sha || !base.startsWith(a.base_sha) || a.base_sha.length<9
     || a.anchor!=="merge-base" || a.direction!=="head-since-fork" || ![undefined,"0","false","none"].includes(a.truncated) || ![undefined,"0"].includes(a.trim_level) || ![undefined,"0","1","false","true"].includes(a.counts_floor))throw Error();
   const files=root.children.filter(n=>n.tag==="file");if(!integer(a.files)||Number(a.files)!==files.length)throw Error();
@@ -171,7 +176,7 @@ export class CodeFacts {
       const m=/^(100644|100755) blob ([a-f0-9]{40})\t([\s\S]+)$/.exec(line);if(!m || !pathName(m[3]))throw Error();return {mode:m[1]!,oid:m[2]!,name:m[3]!};
     }):[];
     // ponytail: regular-file trees only, <=4096 entries/32 MiB/4 MiB per file. Symlink/gitlink trees stay unknown; a verified materializer is the upgrade.
-    if(entries.length>MAX_FILES)throw Error();
+    if(entries.length>MAX_FILES)throw Error("tree too large");
     // Always materialize: tracked-clean owner trees can still contain untracked or ignored analysis inputs.
     const parent=mkdtempSync(join(tmpdir(),"ahub-code-facts-")),cwd=join(parent,"tree");let registered=false;
     const close=()=>{
@@ -191,7 +196,7 @@ export class CodeFacts {
       for(const entry of entries){
         const end=bytes.indexOf(10,offset);if(end<0)throw Error();const m=/^([a-f0-9]{40}) blob (\d+)$/.exec(bytes.subarray(offset,end).toString("ascii"));
         if(!m || m[1]!==entry.oid || !integer(m[2]))throw Error();const size=Number(m[2]);total+=size;offset=end+1;
-        if(size>4*1024*1024 || total>MAX_TREE_BYTES || offset+size>=bytes.length || bytes[offset+size]!==10)throw Error();
+        if(size>4*1024*1024 || total>MAX_TREE_BYTES)throw Error("tree too large");if(offset+size>=bytes.length || bytes[offset+size]!==10)throw Error();
         const file=join(cwd,entry.name);mkdirSync(dirname(file),{recursive:true});writeFileSync(file,bytes.subarray(offset,offset+size));chmodSync(file,entry.mode==="100755"?0o755:0o644);offset+=size+1;
       }
       if(offset!==bytes.length || !releaseTrackedClean(cwd,args=>{const r=this.git(cwd,args);return{code:r.status??1,stdout:r.stdout};}))throw Error();
@@ -223,7 +228,7 @@ export class CodeFacts {
     const active={id,optional,cancelled:false,done:new Promise<void>(resolve=>{finished=resolve;})};
     this.active=active;this.busy=true;this.failedChild=undefined;
     const job=(async()=>{
-      let tree:ReturnType<CodeFacts["tree"]>|undefined;let answer:CodeFactResult<T>=unknown();
+      let tree:ReturnType<CodeFacts["tree"]>|undefined;let answer:CodeFactResult<T>=unknown();let reason:CodeFactReason|undefined;
       try{
         if(workspace) {
           if(!leanPrContextCurrent(workspace))throw Error();
@@ -236,17 +241,18 @@ export class CodeFacts {
         } else {
           const found=Bun.which("ripwire",{PATH:(this.options.env??process.env).PATH});if(!found)throw Error();const bin=realPath(found);if(within(repo,bin))throw Error();
           tree=this.tree(repo,at.head);
-          const version=await this.run(bin,["--version"],tree.cwd);if(active.cancelled || version.code!==0 || !/^ripwire 0\.6\.7(?:\s|$)/.test(version.out))throw Error();
+          const version=await this.run(bin,["--version"],tree.cwd);if(active.cancelled || version.code!==0 || !/^ripwire 0\.6\.7(?:\s|$)/.test(version.out))throw Error(version.code===0 && /^ripwire \d+\.\d+\.\d+(?:\s|$)/.test(version.out)?"unsupported version":undefined);
           const value=await read(tree.cwd,bin);
           if(active.cancelled || this.value(tree.cwd,["rev-parse","HEAD"])!==at.head || !releaseTrackedClean(tree.cwd,args=>{const r=this.git(tree!.cwd,args);return{code:r.status??1,stdout:r.stdout};}))throw Error();
           answer={state:"known",value};
         }
-      }catch{/* Optional derived evidence is unknown, never a review refusal. */}
+      }catch(error){/* Optional derived evidence is unknown, never a review refusal. Only a fixed cause is kept. */
+        if(error instanceof Error && reasons.has(error.message))reason=error.message as CodeFactReason;}
       finally{
         if(this.failedChild){this.retained={...(tree?{tree}:{}),child:this.failedChild};answer=unknown();}else try{tree?.close();}catch{answer=unknown();}
         this.busy=false;if(this.active===active)this.active=undefined;finished();
       }
-      return answer;
+      return answer.state==="unknown" && reason && !workspace ? unknown(reason) : answer;
     })();
     this.pending=job;if(retain)this.cache.set(id,job);
     if(this.cache.size>128)this.cache.delete(this.cache.keys().next().value!);

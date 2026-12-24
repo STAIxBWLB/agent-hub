@@ -2077,7 +2077,8 @@ export async function startDaemon(opts: DaemonOptions) {
         const key = JSON.stringify([root, brief.head, brief.mergeBase]);
         // prepareOnly and completion share one exact-tree pass, including an unknown result.
         if (memoryStore && memorySymbols.has(key)) return;
-        const observed = await codeFacts.changedSymbols(root, brief.mergeBase, brief.head);
+        // Advise mode reads stored symbols from alean only: no ripwire attempt and no tree copy.
+        const observed = policy.lean ? { state: "unknown" } as const : await codeFacts.changedSymbols(root, brief.mergeBase, brief.head);
         if (current && !current()) return;
         reviewSymbols.set(key, observed);
         const candidates = tasks.memorySymbolCandidates(task);

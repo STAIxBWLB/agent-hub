@@ -92,7 +92,7 @@ test("a Suite-style external launcher works and cache identity includes head and
   try {
     expect(known(await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"]))).toHaveLength(1);
     const before = readFileSync(f.record, "utf8");
-    expect(await facts.changedSymbols(f.repo, f.base, f.head)).toEqual({ state: "unknown" });
+    expect(await facts.changedSymbols(f.repo, f.base, f.head)).toEqual({ state: "unknown", reason: "unsupported version" });
     expect(known(await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"]))).toHaveLength(1);
     expect(readFileSync(f.record, "utf8")).toBe(before);
     const other = f.git("commit", "-qm", "empty", "--allow-empty"), next = f.git("rev-parse", "HEAD");
