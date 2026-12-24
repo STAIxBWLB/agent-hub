@@ -48,7 +48,7 @@ const loadConfigSafe = (cwd: string) => { try { return loadConfig(cwd); } catch 
 const projectOf = (cwd: string, provided: MemoryStore | undefined): string => provided ? memoryProjectForStore(provided, cwd) : memoryProjectFor(cwd);
 
 /** Bounded, read-only lookup of current task paths that the daemon's promotion screen also considers. */
-function memoryTaskPaths(cwd: string, boundProject: string, rowProject: string, key: string): string[] | undefined {
+function memoryTaskPaths(cwd: string, boundProject: string, rowProject: string, key: string, onUnavailable?: () => void): string[] | undefined {
   if (rowProject !== boundProject) return [];
   const identity = memoryAnchorTaskIdentity(key, boundProject);
   if (!identity) return [];
@@ -70,15 +70,18 @@ function memoryTaskPaths(cwd: string, boundProject: string, rowProject: string, 
     const refPaths = (refs as TaskRefs).paths ?? [], planPaths = (plan as TaskPlan).paths ?? [];
     if (!Array.isArray(refPaths) || !refPaths.every(path => typeof path === "string") || !Array.isArray(planPaths) || !planPaths.every(path => typeof path === "string")) return undefined;
     return [...refPaths, ...planPaths];
-  } catch { return undefined; }
+  } catch { onUnavailable?.(); return undefined; }
   finally { db?.close(); }
 }
 
 /** #2483: one read-only handle on the project's board for the length of a sync, so the path digest is re-read only after a commit. */
-function boardPathsDigester(cwd: string): { digest: () => string; close: () => void } {
-  let db: Database | undefined;
+function boardPathsDigester(cwd: string): { digest: () => string; poison: () => void; close: () => void } {
+  let db: Database | undefined, poisoned = false;
   return {
+    /** The screen could not read the board mid-pass: it declined for a reason no stored input explains, so the declared pass must fail, not cache that decline. */
+    poison() { poisoned = true; },
     digest() {
+      if (poisoned) throw new Error("memory sync policy input unreadable");
       if (!db) {
         const file = join(stateDirFor(cwd), "hub.db");
         let stat;
@@ -98,7 +101,7 @@ function hostSyncPolicyInputs(cwd: string, home: string, boundProject: string, p
   const denyPaths = [...config.local.deny], piiPaths = [...(config.pii?.paths ?? [])], piiPatterns = [...routing.signals.pii_patterns];
   return { version: JSON.stringify({ home, boundProject, profile: profile ? { profile: profile.profile, generation: profile.generation, selectorRevision: profile.selectorRevision } : null, denyPaths, piiPaths, piiPatterns }), denyPaths, piiPaths, piiPatterns, routing };
 }
-function createHubMemorySyncPolicy(cwd: string, home: string, boundProject: string, profile?: MemoryProfileReceipt) {
+function createHubMemorySyncPolicy(cwd: string, home: string, boundProject: string, profile?: MemoryProfileReceipt, onUnavailable?: () => void) {
   const inputs = hostSyncPolicyInputs(cwd, home, boundProject, profile);
   const policy = createMemorySyncPolicy({
     home, cwd, denyPaths: inputs.denyPaths, piiPatterns: inputs.piiPatterns,
@@ -106,7 +109,7 @@ function createHubMemorySyncPolicy(cwd: string, home: string, boundProject: stri
       const task = typeof row.task === "string" ? row.task : "";
       const project = typeof row.project === "string" ? row.project : "";
       const about = Array.isArray(row.about) ? row.about.filter((node): node is string => typeof node === "string") : [];
-      const taskPaths = memoryTaskPaths(cwd, boundProject, project, task);
+      const taskPaths = memoryTaskPaths(cwd, boundProject, project, task, onUnavailable);
       if (task && taskPaths === undefined) return { ok: false, rule: "hub privacy policy unavailable" };
       const enrichedAbout = [...about, ...(taskPaths ?? []).map(path => `path:${path}`)];
       const visible = withoutPii([{
@@ -345,16 +348,20 @@ async function memoryCommandBody(args: string[], cwd: string, opts: { store?: Me
   try {
     context.binding.assertCurrent();
     let boundSyncPolicy: ReturnType<typeof createHubMemorySyncPolicy> | undefined;
-    const syncPolicy = () => boundSyncPolicy ??= createHubMemorySyncPolicy(cwd, context.binding.home, project, context.binding.status(context.store));
     const isSync = args.find(arg => arg !== "--json") === "sync";
-    const attestation = isSync ? hostPlacementAttestation(context.binding.home) : undefined;
     // #2483: pin the screen identity before the policy is built. A set `pii.paths`, an unreadable config or a caller screen keeps the plain screen.
     const board = isSync ? boardPathsDigester(cwd) : undefined;
+    const syncPolicy = () => boundSyncPolicy ??= createHubMemorySyncPolicy(cwd, context.binding.home, project, context.binding.status(context.store), board?.poison);
+    const attestation = isSync ? hostPlacementAttestation(context.binding.home) : undefined;
     closers.push(() => board?.close());
-    const config = loadConfigSafe(cwd);
-    const identity = board && config && !(config.pii?.paths ?? []).length && !opts.sync?.screen ? pinSyncIdentity(() => syncScreenIdentity({
+    // The `pii.paths` check is made on the same config read the identity digests, so the decision and the identity cannot disagree.
+    const identity = board && !opts.sync?.screen ? pinSyncIdentity(() => syncScreenIdentity({
       tag: "cli", home: context.binding.home, cwd, project,
-      host: () => hostSyncPolicyInputs(cwd, context.binding.home, project, context.binding.status(context.store)).version, board: board.digest,
+      host: () => {
+        const inputs = hostSyncPolicyInputs(cwd, context.binding.home, project, context.binding.status(context.store));
+        if (inputs.piiPaths.length) throw new Error("memory sync policy input unreadable");
+        return inputs.version;
+      }, board: board.digest,
     })) : undefined;
     let text: string;
     try {

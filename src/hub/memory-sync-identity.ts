@@ -9,7 +9,7 @@ import { AGENT_MEM_VERSION } from "./memory-profile.ts";
  * `memorySyncHostScreen` or the CLI's host screen). `test/memory-sync-identity-2483.test.ts` pins the sources it covers.
  */
 // used-by: test/memory-sync-identity-2483.test.ts
-export const SYNC_SCREEN_REVISION = 1;
+export const SYNC_SCREEN_REVISION = 2;
 
 /** The bound agent-mem itself puts on a config file; a larger file is an input this identity cannot cover. */
 const CONFIG_BYTES = 64 * 1024;
@@ -25,18 +25,24 @@ function fileDigest(path: string): string {
   try { return sha(readFileSync(path)); } catch { throw unreadable(); }
 }
 
+/** Whether `<dir>/.git` exists: agent-mem 0.67.0 reads the repository config only at the nearest ancestor that holds a `.git` entry, by lstat. */
+function gitMark(dir: string): string {
+  try { return lstatSync(join(dir, ".git"), { throwIfNoEntry: false }) ? "git" : "no git"; } catch { throw unreadable(); }
+}
+
 /**
  * Machine and repository agent-mem policy. The machine file is `<home>/amem.config.json`; a repository narrows through
- * `<root>/.amem/config`. agent-mem keeps its repository-root rule private, so every ancestor of `cwd` is covered: a file that is
- * not the one agent-mem reads only costs a cache miss, never a stale verdict.
+ * `<root>/.amem/config`, where the root is the nearest ancestor with a `.git` entry (none without one). agent-mem keeps that rule
+ * private, so every ancestor of `cwd` is covered with both its config bytes and its `.git` presence: adding or removing a `.git`
+ * entry alone moves which file governs, and so the identity. A file that is not the one agent-mem reads only costs a cache miss.
  */
 function configDigest(home: string, cwd: string): string {
-  const files = [join(home, "amem.config.json")];
+  const entries = [fileDigest(join(home, "amem.config.json"))];
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    files.push(join(dir, ".amem", "config"));
+    entries.push(`${gitMark(dir)}:${fileDigest(join(dir, ".amem", "config"))}`);
     if (dirname(dir) === dir) break;
   }
-  return sha(JSON.stringify(files.map(fileDigest)));
+  return sha(JSON.stringify(entries));
 }
 
 // used-by: test/memory-sync-identity-2483.test.ts
@@ -69,7 +75,9 @@ export function pinSyncIdentity(read: () => string, moved?: () => void): (() => 
   let pinned: string;
   try { pinned = read(); } catch { return undefined; }
   return () => {
-    const now = read();
+    let now: string;
+    // A read that fails later is a move too: the refusal must not leave the pass blocked once the input is repaired.
+    try { now = read(); } catch { moved?.(); throw unreadable(); }
     if (now !== pinned) { moved?.(); throw new Error("memory sync policy inputs changed"); }
     return now;
   };

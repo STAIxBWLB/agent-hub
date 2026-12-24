@@ -133,7 +133,44 @@ test("the CLI composition declares the final screen only when it states an ident
   expect(rowScreenIdentity(row => inner(row))).toBeUndefined();
 });
 
-function daemonFixture(piiPaths: string[] = []) {
+test("adding or removing a .git entry alone moves the identity, because it decides which repository config governs", () => {
+  const f = identityFixture(), repo = join(f.root, "repo");
+  mkdirSync(join(repo, ".amem"));
+  writeFileSync(join(repo, ".amem", "config"), "{\"piiPatterns\":[\"abc\"]}");
+  const none = f.read();
+  mkdirSync(join(repo, ".git"));
+  const atRepo = f.read();
+  expect(atRepo).not.toBe(none);
+  rmSync(join(repo, ".git"), { recursive: true });
+  expect(f.read()).toBe(none);
+  writeFileSync(join(f.cwd, ".git"), "gitdir: elsewhere");
+  const atCwd = f.read();
+  expect(new Set([none, atRepo, atCwd]).size).toBe(3);
+  rmSync(join(f.cwd, ".git"));
+  expect(f.read()).toBe(none);
+});
+
+test("a later identity read that fails reports a move, so the refusal cannot leave the pass blocked", () => {
+  const f = identityFixture();
+  let moved = 0;
+  const pinned = pinSyncIdentity(f.read, () => { moved++; });
+  mkdirSync(join(f.home, "amem.config.json"));
+  expect(() => pinned!()).toThrow("memory sync policy input unreadable");
+  expect(moved).toBe(1);
+});
+
+test("a task column over the 64 KiB screen bound moves the digest although its paths are equal", () => {
+  const db = boardDb();
+  const before = taskPathsDigest(db);
+  db.run("UPDATE tasks SET plan = ?", [JSON.stringify({ paths: ["src/b.ts"], pad: "x".repeat(70_000) })]);
+  const over = taskPathsDigest(db);
+  expect(over).not.toBe(before);
+  db.run("UPDATE tasks SET plan = '{\"paths\":[\"src/b.ts\"]}'");
+  expect(taskPathsDigest(db)).toBe(before);
+  db.close();
+});
+
+function daemonFixture(piiPaths: string[] = [], deny: string[] = []) {
   const root = temp(), cwd = join(root, "project"), memoryDir = join(root, "memory"), stateDir = join(cwd, "state");
   mkdirSync(stateDir, { recursive: true }); mkdirSync(memoryDir, { recursive: true });
   const prior = { AMEM_HOME: process.env.AMEM_HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME };
@@ -149,6 +186,7 @@ function daemonFixture(piiPaths: string[] = []) {
         memorySyncTrigger: run => { trigger.run = run; },
         config: { ...DEFAULT_CONFIG, batch_ms: 0, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
           ...(piiPaths.length ? { pii: { paths: piiPaths } } : {}),
+          ...(deny.length ? { local: { ...DEFAULT_CONFIG.local, deny } } : {}),
           memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: true, sync_interval_min: 10 } } });
       cleanup.push(() => daemon.stop());
       const person = await ControlClient.connect(stateDir, { role: "console" });
@@ -182,6 +220,18 @@ test("the daemon passes a declared screen, an unchanged second pass repeats its 
   expect(new Set([first, third, fourth]).size).toBe(3);
 });
 
+test("local.deny reaches the daemon identity through the real host policy version", async () => {
+  const identities: (string | undefined)[] = [];
+  for (const deny of [[], ["secret/**"], ["other/**"]]) {
+    const f = daemonFixture([], deny);
+    const hub = await f.start();
+    await hub.sync();
+    identities.push(rowScreenIdentity(f.calls[0]!.screen!));
+  }
+  expect(identities.every(value => value && /^[0-9a-f]{64}$/.test(value))).toBe(true);
+  expect(new Set(identities).size).toBe(3);
+});
+
 test("a set pii.paths keeps the plain screen", async () => {
   const f = daemonFixture(["private/"]);
   const hub = await f.start();
@@ -200,10 +250,13 @@ test("a task path edited in the middle of a pass refuses the next identity read 
     if (!options) throw new Error("options");
     db.run("UPDATE tasks SET refs = '{\"paths\":[\"src/changed.ts\"]}'");
     try { rowScreenIdentity(options.screen!); } catch (error) { refusal = (error as Error).constructor.name; }
-    return { ok: false, error: "policy refused" } as unknown as SyncResult;
+    return { ok: false, pushed: false, entries: 0, error: "policy refused", failure: { cause: "refusal", category: "policy" } } as unknown as SyncResult;
   });
   await hub.sync();
   expect(refusal).not.toBe("");
+  // The refusal classified as a blocking policy cause, yet the moved input lifted the block.
+  const syncStatus = async () => (await hub.person.request({ t: "status" })).status.memoryProfile.sync;
+  expect((await syncStatus()).blocked).toBeUndefined();
   f.setBehavior(() => ({ ok: true, skipped: "no remote" } as unknown as SyncResult));
   await hub.sync();
   // The refused pass was not left blocked: a pass ran under the new paths.
@@ -211,9 +264,24 @@ test("a task path edited in the middle of a pass refuses the next identity read 
   expect(rowScreenIdentity(f.calls[1]!.screen!)).toMatch(/^[0-9a-f]{64}$/);
 });
 
+/** The source text of one function, from its marker through the brace that closes its body. */
+function functionSource(file: string, marker: string): string {
+  const text = readFileSync(join(import.meta.dir, "..", file), "utf8"), start = text.indexOf(marker);
+  if (start < 0) throw new Error(`pinned function not found: ${marker}`);
+  let depth = 0, index = text.indexOf("{", start + marker.length);
+  for (; index < text.length; index++) {
+    if (text[index] === "{") depth++;
+    else if (text[index] === "}" && --depth === 0) break;
+  }
+  return text.slice(start, index + 1);
+}
+
 test("the sources a sync screen decides in are pinned to the screen revision", () => {
   const digest = createHash("sha256");
   for (const file of ["src/hub/memory-sync-policy.ts", "src/hub/memory-policy.ts"]) digest.update(readFileSync(join(import.meta.dir, "..", file)));
-  // Changing these files changes what a screen decides: bump SYNC_SCREEN_REVISION in src/hub/memory-sync-identity.ts and update the digest here.
-  expect({ revision: SYNC_SCREEN_REVISION, sources: digest.digest("hex") }).toEqual({ revision: 1, sources: "2e3a5ba29c232fb159a1f4caff774a970be74b01bcd92aac10a1e0037dc40ec8" });
+  // The host screens live in large files; pin their function bodies, not the files, so an unrelated edit does not demand a bump.
+  for (const [file, marker] of [["src/hub/daemon-startup-memory.ts", "const memorySyncHostScreen ="], ["src/cli/memory.ts", "function memoryTaskPaths("],
+    ["src/cli/memory.ts", "function createHubMemorySyncPolicy("], ["src/hub/routing.ts", "export function detectSignals("]] as const) digest.update(functionSource(file, marker));
+  // Changing these sources changes what a screen decides: bump SYNC_SCREEN_REVISION in src/hub/memory-sync-identity.ts and update the digest here.
+  expect({ revision: SYNC_SCREEN_REVISION, sources: digest.digest("hex") }).toEqual({ revision: 2, sources: "2d055ad64ab1df26213ccc60202040e65917b672910553b10e041d8ab4f73ef9" });
 });

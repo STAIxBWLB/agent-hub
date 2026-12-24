@@ -148,9 +148,11 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
         checkMemory();
         // #2483: pin the screen identity before the policy is built, so a change between the two fails the first identity read.
         // A set `pii.paths` makes the verdict depend on filesystem state no identity covers: that pass keeps the plain screen.
-        const identity = (config.pii?.paths ?? []).length ? undefined : pinSyncIdentity(() => syncScreenIdentity({
+        // The `pii.paths` check is made inside the identity read, so the decision and the identity use one read of the config.
+        const identity = pinSyncIdentity(() => syncScreenIdentity({
           tag: "daemon", home: memoryBinding?.home ?? memoryHome(), cwd: opts.cwd, project: memoryProject,
-          host: scope.memorySyncPolicyVersion, board: () => scope.board.memoryPathsDigest(),
+          host: () => { if ((config.pii?.paths ?? []).length) throw new Error("memory sync policy input unreadable"); return scope.memorySyncPolicyVersion(); },
+          board: () => scope.board.memoryPathsDigest(),
         }), () => { identityMoved = true; });
         const policy = currentMemorySyncPolicy();
         policyVersion = scope.memorySyncPolicyVersion();
