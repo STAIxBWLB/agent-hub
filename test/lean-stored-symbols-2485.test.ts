@@ -117,3 +117,22 @@ test("the prepared read survives the admitted done that replaces the board head,
   expect(oc()).toBe(false);
   expect(other.lean!.lookup(os, other.cwd, ob, true)).toMatchObject({ state: "unknown" });
 });
+
+test("the prepared read survives the first acceptance that the done itself makes, but not a later re-acceptance", async () => {
+  const f = rig("advise");
+  const fresh = f.board.propose("user", { title: "offered", class: "implement", refs: { paths: ["a.ts"], commit: OLD } });
+  f.board.update(fresh.id, "hub", "assigned", { owner: "codex", reviewer: "claude" });
+  const before = f.board.get(fresh.id)!, staged = { ...before, refs: { ...before.refs, commit: NEW } }, brief = f.stage(staged);
+  const current = await f.lean!.prepare(staged, f.cwd, brief);
+  expect(current()).toBe(true);
+  f.board.update(fresh.id, "codex", "accepted", { state: "in_progress" });
+  f.board.update(fresh.id, "codex", "done (checking)", { refs: { ...before.refs, commit: NEW } });
+  f.board.update(fresh.id, "codex", "done", { state: "in_review" });
+  expect(current()).toBe(true);
+  expect(f.lean!.lookup(staged, f.cwd, brief, true)).toMatchObject({ state: "known", provider: "alean" });
+  // A task released and accepted again is a different subject.
+  const again = f.board.get(f.id)!, as = { ...again, refs: { ...again.refs, commit: NEW } }, ab = f.stage(as);
+  const ac = await f.lean!.prepare(as, f.cwd, ab);
+  f.board.update(f.id, "codex", "accepted", { state: "in_progress" });
+  expect(ac()).toBe(false);
+});
