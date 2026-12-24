@@ -5,8 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodeFacts, type CodeFactResult, type CodeSymbol } from "../src/hub/code-facts.ts";
 import { decodeLeanPrContext, prepareLeanPrContext } from "../src/hub/lean-code-facts.ts";
-import { LeanReview } from "../src/hub/lean-review.ts";
-import type { Task } from "../src/hub/board.ts";
 import { buildReviewBrief, renderReviewBrief, withCodeSymbols, type ReviewBrief } from "../src/hub/review-brief.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { until5000MsAt10Ms } from "./helpers/until.ts";
@@ -92,12 +90,10 @@ test("off-style private input, a missing binary and a repository-local alias lau
 test("a Suite-style external launcher works and cache identity includes head and scope", async () => {
   const f = fixture({ suite: true }), facts = f.facts();
   try {
-    const selection = await facts.selectLeanVersion(f.repo, f.head);          // #2485: a call that carries a selected version is cached
-    expect(selection?.version).toBe("0.5.0");
-    expect(known(await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"], { selection }))).toHaveLength(1);
+    expect(known(await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"]))).toHaveLength(1);
     const before = readFileSync(f.record, "utf8");
     expect(await facts.changedSymbols(f.repo, f.base, f.head)).toEqual({ state: "unknown" });
-    expect(known(await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"], { selection }))).toHaveLength(1);
+    expect(known(await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"]))).toHaveLength(1);
     expect(readFileSync(f.record, "utf8")).toBe(before);
     const other = f.git("commit", "-qm", "empty", "--allow-empty"), next = f.git("rev-parse", "HEAD");
     expect(other).not.toBe(next); expect(SHA.test(next)).toBe(true);
@@ -205,34 +201,47 @@ test("the review reader takes alean 0.5.0 or later, names the version in the bri
   expect(() => decodeLeanPrContext(JSON.stringify(answer(f.repo, f.base, f.head)), input, f.base, f.head, primitives, "0.6.0")).toThrow();   // engine says 0.5.0
 });
 
-test("a suite that switches version behind an unchanged launcher is not served from either cache", async () => {
-  const f = fixture(), pointer = join(f.root, "pointer"), brief: ReviewBrief = { head: f.head, base: f.base, mergeBase: f.base, reviewable: [{ path: "a.ts", status: "M" }], excluded: [], withheld: 0, rules: [], rulesMissing: [], ruleGroups: [], unlisted: [] };
-  writeFileSync(pointer, "0.5.0");
-  const facts = new CodeFacts({ env: { ...f.env, FAKE_ALEAN_POINTER: pointer } }), script = readFileSync(join(f.bin, "alean"));
-  const task: Task = { id: 1, created: 1, updated: 2, title: "t", detail: "", class: "implement", owner: "codex", reviewer: null, state: "in_review", refs: { commit: f.head }, rejections: 0, signals: [], history: [] };
-  const lean = new LeanReview({ facts, get: () => task, observations: new Map(), allowed: () => true, policy: () => 1, eligible: () => true });
+test("moving pkgs/alean/current behind an unchanged Suite launcher changes the identity and refuses a stale answer", async () => {
+  const f = fixture(), suite = join(f.root, "asuite"), pointer = join(f.root, "pointer");
+  const script = readFileSync(join(f.bin, "alean"), "utf8");
+  mkdirSync(join(suite, "bin"), { recursive: true }); mkdirSync(join(suite, "pkgs", "alean", "v5"), { recursive: true }); mkdirSync(join(suite, "pkgs", "alean", "v6"), { recursive: true });
+  writeFileSync(join(suite, "bin", ".asuite-launcher"), script); chmodSync(join(suite, "bin", ".asuite-launcher"), 0o755);
+  const cmd = join(f.bin, "alean"); rmSync(cmd); symlinkSync(join(suite, "bin", ".asuite-launcher"), cmd);
+  const current = join(suite, "pkgs", "alean", "current"), move = (to: string) => { rmSync(current, { force: true }); symlinkSync(to, current); };
+  writeFileSync(pointer, "0.5.0"); move(join(suite, "pkgs", "alean", "v5"));
+  const env = { ...f.env, FAKE_ALEAN_POINTER: pointer };
+  const identity = () => prepareLeanPrContext(f.repo, f.repo, f.base, f.head, ["a.ts"], env, primitives).identity;
+  const names = (r: CodeFactResult<CodeSymbol[]>) => r.state === "known" ? r.value.map(s => s.name) : [];
+  const before = identity(), facts = new CodeFacts({ env });
   try {
-    const names = (result: CodeFactResult<CodeSymbol[]>) => result.state === "known" ? result.value.map(symbol => symbol.name) : [];
-    await lean.prepare(task, f.repo, brief);                                                                // each review reads the selected version first
-    expect(names(lean.lookup(task, f.repo, brief))).toEqual(["added_0.5.0"]);
-    const first = await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"]);
-    expect(first).toMatchObject({ state: "known", version: "0.5.0" }); expect(names(first)).toEqual(["added_0.5.0"]);
-    writeFileSync(pointer, "0.6.0");                                                                        // launcher and symlink bytes are untouched
-    expect(readFileSync(join(f.bin, "alean")).equals(script)).toBe(true);
-    await lean.prepare(task, f.repo, brief);
-    expect(names(lean.lookup(task, f.repo, brief))).toEqual(["added_0.6.0"]);
-    const second = await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"]);
-    expect(second).toMatchObject({ state: "known", version: "0.6.0" }); expect(names(second)).toEqual(["added_0.6.0"]);
-    writeFileSync(pointer, "0.4.9");                                                                        // a refused version leaves no old answer
-    await lean.prepare(task, f.repo, brief);
-    expect(lean.lookup(task, f.repo, brief)).toEqual({ state: "unknown", provider: "alean" });
+    expect(identity()).toBe(before);
+    expect(existsSync(f.record)).toBe(false);                                // building the identity starts no process
+    expect(names(await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"]))).toEqual(["added_0.5.0"]);
+    const launcher = readFileSync(join(suite, "bin", ".asuite-launcher"));
+    writeFileSync(pointer, "0.6.0"); move(join(suite, "pkgs", "alean", "v6"));       // launcher and alean link bytes are untouched
+    expect(readFileSync(join(suite, "bin", ".asuite-launcher")).equals(launcher)).toBe(true);
+    expect(identity()).not.toBe(before);
+    const after = await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"]);
+    expect(after).toMatchObject({ state: "known", version: "0.6.0" }); expect(names(after)).toEqual(["added_0.6.0"]);
+    rmSync(current);                                                                  // an unreadable link gives unknown
+    expect(() => identity()).toThrow();
     expect(await facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"])).toEqual({ state: "unknown", provider: "alean" });
   } finally { await facts.close(); }
 });
 
-test("a private task starts no alean process for the version either", async () => {
-  const f = fixture(), facts = new CodeFacts({ env: f.env }), brief: ReviewBrief = { head: f.head, base: f.base, mergeBase: f.base, reviewable: [{ path: "a.ts", status: "M" }], excluded: [], withheld: 0, rules: [], rulesMissing: [], ruleGroups: [], unlisted: [] };
-  const task: Task = { id: 1, created: 1, updated: 2, title: "t", detail: "", class: "implement", owner: "codex", reviewer: null, state: "in_review", refs: { commit: f.head }, rejections: 0, signals: [], history: [] };
-  const lean = new LeanReview({ facts, get: () => task, observations: new Map(), allowed: () => true, policy: () => 1, eligible: () => false });
-  try { await lean.prepare(task, f.repo, brief); expect(existsSync(f.record)).toBe(false); } finally { await facts.close(); }
+test("a move of pkgs/alean/current during a read gives unknown", async () => {
+  const f = fixture(), suite = join(f.root, "asuite"), gate = join(f.root, "gate");
+  mkdirSync(join(suite, "bin"), { recursive: true }); mkdirSync(join(suite, "pkgs", "alean", "a"), { recursive: true }); mkdirSync(join(suite, "pkgs", "alean", "b"), { recursive: true });
+  const script = readFileSync(join(f.bin, "alean"), "utf8").replace('const root=', `while(await Bun.file(${JSON.stringify(gate)}).exists())await Bun.sleep(20);\nconst root=`);
+  writeFileSync(join(suite, "bin", ".asuite-launcher"), script); chmodSync(join(suite, "bin", ".asuite-launcher"), 0o755);
+  const cmd = join(f.bin, "alean"); rmSync(cmd); symlinkSync(join(suite, "bin", ".asuite-launcher"), cmd);
+  const current = join(suite, "pkgs", "alean", "current"); symlinkSync(join(suite, "pkgs", "alean", "a"), current);
+  writeFileSync(gate, "");
+  const facts = new CodeFacts({ env: f.env });
+  try {
+    const pending = facts.changedSymbolsLean(f.repo, f.repo, f.base, f.head, ["a.ts"]);
+    await until5000MsAt10Ms(() => existsSync(f.record) && readFileSync(f.record, "utf8").includes("pr-context"));
+    rmSync(current); symlinkSync(join(suite, "pkgs", "alean", "b"), current); rmSync(gate);
+    expect(await pending).toEqual({ state: "unknown", provider: "alean" });
+  } finally { await facts.close(); }
 });

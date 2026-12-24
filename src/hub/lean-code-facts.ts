@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, readlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { realPath } from "./project.ts";
 import { asRecord as object, sha256Hex } from "../primitives.ts";
@@ -19,8 +19,6 @@ export interface LeanLauncher {
   bin: string;
   target: string;
   stamp: string;
-  /** The alean version selected when this was prepared. A suite can change it behind a launcher and symlink that stay byte for byte the same. */
-  version?: string;
   current?: () => boolean;
 }
 
@@ -48,24 +46,29 @@ const statStamp = (path: string) => {
   return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
 };
 
+// The Suite launcher picks the binary through <suite>/pkgs/alean/current, so a move of that link changes what runs behind unchanged launcher bytes. An unreadable link throws, which callers read as unknown.
+function suiteLink(target: string): string[] {
+  if (basename(target) !== ".asuite-launcher" || basename(dirname(target)) !== "bin") return [];
+  const link = join(dirname(dirname(target)), "pkgs", "alean", "current");
+  return [link, readlinkSync(link), statStamp(link)];
+}
+
 // Preserve the dispatch basename for Suite. An external PATH directory can itself alias the checkout.
 function executableStamp(root: string, bin: string, target: string): string {
   const invocation = join(realPath(dirname(bin)), basename(bin));
   if ([bin, invocation, target].some(file => within(root, file))) throw Error();
-  return JSON.stringify([bin, invocation, statStamp(bin), target, statStamp(target), root]);
+  return JSON.stringify([bin, invocation, statStamp(bin), target, statStamp(target), root, ...suiteLink(target)]);
 }
 
-export function prepareLeanPrContext(repo: string, root: string, base: string, head: string, reviewable: readonly string[], env: NodeJS.ProcessEnv, primitives: LeanPrimitives, selected: ReadonlyMap<string, string> = new Map()): LeanPrContextInvocation {
+export function prepareLeanPrContext(repo: string, root: string, base: string, head: string, reviewable: readonly string[], env: NodeJS.ProcessEnv, primitives: LeanPrimitives): LeanPrContextInvocation {
   if (!SHA.test(base) || !SHA.test(head) || !reviewable.length || reviewable.some(path => !primitives.pathName(path))) throw Error();
   const canonicalRepo = realPath(repo), canonicalRoot = realPath(root);
   if (canonicalRepo !== canonicalRoot) throw Error();
   const { bin, target, stamp } = prepareLeanLauncher(canonicalRoot, env);
   const paths = [...new Set(reviewable)].sort();
   // The two caches keep a fixed-size key even for packets with hundreds of long paths.
-  const version = selected.get(stamp);
-  // An unprobed or failed selection has its own identity, so no earlier answer is reused for it.
-  const identity = sha256Hex(JSON.stringify(["alean pr-context", "changed-lines", canonicalRoot, base, head, paths, stamp, version ?? null]));
-  return { root: canonicalRoot, bin, target, args: ["facts", "pr-context", base, "--rev", head, "--root", canonicalRoot, "--changed-lines"], identity, reviewable: new Set(paths), stamp, ...(version ? { version } : {}) };
+  const identity = sha256Hex(JSON.stringify(["alean pr-context", "changed-lines", canonicalRoot, base, head, paths, stamp]));
+  return { root: canonicalRoot, bin, target, args: ["facts", "pr-context", base, "--rev", head, "--root", canonicalRoot, "--changed-lines"], identity, reviewable: new Set(paths), stamp };
 }
 
 export function prepareLeanLauncher(root: string, env: NodeJS.ProcessEnv): LeanLauncher {

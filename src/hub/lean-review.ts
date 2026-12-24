@@ -8,7 +8,7 @@ type Observation = CodeFactResult<CodeSymbol[]>;
 type Packet = Pick<ReviewBrief, "head" | "mergeBase" | "withheld" | "ledgerSkipsPrivatePaths"> & { reviewable: { path: string }[] };
 const DELTA_LIMIT = 64;
 interface Host {
-  facts: Pick<CodeFacts, "leanIdentity" | "changedSymbolsLean"> & Partial<Pick<CodeFacts, "selectLeanVersion">> & Partial<Pick<CodeFacts, "qualityDelta">>;
+  facts: Pick<CodeFacts, "leanIdentity" | "changedSymbolsLean"> & Partial<Pick<CodeFacts, "qualityDelta">>;
   observations: Map<string, Observation>;
   get: (id: number) => Task | undefined;
   eligible: (task: Task, root: string) => boolean;
@@ -17,7 +17,6 @@ interface Host {
 }
 
 const unavailable = { state: "unknown", provider: "alean" } as const;
-type Selection = Parameters<CodeFacts["leanIdentity"]>[4];
 
 /** Keep the submitted packet separate from the previous board head until Tasks commits it. */
 export class LeanReview {
@@ -29,20 +28,14 @@ export class LeanReview {
   private queue = Promise.resolve();
   private pending = 0;
 
-  /** The version each review selected for itself, bound to its task, root and head. A failed or busy probe of another review never touches it. */
-  private readonly selected = new Map<string, NonNullable<Selection>>();
-  private selectionKey = (task: Task, root: string, head: string) => JSON.stringify([task.id, root, head]);
-
-  /** `selection` null means none: the binding as it stands before any probe. Absent: this review's own stored selection. */
-  private subject(task: Task, root: string, brief: Packet, selection?: Selection | null) {
+  private subject(task: Task, root: string, brief: Packet) {
     if (!task.owner || task.refs.commit !== brief.head || brief.withheld || brief.ledgerSkipsPrivatePaths
       || !this.host.eligible(task, root)) return;
     const stored = this.host.get(task.id);
     if (!stored || stored.created !== task.created || stored.owner !== task.owner || !this.host.eligible(stored, root)) return;
     const paths = brief.reviewable.map(file => file.path);
     if (!paths.length || !paths.every(this.host.allowed)) return;
-    const chosen = selection === undefined ? this.selected.get(this.selectionKey(task, root, brief.head)) : selection ?? undefined;
-    const provider = this.host.facts.leanIdentity(root, brief.mergeBase, brief.head, paths, chosen);
+    const provider = this.host.facts.leanIdentity(root, brief.mergeBase, brief.head, paths);
     const acceptance = stored.history.findLastIndex(entry => entry.event === "accepted");
     const key = sha256Hex(JSON.stringify([provider, this.host.policy(), task.id, task.created, task.owner, acceptance,
       task.refs.repo, task.sdlc?.repo, task.sdlc?.pr, root, brief.head, brief.mergeBase, paths]));
@@ -81,8 +74,7 @@ export class LeanReview {
     this.pending++;
     this.queue = this.queue.then(async () => {
       if (!current()) return;
-      const result = await this.host.facts.qualityDelta!(root, packet.mergeBase, packet.head, paths,
-        { current, allowed: this.host.allowed, selection: this.selected.get(this.selectionKey(task, root, packet.head)) });
+      const result = await this.host.facts.qualityDelta!(root, packet.mergeBase, packet.head, paths, { current, allowed: this.host.allowed });
       if (!result || !current()) return;
       slot.answer = sha256Hex(JSON.stringify([range, result.quality.state === "known" ? result.quality.engine : "unknown"]));
       this.reports.set(slot.answer, result);
@@ -107,22 +99,8 @@ export class LeanReview {
 
   async prepare(task: Task, root: string, brief: ReviewBrief): Promise<() => boolean> {
     try {
-      // Only an eligible public task starts the probe. The binding is taken before it: the probe may change the provider identity and nothing else.
-      const initial = this.subject(task, root, brief, null), policy = this.host.policy();
-      if (!initial) return () => false;
-      // The stored task is a live object: copy what the binding rests on before awaiting.
-      const was = JSON.stringify([initial.stored.history.length, initial.stored.updated, initial.stored.state, initial.stored.refs.commit, initial.paths]);
-      const selection = this.host.facts.selectLeanVersion ? await this.host.facts.selectLeanVersion(root, brief.head) : undefined;
-      const bound = this.subject(task, root, brief, selection ?? null);
-      if (!bound || this.host.policy() !== policy
-        || JSON.stringify([bound.stored.history.length, bound.stored.updated, bound.stored.state, bound.stored.refs.commit, bound.paths]) !== was) return () => false;
-      // A failed or missing read leaves this review no provider identity: the alean work is skipped and the guard stays live for the other evidence.
-      const slot = this.selectionKey(task, root, brief.head);
-      this.selected.delete(slot);
-      if (selection) {
-        this.selected.set(slot, selection);
-        if (this.selected.size > DELTA_LIMIT) this.selected.delete(this.selected.keys().next().value!);
-      }
+      const bound = this.subject(task, root, brief);
+      if (!bound) return () => false;
       const { key, paths, stored } = bound;
       let revoked = false;
       const current = () => {
@@ -138,7 +116,7 @@ export class LeanReview {
       };
       if (bound.provider && !this.host.observations.has(key)) {
         const result = await this.host.facts.changedSymbolsLean(root, root, brief.mergeBase, brief.head, paths,
-          { current, allowed: this.host.allowed, binding: key, selection });
+          { current, allowed: this.host.allowed, binding: key });
         if (current() && result.state === "known") this.host.observations.set(key, result);
       }
       try { if (current()) this.schedule(task, root, brief, bound); } catch { /* Optional delta evidence only. */ }
