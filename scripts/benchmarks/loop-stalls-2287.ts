@@ -65,7 +65,11 @@ export interface CoverageReport {
   /** Loop-delay samples the daemon counted but could not log (rate limit, size) or that the harness lost. */
   lostEvents: number;
   clockMismatch?: boolean;
+  /** Stalls seen before the first window opened. The daemon's span telemetry did not exist yet, so they are reported but not scored for coverage. */
   startedStalls?: number;
+  /** Set by the driver when a cell failed, timed out or the matrix stopped early. A report with this set never passes. */
+  incomplete?: string;
+  cells?: { label?: string; ok?: boolean; reason?: string }[];
 }
 export type CheckStatus = "pass" | "fail" | "incomplete";
 export interface CheckResult { status: CheckStatus; minimum: number | null; mean: number | null; distribution: { p50: number; p90: number; min: number } | null; failing: EventCoverage[]; reasons: string[]; events: EventCoverage[] }
@@ -84,6 +88,9 @@ export function checkReport(report: unknown): CheckResult {
   if (!qualifying.length) { reasons.push("no qualifying observations"); return empty("incomplete"); }
   if (value.lostEvents !== 0) reasons.push(typeof value.lostEvents === "number" ? `${value.lostEvents} lost or unlogged stalls` : "lost event count missing");
   if (value.clockMismatch) reasons.push("clock mismatch");
+  if (typeof value.incomplete === "string" && value.incomplete) reasons.push(`run incomplete: ${value.incomplete}`);
+  const failedCells = Array.isArray(value.cells) ? value.cells.filter(cell => !cell || cell.ok !== true) : [];
+  if (failedCells.length) reasons.push(`${failedCells.length} cell(s) did not finish ok`);
   const rows = qualifying.map(eventCoverage);
   const truncated = qualifying.filter(row => row.truncated).map(row => row.id);
   if (truncated.length) reasons.push(`${truncated.length} truncated event(s)`);
@@ -100,6 +107,28 @@ export function checkReport(report: unknown): CheckResult {
 
 /** A stall counts for AC1 only at the floor of 10 s. */
 export const countsForAc1 = (event: Pick<StallEvent, "expected" | "actual">): boolean => event.actual - event.expected >= AC1_STALL_MS;
+
+/** Stalls the daemon's own telemetry did not log, or spans it dropped: both leave a stall the checker cannot attribute. Counts only stalls at or above the floor, which equals the daemon's own loop-delay threshold. */
+export function lostStallCount(probeStalls: number, status: Record<string, number>): number {
+  const n = (key: string) => Number.isFinite(status[key]) ? Math.max(0, status[key]!) : 0;
+  const unlogged = Math.max(0, probeStalls - n("blockedLoopSamples"));
+  return unlogged + n("droppedSpans") + n("droppedRecent") + n("droppedActive") + n("droppedLogs") + n("droppedMetadata") + n("clockFailures");
+}
+
+/** A control reply the harness cannot treat as a success. `allowMiss` is the deliberate lookup of an id that does not exist: any answered reply is fine, a missing or transport-failed one is not. */
+export function replyProblem(reply: unknown, allowMiss = false): string | undefined {
+  if (!reply || typeof reply !== "object") return "no reply";
+  const row = reply as { ok?: unknown; error?: unknown };
+  if (typeof row.error === "string" && /not open|timeout|closed|cancel/i.test(row.error)) return "transport";
+  if (allowMiss) return undefined;
+  return row.ok === false ? "refused" : undefined;
+}
+
+/** One window's record from the probe rows. Rows are matched by their window label. */
+export function windowRecord(name: string, rows: { id: string; expected: number; actual: number }[], fromMs: number, toMs: number, ticks: number): { ms: number; stalls: number; maxStallMs: number; ticks: number } {
+  const own = rows.filter(row => row.id.startsWith(`${name}#`));
+  return { ms: round(toMs - fromMs), stalls: own.length, maxStallMs: round(Math.max(0, ...own.map(row => row.actual - row.expected))), ticks };
+}
 
 /** Aggregates only: reject a string that carries a host, account, absolute home path or scratch path. Returns the offending kinds. */
 export function privacyFindings(text: string, extra: readonly string[] = []): string[] {
@@ -282,6 +311,20 @@ async function runChild(): Promise<void> {
   let captured: InstanceType<typeof ControlWriteTelemetry> | undefined;
   const realStart = ControlWriteTelemetry.prototype.start;
   ControlWriteTelemetry.prototype.start = function (this: InstanceType<typeof ControlWriteTelemetry>) { captured = this; return realStart.call(this); };
+  // The probe mirrors ControlWriteTelemetry.sample on the same performance.now() origin and keeps its raw intervals. It starts before the daemon so the startup window is observed, not assumed empty.
+  const telemetry = () => captured as unknown as { recent?: { kind: string; phase: string; startedAt: number; endedAt?: number; async: boolean }[] } | undefined;
+  const stalls: StallRow[] = [];
+  let expected = performance.now() + 100, window = "startup", totalTicks = 0;
+  const probe = setInterval(() => {
+    const now = performance.now(), delay = now - expected;
+    totalTicks++;
+    if (delay >= STALL_FLOOR_MS) {
+      const recent = (telemetry()?.recent ?? []).filter(row => !row.async && row.endedAt !== undefined && row.endedAt >= expected && row.startedAt < now);
+      const intervals = recent.map(row => ({ name: `${row.kind}:${row.phase}`, start: row.startedAt, end: row.endedAt!, async: false }));
+      stalls.push({ id: `${window}#${stalls.length}`, expected, actual: now, names: [...new Set(intervals.map(row => row.name))], intervals });
+    }
+    expected = now + 100;
+  }, 100);
   const daemon = await startDaemon({ cwd, stateDir, projectId: "synthetic-2287", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
     configWatch: false, agentDrift: false, arevReview: false, bandsHeld: () => true, memorySync: deny, webFetchTransport: deny, notifier: () => {}, piiScreen: async () => ({ label: "clear", ms: 0 }),
     terminal: () => ({ available: () => ({ ok: false, why: "offline fixture" }), open: deny }),
@@ -291,7 +334,6 @@ async function runChild(): Promise<void> {
       snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: cell.snapshots }, specs: { ...DEFAULT_CONFIG.specs, enabled: false }, research: { ...DEFAULT_CONFIG.research, enabled: false },
       recovery: { ...DEFAULT_CONFIG.recovery, auto_resume_after_crash: false }, schedules: [], folder_triggers: [], start: { agents: [] } } });
   ControlWriteTelemetry.prototype.start = realStart;
-  const telemetry = captured as unknown as { recent?: { kind: string; phase: string; startedAt: number; endedAt?: number; async: boolean }[] } | undefined;
   if (cell.memory) {
     // The daemon handle exposes no memory store, so seed through a second handle on the same isolated home, then close it.
     const { memoryProjectKey } = await import("@staix/agent-mem");
@@ -304,19 +346,6 @@ async function runChild(): Promise<void> {
   }
   if (cell.turnEnd) { turnPeer = new TurnPeerBase(); turnPeer.answerBytes = 400_000; daemon.bus.add(turnPeer); await turnPeer.start(); }
 
-  // The probe mirrors ControlWriteTelemetry.sample on the same performance.now() origin and keeps its raw intervals.
-  const stalls: StallRow[] = [];
-  let expected = performance.now() + 100, window = "startup", totalTicks = 0;
-  const probe = setInterval(() => {
-    const now = performance.now(), delay = now - expected;
-    totalTicks++;
-    if (delay >= STALL_FLOOR_MS) {
-      const recent = (telemetry?.recent ?? []).filter(row => !row.async && row.endedAt !== undefined && row.endedAt >= expected && row.startedAt < now);
-      const intervals = recent.map(row => ({ name: `${row.kind}:${row.phase}`, start: row.startedAt, end: row.endedAt!, async: false }));
-      stalls.push({ id: `${window}#${stalls.length}`, expected, actual: now, names: [...new Set(intervals.map(row => row.name))], intervals });
-    }
-    expected = now + 100;
-  }, 100);
   const reply = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
   const turns = daemon.bus as unknown as { publish(env: unknown): void };
   reply({ ready: 1 });
@@ -390,7 +419,13 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
       child.stdin.on("error", () => child.stdin.destroy());
       const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
       const read = async (ms: number) => { const line = await bounded(lines.next(), ms, "child"); if (line.done) throw new Error("child ended"); return JSON.parse(line.value as string); };
-      const command = async (text: string, ms = 60_000) => { signal.throwIfAborted(); child.stdin.write(text + "\n"); return read(ms); };
+      const command = async (text: string, ms = 60_000) => {
+        signal.throwIfAborted(); child.stdin.write(text + "\n");
+        const answer = await read(ms);
+        // Every control line but the final dump answers { ok: 1 }. An unknown or refused line would otherwise pass as a clean run.
+        if (!text.startsWith("dump") && answer?.ok !== 1) throw new Error(`child refused "${text.split(" ")[0]}"`);
+        return answer;
+      };
       if ((await read(120_000)).ready !== 1) throw new Error("child readiness");
       signature = processSignature(pid);
       out.startupMs = performance.now() - started;
@@ -399,12 +434,15 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
       client = await ControlClient.connect(stateDir, { role: "console", instanceId: descriptor.instanceId, projectRoot: project });
       const cpu0 = cpuSeconds(pid);
       const latencies: number[] = [];
-      const timed = async (message: Record<string, unknown>) => { const t = performance.now(); try { await bounded(client!.request(message), 120_000, "request"); } finally { latencies.push(performance.now() - t); } };
-      const windowStall = (name: string, from: number, to: number, dump: { stalls: StallRow[]; totalTicks: number }) => {
-        const rows = dump.stalls.filter(row => row.id.startsWith(`${name}#`));
-        out.windows[name] = { ms: round(to - from), stalls: rows.length, maxStallMs: round(Math.max(0, ...rows.map(row => row.actual - row.expected))), ticks: dump.totalTicks };
+      let replyFailures = 0;
+      const timed = async (message: Record<string, unknown>, allowMiss = false) => {
+        const t = performance.now();
+        try { if (replyProblem(await bounded(client!.request(message), 120_000, "request"), allowMiss)) replyFailures++; }
+        finally { latencies.push(performance.now() - t); }
       };
+      const windowStall = (name: string, from: number, to: number, dump: { stalls: StallRow[]; totalTicks: number }) => { out.windows[name] = windowRecord(name, dump.stalls, from, to, dump.totalTicks); };
       let from = performance.now();
+      const startupEnd = from;
       await command("window idle");
       await bounded(new Promise<void>(done => { const timer = setTimeout(done, cell.idleMs); signal.addEventListener("abort", () => { clearTimeout(timer); done(); }, { once: true }); }), cell.idleMs + 5_000, "idle");
       signal.throwIfAborted();
@@ -417,7 +455,7 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
         plan.push(async () => {
           if (kind === 0 || kind === 1) await timed({ t: "queue", op: "list" });
           else if (kind === 2 || kind === 3) await timed({ t: "queue", op: "show", id: `del-${(i * 7) % Math.max(1, seeded.deliveries)}` });
-          else if (kind === 4) await timed({ t: "queue", op: "show", id: `missing-${i}` });
+          else if (kind === 4) await timed({ t: "queue", op: "show", id: `missing-${i}` }, true);
           else if (kind === 5) await timed({ t: "task", op: "hub_task_list", args: { limit: 50 } });
           else if (kind === 6) await timed({ t: "task", op: "task_show", args: { id: 1 + (i % 50) } });
           else if (kind === 7) await timed({ t: "task", op: "hub_task_propose", args: { title: `synthetic backlog ${i}`, class: "implement", backlog: true } });
@@ -437,10 +475,11 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
       const activeEnd = performance.now();
       await command("window done");
       const dump = await command("dump", 60_000);
-      windowStall("idle", from, idleEnd, dump); windowStall("active", activeStart, activeEnd, dump); windowStall("startup", 0, 0, dump);
+      windowStall("idle", from, idleEnd, dump); windowStall("active", activeStart, activeEnd, dump); windowStall("startup", started, startupEnd, dump);
       out.stalls = dump.stalls; out.calls = dump.calls; out.status = dump.status;
       const sorted = [...latencies].sort((a, b) => a - b);
       out.request = { count: sorted.length, maxMs: round(sorted.at(-1) ?? 0), p95Ms: round(sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] ?? 0) };
+      if (replyFailures) throw new Error(`${replyFailures} control repl${replyFailures === 1 ? "y" : "ies"} failed or refused`);
       const cpu1 = cpuSeconds(pid);
       out.cpuSeconds = cpu0 !== null && cpu1 !== null ? round(cpu1 - cpu0, 2) : null;
       client.close(); client = undefined;
@@ -525,7 +564,7 @@ async function runMatrix(args: Args): Promise<unknown> {
             incomplete = "cell bound or failure";
             return undefined;
           });
-          if (r) results.push(r);
+          if (r) { results.push(r); if (!r.ok) incomplete = failedCellNote(r); }
           if (incomplete) break;
         }
         if (incomplete) break;
@@ -534,6 +573,11 @@ async function runMatrix(args: Args): Promise<unknown> {
   } finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); }
   return { environment: environmentRecord(), repeat: args.repeat, windowMs: args.windowMs, totalMs: round(performance.now() - begin), incomplete, cells: results };
 }
+
+const NOTE_MAX_CHARS = 200;
+/** The one-line reason a failed cell makes the whole matrix incomplete. */
+function failedCellNote(cell: CellResult): string { return `cell ${cell.label} failed: ${cell.reason ?? "unknown"}`.slice(0, NOTE_MAX_CHARS); }
+function startupStallCount(cells: CellResult[]): number { return cells.map(cell => cell.windows.startup?.stalls).filter((n): n is number => typeof n === "number").reduce((a, b) => a + b, Number()); }
 
 function writeOutput(file: string, value: unknown): void {
   const text = JSON.stringify(value);
@@ -558,8 +602,11 @@ async function main(argv: string[]): Promise<number> {
     if (args.mode === "case" && !args.baselineFile) throw new Error("--baseline-file FILE is required");
     const run = await runMatrix(args) as { cells: CellResult[]; incomplete?: string };
     if (args.mode === "baseline") { writeOutput(args.output, { schema: BASELINE_SCHEMA, ...run }); return run.incomplete ? 3 : 0; }
-    const events: StallEvent[] = run.cells.flatMap(cell => cell.stalls.map(row => ({ ...row, id: `${cell.label}/r${cell.repeat}/${cell.counted ? "counted" : "plain"}/${row.id}` })));
-    writeOutput(args.output, { schema: REPORT_SCHEMA, case: args.which, environment: (run as { environment?: unknown }).environment, events, lostEvents: run.cells.reduce((sum, cell) => sum + (cell.status.droppedLogs ?? 0) * 0, 0), cells: run.cells.map(({ stalls: _s, ...cell }) => cell), incomplete: run.incomplete });
+    const scored = (cell: CellResult) => cell.stalls.filter(row => !row.id.startsWith("startup#"));
+    const events: StallEvent[] = run.cells.flatMap(cell => scored(cell).map(row => ({ ...row, id: `${cell.label}/r${cell.repeat}/${cell.counted ? "counted" : "plain"}/${row.id}` })));
+    const lostEvents = run.cells.reduce((sum, cell) => sum + lostStallCount(scored(cell).length, cell.status), 0);
+    const startedStalls = startupStallCount(run.cells);
+    writeOutput(args.output, { schema: REPORT_SCHEMA, case: args.which, environment: (run as { environment?: unknown }).environment, events, lostEvents, startedStalls, cells: run.cells.map(({ stalls: _s, ...cell }) => cell), incomplete: run.incomplete });
     return run.incomplete ? 3 : 0;
   }
   process.stderr.write("usage: --baseline [--repeat N --window-s S] --output FILE | --case A|B --baseline-file FILE --output FILE | --check FILE\n");

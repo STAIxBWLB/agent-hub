@@ -119,6 +119,7 @@
   "scripts/benchmarks/loop-stalls-2287.ts:CELL_MAX_MS:constant:CELL_MAX_MS=10 * 60000#0": "test seam",
   "scripts/benchmarks/loop-stalls-2287.ts:GAP_MS:constant:GAP_MS=100#0": "test seam",
   "scripts/benchmarks/loop-stalls-2287.ts:MIN_COVERAGE:constant:MIN_COVERAGE=0.9#0": "test seam",
+  "scripts/benchmarks/loop-stalls-2287.ts:NOTE_MAX_CHARS:constant:NOTE_MAX_CHARS=200#0": "test seam",
   "scripts/benchmarks/loop-stalls-2287.ts:SEED:constant:SEED=2287#0": "test seam",
   "scripts/benchmarks/loop-stalls-2287.ts:STALL_FLOOR_MS:constant:STALL_FLOOR_MS=250#0": "test seam",
   "scripts/benchmarks/loop-stalls-2287.ts:TOTAL_MAX_MS:constant:TOTAL_MAX_MS=2 * 60 * 60000#0": "test seam",

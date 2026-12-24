@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { REPORT_SCHEMA, checkReport, countsForAc1, eventCoverage, privacyFindings, type Interval, type StallEvent } from "../scripts/benchmarks/loop-stalls-2287.ts";
+import { REPORT_SCHEMA, checkReport, countsForAc1, eventCoverage, lostStallCount, privacyFindings, replyProblem, windowRecord, type Interval, type StallEvent } from "../scripts/benchmarks/loop-stalls-2287.ts";
 
 const iv = (name: string, start: number, end: number, extra: Partial<Interval> = {}): Interval => ({ name, start, end, ...extra });
 const stall = (id: string, intervals: Interval[], extra: Partial<StallEvent> = {}): StallEvent =>
@@ -91,4 +92,39 @@ test("the sanitizer rejects hosts, accounts and absolute home or scratch paths",
   expect(privacyFindings("/home/someone/project")).toContain("absolute-home-path");
   expect(privacyFindings("/var/folders/ab/cd/T/x")).toContain("scratch-path");
   expect(privacyFindings("secret-host-name", ["secret-host-name"])).toContain("extra");
+});
+
+test("a stall the daemon did not log, or a dropped span or log line, is counted as lost", () => {
+  expect(lostStallCount(3, { blockedLoopSamples: 3 })).toBe(0);
+  expect(lostStallCount(5, { blockedLoopSamples: 3 })).toBe(2);
+  expect(lostStallCount(2, { blockedLoopSamples: 2, droppedSpans: 1, droppedLogs: 2, droppedRecent: 1 })).toBe(4);
+  expect(lostStallCount(0, {})).toBe(0);
+  expect(lostStallCount(1, { blockedLoopSamples: Number.NaN })).toBe(1);
+});
+
+test("a window record counts its own stalls, so a startup stall is no longer reported as none", () => {
+  const rows = [{ id: "startup#0", expected: 0, actual: 400 }, { id: "idle#1", expected: 1000, actual: 1300 }];
+  expect(windowRecord("startup", rows, 0, 900, 12)).toEqual({ ms: 900, stalls: 1, maxStallMs: 400, ticks: 12 });
+  expect(windowRecord("active", rows, 0, 900, 12).stalls).toBe(0);
+});
+
+test("the probe starts before the daemon, so startup is observed", () => {
+  const source = readFileSync(new URL("../scripts/benchmarks/loop-stalls-2287.ts", import.meta.url), "utf8");
+  expect(source.indexOf("const probe = setInterval")).toBeGreaterThan(0);
+  expect(source.indexOf("const probe = setInterval")).toBeLessThan(source.indexOf("const daemon = await startDaemon"));
+});
+
+test("a failed cell or an incomplete run never passes the check", () => {
+  const ok = stall("a", [iv("a", 1000, 2000)]);
+  expect(checkReport(report([ok], { incomplete: "cell A-large failed: x" }))).toMatchObject({ status: "incomplete" });
+  expect(checkReport(report([ok], { cells: [{ label: "A-large", ok: true }, { label: "A-small", ok: false }] }))).toMatchObject({ status: "incomplete", reasons: ["1 cell(s) did not finish ok"] });
+  expect(checkReport(report([ok], { cells: [{ label: "A-large", ok: true }] })).status).toBe("pass");
+});
+
+test("a missing, refused or transport-failed control reply is a problem, a deliberate miss is not", () => {
+  expect(replyProblem(undefined)).toBe("no reply");
+  expect(replyProblem({ ok: false, error: "refused" })).toBe("refused");
+  expect(replyProblem({ ok: false, error: "hub connection is not open" }, true)).toBe("transport");
+  expect(replyProblem({ ok: false, error: "no such delivery" }, true)).toBeUndefined();
+  expect(replyProblem({ ok: true })).toBeUndefined();
 });
