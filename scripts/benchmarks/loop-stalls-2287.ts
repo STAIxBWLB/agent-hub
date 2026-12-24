@@ -137,6 +137,8 @@ export interface Cell {
   counted: boolean;
   /** Finish synthetic turns with a large final answer inside the active window. */
   turnEnd: boolean;
+  /** Open the daemon's native memory over a seeded synthetic store in the isolated memory home (the AC1 memory-enabled cell). */
+  memory: boolean;
   idleMs: number;
   activeMs: number;
 }
@@ -145,12 +147,13 @@ export function cellMatrix(which: "A" | "B" | "all", windowMs: number): Cell[] {
   const base = { idleMs: windowMs, activeMs: windowMs };
   const cells: Cell[] = [];
   if (which !== "B") {
-    for (const size of ["large", "small"] as const) cells.push({ ...base, case: "A", label: `A-${size}`, size, snapshots: false, target: false, counted: false, turnEnd: false });
-    cells.push({ ...base, case: "A", label: "A-turn-end", size: "large", snapshots: true, target: false, counted: false, turnEnd: true });
+    for (const size of ["large", "small"] as const) cells.push({ ...base, case: "A", label: `A-${size}`, size, snapshots: false, target: false, counted: false, turnEnd: false, memory: false });
+    cells.push({ ...base, case: "A", label: "A-turn-end", size: "large", snapshots: true, target: false, counted: false, turnEnd: true, memory: false });
+    cells.push({ ...base, case: "A", label: "A-memory", size: "large", snapshots: true, target: false, counted: false, turnEnd: true, memory: true });
   }
   if (which !== "A") {
     for (const snapshots of [true, false]) for (const target of [false, true]) {
-      cells.push({ ...base, case: "B", label: `B-snap${snapshots ? "On" : "Off"}-target${target ? "Full" : "Empty"}`, size: "small", snapshots, target, counted: false, turnEnd: false });
+      cells.push({ ...base, case: "B", label: `B-snap${snapshots ? "On" : "Off"}-target${target ? "Full" : "Empty"}`, size: "small", snapshots, target, counted: false, turnEnd: false, memory: false });
     }
   }
   return cells;
@@ -281,12 +284,19 @@ async function runChild(): Promise<void> {
     configWatch: false, agentDrift: false, arevReview: false, bandsHeld: () => true, memorySync: deny, webFetchTransport: deny, notifier: () => {}, piiScreen: async () => ({ label: "clear", ms: 0 }),
     terminal: () => ({ available: () => ({ ok: false, why: "offline fixture" }), open: deny }),
     config: { ...DEFAULT_CONFIG, batch_ms: 0, roster: Object.fromEntries(ADAPTERS.map(d => [d.kind, false])),
-      memory: { ...DEFAULT_CONFIG.memory, native: false, enabled: false, sync_interval_min: 0 },
+      memory: { ...DEFAULT_CONFIG.memory, native: cell.memory, enabled: cell.memory, sync_interval_min: 0 },
       inference: { ...DEFAULT_CONFIG.inference, enabled: false, triage: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
       snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: cell.snapshots }, specs: { ...DEFAULT_CONFIG.specs, enabled: false }, research: { ...DEFAULT_CONFIG.research, enabled: false },
       recovery: { ...DEFAULT_CONFIG.recovery, auto_resume_after_crash: false }, schedules: [], folder_triggers: [], start: { agents: [] } } });
   ControlWriteTelemetry.prototype.start = realStart;
   const telemetry = captured as unknown as { recent?: { kind: string; phase: string; startedAt: number; endedAt?: number; async: boolean }[] } | undefined;
+  if (cell.memory) {
+    const store = (daemon as unknown as { memoryStore?: { note(n: Record<string, unknown>): string } }).memoryStore;
+    if (!store) throw new Error("memory-enabled cell opened no store");
+    const { memoryProjectFor } = await import("../../src/hub/memory-profile.ts");
+    const project = memoryProjectFor(cwd);
+    for (let i = 0; i < 2000; i++) store.note({ op: "note", project, scope: "project", tier: "long", kind: "decision", peer: "synthetic-owner", source: "hub", title: `synthetic note ${i}`, text: `synthetic memory body ${i} ${"m".repeat(300)}`, about: [`path:synthetic/file-${i % 50}.ts`] });
+  }
   if (cell.turnEnd) { turnPeer = new TurnPeerBase(); turnPeer.answerBytes = 400_000; daemon.bus.add(turnPeer); await turnPeer.start(); }
 
   // The probe mirrors ControlWriteTelemetry.sample on the same performance.now() origin and keeps its raw intervals.
