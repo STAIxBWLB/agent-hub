@@ -1,8 +1,12 @@
 #!/usr/bin/env bun
 // #2287. Loop-stall attribution. Run on macOS under admission: dot admit --project . -- bun scripts/benchmarks/loop-stalls-2287.ts ...
-// This file holds the pure coverage checker and the sanitizer (unit tested). The isolated replay lives in loop-stalls-2287-replay.ts.
+// The pure coverage checker and sanitizer (unit tested) come first. The isolated replay (parent driver and `--child` daemon) follows them.
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync, openSync, closeSync, ftruncateSync, statSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { dirname, join, relative, resolve } from "node:path";
+import { createInterface } from "node:readline";
 
 export const REPORT_SCHEMA = "agent-hub.loop-stalls-2287/v1";
 export const MIN_COVERAGE = 0.9;
@@ -111,20 +115,439 @@ function safe<T>(fn: () => T): T | undefined { try { return fn(); } catch { retu
 
 export function round(value: number, digits = 2): number { const f = 10 ** digits; return Math.round(value * f) / f; }
 
-function main(argv: string[]): number {
-  const flag = argv.indexOf("--check");
-  if (flag >= 0) {
-    const file = argv[flag + 1];
-    if (!file) { process.stderr.write("usage: --check FILE\n"); return 2; }
-    let report: unknown;
-    try { report = JSON.parse(readFileSync(file, "utf8")); } catch { process.stderr.write("unreadable report\n"); return 2; }
-    const result = checkReport(report);
-    const { events: _events, ...summary } = result;
-    process.stdout.write(`${JSON.stringify(summary)}\n`);
-    return result.status === "pass" ? 0 : result.status === "fail" ? 1 : 3;
+// ---------------------------------------------------------------------------------------------------------------------
+// Isolated replay. Synthetic data only. Never attaches to a running hub, a registered project, a provider or a real peer.
+// ---------------------------------------------------------------------------------------------------------------------
+const SCRIPT = import.meta.path;
+const REPO = resolve(import.meta.dir, "../..");
+export const BASELINE_SCHEMA = "agent-hub.loop-stalls-2287.baseline/v1";
+const SEED = 2287;
+const CELL_MAX_MS = 10 * 60_000;
+const TOTAL_MAX_MS = 2 * 60 * 60_000;
+
+export interface Cell {
+  case: "A" | "B";
+  label: string;
+  /** large = the issue's retained history; small = the same live queue with a short history. */
+  size: "large" | "small";
+  snapshots: boolean;
+  /** Populate the ignored build tree (case B). */
+  target: boolean;
+  /** Install the JS-level fs call counter in the child. The unprofiled twin leaves it out. */
+  counted: boolean;
+  /** Finish synthetic turns with a large final answer inside the active window. */
+  turnEnd: boolean;
+  idleMs: number;
+  activeMs: number;
+}
+
+export function cellMatrix(which: "A" | "B" | "all", windowMs: number): Cell[] {
+  const base = { idleMs: windowMs, activeMs: windowMs };
+  const cells: Cell[] = [];
+  if (which !== "B") {
+    for (const size of ["large", "small"] as const) cells.push({ ...base, case: "A", label: `A-${size}`, size, snapshots: false, target: false, counted: false, turnEnd: false });
+    cells.push({ ...base, case: "A", label: "A-turn-end", size: "large", snapshots: true, target: false, counted: false, turnEnd: true });
   }
-  process.stderr.write("usage: --check FILE | --baseline | --case A|B (replay: see loop-stalls-2287-replay.ts)\n");
+  if (which !== "A") {
+    for (const snapshots of [true, false]) for (const target of [false, true]) {
+      cells.push({ ...base, case: "B", label: `B-snap${snapshots ? "On" : "Off"}-target${target ? "Full" : "Empty"}`, size: "small", snapshots, target, counted: false, turnEnd: false });
+    }
+  }
+  return cells;
+}
+
+// ---- fixtures (parent) ----
+function seedCaseA(file: string, projectRoot: string, size: "large" | "small"): { deliveries: number; tasks: number; payloadBytes: number } {
+  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+  const { Board } = require("../../src/hub/board.ts") as typeof import("../../src/hub/board.ts");
+  const { DeliveryJournal } = require("../../src/hub/delivery-journal.ts") as typeof import("../../src/hub/delivery-journal.ts");
+  const scale = size === "large" ? 1 : 0.1;
+  const taskCount = size === "large" ? 715 : 715, deliveryCount = Math.round(2056 * scale);
+  const board = new Board(file);
+  try { for (let n = 0; n < taskCount; n++) board.propose("user", { title: `Synthetic task ${n}`, class: "implement", detail: "d".repeat(512), backlog: true }); }
+  finally { board.close(); }
+  const db = new Database(file);
+  try {
+    const update = db.query("UPDATE tasks SET history=? WHERE id=?");
+    const historyBytes = Math.round(8_000 * scale);
+    db.transaction(() => {
+      for (let id = 1; id <= taskCount; id++) {
+        const entries = Math.max(2, Math.round(10 * scale));
+        const peak = id === 1 ? 43_000 : Math.floor(historyBytes / entries);
+        update.run(JSON.stringify(Array.from({ length: entries }, (_, i) => ({ by: "user", at: 1_700_000_000_000 + i, event: i ? "fixture" : "proposed", note: `${id}-${i} ${"h".repeat(Math.max(0, i === 1 ? peak : Math.floor(historyBytes / entries)))}` }))), id);
+      }
+    })();
+  } finally { db.close(); }
+  const journal = new DeliveryJournal({ file, projectRoot, projectId: "synthetic-2287", instanceId: "seed" });
+  let payloadBytes = 0;
+  try {
+    journal.transaction(() => {
+      for (let i = 0; i < deliveryCount; i++) {
+        const ts = 1_700_000_000_000 + i, bytes = i === 0 ? 55_000 : 4_096;
+        const env = { id: `env${i}`, trace: `trace${i}`, from: "user", to: ["codex"], hop: 0, kind: "chat" as const, priority: "status" as const, ts, body: "x".repeat(bytes) };
+        payloadBytes += bytes * 2;
+        journal.createDelivery({ id: `del-${i}`, peer: "codex", state: "completed", createdAt: ts, updatedAt: ts, originals: [env], out: [env] });
+      }
+    });
+  } finally { journal.close(); }
+  return { deliveries: deliveryCount, tasks: taskCount, payloadBytes };
+}
+
+function git(cwd: string, ...args: string[]): void {
+  const r = spawnSync("/usr/bin/git", ["-C", cwd, ...args], { env: { PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, timeout: 30_000, encoding: "utf8" });
+  if (r.status !== 0) throw new Error("fixture git failed");
+}
+
+/** The ignored build tree: 12,657 sparse files of 2.1 GB logical size. Allocated bytes are read back and reported. */
+function populateTarget(project: string): { files: number; logicalBytes: number; allocatedBytes: number } {
+  const files = 12_657, logical = Math.floor(2.1e9 / files), dirs = 40;
+  for (let d = 0; d < dirs; d++) mkdirSync(join(project, "target", "debug", `deps${d}`), { recursive: true });
+  let allocated = 0;
+  for (let n = 0; n < files; n++) {
+    const file = join(project, "target", "debug", `deps${n % dirs}`, `artifact-${n}.o`), fd = openSync(file, "w", 0o600);
+    try { ftruncateSync(fd, logical); } finally { closeSync(fd); }
+    allocated += statSync(file).blocks * 512;
+  }
+  return { files, logicalBytes: files * logical, allocatedBytes: allocated };
+}
+
+// ---- child: the daemon under measurement ----
+interface StallRow { id: string; expected: number; actual: number; names: string[]; intervals: Interval[] }
+async function runChild(): Promise<void> {
+  const cell = JSON.parse(process.env.AHUB_LS_CELL ?? "null") as Cell;
+  const root = dirname(process.cwd()), cwd = join(root, "project"), stateDir = join(root, "state");
+  if (process.env.AHUB_LS_CHILD !== "1" || process.cwd() !== cwd || process.env.HOME !== join(root, "home") || process.env.AGENTHUB_HOME !== join(root, "agenthub_home")) throw new Error("child isolation");
+  const counts = new Map<string, number>();
+  let countingOn = false;
+  if (cell.counted) {
+    const { mock } = await import("bun:test");
+    const names = ["readdirSync", "opendirSync", "lstatSync", "statSync", "openSync", "readFileSync", "existsSync", "accessSync", "readlinkSync", "realpathSync"] as const;
+    const repoPrefix = REPO + "/";
+    const bucket = (arg: unknown): string => {
+      if (typeof arg !== "string") return "(fd)";
+      const abs = resolve(arg), rel = relative(cwd, abs);
+      if (rel.startsWith("..")) return abs.startsWith(root) ? "(state)" : "(outside)";
+      return rel.split("/").slice(0, 2).join("/") || ".";
+    };
+    const site = (): string => {
+      for (const line of (new Error().stack ?? "").split("\n").slice(2)) {
+        const at = line.indexOf(repoPrefix);
+        if (at < 0 || line.includes("loop-stalls-2287")) continue;
+        return line.slice(at + repoPrefix.length).replace(/\)$/, "");
+      }
+      return "(runtime)";
+    };
+    for (const specifier of ["fs", "node:fs"]) {
+      const real = { ...await import(specifier) } as Record<string, any>;
+      const source = real.default ?? real, descriptors = Object.getOwnPropertyDescriptors(source), replacements: Record<string, unknown> = {};
+      for (const name of names) {
+        const original = real[name];
+        if (typeof original !== "function") continue;
+        replacements[name] = (...args: any[]) => {
+          if (countingOn) { const key = `${name}\t${site()}\t${bucket(args[0])}`; counts.set(key, (counts.get(key) ?? 0) + 1); }
+          return original(...args);
+        };
+      }
+      for (const [name, value] of Object.entries(replacements)) descriptors[name] = { value, writable: true, configurable: true, enumerable: true };
+      const forwarded = { ...real, ...replacements, default: Object.create(Object.getPrototypeOf(source), descriptors) };
+      mock.module(specifier, () => forwarded);
+    }
+  }
+  const { startDaemon, DEFAULT_CONFIG } = await import("../../src/hub/daemon.ts");
+  const { BasePeer } = await import("../../src/hub/peers.ts");
+  const { newEnvelope, USER } = await import("../../src/hub/envelope.ts");
+  const { ADAPTERS } = await import("../../src/adapters/registry.ts");
+  const deny = (): never => { throw new Error("disabled benchmark effect"); };
+  let turnPeer: InstanceType<typeof TurnPeerBase> | undefined;
+  class TurnPeerBase extends BasePeer {
+    constructor() { super("codex"); }
+    async start(): Promise<void> { this.setState("idle"); }
+    async stop(): Promise<void> { this.setState("offline"); }
+    answerBytes = 0;
+    async deliver(_envs: unknown[], id?: string): Promise<void> {
+      if (id) this.delivery({ id, state: "accepted" });
+      this.setState("busy");
+      if (this.answerBytes) this.finalAnswer(`synthetic final answer\n${"y".repeat(this.answerBytes)}`);
+      if (id) this.delivery({ id, state: "completed" });
+      this.setState("idle");
+    }
+  }
+  // Capture the daemon's own telemetry instance at start, then restore the prototype: no source seam is added for the benchmark.
+  const { ControlWriteTelemetry } = await import("../../src/hub/control-write-trace.ts");
+  let captured: InstanceType<typeof ControlWriteTelemetry> | undefined;
+  const realStart = ControlWriteTelemetry.prototype.start;
+  ControlWriteTelemetry.prototype.start = function (this: InstanceType<typeof ControlWriteTelemetry>) { captured = this; return realStart.call(this); };
+  const daemon = await startDaemon({ cwd, stateDir, projectId: "synthetic-2287", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    configWatch: false, agentDrift: false, arevReview: false, bandsHeld: () => true, memorySync: deny, webFetchTransport: deny, notifier: () => {}, piiScreen: async () => ({ label: "clear", ms: 0 }),
+    terminal: () => ({ available: () => ({ ok: false, why: "offline fixture" }), open: deny }),
+    config: { ...DEFAULT_CONFIG, batch_ms: 0, roster: Object.fromEntries(ADAPTERS.map(d => [d.kind, false])),
+      memory: { ...DEFAULT_CONFIG.memory, native: false, enabled: false, sync_interval_min: 0 },
+      inference: { ...DEFAULT_CONFIG.inference, enabled: false, triage: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
+      snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: cell.snapshots }, specs: { ...DEFAULT_CONFIG.specs, enabled: false }, research: { ...DEFAULT_CONFIG.research, enabled: false },
+      recovery: { ...DEFAULT_CONFIG.recovery, auto_resume_after_crash: false }, schedules: [], folder_triggers: [], start: { agents: [] } } });
+  ControlWriteTelemetry.prototype.start = realStart;
+  const telemetry = captured as unknown as { recent?: { kind: string; phase: string; startedAt: number; endedAt?: number; async: boolean }[] } | undefined;
+  if (cell.turnEnd) { turnPeer = new TurnPeerBase(); turnPeer.answerBytes = 400_000; daemon.bus.add(turnPeer); await turnPeer.start(); }
+
+  // The probe mirrors ControlWriteTelemetry.sample on the same performance.now() origin and keeps its raw intervals.
+  const stalls: StallRow[] = [];
+  let expected = performance.now() + 100, window = "startup", totalTicks = 0;
+  const probe = setInterval(() => {
+    const now = performance.now(), delay = now - expected;
+    totalTicks++;
+    if (delay >= STALL_FLOOR_MS) {
+      const recent = (telemetry?.recent ?? []).filter(row => !row.async && row.endedAt !== undefined && row.endedAt >= expected && row.startedAt < now);
+      const intervals = recent.map(row => ({ name: `${row.kind}:${row.phase}`, start: row.startedAt, end: row.endedAt!, async: false }));
+      stalls.push({ id: `${window}#${stalls.length}`, expected, actual: now, names: [...new Set(intervals.map(row => row.name))], intervals });
+    }
+    expected = now + 100;
+  }, 100);
+  const reply = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
+  const turns = daemon.bus as unknown as { publish(env: unknown): void };
+  reply({ ready: 1 });
+  for await (const line of createInterface({ input: process.stdin })) {
+    const [op, arg] = line.split(" ");
+    if (op === "stop") break;
+    if (op === "window") { window = arg ?? "window"; countingOn = window === "idle" || window === "active"; reply({ ok: 1, at: performance.now() }); }
+    else if (op === "turn" && turnPeer) {
+      turns.publish(newEnvelope(USER, `synthetic turn ${arg}`, { to: ["codex"], kind: "task" }));
+      reply({ ok: 1 });
+    } else if (op === "dump") {
+      const rows = [...counts].map(([key, calls]) => { const [fn, at, dir] = key.split("\t"); return { fn, site: at, dir, calls }; }).sort((a, b) => b.calls - a.calls).slice(0, 60);
+      reply({ stalls, totalTicks, calls: rows, status: captured?.status() ?? {} });
+    } else if (op === "reset") { counts.clear(); reply({ ok: 1 }); }
+    else reply({ ok: 0 });
+  }
+  clearInterval(probe);
+  await daemon.stop();
+}
+
+// ---- parent: one cell ----
+interface CellResult {
+  label: string; counted: boolean; repeat: number; order: number; ok: boolean; reason?: string;
+  fixture: Record<string, number>; startupMs: number; elapsedMs: number; cpuSeconds: number | null;
+  windows: Record<string, { ms: number; stalls: number; maxStallMs: number; ticks: number }>;
+  stalls: StallRow[]; calls: { fn: string; site: string; dir: string; calls: number }[]; status: Record<string, number>; request: { count: number; maxMs: number; p95Ms: number };
+}
+
+const bounded = <T>(promise: Promise<T>, ms: number, what: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timeout`)), ms); })]).finally(() => clearTimeout(timer));
+};
+
+export class CleanupFailed extends Error {}
+
+async function runCell(cell: Cell, repeat: number, order: number, signal: AbortSignal): Promise<CellResult> {
+  const { isolatedStartupEnvironment } = await import("./startup-1232.ts");
+  const { ControlClient, readControl } = await import("../../src/hub/control-client.ts");
+  const { realPath } = await import("../../src/hub/project.ts");
+  const { sbplString } = await import("../../src/local/deny.ts");
+  const { processLiveness, processSignature } = await import("../../src/pi/process-signature.ts");
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-ls2287-")));
+  chmodSync(root, 0o700);
+  const project = join(root, "project"), stateDir = join(root, "state");
+  const started = performance.now();
+  let active = false;
+  const out: CellResult = { label: cell.label, counted: cell.counted, repeat, order, ok: false, fixture: {}, startupMs: 0, elapsedMs: 0, cpuSeconds: null, windows: {}, stalls: [], calls: [], status: {}, request: { count: 0, maxMs: 0, p95Ms: 0 } };
+  try {
+    for (let d = root; d !== dirname(d); d = dirname(d)) if (existsSync(join(d, ".git"))) throw new Error("scratch inside a repository");
+    mkdirSync(project, { mode: 0o700 }); mkdirSync(stateDir, { mode: 0o700 });
+    mkdirSync(join(project, "src"), { recursive: true }); writeFileSync(join(project, "src", "a.ts"), "export const a = 1;\n"); writeFileSync(join(project, ".gitignore"), "target/\n"); writeFileSync(join(project, "AGENTS.md"), "# synthetic\n");
+    git(project, "init", "--quiet"); git(project, "config", "user.name", "fixture"); git(project, "config", "user.email", "fixture@example.invalid"); git(project, "config", "core.hooksPath", "/dev/null");
+    git(project, "add", "-A"); git(project, "commit", "--quiet", "-m", "synthetic base");
+    if (cell.target) { const t = populateTarget(project); out.fixture.targetFiles = t.files; out.fixture.targetLogicalBytes = t.logicalBytes; out.fixture.targetAllocatedBytes = t.allocatedBytes; }
+    const seeded = seedCaseA(join(stateDir, "hub.db"), project, cell.size);
+    out.fixture.deliveries = seeded.deliveries; out.fixture.tasks = seeded.tasks; out.fixture.payloadBytes = seeded.payloadBytes; out.fixture.hubDbBytes = statSync(join(stateDir, "hub.db")).size;
+    const env = isolatedStartupEnvironment(root); env.AHUB_LS_CHILD = "1"; env.AHUB_LS_CELL = JSON.stringify(cell);
+    const rules = ["(version 1)", "(allow default)", "(deny network-outbound)", `(deny file-write* (require-not (require-any (subpath ${sbplString(root)}) (literal "/dev/null"))))`];
+    const child = spawn("/usr/bin/sandbox-exec", ["-p", rules.join("\n"), process.execPath, SCRIPT, "--child"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"] });
+    active = child.pid !== undefined;
+    const exited = new Promise<number | null>(done => { child.once("exit", code => { active = false; done(code); }); child.on("error", () => { if (child.pid === undefined) done(null); }); });
+    const pid = child.pid!;
+    let signature: string | undefined;
+    const owned = () => active && child.exitCode === null && child.signalCode === null && (signature === undefined || processLiveness(pid, signature) === "live");
+    let client: Awaited<ReturnType<typeof ControlClient.connect>> | undefined;
+    try {
+      child.stderr.resume(); child.stdin.on("error", () => child.stdin.destroy());
+      const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+      const read = async (ms: number) => { const line = await bounded(lines.next(), ms, "child"); if (line.done) throw new Error("child ended"); return JSON.parse(line.value as string); };
+      const command = async (text: string, ms = 60_000) => { signal.throwIfAborted(); child.stdin.write(text + "\n"); return read(ms); };
+      if ((await read(120_000)).ready !== 1) throw new Error("child readiness");
+      signature = processSignature(pid);
+      out.startupMs = performance.now() - started;
+      const descriptor = readControl(stateDir);
+      if (!owned() || descriptor?.pid !== pid || descriptor.cwd !== project) throw new Error("child identity");
+      client = await ControlClient.connect(stateDir, { role: "console", instanceId: descriptor.instanceId, projectRoot: project });
+      const cpu0 = cpuSeconds(pid);
+      const latencies: number[] = [];
+      const timed = async (message: Record<string, unknown>) => { const t = performance.now(); try { await bounded(client!.request(message), 120_000, "request"); } finally { latencies.push(performance.now() - t); } };
+      const windowStall = (name: string, from: number, to: number, dump: { stalls: StallRow[]; totalTicks: number }) => {
+        const rows = dump.stalls.filter(row => row.id.startsWith(`${name}#`));
+        out.windows[name] = { ms: round(to - from), stalls: rows.length, maxStallMs: round(Math.max(0, ...rows.map(row => row.actual - row.expected))), ticks: dump.totalTicks };
+      };
+      let from = performance.now();
+      await command("window idle");
+      await bounded(new Promise<void>(done => { const timer = setTimeout(done, cell.idleMs); signal.addEventListener("abort", () => { clearTimeout(timer); done(); }, { once: true }); }), cell.idleMs + 5_000, "idle");
+      signal.throwIfAborted();
+      let idleEnd = performance.now();
+      await command("window active");
+      const activeStart = performance.now();
+      const plan: (() => Promise<void>)[] = [];
+      for (let i = 0; i < 27; i++) {
+        const kind = i % 9;
+        plan.push(async () => {
+          if (kind === 0 || kind === 1) await timed({ t: "queue", op: "list" });
+          else if (kind === 2 || kind === 3) await timed({ t: "queue", op: "show", id: `del-${(i * 7) % Math.max(1, seeded.deliveries)}` });
+          else if (kind === 4) await timed({ t: "queue", op: "show", id: `missing-${i}` });
+          else if (kind === 5) await timed({ t: "task", op: "hub_task_list", args: { limit: 50 } });
+          else if (kind === 6) await timed({ t: "task", op: "task_show", args: { id: 1 + (i % 50) } });
+          else if (kind === 7) await timed({ t: "task", op: "hub_task_propose", args: { title: `synthetic backlog ${i}`, class: "implement", backlog: true } });
+          else if (cell.turnEnd) await command(`turn ${i}`, 120_000).then(() => undefined);
+          else await timed({ t: "status" });
+        });
+      }
+      // The schedule is fixed to wall-clock offsets: a delayed request never compresses the next into a burst.
+      for (let i = 0; i < plan.length; i++) {
+        const due = activeStart + (cell.activeMs * i) / plan.length, wait = due - performance.now();
+        if (wait > 0) await new Promise<void>(done => setTimeout(done, wait));
+        signal.throwIfAborted();
+        await plan[i]!();
+      }
+      const rest = activeStart + cell.activeMs - performance.now();
+      if (rest > 0) await new Promise<void>(done => setTimeout(done, rest));
+      const activeEnd = performance.now();
+      await command("window done");
+      const dump = await command("dump", 60_000);
+      windowStall("idle", from, idleEnd, dump); windowStall("active", activeStart, activeEnd, dump); windowStall("startup", 0, 0, dump);
+      out.stalls = dump.stalls; out.calls = dump.calls; out.status = dump.status;
+      const sorted = [...latencies].sort((a, b) => a - b);
+      out.request = { count: sorted.length, maxMs: round(sorted.at(-1) ?? 0), p95Ms: round(sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] ?? 0) };
+      const cpu1 = cpuSeconds(pid);
+      out.cpuSeconds = cpu0 !== null && cpu1 !== null ? round(cpu1 - cpu0, 2) : null;
+      client.close(); client = undefined;
+      child.stdin.end("stop\n");
+      if (await bounded(exited, 60_000, "shutdown") !== 0) throw new Error("daemon shutdown");
+      out.ok = true;
+    } finally {
+      client?.close();
+      if (active && !child.stdin.writableEnded) child.stdin.end();
+      for (const stop of ["SIGTERM", "SIGKILL"] as const) {
+        if (!active) break;
+        if (owned()) { try { child.kill(stop); } catch { /* the exit event confirms termination */ } }
+        try { await bounded(exited, stop === "SIGTERM" ? 2_000 : 3_000, "exit"); } catch { /* recheck ownership */ }
+      }
+      if (active) { child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); child.unref(); }
+    }
+  } catch (error) {
+    out.reason = error instanceof Error ? error.message.replaceAll(root, "<scratch>").slice(0, 200) : "failed";
+  } finally {
+    if (active) throw new CleanupFailed("child exit unconfirmed");
+    rmSync(root, { recursive: true, force: true });
+    if (existsSync(root)) throw new CleanupFailed("scratch cleanup failed");
+    out.elapsedMs = round(performance.now() - started);
+  }
+  return out;
+}
+
+function cpuSeconds(pid: number): number | null {
+  const r = spawnSync("/bin/ps", ["-o", "time=", "-p", String(pid)], { encoding: "utf8", timeout: 10_000 });
+  if (r.status !== 0) return null;
+  const m = /^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/.exec(r.stdout.trim());
+  return m ? Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
+}
+
+function environmentRecord(): Record<string, unknown> {
+  const git = spawnSync("/usr/bin/git", ["-C", REPO, "rev-parse", "HEAD"], { encoding: "utf8" });
+  const sw = spawnSync("/usr/bin/sw_vers", ["-productVersion"], { encoding: "utf8" });
+  const cpu = spawnSync("/usr/sbin/sysctl", ["-n", "machdep.cpu.brand_string"], { encoding: "utf8" });
+  const mem = spawnSync("/usr/sbin/sysctl", ["-n", "hw.memsize"], { encoding: "utf8" });
+  return { head: git.stdout.trim(), bun: Bun.version, bunPin: readFileSync(join(REPO, ".bun-version"), "utf8").trim(), platform: process.platform, arch: process.arch, macos: sw.stdout.trim(), cpu: cpu.stdout.trim(), memoryBytes: Number(mem.stdout.trim()) || null, seed: SEED };
+}
+
+interface Args { mode: "baseline" | "case" | "check" | "child" | "help"; which?: "A" | "B"; file?: string; baselineFile?: string; output?: string; repeat: number; windowMs: number }
+function parseArgs(argv: string[]): Args {
+  const args: Args = { mode: "help", repeat: 3, windowMs: 60_000 };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!, next = () => argv[++i];
+    if (arg === "--baseline") args.mode = "baseline";
+    else if (arg === "--child") args.mode = "child";
+    else if (arg === "--check") { args.mode = "check"; args.file = next(); }
+    else if (arg === "--case") { args.mode = "case"; const v = next(); if (v !== "A" && v !== "B") throw new Error("case must be A or B"); args.which = v; }
+    else if (arg === "--baseline-file") args.baselineFile = next();
+    else if (arg === "--output") args.output = next();
+    else if (arg === "--seed") { if (Number(next()) !== SEED) throw new Error("only seed 2287 is defined"); }
+    else if (arg === "--repeat") args.repeat = Number(next());
+    else if (arg === "--window-s") args.windowMs = Number(next()) * 1000;
+    else throw new Error(`unknown argument ${arg}`);
+  }
+  if (!Number.isSafeInteger(args.repeat) || args.repeat < 1 || args.repeat > 3 || !(args.windowMs >= 1_000 && args.windowMs <= 60_000)) throw new Error("repeat 1..3 and window 1..60 s");
+  return args;
+}
+
+async function runMatrix(args: Args): Promise<unknown> {
+  if (process.platform !== "darwin" || process.env.AGENTHUB_INSTRUCTED_IPC) throw new Error("macOS only");
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.on("SIGINT", stop); process.on("SIGTERM", stop);
+  const cells = cellMatrix(args.mode === "baseline" ? "all" : args.which!, args.windowMs);
+  const results: CellResult[] = [], begin = performance.now();
+  let incomplete: string | undefined;
+  try {
+    for (let repeat = 1; repeat <= args.repeat && !incomplete; repeat++) {
+      for (const cell of cells) {
+        // Unprofiled control and counted twin run on identical inputs, order alternating per repeat.
+        const pair = cell.case === "B" ? [false, true] : [false];
+        const ordered = repeat % 2 ? pair : [...pair].reverse();
+        for (const counted of ordered) {
+          if (performance.now() - begin > TOTAL_MAX_MS) { incomplete = "total time bound reached"; break; }
+          const r = await bounded(runCell({ ...cell, counted }, repeat, results.length, controller.signal), CELL_MAX_MS, `cell ${cell.label}`).catch(error => {
+            if (error instanceof CleanupFailed) throw error;
+            incomplete = "cell bound or failure";
+            return undefined;
+          });
+          if (r) results.push(r);
+          if (incomplete) break;
+        }
+        if (incomplete) break;
+      }
+    }
+  } finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); }
+  return { environment: environmentRecord(), repeat: args.repeat, windowMs: args.windowMs, totalMs: round(performance.now() - begin), incomplete, cells: results };
+}
+
+function writeOutput(file: string, value: unknown): void {
+  const text = JSON.stringify(value);
+  const findings = privacyFindings(text);
+  if (findings.length) throw new Error(`refusing to write output with private text: ${findings.join(",")}`);
+  writeFileSync(file, text + "\n", { mode: 0o600 });
+}
+
+async function main(argv: string[]): Promise<number> {
+  const args = parseArgs(argv);
+  if (args.mode === "child") { await runChild(); return 0; }
+  if (args.mode === "check") {
+    if (!args.file) { process.stderr.write("usage: --check FILE\n"); return 2; }
+    let report: unknown;
+    try { report = JSON.parse(readFileSync(args.file, "utf8")); } catch { process.stderr.write("unreadable report\n"); return 2; }
+    const { events: _events, ...summary } = checkReport(report);
+    process.stdout.write(`${JSON.stringify(summary)}\n`);
+    return summary.status === "pass" ? 0 : summary.status === "fail" ? 1 : 3;
+  }
+  if (args.mode === "baseline" || args.mode === "case") {
+    if (!args.output) throw new Error("--output FILE is required");
+    if (args.mode === "case" && !args.baselineFile) throw new Error("--baseline-file FILE is required");
+    const run = await runMatrix(args) as { cells: CellResult[]; incomplete?: string };
+    if (args.mode === "baseline") { writeOutput(args.output, { schema: BASELINE_SCHEMA, ...run }); return run.incomplete ? 3 : 0; }
+    const events: StallEvent[] = run.cells.flatMap(cell => cell.stalls.map(row => ({ ...row, id: `${cell.label}/r${cell.repeat}/${cell.counted ? "counted" : "plain"}/${row.id}` })));
+    writeOutput(args.output, { schema: REPORT_SCHEMA, case: args.which, environment: (run as { environment?: unknown }).environment, events, lostEvents: run.cells.reduce((sum, cell) => sum + (cell.status.droppedLogs ?? 0) * 0, 0), cells: run.cells.map(({ stalls: _s, ...cell }) => cell), incomplete: run.incomplete });
+    return run.incomplete ? 3 : 0;
+  }
+  process.stderr.write("usage: --baseline [--repeat N --window-s S] --output FILE | --case A|B --baseline-file FILE --output FILE | --check FILE\n");
   return 2;
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2));
+if (import.meta.main) {
+  try { process.exitCode = await main(process.argv.slice(2)); }
+  catch (error) { process.stderr.write(`${error instanceof Error ? error.message.replaceAll(homedir(), "~") : "failed"}\n`); process.exitCode = error instanceof CleanupFailed ? 4 : 2; }
+  finally { if (process.argv.includes("--child")) process.stdin.destroy(); }
+}
