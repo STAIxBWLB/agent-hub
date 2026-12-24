@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- `scripts/benchmarks/loop-stalls-2287.ts` replays synthetic board, delivery and ignored-tree cells in an isolated macOS daemon child and checks that the named spans cover at least 90% of every logged event-loop stall. Measurement report: `docs/verification/loop-stalls-2287.md` (Refs #2287).
+- Daemon loop-delay logs now include time spent capturing final-answer records when the peer privacy check permits it. The [synthetic replay](docs/verification/loop-stalls-2287.md) measures per-line project lookups and checks named span coverage (Refs #2287).
 - Run `ahub setup` from the Suite executable to refresh the Claude plugin through Bun and its matching npm package. If delegation is unavailable, setup and doctor give the versioned npm command (Refs #2494).
 - The Suite executable uses Bun and its matching npm package to upgrade a project and restart a matching package runtime. Suite still updates the executable (Refs #2492).
 - With `[lean] mode = "advise"`, the code symbols stored for a task come from the alean `pr-context` reader with no ripwire attempt or tree copy, and the ripwire path names one fixed reason (unsupported version, shortened answer, tree too large) on the brief line when it cannot answer (Refs #2485). Not turned on for any project.

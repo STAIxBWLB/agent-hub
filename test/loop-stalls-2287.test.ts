@@ -106,6 +106,7 @@ test("a stall the daemon did not log, or a dropped span or log line, is counted 
 test("a window record counts its own stalls, so a startup stall is no longer reported as none", () => {
   const rows = [{ id: "startup#0", expected: 0, actual: 400 }, { id: "idle#1", expected: 1000, actual: 1300 }];
   expect(windowRecord("startup", rows, 0, 900, 12)).toEqual({ ms: 900, stalls: 1, maxStallMs: 400, ticks: 12 });
+  expect(windowRecord("startup", [...rows, { id: "prestart#0", expected: 10, actual: 600 }], 0, 900, 12).stalls).toBe(2);
   expect(windowRecord("active", rows, 0, 900, 12).stalls).toBe(0);
 });
 

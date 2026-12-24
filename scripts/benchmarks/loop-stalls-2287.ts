@@ -135,7 +135,7 @@ export function replyProblem(reply: unknown, allowMiss = false, statusInstance?:
 
 /** One window's record from the probe rows. Rows are matched by their window label. */
 export function windowRecord(name: string, rows: { id: string; expected: number; actual: number }[], fromMs: number, toMs: number, ticks: number): { ms: number; stalls: number; maxStallMs: number; ticks: number } {
-  const own = rows.filter(row => row.id.startsWith(`${name}#`));
+  const own = rows.filter(row => row.id.startsWith(`${name}#`) || (name === "startup" && row.id.startsWith("prestart#")));
   return { ms: round(toMs - fromMs), stalls: own.length, maxStallMs: round(Math.max(0, ...own.map(row => row.actual - row.expected))), ticks };
 }
 
@@ -367,14 +367,18 @@ async function runChild(): Promise<void> {
   // Only a startup diagnostic until telemetry starts. Never combine different timers for scoring.
   let due = performance.now() + GAP_MS;
   const startup: StallRow[] = [];
-  const probe = setInterval(() => {
-    const actual = performance.now();
+  const observeStartup = (actual: number) => {
     if (actual - due >= STALL_FLOOR_MS) startup.push({ id: `prestart#${startup.length}`, expected: due, actual, names: [], intervals: [] });
     due = actual + GAP_MS;
+  };
+  const probe = setInterval(() => {
+    observeStartup(performance.now());
     ticks.startup = (ticks.startup ?? 0) + 1;
   }, GAP_MS);
   ControlWriteTelemetry.prototype.start = function () {
     clearInterval(probe);
+    // A synchronous start can finish before an overdue timer is dispatched.
+    observeStartup(performance.now());
     captured = this;
     const state = this as unknown as { nextSampleAt: number; options: { emit(line: string): void };
       recent: { kind: string; phase: string; startedAt: number; endedAt: number; async: boolean }[] };

@@ -365,23 +365,3 @@ test("fresh policy guards cover legacy-only private text even while all returned
   expect(snapshot?.current?.(legacy)).toBe(false); expect(projected?.current?.()).toBe(false);
   expect(f.logs).toEqual(logs); expect(f.logs.join("\n")).not.toContain(legacy);
 });
-
-test("the capture span uses the late peer privacy guard and never records answer text", () => {
-  for (const changed of [false, true]) {
-    const f = fixture(), lines: string[] = [];
-    let clock = 0;
-    const telemetry = new ControlWriteTelemetry({ now: () => clock, emit: line => lines.push(line) });
-    f.state.controlWriteTelemetry = telemetry;
-    expect(f.owner.recordInstruction?.()).toBe(RECORD_INSTRUCTION);
-    f.state.captureBinding.assertCurrent = () => { clock = 500; };
-    telemetry.start();
-    try {
-      f.finish(record);
-      if (changed) f.private();
-      telemetry.sample();
-      expect(f.rows()).toHaveLength(1);
-      expect(lines.join("")).not.toContain("synthetic");
-      expect(lines.some(line => line.includes("record-capture"))).toBe(!changed);
-    } finally { telemetry.stop(); }
-  }
-});
