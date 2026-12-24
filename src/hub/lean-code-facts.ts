@@ -31,7 +31,7 @@ interface LeanPrContextInvocation extends LeanLauncher {
 export interface LeanPrContextValue {
   items: CodeSymbol[];
   complete: boolean;
-  /** The alean version that answered. The cache identity carries the selected version, so a value is only reused for the version that made it. */
+  /** The alean version that answered. The cache identity carries the Suite alean link target and stamp, so a value is only reused while that link is unchanged. */
   version: string;
 }
 
