@@ -174,3 +174,10 @@ test("a staged handover with no PATH CLI gives generic guidance without claiming
     expect(output).not.toContain(join(import.meta.dir, ".."));
   }
 });
+
+test("plugin repair follows the available setup command without treating the CLI update as a refresh", () => {
+  const repair = "bun x --package @staix/agent-hub@0.70.0 ahub setup";
+  expect(runtimeVersionWarnings("0.70.0", "0.70.0", "0.69.0", bunInstall, repair)[0]?.detail).toContain(repair);
+  expect(runtimeVersionWarnings("0.70.0", "0.70.0", undefined, bunInstall, repair)[0]?.detail).toContain(repair);
+  expect(runtimeVersionWarnings("0.70.0", "0.70.0", "0.70.0", bunInstall, repair)).toEqual([]);
+});

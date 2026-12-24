@@ -123,3 +123,13 @@ test("orphan kill JSON remains one document, with successful diagnostics on stde
     await orphan.exited; expect(orphan.exitCode !== null || orphan.signalCode !== null).toBe(true);
   } finally { if (orphan.exitCode === null) { orphan.kill("SIGKILL"); await orphan.exited; } }
 });
+
+test("the plugin row judges installed age against the authenticated daemon even with a newer CLI", async () => {
+  const { doctorPlugin } = await import("../src/cli/commands/doctor.ts");
+  const root = temp("doctor-plugin-");
+  const plugins = [{ id: "agent-hub@agent-hub", scope: "user", version: "0.69.0" }];
+  expect(doctorPlugin(plugins, root, "0.69.0").state).toBe("current");
+  expect(doctorPlugin(plugins, root, "0.68.0").state).toBe("current");
+  expect(doctorPlugin(plugins, root, "0.71.0")).toMatchObject({ state: "stale", why: "version 0.69.0, daemon 0.71.0" });
+  expect(doctorPlugin([], root, "0.71.0").state).toBe("missing");
+});

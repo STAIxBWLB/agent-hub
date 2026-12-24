@@ -85,7 +85,15 @@ export async function run(context: CommandContext) {
       return;
     }
     // refusal:by-design operator-knowledge: native plugin setup and Acon require a readable npm package tree
-    if (isCompiledCli) return fail("full setup needs the npm package tree for Claude and Acon. Run ahub setup with the npm CLI; use asuite sync for Suite-managed registrations");
+    if (isCompiledCli) {
+      if (identity.role !== "console" || liveTest || delegatedPeer || recoveryLauncherCurrent)
+        return fail("only the person may delegate full setup from the compiled CLI; nothing was written");
+      const { delegateUpgrade, npmSetup } = await import("../upgrade-coordinator.ts");
+      try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2), context.invokedFrom)); }
+      catch (error) {
+        return fail(`${(error as Error).message}. Full setup needs the npm CLI package tree. asuite sync only places Suite-managed registrations and does not install the Claude plugin. With Bun installed, run: ${npmSetup}`);
+      }
+    }
     if (research !== undefined && (liveTest || delegatedPeer || recoveryLauncherCurrent)) fail("the machine research default requires the person's own ahub setup; nothing was written");
     const registry = new Registry(), rl = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
     let machineRoots = [cwd];

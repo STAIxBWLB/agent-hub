@@ -373,14 +373,14 @@ else {
       if (!isDeepStrictEqual(aot[name], expected))
         throw new Error(`${name} differs\nJIT ${JSON.stringify(expected)}\nAOT ${JSON.stringify(aot[name])}`);
     }
-    suiteUpgrade(work, binary);
+    await suiteUpgrade(work, binary);
     console.log(`aot-check: ${Object.keys(jit).length} equivalent outcomes, relocated Codex MCP, compiled jcode entry for a package daemon, built-in ACP registration, host-shell supervisor and instructed IPC verified, daemon stopped and compiled-only refusals reported as documented`);
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
 // Exercise the packaged CLI and real restart runner offline. Only registry metadata and
 // the prefilled release cache are fixtures. Use the same hoisted layout as release.yml.
-function suiteUpgrade(work: string, binary: string) {
+async function suiteUpgrade(work: string, binary: string) {
   const home = join(work, "u"), hub = join(home, "h"), bin = join(home, "bin"), store = join(home, "store");
   const version = join(store, "pkgs/ahub", VERSION), pkg = "node_modules/@staix/agent-hub";
   const executable = join(version, "compiled/ahub"), receipt = join(version, ".suite.json");
@@ -489,6 +489,93 @@ echo '${JSON.stringify({ version: VERSION, "dist.integrity": integrity })}'
     const after = status();
     assert.equal(after.version, VERSION);
     assert.notEqual(after.instanceId, running.instanceId);
+    await suiteSetup(executable, project.root, env, join(version, pkg), receipt, previous);
   } finally { check(["down"]); }
   console.log(`aot-check: Suite package selection ${previous} to ${VERSION}, compiled up and package restart passed`);
+}
+
+// All inventories and writes stay under the synthetic Suite home.
+async function suiteSetup(executable: string, project: string, env: Record<string, string>, target: string, receipt: string, previous: string) {
+  const home = env.HOME!, bin = join(home, "setup-bin"), profile = join(home, ".claude");
+  mkdirSync(bin);
+  mkdirSync(profile, { recursive: true });
+  const isolated = { ...env, CLAUDE_CONFIG_DIR: profile, CODEX_HOME: join(home, ".codex"), PATH: bin + ":" + env.PATH };
+  const log = join(home, "claude-calls"), state = join(home, "plugin-list");
+  const listing = (version: string) => JSON.stringify([{ id: "agent-hub@agent-hub", scope: "user", version }]);
+  writeFileSync(state, listing(previous));
+  writeFileSync(join(bin, "amem"), '#!/bin/sh\necho "{}"\n', { mode: 0o755 });
+  writeFileSync(join(bin, "claude"), `#!/bin/sh
+echo "$*" >> "$HOME/claude-calls"
+case "$*" in
+  "plugin marketplace list --json") echo '${JSON.stringify([{ name: "agent-hub", path: target }])}' ;;
+  "plugin list --json") cat "$HOME/plugin-list" ;;
+  "plugin uninstall agent-hub@agent-hub --scope user") echo '[]' > "$HOME/plugin-list" ;;
+  "plugin install agent-hub@agent-hub --scope user") echo '${listing(VERSION)}' > "$HOME/plugin-list" ;;
+  "--version") echo "2.1.332" ;;
+  *) exit 17 ;;
+esac
+`, { mode: 0o755 });
+  const call = (args: string[], extra = {}) => command([executable, ...args], project, { ...isolated, ...extra });
+  const setup = ["setup", "--yes"];
+  const noBun = { PATH: bin + ":/usr/bin:/bin" };
+  const fallback = `bun x --package @staix/agent-hub@${VERSION} ahub setup`;
+  const missing = call(setup, noBun);
+  assert.equal(missing.code, 1);
+  assert.match(missing.err, /Bun is missing/);
+  assert.ok(missing.err.includes(fallback) && missing.err.includes("asuite sync"));
+  assert.match(call(setup, { AGENTHUB_SUITE_COORDINATOR: "1" }).err, /repeated compiled CLI delegation/);
+  assert.notEqual(call(setup, { AGENTHUB_PEER_ID: "codex" }).code, 0);
+  assert.notEqual(call(["--live-test", ...setup], { AGENTHUB_PEER_ID: "codex" }).code, 0);
+  assert.equal(call(["setup", "--invalid"], noBun).code, 2);
+  renameSync(receipt, receipt + ".missing");
+  const untrusted = call(setup);
+  assert.match(untrusted.err, /no trusted matching/);
+  assert.ok(untrusted.err.includes(fallback));
+  assert.ok(!existsSync(log));
+  assert.deepEqual(readdirSync(profile), []);
+  const doctor = () => {
+    const result = call(["doctor", "--json"]);
+    const rows: { name: string; level: string; detail: string }[] = JSON.parse(result.out);
+    return rows.filter(row => row.name === "claude plugin" || row.name === "plugin versus daemon");
+  };
+  const unavailable = doctor();
+  assert.equal(unavailable.length, 2);
+  assert.ok(unavailable.every(row => row.detail.includes(fallback)));
+  renameSync(receipt + ".missing", receipt);
+  const versions = () => {
+    const script = `import { installedVersions, consoleVersions } from ${JSON.stringify(join(root, "src/cli/console-versions.ts"))};
+      const v = await installedVersions(${JSON.stringify(target)});
+      console.log(JSON.stringify(consoleVersions("${VERSION}", "${VERSION}", v.global, v.plugin)));`;
+    return JSON.parse(success("console inventory", command([process.execPath, "-e", script], project, isolated)).out);
+  };
+  assert.ok(versions().older.includes("plugin"));
+  assert.ok(doctor().some(row => row.level === "warn" && row.detail.includes("run ahub setup")));
+  assert.equal(readFileSync(state, "utf8"), listing(previous));
+  // Inherit a real terminal through the compiled parent. Only the synthetic profile is selected.
+  let output = "", prompted = false;
+  const child = Bun.spawn([executable, "--project", "..", "setup", "--agents", "none"], {
+    cwd: join(project, "sub"), env: isolated, terminal: {
+      data(terminal, bytes) {
+        output += new TextDecoder().decode(bytes);
+        if (output.endsWith("[y/N] ")) {
+          if (output.includes("Install the hub plugin and project-neutral hook")) prompted = true;
+          terminal.write("y\n");
+        }
+      },
+    },
+  });
+  const timer = setTimeout(() => child.kill(), 60_000);
+  try { assert.equal(await child.exited, 0, output); }
+  finally { clearTimeout(timer); child.terminal?.close(); }
+  assert.ok(prompted, output);
+  assert.match(output, /Agents ahub up starts: none/, output);
+  const refreshed = versions();
+  assert.equal(refreshed.plugin, VERSION);
+  assert.ok(!refreshed.older.includes("plugin"));
+  assert.deepEqual(doctor().map(row => row.level), ["ok"]);
+  assert.deepEqual(readFileSync(log, "utf8").split("\n").filter(line => /^plugin (uninstall|install) /.test(line)),
+    ["plugin uninstall agent-hub@agent-hub --scope user", "plugin install agent-hub@agent-hub --scope user"]);
+  success("compiled setup undo", call([...setup, "--undo"], noBun));
+  success("compiled policy", call([...setup, "--action-policy-enabled", "false"], noBun));
+  console.log(`aot-check: isolated Suite setup refreshed user plugin ${previous} to ${VERSION}, doctor and console agree`);
 }

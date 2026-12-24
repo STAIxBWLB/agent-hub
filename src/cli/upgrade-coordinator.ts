@@ -6,7 +6,7 @@ import { readProjectRuntime } from "../hub/project-runtime-state.ts";
 import { registeredProjects } from "../hub/registry.ts";
 import { VERSION } from "../version.ts";
 import { verifyPackage } from "./recovery-package.ts";
-import { bunCommand } from "./self-command.ts";
+import { bunCommand, isCompiledCli } from "./self-command.ts";
 
 const pkg = "node_modules/@staix/agent-hub";
 
@@ -33,6 +33,13 @@ export function resolveCoordinator(executable: string): string | undefined {
       return join(target, "src/cli/main.js");
     }
   } catch { return; }
+}
+
+export const npmSetup = `bun x --package @staix/agent-hub@${VERSION} ahub setup`;
+
+export function setupRepair(executable = isCompiledCli ? process.execPath : undefined): string {
+  if (executable && (!bunCommand() || process.env.AGENTHUB_SUITE_COORDINATOR === "1" || !resolveCoordinator(executable))) return npmSetup;
+  return "ahub setup";
 }
 
 export function packageRestart(projectRoot: string): boolean {

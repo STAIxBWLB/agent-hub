@@ -2622,10 +2622,21 @@ The compiled CLI runs `ahub check-path --hook` in the executable.
 `ahub check-path --compile` exits 1 because there is no separate hook program
 to build. Use the npm build for external adapter modules and the source-based
 local guidance probe. Release preparation and release documentation checks also
-use the npm build in a release checkout. Full `ahub setup` needs the npm
-package tree for the native Claude plugin and Acon registration. Use
-`asuite sync` for Suite-managed registrations. The code-facts subprocess and Pi dependency helpers
-that run Bun directly require Bun on PATH.
+use the npm build in a release checkout. The code-facts subprocess and Pi
+dependency helpers that run Bun directly require Bun on PATH.
+
+Run full `ahub setup` explicitly in your terminal to install the Claude plugin
+and register Acon. With the compiled 0.70.0 CLI, run
+`bun x --package @staix/agent-hub@0.70.0 ahub setup`. In later releases,
+the Suite executable delegates to its own verified, matching npm package
+with Bun on PATH. If either is unavailable, install Bun as needed and use
+the versioned npm command printed by setup. The standalone `--undo` and
+`--action-policy-enabled` modes still run inside the executable.
+
+`asuite sync` places Suite-managed registrations. To check the installed
+plugin after setup, compare the user entry in `claude plugin list --json`
+with the running daemon in `ahub doctor`. Updating Suite alone leaves the
+installed plugin unchanged.
 
 ### Release hook assets
 

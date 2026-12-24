@@ -45,7 +45,7 @@ Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone 
 
 ### Set up the hub
 
-Use the npm CLI to run `ahub setup` for the native plugin and hooks. Use `asuite sync` for Suite-managed registrations. Then run these project commands from the directory you want to initialize.
+Run `ahub setup` explicitly to install the Claude plugin and hooks. With the compiled 0.70.0 CLI, use `bun x --package @staix/agent-hub@0.70.0 ahub setup`. Later Suite executables can use Bun and the matching npm package directly. `asuite sync` only places Suite-managed registrations. Then run these project commands from the directory you want to initialize.
 
 ```sh
 ahub setup
@@ -291,7 +291,7 @@ Background: on 2026-12-07 the hub pinned agent-review 0.20.1 (contract 1.1.0) wh
 Run `ahub upgrade` in a project while its hub is running (`--project` selects
 another); other projects keep their version. Update the CLI with `asuite update ahub` for a Suite installation or
 `bun add -g @staix/agent-hub@<version>` for a standalone Bun installation.
-Run `ahub setup` with the npm CLI to update the plugin. With the compiled
+Follow the plugin repair command in `ahub doctor` to refresh the installed plugin separately. With the compiled
 0.70.0 CLI, run `bun x --package @staix/agent-hub@0.70.0 ahub upgrade --to 0.70.0` in the project.
 Starting with the next release, the Suite executable can run project upgrades
 through its matching npm package with Bun on PATH. `ahub upgrade` names the
