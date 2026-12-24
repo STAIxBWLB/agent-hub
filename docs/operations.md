@@ -2433,6 +2433,8 @@ ahub goal take 1a2b3c4d --force                                      # take one 
 
 For [exact goal changes](memory.md#long-term-task-integration) in the configured conductor session, check the goal id and peer in the reply. The daemon records both with the operation and instruction receipt in `events.jsonl`. If the reply is interrupted, check `ahub goal list` before issuing another instruction.
 
+Sync passes declare their privacy screen to agent-mem (#2483), so an unchanged memory store is not screened row by row on every pass; see [Screen identity](memory.md#automatic-sync-integration). A `pii.paths` entry turns that off and costs the earlier full evaluation. A config or task-path edit during a pass ends that pass with a `policy` refusal and the next pass runs under the new rules.
+
 Without a remote the periodic sync stays quiet. A failure writes `hub memory sync failed: <cause>` and safe diagnostic fields to `hub.log` (task 401). See [Memory sync diagnosis](#memory-sync-diagnosis-1173).
 
 ## Benchmarks
