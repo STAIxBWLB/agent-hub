@@ -44,6 +44,31 @@ test("valid records use direct library storage and host attribution, without for
   expect(f.observations).toEqual([{ accepted: 2, dropped: 0, bytes: result.bytes }]);
   expect(Object.keys(f.observations[0]!).sort()).toEqual(["accepted", "bytes", "dropped"]);
 });
+test("the same record needs the same number of policy checks in a 3-line and a 2,000-line answer", () => {
+  function checks(lines: number) {
+    const f = fixture(), text = "Shared answer\n".repeat(lines - 1);
+    let calls = 0;
+    f.policy.current = () => { calls++; return true; };
+    expect(f.capture.finish(text + record)).toEqual({ text, accepted: 1, dropped: 0, bytes: Buffer.byteLength(record) });
+    expect(f.rows().map(row => row.excerpt)).toEqual([record]);
+    return calls;
+  }
+  const short = checks(3);
+  expect(short).toBeGreaterThan(0);
+  expect(checks(2_000)).toBe(short);
+});
+test("revocation before or during parsing stops capture before screening, storage or observation", () => {
+  // Check 1 admits the turn. Check 2 sees any revocation during the synchronous parse.
+  for (const revokeAt of [1, 2]) {
+    const f = fixture();
+    let checks = 0, screens = 0;
+    f.policy.current = () => ++checks < revokeAt;
+    f.policy.publicText = () => { screens++; return true; };
+    expect(f.capture.finish("Shared\n" + record)).toEqual({ text: "Shared\n", accepted: 0, dropped: 0, bytes: 0 });
+    expect(checks).toBe(revokeAt); expect(screens).toBe(0);
+    expect(existsSync(f.memoryDir)).toBe(false); expect(f.observations).toEqual([]);
+  }
+});
 test("excluded turns do not read policy/config, open storage or emit observations, but still strip markers", () => {
   for (const kind of ["private", "remote", "review", "ineligible"]) {
     let reads = 0, observations = 0;
