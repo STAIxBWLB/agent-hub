@@ -16,21 +16,36 @@ export function captureAnswer(shape: Shape): string {
 export function captureProbe(shape: Shape, counted: boolean) {
   const totals: Record<string, number> = {};
   const answer = captureAnswer(shape);
-  let measuring = false;
+  let measuring = false, inProject = false, inKey = false;
   const probe = {
     bind: undefined as undefined | ((owner: PeerAdapter, cwd: string, session: () => string) => void),
     time<T>(name: string, fn: () => T): T {
-      if (!measuring) return fn();
+      if (!measuring || (!inProject && (name === "memoryProjectKey" || name === "resolveAlias"))) return fn();
+      if (name === "memoryProjectFor") inProject = true;
+      if (name === "memoryProjectKey") inKey = true;
       const start = performance.now();
       try { return fn(); }
       finally {
         totals[name] = (totals[name] ?? 0) + performance.now() - start;
+        if (name === "memoryProjectFor") inProject = false;
+        if (name === "memoryProjectKey") inKey = false;
         totals[name + "Calls"] = (totals[name + "Calls"] ?? 0) + 1;
       }
     },
   };
   Object.assign(globalThis, { loopStallProbe: probe });
   Bun.plugin({ name: "synthetic-capture", setup(build) {
+    if (counted) build.onLoad({ filter: /\/hub\/memory-profile\.ts$/ }, ({ path }) => {
+      const source = readFileSync(path, "utf8");
+      const original = "return resolveAlias(homeFor(opts), memoryProjectKey(cwd));";
+      if (source.split(original).length !== 2) throw new Error("project lookup changed");
+      const contents = source.replace(original, `
+        const probe = globalThis.loopStallProbe;
+        const home = homeFor(opts);
+        const key = probe.time("memoryProjectKey", () => memoryProjectKey(cwd));
+        return probe.time("resolveAlias", () => resolveAlias(home, key));`);
+      return { loader: "ts", contents };
+    });
     build.onLoad({ filter: /\/hub\/daemon\.ts$/ }, ({ path }) => {
       const source = readFileSync(path, "utf8");
       const start = source.indexOf("function bindRecordOwner("), end = source.indexOf("function recordReadCwd(", start);
@@ -54,7 +69,14 @@ export function captureProbe(shape: Shape, counted: boolean) {
     if (!probe.bind) throw new Error("record capture hook not loaded");
     probe.bind(owner, cwd, () => "synthetic-session");
   }, finish(fn: () => unknown) {
+    const cp = require("node:child_process") as typeof import("node:child_process");
+    const spawn = cp.spawnSync;
+    if (counted) cp.spawnSync = new Proxy(spawn, { apply(target, receiver, args) {
+      const result = Reflect.apply(target, receiver, args);
+      if (inKey && /(^|[/])git$/.test(args[0]) && result.pid > 0) totals.gitChildren = (totals.gitChildren ?? 0) + 1;
+      return result;
+    } });
     measuring = true;
-    try { probe.time("finalAnswer", fn); } finally { measuring = false; }
+    try { probe.time("finalAnswer", fn); } finally { measuring = false; if (counted) cp.spawnSync = spawn; }
   } };
 }
