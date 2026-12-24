@@ -8,7 +8,7 @@ import { MemoryStore, declaredRowScreen, realPath, type SyncResult } from "@stai
 import { rowScreenIdentity } from "../node_modules/@staix/agent-mem/src/memory/sync-screen.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon, type DaemonOptions } from "../src/hub/daemon.ts";
-import { composeMemorySyncOptions } from "../src/cli/memory.ts";
+import { composeMemorySyncOptions, hostSyncPolicyInputs } from "../src/cli/memory.ts";
 import { SYNC_SCREEN_REVISION, pinSyncIdentity, syncScreenIdentity, type SyncScreenIdentityInput } from "../src/hub/memory-sync-identity.ts";
 import { taskPathsDigest } from "../src/hub/task-paths-digest.ts";
 
@@ -284,4 +284,26 @@ test("the sources a sync screen decides in are pinned to the screen revision", (
     ["src/cli/memory.ts", "function createHubMemorySyncPolicy("], ["src/hub/routing.ts", "export function detectSignals("]] as const) digest.update(functionSource(file, marker));
   // Changing these sources changes what a screen decides: bump SYNC_SCREEN_REVISION in src/hub/memory-sync-identity.ts and update the digest here.
   expect({ revision: SYNC_SCREEN_REVISION, sources: digest.digest("hex") }).toEqual({ revision: 2, sources: "2d055ad64ab1df26213ccc60202040e65917b672910553b10e041d8ab4f73ef9" });
+});
+
+test("the host sync policy version moves when local.deny, routing pii_patterns or the profile receipt generation change alone", () => {
+  const cwd = temp();
+  mkdirSync(join(cwd, ".agenthub"), { recursive: true });
+  const template = readFileSync(join(import.meta.dir, "../templates/routing.toml"), "utf8");
+  const config = (deny: string[]) => writeFileSync(join(cwd, ".agenthub", "config.json"), JSON.stringify({ local: { deny } }));
+  const routing = (pattern: string | undefined) => writeFileSync(join(cwd, ".agenthub", "routing.toml"),
+    pattern === undefined ? template : template.replace(/^pii_patterns = .*$/m, `pii_patterns = ["${pattern}"]`));
+  const receipt = (generation: string) => ({ profile: "p", generation, selectorRevision: "r" }) as never;
+  const version = (generation = "g1") => hostSyncPolicyInputs(cwd, "/home", "proj", receipt(generation)).version;
+  config([]); routing(undefined);
+  const base = version();
+  expect(version()).toBe(base);
+  config(["secret/**"]);
+  const denied = version();
+  routing("zzqq");
+  const patterned = version();
+  config([]); routing(undefined);
+  const generation = version("g2");
+  expect(new Set([base, denied, patterned, generation]).size).toBe(4);
+  expect(version()).toBe(base);
 });

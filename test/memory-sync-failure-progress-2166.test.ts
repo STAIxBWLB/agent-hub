@@ -646,7 +646,8 @@ async function startRealCounted(f: RealPlacementFixture, projectIndex: number, l
   const daemon = await startDaemon({ cwd, stateDir, projectId: `p-${label}`, instanceId: `i-${label}`, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
     configWatch: false,
     memorySync: async (memory, options) => {
-      const inner = options.screen!;
+      if (!options?.screen) throw new Error("missing daemon sync screen");
+      const inner = options.screen;
       const identity = rowScreenIdentity(inner);
       // A counting wrapper that keeps the declaration, so a hit shows as an unchanged count rather than a changed type.
       const screen = identity === undefined ? (row: Record<string, unknown>) => { counts.screen++; return inner(row); }
@@ -716,11 +717,22 @@ test("#2483 a row allowed by one pass and declined after a policy change is not 
   const entries = noopCacheEntries(f);
   expect(entries.length).toBeGreaterThan(0);
   await allowing.stop();
-  const published = placementOf(allowing.results[0])?.exported ?? 0;
-  const denying = await startRealCounted(f, 0, "deny", ["secret/**"]);
+  // Same policy after a restart: the cached proof still holds, so no row is screened.
+  const same = await startRealCounted(f, 0, "same");
+  await same.syncNow();
+  expect(same.counts.screen).toBe(0);
+  await same.stop();
+  const denying = await startRealCounted(f, 0, "deny", ["secret/"]);
   await denying.syncNow();
   // The policy version moved, so the identity moved: the cached proof is not used and the rows are screened again.
   expect(denying.counts.screen).toBeGreaterThan(0);
+  const before = placementOf(denying.results.at(-1));
+  // local.deny entries are substrings, not globs. A new row about a denied path is withheld by the denying policy and never exported.
+  seedAbout(f, ["path:secret/new.ts"], "a second fact about a denied path added under the denying policy");
+  await denying.syncNow();
+  const after = placementOf(denying.results.at(-1));
+  expect(after?.withheld ?? 0).toBe((before?.withheld ?? 0) + 1);
+  expect(after?.exported ?? 0).toBe(before?.exported ?? 0);
 }, 180_000);
 
 test("#2483 with pii.paths set the real transport publishes the same rows as the declared screen", async () => {
@@ -736,6 +748,7 @@ test("#2483 with pii.paths set the real transport publishes the same rows as the
     let result: SyncResult | undefined;
     const daemon = await startDaemon({ cwd: root, stateDir, projectId: "p-pii", instanceId: "i-pii", controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
       memorySync: async (memory, options) => {
+        if (!options?.screen) throw new Error("missing daemon sync screen");
         declared = rowScreenIdentity(options.screen!) !== undefined;
         result = await syncMemory(memory, { ...options, ifRecentOkWithinMs: 0, remote: f.remote, visibility: async () => "private" });
         return result;
