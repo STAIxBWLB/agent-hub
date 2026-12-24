@@ -4931,14 +4931,23 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.70.0 | 2026-12-24 |
+| 17 | v0.26.0 | 2026-11-01 | v0.71.0 | 2026-12-25 |
 
-Through 2026-12-24, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-25, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.70.x, N-1 is 0.69.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.71.x, N-1 is 0.70.0,
+the latest published patch of 0.70.x. 0.71.x declares `@staix/agent-mem`
+`>=0.67.0 <1.0.0`. 0.70.x declares `>=0.54.0 <1.0.0` and its fixture pins
+0.54.0. Both use protocol 17 with descriptor floor 16, the same board schema and
+the same MCP tool names. The new daemon declares its sync screen to agent-mem.
+0.70.0 screens every row again after a rollback. The compiled 0.70.0 CLI refuses
+`ahub upgrade` and full `ahub setup`. See the
+[upgrade notes](quickstart.md#upgrading-to-0710).
+
+For 0.70.x, N-1 is 0.69.0,
 the latest published patch of 0.69.x. Both declare `@staix/agent-mem`
 `>=0.54.0 <1.0.0` and the fixture pins 0.54.0. Both use protocol 17 with
 descriptor floor 16 and the same memory formats and MCP tool names. The new

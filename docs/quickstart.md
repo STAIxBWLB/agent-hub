@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.70.0
+bun add -g github:STAIxBWLB/agent-hub#v0.71.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -109,6 +109,18 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.71.0
+
+**Check your capture retention first.** This release requires agent-mem 0.67.0 or later. Since agent-mem 0.65.0 the built-in capture retention is 45 days for authored rows and 14 days for tool events, where the older default was 90 days, and every capture append evicts older rows. A 0.70.0 install that already resolved agent-mem 0.65.0 or later has this behavior today. To keep a longer window, set `capture.retention_days` and `capture.tool_retention_days` in the memory home's `settings.json` before you upgrade. See [Memory](memory.md).
+
+Then run `ahub upgrade --to 0.71.0` in the project and verify the running version with `ahub status --json`. With the compiled 0.70.0 CLI, run `asuite update ahub` first, or use `bun x --package @staix/agent-hub@0.71.0 ahub upgrade --to 0.71.0`. The [changelog](../CHANGELOG.md#0710) lists every change. These apply on upgrade without new use. First, a sync pass over an unchanged memory store reuses agent-mem's placement cache instead of screening every row again, unless `pii.paths` is set (#2483). Second, record capture from a long final answer checks the policy before and after parsing and before each record instead of once per line, which had stalled the daemon (#2513). Third, daemon loop-delay logs also name the time spent capturing final-answer records (#2287).
+
+From this release the Suite executable runs `ahub upgrade`, a matching package restart and full `ahub setup` through Bun and the npm package in its own version directory. Without Bun or that package it prints the versioned npm command instead. A standalone download has no such package.
+
+Rolling back to 0.70.0 keeps the board and shared memory readable. 0.70.0 accepts agent-mem 0.54.0 or later. Every install sharing a memory home must run agent-mem 0.67.0 before you set `ui.*`, `skills.*` or `mcp.max_sessions`, because 0.66.0 rejects the whole `settings.json`. The compiled 0.70.0 CLI again refuses `ahub upgrade` and full `ahub setup`.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.71.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.70.0
 
