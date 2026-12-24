@@ -54,7 +54,8 @@ export function globalCliVersion(env: NodeJS.ProcessEnv = process.env): string |
   const receiptPath = suiteCliReceiptPath(env);
   if (!receiptPath) return;
   const receipt = readVersionManifest(receiptPath);
-  if (receipt?.source === "@staix/agent-hub" && receipt.binaries?.ahub === "node_modules/.bin/ahub") {
+  const binary = receipt?.binaries?.ahub;
+  if (receipt?.source === "@staix/agent-hub" && (binary === "node_modules/.bin/ahub" || binary === "compiled/ahub")) {
     return displayVersion(receipt.version);
   }
 }
