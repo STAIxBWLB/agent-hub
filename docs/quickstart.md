@@ -84,8 +84,9 @@ For managed launchers, two-agent task/review work, approvals, graceful shutdown,
 and upgrade or crash recovery, see the [operations guide](operations.md). To
 move a running project to a newer release later, run `ahub upgrade` in a
 terminal in that project: it reviews the plan with you, applies it and follows
-it. The standalone executable refuses `ahub upgrade`; update it with
-`asuite update ahub`. Other projects keep their version. If your CLI or plugin is older than
+it. Starting with the release after 0.70.0, Suite's compiled CLI uses Bun
+and its matching npm package for project upgrades. `asuite update ahub`
+updates the CLI separately. Other projects keep their version. If your CLI or plugin is older than
 the daemon, follow the [installer-specific steps](#choose-the-matching-upgrade-command).
 A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
@@ -111,9 +112,9 @@ Check that only the intended managed ranges changed. Text you keep inside the ma
 
 ## Upgrading to 0.70.0
 
-Run `ahub upgrade --to 0.70.0` in the project and verify the running version with `ahub status --json`. Most changes apply only when you use something new; the [changelog](../CHANGELOG.md#0700) lists every change. These apply on upgrade without new use. First, where `github_review = "arev"` lets an AREV approval stand in for the GitHub one, that approval counts only while the PR keeps the merge base it was reviewed against: a target that advances without moving the merge base keeps the approval, while a retarget or rebase that moves it needs a new review (#2394). Second, an approved AREV record that still carries unresolved findings from earlier heads keeps its task in review until the owner resolves them (#2306). Third, the daily agent CLI drift check also files one unaccepted backlog card per upstream CLI for a rostered planner (#2466). Fourth, a peer's newest capacity decline replaces its older one (#2383). Fifth, a package restart uses the versioned runtime, which memory sync needs to verify its writer (#2450).
+With the compiled 0.70.0 CLI, run `bun x --package @staix/agent-hub@0.70.0 ahub upgrade --to 0.70.0` in the project. With the npm CLI, run `ahub upgrade --to 0.70.0` and verify the running version with `ahub status --json`. Most changes apply only when you use something new; the [changelog](../CHANGELOG.md#0700) lists every change. These apply on upgrade without new use. First, where `github_review = "arev"` lets an AREV approval stand in for the GitHub one, that approval counts only while the PR keeps the merge base it was reviewed against: a target that advances without moving the merge base keeps the approval, while a retarget or rebase that moves it needs a new review (#2394). Second, an approved AREV record that still carries unresolved findings from earlier heads keeps its task in review until the owner resolves them (#2306). Third, the daily agent CLI drift check also files one unaccepted backlog card per upstream CLI for a rostered planner (#2466). Fourth, a peer's newest capacity decline replaces its older one (#2383). Fifth, a package restart uses the versioned runtime, which memory sync needs to verify its writer (#2450).
 
-Releases now include a standalone `ahub` executable for macOS arm64 and Linux x64 that needs no Bun on PATH. It refuses `ahub upgrade` and full `ahub setup`: update it with `asuite update ahub`, and see [compiled CLI assets](operations.md#compiled-cli-assets) for its limits. The npm package remains available.
+Releases now include a standalone `ahub` executable for macOS arm64 and Linux x64 that needs no Bun on PATH. The 0.70.0 executable refuses `ahub upgrade` and full `ahub setup`. Update the executable with `asuite update ahub`. See [compiled CLI assets](operations.md#compiled-cli-assets) for its limits. The npm package remains available.
 
 Upgrade the hub before the global CLI and plugin if the configured conductor will list releases or run an exact release or goal instruction: a 0.69.0 daemon refuses them from the conductor, as before. Rolling back to 0.69.0 keeps the board readable. The upgraded daemon converts the usage roll-up's `rollup_seen` table in slices, and 0.69.0 reads and writes either layout. 0.69.0 refuses a project runtime selection that names the standalone executable, so a project started with that executable cannot be rolled back to 0.69.0 in place. A rollback also restores two 0.69.0 review rules. An AREV approval again counts as the GitHub one after the PR's merge base moves, so check the reviewed merge base yourself. An approved AREV record with unresolved findings from earlier heads again returns the task to its owner as changes requested.
 

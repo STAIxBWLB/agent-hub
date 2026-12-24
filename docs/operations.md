@@ -2600,7 +2600,23 @@ available, preview `ahub reset --all` from the project. Confirming that reset
 archives the project state, including its runtime selection. Run `ahub up`
 with a verified release after the reset to create a fresh selection. Managed terminal restore,
 source-only version preflight and conductor recovery remain on the npm
-recovery path. Manage compiled upgrades with `asuite update ahub`.
+recovery path.
+
+`asuite update ahub` updates the executable. To move a project to 0.70.0
+with the compiled 0.70.0 CLI, run this in the project directory.
+
+```sh
+bun x --package @staix/agent-hub@0.70.0 ahub upgrade --to 0.70.0
+```
+
+Starting with the next release, the Suite executable runs `ahub upgrade`
+through Bun and the matching npm package in its own version directory.
+A stopped project's selection changes only after confirmation and the
+project stays stopped. For a package runtime matching the CLI version,
+`ahub restart` uses the same coordinator from a person's terminal.
+A recorded executable still requires the digest check above. If Bun or
+the matching package is missing, install Bun and use the npm command
+printed by the CLI. A standalone download has no Suite coordinator.
 
 The compiled CLI runs `ahub check-path --hook` in the executable.
 `ahub check-path --compile` exits 1 because there is no separate hook program

@@ -1,6 +1,12 @@
+import { strict as assert } from "node:assert";
+import { VERSION } from "../src/version.ts";
+import { packageDigest, preserveRuntimePackage, stageCurrentRuntime } from "../src/cli/recovery-package.ts";
+import { Registry } from "../src/hub/registry.ts";
+import { recordProjectRuntime, readProjectRuntime } from "../src/hub/project-runtime.ts";
+import { projectRuntimeFile } from "../src/hub/project-runtime-state.ts";
 import { spawn } from "node:child_process";
 import { text } from "node:stream/consumers";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -281,16 +287,7 @@ async function fixture(dir: string, cli: string[], compiled: boolean, compiledCa
       const retained = inventory.entries.find(entry => entry.path === plan.sourceRoot);
       if (!inventory.complete || retained?.kind !== "capture" || retained.removable || !retained.referencedBy.includes("project " + project))
         throw new Error("release inventory did not protect the running compiled project: " + (inventory.cause ?? "retained executable not reported"));
-      const operation = JSON.parse(check(["restart", "--yes", "--json"]).out);
-      const until = Date.now() + 30_000;
-      let progress: { phase?: string; error?: string } = {};
-      while (Date.now() < until) {
-        progress = JSON.parse(check(["recovery", "status", operation.id, "--json"]).out);
-        if (["completed", "blocked", "cancelled"].includes(progress.phase ?? "")) break;
-        Bun.sleepSync(200);
-      }
-      if (progress.phase !== "completed")
-        throw new Error(`compiled restart did not start its retained executable: ${JSON.stringify(progress)}`);
+      restart(check);
       const restarted = JSON.parse(check(["status", "--json"]).out);
       if (restarted.instanceId === status.instanceId || restarted.mcpExecutable !== plan.sourceRoot)
         throw new Error("restart kept the former daemon instance or did not run the recorded executable");
@@ -315,8 +312,10 @@ async function fixture(dir: string, cli: string[], compiled: boolean, compiledCa
       const refused = call(["check-path", "--compile"]);
       if (refused.code !== 1 || refused.out || !refused.err.includes("this executable is already compiled") || !refused.err.includes("ahub check-path --hook"))
         throw new Error("compiled check-path --compile did not name its reason and remedy");
-      const upgrade = call(["upgrade", "--dry-run"]);
-      if (upgrade.code !== 1 || upgrade.out || !upgrade.err.includes("compiled") || !upgrade.err.includes("asuite"))
+      mkdirSync(join(dir, "bin-with-bun"));
+      symlinkSync(process.execPath, join(dir, "bin-with-bun/bun"));
+      const upgrade = call(["upgrade", "--dry-run"], undefined, { PATH: join(dir, "bin-with-bun") });
+      if (upgrade.code !== 1 || upgrade.out || !upgrade.err.includes("no trusted matching Suite npm coordinator") || !upgrade.err.includes("asuite update ahub") || !upgrade.err.includes("bun x --package @staix/agent-hub@"))
         throw new Error("compiled upgrade did not name its reason and remedy");
       const setup = call(["setup", "--yes"]);
       if (setup.code !== 1 || setup.out || !setup.err.includes("package tree") || !setup.err.includes("npm CLI"))
@@ -344,6 +343,19 @@ async function fixture(dir: string, cli: string[], compiled: boolean, compiledCa
   return result;
 }
 
+function restart(check: (args: string[]) => CliResult) {
+  const operation = JSON.parse(check(["restart", "--yes", "--json"]).out);
+  const until = Date.now() + 30_000;
+  let progress: { phase?: string; error?: string } = {};
+  while (Date.now() < until) {
+    progress = JSON.parse(check(["recovery", "status", operation.id, "--json"]).out);
+    if (["completed", "blocked", "cancelled"].includes(progress.phase ?? "")) break;
+    Bun.sleepSync(200);
+  }
+  if (progress.phase !== "completed")
+    throw new Error(`restart did not complete: ${JSON.stringify(progress)}`);
+}
+
 if (mode === "--build") build(output!);
 else {
   // The private hub directory must fit the macOS Unix-socket path limit after canonicalization.
@@ -361,6 +373,122 @@ else {
       if (!isDeepStrictEqual(aot[name], expected))
         throw new Error(`${name} differs\nJIT ${JSON.stringify(expected)}\nAOT ${JSON.stringify(aot[name])}`);
     }
+    suiteUpgrade(work, binary);
     console.log(`aot-check: ${Object.keys(jit).length} equivalent outcomes, relocated Codex MCP, compiled jcode entry for a package daemon, built-in ACP registration, host-shell supervisor and instructed IPC verified, daemon stopped and compiled-only refusals reported as documented`);
   } finally { rmSync(work, { recursive: true, force: true }); }
+}
+
+// Exercise the packaged CLI and real restart runner offline. Only registry metadata and
+// the prefilled release cache are fixtures. Use the same hoisted layout as release.yml.
+function suiteUpgrade(work: string, binary: string) {
+  const home = join(work, "u"), hub = join(home, "h"), bin = join(home, "bin"), store = join(home, "store");
+  const version = join(store, "pkgs/ahub", VERSION), pkg = "node_modules/@staix/agent-hub";
+  const executable = join(version, "compiled/ahub"), receipt = join(version, ".suite.json");
+  const integrity = "sha512-" + Buffer.alloc(64).toString("base64");
+  const env = { HOME: home, TMPDIR: home, AGENTHUB_HOME: hub, AMEM_HOME: join(home, "mem"),
+    PATH: bin + ":/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", NO_COLOR: "1" };
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(hub);
+  mkdirSync(store, { mode: 0o700 });
+  symlinkSync(process.execPath, join(bin, "bun"));
+  writeFileSync(join(bin, "npm"), `#!/bin/sh
+echo '${JSON.stringify({ version: VERSION, "dist.integrity": integrity })}'
+`, { mode: 0o755 });
+  mkdirSync(join(version, "compiled"), { recursive: true });
+  renameSync(binary, executable);
+  writeFileSync(receipt, JSON.stringify({ source: "@staix/agent-hub", version: VERSION,
+    binaries: { ahub: "compiled/ahub" }, resolved_versions: { [pkg]: VERSION } }));
+  const digest = packageDigest(root);
+  for (const install of [version, join(hub, "releases", VERSION, "registry")]) {
+    const target = join(install, pkg);
+    mkdirSync(join(install, "node_modules/@staix"), { recursive: true });
+    preserveRuntimePackage(root, target, digest);
+    renameSync(join(target, "node_modules/@staix"), join(install, "deps"));
+    for (const name of readdirSync(join(install, "deps")))
+      renameSync(join(install, "deps", name), join(install, "node_modules/@staix", name));
+    if (install !== version) writeFileSync(join(install, "verified.json"), JSON.stringify({ digest, integrity }));
+  }
+  const old = join(home, "old"), previous = "0.69.0";
+  preserveRuntimePackage(root, old, digest);
+  for (const name of ["package.json", "plugins/agent-hub/.claude-plugin/plugin.json"]) {
+    const file = join(old, name);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: previous }));
+  }
+  const db = new Registry(join(hub, "registry.db"));
+  const projects = ["two/one", "two"].map(name => {
+    const dir = join(home, name);
+    mkdirSync(join(dir, ".agenthub/state"), { recursive: true });
+    success("git init", command(["git", "init", "-q"], dir, env));
+    writeFileSync(join(dir, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: false }, inference: { enabled: false },
+      roles: { claude: ["conductor", "planner"] }, roster: { claude: true, codex: false } }));
+    const project = db.register(dir);
+    recordProjectRuntime(project, { ...stageCurrentRuntime(old, previous, hub, db), kind: "restart" }, null, db);
+    return project;
+  });
+  db.close();
+  const project = projects[0]!, other = projects[1]!;
+  const snapshot = () => projects.map(p => readFileSync(projectRuntimeFile(p), "utf8"));
+  const nested = join(project.root, "sub");
+  mkdirSync(nested);
+  const relativeCall = (cwd: string, args: string[]) => {
+    const result = command([executable, ...args], cwd, env);
+    return JSON.parse(success(args.join(" "), result).out);
+  };
+  const before = snapshot();
+  const call = (args: string[], extra = {}) => command([executable, ...args], project.root, { ...env, ...extra });
+  const check = (args: string[]) => success(args.join(" "), call(args));
+  const args = ["--project", project.id, "upgrade", "--to", VERSION, "--json"];
+  const preview = ["restart", "--dry-run", "--json"];
+  assert.match(call(preview).err, /does not record a compiled runtime/);
+  const noBun = { PATH: "/usr/bin:/bin" };
+  assert.match(call(args, noBun).err, /Bun is missing/);
+  const all = call(["upgrade", "--all-stopped", "--to", "1.2.3", "--yes"], noBun);
+  assert.equal(all.code, 1);
+  assert.ok(all.err.includes("ahub upgrade --all-stopped --to 1.2.3 --dry-run"));
+  assert.ok(!all.err.includes("--project") && !all.err.includes("--yes"));
+  assert.match(call(args, { AGENTHUB_SUITE_COORDINATOR: "1" }).err, /repeated compiled CLI delegation/);
+  assert.notEqual(call([...args, "--yes"], { AGENTHUB_PEER_ID: "claude" }).code, 0);
+  assert.notEqual(call(["--live-test", ...args, "--yes"], { AGENTHUB_PEER_ID: "codex" }).code, 0);
+  const plan = JSON.parse(check([...args, "--dry-run"]).out);
+  assert.equal(plan.rows.length, 1);
+  assert.equal(plan.rows[0].project.id, project.id);
+  assert.equal(plan.rows[0].from, previous);
+  assert.equal(plan.version, VERSION);
+  assert.deepEqual(snapshot(), before);
+  const dry = ["--to", VERSION, "--json", "--dry-run"];
+  assert.equal(relativeCall(other.root, ["upgrade", "--project", "one", ...dry]).rows[0].project.id, project.id);
+  assert.equal(relativeCall(nested, ["--project", "..", "upgrade", ...dry]).rows[0].project.id, project.id);
+  assert.deepEqual(snapshot(), before);
+  const applied = relativeCall(nested, ["upgrade", "--project", "..", "--to", VERSION, "--json", "--yes"]);
+  assert.equal(applied.results[0].id, project.id);
+  assert.equal(applied.results[0].outcome, "retargeted");
+  assert.equal(readProjectRuntime(project)?.version, VERSION);
+  assert.equal(readFileSync(projectRuntimeFile(other), "utf8"), before[1]);
+  assert.notEqual(call(["status", "--json"]).code, 0);
+  check(["up"]);
+  try {
+    const status = () => JSON.parse(check(["status", "--json"]).out);
+    const running = status(), started = snapshot();
+    assert.equal(running.version, VERSION);
+    assert.notEqual(call(preview, { AGENTHUB_PEER_ID: "claude" }).code, 0);
+    assert.match(call(["restart", "--yes", "--json"], { AGENTHUB_PEER_ID: "claude" }).err, /conductor recovery needs the npm package proof/);
+    assert.notEqual(call(["--live-test", ...preview]).code, 0);
+    renameSync(receipt, receipt + ".missing");
+    const missing = call(preview);
+    assert.match(missing.err, /no trusted matching Suite npm coordinator/);
+    assert.ok(missing.err.includes(`--project '${project.root}' restart --dry-run`));
+    assert.ok(!missing.err.includes("ahub upgrade"));
+    renameSync(receipt + ".missing", receipt);
+    const restartPlan = JSON.parse(check(preview).out);
+    const selected = relativeCall(nested, ["--project", "..", ...preview]);
+    assert.equal(selected.projects[0].source.instanceId, running.instanceId);
+    assert.deepEqual(restartPlan.blockers, []);
+    assert.equal(restartPlan.projects[0].source.instanceId, running.instanceId);
+    assert.deepEqual(snapshot(), started);
+    restart(check);
+    const after = status();
+    assert.equal(after.version, VERSION);
+    assert.notEqual(after.instanceId, running.instanceId);
+  } finally { check(["down"]); }
+  console.log(`aot-check: Suite package selection ${previous} to ${VERSION}, compiled up and package restart passed`);
 }
