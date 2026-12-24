@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { AGENT_MEM_VERSION, MEMORY_PROFILE_UNAVAILABLE, MEMORY_REALM_NOT_ADMITTE
 import { VERSION } from "../src/version.ts";
 import { evaluateMemoryProfileCheck } from "../src/hub/memory-profile-check.ts";
 
-test("#2157: a same-epoch writer renewal can invalidate a live binding while the selector stays current", async () => {
+test("#2157: a same-epoch writer renewal keeps a live binding ready, and a real shard-seal failure still invalidates it", async () => {
   // Only the installed package's test seam can stop synchronously inside a real renewal.
   const src = dirname(fileURLToPath(import.meta.resolve("@staix/agent-mem")));
   const { activatePublicPruneView } = await import(join(src, "memory/public-prune-activation.ts"));
@@ -76,17 +76,27 @@ test("#2157: a same-epoch writer renewal can invalidate a live binding while the
         renewalCheckpoint: (stage: string) => { if (["intent-started", "intent-published", "intent-cleared"].includes(stage)) sample(stage); },
       });
       expect(renewed).toMatchObject({ renewed: true, epochHash: binding.profile.placementHead, sequence: 1 });
-      // The v3 selector remains readable. Only the writer-dependent shard check fails during staging and publication.
+      // The v3 selector remains readable and the writer inventory still reads staging, then pending. Since agent-mem 0.61.0 (agent-mem#876)
+      // sealed profile checks stay available during a same-epoch renewal, so the shard check and the live binding stay ok and ready.
       expect(samples).toEqual([
         ["lock", true, "ok", "ok", "ok", "ready"],
-        ["intent-started", true, "ok", "staging", "RealmExtensionFormatError", "unavailable"],
-        ["intent-published", true, "ok", "pending", "RealmExtensionFormatError", "unavailable"],
-        ["intent-cleared", true, "ok", "ok", "ok", "unavailable"],
+        ["intent-started", true, "ok", "staging", "ok", "ready"],
+        ["intent-published", true, "ok", "pending", "ok", "ready"],
+        ["intent-cleared", true, "ok", "ok", "ok", "ready"],
       ]);
       expect(selectedMemoryProfile()).toEqual(selected);
-      expect(locked).toMatchObject({ diagnosis: "unknown", ready: false });
+      expect(locked).toMatchObject({ ready: true, memoryProfile: { state: "ready" } });
+      expect(binding.status(store).state).toBe("ready");
+      expect(() => binding.assertCurrent()).not.toThrow();
       expect(before).toMatchObject({ diagnosis: "unopenable", quiesced: true });
       expect(after).toMatchObject({ diagnosis: "missing-handle", quiesced: true });
+      expect(check(binding.status(store))).toMatchObject({ ready: true });
+      // A real cause still invalidates the binding: the shard seal goes unreadable for a moment, then is restored.
+      const seal = join(memoryDir, "shards.json"), sealed = readFileSync(seal);
+      rmSync(seal);
+      try { binding.assertCurrent(); } catch { /* The sticky state is read below. */ }
+      writeFileSync(seal, sealed, { mode: 0o600 });
+      expect(binding.status(store).state).toBe("unavailable");
       expect(check(binding.status(store))).toMatchObject({ diagnosis: "invalidated", ready: false });
       expect(() => binding.assertCurrent()).toThrow(MEMORY_PROFILE_UNAVAILABLE);
     } finally { store.close(); }
