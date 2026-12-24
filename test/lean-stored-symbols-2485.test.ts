@@ -98,4 +98,6 @@ test("a private task starts no alean read and stores nothing", async () => {
 test("the daemon passes the staged flag only on the storage path", () => {
   const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8");
   expect(source).toContain("leanReview.lookup(task, root, brief, staged)");
+  // The memory candidates are read for the head a done is about to store, so they take the staged rule too.
+  expect(source).toContain("tasks.memorySymbolCandidates(task, true)");
 });

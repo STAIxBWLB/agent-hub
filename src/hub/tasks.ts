@@ -7666,10 +7666,10 @@ export class Tasks {
     return !!repository && repository.key === this.repositories.project.key && !this.repositories.mismatch(task.refs, task.plan);
   }
 
-  /** Read-only host input for exists verification; private/foreign/stale observations supply nothing. */
-  memorySymbolCandidates(task: Task): string[] | undefined {
+  /** Read-only host input for exists verification; private/foreign/stale observations supply nothing. `staged` is for prepareReviewBrief, which is handed the head a done is about to store while the board still holds the previous one. */
+  memorySymbolCandidates(task: Task, staged = false): string[] | undefined {
     if (this.isPii(task) || !this.d.store) return undefined;
-    const observed = this.observedCodeSymbols(task);
+    const observed = this.observedCodeSymbols(task, staged);
     return observed?.state === "known" ? observed.symbols.map(symbol => symbol.id) : undefined;
   }
 

@@ -2081,7 +2081,7 @@ export async function startDaemon(opts: DaemonOptions) {
         const observed = policy.lean ? { state: "unknown" } as const : await codeFacts.changedSymbols(root, brief.mergeBase, brief.head);
         if (current && !current()) return;
         reviewSymbols.set(key, observed);
-        const candidates = tasks.memorySymbolCandidates(task);
+        const candidates = tasks.memorySymbolCandidates(task, true);
         if (memoryStore && candidates && !tasks.isPii(board.get(task.id) ?? task)) {
           const nodes = await resolveMemorySymbolNodes(candidates,
             { cwd: root, project: memoryProject, repo: memoryRepo, deny: config.local.deny, allowed: tasks.publicMetadataText },
