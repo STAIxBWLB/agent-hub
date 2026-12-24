@@ -128,3 +128,25 @@ test("a missing, refused or transport-failed control reply is a problem, a delib
   expect(replyProblem({ ok: false, error: "no such delivery" }, true)).toBeUndefined();
   expect(replyProblem({ ok: true })).toBeUndefined();
 });
+
+test("an event just under 90% fails even though its rounded value reads 0.9", () => {
+  const result = checkReport(report([stall("edge", [iv("a", 1000, 1899.96)]), stall("ok", [iv("a", 1000, 2000)])]));
+  expect(result.events.find(row => row.id === "edge")?.coverage).toBe(0.9);
+  expect(result.status).toBe("fail");
+  expect(result.failing.map(row => row.id)).toEqual(["edge"]);
+});
+
+test("a stall with no emitted loop-delay line has no names and scores zero", () => {
+  const row = eventCoverage(stall("silent", [iv("a", 1000, 2000)], { names: [] }));
+  expect(row.coveredMs).toBe(0);
+  expect(checkReport(report([stall("silent", [iv("a", 1000, 2000)], { names: [] })])).status).toBe("fail");
+});
+
+test("the cell bound aborts the cell and waits for its cleanup, and a late call never starts a burst", () => {
+  const source = readFileSync(new URL("../scripts/benchmarks/loop-stalls-2287.ts", import.meta.url), "utf8");
+  expect(source).not.toContain("bounded(runCell(");
+  expect(source).toContain("timer = setTimeout(() => { timedOut = true; own.abort(); }, CELL_MAX_MS)");
+  expect(source).toContain("signal.addEventListener(\"abort\", killOnAbort");
+  expect(source).toContain("notBefore");
+  expect(source).toContain("emitted.push(");
+});

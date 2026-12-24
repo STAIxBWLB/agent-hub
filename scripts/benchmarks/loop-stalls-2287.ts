@@ -20,7 +20,7 @@ export interface Interval { name: string; start: number; end: number; async?: bo
 /** One logged stall: the probe's expected and actual tick on the same clock, and the span names the log line carried. */
 export interface StallEvent { id: string; expected: number; actual: number; names: string[]; intervals: Interval[]; truncated?: boolean }
 export interface SiteShare { name: string; ms: number; share: number }
-export interface EventCoverage { id: string; delayMs: number; coveredMs: number; coverage: number; sites: SiteShare[]; residualMs: number; ambiguousMs: number; reason?: string }
+export interface EventCoverage { id: string; delayMs: number; coveredMs: number; coverage: number; /** The unrounded covered/delay ratio. The verdict reads this, never the rounded display value. */ exact: number; sites: SiteShare[]; residualMs: number; ambiguousMs: number; reason?: string }
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
@@ -37,7 +37,7 @@ function eligible(event: StallEvent): Interval[] {
 export function eventCoverage(event: StallEvent): EventCoverage {
   const delay = event.actual - event.expected;
   if (!finite(event.expected) || !finite(event.actual) || delay <= 0) {
-    return { id: event.id, delayMs: 0, coveredMs: 0, coverage: 0, sites: [], residualMs: 0, ambiguousMs: 0, reason: "clock mismatch" };
+    return { id: event.id, delayMs: 0, coveredMs: 0, coverage: 0, exact: 0, sites: [], residualMs: 0, ambiguousMs: 0, reason: "clock mismatch" };
   }
   const clipped = eligible(event).map(row => ({ ...row, start: Math.max(row.start, event.expected), end: Math.min(row.end, event.actual), depth: row.depth ?? 0 })).filter(row => row.end > row.start);
   const points = [...new Set([event.expected, event.actual, ...clipped.flatMap(row => [row.start, row.end])])].sort((a, b) => a - b);
@@ -54,7 +54,7 @@ export function eventCoverage(event: StallEvent): EventCoverage {
     else ambiguous += width;
   }
   const sites = [...totals].map(([name, ms]) => ({ name, ms: round(ms), share: round(ms / delay, 4) })).sort((a, b) => b.ms - a.ms);
-  return { id: event.id, delayMs: round(delay), coveredMs: round(covered), coverage: round(covered / delay, 4), sites, residualMs: round(delay - covered), ambiguousMs: round(ambiguous) };
+  return { id: event.id, delayMs: round(delay), coveredMs: round(covered), coverage: round(covered / delay, 4), exact: covered / delay, sites, residualMs: round(delay - covered), ambiguousMs: round(ambiguous) };
 }
 
 export interface CoverageReport {
@@ -96,10 +96,10 @@ export function checkReport(report: unknown): CheckResult {
   if (truncated.length) reasons.push(`${truncated.length} truncated event(s)`);
   const mismatched = rows.filter(row => row.reason);
   if (mismatched.length) reasons.push(`${mismatched.length} clock-mismatched event(s)`);
-  const coverages = rows.map(row => row.coverage).sort((a, b) => a - b);
-  const failing = rows.filter(row => row.coverage < MIN_COVERAGE);
+  const coverages = rows.map(row => row.exact).sort((a, b) => a - b);
+  const failing = rows.filter(row => row.exact < MIN_COVERAGE);
   const at = (p: number) => coverages[Math.min(coverages.length - 1, Math.max(0, Math.ceil(coverages.length * p) - 1))]!;
-  const result: CheckResult = { status: "pass", minimum: coverages[0]!, mean: round(coverages.reduce((a, b) => a + b, 0) / coverages.length, 4), distribution: { min: coverages[0]!, p50: at(0.5), p90: at(0.9) }, failing, reasons, events: rows };
+  const result: CheckResult = { status: "pass", minimum: round(coverages[0]!, 4), mean: round(coverages.reduce((a, b) => a + b, 0) / coverages.length, 4), distribution: { min: round(coverages[0]!, 4), p50: round(at(0.5), 4), p90: round(at(0.9), 4) }, failing, reasons, events: rows };
   if (failing.length) result.status = "fail";
   else if (reasons.length) result.status = "incomplete";
   return result;
@@ -310,10 +310,23 @@ async function runChild(): Promise<void> {
   const { ControlWriteTelemetry } = await import("../../src/hub/control-write-trace.ts");
   let captured: InstanceType<typeof ControlWriteTelemetry> | undefined;
   const realStart = ControlWriteTelemetry.prototype.start;
-  ControlWriteTelemetry.prototype.start = function (this: InstanceType<typeof ControlWriteTelemetry>) { captured = this; return realStart.call(this); };
+  ControlWriteTelemetry.prototype.start = function (this: InstanceType<typeof ControlWriteTelemetry>) {
+    captured = this;
+    const options = (this as unknown as { options: { emit: (line: string) => void } }).options, write = options.emit;
+    options.emit = (line: string) => {
+      try {
+        const row = JSON.parse(line) as { type?: string; spans?: { kind?: string; phase?: string }[] };
+        if (row.type === "control_write_loop_delay") emitted.push({ at: performance.now(), names: [...new Set((row.spans ?? []).map(span => `${span.kind}:${span.phase}`))] });
+      } catch { /* an unparsable line is the daemon's own concern */ }
+      return write(line);
+    };
+    return realStart.call(this);
+  };
   // The probe mirrors ControlWriteTelemetry.sample on the same performance.now() origin and keeps its raw intervals. It starts before the daemon so the startup window is observed, not assumed empty.
   const telemetry = () => captured as unknown as { recent?: { kind: string; phase: string; startedAt: number; endedAt?: number; async: boolean }[] } | undefined;
   const stalls: StallRow[] = [];
+  // The loop-delay lines the daemon itself emitted, with the span names each carried and the moment it was written.
+  const emitted: { at: number; names: string[] }[] = [];
   let expected = performance.now() + 100, window = "startup", totalTicks = 0;
   const probe = setInterval(() => {
     const now = performance.now(), delay = now - expected;
@@ -321,7 +334,7 @@ async function runChild(): Promise<void> {
     if (delay >= STALL_FLOOR_MS) {
       const recent = (telemetry()?.recent ?? []).filter(row => !row.async && row.endedAt !== undefined && row.endedAt >= expected && row.startedAt < now);
       const intervals = recent.map(row => ({ name: `${row.kind}:${row.phase}`, start: row.startedAt, end: row.endedAt!, async: false }));
-      stalls.push({ id: `${window}#${stalls.length}`, expected, actual: now, names: [...new Set(intervals.map(row => row.name))], intervals });
+      stalls.push({ id: `${window}#${stalls.length}`, expected, actual: now, names: [], intervals });
     }
     expected = now + 100;
   }, 100);
@@ -358,6 +371,13 @@ async function runChild(): Promise<void> {
       reply({ ok: 1 });
     } else if (op === "dump") {
       const rows = [...counts].map(([key, calls]) => { const [fn, at, dir] = key.split("\t"); return { fn, site: at, dir, calls }; }).sort((a, b) => b.calls - a.calls).slice(0, 60);
+      // Score what the daemon logged: each stall takes the span names of the nearest unused emitted loop-delay line written within one probe period of it. A stall with no such line has no names, so it scores 0 and counts as unlogged.
+      const used = new Set<number>();
+      for (const stall of stalls) {
+        let best = -1;
+        emitted.forEach((row, index) => { if (!used.has(index) && row.at >= stall.expected && row.at <= stall.actual + 150 && (best < 0 || Math.abs(row.at - stall.actual) < Math.abs(emitted[best]!.at - stall.actual))) best = index; });
+        if (best >= 0) { used.add(best); stall.names = emitted[best]!.names; }
+      }
       reply({ stalls, totalTicks, calls: rows, status: captured?.status() ?? {} });
     } else if (op === "reset") { counts.clear(); reply({ ok: 1 }); }
     else reply({ ok: 0 });
@@ -414,6 +434,9 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
     let signature: string | undefined;
     const owned = () => active && child.exitCode === null && child.signalCode === null && (signature === undefined || processLiveness(pid, signature) === "live");
     let client: Awaited<ReturnType<typeof ControlClient.connect>> | undefined;
+    // An abort (interrupt or the cell bound) ends the child at once, so every pending read fails fast and the cleanup below can run before the next cell.
+    const killOnAbort = () => { if (owned()) { try { child.kill("SIGKILL"); } catch { /* the exit event confirms termination */ } } };
+    signal.addEventListener("abort", killOnAbort, { once: true });
     try {
       child.stderr.on("data", (chunk: Buffer) => { stderrTail = (stderrTail + chunk.toString("utf8")).slice(-160); });
       child.stdin.on("error", () => child.stdin.destroy());
@@ -463,12 +486,16 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
           else await timed({ t: "status" });
         });
       }
-      // The schedule is fixed to wall-clock offsets: a delayed request never compresses the next into a burst.
+      // Each call keeps its wall-clock slot, and a late call never makes the next one catch up: the next waits for the later of its own slot and one full slot after the late call ended.
+      const slot = cell.activeMs / plan.length;
+      let notBefore = activeStart;
       for (let i = 0; i < plan.length; i++) {
-        const due = activeStart + (cell.activeMs * i) / plan.length, wait = due - performance.now();
+        const due = Math.max(activeStart + slot * i, notBefore), wait = due - performance.now();
         if (wait > 0) await new Promise<void>(done => setTimeout(done, wait));
         signal.throwIfAborted();
         await plan[i]!();
+        // Only a call that ran past its successor's slot delays it, by one full slot after the late call ended.
+        notBefore = performance.now() > activeStart + slot * (i + 1) ? performance.now() + slot : 0;
       }
       const rest = activeStart + cell.activeMs - performance.now();
       if (rest > 0) await new Promise<void>(done => setTimeout(done, rest));
@@ -487,6 +514,7 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
       if (await bounded(exited, 60_000, "shutdown") !== 0) throw new Error("daemon shutdown");
       out.ok = true;
     } finally {
+      signal.removeEventListener("abort", killOnAbort);
       client?.close();
       if (active && !child.stdin.writableEnded) child.stdin.end();
       for (const stop of ["SIGTERM", "SIGKILL"] as const) {
@@ -559,11 +587,17 @@ async function runMatrix(args: Args): Promise<unknown> {
         const ordered = repeat % 2 ? pair : [...pair].reverse();
         for (const counted of ordered) {
           if (performance.now() - begin > TOTAL_MAX_MS) { incomplete = "total time bound reached"; break; }
-          const r = await bounded(runCell({ ...cell, counted }, repeat, results.length, controller.signal), CELL_MAX_MS, `cell ${cell.label}`).catch(error => {
+          // The cell bound aborts the cell and waits for its own cleanup (child stopped, scratch removed) before anything else runs.
+          const own = new AbortController(), forward = () => own.abort();
+          controller.signal.addEventListener("abort", forward, { once: true });
+          let timedOut = false;
+          const timer = setTimeout(() => { timedOut = true; own.abort(); }, CELL_MAX_MS);
+          const r = await runCell({ ...cell, counted }, repeat, results.length, own.signal).catch(error => {
             if (error instanceof CleanupFailed) throw error;
-            incomplete = "cell bound or failure";
+            incomplete = `cell ${cell.label} ${timedOut ? "timed out" : "failed"}`;
             return undefined;
-          });
+          }).finally(() => { clearTimeout(timer); controller.signal.removeEventListener("abort", forward); });
+          if (r && timedOut && !r.ok) r.reason = `cell bound reached: ${r.reason ?? "aborted"}`.slice(0, 400);
           if (r) { results.push(r); if (!r.ok) incomplete = failedCellNote(r); }
           if (incomplete) break;
         }
