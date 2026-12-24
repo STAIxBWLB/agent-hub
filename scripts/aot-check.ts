@@ -552,12 +552,15 @@ esac
   assert.ok(doctor().some(row => row.level === "warn" && row.detail.includes("run ahub setup")));
   assert.equal(readFileSync(state, "utf8"), listing(previous));
   // Inherit a real terminal through the compiled parent. Only the synthetic profile is selected.
-  let output = "", prompted = false;
+  let output = "", prompted = false, answered = -1;
   const child = Bun.spawn([executable, "--project", "..", "setup", "--agents", "none"], {
     cwd: join(project, "sub"), env: isolated, terminal: {
       data(terminal, bytes) {
         output += new TextDecoder().decode(bytes);
-        if (output.endsWith("[y/N] ")) {
+        // Readline can append a cursor-position sequence in the same chunk or the next one.
+        const prompt = output.lastIndexOf("[y/N] ");
+        if (prompt > answered) {
+          answered = prompt;
           if (output.includes("Install the hub plugin and project-neutral hook")) prompted = true;
           terminal.write("y\n");
         }
