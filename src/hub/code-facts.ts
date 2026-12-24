@@ -171,12 +171,13 @@ export class CodeFacts {
     });
   }
   private tree(repo:string,head:string):{cwd:string;close:()=>void} {
-    const inventory=this.value(repo,["ls-tree","-rz","--full-tree",head]);
+    const inventory=this.value(repo,["ls-tree","-rlz","--full-tree",head]);
     const entries=inventory ? inventory.split("\0").filter(Boolean).map(line=>{
-      const m=/^(100644|100755) blob ([a-f0-9]{40})\t([\s\S]+)$/.exec(line);if(!m || !pathName(m[3]))throw Error();return {mode:m[1]!,oid:m[2]!,name:m[3]!};
+      const m=/^(100644|100755) blob ([a-f0-9]{40}) +(\d+)\t([\s\S]+)$/.exec(line);if(!m || !pathName(m[4]))throw Error();return {mode:m[1]!,oid:m[2]!,size:Number(m[3]),name:m[4]!};
     }):[];
     // ponytail: regular-file trees only, <=4096 entries/32 MiB/4 MiB per file. Symlink/gitlink trees stay unknown; a verified materializer is the upgrade.
-    if(entries.length>MAX_FILES)throw Error("tree too large");
+    // Sizes come with the listing, so an oversized tree is named before any object is read.
+    if(entries.length>MAX_FILES || entries.some(e=>e.size>4*1024*1024) || entries.reduce((sum,e)=>sum+e.size,0)>MAX_TREE_BYTES)throw Error("tree too large");
     // Always materialize: tracked-clean owner trees can still contain untracked or ignored analysis inputs.
     const parent=mkdtempSync(join(tmpdir(),"ahub-code-facts-")),cwd=join(parent,"tree");let registered=false;
     const close=()=>{
