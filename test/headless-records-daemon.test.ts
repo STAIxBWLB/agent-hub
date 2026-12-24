@@ -9,6 +9,7 @@ import { preferRecordItems, type RecordBriefSnapshot } from "../src/memory/brief
 import { GeneratedNoteRegistry } from "../src/memory/record-provenance.ts";
 import { recallFor } from "../src/memory/recall.ts";
 import type { MemoryClient } from "../src/memory/client.ts";
+import { ControlWriteTelemetry } from "../src/hub/control-write-trace.ts";
 import { RecordCapture } from "../src/memory/records.ts";
 import { isInvocationKind, newEnvelope, remoteEnvelope, type Envelope } from "../src/hub/envelope.ts";
 import { BasePeer, type PeerAdapter } from "../src/hub/peers.ts";
@@ -39,7 +40,7 @@ function fixture(policy: "enabled" | "disabled" | "production" | "throw" = "enab
   const logs: string[] = [];
   const generatedRecordNotes = new GeneratedNoteRegistry();
   const binding = { home: memoryDir, assertCurrent() {} };
-  const state = { config: { memory: { enabled: true }, local: { deny: [] }, pii: { paths: [] as string[] } }, stopping: false, configRevision: 0,
+  const state = { controlWriteTelemetry: new ControlWriteTelemetry({ emit: () => {} }), config: { memory: { enabled: true }, local: { deny: [] }, pii: { paths: [] as string[] } }, stopping: false, configRevision: 0,
     opts: { cwd, ...(policy === "production" ? {} : { effectiveRecordPolicy: () => { reads++; if (policy === "throw") throw Error("closed fixture policy failure"); return { enabled: policy === "enabled", version }; } }) },
     bus, turns, captureBinding: binding, memoryProblem: undefined, memoryProject: "synthetic-project", memoryProjectFor: () => "synthetic-project",
     memorySyncPolicyVersion: () => profile, recoveryActive: () => recovery, membershipAllowed: () => true, frontendProxyState: () => attached ? { present: true, port: { attached: true } } : { present: false },
@@ -48,7 +49,7 @@ function fixture(policy: "enabled" | "disabled" | "production" | "throw" = "enab
     tasks: { publicMetadataText: (text: string) => !text.includes("PRIVATE_CANARY") }, looksSecret: (text: string) => text.includes("SECRET_CANARY"),
     isDenied: (path: string) => path.startsWith("private/"), matchesPolicy: (_cwd: string, _path: string, _paths: string[], _includeParents = false) => false, log: (text: string) => logs.push(text), RecordCapture, CaptureStore, configuredPolicy, recordsEnabled, generatedRecordNotes, preferRecordItems, Buffer, resolve, sanitize: (text: string) => text, corpusBriefAllowed: () => true,
   };
-  const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8"), start = source.indexOf("  const recordOwners ="), end = source.indexOf("  // Hoisted for the Tasks ports above", start);
+  const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8"), start = source.indexOf("  const recordOwners ="), end = source.indexOf("  // #878: what each peer is doing.", start);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   const script = new Bun.Transpiler({ loader: "ts" }).transformSync(source.slice(start, end) + "\nglobalThis.records = {bind:bindRecordOwner, inputs:recordInputs, close:closeRecordFrame, read:readRecordSnapshot, steer:noteRecordSteered, project:projectRecordRecall, version:recordReadVersion};");
   runInNewContext(script, state);
@@ -363,4 +364,24 @@ test("fresh policy guards cover legacy-only private text even while all returned
   expect(snapshot?.current?.()).toBe(true); // Record row text did not change and remains public.
   expect(snapshot?.current?.(legacy)).toBe(false); expect(projected?.current?.()).toBe(false);
   expect(f.logs).toEqual(logs); expect(f.logs.join("\n")).not.toContain(legacy);
+});
+
+test("the capture span uses the late peer privacy guard and never records answer text", () => {
+  for (const changed of [false, true]) {
+    const f = fixture(), lines: string[] = [];
+    let clock = 0;
+    const telemetry = new ControlWriteTelemetry({ now: () => clock, emit: line => lines.push(line) });
+    f.state.controlWriteTelemetry = telemetry;
+    expect(f.owner.recordInstruction?.()).toBe(RECORD_INSTRUCTION);
+    f.state.captureBinding.assertCurrent = () => { clock = 500; };
+    telemetry.start();
+    try {
+      f.finish(record);
+      if (changed) f.private();
+      telemetry.sample();
+      expect(f.rows()).toHaveLength(1);
+      expect(lines.join("")).not.toContain("synthetic");
+      expect(lines.some(line => line.includes("record-capture"))).toBe(!changed);
+    } finally { telemetry.stop(); }
+  }
 });

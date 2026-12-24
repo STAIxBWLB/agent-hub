@@ -2624,7 +2624,9 @@ export async function startDaemon(opts: DaemonOptions) {
   bus.onFinalAnswer = (peer, raw, input) => {
     const frame = recordFrames.get(peer);
     if (!frame || !recordOwnerEligible(frame.owner) || turns.get(peer) !== frame.turn || !recordInputAllowed(peer, input.out) || !recordInputAllowed(peer, input.originals)) return;
-    frame.capture.finish(raw);
+    const finish = () => { frame.capture.finish(raw); };
+    if (controlWriteTelemetry) controlWriteTelemetry.observe("record-capture", controlWritePrivacyGuard(true, true, peer), finish);
+    else finish();
   };
   bus.onFinalAnswerBytes = (peer, counts) => { const owner = bus.peers.get(peer); if (owner && recordOwnerEligible(owner)) log(`records forwarded before=${counts.before} after=${counts.after}`); };
 
