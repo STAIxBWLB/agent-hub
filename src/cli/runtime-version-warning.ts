@@ -33,10 +33,10 @@ export function runtimeVersionWarnings(daemonVersion: unknown, cliVersion: unkno
     if (cliOlder) rows.push({ section: "Hub", level: "warn", name: "CLI versus daemon",
       detail: `running daemon ${running} is newer than this CLI ${cli}; update separately: ${globalCliUpdateStep(running, { ...install, globalFlag: "--global" })}` });
   } catch { unknown("CLI versus daemon", "CLI and daemon versions could not be compared"); }
-  if (!plugin) unknown("plugin versus daemon", `installed plugin version unavailable; run ${repair ?? setupRepair()} with an updated CLI to inspect it`);
+  if (!plugin) unknown("plugin versus daemon", `installed plugin version unavailable; run ${repair ?? setupRepair(running)} with an updated CLI to inspect it`);
   else try {
     if (Bun.semver.order(plugin, running) < 0) rows.push({ section: "Hub", level: "warn", name: "plugin versus daemon",
-      detail: `running daemon ${running} is newer than installed plugin ${plugin}; run ${repair ?? setupRepair()}${cliOlder ? " after the CLI update" : " with a CLI at least as new as the daemon"}` });
+      detail: `running daemon ${running} is newer than installed plugin ${plugin}; run ${repair ?? setupRepair(running)}${cliOlder ? " after the CLI update" : " with a CLI at least as new as the daemon"}` });
   } catch { unknown("plugin versus daemon", "plugin and daemon versions could not be compared"); }
   return rows;
 }
@@ -59,8 +59,8 @@ export function globalUpdateAfterUpgrade(target: unknown, cli: unknown, plugin: 
   return [
     "ahub upgrade does not update the global CLI or the shared Claude plugin.",
     cliOlder
-      ? `${handedOver ? "The CLI that started this upgrade is older than the daemon this upgrade installs" : "The global CLI is older than the daemon this upgrade installs"} (${running}): ${globalCliUpdateStep(running, install)} and then \`${setupRepair()}\` yourself.`
-      : `The installed plugin is older than the daemon this upgrade installs (${running}): run \`${setupRepair()}\` yourself.`,
+      ? `${handedOver ? "The CLI that started this upgrade is older than the daemon this upgrade installs" : "The global CLI is older than the daemon this upgrade installs"} (${running}): ${globalCliUpdateStep(running, install)} and then \`${setupRepair(running)}\` yourself.`
+      : `The installed plugin is older than the daemon this upgrade installs (${running}): run \`${setupRepair(running)}\` yourself.`,
   ];
 }
 

@@ -10,7 +10,9 @@ test("npm setup stays direct and an untrusted compiled tree gives a versioned re
   try {
     const binary = join(home, "ahub");
     expect(setupRepair()).toBe("ahub setup");
-    expect(setupRepair(binary)).toBe(`bun x --package @staix/agent-hub@${VERSION} ahub setup`);
+    expect(setupRepair(undefined, binary)).toBe(`bun x --package @staix/agent-hub@${VERSION} ahub setup`);
+    expect(setupRepair("0.1.0", binary)).toBe(`bun x --package @staix/agent-hub@${VERSION} ahub setup`);
+    expect(setupRepair("1.2.3; echo bad", binary)).toBe(`bun x --package @staix/agent-hub@${VERSION} ahub setup`);
     await expect(delegateUpgrade(binary, ["setup", "--yes"], home)).rejects.toThrow("no trusted matching");
     expect(readdirSync(home)).toEqual([]);
   } finally { rmSync(home, { recursive: true, force: true }); }

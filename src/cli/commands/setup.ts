@@ -91,7 +91,7 @@ export async function run(context: CommandContext) {
       try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2), context.invokedFrom)); }
       catch (error) {
         // refusal:by-design world-action: install Bun before using the versioned npm command below.
-        return fail(`${(error as Error).message}. Full setup needs the npm CLI package tree. asuite sync only places Suite-managed registrations and does not install the Claude plugin. With Bun installed, run: ${npmSetup}`);
+        return fail(`${(error as Error).message}. Full setup needs the npm CLI package tree. asuite sync only places Suite-managed registrations and does not install the Claude plugin. With Bun installed, run: ${npmSetup()}`);
       }
     }
     if (research !== undefined && (liveTest || delegatedPeer || recoveryLauncherCurrent)) fail("the machine research default requires the person's own ahub setup; nothing was written");

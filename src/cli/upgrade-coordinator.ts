@@ -4,7 +4,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { realPath } from "../hub/project.ts";
 import { readProjectRuntime } from "../hub/project-runtime-state.ts";
 import { registeredProjects } from "../hub/registry.ts";
-import { VERSION } from "../version.ts";
+import { displayVersion, VERSION } from "../version.ts";
 import { verifyPackage } from "./recovery-package.ts";
 import { bunCommand, isCompiledCli } from "./self-command.ts";
 
@@ -35,10 +35,14 @@ export function resolveCoordinator(executable: string): string | undefined {
   } catch { return; }
 }
 
-export const npmSetup = `bun x --package @staix/agent-hub@${VERSION} ahub setup`;
+export function npmSetup(daemonVersion?: unknown): string {
+  const running = displayVersion(daemonVersion);
+  const target = running && Bun.semver.order(running, VERSION) > 0 ? running : VERSION;
+  return `bun x --package @staix/agent-hub@${target} ahub setup`;
+}
 
-export function setupRepair(executable = isCompiledCli ? process.execPath : undefined): string {
-  if (executable && (!bunCommand() || process.env.AGENTHUB_SUITE_COORDINATOR === "1" || !resolveCoordinator(executable))) return npmSetup;
+export function setupRepair(daemonVersion?: unknown, executable = isCompiledCli ? process.execPath : undefined): string {
+  if (executable && (!bunCommand() || process.env.AGENTHUB_SUITE_COORDINATOR === "1" || !resolveCoordinator(executable))) return npmSetup(daemonVersion);
   return "ahub setup";
 }
 

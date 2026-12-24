@@ -171,7 +171,7 @@ export async function run(context: CommandContext) {
       }
       const plugins = parseList<InstalledPlugin>(spawnSync(DOCTOR_PLUGIN_PROBE.command, [...DOCTOR_PLUGIN_PROBE.argv], { encoding: "utf8" }).stdout ?? "");
       const plugin = doctorPlugin(plugins, join(cliDir, "..", ".."), daemonVersion);
-      const repair = setupRepair();
+      const repair = setupRepair(daemonVersion);
       row(plugin.state === "current", DOCTOR_PLUGIN_PROBE.name, plugin.state === "missing" ? `missing: run ${repair}` : plugin.state === "current" ? `agent-hub@agent-hub ${plugin.version}` : `agent-hub@agent-hub is stale (${plugin.why}): run ${repair}`);
       // #1622: one row for the hub's own skills, in the Claude plugin and on every other installed host; a tree the hub will not touch is a warning.
       const skillsPresent = hubSkillsPresent(plugins);
