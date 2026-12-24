@@ -10,6 +10,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Raise the `@staix/agent-mem` floor to 0.67.0 (range `>=0.67.0 <1.0.0`, lock resolves 0.67.0) with no behavior change (Refs #2483).
 - Raise the `@staix/agent-mem` floor to 0.67.0 (range `>=0.67.0 <1.0.0`, lock resolves 0.67.0) with no behavior change (Refs #2483).
 - Raise the `@staix/agent-mem` floor to 0.67.0 (range `>=0.67.0 <1.0.0`, lock resolves 0.67.0) and update the #2157 renewal test: since agent-mem 0.61.0 (agent-mem#876) sealed profile checks stay available during a same-epoch writer renewal, so the binding stays ready (Refs #2483).
+- Raise the `@staix/agent-mem` floor to 0.67.0 (range `>=0.67.0 <1.0.0`, lock resolves 0.67.0) and update the #2157 renewal test: since agent-mem 0.61.0 (agent-mem#876) sealed profile checks stay available during a same-epoch writer renewal, so the binding stays ready (Refs #2483).
+- Raise the `@staix/agent-mem` floor to 0.67.0 (range `>=0.67.0 <1.0.0`, lock resolves 0.67.0) and update the #2157 renewal test: since agent-mem 0.61.0 (agent-mem#876) sealed profile checks stay available during a same-epoch writer renewal, so the binding stays ready. Three other agent-mem contract changes reach the hub: a proven-removed declared writer root no longer refuses a sync (0.61.0, agent-mem#864), host syncs write their own `amem sync --status` records (0.61.0, agent-mem#868), and the busy-skip text names another sync or memory write (0.62.0, agent-mem#911). A legacy sync that meets a held lock returns `ok: true` with `skipped: "busy"` since 0.62.0, and the daemon and CLI already read `skipped` first. Tests updated to match (Refs #2483).
 
 ## 0.70.0
 
