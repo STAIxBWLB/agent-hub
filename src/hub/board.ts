@@ -43,6 +43,7 @@ import { BoardExperiments } from "./board-experiments.ts";
 import { BoardRoadmap } from "./board-roadmap.ts";
 import { BoardTaskUpdate } from "./board-task-update.ts";
 import { BoardStatus } from "./board-status.ts";
+import { taskPathsDigest } from "./task-paths-digest.ts";
 
 export { ALL_PLAN_KEYS, CLASSES, PLAN_KEYS, type TaskClass } from "./task-classes.ts";
 export type { SpecAck, SpecRef, SpecTaskReport } from "./specs-task.ts";
@@ -130,6 +131,9 @@ export class Board {
     const row = this.db.query("SELECT generation FROM accepted_departures WHERE peer=?").get(peer) as { generation: number } | null;
     return row?.generation ?? 0;
   }
+
+  /** Content digest of every task's path inputs to the memory sync screens (#2483). */
+  memoryPathsDigest(): string { return taskPathsDigest(this.db); }
 
   statusRevision(): number {
     return (this.db.query("SELECT revision FROM board_status_revision WHERE id=1").get() as { revision: number }).revision;

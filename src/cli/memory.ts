@@ -18,7 +18,7 @@ import { MEMORY_SYMBOL_START_BUDGET_MS } from "../hub/memory-symbols.ts";
 import { AGENT_MEMORY_RECORDING_SUBS, detectCliIdentity } from "./identity.ts";
 import { withAgentAttribution } from "./agent-attribution.ts";
 import { createStalenessProbe } from "../hub/memory-staleness.ts";
-import { looksSecret, memoryHome, memoryProjectKey, pathCandidates, readProfileJSON, resolveShardProfile, type MemoryStore } from "@staix/agent-mem";
+import { declaredRowScreen, looksSecret, memoryHome, memoryProjectKey, pathCandidates, readProfileJSON, resolveShardProfile, type MemoryStore } from "@staix/agent-mem";
 import type { SyncOptions } from "@staix/agent-mem";
 import { memoryUsage, goalUsage, rawMemoryCommand, rawGoalCommand } from "@staix/agent-mem";
 
@@ -29,6 +29,8 @@ import { currentRouting, detectSignals } from "../hub/routing.ts";
 import { loadConfig } from "../hub/config.ts";
 import { bindProfileMemory, memoryProjectFor, memoryProjectForStore, openProfileMemory, MemoryProfileBinding, MEMORY_PROFILE_UNAVAILABLE, memoryCause, type MemoryProfileReceipt, type ProfileMemoryOptions } from "../hub/memory-profile.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows, projectMemorySyncText } from "../hub/memory-sync-policy.ts";
+import { pinSyncIdentity, syncScreenIdentity } from "../hub/memory-sync-identity.ts";
+import { taskPathsDigest } from "../hub/task-paths-digest.ts";
 import { hostPlacementAttestation, memorySyncErrorText, type WriterRefusal } from "../hub/memory-sync-attestation.ts";
 import { memorySyncGuidance, memorySyncProgress, memorySyncRealmMayHavePublished, type MemorySyncProgressView } from "../hub/memory-sync-state.ts";
 
@@ -72,6 +74,25 @@ function memoryTaskPaths(cwd: string, boundProject: string, rowProject: string, 
   finally { db?.close(); }
 }
 
+/** #2483: one read-only handle on the project's board for the length of a sync, so the path digest is re-read only after a commit. */
+function boardPathsDigester(cwd: string): { digest: () => string; close: () => void } {
+  let db: Database | undefined;
+  return {
+    digest() {
+      if (!db) {
+        const file = join(stateDirFor(cwd), "hub.db");
+        let stat;
+        try { stat = lstatSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return "no board"; throw error; }
+        if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("memory sync policy input unreadable");
+        db = new Database(file, { readonly: true, create: false });
+        db.run(`PRAGMA busy_timeout = ${HUB_DB_BUSY_TIMEOUT_MS}`);
+      }
+      return taskPathsDigest(db);
+    },
+    close() { db?.close(); db = undefined; },
+  };
+}
+
 function hostSyncPolicyInputs(cwd: string, home: string, boundProject: string, profile?: MemoryProfileReceipt): { version: string; denyPaths: string[]; piiPaths: string[]; piiPatterns: string[]; routing: ReturnType<typeof currentRouting> } {
   const config = loadConfig(cwd), routing = currentRouting(cwd);
   const denyPaths = [...config.local.deny], piiPaths = [...(config.pii?.paths ?? [])], piiPatterns = [...routing.signals.pii_patterns];
@@ -101,16 +122,18 @@ function createHubMemorySyncPolicy(cwd: string, home: string, boundProject: stri
 
 /** Preserve any trusted caller's stricter sync screen and bind its epoch into the host policy stamp. */
 // used-by: test/memory-sync-cli-policy.test.ts
-export function composeMemorySyncOptions(host: Pick<SyncOptions, "screen" | "policyVersion" | "placementAttestation">, caller?: Omit<SyncOptions, "remote">, canonical = false): Omit<SyncOptions, "remote"> {
+export function composeMemorySyncOptions(host: Pick<SyncOptions, "screen" | "policyVersion" | "placementAttestation"> & { identity?: () => string }, caller?: Omit<SyncOptions, "remote">, canonical = false): Omit<SyncOptions, "remote"> {
+  const screen = (row: Record<string, unknown>): boolean => {
+    try {
+      const content = projectMemorySyncText(row, canonical);
+      return host.screen?.(content) === true && (caller?.screen ? caller.screen(content) === true : true);
+    }
+    catch { return false; }
+  };
   return {
     ...caller,
-    screen: row => {
-      try {
-        const content = projectMemorySyncText(row, canonical);
-        return host.screen?.(content) === true && (caller?.screen ? caller.screen(content) === true : true);
-      }
-      catch { return false; }
-    },
+    // #2483: the declaration goes on this final function. A caller screen has no stated identity, so it keeps the plain callback.
+    screen: host.identity && !caller?.screen ? declaredRowScreen(screen, { identity: host.identity }) : screen,
     policyVersion: () => JSON.stringify([host.policyVersion?.() ?? null, caller?.policyVersion?.() ?? null]),
     ...(host.placementAttestation ? { placementAttestation: host.placementAttestation } : {}),
   };
@@ -318,18 +341,27 @@ async function memoryCommandBody(args: string[], cwd: string, opts: { store?: Me
   const context = commandStores(opts.store, { project, ttlMs: (loadConfigSafe(cwd)?.memory.short_ttl_days ?? 14) * 24 * 3600_000,
     screen: promotionScreen(project, cwd, () => currentRouting(cwd), privatePaths, task => memoryTaskPaths(cwd, project, project, task) ?? [], () => createHubMemorySyncPolicy(cwd, policyHome, project).policy) }, cwd);
   policyHome = context.binding.home;
+  const closers: (() => void)[] = [];
   try {
     context.binding.assertCurrent();
     let boundSyncPolicy: ReturnType<typeof createHubMemorySyncPolicy> | undefined;
     const syncPolicy = () => boundSyncPolicy ??= createHubMemorySyncPolicy(cwd, context.binding.home, project, context.binding.status(context.store));
     const isSync = args.find(arg => arg !== "--json") === "sync";
     const attestation = isSync ? hostPlacementAttestation(context.binding.home) : undefined;
+    // #2483: pin the screen identity before the policy is built. A set `pii.paths`, an unreadable config or a caller screen keeps the plain screen.
+    const board = isSync ? boardPathsDigester(cwd) : undefined;
+    closers.push(() => board?.close());
+    const config = loadConfigSafe(cwd);
+    const identity = board && config && !(config.pii?.paths ?? []).length && !opts.sync?.screen ? pinSyncIdentity(() => syncScreenIdentity({
+      tag: "cli", home: context.binding.home, cwd, project,
+      host: () => hostSyncPolicyInputs(cwd, context.binding.home, project, context.binding.status(context.store)).version, board: board.digest,
+    })) : undefined;
     let text: string;
     try {
       text = await rawMemoryCommand(args, cwd, { ...opts, names: AHUB_NAMES, project, store: context.store, open: () => context.store,
       sync: composeMemorySyncOptions({ screen: row => syncPolicy().policy.screen(row, true).ok,
         policyVersion: () => { context.binding.assertCurrent(); return hostSyncPolicyInputs(cwd, context.binding.home, project, context.binding.status(context.store)).version; },
-        ...(attestation ? { placementAttestation: attestation.attest } : {}) }, opts.sync, true),
+        ...(attestation ? { placementAttestation: attestation.attest } : {}), ...(identity ? { identity } : {}) }, opts.sync, true),
       readable: notes => {
       const paths = privatePaths(), visible = withoutPii(notes, currentRouting(cwd), cwd, paths);
       if (args[0] !== "show" || args.includes("--json")) return visible;
@@ -356,7 +388,7 @@ async function memoryCommandBody(args: string[], cwd: string, opts: { store?: Me
     const output = profileOutput(showStale ? `${text}\n(stale?)` : text, args.includes("--json"), context.binding.status(context.store), person);
     if (person && isSync && !writerRefusal) await reportManualSync(cwd, context.binding.home, text, args.includes("--json"));
     return output;
-  } finally { if (context.owned) context.store.close(); }
+  } finally { for (const close of closers) close(); if (context.owned) context.store.close(); }
 }
 
 export async function goalCommand(args: string[], cwd: string, opts: { store?: MemoryStore; link?: (goal: string, task: string) => Promise<string>; person?: boolean } = {}): Promise<string> {
