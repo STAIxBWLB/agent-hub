@@ -17,6 +17,7 @@
   "scripts/aot-check.ts:timeout:inline:setTimeout=5_000#0": "test seam",
   "scripts/aot-check.ts:timeout:inline:timeout=6000#0": "test seam",
   "scripts/aot-check.ts:timeout:inline:timeout=60_000#0": "test seam",
+  "scripts/aot-check.ts:timer:inline:setTimeout=60_000#0": "test seam",
   "scripts/benchmarks/aot-cli-daemon.ts:boardRoundTripP95Ms:inline:pct=95#0": "operational",
   "scripts/benchmarks/aot-cli-daemon.ts:daemon:inline:Bun.sleep=1000#0": "operational",
   "scripts/benchmarks/aot-cli-daemon.ts:daemon:inline:Bun.sleep=500#0": "operational",

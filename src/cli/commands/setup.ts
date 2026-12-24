@@ -84,13 +84,13 @@ export async function run(context: CommandContext) {
       } finally { undoReader?.close(); }
       return;
     }
-    // refusal:by-design operator-knowledge: native plugin setup and Acon require a readable npm package tree
     if (isCompiledCli) {
       if (identity.role !== "console" || liveTest || delegatedPeer || recoveryLauncherCurrent)
-        return fail("only the person may delegate full setup from the compiled CLI; nothing was written");
+        return fail("only the person may delegate full setup from the compiled CLI; run ahub setup in your own terminal; nothing was written");
       const { delegateUpgrade, npmSetup } = await import("../upgrade-coordinator.ts");
       try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2), context.invokedFrom)); }
       catch (error) {
+        // refusal:by-design world-action: install Bun before using the versioned npm command below.
         return fail(`${(error as Error).message}. Full setup needs the npm CLI package tree. asuite sync only places Suite-managed registrations and does not install the Claude plugin. With Bun installed, run: ${npmSetup}`);
       }
     }
