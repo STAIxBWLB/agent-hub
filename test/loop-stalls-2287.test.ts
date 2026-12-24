@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { REPORT_SCHEMA, checkReport, countsForAc1, eventCoverage, lostStallCount, privacyFindings, replyProblem, windowRecord, type Interval, type StallEvent } from "../scripts/benchmarks/loop-stalls-2287.ts";
+import { captureAnswer } from "../scripts/benchmarks/loop-stalls-capture.ts";
+import { matchLoopEvents, selectCells, REPORT_SCHEMA, checkReport, countsForAc1, eventCoverage, lostStallCount, privacyFindings, replyProblem, windowRecord, type Interval, type StallEvent } from "../scripts/benchmarks/loop-stalls-2287.ts";
 
 const iv = (name: string, start: number, end: number, extra: Partial<Interval> = {}): Interval => ({ name, start, end, ...extra });
 const stall = (id: string, intervals: Interval[], extra: Partial<StallEvent> = {}): StallEvent =>
@@ -125,7 +126,12 @@ test("a missing, refused or transport-failed control reply is a problem, a delib
   expect(replyProblem(undefined)).toBe("no reply");
   expect(replyProblem({ ok: false, error: "refused" })).toBe("refused");
   expect(replyProblem({ ok: false, error: "hub connection is not open" }, true)).toBe("transport");
-  expect(replyProblem({ ok: false, error: "no such delivery" }, true)).toBeUndefined();
+  expect(replyProblem({ ok: false, error: "delivery not found" }, true)).toBeUndefined();
+  for (const error of ["no such delivery", "no answer from the hub within 30 s", "hub request could not be sent", "refused"]) {
+    expect(replyProblem({ ok: false, error }, true)).toBeDefined();
+  }
+  expect(replyProblem({ ok: true }, true)).toBeDefined();
+  expect(replyProblem({})).toBeDefined();
   expect(replyProblem({ ok: true })).toBeUndefined();
 });
 
@@ -149,4 +155,43 @@ test("the cell bound aborts the cell and waits for its cleanup, and a late call 
   expect(source).toContain("signal.addEventListener(\"abort\", killOnAbort");
   expect(source).toContain("notBefore");
   expect(source).toContain("emitted.push(");
+});
+
+test("actual emitted ticks are consumed once and truncated or unmatched observations never pass", () => {
+  const probe = { ...stall("active#1", [iv("shown", 1000, 1900), iv("hidden", 1900, 2000)]), tick: 1 };
+  const line = { tick: 1, names: ["shown"] };
+  const exact = matchLoopEvents([probe], [line]);
+  expect(exact.lost).toBe(0);
+  expect(eventCoverage(exact.stalls[0]!).coverage).toBe(0.9);
+  const cut = matchLoopEvents([probe], [{ ...line, truncated: true }]);
+  expect(checkReport(report(cut.stalls)).status).toBe("incomplete");
+  for (const partial of [matchLoopEvents([probe], [line, line]), matchLoopEvents([probe, probe], [line]),
+    matchLoopEvents([probe, { ...probe, tick: 2 }], [line, { ...line, tick: 3 }])]) {
+    expect(partial.lost).toBeGreaterThan(0);
+    expect(checkReport(report(partial.stalls, { lostEvents: partial.lost })).status).toBe("incomplete");
+  }
+  expect(lostStallCount(1, { blockedLoopSamples: 2 })).toBe(1);
+});
+
+test("a valid row cannot conceal malformed clocks or intervals", () => {
+  const ok = stall("good", [iv("a", 1000, 2000)]);
+  for (const invalid of [{ actual: 0 }, { actual: undefined }, { intervals: [null] }, { intervals: [iv("a", 2, 1)] }]) {
+    expect(checkReport({ ...report([ok]), events: [ok, { ...ok, ...invalid }] }).status).toBe("incomplete");
+  }
+  expect(checkReport(report([ok], { cells: [] })).status).toBe("incomplete");
+});
+
+test("empty selection and a missing baseline are rejected before launching children", () => {
+  const args = { mode: "case", which: "A", windowMs: 1000, repeat: 1 } as const;
+  expect(() => selectCells({ ...args, only: "B-snapOn-targetFull" })).toThrow("empty cell");
+  expect(() => selectCells({ ...args, only: "A-large", baselineFile: import.meta.path + ".absent" })).toThrow();
+  expect(() => selectCells({ ...args, mode: "baseline", only: "misspelled" })).toThrow("empty cell");
+});
+
+test("answer controls change only marker presence, line count or the parser byte ceiling", () => {
+  const base = captureAnswer("2000");
+  expect(base.split("\n")).toHaveLength(2001);
+  for (const shape of ["one", "no-marker", "500", "1000"] as const) expect(captureAnswer(shape).length).toBe(base.length);
+  expect(captureAnswer("no-marker")).not.toContain("amem:");
+  expect(captureAnswer("oversize").length).toBeGreaterThan(256 * 1024);
 });

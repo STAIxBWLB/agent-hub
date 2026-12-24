@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // #2287. Loop-stall attribution. Run on macOS under admission: dot admit --project . -- bun scripts/benchmarks/loop-stalls-2287.ts ...
 // The pure coverage checker and sanitizer (unit tested) come first. The isolated replay (parent driver and `--child` daemon) follows them.
+import { captureLabels, captureProbe } from "./loop-stalls-capture.ts";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { readFileSync } from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync, openSync, closeSync, ftruncateSync, statSync } from "node:fs";
@@ -82,13 +83,17 @@ export function checkReport(report: unknown): CheckResult {
   const value = report as Partial<CoverageReport>;
   if (value.schema !== REPORT_SCHEMA) { reasons.push("unknown schema"); return empty("incomplete"); }
   if (!Array.isArray(value.events)) { reasons.push("no events array"); return empty("incomplete"); }
-  const events = value.events.filter((row): row is StallEvent => !!row && typeof row === "object" && Array.isArray(row.names) && Array.isArray(row.intervals));
+  const events = value.events.filter((row): row is StallEvent => !!row && typeof row === "object" && typeof row.id === "string" && Array.isArray(row.names)
+    && row.names.every(name => typeof name === "string") && finite(row.expected) && finite(row.actual) && row.actual > row.expected
+    && Array.isArray(row.intervals) && row.intervals.every(iv => iv && typeof iv.name === "string" && finite(iv.start) && finite(iv.end)
+      && iv.end >= iv.start && (iv.depth === undefined || finite(iv.depth))));
   if (events.length !== value.events.length) reasons.push("malformed event rows");
   const qualifying = events.filter(row => finite(row.expected) && finite(row.actual) && row.actual - row.expected >= STALL_FLOOR_MS);
   if (!qualifying.length) { reasons.push("no qualifying observations"); return empty("incomplete"); }
   if (value.lostEvents !== 0) reasons.push(typeof value.lostEvents === "number" ? `${value.lostEvents} lost or unlogged stalls` : "lost event count missing");
   if (value.clockMismatch) reasons.push("clock mismatch");
-  if (typeof value.incomplete === "string" && value.incomplete) reasons.push(`run incomplete: ${value.incomplete}`);
+  if (value.incomplete) reasons.push(`run incomplete: ${value.incomplete}`);
+  if (value.cells !== undefined && (!Array.isArray(value.cells) || !value.cells.length)) reasons.push("missing cells");
   const failedCells = Array.isArray(value.cells) ? value.cells.filter(cell => !cell || cell.ok !== true) : [];
   if (failedCells.length) reasons.push(`${failedCells.length} cell(s) did not finish ok`);
   const rows = qualifying.map(eventCoverage);
@@ -111,17 +116,17 @@ export const countsForAc1 = (event: Pick<StallEvent, "expected" | "actual">): bo
 /** Stalls the daemon's own telemetry did not log, or spans it dropped: both leave a stall the checker cannot attribute. Counts only stalls at or above the floor, which equals the daemon's own loop-delay threshold. */
 export function lostStallCount(probeStalls: number, status: Record<string, number>): number {
   const n = (key: string) => Number.isFinite(status[key]) ? Math.max(0, status[key]!) : 0;
-  const unlogged = Math.max(0, probeStalls - n("blockedLoopSamples"));
+  const unlogged = Math.abs(probeStalls - n("blockedLoopSamples"));
   return unlogged + n("droppedSpans") + n("droppedRecent") + n("droppedActive") + n("droppedLogs") + n("droppedMetadata") + n("clockFailures");
 }
 
-/** A control reply the harness cannot treat as a success. `allowMiss` is the deliberate lookup of an id that does not exist: any answered reply is fine, a missing or transport-failed one is not. */
+/** A control reply the harness cannot treat as a success. `allowMiss` is the deliberate lookup of an id that does not exist: only the exact negative reply is expected. */
 export function replyProblem(reply: unknown, allowMiss = false): string | undefined {
   if (!reply || typeof reply !== "object") return "no reply";
   const row = reply as { ok?: unknown; error?: unknown };
   if (typeof row.error === "string" && /not open|timeout|closed|cancel/i.test(row.error)) return "transport";
-  if (allowMiss) return undefined;
-  return row.ok === false ? "refused" : undefined;
+  if (allowMiss) return row.ok === false && row.error === "delivery not found" ? undefined : "unexpected miss reply";
+  return row.ok === true ? undefined : "refused";
 }
 
 /** One window's record from the probe rows. Rows are matched by their window label. */
@@ -168,6 +173,7 @@ export interface Cell {
   turnEnd: boolean;
   /** Open the daemon's native memory over a seeded synthetic store in the isolated memory home (the AC1 memory-enabled cell). */
   memory: boolean;
+  capture?: typeof captureLabels[number];
   idleMs: number;
   activeMs: number;
 }
@@ -180,6 +186,8 @@ export function cellMatrix(which: "A" | "B" | "all", windowMs: number): Cell[] {
     cells.push({ ...base, case: "A", label: "A-turn-end", size: "large", snapshots: true, target: false, counted: false, turnEnd: true, memory: false });
     cells.push({ ...base, case: "A", label: "A-memory", size: "large", snapshots: true, target: false, counted: false, turnEnd: true, memory: true });
   }
+  if (which !== "B") for (const capture of captureLabels) cells.push({ ...base, label: "A-capture-" + capture,
+    case: "A", size: "large", snapshots: false, target: false, counted: false, turnEnd: true, memory: true, capture });
   if (which !== "A") {
     for (const snapshots of [true, false]) for (const target of [false, true]) {
       cells.push({ ...base, case: "B", label: `B-snap${snapshots ? "On" : "Off"}-target${target ? "Full" : "Empty"}`, size: "small", snapshots, target, counted: false, turnEnd: false, memory: false });
@@ -244,14 +252,29 @@ function populateTarget(project: string): { files: number; logicalBytes: number;
 }
 
 // ---- child: the daemon under measurement ----
-interface StallRow { id: string; expected: number; actual: number; names: string[]; intervals: Interval[] }
+type StallRow = StallEvent;
+interface LoopEvent { tick: number; names: string[]; truncated?: boolean }
+
+/** A tick belongs to exactly one daemon sample. Neither side can hide an unmatched row. */
+export function matchLoopEvents(probes: (StallRow & { tick: number })[], emitted: LoopEvent[]) {
+  const byTick = new Map(emitted.map(row => [row.tick, row]));
+  const stalls: StallRow[] = [];
+  for (const { tick, ...probe } of probes) {
+    const line = byTick.get(tick);
+    if (!line) continue;
+    byTick.delete(tick);
+    stalls.push({ ...probe, names: line.names, truncated: line.truncated });
+  }
+  return { stalls, lost: probes.length + emitted.length - 2 * stalls.length };
+}
 async function runChild(): Promise<void> {
   const cell = JSON.parse(process.env.AHUB_LS_CELL ?? "null") as Cell;
   const root = dirname(process.cwd()), cwd = join(root, "project"), stateDir = join(root, "state");
   if (process.env.AHUB_LS_CHILD !== "1" || process.cwd() !== cwd || process.env.HOME !== join(root, "home") || process.env.AGENTHUB_HOME !== join(root, "agenthub_home")) throw new Error("child isolation");
   const counts = new Map<string, number>();
   let countingOn = false;
-  if (cell.counted) {
+  const measurement = cell.capture && captureProbe(cell.capture, cell.counted);
+  if (cell.counted && !measurement) {
     const { mock } = await import("bun:test");
     const names = ["readdirSync", "opendirSync", "lstatSync", "statSync", "openSync", "readFileSync", "existsSync", "accessSync", "readlinkSync", "realpathSync"] as const;
     const repoPrefix = REPO + "/";
@@ -296,59 +319,23 @@ async function runChild(): Promise<void> {
     async start(): Promise<void> { this.setState("idle"); }
     async stop(): Promise<void> { this.setState("offline"); }
     answerBytes = 0;
+    armed = false;
     async deliver(_envs: unknown[], id?: string): Promise<void> {
       if (id) this.delivery({ id, state: "accepted" });
       this.setState("busy");
-      if (this.answerBytes) this.finalAnswer(`synthetic final answer\n${"y".repeat(this.answerBytes)}`);
+      if (measurement && this.armed) {
+        this.armed = false;
+        if (!this.recordInstruction?.()) throw new Error("capture not armed");
+        measurement.finish(() => this.finalAnswer(measurement.answer));
+      } else if (!measurement && this.answerBytes) this.finalAnswer(`synthetic final answer\n${"y".repeat(this.answerBytes)}`);
       if (id) this.delivery({ id, state: "completed" });
       this.setState("idle");
     }
   }
   // The memory-enabled cell resolves its home from the isolated AGENTHUB_HOME, as the native-memory tests do, so a fresh store opens without a selector.
   if (cell.memory) delete process.env.AMEM_HOME;
-  // Capture the daemon's own telemetry instance at start, then restore the prototype: no source seam is added for the benchmark.
-  const { ControlWriteTelemetry } = await import("../../src/hub/control-write-trace.ts");
-  let captured: InstanceType<typeof ControlWriteTelemetry> | undefined;
-  const realStart = ControlWriteTelemetry.prototype.start;
-  ControlWriteTelemetry.prototype.start = function (this: InstanceType<typeof ControlWriteTelemetry>) {
-    captured = this;
-    const options = (this as unknown as { options: { emit: (line: string) => void } }).options, write = options.emit;
-    options.emit = (line: string) => {
-      try {
-        const row = JSON.parse(line) as { type?: string; spans?: { kind?: string; phase?: string }[] };
-        if (row.type === "control_write_loop_delay") emitted.push({ at: performance.now(), names: [...new Set((row.spans ?? []).map(span => `${span.kind}:${span.phase}`))] });
-      } catch { /* an unparsable line is the daemon's own concern */ }
-      return write(line);
-    };
-    return realStart.call(this);
-  };
-  // The probe mirrors ControlWriteTelemetry.sample on the same performance.now() origin and keeps its raw intervals. It starts before the daemon so the startup window is observed, not assumed empty.
-  const telemetry = () => captured as unknown as { recent?: { kind: string; phase: string; startedAt: number; endedAt?: number; async: boolean }[] } | undefined;
-  const stalls: StallRow[] = [];
-  // The loop-delay lines the daemon itself emitted, with the span names each carried and the moment it was written.
-  const emitted: { at: number; names: string[] }[] = [];
-  let expected = performance.now() + 100, window = "startup", totalTicks = 0;
-  const probe = setInterval(() => {
-    const now = performance.now(), delay = now - expected;
-    totalTicks++;
-    if (delay >= STALL_FLOOR_MS) {
-      const recent = (telemetry()?.recent ?? []).filter(row => !row.async && row.endedAt !== undefined && row.endedAt >= expected && row.startedAt < now);
-      const intervals = recent.map(row => ({ name: `${row.kind}:${row.phase}`, start: row.startedAt, end: row.endedAt!, async: false }));
-      stalls.push({ id: `${window}#${stalls.length}`, expected, actual: now, names: [], intervals });
-    }
-    expected = now + 100;
-  }, 100);
-  const daemon = await startDaemon({ cwd, stateDir, projectId: "synthetic-2287", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-    configWatch: false, agentDrift: false, arevReview: false, bandsHeld: () => true, memorySync: deny, webFetchTransport: deny, notifier: () => {}, piiScreen: async () => ({ label: "clear", ms: 0 }),
-    terminal: () => ({ available: () => ({ ok: false, why: "offline fixture" }), open: deny }),
-    config: { ...DEFAULT_CONFIG, batch_ms: 0, roster: Object.fromEntries(ADAPTERS.map(d => [d.kind, false])),
-      memory: { ...DEFAULT_CONFIG.memory, native: cell.memory, enabled: false, sync_interval_min: 0 },
-      inference: { ...DEFAULT_CONFIG.inference, enabled: false, triage: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
-      snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: cell.snapshots }, specs: { ...DEFAULT_CONFIG.specs, enabled: false }, research: { ...DEFAULT_CONFIG.research, enabled: false },
-      recovery: { ...DEFAULT_CONFIG.recovery, auto_resume_after_crash: false }, schedules: [], folder_triggers: [], start: { agents: [] } } });
-  ControlWriteTelemetry.prototype.start = realStart;
   if (cell.memory) {
-    // The daemon handle exposes no memory store, so seed through a second handle on the same isolated home, then close it.
+    // Seed before starting the observed daemon. Fixture construction is not a daemon stall.
     const { memoryProjectKey } = await import("@staix/agent-mem");
     const { openProfileMemory, memoryProjectFor } = await import("../../src/hub/memory-profile.ts");
     const project = memoryProjectFor(cwd);
@@ -357,7 +344,57 @@ async function runChild(): Promise<void> {
     for (let i = 0; i < 2000; i++) seed.store.note({ op: "note", project, scope: "project", tier: "long", kind: "decision", peer: "synthetic-owner", source: "hub", title: `synthetic note ${i}`, text: `synthetic memory body ${i} ${"m".repeat(300)}`, about: [`path:synthetic/file-${i % 50}.ts`] });
     seed.store.close();
   }
-  if (cell.turnEnd) { turnPeer = new TurnPeerBase(); turnPeer.answerBytes = 400_000; daemon.bus.add(turnPeer); await turnPeer.start(); }
+  // Capture the daemon's own telemetry instance at start, then restore the prototype: no source seam is added for the benchmark.
+  const { ControlWriteTelemetry } = await import("../../src/hub/control-write-trace.ts");
+  let captured: InstanceType<typeof ControlWriteTelemetry> | undefined;
+  const realStart = ControlWriteTelemetry.prototype.start;
+  const probes: (StallRow & { tick: number })[] = [], emitted: LoopEvent[] = [];
+  let window = "startup", tick = 0;
+  const ticks: Record<string, number> = {};
+  // Only a startup diagnostic until telemetry starts. Never combine different timers for scoring.
+  let due = performance.now() + GAP_MS;
+  const startup: StallRow[] = [];
+  const probe = setInterval(() => {
+    const actual = performance.now();
+    if (actual - due >= STALL_FLOOR_MS) startup.push({ id: `prestart#${startup.length}`, expected: due, actual, names: [], intervals: [] });
+    due = actual + GAP_MS;
+    ticks.startup = (ticks.startup ?? 0) + 1;
+  }, GAP_MS);
+  ControlWriteTelemetry.prototype.start = function () {
+    clearInterval(probe);
+    captured = this;
+    const state = this as unknown as { nextSampleAt: number; options: { emit(line: string): void };
+      recent: { kind: string; phase: string; startedAt: number; endedAt: number; async: boolean }[] };
+    const write = state.options.emit, sample = this.sample.bind(this);
+    state.options.emit = line => {
+      const row = JSON.parse(line) as { type: string; truncated?: boolean; spans?: { kind: string; phase: string; open?: boolean }[] };
+      if (row.type === "control_write_loop_delay") emitted.push({ tick, truncated: row.truncated,
+        names: (row.spans ?? []).filter(span => !span.open).map(span => `${span.kind}:${span.phase}`) });
+      return write(line);
+    };
+    this.sample = () => {
+      tick++;
+      ticks[window] = (ticks[window] ?? 0) + 1;
+      const expected = state.nextSampleAt;
+      sample();
+      const actual = state.nextSampleAt - GAP_MS;
+      if (actual - expected < STALL_FLOOR_MS) return;
+      const intervals = state.recent.filter(row => !row.async && row.endedAt >= expected && row.startedAt < actual)
+        .map(row => ({ name: `${row.kind}:${row.phase}`, start: row.startedAt, end: row.endedAt }));
+      probes.push({ tick, id: `${window}#${tick}`, expected, actual, names: [], intervals });
+    };
+    return realStart.call(this);
+  };
+  const daemon = await startDaemon({ cwd, stateDir, projectId: "synthetic-2287", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    configWatch: false, agentDrift: false, arevReview: false, bandsHeld: () => true, memorySync: deny, webFetchTransport: deny, notifier: () => {}, piiScreen: async () => ({ label: "clear", ms: 0 }),
+    terminal: () => ({ available: () => ({ ok: false, why: "offline fixture" }), open: deny }),
+    config: { ...DEFAULT_CONFIG, batch_ms: 0, roster: Object.fromEntries(ADAPTERS.map(d => [d.kind, cell.turnEnd && d.kind === "codex"])),
+      memory: { ...DEFAULT_CONFIG.memory, native: cell.memory, enabled: !!measurement, sync_interval_min: 0 },
+      inference: { ...DEFAULT_CONFIG.inference, enabled: false, triage: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
+      snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: cell.snapshots }, specs: { ...DEFAULT_CONFIG.specs, enabled: false }, research: { ...DEFAULT_CONFIG.research, enabled: false },
+      recovery: { ...DEFAULT_CONFIG.recovery, auto_resume_after_crash: false }, schedules: [], folder_triggers: [], start: { agents: [] } } });
+  ControlWriteTelemetry.prototype.start = realStart;
+  if (cell.turnEnd) { turnPeer = new TurnPeerBase(); turnPeer.answerBytes = 400_000; daemon.bus.add(turnPeer); measurement?.bind(turnPeer, cwd); await turnPeer.start(); }
 
   const reply = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
   const turns = daemon.bus as unknown as { publish(env: unknown): void };
@@ -365,20 +402,15 @@ async function runChild(): Promise<void> {
   for await (const line of createInterface({ input: process.stdin })) {
     const [op, arg] = line.split(" ");
     if (op === "stop") break;
-    if (op === "window") { window = arg ?? "window"; countingOn = window === "idle" || window === "active"; reply({ ok: 1, at: performance.now() }); }
+    if (op === "window") { await Bun.sleep(GAP_MS); window = arg ?? "window"; countingOn = window === "idle" || window === "active"; reply({ ok: 1, at: performance.now() }); }
     else if (op === "turn" && turnPeer) {
+      turnPeer.armed = true;
       turns.publish(newEnvelope(USER, `synthetic turn ${arg}`, { to: ["codex"], kind: "task" }));
       reply({ ok: 1 });
     } else if (op === "dump") {
       const rows = [...counts].map(([key, calls]) => { const [fn, at, dir] = key.split("\t"); return { fn, site: at, dir, calls }; }).sort((a, b) => b.calls - a.calls).slice(0, 60);
-      // Score what the daemon logged: each stall takes the span names of the nearest unused emitted loop-delay line written within one probe period of it. A stall with no such line has no names, so it scores 0 and counts as unlogged.
-      const used = new Set<number>();
-      for (const stall of stalls) {
-        let best = -1;
-        emitted.forEach((row, index) => { if (!used.has(index) && row.at >= stall.expected && row.at <= stall.actual + 150 && (best < 0 || Math.abs(row.at - stall.actual) < Math.abs(emitted[best]!.at - stall.actual))) best = index; });
-        if (best >= 0) { used.add(best); stall.names = emitted[best]!.names; }
-      }
-      reply({ stalls, totalTicks, calls: rows, status: captured?.status() ?? {} });
+      const matched = matchLoopEvents(probes, emitted);
+      reply({ capture: measurement?.totals, stalls: [...startup, ...matched.stalls], ticks, calls: rows, status: { ...captured?.status(), unmatched: matched.lost, sampled: probes.length, startupLost: startup.length } });
     } else if (op === "reset") { counts.clear(); reply({ ok: 1 }); }
     else reply({ ok: 0 });
   }
@@ -420,8 +452,8 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
     git(project, "init", "--quiet"); git(project, "config", "user.name", "fixture"); git(project, "config", "user.email", "fixture@example.invalid"); git(project, "config", "core.hooksPath", "/dev/null");
     git(project, "add", "-A"); git(project, "commit", "--quiet", "-m", "synthetic base");
     if (cell.target) { const t = populateTarget(project); out.fixture.targetFiles = t.files; out.fixture.targetLogicalBytes = t.logicalBytes; out.fixture.targetAllocatedBytes = t.allocatedBytes; }
-    const seeded = seedCaseA(join(stateDir, "hub.db"), project, cell.size);
-    out.fixture.deliveries = seeded.deliveries; out.fixture.tasks = seeded.tasks; out.fixture.payloadBytes = seeded.payloadBytes; out.fixture.hubDbBytes = statSync(join(stateDir, "hub.db")).size;
+    const seeded = cell.capture ? { deliveries: 0, tasks: 0, payloadBytes: 0 } : seedCaseA(join(stateDir, "hub.db"), project, cell.size);
+    out.fixture.deliveries = seeded.deliveries; out.fixture.tasks = seeded.tasks; out.fixture.payloadBytes = seeded.payloadBytes; out.fixture.hubDbBytes = cell.capture ? 0 : statSync(join(stateDir, "hub.db")).size;
     const env = isolatedStartupEnvironment(root); env.AHUB_LS_CHILD = "1"; env.AHUB_LS_CELL = JSON.stringify(cell);
     const rules = ["(version 1)", "(allow default)", "(deny network-outbound)", `(deny file-write* (require-not (require-any (subpath ${sbplString(root)}) (literal "/dev/null"))))`];
     // ponytail: the memory-enabled cell runs without sandbox-exec because agent-mem's reader lease needs `ps`, which macOS refuses to start inside it. It keeps the isolated HOME, state and memory homes and no remote, sync or inference is configured; ceiling: no kernel-enforced write or network fence for that one cell. Upgrade path: an agent-mem lease identity that does not spawn ps.
@@ -454,23 +486,21 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
       out.startupMs = performance.now() - started;
       const descriptor = readControl(stateDir);
       if (!owned() || descriptor?.pid !== pid || descriptor.cwd !== project) throw new Error("child identity");
-      client = await ControlClient.connect(stateDir, { role: "console", instanceId: descriptor.instanceId, projectRoot: project });
+      client = await ControlClient.connect(stateDir, { role: "console", instanceId: descriptor.instanceId, projectRoot: project }, 120_000);
       const cpu0 = cpuSeconds(pid);
       const latencies: number[] = [];
       let replyFailures = 0;
       const timed = async (message: Record<string, unknown>, allowMiss = false) => {
         const t = performance.now();
-        try { if (replyProblem(await bounded(client!.request(message), 120_000, "request"), allowMiss)) replyFailures++; }
+        try { if (replyProblem(await bounded(client!.request(message, 120_000, signal), 120_000, "request"), allowMiss)) replyFailures++; }
         finally { latencies.push(performance.now() - t); }
       };
-      const windowStall = (name: string, from: number, to: number, dump: { stalls: StallRow[]; totalTicks: number }) => { out.windows[name] = windowRecord(name, dump.stalls, from, to, dump.totalTicks); };
-      let from = performance.now();
-      const startupEnd = from;
-      await command("window idle");
+      const windowStall = (name: string, from: number, to: number, dump: { stalls: StallRow[]; ticks: Record<string, number> }) => { out.windows[name] = windowRecord(name, dump.stalls, from, to, dump.ticks[name] ?? 0); };
+      const startupEnd = performance.now();
+      const from = (await command("window idle")).at;
       await bounded(new Promise<void>(done => { const timer = setTimeout(done, cell.idleMs); signal.addEventListener("abort", () => { clearTimeout(timer); done(); }, { once: true }); }), cell.idleMs + 5_000, "idle");
       signal.throwIfAborted();
-      let idleEnd = performance.now();
-      await command("window active");
+      const idleEnd = (await command("window active")).at;
       const activeStart = performance.now();
       const plan: (() => Promise<void>)[] = [];
       for (let i = 0; i < 27; i++) {
@@ -487,6 +517,7 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
         });
       }
       // Each call keeps its wall-clock slot, and a late call never makes the next one catch up: the next waits for the later of its own slot and one full slot after the late call ended.
+      if (cell.capture) plan.splice(0, plan.length, async () => { await command("turn 1", CELL_MAX_MS); });
       const slot = cell.activeMs / plan.length;
       let notBefore = activeStart;
       for (let i = 0; i < plan.length; i++) {
@@ -499,10 +530,13 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
       }
       const rest = activeStart + cell.activeMs - performance.now();
       if (rest > 0) await new Promise<void>(done => setTimeout(done, rest));
-      const activeEnd = performance.now();
-      await command("window done");
+      const activeEnd = (await command("window done", CELL_MAX_MS)).at;
       const dump = await command("dump", 60_000);
-      windowStall("idle", from, idleEnd, dump); windowStall("active", activeStart, activeEnd, dump); windowStall("startup", started, startupEnd, dump);
+      windowStall("idle", from, idleEnd, dump); windowStall("active", idleEnd, activeEnd, dump); windowStall("startup", started, startupEnd, dump);
+      if (cell.capture) {
+        Object.assign(out.fixture, dump.capture);
+        if (out.fixture.finalAnswerCalls !== 1 || (cell.counted && !out.fixture.recordPolicyCalls)) throw new Error("missing capture measurement");
+      }
       out.stalls = dump.stalls; out.calls = dump.calls; out.status = dump.status;
       const sorted = [...latencies].sort((a, b) => a - b);
       out.request = { count: sorted.length, maxMs: round(sorted.at(-1) ?? 0), p95Ms: round(sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] ?? 0) };
@@ -554,7 +588,7 @@ interface Args { mode: "baseline" | "case" | "check" | "child" | "help"; which?:
 function parseArgs(argv: string[]): Args {
   const args: Args = { mode: "help", repeat: 3, windowMs: 60_000 };
   for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!, next = () => argv[++i];
+    const arg = argv[i]!, next = () => { const v = argv[++i]; if (!v || v.startsWith("--")) throw new Error("missing value for " + arg); return v; };
     if (arg === "--baseline") args.mode = "baseline";
     else if (arg === "--child") args.mode = "child";
     else if (arg === "--check") { args.mode = "check"; args.file = next(); }
@@ -571,22 +605,37 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
+export function selectCells(args: Pick<Args, "mode" | "which" | "windowMs" | "only" | "repeat" | "baselineFile">): Cell[] {
+  const cells = cellMatrix(args.mode === "baseline" ? "all" : args.which!, args.windowMs).filter(cell => !args.only || cell.label === args.only || (args.only === "A-capture" && !!cell.capture));
+  if (!cells.length) throw new Error("empty cell selection");
+  if (args.mode === "case") {
+    if (!args.baselineFile) throw new Error("missing baseline");
+    const base = JSON.parse(readFileSync(args.baselineFile, "utf8"));
+    if (base?.schema !== BASELINE_SCHEMA || base.incomplete || base.environment?.seed !== SEED || base.repeat !== args.repeat ||
+        base.windowMs !== args.windowMs || !Array.isArray(base.cells) || base.cells.some((row: CellResult) => !row?.ok)) throw new Error("invalid baseline");
+    for (const cell of cells) for (let repeat = 1; repeat <= args.repeat; repeat++)
+      for (const counted of cell.case === "B" || cell.capture ? [false, true] : [false])
+        if (!base.cells.some((row: CellResult) => row.label === cell.label && row.repeat === repeat && row.counted === counted)) throw new Error("baseline cell missing");
+  }
+  return cells;
+}
+
 async function runMatrix(args: Args): Promise<unknown> {
+  const cells = selectCells(args);
   if (process.platform !== "darwin" || process.env.AGENTHUB_INSTRUCTED_IPC) throw new Error("macOS only");
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.on("SIGINT", stop); process.on("SIGTERM", stop);
-  const cells = cellMatrix(args.mode === "baseline" ? "all" : args.which!, args.windowMs).filter(cell => !args.only || cell.label === args.only);
   const results: CellResult[] = [], begin = performance.now();
   let incomplete: string | undefined;
   try {
     for (let repeat = 1; repeat <= args.repeat && !incomplete; repeat++) {
       for (const cell of cells) {
         // Unprofiled control and counted twin run on identical inputs, order alternating per repeat.
-        const pair = cell.case === "B" ? [false, true] : [false];
+        const pair = cell.case === "B" || cell.capture ? [false, true] : [false];
         const ordered = repeat % 2 ? pair : [...pair].reverse();
         for (const counted of ordered) {
-          if (performance.now() - begin > TOTAL_MAX_MS) { incomplete = "total time bound reached"; break; }
+          if (controller.signal.aborted || performance.now() - begin > TOTAL_MAX_MS - CELL_MAX_MS) { incomplete = "total time bound reached"; break; }
           // The cell bound aborts the cell and waits for its own cleanup (child stopped, scratch removed) before anything else runs.
           const own = new AbortController(), forward = () => own.abort();
           controller.signal.addEventListener("abort", forward, { once: true });
@@ -636,9 +685,9 @@ async function main(argv: string[]): Promise<number> {
     if (args.mode === "case" && !args.baselineFile) throw new Error("--baseline-file FILE is required");
     const run = await runMatrix(args) as { cells: CellResult[]; incomplete?: string };
     if (args.mode === "baseline") { writeOutput(args.output, { schema: BASELINE_SCHEMA, ...run }); return run.incomplete ? 3 : 0; }
-    const scored = (cell: CellResult) => cell.stalls.filter(row => !row.id.startsWith("startup#"));
+    const scored = (cell: CellResult) => cell.stalls.filter(row => !row.id.startsWith("prestart#"));
     const events: StallEvent[] = run.cells.flatMap(cell => scored(cell).map(row => ({ ...row, id: `${cell.label}/r${cell.repeat}/${cell.counted ? "counted" : "plain"}/${row.id}` })));
-    const lostEvents = run.cells.reduce((sum, cell) => sum + lostStallCount(scored(cell).length, cell.status), 0);
+    const lostEvents = run.cells.reduce((sum, cell) => sum + lostStallCount(cell.status.sampled ?? 0, cell.status) + (cell.status.unmatched ?? 0) + (cell.status.startupLost ?? 0), 0);
     const startedStalls = startupStallCount(run.cells);
     writeOutput(args.output, { schema: REPORT_SCHEMA, case: args.which, environment: (run as { environment?: unknown }).environment, events, lostEvents, startedStalls, cells: run.cells.map(({ stalls: _s, ...cell }) => cell), incomplete: run.incomplete });
     return run.incomplete ? 3 : 0;
