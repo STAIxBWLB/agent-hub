@@ -226,6 +226,15 @@ test("off-mode completion-selected reviewer receives prepared fake-ripwire symbo
  } finally {await facts.close();bus.closeJournal();board.close();f.close();}
 },20000);
 
+test("a single file over the per-file limit says so before any object is read",async()=>{
+ const f=fixture();try{
+  f.git("checkout","-q","work");writeFileSync(join(f.repo,"large.bin"),Buffer.alloc(5*1024*1024,7));f.git("add",".");f.git("commit","-qm","large");const head=f.git("rev-parse","HEAD");f.git("checkout","-q","main");
+  const result=await f.facts().changedSymbols(f.repo,f.base,head);
+  expect(result).toEqual({state:"unknown",reason:"tree too large"});
+  expect(f.git("worktree","list","--porcelain").match(/^worktree /gm)).toHaveLength(1);
+ }finally{f.close();}
+},30000);
+
 test("a tree over the size limit says so, with no raw output or path",async()=>{
  const f=fixture();try{
   f.git("checkout","-q","work");writeFileSync(join(f.repo,"large.bin"),Buffer.alloc(33*1024*1024,7));f.git("add",".");f.git("commit","-qm","large");const head=f.git("rev-parse","HEAD");f.git("checkout","-q","main");

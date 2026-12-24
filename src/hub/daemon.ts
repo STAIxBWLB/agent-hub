@@ -2108,14 +2108,14 @@ export async function startDaemon(opts: DaemonOptions) {
       return recordHubReviewFromBrief(root, input, briefPolicy(root));
     },
     undescribedFindings: (task, input) => undescribedFindings(executionRoot(task.owner ?? ""), input),
-    reviewBrief: task => {
+    reviewBrief: (task, staged) => {
       const root = executionRoot(task.owner ?? "");
       const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr, target: task.sdlc?.pr ? tasks.reviewTarget(task) : undefined });
       if ("unavailable" in brief) return brief;
       const observed = reviewSymbols.get(JSON.stringify([root, brief.head, brief.mergeBase])) ?? { state: "unknown" } as const;
       const result = withCodeSymbols(brief, observed, task.plan?.symbols, tasks.publicMetadataText);
       if (!leanReview) return result;
-      return { ...withCodeSymbols(result, leanReview.lookup(task, root, brief), task.plan?.symbols, tasks.publicMetadataText),
+      return { ...withCodeSymbols(result, leanReview.lookup(task, root, brief, staged), task.plan?.symbols, tasks.publicMetadataText),
         leanQuality: leanReview.quality(task, root, brief) };
     },
     specsConfig: () => config.specs,

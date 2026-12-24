@@ -124,10 +124,11 @@ export class LeanReview {
     } catch { return () => false; }
   }
 
-  lookup(task: Task, root: string, brief: ReviewBrief): Observation {
+  /** `staged` is for the host storage path of an admitted done only: the board still holds the previous head, and the prepared observation is bound to the staged one. Everything shown to a reviewer keeps the stored-head rule. */
+  lookup(task: Task, root: string, brief: ReviewBrief, staged = false): Observation {
     try {
       const bound = this.subject(task, root, brief);
-      if (bound?.provider && bound.stored.refs.commit === brief.head) return this.host.observations.get(bound.key) ?? unavailable;
+      if (bound?.provider && (staged || bound.stored.refs.commit === brief.head)) return this.host.observations.get(bound.key) ?? unavailable;
     } catch { /* optional evidence */ }
     return unavailable;
   }

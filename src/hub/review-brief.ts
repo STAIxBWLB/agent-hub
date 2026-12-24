@@ -37,7 +37,7 @@ export function renderFindingAnchor(finding: ReviewFinding, placement: ReviewAnc
 export interface BriefFile { path: string; status: string; oldPath?: string; insertions?: number; deletions?: number }
 interface BriefExcluded { path: string; status: string; oldPath?: string; reason: string }
 export interface ReviewBrief {
-  /** Rendered guidance only. Stored task symbols and memory anchors use the legacy observation. */
+  /** Advise mode: alean guidance. Stored task symbols come from the same alean read, bound to the stored or staged head. */
   leanSymbols?: ReviewBrief["symbols"];
   leanQuality?: LeanDelta;
   symbols?: { state: "known" | "unknown"; provider?: "alean"; reason?: "unsupported version" | "shortened answer" | "tree too large"; version?: string; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };

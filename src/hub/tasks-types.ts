@@ -127,7 +127,7 @@ export interface TasksDeps {
   ownerAccepted?: (task: Task) => void;
   /** #520: the review brief for a task's commit (git only, bounded); undefined when the task names no commit. */
   prepareReviewBrief?: (task: Task) => Promise<void>;
-  reviewBrief?: (task: Task) => ReviewBrief | { unavailable: string } | undefined;
+  reviewBrief?: (task: Task, staged?: boolean) => ReviewBrief | { unavailable: string } | undefined;
   /** #1874 V4: records a head-bound verdict in the AREV ledger (the daemon wires `recordHubReview`); throws a message naming the cause and next step. */
   reviewLedger?: (task: Task, input: HubReviewRecord) => LedgerOutcome;
   /** #2143: ids of the open findings that have neither a rationale nor an earlier description in the ledger (the daemon wires `undescribedFindings`). */

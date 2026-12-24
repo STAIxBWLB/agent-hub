@@ -42,7 +42,7 @@ try { code=await Bun.spawn(process.argv.slice(1),{stdin:"ignore",stdout:"inherit
 try { closeSync(1); } catch {}
 writeSync(3,JSON.stringify({code})+"\n");
 `;
-const MAX_OUTPUT = 256 * 1024, MAX_SYMBOLS = 256, MAX_FILES = 4096, MAX_TREE_BYTES = 32 * 1024 * 1024;
+const MAX_OUTPUT = 256 * 1024, MAX_SYMBOLS = 256, MAX_FILES = 4096, MAX_TREE_BYTES = 32 * 1024 * 1024, MAX_FILE_BYTES = 4 * 1024 * 1024;
 const within = (root:string,file:string) => {const r=relative(root,file);return r !== ".." && !r.startsWith("../") && !isAbsolute(r);};
 const text = (value:unknown,cap=512): value is string => typeof value === "string" && !!value && Buffer.byteLength(value)<=cap && !/[\p{Cc}\p{Cf}]/u.test(value);
 const pathName = (value:unknown): value is string => text(value,2048) && !isAbsolute(value) && !value.includes("\\") && !value.split("/").some(p=>!p || [".","..",".git"].includes(foldSegment(p)));
@@ -171,13 +171,17 @@ export class CodeFacts {
     });
   }
   private tree(repo:string,head:string):{cwd:string;close:()=>void} {
-    const inventory=this.value(repo,["ls-tree","-rlz","--full-tree",head]);
+    const listing=this.git(repo,["ls-tree","-rlz","--full-tree",head]);
+    // A listing past the git buffer is an oversized tree, not an unreadable one.
+    if((listing.error as NodeJS.ErrnoException|undefined)?.code==="ENOBUFS")throw Error("tree too large");
+    if(listing.status!==0)throw Error();
+    const inventory=listing.stdout.trim();
     const entries=inventory ? inventory.split("\0").filter(Boolean).map(line=>{
       const m=/^(100644|100755) blob ([a-f0-9]{40}) +(\d+)\t([\s\S]+)$/.exec(line);if(!m || !pathName(m[4]))throw Error();return {mode:m[1]!,oid:m[2]!,size:Number(m[3]),name:m[4]!};
     }):[];
     // ponytail: regular-file trees only, <=4096 entries/32 MiB/4 MiB per file. Symlink/gitlink trees stay unknown; a verified materializer is the upgrade.
     // Sizes come with the listing, so an oversized tree is named before any object is read.
-    if(entries.length>MAX_FILES || entries.reduce((sum,e)=>sum+e.size,0)>MAX_TREE_BYTES)throw Error("tree too large");
+    if(entries.length>MAX_FILES || entries.some(e=>e.size>MAX_FILE_BYTES) || entries.reduce((sum,e)=>sum+e.size,0)>MAX_TREE_BYTES)throw Error("tree too large");
     // Always materialize: tracked-clean owner trees can still contain untracked or ignored analysis inputs.
     const parent=mkdtempSync(join(tmpdir(),"ahub-code-facts-")),cwd=join(parent,"tree");let registered=false;
     const close=()=>{
@@ -197,7 +201,7 @@ export class CodeFacts {
       for(const entry of entries){
         const end=bytes.indexOf(10,offset);if(end<0)throw Error();const m=/^([a-f0-9]{40}) blob (\d+)$/.exec(bytes.subarray(offset,end).toString("ascii"));
         if(!m || m[1]!==entry.oid || !integer(m[2]))throw Error();const size=Number(m[2]);total+=size;offset=end+1;
-        if(size>4*1024*1024 || total>MAX_TREE_BYTES)throw Error("tree too large");if(offset+size>=bytes.length || bytes[offset+size]!==10)throw Error();
+        if(size>MAX_FILE_BYTES || total>MAX_TREE_BYTES)throw Error("tree too large");if(offset+size>=bytes.length || bytes[offset+size]!==10)throw Error();
         const file=join(cwd,entry.name);mkdirSync(dirname(file),{recursive:true});writeFileSync(file,bytes.subarray(offset,offset+size));chmodSync(file,entry.mode==="100755"?0o755:0o644);offset+=size+1;
       }
       if(offset!==bytes.length || !releaseTrackedClean(cwd,args=>{const r=this.git(cwd,args);return{code:r.status??1,stdout:r.stdout};}))throw Error();
