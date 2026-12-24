@@ -415,7 +415,7 @@ echo '${JSON.stringify({ version: VERSION, "dist.integrity": integrity })}'
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: previous }));
   }
   const db = new Registry(join(hub, "registry.db"));
-  const projects = ["one", "two"].map(name => {
+  const projects = ["two/one", "two"].map(name => {
     const dir = join(home, name);
     mkdirSync(join(dir, ".agenthub/state"), { recursive: true });
     success("git init", command(["git", "init", "-q"], dir, env));
@@ -428,13 +428,24 @@ echo '${JSON.stringify({ version: VERSION, "dist.integrity": integrity })}'
   db.close();
   const project = projects[0]!, other = projects[1]!;
   const snapshot = () => projects.map(p => readFileSync(projectRuntimeFile(p), "utf8"));
+  const nested = join(project.root, "sub");
+  mkdirSync(nested);
+  const relativeCall = (cwd: string, args: string[]) => {
+    const result = command([executable, ...args], cwd, env);
+    return JSON.parse(success(args.join(" "), result).out);
+  };
   const before = snapshot();
   const call = (args: string[], extra = {}) => command([executable, ...args], project.root, { ...env, ...extra });
   const check = (args: string[]) => success(args.join(" "), call(args));
   const args = ["--project", project.id, "upgrade", "--to", VERSION, "--json"];
   const preview = ["restart", "--dry-run", "--json"];
   assert.match(call(preview).err, /does not record a compiled runtime/);
-  assert.match(call(args, { PATH: "/usr/bin:/bin" }).err, /Bun is missing/);
+  const noBun = { PATH: "/usr/bin:/bin" };
+  assert.match(call(args, noBun).err, /Bun is missing/);
+  const all = call(["upgrade", "--all-stopped", "--to", "1.2.3", "--yes"], noBun);
+  assert.equal(all.code, 1);
+  assert.ok(all.err.includes("ahub upgrade --all-stopped --to 1.2.3 --dry-run"));
+  assert.ok(!all.err.includes("--project") && !all.err.includes("--yes"));
   assert.match(call(args, { AGENTHUB_SUITE_COORDINATOR: "1" }).err, /repeated compiled CLI delegation/);
   assert.notEqual(call([...args, "--yes"], { AGENTHUB_PEER_ID: "claude" }).code, 0);
   assert.notEqual(call(["--live-test", ...args, "--yes"], { AGENTHUB_PEER_ID: "codex" }).code, 0);
@@ -444,7 +455,13 @@ echo '${JSON.stringify({ version: VERSION, "dist.integrity": integrity })}'
   assert.equal(plan.rows[0].from, previous);
   assert.equal(plan.version, VERSION);
   assert.deepEqual(snapshot(), before);
-  assert.equal(JSON.parse(check([...args, "--yes"]).out).results[0].outcome, "retargeted");
+  const dry = ["--to", VERSION, "--json", "--dry-run"];
+  assert.equal(relativeCall(other.root, ["upgrade", "--project", "one", ...dry]).rows[0].project.id, project.id);
+  assert.equal(relativeCall(nested, ["--project", "..", "upgrade", ...dry]).rows[0].project.id, project.id);
+  assert.deepEqual(snapshot(), before);
+  const applied = relativeCall(nested, ["upgrade", "--project", "..", "--to", VERSION, "--json", "--yes"]);
+  assert.equal(applied.results[0].id, project.id);
+  assert.equal(applied.results[0].outcome, "retargeted");
   assert.equal(readProjectRuntime(project)?.version, VERSION);
   assert.equal(readFileSync(projectRuntimeFile(other), "utf8"), before[1]);
   assert.notEqual(call(["status", "--json"]).code, 0);
@@ -457,9 +474,14 @@ echo '${JSON.stringify({ version: VERSION, "dist.integrity": integrity })}'
     assert.match(call(["restart", "--yes", "--json"], { AGENTHUB_PEER_ID: "claude" }).err, /conductor recovery needs the npm package proof/);
     assert.notEqual(call(["--live-test", ...preview]).code, 0);
     renameSync(receipt, receipt + ".missing");
-    assert.match(call(preview).err, /no trusted matching Suite npm coordinator/);
+    const missing = call(preview);
+    assert.match(missing.err, /no trusted matching Suite npm coordinator/);
+    assert.ok(missing.err.includes(`--project '${project.root}' restart --dry-run`));
+    assert.ok(!missing.err.includes("ahub upgrade"));
     renameSync(receipt + ".missing", receipt);
     const restartPlan = JSON.parse(check(preview).out);
+    const selected = relativeCall(nested, ["--project", "..", ...preview]);
+    assert.equal(selected.projects[0].source.instanceId, running.instanceId);
     assert.deepEqual(restartPlan.blockers, []);
     assert.equal(restartPlan.projects[0].source.instanceId, running.instanceId);
     assert.deepEqual(snapshot(), started);

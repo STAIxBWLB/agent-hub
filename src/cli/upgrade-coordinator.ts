@@ -41,7 +41,7 @@ export function packageRestart(projectRoot: string): boolean {
   return !!runtime && !runtime.executable && runtime.version === VERSION;
 }
 
-export async function delegateUpgrade(executable: string, argv: string[]): Promise<number> {
+export async function delegateUpgrade(executable: string, argv: string[], invokedFrom: string): Promise<number> {
   const bun = bunCommand();
   if (!bun) throw new Error("Bun is missing from PATH; install Bun");
   if (process.env.AGENTHUB_SUITE_COORDINATOR === "1") throw new Error("refusing repeated compiled CLI delegation");
@@ -52,7 +52,11 @@ export async function delegateUpgrade(executable: string, argv: string[]): Promi
   process.on("SIGINT", wait);
   try {
     return await new Promise<number>((resolve, reject) => {
-      const child = spawn(bun, [entry, ...argv], { stdio: "inherit", env: { ...process.env, AGENTHUB_SUITE_COORDINATOR: "1" } });
+      // main has already entered the selected root. Resolve raw selectors from the original
+      // directory and prevent its Bun preloads and dotenv from running before the verified entry.
+      const child = spawn(bun, ["--config=/dev/null", "--no-env-file", entry, ...argv], {
+        cwd: invokedFrom, stdio: "inherit", env: { ...process.env, AGENTHUB_SUITE_COORDINATOR: "1" },
+      });
       child.once("error", reject);
       child.once("close", status => resolve(status ?? 1));
     });

@@ -848,12 +848,17 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
     if (kind === "restart" && liveTest) fail("compiled restart does not support live-test delegation; run ahub restart with the npm CLI");
     const { delegateUpgrade, packageRestart } = await import("./upgrade-coordinator.ts");
     if (kind === "upgrade" || (caller.role === "console" && packageRestart(cwd))) {
-      try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2))); }
+      try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2), invokedFrom)); }
       catch (error) {
         const { shellQuote } = await import("../primitives.ts");
-        const command = kind === "upgrade" ? `upgrade --to ${VERSION}` : "restart";
-        const preview = `bun x --package @staix/agent-hub@${VERSION} ahub --project ${shellQuote(cwd)} ${command} --dry-run`;
-        fail(`${(error as Error).message}. Update the CLI with asuite update ahub. Upgrade the project with ahub upgrade. Preview with the npm CLI: ${preview}`);
+        const { one, rest } = takeFlags(args, ["--to"], []);
+        const all = kind === "upgrade" && rest.includes("--all-stopped");
+        if (all && selector !== undefined) fail("--all-stopped and --project are conflicting selectors: --all-stopped covers every registered stopped project");
+        const scope = all ? "upgrade --all-stopped" : `--project ${shellQuote(cwd)} ${kind}`;
+        const target = kind === "upgrade" && one["--to"] !== undefined ? ` --to ${exactVersion(one["--to"])}` : "";
+        const recreate = kind === "upgrade" && rest.includes("--recreate") ? " --recreate" : "";
+        const preview = `bun x --package @staix/agent-hub@${VERSION} ahub ${scope}${target}${recreate} --dry-run`;
+        fail(`${(error as Error).message}. On Suite installations, only the CLI is updated by asuite update ahub. See ahub help ${kind} for options. Preview the ${kind} with the npm CLI: ${preview}`);
       }
     }
   }

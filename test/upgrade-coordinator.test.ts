@@ -62,10 +62,13 @@ test("Suite coordinator refuses public store, missing, linked and invalid packag
 
 test("delegation preserves project selectors, cwd, flags and exit status through SIGINT without marking target handover", () => {
   const { binary, store } = fixture();
+  writeFileSync(join(store, "bunfig.toml"), 'preload = ["./forbidden.ts"]');
+  writeFileSync(join(store, "forbidden.ts"), "process.exit(51);");
+  writeFileSync(join(store, ".env"), "AGENTHUB_UPGRADE_HANDOVER=1");
   const module = join(import.meta.dir, "../src/cli/upgrade-coordinator.ts");
   for (const args of [["--project", "a b", "upgrade", "--to", VERSION, "--json", "--yes"], ["upgrade", "--all-stopped", "--dry-run"]]) {
-    const script = `import {delegateUpgrade} from ${JSON.stringify(module)}; process.exit(await delegateUpgrade(${JSON.stringify(binary)},process.argv.slice(1)));`;
-    const result = Bun.spawnSync([process.execPath, "-e", script, "--", ...args], { cwd: store, env: { HOME: store, AGENTHUB_HOME: store } });
+    const script = `import {delegateUpgrade} from ${JSON.stringify(module)}; process.exit(await delegateUpgrade(${JSON.stringify(binary)},process.argv.slice(1),process.cwd()));`;
+    const result = Bun.spawnSync([process.execPath, "--config=/dev/null", "--no-env-file", "-e", script, "--", ...args], { cwd: store, env: { HOME: store, AGENTHUB_HOME: store } });
     expect(result.exitCode).toBe(17);
     expect(JSON.parse(result.stdout.toString())).toEqual([args, store, null]);
   }
