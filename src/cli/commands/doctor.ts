@@ -30,12 +30,12 @@ import { pullRegistrationChecks } from "../../adapters/presets.ts";
 import { Registry } from "../../hub/registry.ts";
 import { GatewayInventoryError, OmniRoute } from "../../omniroute/client.ts";
 import { planInit, sharedConfigRow } from "../init.ts";
-import { HUB_SKILL_NAMES, hubSkillsPresent, parseList, pluginState, type InstalledPlugin } from "../setup.ts";
+import { HUB_SKILL_NAMES, hubSkillsPresent, parseList, type InstalledPlugin } from "../setup.ts";
 import { skillHostStates, skillRepairs, skillStateRow } from "../skills-install.ts";
 import { jcodeHomeSkillStates, jcodeSkillHomes } from "../../adapters/definitions/native-cli-jcode-home-init.ts";
 import { setupRepair } from "../upgrade-coordinator.ts";
-import { displayVersion, VERSION } from "../../version.ts";
-import { runtimeVersionWarnings } from "../runtime-version-warning.ts";
+import { VERSION } from "../../version.ts";
+import { doctorPlugin, runtimeVersionWarnings } from "../runtime-version-warning.ts";
 import { inspectMlx } from "../../models/mlx.ts";
 import { type PeerRow } from "../status-lines.ts";
 import { memoryStaleAnchorsCommand } from "../memory.ts";
@@ -47,17 +47,6 @@ import { renderDoctor, renderOrphanCleanup, type DoctorCheck } from "../output.t
 import { readSdlcFile, sdlcDoctorRow } from "../sdlc-doctor.ts";
 import type { SdlcCheckReport } from "../../hub/sdlc-check.ts";
 import type { CommandContext } from "../command-context.ts";
-
-// Compare bytes only when the shipped bundle belongs to the running version.
-export function doctorPlugin(plugins: InstalledPlugin[], root: string, daemonVersion: unknown) {
-  const plugin = pluginState(plugins, root);
-  if (plugin.state === "missing") return plugin;
-  const running = displayVersion(daemonVersion), installed = displayVersion(plugin.version);
-  if (!running || !installed || (running === VERSION && installed === VERSION)) return plugin;
-  return Bun.semver.order(installed, running) < 0
-    ? { state: "stale" as const, version: installed, why: `version ${installed}, daemon ${running}` }
-    : { state: "current" as const, version: installed };
-}
 
 /** The repair clause of the hub skills row: one command per owner that has something to repair. */
 function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, cwd: string, repair: string): string {

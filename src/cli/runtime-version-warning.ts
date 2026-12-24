@@ -2,9 +2,20 @@ import { setupRepair } from "./upgrade-coordinator.ts";
 import { globalCliUpdateStep, type InstallPathOptions } from "./install-paths.ts";
 import type { DoctorCheck } from "./output.ts";
 import { parseList, pluginState, type InstalledPlugin } from "./setup.ts";
-import { displayVersion } from "../version.ts";
+import { displayVersion, VERSION } from "../version.ts";
 
 const version = displayVersion;
+
+// Compare bytes only when the shipped bundle belongs to the running version.
+export function doctorPlugin(plugins: InstalledPlugin[], root: string, daemonVersion: unknown) {
+  const plugin = pluginState(plugins, root);
+  if (plugin.state === "missing") return plugin;
+  const running = displayVersion(daemonVersion), installed = displayVersion(plugin.version);
+  if (!running || !installed || (running === VERSION && installed === VERSION)) return plugin;
+  return Bun.semver.order(installed, running) < 0
+    ? { state: "stale" as const, version: installed, why: `version ${installed}, daemon ${running}` }
+    : { state: "current" as const, version: installed };
+}
 
 /** Authenticated daemon status and the existing plugin inventory only. Suggestions never run an update. */
 export function runtimeVersionWarnings(daemonVersion: unknown, cliVersion: unknown, pluginVersion: unknown, install: InstallPathOptions = {}, repair?: string): DoctorCheck[] {

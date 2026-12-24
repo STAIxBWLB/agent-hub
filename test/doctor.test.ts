@@ -125,7 +125,7 @@ test("orphan kill JSON remains one document, with successful diagnostics on stde
 });
 
 test("the plugin row judges installed age against the authenticated daemon even with a newer CLI", async () => {
-  const { doctorPlugin } = await import("../src/cli/commands/doctor.ts");
+  const { doctorPlugin } = await import("../src/cli/runtime-version-warning.ts");
   const root = temp("doctor-plugin-");
   const plugins = [{ id: "agent-hub@agent-hub", scope: "user", version: "0.69.0" }];
   expect(doctorPlugin(plugins, root, "0.69.0").state).toBe("current");
