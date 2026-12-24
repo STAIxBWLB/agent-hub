@@ -1136,6 +1136,7 @@
   "src/cli/terminal-recovery.ts:terminalLaunchCandidate:inline:value.launchId.length > 128=128#0": "safety floor",
   "src/cli/terminal-recovery.ts:terminalLaunchCandidate:inline:value.launcherSignature.length > 256=256#0": "safety floor",
   "src/cli/terminal-recovery.ts:timeout:inline:timeout=0#0": "contract",
+  "src/cli/upgrade-coordinator.ts:resolveCoordinator:inline:stat.size > 64 * 1024=64 * 1024#0": "safety floor",
   "src/cli/upgrade-interactive.ts:act:inline:reason.slice=500#0": "safety floor",
   "src/cli/upgrade-interactive.ts:end:inline:reason.slice=500#0": "safety floor",
   "src/cli/upgrade-interactive.ts:follow:inline:clock(io) - lastWaitAt >= 60_000=60_000#0": "operational",
