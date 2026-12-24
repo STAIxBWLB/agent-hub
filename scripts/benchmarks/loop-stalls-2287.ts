@@ -121,10 +121,14 @@ export function lostStallCount(probeStalls: number, status: Record<string, numbe
 }
 
 /** A control reply the harness cannot treat as a success. `allowMiss` is the deliberate lookup of an id that does not exist: only the exact negative reply is expected. */
-export function replyProblem(reply: unknown, allowMiss = false): string | undefined {
+export function replyProblem(reply: unknown, allowMiss = false, statusInstance?: string): string | undefined {
   if (!reply || typeof reply !== "object") return "no reply";
   const row = reply as { ok?: unknown; error?: unknown };
   if (typeof row.error === "string" && /not open|timeout|closed|cancel/i.test(row.error)) return "transport";
+  if (statusInstance) {
+    const status = (row as { status?: { instanceId?: string } }).status;
+    return row.ok !== false && status?.instanceId === statusInstance ? undefined : "wrong status";
+  }
   if (allowMiss) return row.ok === false && row.error === "delivery not found" ? undefined : "unexpected miss reply";
   return row.ok === true ? undefined : "refused";
 }
@@ -272,7 +276,7 @@ async function runChild(): Promise<void> {
   const root = dirname(process.cwd()), cwd = join(root, "project"), stateDir = join(root, "state");
   if (process.env.AHUB_LS_CHILD !== "1" || process.cwd() !== cwd || process.env.HOME !== join(root, "home") || process.env.AGENTHUB_HOME !== join(root, "agenthub_home")) throw new Error("child isolation");
   const counts = new Map<string, number>();
-  let countingOn = false;
+  let countingOn = false, window = "startup";
   const measurement = cell.capture && captureProbe(cell.capture, cell.counted);
   if (cell.counted && !measurement) {
     const { mock } = await import("bun:test");
@@ -292,14 +296,23 @@ async function runChild(): Promise<void> {
       }
       return "(runtime)";
     };
-    for (const specifier of ["fs", "node:fs"]) {
+    const count = (fn: string, arg: unknown) => {
+      if (!countingOn) return;
+      const key = [window, fn, site(), bucket(arg)].join("\t");
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    };
+    Bun.file = new Proxy(Bun.file, { apply(target, receiver, args) {
+      count("Bun.file", args[0]);
+      return Reflect.apply(target, receiver, args);
+    } });
+    for (const specifier of ["node:fs"]) {
       const real = { ...await import(specifier) } as Record<string, any>;
       const source = real.default ?? real, descriptors = Object.getOwnPropertyDescriptors(source), replacements: Record<string, unknown> = {};
       for (const name of names) {
         const original = real[name];
         if (typeof original !== "function") continue;
         replacements[name] = (...args: any[]) => {
-          if (countingOn) { const key = `${name}\t${site()}\t${bucket(args[0])}`; counts.set(key, (counts.get(key) ?? 0) + 1); }
+          count(name, args[0]);
           return original(...args);
         };
       }
@@ -349,7 +362,7 @@ async function runChild(): Promise<void> {
   let captured: InstanceType<typeof ControlWriteTelemetry> | undefined;
   const realStart = ControlWriteTelemetry.prototype.start;
   const probes: (StallRow & { tick: number })[] = [], emitted: LoopEvent[] = [];
-  let window = "startup", tick = 0;
+  let tick = 0;
   const ticks: Record<string, number> = {};
   // Only a startup diagnostic until telemetry starts. Never combine different timers for scoring.
   let due = performance.now() + GAP_MS;
@@ -408,7 +421,7 @@ async function runChild(): Promise<void> {
       turns.publish(newEnvelope(USER, `synthetic turn ${arg}`, { to: ["codex"], kind: "task" }));
       reply({ ok: 1 });
     } else if (op === "dump") {
-      const rows = [...counts].map(([key, calls]) => { const [fn, at, dir] = key.split("\t"); return { fn, site: at, dir, calls }; }).sort((a, b) => b.calls - a.calls).slice(0, 60);
+      const rows = [...counts].map(([key, calls]) => { const [window, fn, at, dir] = key.split("\t"); return { window, fn, site: at, dir, calls }; }).sort((a, b) => b.calls - a.calls);
       const matched = matchLoopEvents(probes, emitted);
       reply({ capture: measurement?.totals, stalls: [...startup, ...matched.stalls], ticks, calls: rows, status: { ...captured?.status(), unmatched: matched.lost, sampled: probes.length, startupLost: startup.length } });
     } else if (op === "reset") { counts.clear(); reply({ ok: 1 }); }
@@ -423,7 +436,7 @@ interface CellResult {
   label: string; counted: boolean; repeat: number; order: number; ok: boolean; reason?: string;
   fixture: Record<string, number>; startupMs: number; elapsedMs: number; cpuSeconds: number | null;
   windows: Record<string, { ms: number; stalls: number; maxStallMs: number; ticks: number }>;
-  stalls: StallRow[]; calls: { fn: string; site: string; dir: string; calls: number }[]; status: Record<string, number>; request: { count: number; maxMs: number; p95Ms: number };
+  stalls: StallRow[]; calls: { window: string; fn: string; site: string; dir: string; calls: number }[]; status: Record<string, number>; request: { count: number; maxMs: number; p95Ms: number };
 }
 
 const bounded = <T>(promise: Promise<T>, ms: number, what: string): Promise<T> => {
@@ -451,7 +464,7 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
     mkdirSync(join(project, "src"), { recursive: true }); writeFileSync(join(project, "src", "a.ts"), "export const a = 1;\n"); writeFileSync(join(project, ".gitignore"), "target/\n"); writeFileSync(join(project, "AGENTS.md"), "# synthetic\n");
     git(project, "init", "--quiet"); git(project, "config", "user.name", "fixture"); git(project, "config", "user.email", "fixture@example.invalid"); git(project, "config", "core.hooksPath", "/dev/null");
     git(project, "add", "-A"); git(project, "commit", "--quiet", "-m", "synthetic base");
-    if (cell.target) { const t = populateTarget(project); out.fixture.targetFiles = t.files; out.fixture.targetLogicalBytes = t.logicalBytes; out.fixture.targetAllocatedBytes = t.allocatedBytes; }
+    if (cell.target) { git(project, "check-ignore", "target/"); const t = populateTarget(project); out.fixture.targetFiles = t.files; out.fixture.targetLogicalBytes = t.logicalBytes; out.fixture.targetAllocatedBytes = t.allocatedBytes; }
     const seeded = cell.capture ? { deliveries: 0, tasks: 0, payloadBytes: 0 } : seedCaseA(join(stateDir, "hub.db"), project, cell.size);
     out.fixture.deliveries = seeded.deliveries; out.fixture.tasks = seeded.tasks; out.fixture.payloadBytes = seeded.payloadBytes; out.fixture.hubDbBytes = cell.capture ? 0 : statSync(join(stateDir, "hub.db")).size;
     const env = isolatedStartupEnvironment(root); env.AHUB_LS_CHILD = "1"; env.AHUB_LS_CELL = JSON.stringify(cell);
@@ -492,7 +505,10 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
       let replyFailures = 0;
       const timed = async (message: Record<string, unknown>, allowMiss = false) => {
         const t = performance.now();
-        try { if (replyProblem(await bounded(client!.request(message, 120_000, signal), 120_000, "request"), allowMiss)) replyFailures++; }
+        try {
+          const response = await bounded(client!.request(message, 120_000, signal), 120_000, "request");
+          if (replyProblem(response, allowMiss, message.t === "status" ? descriptor.instanceId : undefined)) replyFailures++;
+        }
         finally { latencies.push(performance.now() - t); }
       };
       const windowStall = (name: string, from: number, to: number, dump: { stalls: StallRow[]; ticks: Record<string, number> }) => { out.windows[name] = windowRecord(name, dump.stalls, from, to, dump.ticks[name] ?? 0); };
@@ -606,7 +622,7 @@ function parseArgs(argv: string[]): Args {
 }
 
 export function selectCells(args: Pick<Args, "mode" | "which" | "windowMs" | "only" | "repeat" | "baselineFile">): Cell[] {
-  const cells = cellMatrix(args.mode === "baseline" ? "all" : args.which!, args.windowMs).filter(cell => !args.only || cell.label === args.only || (args.only === "A-capture" && !!cell.capture));
+  const cells = cellMatrix(args.mode === "baseline" ? "all" : args.which!, args.windowMs).filter(cell => !args.only || cell.label === args.only || cell.case === args.only || (args.only === "A-capture" && !!cell.capture));
   if (!cells.length) throw new Error("empty cell selection");
   if (args.mode === "case") {
     if (!args.baselineFile) throw new Error("missing baseline");

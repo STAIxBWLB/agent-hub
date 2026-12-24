@@ -195,3 +195,9 @@ test("answer controls change only marker presence, line count or the parser byte
   expect(captureAnswer("no-marker")).not.toContain("amem:");
   expect(captureAnswer("oversize").length).toBeGreaterThan(256 * 1024);
 });
+
+test("status replies must identify the isolated daemon", () => {
+  expect(replyProblem({ status: { instanceId: "a" } }, false, "a")).toBeUndefined();
+  expect(replyProblem({ status: { instanceId: "b" } }, false, "a")).toBeDefined();
+  expect(replyProblem({ ok: false, status: { instanceId: "a" } }, false, "a")).toBeDefined();
+});
