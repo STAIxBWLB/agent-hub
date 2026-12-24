@@ -13,7 +13,7 @@ import { decodeLeanLookup, leanLookup, leanMemoryVersion } from "./lean-memory-f
 import { decodeLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
-export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean } | { state: "unknown"; provider?: "alean" };
+export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean; version?: string } | { state: "unknown"; provider?: "alean" };
 interface CodeLocation { repo: string; head: string; private?: boolean; priority?: "optional" }
 interface MemoryOptions extends Omit<CodeLocation, "repo" | "head"> {
   lean?: boolean;
@@ -229,8 +229,8 @@ export class CodeFacts {
           if(!leanPrContextCurrent(workspace))throw Error();
           const version=await this.run(workspace.bin,["--version"],workspace.root,"alean");
           if(active.cancelled || version.code!==0 || !leanPrContextCurrent(workspace))throw Error();
-          if(!workspace.memory && !/^alean 0\.5\.0(?:\s|$)/.test(version.out))throw Error();
-          const value=await read(workspace.root,workspace.bin,workspace.memory ? leanMemoryVersion(version.out) : undefined);
+          const selected=leanMemoryVersion(version.out); // one rule for every alean call: 0.5.0 or later, exact output
+          const value=await read(workspace.root,workspace.bin,selected);
           if(active.cancelled || !leanPrContextCurrent(workspace))throw Error();
           answer={state:"known",value};
         } else {
@@ -305,14 +305,15 @@ export class CodeFacts {
       const prepared = this.leanInput(repo, root, base, head, reviewable);
       prepared.current = options.current;
       const key = JSON.stringify(["alean", prepared.identity, options.binding]);
-      const result = await this.query<LeanPrContextValue>({ ...options, repo, head }, key, async (cwd, bin) => {
+      const result = await this.query<LeanPrContextValue>({ ...options, repo, head }, key, async (cwd, bin, version) => {
+        if (!version) throw Error();
         const r = await this.run(bin, prepared.args, cwd, "alean");
         if (r.code !== 0 || !leanPrContextCurrent(prepared)) throw Error();
-        return screenLeanSymbols(decodeLeanPrContext(r.out, prepared, base, head, leanLimits), options.allowed);
+        return screenLeanSymbols(decodeLeanPrContext(r.out, prepared, base, head, leanLimits, version), options.allowed);
       }, prepared);
       if (result.state !== "known" || !leanPrContextCurrent(prepared)) return unavailable;
       const screened = screenLeanSymbols(result.value, options.allowed);
-      return { state: "known", value: screened.items, complete: screened.complete, provider: "alean" };
+      return { state: "known", value: screened.items, complete: screened.complete, provider: "alean", version: screened.version };
     } catch { return unavailable; }
   }
   enclosing(repo:string,head:string,file:string,line:number,options:Omit<CodeLocation,"repo"|"head">={}):Promise<CodeFactResult<CodeSymbol[]>> {
