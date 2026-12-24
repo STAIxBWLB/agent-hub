@@ -45,9 +45,17 @@ var __esm = (fn, res, err) => () => {
 };
 
 // node_modules/@staix/agent-mem/src/memory/platform.ts
-import { lstatSync, realpathSync } from "fs";
+import { lstatSync, readlinkSync, realpathSync, statSync } from "fs";
 import { basename, dirname, join, resolve, sep } from "path";
 import { createRequire } from "module";
+function memorySubprocessEnv() {
+  const scope = sessionPlatform?.getStore();
+  return scope ? { HOME: scope.home, PATH: "/usr/bin:/bin", LC_ALL: "C" } : process.env;
+}
+function memorySessionProcessOptions() {
+  const scope = sessionPlatform?.getStore();
+  return scope ? { cwd: scope.cwd, env: memorySubprocessEnv() } : {};
+}
 function canonicalPath(path) {
   return canonical(path);
 }
@@ -64,13 +72,13 @@ function realPath(path) {
     }
   }
   const argv = process.platform === "darwin" ? ["/bin/realpath", "--", path] : ["realpath", "-e", "--", path];
-  const r = childProcess().spawnSync(argv[0], argv.slice(1), { encoding: "utf8" });
+  const r = childProcess().spawnSync(argv[0], argv.slice(1), { ...memorySessionProcessOptions(), encoding: "utf8" });
   if (r.status !== 0 || !r.stdout.endsWith(`
 `))
     throw error ?? new Error(`Cannot resolve existing path: ${path}`);
   return r.stdout.slice(0, -1);
 }
-function memoryGitEnv(env = process.env, options = {}) {
+function memoryGitEnv(env = memorySubprocessEnv(), options = {}) {
   const result = { ...env, GIT_TERMINAL_PROMPT: "0" };
   if (options.readOnlyDiagnostic) {
     for (const key of Object.keys(result))
@@ -89,9 +97,9 @@ function memoryGitEnv(env = process.env, options = {}) {
 function memoryGitSync(args, options) {
   const argv = memoryGitArgv(args);
   const timeout = gitTimeoutContext?.getStore();
-  return childProcess().spawnSync(argv[0], argv.slice(1), { ...timeout !== undefined ? { timeout, killSignal: "SIGKILL" } : {}, ...options, env: memoryGitEnv(options.env ?? process.env) });
+  return childProcess().spawnSync(argv[0], argv.slice(1), { ...memorySessionProcessOptions(), ...timeout !== undefined ? { timeout, killSignal: "SIGKILL" } : {}, ...options, env: memoryGitEnv(options.env ?? memorySubprocessEnv()) });
 }
-var require2, processes, childProcess = () => processes ??= require2("node:child_process"), canonical = (path) => {
+var require2, processes, childProcess = () => processes ??= require2("node:child_process"), sessionPlatform, canonical = (path) => {
   const absolute = resolve(path);
   try {
     return realpathSync(absolute);
@@ -119,7 +127,7 @@ var idFor = (root) => `p_${createHash("sha256").update(root).digest("hex").slice
 var init_project_id = () => {};
 
 // src/hub/project.ts
-import { existsSync, lstatSync as lstatSync2, readFileSync, statSync } from "fs";
+import { existsSync, lstatSync as lstatSync2, readFileSync, statSync as statSync2 } from "fs";
 import { dirname as dirname2, isAbsolute, join as join2, resolve as resolve2, sep as sep2 } from "path";
 function gitRoot(dir) {
   const result = memoryGitSync(["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
@@ -175,7 +183,7 @@ function declaredDirectory(name, named) {
   } catch (error) {
     throw new Error(`${name} ${named} cannot be resolved: ${error.message}`);
   }
-  const stats = statSync(real);
+  const stats = statSync2(real);
   if (!stats.isDirectory())
     throw new Error(`${name} ${named} is not a directory`);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -1452,7 +1460,7 @@ var init_child_process = __esm(() => {
 });
 
 // src/hub/config-trust.ts
-import { lstatSync as lstatSync3, statSync as statSync2 } from "fs";
+import { lstatSync as lstatSync3, statSync as statSync3 } from "fs";
 import { dirname as dirname3, join as join4 } from "path";
 function configRefusal(cwd, name) {
   const tracked = configTracked(cwd, name);
@@ -1464,7 +1472,7 @@ function configTracked(cwd, name) {
     return;
   let opened;
   try {
-    opened = statSync2(join4(cwd, ".agenthub", name));
+    opened = statSync3(join4(cwd, ".agenthub", name));
   } catch {}
   return r.stdout.split("\x00").filter(Boolean).some((row) => {
     const path = row.slice(row.indexOf("\t") + 1);
@@ -1473,7 +1481,7 @@ function configTracked(cwd, name) {
     if (!opened)
       return path === `.agenthub/${name}`;
     try {
-      const s = statSync2(join4(cwd, path));
+      const s = statSync3(join4(cwd, path));
       return !!opened && s.dev === opened.dev && s.ino === opened.ino;
     } catch {
       return false;
@@ -2247,7 +2255,7 @@ var init_package = __esm(() => {
       bun: ">=1.5.0"
     },
     dependencies: {
-      "@staix/agent-mem": ">=0.54.0 <1.0.0",
+      "@staix/agent-mem": ">=0.67.0 <1.0.0",
       "@staix/agent-review": ">=0.25.0 <1.0.0",
       "@staix/cli-output": "0.1.6"
     },
@@ -2676,7 +2684,7 @@ var init_model_token = __esm(() => {
 
 // src/hub/instances.ts
 import { types as types3 } from "util";
-import { statSync as statSync3 } from "fs";
+import { statSync as statSync4 } from "fs";
 import { dirname as dirname4, isAbsolute as isAbsolute2, sep as sep3 } from "path";
 function fields2(value, field) {
   if (!value || typeof value !== "object" || types3.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
@@ -2736,7 +2744,7 @@ function canonicalHome(home) {
   }
   const stat = (target) => {
     try {
-      return statSync3(target);
+      return statSync4(target);
     } catch {
       return;
     }
@@ -2959,7 +2967,7 @@ var init_home_tag = __esm(() => {
 
 // src/hub/accounts.ts
 import { types as types4 } from "util";
-import { statSync as statSync4 } from "fs";
+import { statSync as statSync5 } from "fs";
 import { isAbsolute as isAbsolute3, sep as sep4 } from "path";
 function plain2(value, field) {
   if (!value || typeof value !== "object" || types4.isProxy(value) || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length)
@@ -2990,7 +2998,7 @@ function readAccounts(raw) {
       return fail4(`${at}.home`, "must be a nonempty control-free absolute path of at most 4096 bytes");
     let info;
     try {
-      info = statSync4(home);
+      info = statSync5(home);
     } catch {}
     if (!info?.isDirectory())
       return fail4(`${at}.home`, "is not an existing directory; the person creates it and signs in there first");

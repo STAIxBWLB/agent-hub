@@ -8,12 +8,21 @@ import { lstatSync as lstatSync2, readFileSync } from "fs";
 import { dirname as dirname2, join as join2, resolve as resolve2 } from "path";
 
 // node_modules/@staix/agent-mem/src/memory/platform.ts
-import { lstatSync, realpathSync } from "fs";
+import { lstatSync, readlinkSync, realpathSync, statSync } from "fs";
 import { basename, dirname, join, resolve, sep } from "path";
 import { createRequire } from "module";
 var require2 = createRequire(import.meta.url);
 var processes;
 var childProcess = () => processes ??= require2("node:child_process");
+var sessionPlatform;
+function memorySubprocessEnv() {
+  const scope = sessionPlatform?.getStore();
+  return scope ? { HOME: scope.home, PATH: "/usr/bin:/bin", LC_ALL: "C" } : process.env;
+}
+function memorySessionProcessOptions() {
+  const scope = sessionPlatform?.getStore();
+  return scope ? { cwd: scope.cwd, env: memorySubprocessEnv() } : {};
+}
 function realPath(path) {
   const hasParent = path.split(sep).includes("..");
   let error;
@@ -27,7 +36,7 @@ function realPath(path) {
     }
   }
   const argv = process.platform === "darwin" ? ["/bin/realpath", "--", path] : ["realpath", "-e", "--", path];
-  const r = childProcess().spawnSync(argv[0], argv.slice(1), { encoding: "utf8" });
+  const r = childProcess().spawnSync(argv[0], argv.slice(1), { ...memorySessionProcessOptions(), encoding: "utf8" });
   if (r.status !== 0 || !r.stdout.endsWith(`
 `))
     throw error ?? new Error(`Cannot resolve existing path: ${path}`);

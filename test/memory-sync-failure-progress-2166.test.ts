@@ -337,7 +337,7 @@ describe("concurrent placement passes", () => {
   let setup: Awaited<ReturnType<typeof prepareRealSync>>;
   beforeEach(async () => { setup = await prepareRealSync(); }, 60_000);
 
-  test("real multi-batch sync keeps its terminal failure while competing busy skips leave only skips in agent-mem status", async () => {
+  test("real multi-batch sync keeps its terminal failure while competing busy skips add only cancelled rows to agent-mem status", async () => {
     const { f, owner, contender, ownerSyncLog, contenderSyncLog, lastSuccessAt, canaries } = setup;
     const syncStarted = performance.now();
     const ownerCompletion = owner.syncNow();
@@ -389,11 +389,15 @@ describe("concurrent placement passes", () => {
     expect(completedBatches).toBeGreaterThanOrEqual(1);
     const amemStatusText = await runSyntheticCommand(AMEM_BIN, ["sync", "--status", "--json"], f.projects[0]!, "synthetic shared sync status");
     const amemStatus = JSON.parse(amemStatusText) as { operations?: { state?: string; skipped?: string }[] };
-    expect(amemStatus.operations?.length).toBe(4);
-    expect(amemStatus.operations?.every(row => row.state === "cancelled" && row.skipped === "busy")).toBe(true);
+    // Since agent-mem 0.61.0 (#868) a host sync writes its own status record, so the record holds the baseline success, the owner's failed pass and the four busy skips.
+    const operations = amemStatus.operations ?? [];
+    expect(operations.length).toBe(6);
+    expect(operations.filter(row => row.state === "cancelled" && row.skipped === "busy").length).toBe(4);
+    expect(operations.filter(row => row.state === "succeeded" && row.skipped === undefined).length).toBe(1);
+    expect(operations.filter(row => row.state === "failed" && row.skipped === undefined).length).toBe(1);
     expect(amemStatusText).not.toContain(canaries[0]!);
     console.info("synthetic #2166 sync/status measurement", JSON.stringify({ batches: batchCount, completedBatches, competingSkips: 4,
-      passMs: Math.round(passMs), statusDuringMs: Math.round(statusDuringMs), statusAfterMs: Math.round(statusAfterMs), agentMemStatusOnlyBusy: true }));
+      passMs: Math.round(passMs), statusDuringMs: Math.round(statusDuringMs), statusAfterMs: Math.round(statusAfterMs), agentMemStatusRows: operations.length }));
   }, 60_000);
 });
 
