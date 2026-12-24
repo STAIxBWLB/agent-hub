@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { captureAnswer } from "../scripts/benchmarks/loop-stalls-capture.ts";
-import { matchLoopEvents, selectCells, REPORT_SCHEMA, checkReport, countsForAc1, eventCoverage, lostStallCount, privacyFindings, replyProblem, windowRecord, type Interval, type StallEvent } from "../scripts/benchmarks/loop-stalls-2287.ts";
+import { processTable } from "../src/hub/child-process.ts";
+import { spawnReplay, matchLoopEvents, selectCells, REPORT_SCHEMA, checkReport, countsForAc1, eventCoverage, lostStallCount, privacyFindings, replyProblem, windowRecord, type Interval, type StallEvent } from "../scripts/benchmarks/loop-stalls-2287.ts";
 
 const iv = (name: string, start: number, end: number, extra: Partial<Interval> = {}): Interval => ({ name, start, end, ...extra });
 const stall = (id: string, intervals: Interval[], extra: Partial<StallEvent> = {}): StallEvent =>
@@ -202,3 +203,24 @@ test("status replies must identify the isolated daemon", () => {
   expect(replyProblem({ status: { instanceId: "b" } }, false, "a")).toBeDefined();
   expect(replyProblem({ ok: false, status: { instanceId: "a" } }, false, "a")).toBeDefined();
 });
+
+test("aborting replay waits for a TERM-resistant descendant after its leader exits", async () => {
+  const controller = new AbortController();
+  const { child, cleanup } = spawnReplay("/bin/sh", ["-c",
+    "sh -c 'trap \"\" TERM; echo $$; exec sleep 30' & wait",
+  ], process.cwd(), { PATH: "/usr/bin:/bin" }, controller.signal);
+  try {
+    const line = await new Promise<Buffer>((resolve, reject) => {
+      child.stdout.once("data", resolve);
+      child.once("exit", () => reject(new Error("fixture exited before readiness")));
+      child.once("error", reject);
+    });
+    const pid = Number(line.toString().trim());
+    expect(processTable()?.find(row => row.pid === pid)?.pgid).toBe(child.pid);
+    controller.abort();
+    expect(await cleanup()).toBe(true);
+    expect(processTable()?.filter(row => row.pid === pid || row.pgid === child.pid)).toEqual([]);
+  } finally {
+    await cleanup();
+  }
+}, 20_000);

@@ -5,6 +5,7 @@ import { captureLabels, captureProbe } from "./loop-stalls-capture.ts";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { readFileSync } from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync, openSync, closeSync, ftruncateSync, statSync } from "node:fs";
+import { trackGroup, stopOwnedProcess } from "../../src/hub/child-process.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -450,6 +451,24 @@ const bounded = <T>(promise: Promise<T>, ms: number, what: string): Promise<T> =
 
 export class CleanupFailed extends Error {}
 
+export function spawnReplay(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+  const child = spawn(file, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+  trackGroup(child);
+  // Abort and finally must share one tree walk, even if the leader has already exited.
+  let stopping: Promise<boolean> | undefined;
+  const stop = () => stopping ??= stopOwnedProcess(child, { group: true }).then(() => true, () => {
+    child.unref();
+    return false;
+  });
+  const killOnAbort = () => { void stop(); };
+  signal.addEventListener("abort", killOnAbort, { once: true });
+  if (signal.aborted) killOnAbort();
+  return { child, cleanup() {
+    signal.removeEventListener("abort", killOnAbort);
+    return stop();
+  } };
+}
+
 async function runCell(cell: Cell, repeat: number, order: number, signal: AbortSignal): Promise<CellResult> {
   const { isolatedStartupEnvironment } = await import("./startup-1232.ts");
   const { ControlClient, readControl } = await import("../../src/hub/control-client.ts");
@@ -460,7 +479,7 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
   chmodSync(root, 0o700);
   const project = join(root, "project"), stateDir = join(root, "state");
   const started = performance.now();
-  let active = false, stderrTail = "";
+  let groupStopped = true, active = false, stderrTail = "";
   const out: CellResult = { label: cell.label, counted: cell.counted, repeat, order, ok: false, fixture: {}, startupMs: 0, elapsedMs: 0, cpuSeconds: null, windows: {}, stalls: [], calls: [], status: {}, request: { count: 0, maxMs: 0, p95Ms: 0 } };
   try {
     for (let d = root; d !== dirname(d); d = dirname(d)) if (existsSync(join(d, ".git"))) throw new Error("scratch inside a repository");
@@ -474,18 +493,16 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
     const env = isolatedStartupEnvironment(root); env.AHUB_LS_CHILD = "1"; env.AHUB_LS_CELL = JSON.stringify(cell);
     const rules = ["(version 1)", "(allow default)", "(deny network-outbound)", `(deny file-write* (require-not (require-any (subpath ${sbplString(root)}) (literal "/dev/null"))))`];
     // ponytail: the memory-enabled cell runs without sandbox-exec because agent-mem's reader lease needs `ps`, which macOS refuses to start inside it. It keeps the isolated HOME, state and memory homes and no remote, sync or inference is configured; ceiling: no kernel-enforced write or network fence for that one cell. Upgrade path: an agent-mem lease identity that does not spawn ps.
-    const child = cell.memory
-      ? spawn(process.execPath, [SCRIPT, "--child"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"] })
-      : spawn("/usr/bin/sandbox-exec", ["-p", rules.join("\n"), process.execPath, SCRIPT, "--child"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"] });
+    const { child, cleanup } = cell.memory
+      ? spawnReplay(process.execPath, [SCRIPT, "--child"], project, env, signal)
+      : spawnReplay("/usr/bin/sandbox-exec", ["-p", rules.join("\n"), process.execPath, SCRIPT, "--child"], project, env, signal);
+    groupStopped = false;
     active = child.pid !== undefined;
     const exited = new Promise<number | null>(done => { child.once("exit", code => { active = false; done(code); }); child.on("error", () => { if (child.pid === undefined) done(null); }); });
     const pid = child.pid!;
     let signature: string | undefined;
     const owned = () => active && child.exitCode === null && child.signalCode === null && (signature === undefined || processLiveness(pid, signature) === "live");
     let client: Awaited<ReturnType<typeof ControlClient.connect>> | undefined;
-    // An abort (interrupt or the cell bound) ends the child at once, so every pending read fails fast and the cleanup below can run before the next cell.
-    const killOnAbort = () => { if (owned()) { try { child.kill("SIGKILL"); } catch { /* the exit event confirms termination */ } } };
-    signal.addEventListener("abort", killOnAbort, { once: true });
     try {
       child.stderr.on("data", (chunk: Buffer) => { stderrTail = (stderrTail + chunk.toString("utf8")).slice(-160); });
       child.stdin.on("error", () => child.stdin.destroy());
@@ -568,20 +585,12 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
       if (await bounded(exited, 60_000, "shutdown") !== 0) throw new Error("daemon shutdown");
       out.ok = true;
     } finally {
-      signal.removeEventListener("abort", killOnAbort);
-      client?.close();
-      if (active && !child.stdin.writableEnded) child.stdin.end();
-      for (const stop of ["SIGTERM", "SIGKILL"] as const) {
-        if (!active) break;
-        if (owned()) { try { child.kill(stop); } catch { /* the exit event confirms termination */ } }
-        try { await bounded(exited, stop === "SIGTERM" ? 2_000 : 3_000, "exit"); } catch { /* recheck ownership */ }
-      }
-      if (active) { child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); child.unref(); }
+      try { client?.close(); } finally { groupStopped = await cleanup(); }
     }
   } catch (error) {
     out.reason = (error instanceof Error ? error.message : "failed").concat(stderrTail ? ` | child: ${stderrTail}` : "").replaceAll(root, "<scratch>").replaceAll(homedir(), "~").slice(0, 400);
   } finally {
-    if (active) throw new CleanupFailed("child exit unconfirmed");
+    if (!groupStopped) throw new CleanupFailed("child group exit unconfirmed");
     rmSync(root, { recursive: true, force: true });
     if (existsSync(root)) throw new CleanupFailed("scratch cleanup failed");
     out.elapsedMs = round(performance.now() - started);
