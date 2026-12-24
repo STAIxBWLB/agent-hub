@@ -95,9 +95,8 @@ function targetEntry(cwd: string, stateDir: string, target: JcodeMcpTarget, exis
   }
   // #685 introduced the peer-independent shape in 0.13.0. #2137 switched the script in 0.62.0.
   if (bundle && typeof version === "string" && /^0\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version) && Bun.semver.satisfies(version, `>=0.13.0 <=${VERSION}`)) {
-    const format = Bun.semver.order(version, "0.62.0") < 0 ? "server" : "relay";
-    if (caller.compiled) checkCompiledCaller(bundle, format, caller);
-    return packageEntry(cwd, stateDir, bundle, format);
+    if (caller.compiled) checkCompiledCaller(bundle, Bun.semver.order(version, "0.62.0") < 0 ? "server" : "relay", caller);
+    return packageEntry(cwd, stateDir, bundle, Bun.semver.order(version, "0.62.0") < 0 ? "server" : "relay");
   }
   throw new Error("cannot verify the running hub's Jcode MCP entry format or bundle. The project file was not changed. Run ahub status --json and retry ahub jcode with the CLI matching the daemon version.");
 }
