@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - The console shows the global version of a Suite-installed compiled CLI, and `ahub status` suggests a restart when the daemon is older (Refs #2493).
+- `ahub jcode` from the compiled executable now writes the entry a same-version package daemon accepts (literal `bun run <script>`), instead of refusing or writing its own executable. A compiled caller first checks the daemon's script is a readable file outside the executable and that Bun is found, and refuses before any write. Kimi and agy keep their refusal (Refs #2495).
 
 ## 0.70.0
 
