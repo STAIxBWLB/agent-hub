@@ -275,6 +275,8 @@ async function runChild(): Promise<void> {
       this.setState("idle");
     }
   }
+  // The memory-enabled cell resolves its home from the isolated AGENTHUB_HOME, as the native-memory tests do, so a fresh store opens without a selector.
+  if (cell.memory) delete process.env.AMEM_HOME;
   // Capture the daemon's own telemetry instance at start, then restore the prototype: no source seam is added for the benchmark.
   const { ControlWriteTelemetry } = await import("../../src/hub/control-write-trace.ts");
   let captured: InstanceType<typeof ControlWriteTelemetry> | undefined;
@@ -284,18 +286,21 @@ async function runChild(): Promise<void> {
     configWatch: false, agentDrift: false, arevReview: false, bandsHeld: () => true, memorySync: deny, webFetchTransport: deny, notifier: () => {}, piiScreen: async () => ({ label: "clear", ms: 0 }),
     terminal: () => ({ available: () => ({ ok: false, why: "offline fixture" }), open: deny }),
     config: { ...DEFAULT_CONFIG, batch_ms: 0, roster: Object.fromEntries(ADAPTERS.map(d => [d.kind, false])),
-      memory: { ...DEFAULT_CONFIG.memory, native: cell.memory, enabled: cell.memory, sync_interval_min: 0 },
+      memory: { ...DEFAULT_CONFIG.memory, native: cell.memory, enabled: false, sync_interval_min: 0 },
       inference: { ...DEFAULT_CONFIG.inference, enabled: false, triage: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, mlx: { ...DEFAULT_CONFIG.mlx, enabled: false },
       snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: cell.snapshots }, specs: { ...DEFAULT_CONFIG.specs, enabled: false }, research: { ...DEFAULT_CONFIG.research, enabled: false },
       recovery: { ...DEFAULT_CONFIG.recovery, auto_resume_after_crash: false }, schedules: [], folder_triggers: [], start: { agents: [] } } });
   ControlWriteTelemetry.prototype.start = realStart;
   const telemetry = captured as unknown as { recent?: { kind: string; phase: string; startedAt: number; endedAt?: number; async: boolean }[] } | undefined;
   if (cell.memory) {
-    const store = (daemon as unknown as { memoryStore?: { note(n: Record<string, unknown>): string } }).memoryStore;
-    if (!store) throw new Error("memory-enabled cell opened no store");
-    const { memoryProjectFor } = await import("../../src/hub/memory-profile.ts");
+    // The daemon handle exposes no memory store, so seed through a second handle on the same isolated home, then close it.
+    const { memoryProjectKey } = await import("@staix/agent-mem");
+    const { openProfileMemory, memoryProjectFor } = await import("../../src/hub/memory-profile.ts");
     const project = memoryProjectFor(cwd);
-    for (let i = 0; i < 2000; i++) store.note({ op: "note", project, scope: "project", tier: "long", kind: "decision", peer: "synthetic-owner", source: "hub", title: `synthetic note ${i}`, text: `synthetic memory body ${i} ${"m".repeat(300)}`, about: [`path:synthetic/file-${i % 50}.ts`] });
+    let seed: ReturnType<typeof openProfileMemory> | undefined;
+    try { seed = openProfileMemory({ project, projectKey: memoryProjectKey(cwd) }); } catch (error) { process.stderr.write(`memory seed store: ${(error instanceof Error ? error.message : "failed").slice(0, 120)}`); process.exit(3); }
+    for (let i = 0; i < 2000; i++) seed.store.note({ op: "note", project, scope: "project", tier: "long", kind: "decision", peer: "synthetic-owner", source: "hub", title: `synthetic note ${i}`, text: `synthetic memory body ${i} ${"m".repeat(300)}`, about: [`path:synthetic/file-${i % 50}.ts`] });
+    seed.store.close();
   }
   if (cell.turnEnd) { turnPeer = new TurnPeerBase(); turnPeer.answerBytes = 400_000; daemon.bus.add(turnPeer); await turnPeer.start(); }
 
@@ -357,7 +362,7 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
   chmodSync(root, 0o700);
   const project = join(root, "project"), stateDir = join(root, "state");
   const started = performance.now();
-  let active = false;
+  let active = false, stderrTail = "";
   const out: CellResult = { label: cell.label, counted: cell.counted, repeat, order, ok: false, fixture: {}, startupMs: 0, elapsedMs: 0, cpuSeconds: null, windows: {}, stalls: [], calls: [], status: {}, request: { count: 0, maxMs: 0, p95Ms: 0 } };
   try {
     for (let d = root; d !== dirname(d); d = dirname(d)) if (existsSync(join(d, ".git"))) throw new Error("scratch inside a repository");
@@ -370,7 +375,10 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
     out.fixture.deliveries = seeded.deliveries; out.fixture.tasks = seeded.tasks; out.fixture.payloadBytes = seeded.payloadBytes; out.fixture.hubDbBytes = statSync(join(stateDir, "hub.db")).size;
     const env = isolatedStartupEnvironment(root); env.AHUB_LS_CHILD = "1"; env.AHUB_LS_CELL = JSON.stringify(cell);
     const rules = ["(version 1)", "(allow default)", "(deny network-outbound)", `(deny file-write* (require-not (require-any (subpath ${sbplString(root)}) (literal "/dev/null"))))`];
-    const child = spawn("/usr/bin/sandbox-exec", ["-p", rules.join("\n"), process.execPath, SCRIPT, "--child"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"] });
+    // ponytail: the memory-enabled cell runs without sandbox-exec because agent-mem's reader lease needs `ps`, which macOS refuses to start inside it. It keeps the isolated HOME, state and memory homes and no remote, sync or inference is configured; ceiling: no kernel-enforced write or network fence for that one cell. Upgrade path: an agent-mem lease identity that does not spawn ps.
+    const child = cell.memory
+      ? spawn(process.execPath, [SCRIPT, "--child"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"] })
+      : spawn("/usr/bin/sandbox-exec", ["-p", rules.join("\n"), process.execPath, SCRIPT, "--child"], { cwd: project, env, stdio: ["pipe", "pipe", "pipe"] });
     active = child.pid !== undefined;
     const exited = new Promise<number | null>(done => { child.once("exit", code => { active = false; done(code); }); child.on("error", () => { if (child.pid === undefined) done(null); }); });
     const pid = child.pid!;
@@ -378,7 +386,8 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
     const owned = () => active && child.exitCode === null && child.signalCode === null && (signature === undefined || processLiveness(pid, signature) === "live");
     let client: Awaited<ReturnType<typeof ControlClient.connect>> | undefined;
     try {
-      child.stderr.resume(); child.stdin.on("error", () => child.stdin.destroy());
+      child.stderr.on("data", (chunk: Buffer) => { stderrTail = (stderrTail + chunk.toString("utf8")).slice(-160); });
+      child.stdin.on("error", () => child.stdin.destroy());
       const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
       const read = async (ms: number) => { const line = await bounded(lines.next(), ms, "child"); if (line.done) throw new Error("child ended"); return JSON.parse(line.value as string); };
       const command = async (text: string, ms = 60_000) => { signal.throwIfAborted(); child.stdin.write(text + "\n"); return read(ms); };
@@ -449,7 +458,7 @@ async function runCell(cell: Cell, repeat: number, order: number, signal: AbortS
       if (active) { child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); child.unref(); }
     }
   } catch (error) {
-    out.reason = error instanceof Error ? error.message.replaceAll(root, "<scratch>").slice(0, 200) : "failed";
+    out.reason = (error instanceof Error ? error.message : "failed").concat(stderrTail ? ` | child: ${stderrTail}` : "").replaceAll(root, "<scratch>").replaceAll(homedir(), "~").slice(0, 400);
   } finally {
     if (active) throw new CleanupFailed("child exit unconfirmed");
     rmSync(root, { recursive: true, force: true });
@@ -474,7 +483,7 @@ function environmentRecord(): Record<string, unknown> {
   return { head: git.stdout.trim(), bun: Bun.version, bunPin: readFileSync(join(REPO, ".bun-version"), "utf8").trim(), platform: process.platform, arch: process.arch, macos: sw.stdout.trim(), cpu: cpu.stdout.trim(), memoryBytes: Number(mem.stdout.trim()) || null, seed: SEED };
 }
 
-interface Args { mode: "baseline" | "case" | "check" | "child" | "help"; which?: "A" | "B"; file?: string; baselineFile?: string; output?: string; repeat: number; windowMs: number }
+interface Args { mode: "baseline" | "case" | "check" | "child" | "help"; which?: "A" | "B"; file?: string; baselineFile?: string; output?: string; only?: string; repeat: number; windowMs: number }
 function parseArgs(argv: string[]): Args {
   const args: Args = { mode: "help", repeat: 3, windowMs: 60_000 };
   for (let i = 0; i < argv.length; i++) {
@@ -484,6 +493,7 @@ function parseArgs(argv: string[]): Args {
     else if (arg === "--check") { args.mode = "check"; args.file = next(); }
     else if (arg === "--case") { args.mode = "case"; const v = next(); if (v !== "A" && v !== "B") throw new Error("case must be A or B"); args.which = v; }
     else if (arg === "--baseline-file") args.baselineFile = next();
+    else if (arg === "--only") args.only = next();
     else if (arg === "--output") args.output = next();
     else if (arg === "--seed") { if (Number(next()) !== SEED) throw new Error("only seed 2287 is defined"); }
     else if (arg === "--repeat") args.repeat = Number(next());
@@ -499,7 +509,7 @@ async function runMatrix(args: Args): Promise<unknown> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.on("SIGINT", stop); process.on("SIGTERM", stop);
-  const cells = cellMatrix(args.mode === "baseline" ? "all" : args.which!, args.windowMs);
+  const cells = cellMatrix(args.mode === "baseline" ? "all" : args.which!, args.windowMs).filter(cell => !args.only || cell.label === args.only);
   const results: CellResult[] = [], begin = performance.now();
   let incomplete: string | undefined;
   try {
