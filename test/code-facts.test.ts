@@ -57,7 +57,7 @@ test("the brief shows observed symbols and all plan lists through public metadat
 },20000);
 
 for(const mode of ["version","schema","truncated","error","overflow"])test(`optional ${mode} failure stays unknown and removes its worktree`,async()=>{
- const f=fixture();try{expect(await f.facts(mode).changedSymbols(f.repo,f.base,f.head)).toEqual({state:"unknown"});expect(f.git("worktree","list","--porcelain").match(/^worktree /gm)).toHaveLength(1);}finally{f.close();}
+ const f=fixture();try{expect(await f.facts(mode).changedSymbols(f.repo,f.base,f.head)).toEqual(mode==="version"?{state:"unknown",reason:"unsupported version"}:mode==="truncated"?{state:"unknown",reason:"shortened answer"}:{state:"unknown"});expect(f.git("worktree","list","--porcelain").match(/^worktree /gm)).toHaveLength(1);}finally{f.close();}
 },20000);
 
 test("missing tool and private work make no native query",async()=>{
@@ -225,3 +225,21 @@ test("off-mode completion-selected reviewer receives prepared fake-ripwire symbo
   expect(request).toContain("retained (fn");expect(request).toContain("added (fn");expect(symbols).toMatchObject({state:"known"});
  } finally {await facts.close();bus.closeJournal();board.close();f.close();}
 },20000);
+
+test("a single file over the per-file limit says so before any object is read",async()=>{
+ const f=fixture();try{
+  f.git("checkout","-q","work");writeFileSync(join(f.repo,"large.bin"),Buffer.alloc(5*1024*1024,7));f.git("add",".");f.git("commit","-qm","large");const head=f.git("rev-parse","HEAD");f.git("checkout","-q","main");
+  const result=await f.facts().changedSymbols(f.repo,f.base,head);
+  expect(result).toEqual({state:"unknown",reason:"tree too large"});
+  expect(f.git("worktree","list","--porcelain").match(/^worktree /gm)).toHaveLength(1);
+ }finally{f.close();}
+},30000);
+
+test("a tree over the size limit says so, with no raw output or path",async()=>{
+ const f=fixture();try{
+  f.git("checkout","-q","work");writeFileSync(join(f.repo,"large.bin"),Buffer.alloc(33*1024*1024,7));f.git("add",".");f.git("commit","-qm","large");const head=f.git("rev-parse","HEAD");f.git("checkout","-q","main");
+  const result=await f.facts().changedSymbols(f.repo,f.base,head);
+  expect(result).toEqual({state:"unknown",reason:"tree too large"});
+  expect(JSON.stringify(result)).not.toContain(f.repo);expect(f.git("worktree","list","--porcelain").match(/^worktree /gm)).toHaveLength(1);
+ }finally{f.close();}
+},30000);

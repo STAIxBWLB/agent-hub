@@ -137,6 +137,7 @@ test("daemon preparation keeps a memory hit separate from fresh review evidence 
   const shown = withCodeSymbols(original, lean.lookup(task, root, packet), undefined, allow);
   expect(renderReviewBrief(shown)).toContain("observed (fn");
   expect(renderReviewBrief(shown)).not.toContain("legacy (fn");
-  expect(buildTaskCodeSymbols(shown, "test", allow)).toEqual(buildTaskCodeSymbols(original, "test", allow));
-  expect(buildTaskCodeSymbols(shown, "test", allow)?.symbols.map(row => row.name)).toEqual(["legacy"]);
+  // #2485 T2: in advise mode the stored symbols come from the alean slot. Off mode keeps the ripwire ones.
+  expect(buildTaskCodeSymbols(shown, "test", allow)?.symbols.map(row => row.name)).toEqual(["observed"]);
+  expect(buildTaskCodeSymbols(original, "test", allow)?.symbols.map(row => row.name)).toEqual(["legacy"]);
 });

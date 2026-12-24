@@ -1976,6 +1976,7 @@ Optional code facts (#682) add per-file observed symbol names, kinds and spans,
 plus changed/planned, changed/not-planned and planned/not-seen lists. Install
 ripwire 0.6.7 on the daemon's host PATH to enable them; missing, unsupported,
 failed, busy or timed-out reads show `unknown` and never stop the review request.
+When the ripwire path itself cannot answer, the brief line names one fixed cause: unsupported version, shortened answer or tree too large (no output or path). With `[lean] mode = "advise"` the symbols stored for a task come from the alean `pr-context` reader only (#2485): no ripwire process and no tree copy, and an unknown alean answer stays unknown.
 Each native call is capped at 5 s, output is capped, and successful values are
 cached by repo, commit and query. PII tasks never query it; displayed names use
 the hub's public metadata screen. It always analyzes a disposable raw-blob
