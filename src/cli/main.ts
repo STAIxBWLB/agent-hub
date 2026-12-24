@@ -852,7 +852,8 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
       catch (error) {
         const { shellQuote } = await import("../primitives.ts");
         const command = kind === "upgrade" ? `upgrade --to ${VERSION}` : "restart";
-        fail(`${(error as Error).message}. asuite update ahub updates the CLI. ahub upgrade upgrades a project. Run the npm CLI: bun x --package @staix/agent-hub@${VERSION} ahub --project ${shellQuote(cwd)} ${command} --dry-run`);
+        const preview = `bun x --package @staix/agent-hub@${VERSION} ahub --project ${shellQuote(cwd)} ${command} --dry-run`;
+        fail(`${(error as Error).message}. Update the CLI with asuite update ahub. Upgrade the project with ahub upgrade. Preview with the npm CLI: ${preview}`);
       }
     }
   }
