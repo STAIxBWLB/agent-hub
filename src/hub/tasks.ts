@@ -4360,9 +4360,9 @@ export class Tasks {
       }
       else if (direct) {
         if (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by))
-          throw new PreEffectToolRefusal("only the current local conductor on the roster can cancel this work");
+          throw new PreEffectToolRefusal("only the current local conductor on the roster can cancel this work. Check ahub roster list");
         if (this.isPii(task) || this.personCancellation(task))
-          throw new PreEffectToolRefusal("only the person may cancel private or person-reserved work");
+          throw new PreEffectToolRefusal(`only the person may cancel private or person-reserved work. The person can inspect ahub task show ${task.id} before cancelling`);
         requireCancellationRevision(task, input.expectedFlowRevision);
       }
       else if (by === HUB) {
@@ -4378,14 +4378,15 @@ export class Tasks {
       else if (by !== USER) {
         try { this.planningAuthority(by, task); }
         catch (error) {
-          if (error instanceof PreEffectToolRefusal) throw new PreEffectToolRefusal(error.message + this.cancellationHint(task));
+          const hint = this.cancellationHint(task);
+          if (hint && error instanceof PreEffectToolRefusal) throw new PreEffectToolRefusal(`${error.message}. Check hub_task_show.${hint}`);
           throw error;
         }
         const proposer = task.history.find(h => h.event === "proposed" || h.event === "backlogged")?.by;
         // #812 AC5: back in proposed or backlog with no execution evidence (the `hub_backlog_return_untouched` test: no branch, commit, PR, local check, done, verdict or reopen), an accepted-then-declined task is cancellable; any such evidence keeps today's refusal.
         if (proposer !== by || !["backlog", "proposed"].includes(task.state) || taskHasWorkEvidence(task)) {
           const next = this.cancellationHint(task) || (proposer === HUB ? `; task #${task.id} was created by the hub, so only the person can cancel it: ahub task cancel ${task.id} --reason <text> (a recurring-finding card that matched unrelated findings is a false recurrence)` : "");
-          throw new PreEffectToolRefusal("planner may cancel only its own historically unaccepted backlog or proposed work" + next);
+          throw new PreEffectToolRefusal(`planner may cancel only its own historically unaccepted backlog or proposed work${next}`);
         }
       }
       return task;
