@@ -440,6 +440,7 @@ export const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   // daemon, agents and recovery
   "--unattended": "no permission prompts; the agent acts alone", "--runtime": "the runtime root this host serves", "--add-current": "add this project when the host starts", "--no-console": "do not enter the console", "--no-agents": "do not start the default agents", "--wait": "attach wait in seconds (default 15, max 600)", "--panels": "start in panels mode",
   "--no-pet": "turn the attention pet off", "--short": "print ahub!N only when action is needed", "--palette": "retired: run acon ui and open Mini", "pet --window": "retired: run acon ui and open Mini", "--close": "retired: no window is opened", "-f": "follow new lines",
+  "--remove-gateway-pin": "back up and remove local gateway pins",
   "--stale-anchors": "report stale memory symbol anchors", "--orphans": "inspect registrations whose root is gone", "--kill": "stop the selected orphan's hub", "--revoke": "withdraw a trusted version", "--pull": "add a pull kind, print its registration", "--latest": "read the newest release's table; person only",
   "--fresh-session": "restart the peer as a new session", "--stop-and-archive": "stop its targets and archive the snapshot", "--print-command": "print the launch command, start nothing", "--as": "name of the extra instance",
   "--mode": "tui or headless", "--session-id": "session id to resume or pin", "--provider-profile": "Jcode provider profile to use", "--headless": "run without a terminal", "--backend": "Pi backend: auto, dgx or mlx",

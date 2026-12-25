@@ -67,7 +67,8 @@ export async function run(context: CommandContext) {
       for (const dir of roots) {
         const root = resolve(dir);
         const backup = removeGatewayPin(root);
-        console.log(backup ? `Removed omniroute.urls from ${shellQuote(root)}. Backup: ${shellQuote(backup)}` : `No local pin in ${shellQuote(root)}`);
+        const text = backup ? `Removed omniroute.urls from ${shellQuote(root)}. Backup: ${shellQuote(backup)}` : `No local pin in ${shellQuote(root)}`;
+        printOutput([[{ text }]], outputOptions().color);
       }
       return;
     }

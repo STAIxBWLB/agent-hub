@@ -118,7 +118,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | setup | fail (17), printOutput (1), console.log (9) |
 | sdlc | printOutput (2), showToolText (3), fail (59), console.log (14), process.stdout.write (2), renderSdlcCosts (1), renderSdlcMetrics (1), renderSdlcMerge (1) |
 | down | Delegated / no direct output call |
-| doctor | fail (3), console.log (4), formatMemoryStaleAnchors (1), printOutput (2), renderOrphanCleanup (1), renderDoctor (1) |
+| doctor | fail (3), printOutput (3), console.log (3), formatMemoryStaleAnchors (1), renderOrphanCleanup (1), renderDoctor (1) |
 | recovery | fail (14), console.error (3), console.log (15), renderOperation (1), renderBlocked (1), renderRecoveryStatus (1), renderSummary (1) |
 | up | fail (1), console.error (2), process.stderr.write (1), console.log (2) |
 | backlog | showToolText (1), console.log (5), printOutput (1), renderBacklog (1), fail (7), renderBacklogResult (5) |
