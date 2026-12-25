@@ -52,7 +52,7 @@ export function parseArtifactMetadata<T>(text: string): T {
   } catch { throw new PublicArtifactError("integrity"); }
 }
 // These are public JSON documents; critical identity/URL/digest fields are checked before effects.
-export async function publicArtifactJson<T>(fetcher: ArtifactFetch, url: string, signal: AbortSignal, cap: number): Promise<T> {
+async function publicArtifactJson<T>(fetcher: ArtifactFetch, url: string, signal: AbortSignal, cap: number): Promise<T> {
   try { return parseArtifactMetadata<T>((await publicArtifactBytes(fetcher, url, signal, cap, "application/json")).toString("utf8")); }
   catch (error) { if (error instanceof PublicArtifactError) throw error; throw new PublicArtifactError("integrity"); }
 }

@@ -1515,6 +1515,7 @@ var init_config_trust = __esm(() => {
     "terminal.open",
     "tasks.auto_pull_unreserved",
     "tasks.auto_pull",
+    "compat_local.enabled",
     "supervision.mode",
     "folder_triggers",
     "schedules",
