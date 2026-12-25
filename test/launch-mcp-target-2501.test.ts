@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { daemonMcpTarget } from "../src/adapters/definitions/native-cli-mcp-target.ts";
@@ -71,3 +71,26 @@ for (const peer of ["kimi", "agy"] as const) {
     }
   });
 }
+
+test("agy replaces the stale compiled entry after a project move with a symlink (#2501)", () => {
+  const base = realPath(mkdtempSync(join(tmpdir(), "mcp-move-")));
+  roots.push(base);
+  const old = join(base, "old project"), current = join(base, "new project");
+  mkdirSync(join(old, "state"), { recursive: true });
+  const options = { projectRoot: old, stateDir: join(old, "state"), serverJs: "/installed/plugins/agent-hub/server.js",
+    hookScript: "/installed/src/cli/facts-hook.ts", peer: "agy", instanceId: "fixture", launchId: "first" };
+  ensureAgyMcp({ ...options, executable: "/old/ahub" });
+  renameSync(old, current);
+  symlinkSync(current, old, "dir");
+  const next = { ...options, projectRoot: current, stateDir: join(current, "state"), launchId: "next" };
+  ensureAgyMcp(next);
+  expect(agyMcpReady(next)).toBe(true);
+  const dir = join(current, ".agents/plugins/agent-hub");
+  expect(JSON.parse(readFileSync(join(dir, "mcp_config.json"), "utf8")).mcpServers["agent-hub"]).toEqual({
+    command: "bun", args: ["run", next.serverJs],
+    env: { AGENTHUB_PEER_ID: "agy", AGENTHUB_PROJECT_DIR: current, AGENTHUB_STATE_DIR: next.stateDir },
+  });
+  const hooks = readFileSync(join(dir, "hooks.json"), "utf8");
+  expect(hooks).toContain(next.hookScript);
+  expect(hooks).not.toContain(old);
+});

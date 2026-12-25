@@ -233,7 +233,11 @@ function internalPlan(options: AgyMcpOptions): Plan {
       && isDeepStrictEqual(entry.args, ["mcp-server"])) {
       const candidate = { ...options, executable: entry.command };
       const launch = managedHookLaunch(hooks, candidate, peer);
-      if (launch && isDeepStrictEqual(hooks, desired({ ...candidate, ...launch }, root, peer)[HOOKS_FILE])) previous = candidate;
+      // Compare the exact old hook set using its MCP path spellings. managedHookLaunch
+      // checks the hook directories by real path and the MCP checks below do the same.
+      const projectRoot = entry.env?.AGENTHUB_PROJECT_DIR, stateDir = entry.env?.AGENTHUB_STATE_DIR;
+      if (launch && typeof projectRoot === "string" && isAbsolute(projectRoot) && typeof stateDir === "string"
+        && isDeepStrictEqual(hooks, desired({ ...candidate, ...launch, projectRoot, stateDir }, projectRoot, peer)[HOOKS_FILE])) previous = candidate;
     }
     const managedExecutable = previous.executable && entry?.command === previous.executable && isDeepStrictEqual(entry.args, ["mcp-server"]);
     const why = entry === undefined ? undefined
