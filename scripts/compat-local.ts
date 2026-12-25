@@ -27,6 +27,8 @@ interface LocalCheck {
   /** False when the CLI keeps its state outside HOME and these variables (a desktop app's own support folder): the check refuses instead of touching the person's. */
   isolatable: boolean;
   why?: string;
+  /** True when no isolated run has been proven (as opposed to one known to reach the person's own state). */
+  unproven?: true;
   steps: readonly LocalStep[];
 }
 const VERSION = (): LocalStep => ({ name: "version", args: ["--version"], modelCall: false, desktop: false });
@@ -41,7 +43,8 @@ export const LOCAL_CHECKS: Readonly<Record<string, LocalCheck>> = {
     why: "agy signs in through the native Keychain and OAuth, which a private HOME does not move, so a run would use the person's real sign-in; the account-free check is the owned controller under docs/verification/agy",
     steps: [VERSION(), { name: "desktop-window", args: ["--help"], modelCall: false, desktop: true }] },
   "orca-cli": { account: "an Orca desktop app session", stateVars: [], isolatable: false,
-    why: "orca-cli talks to the running Orca desktop app and its own support folder, which HOME and XDG variables do not move, so a run would act on the person's real session",
+    unproven: true,
+    why: "an isolated run is not proven yet: `orca serve` accepts ORCA_USER_DATA_PATH for a separate profile, but nobody has shown that such a run stays out of the login Keychain, and Orca has no exact-version install recipe; the check is tracked in #2521",
     steps: [VERSION(), { name: "desktop-status", args: ["status"], modelCall: false, desktop: true }] },
 };
 
@@ -98,7 +101,7 @@ function refuse(input: LocalInput, ports: LocalPorts, env: NodeJS.ProcessEnv): {
   if (!check) throw new LocalRefused("unknown-id", `unknown check id; the local checks are ${Object.keys(LOCAL_CHECKS).join(", ")}`);
   if (!exactVersion.test(input.version)) throw new LocalRefused("bad-version", "give one exact version such as 1.2.3, not a range or a tag");
   if (input.agy && input.id !== "agy") throw new LocalRefused("bad-agy", "the binary copy and its sha256 are for agy only");
-  if (!check.isolatable && !(input.id === "agy" && input.agy)) throw new LocalRefused("not-isolatable", `${input.id} cannot be isolated from the person's own state: ${check.why ?? "its state is outside HOME"}`);
+  if (!check.isolatable && !(input.id === "agy" && input.agy)) throw new LocalRefused("not-isolatable", `${input.id} ${check.unproven ? "has no isolated check yet" : "cannot be isolated from the person's own state"}: ${check.why ?? "its state is outside HOME"}`);
   const home = input.home ?? join(env.AGENTHUB_LOCAL_CHECK_HOME ?? join(env.HOME ?? homedir(), ".agenthub-compat-local"), input.id);
   const resolved = looseReal(home), mine = ports.personalHomes ? { within: [...ports.personalHomes], exact: [] } : personalHomes(env);
   if (mine.exact.includes(resolved) || mine.within.some(personal => inside(personal, resolved))) throw new LocalRefused("personal-home", `the isolated home ${resolved} is, or sits inside, one of the person's own CLI homes; choose another folder`);

@@ -58,7 +58,9 @@ test("it refuses an isolated home that is, or sits inside, a personal CLI home, 
   expect(await refusal(runCompatLocal({ ...f.input, home: join(f.person, ".codex", "x") }, { ...f.ports, personalHomes: undefined }))).toBe("personal-home");
   for (const id of ["agy", "orca-cli"]) {
     const error = await runCompatLocal({ ...f.input, id }, f.ports).catch(caught => caught as LocalRefused);
-    expect((error as LocalRefused).refusal).toBe("not-isolatable"); expect((error as LocalRefused).message).toContain("cannot be isolated");
+    expect((error as LocalRefused).refusal).toBe("not-isolatable");
+    expect((error as LocalRefused).message).toContain(id === "agy" ? "cannot be isolated" : "#2521");
+    if (id === "orca-cli") expect((error as LocalRefused).message).not.toContain("cannot be isolated");
   }
   expect(await refusal(runCompatLocal({ ...f.input, id: "pi" }, f.ports))).toBe("unknown-id");
   for (const version of ["^1.2.3", "latest", "1.2", ""]) expect(await refusal(runCompatLocal({ ...f.input, version }, f.ports))).toBe("bad-version");
