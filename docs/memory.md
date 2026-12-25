@@ -30,6 +30,17 @@ Source and synthetic fixture checks do not authorize migration of the person's m
 
 When a running hub reports memory unavailable, run `ahub memory profile-check` as the person. Before suggesting a restart, the CLI checks whether its loaded agent-mem can read the home's curated format. For an authenticated hub using the same home, it checks the current project key, alias and profile with a fresh binding. On a split home it verifies the project's admission, lifecycle, seal and user overlay. This read-only check opens no store, creates no shard or lease, and leaves the running binding unchanged. It cannot prove a future store open will succeed or establish what caused the earlier failure.
 
+The first failure of an open binding appears in the `hub native memory disabled` notice and the status receipt's `latchCause` field. The cause contains no path, project key or package error text. Check the following before reopening the hub through the supported restart procedure.
+
+- For `home-changed`, verify the configured memory home and its symlink target.
+- For `profile-changed`, confirm the selected generation and any shard cutover.
+- For `alias-changed`, check the project's alias mapping before writing again.
+- For `metadata-read`, check the selector, shard and alias files for readability and valid contents.
+- For `metadata-stat`, check directory access and symlink resolution for the home and its metadata.
+- For `store-status`, inspect store health with `amem doctor`.
+
+**Proposal for #2523.** Keep the immediate latch even on a read failure. A failed read leaves the selected identity unverified. A later successful read cannot establish which identity was active during the gap. Reconsider bounded retries only with evidence of a transient failure that can be distinguished safely from a cutover. Confirmed changes always disable the binding immediately.
+
 If the CLI cannot verify the selected profile, it exits with code 1 before checking individual hubs. Follow the recovery instruction for the interrupted operation. A captured split needs `amem migrate --shards --resume`. For unpublished writer renewal staging, follow the `amem migrate --sync-placement --abandon` and dry-run steps shown by agent-mem. If the selector or user shard is damaged, inspect it before rerunning `ahub memory profile-check`.
 
 For each affected hub, the row explains the result. `--json` also reports it as `diagnosis` (#2157).

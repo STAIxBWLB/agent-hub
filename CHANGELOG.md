@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- When a running hub disables native memory, its log and status report the first binding failure without exposing paths or package errors (Refs #2523).
 - If the final process scan fails, the CLI compatibility check writes a failed receipt with process shutdown marked unconfirmed (Refs #2479).
 - In projects without a board, `ahub memory sync` resolves the board path once per declared pass instead of starting Git for every identity check. A board created at that path still stops the pass (Refs #2525).
 
