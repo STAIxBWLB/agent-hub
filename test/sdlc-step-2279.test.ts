@@ -302,7 +302,7 @@ test("#2279 every step's own refusals reach the CLI without a placeholder or a c
   const said = async (run: Promise<unknown>) => { const error = await run.then(() => undefined, (e: Error) => e); expect(error).toBeInstanceOf(Error); sentences.push(error!.message); return error!.message; };
   for (const [tool, what] of Object.entries(PERSON_STEP_TOOLS)) {
     const r = rig(), revision = r.board.get(r.task.id)!.planningRevision ?? 0, before = JSON.stringify(r.board.get(r.task.id));
-    expect(await said(r.tasks.conductorStep("codex", what, PERSON_STEP_RUN, async () => "ran")), tool).toBe(`only the person or the current configured conductor may ${what}; ask the person to run this step in a terminal`);
+    expect(await said(r.tasks.conductorStep("codex", what, PERSON_STEP_RUN, async () => "ran")), tool).toBe(`only the person or the current configured conductor may ${what}. The configured conductor may run this on your instruction in its session. If unavailable, ask the person to run this step in a terminal`);
     expect(await said(r.tasks.conductorStep("claude", what, PERSON_STEP_RUN, async () => {
       r.roles.claude = ["planner"];
       return r.tasks.recordPlanReview("claude", r.task.id, { revision, reason: "person asked" });

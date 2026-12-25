@@ -10,7 +10,7 @@ import { hubGitSync } from "../git.ts";
 import { runSdlcCheck } from "../sdlc-check.ts";
 import { requiredChecksFor } from "../sdlc-merge.ts";
 import { releaseAuthorizationError } from "../sdlc-release-authorization.ts";
-import { PERSON_STEP_RUN, PERSON_STEP_TOOLS } from "../sdlc-person-step.ts";
+import { PERSON_STEP_ROUTE, PERSON_STEP_RUN, PERSON_STEP_TOOLS } from "../sdlc-person-step.ts";
 import { planSdlcSync } from "../sdlc-sync.ts";
 import { loadSdlc, readSpecEdit, sdlcGh } from "../sdlc.ts";
 import type { SdlcGh } from "../sdlc.ts";
@@ -199,7 +199,7 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
     }
     if (msg.op === "authorize-release") {
       const asker = c.role === "console" ? USER : c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
-      if (!asker) return void reply({ ok: false, error: "only the console user or the configured conductor may authorize a release" });
+      if (!asker) return void reply({ ok: false, error: `only the console user or the configured conductor may authorize a release. ${PERSON_STEP_ROUTE}` });
       void scope.releaseAuthorizations.authorize(asker, msg.version, msg.commit).then(
         authorization => reply({ ok: true, authorization }),
         error => reply({ ok: false, error: releaseAuthorizationError(error) }),
@@ -297,6 +297,7 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       return;
     }
     // #2248: spec and plan-departure acceptance are the person's steps, also run by the one configured conductor on the person's instruction.
+    const step = msg.op === "step" && typeof msg.tool === "string" && Object.hasOwn(PERSON_STEP_TOOLS, msg.tool) ? PERSON_STEP_TOOLS[msg.tool] : undefined;
     const personStep = msg.op === "accept" || msg.op === "accept-departure" || msg.op === "step";
     const stepAsker = c.role === "console" ? USER : personStep && c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
     const stepCurrent = () => {
@@ -304,7 +305,13 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       if (!stepAsker || c.peer !== stepAsker || conductorPeer(scope.config.roles) !== stepAsker) throw new Error("conductor session changed");
       scope.operationalCurrent(sock)();
     };
-    if (!stepAsker) return void reply({ ok: false, error: personStep ? "only the console user or the configured conductor may run this SDLC step; ask the person to run it in a terminal" : "SDLC readback is console only; task owners record ids through hub_sdlc_record" });
+    if (!stepAsker) {
+      if (!personStep) return void reply({ ok: false, error: "SDLC readback is console only; task owners record ids through hub_sdlc_record" });
+      const admitted = msg.op !== "step" || step !== undefined;
+      return void reply({ ok: false, error: admitted
+        ? `only the console user or the configured conductor may run this SDLC step. ${PERSON_STEP_ROUTE} If unavailable, ask the person to run it in a terminal.`
+        : "only the console user or the configured conductor may run this SDLC step; ask the person to run it in a terminal" });
+    }
     if (msg.op === "queue" || msg.op === "release") {
       if (typeof msg.repo !== "string" || !Array.isArray(msg.liveIssues ?? []) || (msg.liveIssues ?? []).length > 32) return void reply({ ok: false, error: "invalid delivery readback arguments" });
       const read = msg.op === "queue" ? scope.tasks.deliveryQueue(msg.repo) : scope.tasks.releaseReadiness(msg.repo, msg.liveIssues ?? []);
@@ -316,7 +323,6 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
     }
     if (msg.op === "step") {
       // #2248: record, release-assign, train and plan-review run the hub tool of the same name as the person's step. Only this message carries the person's authority to the conductor, never the tool call itself.
-      const step = typeof msg.tool === "string" && Object.hasOwn(PERSON_STEP_TOOLS, msg.tool) ? PERSON_STEP_TOOLS[msg.tool] : undefined;
       if (!step || !msg.args || typeof msg.args !== "object" || Array.isArray(msg.args)) return void reply({ ok: false, error: "unknown SDLC step" });
       try { stepCurrent(); } catch { return void reply({ ok: false, error: "the conductor session changed; retry the step" }); }
       scope.taskOpsInFlight++;

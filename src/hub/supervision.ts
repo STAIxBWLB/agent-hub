@@ -179,13 +179,13 @@ export class SupervisionFeed {
     if (!conductor) return false;
     if (!opts) { // a row that holds the peer wide keeps the notice it always had
       if (this.holds.has(key)) return false;
-      const sent = this.send(`hold:${peer}:${deliveryId}`, `${peer}: needs_review hold; delivery ${deliveryId}; give the person this command exactly as printed: ${typeof command === "string" ? command : command()}`, "important");
+      const sent = this.send(`hold:${peer}:${deliveryId}`, `${peer}: needs_review hold; delivery ${deliveryId}. Check the row with ahub queue show ${deliveryId}. For person-only actions give the person this command exactly as printed: ${typeof command === "string" ? command : command()}`, "important");
       if (sent) this.holds.add(key);
       return sent;
     }
     const text = (prefix: string) => `${peer}: needs_review hold; delivery ${deliveryId}; ${prefix}${opts.personOnly
       ? "an invocation row is person-only: give the person this command exactly as printed"
-      : "you, the conductor, may run this command exactly as printed (the person may too)"}: ${typeof command === "string" ? command : command()}`;
+      : "After checking for prior effects, you, the conductor, may run this command exactly as printed (the person may too)"}: ${typeof command === "string" ? command : command()}`;
     if (!this.holds.has(key)) {
       const sent = this.send(`hold:${peer}:${deliveryId}`, text(""), "important");
       if (sent) { this.holds.add(key); this.holdSentAt.set(key, this.d.now?.() ?? Date.now()); }

@@ -17,7 +17,7 @@ import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
 import type { TaskRepositories } from "./task-repository.ts";
 import type { Tasks, TasksDeps } from "./tasks.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
-import { CONDUCTOR_RUN } from "./sdlc-person-step.ts";
+import { CONDUCTOR_RUN, PERSON_STEP_ROUTE } from "./sdlc-person-step.ts";
 
 export interface SpecGateRead { task: Task; edit?: SpecEdit; carry?: object; }
 interface SpecCarryProof { by: PeerId; task: number; scope: string; commit: SpecAcceptanceCommit; current: () => boolean; }
@@ -398,7 +398,7 @@ export class SpecDomain {
     // refusal:by-design human-authority: a private task's read-back stays with its own readers; a person decides that task's privacy on the board.
     if (this.host.isPii(task)) throw new PreEffectToolRefusal(`task #${task.id} is private; a spec read-back is unavailable for it`);
     const repo = task.sdlc?.repo, issue = task.sdlc?.issue;
-    if (!repo || issue === undefined) throw new PreEffectToolRefusal(`task #${task.id} names no spec issue; record it with hub_sdlc_record or accept it with ahub sdlc accept, then retry ahub sdlc readback start ${task.id}`);
+    if (!repo || issue === undefined) throw new PreEffectToolRefusal(`task #${task.id} names no spec issue; record it with hub_sdlc_record or request acceptance with ahub sdlc accept. ${PERSON_STEP_ROUTE} Then retry ahub sdlc readback start ${task.id}`);
     // refusal:by-design operator-knowledge: the checkout a hub was started in is the console operator's choice, so a peer has no command that moves a read-back to another repository.
     if (this.host.repositories.scope(task.refs).key !== this.host.repositories.scope({ repo }).key) throw new PreEffectToolRefusal(`task #${task.id} names a spec in another repository; a read-back reads this checkout`);
     const read: SdlcGh = (args, timeout, cwd, cap) => { check(); return (this.d.sdlc?.gh ?? sdlcGh)(args, timeout, cwd, cap); };
@@ -513,13 +513,13 @@ export class SpecDomain {
   specText(task: Task, state: Exclude<SpecState, "current">, verb: "blocked" | "advice"): string {
     const issue = task.sdlc?.issue;
     const diagnostic = verb === "blocked" && !this.host.isPii(task) && state === "missing" ? buildEntryDiagnostic(task) : undefined;
-    const why = diagnostic ?? (issue ? SPEC_STATE_TEXT[state].replace("<task>", String(task.id)).replace("<n>", String(issue)) : "spec issue unknown: record repo and issue with hub_sdlc_record, then the person accepts it with ahub sdlc accept");
+    const why = diagnostic ?? (issue ? SPEC_STATE_TEXT[state].replace("<task>", String(task.id)).replace("<n>", String(issue)) : `spec issue unknown: record repo and issue with hub_sdlc_record, then request acceptance with ahub sdlc accept. ${PERSON_STEP_ROUTE}`);
     return `task #${task.id}: SDLC build entry ${verb}: ${why}`;
   }
 
   /** Snapshot read before the live issue read; the board flow revision is the atomic write fence. */
   acceptSpec(by: PeerId, id: unknown, spec: { repo?: unknown; issue: unknown; edit: SpecEdit; expected?: { created: number; flowRevision: number; repo: string | undefined; issue: number | undefined; acceptance?: SpecAcceptance } }, actor: "person" | "conductor" = "person"): Task & { unchanged?: true; acceptedAt?: number; acceptedBy?: PeerId } {
-    if (by !== USER && actor !== "conductor") throw new PreEffectToolRefusal("spec acceptance is the person's or the configured conductor's: run ahub sdlc accept in a terminal");
+    if (by !== USER && actor !== "conductor") throw new PreEffectToolRefusal(`spec acceptance is the person's or the configured conductor's. ${PERSON_STEP_ROUTE} If needed, run ahub sdlc accept in a terminal.`);
     const task = this.host.need(id, false, true, true), config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     const repo = spec.repo ?? task.sdlc?.repo;
     if (task.sdlc?.issue !== undefined && task.sdlc.issue !== spec.issue) throw new PreEffectToolRefusal(`task #${task.id} links issue #${task.sdlc.issue}; relink it with hub_sdlc_record before accepting another`);
