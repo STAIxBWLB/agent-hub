@@ -2,7 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { attentionCommand } from "../src/cli/attention.ts";
 import { Board } from "../src/hub/board.ts";
+import { BasePeer } from "../src/hub/peers.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
@@ -22,7 +24,7 @@ function fixture() {
   routing.constraints.pii = "local_only";
   const tasks = new Tasks({ board, bus, cwd, project: "fixture", roles, routing: () => routing, notify() {},
     cancellationHeld: () => state.held, piiScreen: async () => { state.onScreen(); return { label: "clear", ms: 0 }; },
-    taskWorktree: { applies: () => true, describe: () => ({ path: join(cwd, "work"), branch: "topic", base: "a".repeat(40) }),
+    taskWorktree: { applies: () => true, describe: (peer: string) => ({ path: join(cwd, peer, "work"), branch: peer === "kimi" ? "second" : "topic", base: "a".repeat(40) }),
       remove() { state.removed = true; return {}; } } as unknown as TaskWorktreePort });
   return { tasks, board, bus, state, roles };
 }
@@ -127,4 +129,71 @@ test("#2464 person-run work and recovery holds cannot be overridden by a conduct
   bus.setRecoveryHold(true);
   await expect(tasks.cancel(open.id, "claude", { reason: "obsolete" })).rejects.toThrow("recovery");
   expect(board.get(open.id)).toEqual(open);
+});
+
+for (const hold of ["person-owned", "person-reserved", "person-unassigned"]) {
+  test(`#2464 conductor moves cannot release a ${hold} cancellation hold`, async () => {
+    const { tasks, board } = fixture();
+    const dep = board.propose("hub", { title: "gate", class: "implement" });
+    const task = board.propose("hub", { title: "held", class: "implement", deps: [dep.id] });
+    const id = task.id;
+    if (hold === "person-reserved") await tasks.assignTo(id, "codex", "user");
+    else board.update(id, "user", "assigned", { owner: hold === "person-owned" ? "user" : "codex" });
+    if (hold === "person-unassigned") await tasks.unassign(id, "user");
+    else await tasks.unassign(id, "claude");
+    const check = async () => {
+      const before = board.get(id);
+      await expect(tasks.cancel(id, "claude", { reason: "duplicate" })).rejects.toThrow(hold);
+      await expect(tasks.cancel(id, "codex", { reason: "duplicate" })).rejects.not.toThrow("Ask the configured conductor");
+      await expect(tasks.cancel(id, "claude", { reason: "duplicate" })).rejects.toThrow(`ahub task cancel ${id} --reason <text>`);
+      expect(board.get(id)).toEqual(before);
+    };
+    if (hold !== "person-unassigned") await check();
+    expect((await tasks.assignTo(id, "codex", "claude")).reserved).toBe("codex");
+    await check();
+    await tasks.unassign(id, "claude");
+    await check();
+    await tasks.assignTo(id, "codex", "user");
+    await expect(tasks.cancel(id, "claude", { reason: "duplicate" })).rejects.toThrow("person-reserved");
+    board.update(id, "user", "assigned", { owner: "codex", reserved: null });
+    expect((await tasks.cancel(id, "claude", { reason: "duplicate" })).state).toBe("cancelled");
+  });
+}
+
+test("#2464 reports retained worktrees from both owners after reassignment", async () => {
+  const { tasks, board } = fixture();
+  const { id } = board.propose("hub", { title: "reassigned", class: "implement" });
+  board.update(id, "codex", "accepted", { owner: "codex", state: "in_progress" });
+  board.update(id, "codex", "declined", { owner: null, state: "proposed" });
+  const next = board.update(id, "kimi", "accepted", { owner: "kimi", state: "in_progress" });
+  const result = await tasks.cancel(id, "claude", { reason: "obsolete", expectedFlowRevision: next.history.length });
+  expect(tasks.cancellationView(result).remaining).toMatchObject({ worktrees: [
+    { branch: "second", path: expect.stringContaining("kimi/work") },
+    { branch: "topic", path: expect.stringContaining("codex/work") },
+  ] });
+});
+
+test("#2464 an explicit conductor assignment resumes routing without releasing a person cancellation hold", async () => {
+  const { tasks, board, bus } = fixture();
+  const peer = new class extends BasePeer {
+    async start() { this.setState("busy"); }
+    async stop() { this.clearWatchdog(); }
+    async deliver() {}
+  }("codex");
+  bus.add(peer);
+  await peer.start();
+  cleanups.push(() => void peer.stop());
+  const { id } = board.propose("hub", { title: "held", class: "implement" });
+  board.update(id, "user", "assigned", { owner: "codex" });
+  await tasks.unassign(id, "user");
+  expect((await tasks.assignTo(id, "codex", "claude")).owner).toBe("codex");
+  await expect(tasks.cancel(id, "claude", { reason: "duplicate" })).rejects.toThrow("person-unassigned");
+});
+
+test("#2464 stall advice and private refusal retain the person's command without private text", async () => {
+  const { tasks, board } = fixture();
+  const { id } = board.propose("hub", { title: "private canary", class: "implement", signals: ["pii"] });
+  const command = `ahub task cancel ${id} --reason <text>`;
+  expect(attentionCommand({ kind: "stall", id, level: "act" })).toContain(command);
+  await expect(tasks.cancel(id, "claude", { reason: "duplicate" })).rejects.toThrow(new Error(`only the person may cancel private work. The person can run ${command}`));
 });

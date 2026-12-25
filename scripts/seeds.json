@@ -1995,7 +1995,7 @@
     },
     {
       "id": "planner-original-person-reservation",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-cancel.ts",
       "search": " ?? (task.history[0]?.event === \"backlogged\" ? task.history[0] : undefined)",
       "replacement": " ?? undefined",
       "testFile": "test/planner-pull.test.ts",
@@ -2811,7 +2811,7 @@
     },
     {
       "id": "planner-person-reservation-undo",
-      "file": "src/hub/tasks.ts",
+      "file": "src/hub/tasks-cancel.ts",
       "search": " && ![\"backlog pulled\", \"backlog returned\"].includes(entry.event)",
       "replacement": " && true",
       "testFile": "test/planner-pull.test.ts",

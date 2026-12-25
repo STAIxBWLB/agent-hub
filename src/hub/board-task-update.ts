@@ -1,6 +1,7 @@
 // #1830 S7: the task patch write path of `Board` (`update`, `updateWithSpecAcceptance`, `specAcceptanceCandidates`), moved whole. `Board` builds one `BoardTaskUpdate` with the shared `BoardStore` and
 // an explicit host (the callbacks the moved bodies reach), and keeps a one-line delegating member for each public method so call
 // sites and signatures are unchanged. Writes still go through the store's `atomic`/`taskWrite`, so `Board` remains the only board writer.
+import { personCancellation } from "./tasks-cancel.ts";
 import { reviewHistory, type ReviewControl } from "./review-stop.ts";
 import { specReportHistory } from "./spec-report-history.ts";
 import { instructedExecution, instructedHistory } from "./instructed-exact.ts";
@@ -9,7 +10,7 @@ import { HOST_CODE_SYMBOLS, parseTaskCodeSymbols } from "./task-code-symbols.ts"
 import { consumeDeparture } from "./plan-departure.ts";
 import { planFingerprint } from "./plan-conformance.ts";
 import { planningPatch } from "./planning.ts";
-import { HUB, type PeerId } from "./envelope.ts";
+import { HUB, USER, type PeerId } from "./envelope.ts";
 import type { ReviewCheckoutEvidence } from "./review-checkout.ts";
 import { parseReviewFindings, type ReviewFindingSet } from "./review-findings.ts";
 import { storedSecurityPass, type SecurityPassRecord } from "./security-pass.ts";
@@ -232,6 +233,11 @@ export class BoardTaskUpdate {
     const hold = by === HUB && event === "ready held" && extra.hold
       && ["spec-unrecorded", "spec-unaccepted", "plan-unreviewed"].includes(extra.hold.code) ? { code: extra.hold.code } : undefined;
     const history: HistoryEntry[] = [...previousHistory, { at: Date.now(), by, event, ...(hold ? { hold } : {}), ...controlHistory, ...instructedHistory(by, "task", id), ...(event === "done" && next.state === "approved" ? { approvedOnDone: true as const } : {}), ...(extra.personStep ? { personStep: { instructed: true as const } } : {}), ...(extra.personStepSubject ? { personStepSubject: { kind: extra.personStepSubject.kind, id: extra.personStepSubject.id } } : {}), ...(resolvedReviewComments?.length ? { resolvedReviewComments } : {}), ...(returnPlanning ? { planning: returnPlanning } : {}), ...(extra.invocation ? { invocation: extra.invocation } : {}), ...plannerHistory, ...authorHistory, ...(extra.selfReview === true ? { selfReview: true as const } : {}), ...(planRevision ? { planRevision } : {}), ...(extra.planObservation ? { planObservation: extra.planObservation } : {}), ...(extra.planDeparture ? { planDeparture: extra.planDeparture } : {}), ...(departureInvalidated ? { planDepartureInvalidated: true as const } : {}), ...reviewMetadata, ...specMetadata, ...(note ? { note } : {}), ...(patch.cancelled ? { cancellationRevision: task.history.length } : {}), ...(patch.cancelled?.supersededBy ? { supersededBy: patch.cancelled.supersededBy } : {}), ...("owner" in patch ? { owner: next.owner } : {}), ...(extra.profile ? { profile: extra.profile } : {}), ...(extra.sweep ? { sweep: extra.sweep } : {}), ...(event === "wait recorded" && extra.wait && Number.isSafeInteger(extra.wait.until) && extra.wait.until > 0 ? { wait: { until: extra.wait.until, owner: extra.wait.owner } } : {}), ...(extra.reason && TASK_MOVE_REASONS.includes(extra.reason) ? { reason: extra.reason } : {}), ...(extra.from ? { from: extra.from } : {}), ...(extra.capacity === true ? { capacity: true as const } : {}), ...(event === "declined" && extra.decline ? { decline: { ...extra.decline } } : {}), ...(extra.conductorManual === true ? { conductorManual: true as const } : {}), ...(extra.withheld && (note || reviewFindings) ? { withheld: true as const } : {}), ...(reviewFindings ? { reviewFindings } : {}), ...(extra.reviewedHead ? { reviewedHead: extra.reviewedHead } : {}), ...(checkout ? { checkout } : {}), ...(unmetCriteria?.length ? { unmetCriteria } : {}), ...(securityPass ? { securityPass } : {}), ...(deliverables ? { deliverables } : {}), ...(extra.reviewContext === "fresh" || extra.reviewContext === "continuing" ? { reviewContext: extra.reviewContext } : {}), ...(extra.reviewScope === "code" ? { reviewScope: "code" as const } : {}), ...(extra.evidenceOnly === true && event === "changes_requested" ? { evidenceOnly: true as const } : {}), ...(extra.reviewCost ? { reviewCost: extra.reviewCost } : {}), ...(["done", "check run passed", "check run failed"].includes(event) && extra.requestHead && /^[a-f0-9]{40}$/.test(extra.requestHead) ? { requestHead: extra.requestHead } : {}), ...(event === "done" && extra.noWrites === true ? { noWrites: true as const } : {}), ...(["check passed", "check failed", "check run passed", "check run failed"].includes(event) && typeof extra.checkKey === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(extra.checkKey) ? { checkKey: extra.checkKey } : {}), ...(["check passed", "check failed"].includes(event) && Number.isSafeInteger(extra.missingKeys) && extra.missingKeys! >= 0 && extra.missingKeys! <= 100_000 ? { missingKeys: extra.missingKeys } : {}), ...(event === "claim verdict" && extra.claim ? { claim: extra.claim } : {}) }];
+    // Escalation and failed delivery can move an owner without conductorManual metadata.
+    if (by !== USER && by !== HUB && ("owner" in patch || "reserved" in patch)) {
+      const protection = personCancellation(task);
+      if (protection) history[history.length - 1]!.cancellationHold = protection;
+    }
     if (carried) Object.assign(history[history.length - 1]!, { arevCarried: carried });
     this.store.taskWrite(() => {
       if (resolvedReviewComments?.length) for (const record of this.host.reviewComments(task.id, task.created)) {

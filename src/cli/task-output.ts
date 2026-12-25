@@ -103,7 +103,9 @@ export function renderTaskCancel(task: unknown, columns?: number, now = Date.now
     if (remaining.branch) rows.push(["branch", remaining.branch]);
     if (remaining.commit) rows.push(["commit", remaining.commit]);
     if (remaining.pr) rows.push(["PR", "#" + remaining.pr]);
-    if (remaining.worktree) rows.push(["worktree", remaining.worktree]);
+    if (remaining.worktrees?.length) {
+      for (const tree of remaining.worktrees) rows.push(["worktree", `${tree.path} (${tree.branch})`]);
+    } else if (remaining.worktree) rows.push(["worktree", remaining.worktree]);
     if (remaining.possibleRunningOwner) rows.push(["turn may still run", remaining.possibleRunningOwner]);
     if (remaining.blocked?.length) rows.push(["still blocked", ids(remaining.blocked)]);
     if (rows.length) out.section("Left in place").kv(rows);

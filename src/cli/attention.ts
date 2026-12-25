@@ -1,5 +1,9 @@
 import { needs, type Needs, type NeedsInput, type NeedItem } from "../ui/needs.ts";
 import { petFrame, type CharacterId, type PetPose } from "../pet/frame.ts";
+export function stallAdvice(id: number): string {
+  return `configure the peer or ahub task assign ${id} <peer>, or ask the conductor to check task #${id} for cancellation if eligible. Otherwise the person can run ahub task cancel ${id} --reason <text>`;
+}
+
 interface AttentionState {
   approvals: readonly { id: string; peer?: string; expiresAt: number }[];
   permissionDefaults: readonly { peer: string }[];
@@ -68,7 +72,7 @@ export function attentionResults(raw: unknown): NonNullable<AttentionState["resu
 export function attentionCommand(item: NeedItem): string {
   if (item.kind === "result") return `ahub results${item.id ? ` --read ${item.id}` : ""}`;
   if (item.kind === "offer") return `open ${item.peer}: task #${item.id} is waiting for it; ahub task show ${item.id}`;
-  if (item.kind === "stall") return `ahub task show ${item.id}; configure the peer or ahub task assign ${item.id} <peer>, or ask the conductor to check task #${item.id} for cancellation if eligible, otherwise ask the person`;
+  if (item.kind === "stall") return typeof item.id !== "number" ? "ahub status" : `ahub task show ${item.id}; ${stallAdvice(item.id)}`;
   if (item.kind === "delivery") return `ahub queue list${item.id ? `; ahub queue show ${item.id}` : ""}`;
   if (item.kind === "review") return `ahub task show ${item.id}; ahub review ${item.id} approved|changes_requested`;
   if (item.kind === "escalation") return `ahub task show ${item.id}`;

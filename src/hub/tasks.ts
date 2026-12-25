@@ -109,7 +109,7 @@ import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import { captureSessionKey, candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
 import { driftCardOf, driftCardUntouched, driftCards, type DriftedAgent } from "./agent-drift.ts";
-import { cancellationRemainder, requireCancellationRevision } from "./tasks-cancel.ts";
+import { cancellationRemainder, hasPersonReservation, personCancellation, requireCancellationRevision } from "./tasks-cancel.ts";
 import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
@@ -2340,8 +2340,7 @@ export class Tasks {
     return task.history.findLast(entry => entry.event === "backlog pulled" || entry.event === "backlog returned")?.planning;
   }
   private hasPersonReservation(task: Task): boolean {
-    const reservation = task.history.findLast(entry => entry.event === "reserved" || entry.planning?.fields.includes("reserved") && !["backlog pulled", "backlog returned"].includes(entry.event)) ?? (task.history[0]?.event === "backlogged" ? task.history[0] : undefined);
-    return !!task.reserved && reservation?.by === USER;
+    return hasPersonReservation(task);
   }
   wip(peer: PeerId, except?: number): number {
     return this.d.board.plannerWip(peer, except);
@@ -4327,12 +4326,8 @@ export class Tasks {
     return this.d.board.update(task.id, by, "claim verdict", {}, undefined, { claim: { ...claim, list: identity.claimRevision } }, bound?.revision);  // no note: nothing a person typed beyond the closed fields is kept
   }
 
-  private personCancellation(task: Task): boolean {
-    return task.owner === USER || task.reserved === USER || !!task.needsPerson || this.hasPersonReservation(task) || this.manualUnassignment(task)?.by === USER;
-  }
-
   private cancellationHint(task: Task): string {
-    if (this.isPii(task) || this.personCancellation(task)) return "";
+    if (this.isPii(task) || personCancellation(task)) return "";
     const peer = Object.keys(this.d.roles ?? {}).find(id => this.configuredManualConductor(id));
     return peer && this.d.bus.isRostered(peer) ? ` Ask the configured conductor ${peer} to inspect task #${task.id} and use hub_task_cancel if obsolete.` : "";
   }
@@ -4366,8 +4361,8 @@ export class Tasks {
       else if (direct) {
         if (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by))
           throw new PreEffectToolRefusal("only the current local conductor on the roster can cancel this work. Check ahub roster list");
-        if (this.isPii(task) || this.personCancellation(task))
-          throw new PreEffectToolRefusal(`only the person may cancel private or person-reserved work. The person can inspect ahub task show ${task.id} before cancelling`);
+        const hold = this.isPii(task) ? "private" : personCancellation(task);
+        if (hold) throw new PreEffectToolRefusal(`only the person may cancel ${hold} work. The person can run ahub task cancel ${task.id} --reason <text>`);
         requireCancellationRevision(task, input.expectedFlowRevision);
       }
       else if (by === HUB) {
