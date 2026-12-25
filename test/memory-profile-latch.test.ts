@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendAlias, migrate } from "@staix/agent-mem";
+import { aliasLogPath, appendAlias, migrate } from "@staix/agent-mem";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,5 +49,27 @@ for (const cause of ["home-changed", "profile-changed", "alias-changed", "metada
       expect(binding.status()).toMatchObject(expected);
       expect(notices).toEqual([[MEMORY_PROFILE_UNAVAILABLE, cause]]);
     } finally { if (cause !== "profile-changed") store.close(); }
+  });
+}
+
+for (const missing of [true, false]) {
+  test(`a bound alias falls back to its raw key with a ${missing ? "missing" : "readable empty"} log`, () => {
+    const home = realPath(mkdtempSync(join(tmpdir(), "hub-latch-alias-")));
+    roots.push(home);
+    const memory = join(home, "memory"), key = "github.com/example/original";
+    const alias = { alias: project, key, actor: "person", machine: "fixture" };
+    appendAlias(memory, alias);
+    const notices: string[][] = [];
+    const { binding, store } = openProfileMemory({ home, project: key, projectKey: project }, (...args) => notices.push(args));
+    try {
+      expect(binding.status(store).state).toBe("ready");
+      if (missing) rmSync(aliasLogPath(memory));
+      else writeFileSync(aliasLogPath(memory), "");
+      expect(() => binding.assertCurrent()).toThrow(MEMORY_PROFILE_UNAVAILABLE);
+      appendAlias(memory, alias);
+      const cause = missing ? "metadata-read" : "alias-changed";
+      expect(binding.status(store)).toMatchObject({ state: "unavailable", error: MEMORY_PROFILE_UNAVAILABLE, latchCause: cause });
+      expect(notices).toEqual([[MEMORY_PROFILE_UNAVAILABLE, cause]]);
+    } finally { store.close(); }
   });
 }

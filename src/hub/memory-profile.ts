@@ -404,8 +404,14 @@ export class MemoryProfileBinding {
       const currentHome = this.resolvedHome();
       if (currentHome !== this.home) cause = "home-changed";
       else if (!sameProfile(currentProfile(currentHome, this.project), this.profile)) cause = "profile-changed";
-      else if (this.projectKey !== undefined && resolveAlias(currentHome, this.projectKey) !== this.project) cause = "alias-changed";
-      else return;
+      else if (this.projectKey !== undefined) {
+        const resolved = resolveAlias(currentHome, this.projectKey);
+        if (resolved === this.project) return;
+        // ponytail: agent-mem returns the raw key on read failure. A concurrent replacement before this
+        // diagnostic read can change only the label. Use a single resolution with read status when exported.
+        if (resolved === this.projectKey) readFileSync(aliasLogPath(currentHome));
+        cause = "alias-changed";
+      } else return;
     } catch {
       cause = "metadata-read";
     }
