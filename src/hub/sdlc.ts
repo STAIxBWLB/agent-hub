@@ -1,3 +1,4 @@
+import { PERSON_STEP_ROUTE } from "./sdlc-person-step.ts";
 import { sameReceiptRepo } from "./receipt-repo.ts";
 import type { StructureRules } from "./structure-budget.ts";
 import { parseIssueLabels, parseRedFirst, testIntegrityBlockers, type RedFirstReceipt, type TestIntegrity } from "./test-integrity.ts";
@@ -491,8 +492,8 @@ export function acceptedSpecEdit(receipt: SdlcReceipt | undefined): SpecEdit | u
   return accepted ? { lastEditedAt: accepted.lastEditedAt, updatedAt: accepted.updatedAt } : undefined;
 }
 export const SPEC_STATE_TEXT: Record<Exclude<SpecState, "current">, string> = {
-  missing: "spec acceptance missing: the person runs ahub sdlc accept <task> --issue <n>",
-  changed: "spec changed after acceptance: the person re-accepts with ahub sdlc accept <task> --issue <n>",
+  missing: `spec acceptance missing. ${PERSON_STEP_ROUTE} Fallback: ahub sdlc accept <task> --issue <n>`,
+  changed: `spec changed after acceptance. ${PERSON_STEP_ROUTE} Fallback: ahub sdlc accept <task> --issue <n>`,
   unknown: "spec edit time unknown: the issue could not be read",
 };
 export interface SdlcDisplay { stage: string; actor?: string; next?: string; blockers: string[]; mergeCommit?: string; evidenceRead?: "not_read" | "unavailable" | "observed" }

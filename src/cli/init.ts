@@ -1,3 +1,4 @@
+import { PERSON_STEP_ROUTE } from "../hub/sdlc-person-step.ts";
 import { selfCommand } from "./self-command.ts";
 import { randomUUID } from "node:crypto";
 import { initShadow, repoOf } from "../hub/snapshots.ts";
@@ -657,8 +658,8 @@ export function initNextSteps(cwd: string, settings?: InitSettingsRequest): stri
   // #1408 T2: what each role choice means, for a choice that changed nothing too (AC5: `none` and `person` are described, not only accepted).
   lines.push(...roleSummaryLines(settings?.values ?? {}));
   if (mode !== "off") lines.push(
-    `- SDLC ${mode}: accept the planner-recorded spec with ahub sdlc accept <task> --issue <n>.`,
-    "- When a plan departure needs your consent: ahub sdlc accept-departure <task> <head> <reason...>.",
+    `- SDLC ${mode}. For spec acceptance or plan departure, decide in conversation with the configured conductor. ${PERSON_STEP_ROUTE}`,
+    "- If needed, use ahub sdlc accept <task> --issue <n> or ahub sdlc accept-departure <task> <head> <reason...>.",
     "- After hub_task_done on the open PR, reviewer approval and green exact-head CI, use guarded merge: ahub sdlc merge <task>.",
   );
   if (["advise", "enforce"].includes(String(settings?.values["sdlc.mode"])) && gsdPlanningState(cwd))
