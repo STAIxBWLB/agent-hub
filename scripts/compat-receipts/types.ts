@@ -39,7 +39,8 @@ export interface InstalledArtifact {
 }
 /** Closed codes for a failed leg (#2466). Nothing a candidate CLI printed is ever a code: an assertion is a leg id the manifest already names, and the rest are these lists. */
 export const DIAGNOSTIC_PHASES = ["install", "worker", "producer", "receipt", "assertion", "cleanup"] as const;
-export const DIAGNOSTIC_CLASSES = ["install-failed", "timeout", "aborted", "exit-nonzero", "output-malformed", "receipt-unreadable", "assertion-failed", "cleanup-unconfirmed", "proof-error"] as const;
+export const DIAGNOSTIC_CLASSES = ["install-failed", "timeout", "aborted", "exit-nonzero", "output-malformed", "receipt-unreadable", "assertion-failed", "cleanup-unconfirmed", "proof-error",
+  "http-4xx", "http-5xx", "rate-limit", "network", "missing-asset", "digest-mismatch", "checksum-mismatch", "extraction"] as const;
 export interface Diagnostic { phase: typeof DIAGNOSTIC_PHASES[number]; errorClass: typeof DIAGNOSTIC_CLASSES[number]; exitCode?: number; assertion?: string }
 /** The one reader of a diagnostic from untrusted JSON: exact keys, closed phase and class, an exit code in 0..255, an assertion that is a known leg id. Null means refuse. */
 export function parseDiagnostic(value: unknown, assertions: ReadonlySet<string>): Diagnostic | null {
