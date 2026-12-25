@@ -67,6 +67,11 @@ test("#2465 one reported decision releases both holds without reassignment, appr
   expect(activeReviewStop(f.row())).toBeDefined();
   const reply = await f.decide();
   expect(reply).toContain(reason);
+  const { renderReviewDecision } = await import("../src/cli/task-output.ts");
+  const { paint } = await import("../src/cli/console-state.ts");
+  const shown = renderReviewDecision(JSON.parse(reply), 100).map(line => paint(line, false)).join(" ");
+  for (const value of ["codex", "narrow", "owner/repo#7", reason]) expect(shown).toContain(value);
+  expect(shown).not.toContain(quote);
   expect(activeReviewStop(f.row())).toBeUndefined();
   expect(f.row()).toMatchObject({ owner: "codex", state: "changes_requested" });
   expect(f.row().history.at(-1)).toMatchObject({ by: "codex", note: expect.stringContaining("person") });
