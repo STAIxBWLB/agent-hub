@@ -74,6 +74,21 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
     };
     return JSON.stringify({ ok: true, link: await scope.tasks.linkExecutionReference(by, a, observed) });
   }
+  if (op === "hub_review_decide") {
+    const turn = scope.turns.get(by), adapter = scope.bus.peers.get(by);
+    const current = () => {
+      const c = toolSocket?.data;
+      const direct = inProcess ? !!turn && scope.turns.get(by) === turn
+        : c?.role === "tools" && c.peer === by && !c.closed && toolSocket?.readyState === WebSocket.OPEN && !c.externalOwner && !c.toolsOwner;
+      if (!direct || !adapter || scope.bus.peers.get(by) !== adapter || adapter.state === "offline"
+        || !scope.membershipAllowed(by) || conductorPeer(scope.config.roles) !== by || scope.childToolAuthority.getStore()
+        || piiTurn || scope.turns.get(by)?.private || scope.contextPii(by) || reviewTurn || scope.reviewObserverHeld(by)
+        || scope.reviewObserverInput(by) || scope.recoveryActive() || scope.stopping)
+        throw new PreEffectToolRefusal("Use hub_review_decide only in the configured conductor's own public session outside recovery.");
+    };
+    current();
+    return scope.tasks.reviewDecide(by, a, current);
+  }
   if (op === "hub_ask_answer") {
     if (by === USER || conductorPeer(scope.config.roles) !== by) throw new PreEffectToolRefusal("only the configured conductor may record an instructed answer; the person can use ahub console");
     if (scope.childToolAuthority.getStore()) throw new PreEffectToolRefusal("delegated runs cannot record person answers; use ahub console");

@@ -10,6 +10,7 @@ implements: []
 covers: [task-board]
 tags: [agent-hub, dogfood]
 paths:
+  - src/hub/review-decision.ts
   - src/hub/review-budget.ts
   - src/hub/tasks.ts
   - src/hub/tasks-audit.ts
@@ -230,7 +231,7 @@ Cancellation uses current state only. A past unassignment, an agent reservation,
 | `/agent-hub:ahub run task unassign 7 --role reviewer` | Remove only the reviewer | Conductor and receipt |
 | `/agent-hub:ahub run task escalate 7` | Route to an eligible alternative under the class policy | Conductor and receipt |
 
-Only the person can release a review-rounds hold by running `ahub task escalate 7` in a terminal for task 7. An exact conductor instruction consumes its receipt and leaves the hold in place. A separate AREV decision may still be required.
+The person decides how to dispose of a review stop. The configured conductor may report that choice through `hub_review_decide` (#2465). The hub checks the live PR and local review again, writes any AREV decision first, then saves the quote privately and releases the matching board hold in one board transaction. A retry uses the original ledger receipt. The owner stays put. Accepting one finding or coverage skip never releases a hold. Ordinary conductor escalation still leaves the hold in place. The person can instead release task 7 with `ahub task escalate 7` and settle any AREV latch separately.
 
 Each example assumes a separate instruction in the configured conductor's managed session. For assignment and removal, use the current `flowRevision` from `ahub task show` when supplying `--revision`. The daemon also checks the revision it observed during admission, even when the flag is absent. A changed task, expired receipt or revoked role requires a fresh instruction. A successful escalation reopens work in `changes_requested` in the same write that records the new owner. An assignment grants no permission to take over a checkout.
 

@@ -5100,6 +5100,7 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // #2004 part 1: AREV owns the review of a head. `done` files it, the next pass retries what could not run, and the record that lands is the verdict.
   const arevReviewer = opts.arevReview ? new ArevReviewer({
+    decisionAvailable: task => tasks.reviewDecisionAvailable(task),
     tasks: () => board.list("in_review"),
     get: id => board.get(id),
     root: task => executionRoot(task.owner ?? ""),

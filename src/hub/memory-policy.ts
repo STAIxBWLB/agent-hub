@@ -69,7 +69,7 @@ export function isTrustedReviewPackage(env: Pick<Envelope, "from" | "kind" | "re
 /** Structured review and visual tool bodies never enter observer capture, including refused inputs. */
 export function reviewCaptureExcluded(tool: string, args: string): boolean {
   const name = tool.replace(/^mcp__[^ ]+__/, "");
-  if (name === "hub_visual" || name === "hub_visual_show") return true;
+  if (name === "hub_review_decide" || name === "hub_visual" || name === "hub_visual_show") return true;
   // #1646: a brief file body is the reviewed commit's content, read for one verdict; it belongs to no memory.
   if (["review_comment_put", "review_comment_delete", "review_comment_send", "review_blob", "hub_review_file"].includes(name)) return true;
   if (name !== "hub_review") return false;

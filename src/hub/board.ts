@@ -591,6 +591,17 @@ export class Board {
   hasPlannerState(): boolean { return this.roadmap.hasPlannerState(); }
   specAcceptanceCandidates(destination: number): { rows: SpecAcceptanceCandidate[]; complete: boolean } { return this.taskUpdate.specAcceptanceCandidates(destination); }
   updateWithSpecAcceptance(carry: SpecAcceptanceCommit, authority: typeof HOST_SPEC_ACCEPTANCE_CARRY, ...args: Parameters<Board["update"]>): Task { return this.taskUpdate.updateWithSpecAcceptance(carry, authority, ...args); }
+  hasReviewDecision(instruction: string): boolean {
+    return !!this.db.query("SELECT 1 FROM review_decisions WHERE instruction = ?").get(instruction);
+  }
+
+  recordReviewDecision(instruction: string, quote: string, task: Task, by: PeerId, note: string, control?: ReviewControl): Task {
+    return this.reviewTransition(() => {
+      this.db.query("INSERT INTO review_decisions (instruction, task, quote) VALUES (?, ?, ?)").run(instruction, task.id, quote);
+      return this.update(task.id, by, control ? "review released" : "review decision", {}, note, {}, task.history.length, undefined, undefined, control);
+    });
+  }
+
   /** A synchronous ledger decision and the verdict become visible together to board observers. */
   reviewTransition(write: () => Task): Task {
     return this.atomic(() => {

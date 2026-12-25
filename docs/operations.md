@@ -1957,7 +1957,20 @@ still apply. An explicit reassignment or release takes effect immediately.
 A review stop takes priority. When AREV reports a stop or an outstanding
 latch, the hub records the round, task incarnation, PR and full head before
 asking the person to choose a redesign, narrower scope or split. The board
-hold survives a restart, generic assignment and reopening. The person's
+hold survives a restart, generic assignment and reopening.
+
+Tell the configured conductor your choice and reason in its own session.
+It can report one `redesign`, `narrow`, `split` or `continue` decision for a PR
+through `hub_review_decide`. This restarts stopped rounds and clears the matching
+board hold without reassigning work. To accept one finding or coverage skip
+on the latest review, name its id and reason and choose `accepted`.
+The conductor shell can use `ahub task review-decide <id>` with a JSON
+object on stdin containing `choice`, `reason`, a separate short `quote`
+and, for acceptance, `finding`. Check the public reason in the reply.
+If the ledger succeeded but the board update failed, retry the same request.
+Narrowing still needs a spec edit and fresh review. No decision gives approval.
+
+If no conductor is eligible or you prefer the terminal, the person's
 explicit `ahub task escalate` followed by the task number records the disposition.
 Filing a new head keeps the stop in place. After a new submission on the
 same task and PR, the person can still release the original stop. The

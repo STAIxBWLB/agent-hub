@@ -1277,6 +1277,7 @@ async function runConductorCommand(): Promise<void> {
   }
   let op: string;
   let input: Record<string, unknown>;
+  if (cmd === "task" && args[0] === "review-decide") return dispatchCommand("task");
   if (cmd === "answer") return dispatchCommand("answer"); // The daemon checks instructed answer authority.
   if (cmd === "sdlc") return runSdlcCommand(); // SDLC operational subcommands are role-checked by the daemon.
   if (cmd === "task") {

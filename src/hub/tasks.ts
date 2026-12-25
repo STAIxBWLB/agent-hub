@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { assignmentInstruction, instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
+import { decisionCapable, reportDecision } from "./review-decision.ts";
 import { activeReviewStop, HOST_REVIEW_CONTROL, roundsAction, stopDecision, waitingEscalation } from "./review-stop.ts";
 import { escalationEligibility, type EscalationCandidateEvidence, type EscalationEligibility } from "./escalation.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
@@ -6538,7 +6539,7 @@ export class Tasks {
     const waitsFor = Array.isArray(waitsForValue) ? [...new Set(waitsForValue as number[])].sort((a, b) => a - b) : undefined;
     // The owner it is declined for goes on the entry, also when the console declines for it: `excluded()` keeps it out (#207).
     const capacityBefore = this.capacityBefore(task);
-    if (activeReviewStop(task)) throw new PreEffectToolRefusal(`Review rounds are held for a person. Read ahub task show ${task.id} before declining. ${roundsAction(task, true, this.localRoot(by))}`);
+    if (activeReviewStop(task)) throw new PreEffectToolRefusal(`Review rounds are held for a person. Read ahub task show ${task.id} before declining. ${roundsAction(task, true, this.localRoot(by), this.reviewDecisionAvailable(task))}`);
     const priorMove = task.history.findLastIndex(h => h.event === "escalated" || h.event === "assigned" || h.event === "unassigned"
       || h.event === "reassigned" && h.reason !== "declined");
     const escalation = task.history[priorMove];
@@ -8222,7 +8223,7 @@ export class Tasks {
   /** The person's decision request: reason rounds, counts and paths only, never finding text. The conductor is told too when one is configured. */
   private askPersonForRounds(task: Task, rounds: HubRounds): void {
     const paths = rounds.paths.length ? rounds.paths.map(path => JSON.stringify(path)).join(", ") : "(none recorded)";
-    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act. ${roundsAction(task, true, this.d.cwd)}`;
+    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act. ${roundsAction(task, true, this.d.cwd, this.reviewDecisionAvailable(task))}`;
     this.releaseNotice(text);
     const conductors = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([actor]) => actor);
     if (conductors.length) this.releaseNotice(`task #${task.id}: could not tell the conductor the review rounds stopped`, () => {
@@ -8370,7 +8371,7 @@ export class Tasks {
     const held = activeReviewStop(task);
     if (!OPEN.includes(task.state) && !(held && task.state === "in_review")) return this.need(id, true, preEffect);
     if (held) {
-      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. Only the person in a terminal can release this hold. Inspect the stop with ahub task show ${task.id}. ${roundsAction(task, true, this.localRoot(by))}`);
+      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. The person must decide how to proceed. Inspect the stop with ahub task show ${task.id}. ${roundsAction(task, true, this.localRoot(by), this.reviewDecisionAvailable(task))}`);
       if (by !== USER || reason !== "manual") return task;
       task = this.d.board.update(task.id, USER, "review released", {}, undefined, {}, task.history.length,
         undefined, undefined, { authority: HOST_REVIEW_CONTROL, release: held });
@@ -8468,6 +8469,26 @@ export class Tasks {
     };
     if (!current()) return undefined;
     return { role, current: () => { if (!current()) throw new (preEffect ? PreEffectToolRefusal : Error)("only the current configured conductor may override assignment admission"); } };
+  }
+
+  reviewDecisionAvailable(task: Task): boolean {
+    const peer = conductorPeer(this.d.roles);
+    return !!peer && !!task.sdlc?.pr && this.d.bus.isRostered(peer) && this.d.bus.stateOf(peer) !== "offline"
+      && !this.d.privateTurn?.(peer) && !this.reviewTaskPrivate(task) && decisionCapable();
+  }
+
+  async reviewDecide(by: PeerId, input: unknown, current: () => void): Promise<string> {
+    const check = () => {
+      current();
+      if (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by) || this.d.privateTurn?.(by) || this.d.bus.isRecoveryHeld)
+        throw new Error("A public, current conductor session is required for a review decision.");
+    };
+    check();
+    return reportDecision(this.d.board, by, input, task => {
+      check();
+      if (this.reviewTaskPrivate(task)) throw new Error("Private tasks cannot receive reported decisions.");
+      return this.d.executionRoot && task.owner && task.owner !== USER ? this.d.executionRoot(task.owner) : this.d.cwd;
+    }, this.d.sdlc?.gh ?? sdlcGh, this.publicMetadataText);
   }
 
   private configuredManualConductor(by: PeerId): boolean {

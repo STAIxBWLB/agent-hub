@@ -942,6 +942,7 @@
   "src/cli/commands/settings.ts:run:inline:confirmation.token.length > 256=256#0": "safety floor",
   "src/cli/commands/settings.ts:signal:inline:AbortSignal.timeout=30_000#0": "operational",
   "src/cli/commands/setup.ts:timeout:inline:timeout=30_000#0": "operational",
+  "src/cli/commands/task.ts:run:inline:bytes > 16 * 1024=16 * 1024#0": "safety floor",
   "src/cli/commands/turns.ts:<anonymous>:inline:Number(one[--limit]) || 20=20#0": "operational",
   "src/cli/commands/ui.ts:timeout:inline:timeout=10_000#0": "operational",
   "src/cli/commands/up.ts:run:inline:upWaitS <= 600=600#0": "safety floor",

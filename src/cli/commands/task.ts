@@ -22,6 +22,22 @@ export async function run(context: CommandContext) {
     // task show and task cancel read their presentation options before the request goes out (a refusal after a cancel would invite a retry of work already done)
     if (["show", "cancel"].includes(args[0] ?? "")) outputOptions(presentation.flags);
     const [sub, ...rest] = ["show", "cancel"].includes(args[0] ?? "") ? presentation.operands : args;
+    if (sub === "review-decide") {
+      const invalid = (): never => fail("Use ahub task review-decide <id> from the conductor shell with one JSON object on stdin (choice, reason, quote, finding for accepted).");
+      if (identity.role !== "tools" || rest.length !== 1 || !/^[1-9]\d*$/.test(rest[0]!) || process.stdin.isTTY) return invalid();
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      for await (const chunk of process.stdin) {
+        const part = Buffer.from(chunk);
+        bytes += part.length;
+        if (bytes > 16 * 1024) return invalid();
+        chunks.push(part);
+      }
+      let fields: unknown;
+      try { fields = JSON.parse(Buffer.concat(chunks).toString()); } catch { return invalid(); }
+      if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.hasOwn(fields, "id")) return invalid();
+      return console.log(JSON.stringify(JSON.parse(await taskOp("hub_review_decide", { ...fields, id: Number(rest[0]) }))));
+    }
     if (sub === "role") {
       if (rest.length !== 2 || !/^[1-9]\d*$/.test(rest[0]!)) fail("usage: ahub task role <id> <role|none>");
       const hub = await connect();

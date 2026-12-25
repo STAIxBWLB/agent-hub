@@ -10,6 +10,7 @@ export function initializeBoardSchema(db: Database): void {
     id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', class TEXT NOT NULL,
     owner TEXT, reviewer TEXT, state TEXT NOT NULL, refs TEXT NOT NULL DEFAULT '{}', signals TEXT NOT NULL DEFAULT '[]',
     rejections INTEGER NOT NULL DEFAULT 0, history TEXT NOT NULL DEFAULT '[]', created INTEGER NOT NULL, updated INTEGER NOT NULL)`);
+  db.run("CREATE TABLE IF NOT EXISTS review_decisions (instruction TEXT PRIMARY KEY, task INTEGER NOT NULL, quote TEXT NOT NULL)");
   // Who did well or badly at which class, for demotion (issue #36). Only peers, classes and times: no task text.
   db.run("CREATE TABLE IF NOT EXISTS outcomes (peer TEXT NOT NULL, class TEXT NOT NULL, ok INTEGER NOT NULL, at INTEGER NOT NULL)");
   db.run("CREATE INDEX IF NOT EXISTS outcomes_class_at ON outcomes (class, at)");
