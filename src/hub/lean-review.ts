@@ -68,7 +68,9 @@ export class LeanReview {
         const now = this.subject(task, root, packet);
         if (now?.key !== key || !LeanReview.sameAcceptance(acceptance, now.acceptance) || !now.provider || deltaRangeKey(now.provider, root, this.host.policy()) !== range) return false;
         // During a background read the admitted done may have replaced the previous board head with the staged one.
-        return now.stored.refs.commit === packet.head ? this.subject(now.stored, root, packet)?.key === key
+        // A first PR link can be staged even when the commit was already on the board.
+        const pendingLink = task.sdlc?.pr && !stored.sdlc?.pr && !now.stored.sdlc?.pr;
+        return now.stored.refs.commit === packet.head && !pendingLink ? this.subject(now.stored, root, packet)?.key === key
           : now.stored.updated === stored.updated && now.stored.history.length === stored.history.length && now.stored.refs.commit === stored.refs.commit;
       } catch { return false; }
     };
