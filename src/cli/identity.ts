@@ -301,7 +301,7 @@ export function classifyPeerCommand(command: string, args: readonly string[], ca
   if (command === "guidance") return ["create", "list", "show", "withdraw"].includes(args[0] ?? "") ? "allowed" : "console";
   if (command === "task") {
     if (args[0] === "handoff" && args.includes("--list")) return "allowed";
-    // #933: cancel, label and role act on the caller's own task only; the daemon refuses another peer's task by role (Tasks.cancel, task_catalog_role, task_label_check).
+    // Tasks.cancel checks conductor and planner authority (#2464). Label and role retain their own-task checks (#933).
     if (["propose", "show", "cancel", "label", "role"].includes(args[0] ?? "")) return "allowed";
     if (["assign", "escalate"].includes(args[0] ?? "")) return "conductor";
     return "console";

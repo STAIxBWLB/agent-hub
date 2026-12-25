@@ -68,7 +68,7 @@ export function attentionResults(raw: unknown): NonNullable<AttentionState["resu
 export function attentionCommand(item: NeedItem): string {
   if (item.kind === "result") return `ahub results${item.id ? ` --read ${item.id}` : ""}`;
   if (item.kind === "offer") return `open ${item.peer}: task #${item.id} is waiting for it; ahub task show ${item.id}`;
-  if (item.kind === "stall") return `ahub task show ${item.id}; configure the peer or ahub task assign ${item.id} <peer>, or ahub task cancel ${item.id} --reason <text>`;
+  if (item.kind === "stall") return `ahub task show ${item.id}; configure the peer or ahub task assign ${item.id} <peer>, or ask the conductor to check task #${item.id} for cancellation if eligible, otherwise ask the person`;
   if (item.kind === "delivery") return `ahub queue list${item.id ? `; ahub queue show ${item.id}` : ""}`;
   if (item.kind === "review") return `ahub task show ${item.id}; ahub review ${item.id} approved|changes_requested`;
   if (item.kind === "escalation") return `ahub task show ${item.id}`;

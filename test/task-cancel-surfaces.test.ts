@@ -174,3 +174,29 @@ test("daemon wires a cancelled-dependency stall to console and one ids-only supe
   expect(notices[0]!.body).not.toContain("private body marker");
   expect(readFileSync(join(f.stateDir, "hub.log"), "utf8")).toContain(`Task #${dependent.id} stalled: cancelled-dependency`);
 });
+
+test("#2464 the conductor tool keeps paused work, names public blockers and notifies both holders", async () => {
+  const f = await fixture({ roles: { claude: ["conductor"], codex: ["implementer"], kimi: ["reviewer"] } });
+  const tools = await ControlClient.connect(f.stateDir, { role: "tools", peer: "claude" });
+  cleanups.push(() => tools.close());
+  for (const id of ["codex", "kimi"]) {
+    const peer = new PrivateTurnPeer(id);
+    f.daemon.bus.add(peer);
+    await peer.start();
+    f.daemon.bus.pause(id);
+  }
+  const made = f.board.propose("hub", { title: "obsolete work", class: "implement" });
+  f.board.update(made.id, "user", "assigned", { owner: "codex", reviewer: "kimi" });
+  const t = f.board.update(made.id, "codex", "accepted", { state: "in_progress", refs: { branch: "topic" }, sdlc: { stage: "review", pr: 27 } });
+  const child = f.board.propose("user", { title: "public", class: "implement", deps: [t.id] });
+  f.board.propose("user", { title: "private", class: "implement", deps: [t.id], signals: ["pii_path"] });
+  const cancel = (revision?: number) => tools.request({ t: "task", op: "hub_task_cancel", args: { id: t.id, reason: "duplicate", revision } });
+  expect((await cancel()).error).toContain("revision");
+  const result = await cancel(t.history.length);
+  expect(result.ok, result.error).toBe(true);
+  expect(JSON.parse(result.text).remaining).toEqual({ branch: "topic", pr: 27, possibleRunningOwner: "codex", blocked: [child.id] });
+  for (const id of ["codex", "kimi"]) {
+    expect(f.daemon.bus.isPaused(id)).toBe(true);
+    expect(f.daemon.bus.snapshot(false).queues[id]?.some(e => e.refs?.taskCancelled === t.history.length + 1)).toBe(true);
+  }
+});

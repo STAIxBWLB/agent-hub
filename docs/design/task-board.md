@@ -205,6 +205,12 @@ Untouched returns may atomically update `reserved` while moving eligible propose
 
 **Plan review across pulls (#2288).** The board keeps every planning revision. A review survives a continuous sequence of release-only edits, planner or automatic pulls and the hub's untouched returns after capacity declines. A pull must record `backlog pulled`, `pull: true` and only the reservation field. A return must record `backlog returned untouched` by the hub, change only the reservation and immediately follow a capacity decline for the owner of the pulled card. The prior reservation must match that owner. An explicit reservation edit, including one on a manual return, requires a fresh review. So do gaps, mixed edits and uncertain provenance. The same proof runs after restart. It leaves spec acceptance, cost scope, issue freshness, decline exclusions and offer holds to their own checks.
 
+## Direct task cancellation
+
+The single configured local conductor on the roster can cancel any open public task from its own session after checking the card (#2464). This includes hub proposals, handoffs, started tasks and reviews. The conductor makes the decision. A message cannot authorize it. The conductor rule precedes the planner rule. Private, person-owned, person-run, person-reserved and explicitly person-unassigned cards stay with the person.
+
+`Tasks.cancel` checks identity, eligibility, recovery and shutdown holds, and the flow revision again after privacy screening. Historical starts or work evidence require the current revision. An owner's budget pause or delivery hold remains in force. The board records the actor, reason, optional replacement and checked revision, then notifies the owner and reviewer. The reply reports retained refs, PR, known worktree, possible running owner and blocked public dependents. Direct cancellation never removes a worktree, closes a PR, stops a native turn or releases dependent work. The separate instructed form retains its own receipt and restrictions.
+
 ## Instructed task decisions (#2252)
 
 | Form | Authority | Recorded actor |

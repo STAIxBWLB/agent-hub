@@ -26,6 +26,7 @@ interface BacklogHost {
   fillSlot: Tasks["fillSlot"];
   autoBacklogOwner: Tasks["autoBacklogOwner"];
   readyOrder: Tasks["readyOrder"];
+  cancellationHint: Tasks["cancellationHint"];
   hasPersonReservation: Tasks["hasPersonReservation"];
   health: Tasks["health"];
   readonly isPii: Tasks["isPii"];
@@ -496,7 +497,7 @@ export class BacklogDomain {
       // refusal:by-design human-authority: a closed task is final and further work needs a separate task
       if (isClosedTaskState(task.state)) throw new PreEffectToolRefusal("closed work is final");
       // #1176: marking a card an agent already owns (an offer in its queue, or work it accepted) would leave the agent on it: the offer is not withdrawn by a mark. Refused, with the way out named.
-      if (patch.needsPerson === true && !task.needsPerson && (task.owner || !["backlog", "proposed"].includes(task.state))) throw new PreEffectToolRefusal(`task #${task.id} is already ${task.owner ? `${task.state} with ${task.owner}` : task.state}: take it off the agent first (its owner declines the offer, or ahub task cancel ${task.id} --reason <text>), then mark it person-run`);
+      if (patch.needsPerson === true && !task.needsPerson && (task.owner || !["backlog", "proposed"].includes(task.state))) throw new PreEffectToolRefusal(`task #${task.id} is already ${task.owner ? `${task.state} with ${task.owner}` : task.state}: take it off the agent first (its owner declines the offer), then mark it person-run.${this.host.cancellationHint(task) || ` For obsolete work use ahub task cancel ${task.id} --reason <text>`}`);
       if (by !== USER && (task.state !== "backlog" || !taskCanPlan(task) || task.pinned || Object.hasOwn(patch, "pinned"))) throw new PreEffectToolRefusal("planner changes only unpinned backlog work");
       // #1176: whether a leg is the person's to run is the person's call, set or cleared: an agent that could clear the mark would put the card back in front of an agent.
       if (by !== USER && (Object.hasOwn(patch, "needsPerson") || task.needsPerson)) throw new PreEffectToolRefusal("a person-run card is the person's to mark and plan: ask the person (ahub backlog plan <id> <revision> '{\"needsPerson\":true|false}' <reason>)");

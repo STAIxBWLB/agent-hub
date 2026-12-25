@@ -97,6 +97,17 @@ export function renderTaskCancel(task: unknown, columns?: number, now = Date.now
   const t = task as any;
   const out = new Report(columns, ascii).titled("ahub", `Task #${t?.id ?? "?"} cancelled`);
   taskBlock(out, t, now, false);
+  const remaining = t?.remaining;
+  if (remaining) {
+    const rows: Rows = [];
+    if (remaining.branch) rows.push(["branch", remaining.branch]);
+    if (remaining.commit) rows.push(["commit", remaining.commit]);
+    if (remaining.pr) rows.push(["PR", "#" + remaining.pr]);
+    if (remaining.worktree) rows.push(["worktree", remaining.worktree]);
+    if (remaining.possibleRunningOwner) rows.push(["turn may still run", remaining.possibleRunningOwner]);
+    if (remaining.blocked?.length) rows.push(["still blocked", ids(remaining.blocked)]);
+    if (rows.length) out.section("Left in place").kv(rows);
+  }
   const c = t?.cancelled;
   if (c) out.section("Cancelled").kv([["reason", dash(c.reason)], ...(c.supersededBy ? [["superseded", String(c.supersededBy)] as [string, unknown]] : [])]);
   return out.lines();

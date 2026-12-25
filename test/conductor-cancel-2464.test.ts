@@ -23,7 +23,7 @@ function fixture() {
   const tasks = new Tasks({ board, bus, cwd, project: "fixture", roles, routing: () => routing, notify() {},
     cancellationHeld: () => state.held, piiScreen: async () => { state.onScreen(); return { label: "clear", ms: 0 }; },
     taskWorktree: { applies: () => true, describe: () => ({ path: join(cwd, "work"), branch: "topic", base: "a".repeat(40) }),
-      remove() { state.removed = true; return {}; } } as TaskWorktreePort });
+      remove() { state.removed = true; return {}; } } as unknown as TaskWorktreePort });
   return { tasks, board, bus, state, roles };
 }
 
@@ -40,12 +40,17 @@ for (const state of ["backlog", "proposed", "in_progress", "in_review", "changes
       await expect(f.tasks.cancel(task.id, "claude", { reason: "duplicate" })).rejects.toThrow("revision");
       expect(f.board.get(task.id)).toEqual(task);
     }
+    if (started) f.bus.pause("codex");
     const child = f.board.propose("user", { title: "blocked", class: "implement", deps: [task.id] });
     const result = await f.tasks.cancel(task.id, "claude", { reason: "duplicate", supersededBy: "#42", expectedFlowRevision: started ? task.history.length : undefined });
     expect(result.state).toBe("cancelled");
-    expect(result.history.at(-1)).toMatchObject({ event: "cancelled", by: "claude" });
+    expect(result.history.at(-1)).toMatchObject({ event: "cancelled", by: "claude", cancellationRevision: task.history.length, supersededBy: "#42" });
     expect(result.cancelled).toMatchObject({ reason: "duplicate", supersededBy: "#42", flowRevision: task.history.length + 1 });
     expect(f.state.removed).toBe(false);
+    if (started) {
+      expect(f.bus.isPaused("codex")).toBe(true);
+      expect(f.tasks.cancellationView(result).remaining).toMatchObject({ branch: "topic", commit: "a".repeat(40), worktree: expect.stringContaining("work"), possibleRunningOwner: "codex", blocked: [child.id] });
+    }
     expect(f.board.get(child.id)?.deps).toEqual([task.id]);
     await expect(f.tasks.cancel(task.id, "claude", { reason: "again" })).rejects.toThrow("already cancelled");
   });
@@ -69,12 +74,26 @@ for (const change of ["other", "remote", "private", "reserved", "unassigned", "o
     if (change === "reserved") t = f.board.update(t.id, "user", "reserved", { reserved: "codex" });
     if (change === "unassigned") t = f.board.update(t.id, "user", "unassigned", { owner: null });
     if (change === "owner") t = f.board.update(t.id, "user", "assigned", { owner: "user" });
-    if (change === "approved") t = f.board.update(t.id, "user", "approved", { state: "approved" });
+    if (change === "approved") {
+      f.board.update(t.id, "codex", "accepted", { state: "in_progress", owner: "codex" });
+      t = f.board.update(t.id, "codex", "done", { state: "approved" });
+    }
     if (change === "roster") f.state.roster = false;
     if (change === "lost") f.state.onScreen = () => { f.roles.claude = ["planner"]; };
     if (change === "held") f.state.onScreen = () => { f.state.held = true; };
-    await expect(f.tasks.cancel(t.id, change === "other" ? "codex" : change === "remote" ? "claude~other" : "claude",
+    await expect(f.tasks.cancel(t.id, change === "other" ? "codex" : change === "remote" ? "claude@other" : "claude",
       { reason: "obsolete", expectedFlowRevision: t.history.length })).rejects.toThrow();
     expect(f.board.get(t.id)).toEqual(t);
   });
 }
+
+test("#2464 person-run work and recovery holds cannot be overridden by a conductor", async () => {
+  const { tasks, board, bus } = fixture();
+  const card = board.propose("user", { title: "person leg", class: "implement", backlog: true });
+  board.plan(card.id, "user", { needsPerson: true }, 0);
+  await expect(tasks.cancel(card.id, "claude", { reason: "obsolete" })).rejects.toThrow("only the person");
+  const open = board.propose("hub", { title: "public", class: "implement" });
+  bus.setRecoveryHold(true);
+  await expect(tasks.cancel(open.id, "claude", { reason: "obsolete" })).rejects.toThrow("recovery");
+  expect(board.get(open.id)).toEqual(open);
+});
