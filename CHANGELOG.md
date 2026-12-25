@@ -3,6 +3,9 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+
+## 0.72.0
+
 - Release N-1 for 0.72.x is published 0.71.0. Both declare agent-mem `>=0.67.0 <1.0.0`, agent-review `>=0.25.0 <1.0.0` and use protocol 17 with descriptor floor 16. See the [upgrade notes](docs/quickstart.md#upgrading-to-0720) (Refs #2565).
 - Local agent shells can diagnose their own hub with `ahub memory profile-check`. Migration still requires the person's registry inventory (Refs #2532).
 - Conductor restart and upgrade refusals identify the failed recovery check without printing private paths or package errors (Refs #2531).

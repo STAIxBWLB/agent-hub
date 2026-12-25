@@ -2628,7 +2628,7 @@ fallback. The person's recovery path still applies its usual checks.
 project directory.
 
 ```sh
-bun x --package @staix/agent-hub@0.71.0 ahub upgrade --to 0.71.0
+bun x --package @staix/agent-hub@0.72.0 ahub upgrade --to 0.72.0
 ```
 
 From 0.71.0, the Suite executable runs `ahub upgrade`
@@ -2672,8 +2672,8 @@ Use the program with the matching installed npm package through Bun's
 
 | Target | Archive example | Checksum example |
 | --- | --- | --- |
-| macOS arm64 | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz.sha256` |
-| Linux x64 | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+| macOS arm64 | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
 
 The checksum file has one line containing the lowercase SHA-256 of the exact
 archive bytes, two spaces, the archive basename, and a final newline. Verify it
@@ -4972,14 +4972,22 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.71.0 | 2026-12-25 |
+| 17 | v0.26.0 | 2026-11-01 | v0.72.0 | 2026-12-26 |
 
-Through 2026-12-25, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-26, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.71.x, N-1 is 0.70.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.72.x, N-1 is 0.71.0,
+the latest published patch of 0.71.x. Both declare `@staix/agent-mem`
+`>=0.67.0 <1.0.0` and the fixture pins 0.67.0. Both use protocol 17 with
+descriptor floor 16, the same board schema and the same MCP tool names. The new
+daemon accepts a conductor's direct cancellation of another owner's open public
+task and an agent's profile check of its own hub. 0.71.0 refuses both after a
+rollback. See the [upgrade notes](quickstart.md#upgrading-to-0720).
+
+For 0.71.x, N-1 is 0.70.0,
 the latest published patch of 0.70.x. 0.71.x declares `@staix/agent-mem`
 `>=0.67.0 <1.0.0`. 0.70.x declares `>=0.54.0 <1.0.0` and its fixture pins
 0.54.0. Both use protocol 17 with descriptor floor 16, the same board schema and
