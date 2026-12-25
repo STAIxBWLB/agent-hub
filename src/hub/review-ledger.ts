@@ -310,7 +310,16 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
     const answered = new Set(findings.map(f => f.id));
     const reported = contractMajor !== undefined && contractMajor >= 4 ? answered : undefined;
     // A matching report can still have a newer, conflicting resolution. Recheck explicit dispositions on retry.
-    if (identical && reportAnswers) return resolveKnown(cwd, input, packet.subject.head, packet.id, events, newest, new Set(unmet.map(f => f.id)), true);
+    if (identical && reportAnswers) {
+      // A head-only approval may have committed before the last dropped blocker was resolved.
+      // Replay only missing writes. The standing report owns every answer it already gave.
+      const standing = new Set(newest.findings.map(f => f.id));
+      const missing = settleReplaced(cwd, input, packet.subject.head, packet.id, events, priorRecords, standing,
+        target.resolve ?? resolveFinding, standing, true);
+      const explicit = resolveKnown(cwd, input, packet.subject.head, packet.id, events, newest, new Set(unmet.map(f => f.id)), true);
+      if (missing.kind !== "resolved") return explicit;
+      return { kind: "resolved", count: missing.count + (explicit.kind === "resolved" ? explicit.count : 0) };
+    }
     if (identical) return settleReplaced(cwd, input, packet.subject.head, packet.id, events, priorRecords, answered, target.resolve ?? resolveFinding);
     const done = (target.record ?? recordReview)(cwd, report, { label: `hub task ${input.task}`, ...(input.implementer ? { implementer: input.implementer } : {}) });
     // Every peer approval that follows a rejection and writes a record settles the rejection's dropped blockers, same coverage or not.
