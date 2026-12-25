@@ -214,7 +214,7 @@ test("ordinary public lifecycle reads do not promote authorize-release into a re
   const head = hubGitSync(["rev-parse", "HEAD"], { cwd: r.root, encoding: "utf8", timeout: 1000 }); expect(head.status).toBe(0);
   const calls = readFileSync(r.calls, "utf8"), events = readFileSync(join(r.stateDir, "events.jsonl"), "utf8");
   const denied = await agent.request({ t: "sdlc", op: "authorize-release", version: "1.0.0", commit: head.stdout.trim() });
-  expect(denied).toMatchObject({ ok: false, error: "only the console user or the configured conductor may authorize a release" });
+  expect(denied).toMatchObject({ ok: false, error: "only the console user or the configured conductor may authorize a release. The configured conductor may run this on your instruction in its session." });
   expect(denied).not.toHaveProperty("authorization");
   expect(readFileSync(r.calls, "utf8")).toBe(calls);
   expect(readFileSync(join(r.stateDir, "events.jsonl"), "utf8").includes('"type":"release_authorization"')).toBe(false);

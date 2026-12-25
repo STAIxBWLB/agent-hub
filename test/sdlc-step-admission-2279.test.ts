@@ -4,7 +4,7 @@ import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 
 // #2279 item 3: the control-socket gate in front of a person step. `step` and `accept-departure` are admitted only from the configured
 // conductor's own session, in a public turn and outside a PII context, and a `step` names one of the five tools it may run.
-const REFUSED = "only the console user or the configured conductor may run this SDLC step; ask the person to run it in a terminal";
+const REFUSED = "only the console user or the configured conductor may run this SDLC step. The configured conductor may run this on your instruction in its session. If unavailable, ask the person to run it in a terminal.";
 
 interface Seen { step?: { by: string; what: string }; tool?: { by: string; tool: string }; departure?: string }
 
@@ -88,4 +88,18 @@ test("#2279 the configured conductor's own session runs the step's tool, and con
   expect(r.seen.departure).toBe("claude");
   expect(await r.ask("accept-departure", { role: "console" }, departure)).toEqual({ ok: true });
   expect(r.seen.departure).toBe("user");
+});
+
+test("#2366 the control gate points only admitted person steps to the conductor", async () => {
+  const r = rig(), caller = { role: "tools", peer: "kimi" };
+  for (const op of ["accept", "accept-departure", "authorize-release"]) {
+    const denied = await r.ask(op, caller);
+    expect(denied.ok).toBe(false);
+    expect(denied.error).toContain("The configured conductor may run this on your instruction in its session.");
+  }
+  expect(await r.ask("step", caller, { tool: "hub_review", args: {} })).toEqual({
+    ok: false, error: "only the console user or the configured conductor may run this SDLC step; ask the person to run it in a terminal",
+  });
+  expect(await r.ask("export", caller)).toEqual({ ok: false, error: "SDLC readback is console only; task owners record ids through hub_sdlc_record" });
+  expect(r.seen).toEqual({});
 });

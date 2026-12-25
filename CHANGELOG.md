@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 - Memory checks recognize a missing symbol when alean includes optional suggestions or a call count. The hub validates and discards those hints (Refs #2542).
+- Guidance now explains how to decide SDLC steps in conversation, who readies and merges after AREV approval, and which delivery details peers can inspect (Refs #2366, #2402, #2292).
 - The configured conductor can cancel open public tasks directly after checking the card. Started work and work with evidence require the current revision. The reply identifies what remains in place (Refs #2464).
 - Review briefs can use the PR base on the first submission that links the PR, so alean can report changed symbols and quality without another GitHub read (Refs #2545).
 - A compiled CLI can launch Kimi and agy with a matching npm daemon using the daemon's own MCP bundle. Missing Bun or package scripts are reported before project files change (Refs #2501).

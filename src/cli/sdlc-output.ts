@@ -1,3 +1,4 @@
+import { PERSON_STEP_ROUTE } from "../hub/sdlc-person-step.ts";
 // Human output for the `ahub sdlc` read commands (#814 T1). Pure: data in, spans out, no I/O and no clock but `now`.
 // Layout follows #284: aligned columns from the shared `table`, long text wrapped under its label (never cut),
 // semantic tones, readable times (`2026-10-25 14:20 UTC (3h05m ago)`, never a raw ISO string). `--json` is the caller's
@@ -29,6 +30,7 @@ export function renderSdlcCheck(value: unknown, columns?: number, _now = Date.no
     for (const row of inSection) {
       out.bullet(row.state === "ok" ? "ok" : row.state === "fail" ? "fail" : row.state === "warn" ? "warn" : "unknown", `${row.id}: ${row.detail}`);
       if (row.cause) out.note(String(row.cause), "hint");
+      if (String(row.next).startsWith("ahub sdlc record ")) out.note(PERSON_STEP_ROUTE, "hint");
       if (row.next) out.next(String(row.next));
     }
   }
@@ -54,7 +56,11 @@ export function renderSdlcSync(value: unknown, columns?: number, _now = Date.now
     if (list(report?.unavailable).length) out.note(`not read: ${list(report.unavailable).join(", ")}`, "hint");
   }
   const ambiguous: any[] = list(report?.ambiguous), moved: any[] = list(report?.headMoved);
-  if (ambiguous.length) { out.section("Ambiguous, never guessed"); for (const row of ambiguous) out.bullet("warn", `task ${row.task}: ${row.reason}`); }
+  if (ambiguous.length) {
+    out.section("Ambiguous, never guessed");
+    for (const row of ambiguous) out.bullet("warn", `task ${row.task}: ${row.reason}`);
+    if (ambiguous.some(row => String(row.reason).includes("ahub sdlc record "))) out.note(PERSON_STEP_ROUTE, "hint");
+  }
   if (moved.length) { out.section("Review head moved, left as recorded"); for (const row of moved) out.bullet("warn", `task ${row.task}: PR #${row.pr} is at ${String(row.head).slice(0, 12)}, the task records ${String(row.recorded).slice(0, 12)}`); }
   if (Number(report?.withheld) > 0) out.note(`${report.withheld} private task${report.withheld === 1 ? "" : "s"} counted, never described`, "hint");
   const flags = `${report?.options?.writeRoadmap ? " --write-roadmap" : ""}${report?.options?.closeSettled ? " --close-settled-issues" : ""}`;
@@ -328,7 +334,7 @@ export function renderSdlcRelease(reply: unknown, columns?: number, now = Date.n
   if (list(r.liveIssues).length) out.section("Live issues", String(list(r.liveIssues).length)).append(grid(["ISSUE", "STATE"], list(r.liveIssues).map((i: any) => [s(`#${i.id}`, "issueRef"), s(i.state, i.state === "closed" ? "success" : "attention")]), columns));
   const au = r.authorization;
   out.section("Authorization").kv([["authorization", au ? `${au.state}: version ${au.receipt?.version ?? "unknown"} at ${short(au.receipt?.commit)}, approved ${moment(au.receipt?.at, now)}`
-    : r.releasePolicy ? `none recorded for ${r.releasePolicy.versionSource}: run ahub sdlc authorize-release <version>` : "none recorded: run ahub sdlc authorize-release <version>"]]);
+    : `none recorded${r.releasePolicy ? " for " + r.releasePolicy.versionSource : ""}. ${PERSON_STEP_ROUTE} Fallback: ahub sdlc authorize-release <version>`]]);
   if (list(r.trains).length) {
     out.section("Trains", String(list(r.trains).length));
     for (const tr of list(r.trains) as any[]) out.bullet(list(tr.readiness?.blockers).length ? "warn" : "ok", `train #${tr.release?.id ?? "?"}: ${tr.readiness?.trigger ?? "unknown"}${list(tr.readiness?.blockers).length ? `, ${list(tr.readiness.blockers).join("; ")}` : ""}`);
