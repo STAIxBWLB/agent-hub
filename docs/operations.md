@@ -1967,8 +1967,9 @@ on the latest review, name its id and reason and choose `accepted`.
 The conductor shell can use `ahub task review-decide <id>` with a JSON
 object on stdin containing `choice`, `reason`, a separate short `quote`
 and, for acceptance, `finding`. Check the public reason in the reply.
-Prefer the tool so shell history never receives the quote. Keep the quote
-out of the public reason unless it is just the choice word.
+Prefer the tool to keep the quote out of shell history. Local agent-mem
+session capture can still retain it (see [security](security.md), #2465).
+Keep the quote out of the public reason unless it is just the choice word.
 If the ledger succeeded but the board update failed, retry the same request.
 An advance of the base alone preserves the receipt. If the head or review
 changed, read the current record and confirm the choice again. A decision on a refiled
