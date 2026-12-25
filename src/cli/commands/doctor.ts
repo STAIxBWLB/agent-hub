@@ -8,6 +8,7 @@ import { projectSettings } from "../../hub/settings.ts";
 import { resolveSettledRoles } from "../../hub/settled-roles.ts";
 import { definitionOf, DOCTOR_TOOL_PROBES, DOCTOR_MEMORY_CAPTURE_PEERS, DOCTOR_PLUGIN_PROBE, nativeDoctorCheck, nativeMemoryCaptureRow, nativeMemoryReplacementPreview, nativeDoctorRecoveryIdentity, nativeDoctorOptionalProbes } from "../../adapters/registry.ts";
 import { autonomyHomeStatus } from "../autonomy-homes.ts";
+import { removeGatewayPin } from "../gateway-pin.ts";
 import { shellQuote } from "../shell-quote.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles } from "../../hub/roles.ts";
 import { verifiedJcodeCommand } from "../../adapters/jcode.ts";
@@ -59,6 +60,17 @@ function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, 
 export async function run(context: CommandContext) {
     const { args, cliDir, connect, cwd, doctorSetsExit, healthy, identity, inspectDoctorRouting, orphanDoctor, outputOptions, printOutput, readMemorySetup, stateDir } = context;
     const fail: CommandContext["fail"] = context.fail;
+    if (args[0] === "--remove-gateway-pin") {
+      const roots = args.slice(1);
+      if (identity.role !== "console" || !roots.length || roots.some(dir => !dir || dir.startsWith("-")))
+        fail("The person runs ahub doctor --remove-gateway-pin with one or more project directories.");
+      for (const dir of roots) {
+        const root = resolve(dir);
+        const backup = removeGatewayPin(root);
+        console.log(backup ? `Removed omniroute.urls from ${shellQuote(root)}. Backup: ${shellQuote(backup)}` : `No local pin in ${shellQuote(root)}`);
+      }
+      return;
+    }
     const options = outputOptions();
     if (args.includes("--stale-anchors")) {
       if (args.some(arg => arg !== "--stale-anchors" && arg !== "--json")) fail("usage: ahub doctor --stale-anchors [--json]");
@@ -247,7 +259,8 @@ export async function run(context: CommandContext) {
       for (const pull of pullRegistrationChecks(config.adapters, homedir())) row(pull.state === "present" ? true : pull.state === "missing" ? false : undefined, `${pull.kind} bridge registration`, pull.state === "present" ? "the hub's bridge is registered" : pull.state === "missing" ? `not registered in ${pull.preset}'s settings; run this yourself: ${pull.command}` : "the settings file could not be read");
       const omni = new OmniRoute(config.omniroute);
       const gateway = await omni.base();
-      const configuredGateway = !!(config.omniroute.urls.length || process.env.AGENTHUB_OMNIROUTE_URL);
+      const status = omni.gatewayStatus(true);
+      const configuredGateway = status.urls.length > 0;
       const keyPresent = !!omni.apiKey();
       let inventoryFailure = omni.probeFailure()?.message;
       let inventory: string[] | undefined;
@@ -258,8 +271,11 @@ export async function run(context: CommandContext) {
       const accessHint = gateway ? omni.accessTokenHint(gateway) : undefined;
       const gatewayDetail = inventoryFailure ?? (gateway ? `${new URL(gateway).host} healthy${accessHint ? `; ${accessHint}` : ""}`
         : configuredGateway ? "no candidate reachable (VPN off?); ahub local cannot run"
-        : "not configured: set omniroute.urls in .agenthub/config.local.json (any OpenAI-compatible gateway); ahub local cannot run");
-      row(configuredGateway ? !!gateway && !inventoryFailure : undefined, "omniroute", gatewayDetail);
+        : "not configured: see dot ai gateway use or set omniroute.urls in .agenthub/config.local.json (any OpenAI-compatible gateway); ahub local cannot run");
+      row(configuredGateway ? !!gateway && !inventoryFailure : undefined, "omniroute", `${gatewayDetail}; source: ${status.source}`);
+      if (status.warning) row(undefined, "machine gateway", status.warning);
+      if (status.pinned) row(undefined, "machine gateway",
+        `project pin overrides the machine gateway; remove it with ahub doctor --remove-gateway-pin ${shellQuote(cwd)}`);
       row(keyPresent, "omniroute key", keyPresent ? "present" : "missing: set OMNIROUTE_API_KEY or omniroute.api_key_file in .agenthub/config.local.json");
       if (!routing) {
         row(undefined, "routing models", "routing could not be read");

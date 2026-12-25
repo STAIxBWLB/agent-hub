@@ -3267,6 +3267,34 @@ roster setting do not change running participation: they take effect at the next
 hub start. The tracked config can provide defaults and config.local.json can
 override them.
 
+## Machine gateway selection (#2396)
+
+OmniRoute uses the first available source in this order.
+
+1. `AGENTHUB_OMNIROUTE_URL` selects one URL for the process.
+2. A nonempty project `omniroute.urls` pins the candidate list.
+3. The machine's `dot.ai.gateway.endpoint/v1` record supplies the ordered list.
+   Set `DOT_AI_GATEWAY_ENDPOINT` to an absolute file path or use the default
+   `~/.local/share/dotfiles/ai/gateway/endpoint.json`.
+
+Run `ahub doctor` to see the source, the selected host or the reason a record
+was ignored. With no source, use `dot ai gateway use` to select a gateway.
+An unpinned client reads the file on each resolution. After a switch, the
+next resolution uses the new list without restarting the hub. An in-flight
+request can finish on its original gateway. A read failure logs once per
+outage and uses the last good list for that file in this process. Invalid
+contents or unsafe permissions discard that list.
+
+When a project pin overrides a valid record, doctor prints a command for
+the person. To remove local pins from two projects in one invocation, run
+`ahub doctor --remove-gateway-pin ./first './second project'`. Each directory
+is processed separately. The command saves an adjacent
+`.agenthub/config.local.json.bak-<timestamp>`, then atomically replaces
+`config.local.json` with only the `omniroute.urls` member removed.
+Keep backups private and out of Git. To undo a removal, review subsequent
+edits before restoring the saved file. The command leaves shared config
+and the machine record alone.
+
 ## Live peer model overrides (#1317)
 
 From a plain person terminal, select the next model of a supported peer without

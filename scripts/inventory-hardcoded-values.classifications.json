@@ -3806,6 +3806,7 @@
   "src/omniroute/client.ts:signal:inline:AbortSignal.timeout=10_000#0": "operational",
   "src/omniroute/client.ts:signal:inline:AbortSignal.timeout=4000#0": "operational",
   "src/omniroute/client.ts:signal:inline:AbortSignal.timeout=4000#1": "operational",
+  "src/omniroute/gateway-endpoint.ts:MAX_ENDPOINT_BYTES:constant:MAX_ENDPOINT_BYTES=64 * 1024#0": "safety floor",
   "src/omniroute/usage.ts:safeModelLabel:inline:label.length <= 160=160#0": "safety floor",
   "src/pi/ceiling.ts:piToolStepCeiling:inline:e.sessionId.length > 200=200#0": "safety floor",
   "src/pi/extension.ts:<anonymous>:inline:setTimeout=250#0": "operational",

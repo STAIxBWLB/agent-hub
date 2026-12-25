@@ -31,7 +31,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | console | commands/console.ts | 79 | Daemon and runtime / open the human console (22) | Yes | --panels --color --no-pet | Repeated forms |
 | daemon | commands/daemon.ts | 74 | Daemon and runtime / internal: the detached hub process (34) | No | --unattended | Internal, Repeated forms |
 | deliverables | commands/deliverables.ts | 80 | Tasks and review / what each task delivered and a reviewer approved (48) | Yes | --task --approved --check --json --color | Repeated forms |
-| doctor | commands/doctor.ts | 79 | Daemon and runtime / check tools, daemon, plugin, models and memory (46) | Yes | --json --full --ascii --color --stale-anchors --orphans --kill | Repeated forms |
+| doctor | commands/doctor.ts | 79 | Daemon and runtime / check tools, daemon, plugin, models and memory (46) | Yes | --json --full --ascii --color --remove-gateway-pin --stale-anchors --orphans --kill | Repeated forms |
 | down | commands/down.ts | 73 | Daemon and runtime / stop this project's hub (same as kill) (38) | Yes | - | Repeated forms |
 | export | commands/export.ts | 77 | History and reports / events as JSON lines (20) | Yes | --since --format --read-only --cursor --limit | Repeated forms |
 | facts | commands/facts.ts | 79 | Hooks / Claude hook for turn-free facts (31) | No | --hook | Internal, Repeated forms |
@@ -118,7 +118,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | setup | fail (17), printOutput (1), console.log (9) |
 | sdlc | printOutput (2), showToolText (3), fail (59), console.log (14), process.stdout.write (2), renderSdlcCosts (1), renderSdlcMetrics (1), renderSdlcMerge (1) |
 | down | Delegated / no direct output call |
-| doctor | fail (2), console.log (3), formatMemoryStaleAnchors (1), printOutput (2), renderOrphanCleanup (1), renderDoctor (1) |
+| doctor | fail (3), console.log (4), formatMemoryStaleAnchors (1), printOutput (2), renderOrphanCleanup (1), renderDoctor (1) |
 | recovery | fail (14), console.error (3), console.log (15), renderOperation (1), renderBlocked (1), renderRecoveryStatus (1), renderSummary (1) |
 | up | fail (1), console.error (2), process.stderr.write (1), console.log (2) |
 | backlog | showToolText (1), console.log (5), printOutput (1), renderBacklog (1), fail (7), renderBacklogResult (5) |

@@ -1436,6 +1436,19 @@ source note identifies incoming-message text and never attributes it as the
 recipient peer's own speech. `status.json`, events, logs and memory never
 receive a derived copy. Removed-instance and Local bindings are not retained.
 
+## Machine gateway record (#2396)
+
+The endpoint list determines where the client sends authenticated requests.
+Keep the file outside project trees in an owner-controlled directory.
+Both file and parent must belong to the current user and deny group and
+world writes. The reader requires a regular file with one link, rejects
+symlinks at the file and immediate parent, and limits the record to 64 KiB.
+The v1 record needs a gateway name, update timestamp and a nonempty list
+of HTTP or HTTPS URLs ending in `/v1` without embedded credentials.
+Only the URLs are used. API keys, Access host rules and client files
+continue to come from their existing sources. The person alone can remove
+local pins through doctor. Treat the adjacent backup as private configuration.
+
 ## Person-owned live model overrides (#1317)
 
 `ahub model set|clear|list` is person-only: the daemon refuses a non-console
