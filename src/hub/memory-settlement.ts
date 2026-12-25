@@ -41,7 +41,8 @@ type SettlementPorts = Readonly<{
 }>;
 export type MemorySettlement = Readonly<{
   enqueue: (target: SettlementTarget) => boolean;
-  drive: () => void;
+  /** Attempts one entry now: the named key when given, else the first one nobody has tried or whose backoff has run out. */
+  drive: (key?: string) => void;
   stop: () => void;
   snapshot: () => SettlementSnapshot;
 }>;
@@ -123,12 +124,13 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
       schedule(QUIET_MS);
       return true;
     },
-    drive() {
+    drive(key) {
       if (stopped || running) return;
       let entry: Entry | undefined;
+      if (key !== undefined) { const named = entries.get(key); if (!named || named.state !== "pending") return; entry = named; }
       // Only an entry nobody has tried yet, or one whose backoff has run out, is brought forward: one still waiting keeps its wait, so a startup walk never
       // retries an earlier failure ahead of its schedule.
-      for (const candidate of entries.values()) if (candidate.state === "pending" && (candidate.attempts === 0 || candidate.at <= now())) { entry = candidate; break; }
+      else for (const candidate of entries.values()) if (candidate.state === "pending" && (candidate.attempts === 0 || candidate.at <= now())) { entry = candidate; break; }
       if (!entry) return;
       entry.at = 0;
       running = true;

@@ -8884,7 +8884,7 @@ export class Tasks {
   private repairMemory(task: Task): boolean {
     const target = { id: task.id, key: this.memoryKey(task) };
     if (!this.memorySettlement.enqueue(target)) return false;
-    this.memorySettlement.drive();
+    this.memorySettlement.drive(target.key);
     return !this.memorySettlement.snapshot().entries.some(entry => entry.key === target.key && entry.state === "pending");
   }
 

@@ -239,6 +239,24 @@ test("a drive never retries an entry that is waiting out its backoff", () => {
   } finally { settlement.stop(); }
 });
 
+test("a drive by key attempts that key even when an earlier entry's backoff has run out", () => {
+  let calls: string[] = [];
+  let clock = 1_000;
+  const keys = new Map([[7, "p#7@1700000000000"], [8, "p#8@1700000000000"]]);
+  const store: SettlementStore = { settleWithOutcome: key => { calls.push(key); return key.startsWith("p#7") ? { status: "not-written", stage: "primary-append" } : { status: "complete", promoted: 0 }; }, settlementStatus: () => ({ status: "none" }) };
+  const { settlement } = queue({ store: () => store, task: id => subject({ id }), key: task => keys.get(task.id)!, now: () => clock });
+  try {
+    settlement.enqueue({ id: 7, key: "p#7@1700000000000" });
+    settlement.drive();
+    settlement.enqueue({ id: 8, key: "p#8@1700000000000" });
+    clock += 10_000; // #7's backoff has run out, so an unkeyed drive would retry it first
+    calls = [];
+    settlement.drive("p#8@1700000000000");
+    expect(calls).toEqual(["p#8@1700000000000"]);
+    expect(settlement.snapshot().entries.find(entry => entry.id === 7)).toMatchObject({ state: "pending", attempts: 1 });
+  } finally { settlement.stop(); }
+});
+
 test("a host that goes away mid-attempt drops or fails the record without throwing out of the timer", () => {
   // Exactly what bun:sqlite answers once a shard closes its board under a scheduled record, and what a stopped bus
   // answers when the unresolved notice tries to leave.
