@@ -13,7 +13,7 @@ const FEATURE = "conductor_recovery";
 const FEATURES = [...DAEMON_FEATURES.filter(feature => feature !== FEATURE), FEATURE];
 const REFUSAL = "conductor recovery authority unavailable; the person runs it in ahub console or a terminal";
 interface Message { t: string; rid?: number; op?: string; role?: string; peer?: string; command?: string; projectId?: string; projectRoot?: string; instanceId?: string }
-function projectFixture(id: string, options: { deny?: boolean; descriptorFeature?: boolean; welcomeFeature?: boolean; welcomeInstance?: string; authorizeInstance?: string } = {}) {
+function projectFixture(id: string, options: { deny?: boolean; recoveryCause?: unknown; descriptorFeature?: boolean; welcomeFeature?: boolean; welcomeInstance?: string; authorizeInstance?: string } = {}) {
   const root = realPath(mkdtempSync(join(tmpdir(), `ahub-conductor-recovery-${id}-`))), stateDir = join(root, ".agenthub", "state");
   mkdirSync(stateDir, { recursive: true }); writeFileSync(join(root, ".agenthub", "config.json"), "{}");
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
@@ -25,7 +25,7 @@ function projectFixture(id: string, options: { deny?: boolean; descriptorFeature
       if (message.t === "hello") return void reply({ t: "welcome", ok: true, cwd: root, projectId: id, instanceId: options.welcomeInstance ?? instanceId,
         protocol: PROTOCOL, features: options.welcomeFeature === false ? FEATURES.filter(feature => feature !== FEATURE) : FEATURES });
       if (message.t === "recovery_authority" && message.op === "authorize") return void reply(options.deny
-        ? { ok: false, error: "PRIVATE_DENIAL_CANARY" }
+        ? { ok: false, error: "PRIVATE_DENIAL_CANARY", recoveryCause: options.recoveryCause }
         : { ok: true, instanceId: options.authorizeInstance ?? instanceId });
       reply({ ok: false, error: "unexpected fixture request" });
     },
@@ -148,5 +148,37 @@ test("native descendants cannot inherit the conductor recovery continuation", as
     expect(env.AGENTHUB_RECOVERY_CONDUCTOR).toBeUndefined();
     expect(env.AGENTHUB_RECOVERY_CONTINUATION).toBeUndefined();
     expect(env.AGENTHUB_HOME).toBe("/fixture/home");
+  }
+});
+
+test("#2531 typed denials cross the tools connection without forwarding daemon text", async () => {
+  const { preflightConductorRecovery } = await import("../src/cli/conductor-recovery.ts");
+  const { RECOVERY_CAUSES, recoveryDenial, RecoveryAuthorityError } = await import("../src/hub/recovery-refusal.ts");
+  const options: { deny: true; recoveryCause?: unknown } = { deny: true };
+  const f = projectFixture("causes", options);
+  const request = () => preflightConductorRecovery({ kind: "restart", projects: [f.planned] }, "codex")
+    .then(() => "unexpected success", error => error.message);
+  for (const cause of RECOVERY_CAUSES) {
+    const denied = recoveryDenial(new RecoveryAuthorityError(cause));
+    options.recoveryCause = denied.recoveryCause;
+    expect(denied.error).toBe(REFUSAL + " [cause: " + cause + "]");
+    expect(await request()).toBe(denied.error);
+  }
+  for (const unknown of [undefined, "/private/abc", { message: "package error" }, "constructor"]) {
+    options.recoveryCause = unknown;
+    expect(await request()).toBe(REFUSAL + " [cause: source-refused]");
+  }
+  expect(f.messages.some(m => m.role === "console")).toBe(false);
+});
+
+test("#2531 descriptor, welcome and stale instance refusals are distinct", async () => {
+  const { preflightConductorRecovery } = await import("../src/cli/conductor-recovery.ts");
+  for (const [cause, options] of [
+    ["descriptor-feature", { descriptorFeature: false }],
+    ["source-feature", { welcomeFeature: false }],
+    ["source-instance", { authorizeInstance: "other" }],
+  ] as const) {
+    const f = projectFixture(cause, options);
+    await expect(preflightConductorRecovery({ kind: "restart", projects: [f.planned] }, "codex")).rejects.toThrow("[cause: " + cause + "]");
   }
 });

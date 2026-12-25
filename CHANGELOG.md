@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 - Local agent shells can diagnose their own hub with `ahub memory profile-check`. Migration still requires the person's registry inventory (Refs #2532).
+- Conductor restart and upgrade refusals identify the failed recovery check without printing private paths or package errors (Refs #2531).
 - In lean advise mode, `ahub export --since 7d` reports query outcomes and why evidence was unavailable. Background quality computation now has 35 seconds. Other alean calls retain their 5-second limit (Refs #2543).
 - Memory checks recognize a missing symbol when alean includes optional suggestions or a call count. The hub validates and discards those hints (Refs #2542).
 - Guidance now explains how to decide SDLC steps in conversation, who readies and merges after AREV approval, and which delivery details peers can inspect (Refs #2366, #2402, #2292).
