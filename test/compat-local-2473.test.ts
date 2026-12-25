@@ -6,7 +6,8 @@ import { COMPAT, readTrust } from "../src/adapters/compat.ts";
 import { loadConfig } from "../src/hub/config.ts";
 import { realPath } from "../src/hub/project.ts";
 import { createHash } from "node:crypto";
-import { runBoundedReceiptCommand } from "../scripts/compat-receipts/runner.ts";
+import { gitProject } from "./fakes/git-project.ts";
+import { hubGitSync } from "../src/hub/git.ts";
 import type { ManifestEntry, ReceiptFetch } from "../scripts/compat-receipts/types.ts";
 import { LOCAL_CHECKS, LocalRefused, runCompatLocal, type LocalInput, type LocalPorts } from "../scripts/compat-local.ts";
 
@@ -15,6 +16,18 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const MARKER = "ACCOUNT-MARKER-7f3a9c";
 
+const answer = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "OK" } }) + "\n" + JSON.stringify({ type: "turn.completed" });
+const fixtureRun: NonNullable<LocalPorts["run"]> = async (argv, options) => {
+  expect(argv.slice(0, 2)).toEqual(["/usr/bin/sandbox-exec", "-p"]);
+  expect(argv[2]).toContain("(deny default)");
+  expect(argv[2]).toContain("(deny file-read* file-write* process-exec");
+  // Only the synthetic shell file is executed by this test double.
+  const command = argv.slice(3);
+  if (!command[0] || !readFileSync(command[0], "utf8").startsWith("#!/bin/sh")) throw new Error("fixture CLI required");
+  const result = Bun.spawnSync(command, { cwd: options.cwd, env: options.env, timeout: 2000 });
+  return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString(), timedOut: false, ownedStopConfirmed: true, processCleanup: "proven", processCleanupReason: "fixture" };
+};
+
 function fixture(script?: string) {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-compat-local-test-"))); roots.push(root);
   const person = join(root, "person"), out = join(root, "out"), isolatedBase = join(root, "isolated");
@@ -22,11 +35,11 @@ function fixture(script?: string) {
   const cli = join(root, "fake-cli");
   writeFileSync(cli, script ?? `#!/bin/sh
 echo "$HOME $CODEX_HOME $PATH" >> "$HOME/seen.txt"
-case "$1" in --version) echo "9.8.7";; *) echo "OK ${MARKER} signed in as someone@example.com"; esac
+case "$1" in --version) echo "9.8.7";; *) echo "${MARKER} signed in as someone@example.com" >&2; echo '${answer}'; esac
 `, { mode: 0o700 });
   const said: string[] = [];
   const env: NodeJS.ProcessEnv = { HOME: person, PATH: process.env.PATH, AGENTHUB_LOCAL_CHECK_HOME: isolatedBase };
-  const ports: LocalPorts = { env, enabled: () => true, say: line => said.push(line), personalHomes: [join(person, ".codex")],
+  const ports: LocalPorts = { env, run: fixtureRun, sandboxAvailable: () => true, enabled: () => true, say: line => said.push(line), personalHomes: [join(person, ".codex")],
     install: async () => ({ method: "fixture", integrity: "sha256:fixture", packageRoot: root, command: [cli] }) };
   const input: LocalInput = { id: "codex-review", version: "9.8.7", out, confirm: true };
   return { root, person, out, isolatedBase, cli, said, env, ports, input, home: join(isolatedBase, "codex-review") };
@@ -44,6 +57,20 @@ test("a machine-local config turns it on, and an agent shell cannot use it even 
   const f = fixture(), dir = join(f.root, "project"); mkdirSync(join(dir, ".agenthub"), { recursive: true });
   const first = await runCompatLocal({ ...f.input, confirm: false, cwd: dir }, { ...f.ports, enabled: undefined }).catch(error => error as LocalRefused);
   expect((first as LocalRefused).refusal).toBe("off");                                            // the project config says nothing: off
+  gitProject(dir);
+  const local = join(dir, ".agenthub/config.local.json");
+  const preview = () => runCompatLocal({ ...f.input, confirm: false, cwd: dir }, { ...f.ports, enabled: undefined });
+  const optIn = { compat_local: { enabled: true } };
+  writeFileSync(local, JSON.stringify(optIn));
+  expect((await preview()).status).toBe("not-started");
+  const account = join(f.home, "codex_home");
+  mkdirSync(account, { recursive: true });
+  writeFileSync(local, JSON.stringify({ ...optIn, accounts: { team: { kind: "codex", home: account } } }));
+  expect(await refusal(preview())).toBe("personal-home");
+  rmSync(f.isolatedBase, { recursive: true });
+  writeFileSync(local, JSON.stringify(optIn));
+  expect(hubGitSync(["-C", dir, "add", "-f", ".agenthub/config.local.json"], { encoding: "utf8" }).status).toBe(0);
+  expect(await refusal(preview())).toBe("off");
   for (const marker of [{ AGENTHUB_PEER_ID: "claude" }, { CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t-1" }]) {
     expect(await refusal(runCompatLocal(f.input, { ...f.ports, env: { ...f.env, ...marker } }))).toBe("agent-shell");
   }
@@ -56,15 +83,29 @@ test("it refuses an isolated home that is, or sits inside, a personal CLI home, 
   expect(await refusal(runCompatLocal({ ...f.input, home: join(f.person, ".codex", "nested", "deeper") }, f.ports))).toBe("personal-home");
   expect(await refusal(runCompatLocal({ ...f.input, home: f.person }, { ...f.ports, personalHomes: undefined }))).toBe("personal-home");   // the person's HOME itself
   expect(await refusal(runCompatLocal({ ...f.input, home: join(f.person, ".codex", "x") }, { ...f.ports, personalHomes: undefined }))).toBe("personal-home");
-  for (const id of ["agy", "orca-cli"]) {
+  for (const id of ["agy", "orca-cli", "kimi-tui", "qwen-dual"]) {
     const error = await runCompatLocal({ ...f.input, id }, f.ports).catch(caught => caught as LocalRefused);
     expect((error as LocalRefused).refusal).toBe("not-isolatable");
     expect((error as LocalRefused).message).toContain(id === "agy" ? "cannot be isolated" : "#2521");
     if (id === "orca-cli") expect((error as LocalRefused).message).not.toContain("cannot be isolated");
   }
   expect(await refusal(runCompatLocal({ ...f.input, id: "pi" }, f.ports))).toBe("unknown-id");
-  for (const version of ["^1.2.3", "latest", "1.2", ""]) expect(await refusal(runCompatLocal({ ...f.input, version }, f.ports))).toBe("bad-version");
+  for (const version of ["^1.2.3", "latest", "1.2", "", "1.2.3+build"]) expect(await refusal(runCompatLocal({ ...f.input, version }, f.ports))).toBe("bad-version");
   expect(existsSync(f.out)).toBe(false);
+});
+
+test("a missing sandbox refuses before any install or probe, and an echoed prompt is not an answer", async () => {
+  const f = fixture();
+  for (const id of ["codex-review", "agy"]) {
+    const input = { ...f.input, id, ...(id === "agy" ? { agy: { binary: f.cli, sha256: "a".repeat(64) } } : {}) };
+    expect(await refusal(runCompatLocal(input, { ...f.ports, sandboxAvailable: () => false }))).toBe("no-sandbox");
+  }
+  expect(await refusal(runCompatLocal({ ...f.input, id: "agy", version: "1.2.3-beta", confirm: false }, f.ports))).toBe("bad-version");
+  expect(existsSync(f.out)).toBe(false);
+  const echo = fixture(`#!/bin/sh
+case "$1" in --version) echo "9.8.7";; *) echo "$*"; esac
+`);
+  expect((await runCompatLocal(echo.input, echo.ports)).status).toBe("fail");
 });
 
 test("it says the account and the number of model calls before it starts, and starts nothing without a yes", async () => {
@@ -119,7 +160,7 @@ test("a version that merely contains the asked one, and a model call that exits 
     const f = fixture(script), receipt = await runCompatLocal(f.input, f.ports);
     expect(receipt.status).toBe("fail"); expect(receipt.steps.map(step => step.status)).toEqual([...expected]);
   }
-  const ok = fixture(`#!/bin/sh\ncase "$1" in --version) echo "codex-cli v9.8.7 (build 3)";; *) echo "OK"; esac\n`);
+  const ok = fixture(`#!/bin/sh\ncase "$1" in --version) echo "codex-cli v9.8.7 (build 3)";; *) echo '${answer}'; esac\n`);
   expect((await runCompatLocal(ok.input, ok.ports)).status).toBe("pass");                          // a whole-token match inside a longer line still passes
 });
 
@@ -160,7 +201,11 @@ test("the real installer runs with its home inside the run root, then the check 
     : new Response(data)) as ReceiptFetch;
   let installHome = "", prefix = "";
   const run: LocalPorts["run"] = async (argv, options) => {
-    if (argv[0] !== "npm") return runBoundedReceiptCommand(argv, options);
+    if (argv[3] !== "npm") return fixtureRun(argv, options);
+    expect(argv.slice(0, 2)).toEqual(["/usr/bin/sandbox-exec", "-p"]);
+    expect(options.env.npm_config_ignore_scripts).toBe("true");
+    expect(argv[2]).toContain(`(subpath "${f.home}")`); // denied in the install profile
+    expect(argv[2]!.split("\n").at(-1)).toContain("(deny file-read*");
     installHome = options.env.HOME ?? ""; prefix = argv.find(item => item.endsWith("/prefix")) ?? "";
     const target = join(prefix, "node_modules", "@openai", "codex");
     mkdirSync(target, { recursive: true }); mkdirSync(join(prefix, "node_modules", ".bin"));
@@ -181,7 +226,19 @@ test("agy runs only through the account-free controller, with its own binary cop
   writeFileSync(join(repo, "docs/verification/agy/run-probe.py"), "#"); writeFileSync(copy, "bin", { mode: 0o700 });
   const agy = { binary: copy, sha256: sha }, base = { ...f.input, id: "agy", version: "1.5.21" };
   const seen: string[][] = [];
-  const run = (exitCode: number): LocalPorts["run"] => async argv => { seen.push([...argv]); return { exitCode, stdout: MARKER, stderr: MARKER, timedOut: false, ownedStopConfirmed: true, processCleanup: "proven", processCleanupReason: "fixture" }; };
+  const run = (exitCode: number, help = 0): LocalPorts["run"] => async argv => {
+    seen.push([...argv]);
+    const flags = (names: string) => Object.fromEntries(names.split(" ").map(name => [name, true]));
+    const ok = { code: 0, cleanup: true }, unknown = { code: 2, cleanup: true };
+    writeFileSync(join(argv[argv.indexOf("--results-dir") + 1]!, "cli-surface.json"), JSON.stringify({
+      nativeSha256: sha, cleanupConfirmed: true, realConfigUnchanged: true, temporaryRootRemoved: true,
+      profileGuards: { trueExit: 0, realHomeReadDenied: true, binaryWriteOpenDenied: true, network: "none" },
+      version: { ...ok, observedVersion: base.version }, help: { ...ok, code: help }, mcpList: ok, mcpNoServers: true,
+      acp: unknown, new: unknown, expectedUnknownFlags: flags("acp new"),
+      requiredFlags: flags("--continue --conversation --disable-slash-commands --input-format --output-format --print --prompt-interactive --project --remote-control --sandbox"),
+      subcommands: { code: 0, present: flags("agent agents changelog help install mcp mic-serve models plugin plugins remote-control update acp") },
+    }));
+    return { exitCode, stdout: MARKER, stderr: MARKER, timedOut: false, ownedStopConfirmed: true, processCleanup: "proven", processCleanupReason: "fixture" }; };
   expect(await refusal(runCompatLocal(base, { ...f.ports, repoRoot: repo }))).toBe("not-isolatable");                      // no copy and sha: still refused
   expect(await refusal(runCompatLocal({ ...f.input, agy }, { ...f.ports, repoRoot: repo }))).toBe("bad-agy");                // other ids refuse the arguments
   expect(await refusal(runCompatLocal({ ...base, agy: { binary: copy, sha256: "xyz" } }, { ...f.ports, repoRoot: repo }))).toBe("bad-agy");
@@ -201,6 +258,8 @@ test("agy runs only through the account-free controller, with its own binary cop
   expect(argv.slice(0, 1)).toEqual(["python3"]); expect(argv).toContain("--execute"); expect(argv[argv.indexOf("--leg") + 1]).toBe("cli");
   expect(argv[argv.indexOf("--agy") + 1]).toBe(copy); expect(argv[argv.indexOf("--expected-sha256") + 1]).toBe(sha); expect(argv[argv.indexOf("--version") + 1]).toBe("1.5.21");
   expect(readFileSync(join(f.out, "local-receipt.json"), "utf8")).not.toContain(MARKER);
+  const failedHelp = await runCompatLocal({ ...base, out: join(f.root, "negative"), agy }, { ...f.ports, repoRoot: repo, run: run(0, 1) });
+  expect(failedHelp.status).toBe("fail");
   const g = fixture(); mkdirSync(join(repo, "x"), { recursive: true });
   const bad = await runCompatLocal({ ...base, out: g.out, agy }, { ...g.ports, repoRoot: repo, run: run(1) });
   expect(bad.status).toBe("fail"); expect(bad.steps[0]).toMatchObject({ status: "fail", cause: "step-failed", exitCode: 1 });
