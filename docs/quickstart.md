@@ -18,7 +18,7 @@ command -v ahub
 ahub version
 ```
 
-Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. If Suite installed the standalone executable, full `ahub setup` refuses: run it with the npm CLI, or use `asuite sync` for Suite-managed registrations. This applies to every `ahub setup` step below. Skip the standalone commands below.
+Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. If Suite installed the standalone executable, `ahub setup` runs through the matching npm package in the same Suite installation and needs Bun on PATH. If either is missing, or the executable was downloaded on its own, setup prints the versioned npm command to run instead. This applies to every `ahub setup` step below. Skip the standalone commands below.
 
 ### Standalone install
 
@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.70.0
+bun add -g github:STAIxBWLB/agent-hub#v0.71.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -84,7 +84,7 @@ For managed launchers, two-agent task/review work, approvals, graceful shutdown,
 and upgrade or crash recovery, see the [operations guide](operations.md). To
 move a running project to a newer release later, run `ahub upgrade` in a
 terminal in that project: it reviews the plan with you, applies it and follows
-it. Starting with the release after 0.70.0, Suite's compiled CLI uses Bun
+it. From 0.71.0, Suite's compiled CLI uses Bun
 and its matching npm package for project upgrades. `asuite update ahub`
 updates the CLI separately. Other projects keep their version. If your CLI or plugin is older than
 the daemon, follow the [installer-specific steps](#choose-the-matching-upgrade-command).
@@ -109,6 +109,18 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.71.0
+
+**Check your capture retention first.** This release requires agent-mem 0.67.0 or later. Since agent-mem 0.65.0 the built-in capture retention is 45 days for authored rows and 14 days for tool events, where the older default was 90 days for both. Capture appends delete rows older than the authored window. Tool events past their own window leave search and briefs at once, and `amem gc --confirm` deletes them. A 0.70.0 install that already resolved agent-mem 0.65.0 or later has this behavior today. To keep longer windows, set `capture.retention_days` and `capture.tool_retention_days` in the memory home's `settings.json` before you upgrade. A shard's `config.json`, the home's `capture-config.json` and `capture` fields in `amem.config.json` override that file, and agent-mem 0.65.0 ignores it. After the upgrade, `amem config show` prints the home's windows and where each comes from. That command does not read shard overrides, so after a capacity split also check `projects/<key>/machine/<id>/config.json` in the memory home. See [Memory](memory.md).
+
+Then run `ahub upgrade --to 0.71.0` in the project and verify the running version with `ahub status --json`. With the compiled 0.70.0 CLI, run `asuite update ahub` first, or use `bun x --package @staix/agent-hub@0.71.0 ahub upgrade --to 0.71.0`. The [changelog](../CHANGELOG.md#0710) lists every change. These apply on upgrade without new use. First, a placement sync pass whose store and remote are unchanged can reuse agent-mem's cached result instead of screening every row again. A set `pii.paths` or an unreadable policy input keeps the full screening (#2483). Second, record capture from a long final answer checks the policy before and after parsing and before each record instead of once per line, which had stalled the daemon (#2513). Third, daemon loop-delay logs also name the time spent capturing final-answer records (#2287).
+
+From this release the Suite executable runs `ahub upgrade`, a matching package restart and full `ahub setup` through Bun and the npm package in its own version directory. Without Bun or that package it prints the versioned npm command instead. A standalone download has no such package.
+
+Rolling back to 0.70.0 keeps the board and shared memory readable. 0.70.0 accepts agent-mem 0.54.0 or later. Every install sharing a memory home must run agent-mem 0.67.0 before you set `ui.*`, `skills.*` or `mcp.max_sessions`, because 0.66.0 rejects the whole `settings.json`. The compiled 0.70.0 CLI again refuses `ahub upgrade` and full `ahub setup`.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.71.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.70.0
 
