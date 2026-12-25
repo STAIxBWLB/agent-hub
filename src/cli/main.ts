@@ -12,7 +12,7 @@ import { terminalText } from "./console-state.ts";
 import { configureJcodeMcp } from "./jcode-mcp.ts";
 import { qwenSessionId } from "../adapters/definitions/qwen-native.ts";
 import { startModeOf } from "../hub/start-mode.ts";
-import { OVERLAY_FILE, parseOverlay, parseRouting, routingText, type Routing, type RoutingOverlay } from "../hub/routing.ts";
+import { isRemotePeerId, OVERLAY_FILE, parseOverlay, parseRouting, routingText, type Routing, type RoutingOverlay } from "../hub/routing.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -112,6 +112,13 @@ if (argv[0] === "export" && argv.slice(1).some(arg => /^--(?:read-only|format|cu
     cwd: process.cwd(),
   }));
 }
+// Resolve an agent diagnosis only from its own checkout. A selector would enumerate the registry first.
+const ownProfileCheck = argv[0] === "memory" && argv.slice(1).find(arg => arg !== "--json") === "profile-check"
+  && detectCliIdentity(process.env).role !== "console";
+if (ownProfileCheck && isRemotePeerId(process.env.AGENTHUB_PEER_ID))
+  fail("Remote peers cannot inspect a local binding. Run ahub memory profile-check in a local project session.");
+if (ownProfileCheck && globalSelector !== undefined)
+  fail("Agent profile checks cannot select another project. Run ahub memory profile-check from your own project without a selector.");
 let selector = globalSelector;
 // Upgrade accepts its documented command-local selector as well as the leading global form.
 if (argv[0] === "upgrade") {
@@ -146,7 +153,12 @@ try {
       selected = projectContext(canonicalRoot);
     } else selected = projectContext(process.cwd());
   }
-} catch (error) { fail(startupDiagnostic(error)); }
+  if (ownProfileCheck && process.env.AGENTHUB_PROJECT_DIR && realPath(process.env.AGENTHUB_PROJECT_DIR) !== selected.root)
+    fail("Agent project mismatch. Run ahub memory profile-check from the original project.");
+} catch (error) {
+  if (ownProfileCheck) fail("Cannot resolve this agent's project. Run ahub memory profile-check from the original project.");
+  fail(startupDiagnostic(error));
+}
 const cwd = selected.root;
 let peerConfig: ReturnType<typeof readStartupInstanceConfig>;
 const needsProjectDeclarations = cliCommandLabel(given, rest) === "unknown"

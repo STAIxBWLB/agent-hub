@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- Local agent shells can diagnose their own hub with `ahub memory profile-check`. Migration still requires the person's registry inventory (Refs #2532).
 - In lean advise mode, `ahub export --since 7d` reports query outcomes and why evidence was unavailable. Background quality computation now has 35 seconds. Other alean calls retain their 5-second limit (Refs #2543).
 - Memory checks recognize a missing symbol when alean includes optional suggestions or a call count. The hub validates and discards those hints (Refs #2542).
 - Guidance now explains how to decide SDLC steps in conversation, who readies and merges after AREV approval, and which delivery details peers can inspect (Refs #2366, #2402, #2292).

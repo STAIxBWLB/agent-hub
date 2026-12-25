@@ -27,10 +27,10 @@ function ops(store: MemoryStore): { op: string; actor?: string; by?: string }[] 
 const lastOp = (store: MemoryStore, op: string) => ops(store).filter(row => row.op === op).at(-1);
 
 test("AC1: every named memory form is allowed for an agent shell, and the closed list is exactly the spec's plus the existing reads", () => {
-  const forms: string[][] = [["sync"], ["sync", "--remote", "git@example.com:o/r.git"], ["machine"], ["machine", "--label", "office"], ["import", "claude-mem"], ["dedupe", "--apply"], ["promote", "x"],
+  const forms: string[][] = [["profile-check"], ["--json", "profile-check"], ["sync"], ["sync", "--remote", "git@example.com:o/r.git"], ["machine"], ["machine", "--label", "office"], ["import", "claude-mem"], ["dedupe", "--apply"], ["promote", "x"],
     ["demote", "x"], ["forget", "x"], ["supersede", "a", "b"], ["rebuild"], ["decay"], ["declined"], ["list"], ["search", "x"], ["show", "x"], ["suggestions"], ["--json"], []];
   for (const args of forms) expect(classifyPeerCommand("memory", args), args.join(" ")).toBe("allowed");
-  expect(new Set(AGENT_MEMORY_SUBS)).toEqual(new Set(["list", "search", "show", "suggestions", "machine", "sync", "import", "dedupe", "promote", "demote", "forget", "supersede", "rebuild", "decay", "declined"]));
+  expect(new Set(AGENT_MEMORY_SUBS)).toEqual(new Set(["profile-check", "list", "search", "show", "suggestions", "machine", "sync", "import", "dedupe", "promote", "demote", "forget", "supersede", "rebuild", "decay", "declined"]));
   // The recording forms are a subset of the allowed ones: nothing records an actor without going through the agent scope below.
   for (const sub of AGENT_MEMORY_RECORDING_SUBS) expect(AGENT_MEMORY_SUBS).toContain(sub);
 });
@@ -40,8 +40,8 @@ test("AC3: one memory command is allowed while non-memory person-only commands a
   for (const [command, args] of [["permission", ["claude", "never-ask", "--yes"]], ["budget", ["set", "claude", "1"]], ["agents", ["trust", "codex-review", "0.165.0"]], ["role", ["assign", "claude", "backend-engineer"]],
     ["task", ["cancel", "1", "--reason", "x", "--as-user"]], ["say", ["--as-user", "hello"]], ["goal", ["new", "a goal"]], ["learn", ["accept", "1"]], ["queue", ["discard", "--peer", "codex"]], ["init", []], ["up", []], ["stop", []]] as [string, string[]][])
     expect(classifyPeerCommand(command, args), `${command} ${args.join(" ")}`).not.toBe("allowed");
-  // Left to the person inside the family: the unscreened graph, the judgments of suggested links, the profile check and any unknown form.
-  for (const args of [["graph", "x"], ["confirm", "x"], ["reject", "x"], ["profile-check"], ["--json", "profile-check"], ["nonsense"], ["forget", "x", "--as-user"]]) expect(classifyPeerCommand("memory", args), args.join(" ")).toBe("console");
+  // Left to the person inside the family: the unscreened graph, the judgments of suggested links, and any unknown form.
+  for (const args of [["graph", "x"], ["confirm", "x"], ["reject", "x"], ["nonsense"], ["forget", "x", "--as-user"]]) expect(classifyPeerCommand("memory", args), args.join(" ")).toBe("console");
   // live-test still never delegates a memory write to the person.
   for (const args of [["forget", "x"], ["sync"], ["decay"], ["promote", "x"], ["import", "claude-mem"]]) expect(liveTestRefusal("memory", args), args.join(" ")).toBe(true);
 });
