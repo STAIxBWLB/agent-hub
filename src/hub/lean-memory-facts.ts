@@ -37,7 +37,7 @@ export function decodeLeanLookup(
   if (result.code === 3 && value.status === "unknown" && value.reason === "symbol-not-found"
     && only(value, [...keys, "reason"]) && !skipped) return;
   if (result.code !== 0 || value.status !== "known" || value.floor !== true
-    || !only(value, [...keys, "symbols", "definitions", "defs", "floor", "omitted"])
+    || !only(value, [...keys, "symbols", "definitions", "defs", "floor", "omitted", "total", "has_more"])
     || !Array.isArray(value.definitions) || !value.definitions.length || value.definitions.length !== value.defs
     || value.definitions.length > limits.maxSymbols || !Array.isArray(value.symbols) || value.symbols.length > limits.maxSymbols) throw Error();
 
@@ -62,6 +62,11 @@ export function decodeLeanLookup(
     const name = owner ? owner + "." + row.name : row.name;
     if (!limits.text(name)) throw Error();
     items.push({ name, path, kind, line, change: "unknown", ambiguous: false });
+  }
+  // callers only: has_more and total come together, and total counts every caller, shown or left out.
+  if (value.total !== undefined || value.has_more !== undefined) {
+    if (verb !== "callers" || value.has_more !== true || !positive(value.total) || value.total <= value.symbols.length) throw Error();
+    hidden = value.total - items.length;
   }
   if (value.omitted !== undefined) {
     if (verb !== "callees" || !Array.isArray(value.omitted) || value.omitted.length > limits.maxSymbols) throw Error();

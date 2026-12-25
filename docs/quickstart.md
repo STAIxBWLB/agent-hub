@@ -18,7 +18,7 @@ command -v ahub
 ahub version
 ```
 
-Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. Skip the standalone commands below.
+Keep `$HOME/.local/bin` first on `PATH` in new shells. If you have a standalone Bun copy, [switch to the managed launcher](#switch-from-a-standalone-bun-install) before running `ahub setup`. Use `asuite update ahub` for the Suite-managed copy. Run `ahub setup` in your terminal after installation, then continue with project initialization. If Suite installed the standalone executable, `ahub setup` runs through the matching npm package in the same Suite installation and needs Bun on PATH. If either is missing, or the executable was downloaded on its own, setup prints the versioned npm command to run instead. This applies to every `ahub setup` step below. Skip the standalone commands below.
 
 ### Standalone install
 
@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.69.0
+bun add -g github:STAIxBWLB/agent-hub#v0.71.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -84,7 +84,9 @@ For managed launchers, two-agent task/review work, approvals, graceful shutdown,
 and upgrade or crash recovery, see the [operations guide](operations.md). To
 move a running project to a newer release later, run `ahub upgrade` in a
 terminal in that project: it reviews the plan with you, applies it and follows
-it. Other projects keep their version. If your CLI or plugin is older than
+it. From 0.71.0, Suite's compiled CLI uses Bun
+and its matching npm package for project upgrades. `asuite update ahub`
+updates the CLI separately. Other projects keep their version. If your CLI or plugin is older than
 the daemon, follow the [installer-specific steps](#choose-the-matching-upgrade-command).
 A project whose hub is stopped is upgraded without starting it: `ahub upgrade
 --to <version>` in it only retargets its runtime selection, and `ahub upgrade
@@ -107,6 +109,30 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.71.0
+
+**Check your capture retention first.** This release requires agent-mem 0.67.0 or later. Since agent-mem 0.65.0 the built-in capture retention is 45 days for authored rows and 14 days for tool events, where the older default was 90 days for both. Capture appends delete rows older than the authored window. Tool events past their own window leave search and briefs at once, and `amem gc --confirm` deletes them. A 0.70.0 install that already resolved agent-mem 0.65.0 or later has this behavior today. To keep longer windows, set `capture.retention_days` and `capture.tool_retention_days` in the memory home's `settings.json` before you upgrade. A shard's `config.json`, the home's `capture-config.json` and `capture` fields in `amem.config.json` override that file, and agent-mem 0.65.0 ignores it. After the upgrade, `amem config show` prints the home's windows and where each comes from. That command does not read shard overrides, so after a capacity split also check `projects/<key>/machine/<id>/config.json` in the memory home. See [Memory](memory.md).
+
+Then run `ahub upgrade --to 0.71.0` in the project and verify the running version with `ahub status --json`. With the compiled 0.70.0 CLI, run `asuite update ahub` first, or use `bun x --package @staix/agent-hub@0.71.0 ahub upgrade --to 0.71.0`. The [changelog](../CHANGELOG.md#0710) lists every change. These apply on upgrade without new use. First, a placement sync pass whose store and remote are unchanged can reuse agent-mem's cached result instead of screening every row again. A set `pii.paths` or an unreadable policy input keeps the full screening (#2483). Second, record capture from a long final answer checks the policy before and after parsing and before each record instead of once per line, which had stalled the daemon (#2513). Third, daemon loop-delay logs also name the time spent capturing final-answer records (#2287).
+
+From this release the Suite executable runs `ahub upgrade`, a matching package restart and full `ahub setup` through Bun and the npm package in its own version directory. Without Bun or that package it prints the versioned npm command instead. A standalone download has no such package.
+
+Rolling back to 0.70.0 keeps the board and shared memory readable. 0.70.0 accepts agent-mem 0.54.0 or later. Every install sharing a memory home must run agent-mem 0.67.0 before you set `ui.*`, `skills.*` or `mcp.max_sessions`, because 0.66.0 rejects the whole `settings.json`. The compiled 0.70.0 CLI again refuses `ahub upgrade` and full `ahub setup`.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.71.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
+
+## Upgrading to 0.70.0
+
+With the compiled 0.70.0 CLI, run `bun x --package @staix/agent-hub@0.70.0 ahub upgrade --to 0.70.0` in the project. With the npm CLI, run `ahub upgrade --to 0.70.0` and verify the running version with `ahub status --json`. Most changes apply only when you use something new; the [changelog](../CHANGELOG.md#0700) lists every change. These apply on upgrade without new use. First, where `github_review = "arev"` lets an AREV approval stand in for the GitHub one, that approval counts only while the PR keeps the merge base it was reviewed against: a target that advances without moving the merge base keeps the approval, while a retarget or rebase that moves it needs a new review (#2394). Second, an approved AREV record that still carries unresolved findings from earlier heads keeps its task in review until the owner resolves them (#2306). Third, the daily agent CLI drift check also files one unaccepted backlog card per upstream CLI for a rostered planner (#2466). Fourth, a peer's newest capacity decline replaces its older one (#2383). Fifth, a package restart uses the versioned runtime, which memory sync needs to verify its writer (#2450).
+
+Releases now include a standalone `ahub` executable for macOS arm64 and Linux x64 that needs no Bun on PATH. The 0.70.0 executable refuses `ahub upgrade` and full `ahub setup`. Update the executable with `asuite update ahub`. See [compiled CLI assets](operations.md#compiled-cli-assets) for its limits. The npm package remains available.
+
+For compiled 0.70.0, install Bun and run `bun x --package @staix/agent-hub@0.70.0 ahub setup` to refresh the Claude plugin. In later releases, run `ahub setup` in your terminal with Bun on PATH and the matching Suite package installed. If either is missing, follow the versioned npm command in the refusal after installing Bun. Neither `asuite sync` nor upgrading the CLI installs the plugin. Check the user row in `claude plugin list --json` and compare it with the running daemon in `ahub doctor`.
+
+Upgrade the hub before the global CLI and plugin if the configured conductor will list releases or run an exact release or goal instruction: a 0.69.0 daemon refuses them from the conductor, as before. Rolling back to 0.69.0 keeps the board readable. The upgraded daemon converts the usage roll-up's `rollup_seen` table in slices, and 0.69.0 reads and writes either layout. 0.69.0 refuses a project runtime selection that names the standalone executable, so a project started with that executable cannot be rolled back to 0.69.0 in place. A rollback also restores two 0.69.0 review rules. An AREV approval again counts as the GitHub one after the PR's merge base moves, so check the reviewed merge base yourself. An approved AREV record with unresolved findings from earlier heads again returns the task to its owner as changes requested.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.70.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
 
 ## Upgrading to 0.69.0
 
@@ -826,7 +852,7 @@ More: `ahub help`. How it is built and why: [`docs/specs/2026-09-19-agent-hub-de
 
 ## Shared memory
 
-The hub accepts the first-party `@staix/agent-mem` <!-- facts:agent-mem-pin -->>=0.54.0 <1.0.0<!-- /facts:agent-mem-pin --> core as a range below the next major: a plain release inside it with a supported host API needs no hub release, and the lockfile resolves one release. That includes deterministic capture; no claude-mem worker is needed. Existing shared-v1 memory remains the default; upgrading does not migrate it. Managed agents use screened `hub_memory_search`, `hub_memory_show` and `hub_memory_graph` tools, or propose a correction with `hub_memory_correct`; only a person accepts candidates through the supported `amem review` path. Since agent-mem 0.7.0, `amem review` also accepts candidates on a selected generation.
+The hub accepts the first-party `@staix/agent-mem` <!-- facts:agent-mem-pin -->>=0.67.0 <1.0.0<!-- /facts:agent-mem-pin --> core as a range below the next major: a plain release inside it with a supported host API needs no hub release, and the lockfile resolves one release. That includes deterministic capture; no claude-mem worker is needed. Existing shared-v1 memory remains the default; upgrading does not migrate it. Managed agents use screened `hub_memory_search`, `hub_memory_show` and `hub_memory_graph` tools, or propose a correction with `hub_memory_correct`; only a person accepts candidates through the supported `amem review` path. Since agent-mem 0.7.0, `amem review` also accepts candidates on a selected generation.
 
 Before any real generation migration, upgrade every hub sharing that memory home to 0.12.30 or later and check its authenticated binding with `ahub memory profile-check` in each custom registry. Ready bindings prove compatibility, not an atomic live cutover: quiesce consumers and close their handles before migrating, then reopen through the supported session-preserving lifecycle. Invalid or changed profiles disable native memory without falling back to legacy writes; the bus and board continue. See [memory operations](operations.md#hub-memory) for the remaining rollout gates.
 

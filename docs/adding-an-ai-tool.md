@@ -163,7 +163,8 @@ A person can authorize a bundled adapter in an untracked
 }
 ```
 
-The daemon imports the module at startup. Settings, reload, previews and ordinary
+The daemon imports the module at startup. The standalone executable refuses
+modules, so use the npm `ahub` for such a project. Settings, reload, previews and ordinary
 CLI reads never import it. A changed declaration requires restart; it cannot be
 written through a hub tool or Settings. The CLI sees only the running daemon's
 bounded kind and display name. Tracked/shared/cloned configuration cannot enable
