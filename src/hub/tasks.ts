@@ -8482,12 +8482,13 @@ export class Tasks {
     const check = () => {
       current();
       if (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by) || this.d.privateTurn?.(by) || this.d.bus.isRecoveryHeld)
-        throw new Error("A public, current conductor session is required for a review decision.");
+        throw new PreEffectToolRefusal("A public, current conductor session is required for a review decision. Retry hub_review_decide there after recovery.");
     };
     check();
     return reportDecision(this.d.board, by, input, task => {
       check();
-      if (this.reviewTaskPrivate(task)) throw new Error("Private tasks cannot receive reported decisions.");
+      // refusal:by-design human-authority: only the person can settle a private review outside the conductor route.
+      if (this.reviewTaskPrivate(task)) throw new PreEffectToolRefusal("Private tasks cannot receive reported decisions. Ask the person to decide privately.");
       return this.d.executionRoot && task.owner && task.owner !== USER ? this.d.executionRoot(task.owner) : this.d.cwd;
     }, this.d.sdlc?.gh ?? sdlcGh, this.publicMetadataText);
   }

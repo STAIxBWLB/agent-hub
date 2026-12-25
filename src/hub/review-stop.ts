@@ -4,6 +4,8 @@ import { HUB, USER, type PeerId } from "./envelope.ts";
 import type { HubRounds } from "./review-ledger.ts";
 import type { EscalationEligibility } from "./escalation.ts";
 
+export class ReviewStopMismatch extends Error {}
+
 interface ReviewStop {
   task: number;
   created: number;
@@ -127,7 +129,7 @@ export function reviewHistory(task: Task, by: PeerId, event: string, patch: Part
   } else if ("release" in control) {
     if (event === "review released" && (by === USER || control.reported) && active && sameStop(active, control.release) && !Object.keys(patch).length) {
       if (!sameTarget(task, active) || !releaseHeadMatches(task, active))
-        throw new Error("Review stop belongs to another PR or head. Check the original task and PR, then file the current head before escalating.");
+        throw new ReviewStopMismatch("Review stop belongs to another PR or head. Check the original task and PR, then file the current head before escalating.");
       return { reviewRelease: active, ...(control.reported ? { reportedRelease: true } : {}) };
     }
   } else if ("resumed" in control) {

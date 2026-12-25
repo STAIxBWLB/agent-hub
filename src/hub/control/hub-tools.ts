@@ -81,11 +81,21 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
     const turn = scope.turns.get(by), adapter = scope.bus.peers.get(by);
     const client = toolSocket?.data, role = client?.role;
     const generation = adapter?.sessionGeneration, session = adapter?.nativeSession;
-    const claude = scope.definitionOf(by)?.transport === "claude-channel";
+    const definition = scope.definitionOf(by);
+    const claude = definition?.transport === "claude-channel";
+    const launchId = client?.launchId;
     const boundSocket = () => {
       if (!toolSocket || !client || client !== toolSocket.data || client.role !== role || client.closed
         || client.peer !== by || client.detachedByPerson || client.externalOwner || client.toolsOwner
         || toolSocket.readyState !== WebSocket.OPEN || !adapter) return false;
+      if (definition?.start?.daemonPort === "owned-acp") {
+        // Jcode has no sessionGeneration. Recheck the tools hello against the live ACP owner.
+        if (role !== "tools" || !launchId || client.launchId !== launchId || !("ownsLaunch" in adapter)
+          || typeof adapter.ownsLaunch !== "function" || !adapter.ownsLaunch(launchId)
+          || !executionText(session, EXECUTION_REFERENCE_LIMITS.id) || adapter.nativeSession !== session)
+          throw new PreEffectToolRefusal("The Jcode launch or session changed. Retry hub_review_decide in the current hub-owned session.");
+        return true;
+      }
       if (!probeSessionGeneration(generation) || adapter.sessionGeneration !== generation || adapter.nativeSession !== session)
         throw new PreEffectToolRefusal("Conductor session generation unavailable or changed. Reconnect the current native session and retry hub_review_decide there.");
       const owner = claude ? scope.claudeLaunchProof.owner(by) : undefined;

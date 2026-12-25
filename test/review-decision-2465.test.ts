@@ -391,3 +391,62 @@ test("#2465 accepted board finding keeps its record, head and actual recorder", 
     reviewFindings: { head: f.head, items: [{ id: finding, disposition: "accepted", rationale: reason }] } });
   expect(f.row().state).toBe("changes_requested");
 });
+
+test("#2465 owned ACP tools use the live Jcode launch and native session without a generation", async () => {
+  const f = fixture(1, true);
+  const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
+  const no = () => false;
+  const owner = { state: "idle", nativeSession: "session", ownsLaunch: (id: unknown) => id === "current" };
+  const data = { role: "tools", peer: "codex", launchId: "old" };
+  const socket = { data, readyState: WebSocket.OPEN } as unknown as Parameters<typeof taskOpBody>[6];
+  const scope = {
+    startupSpecPending: no, reviewObserverHeld: no, reviewObserverInput: no, contextPii: no, recoveryActive: no,
+    config: { roles: { codex: ["conductor"] } }, turns: new Map(), membershipAllowed: () => true,
+    bus: { peers: new Map([["codex", owner]]), lastDeliveredTo: () => [] }, childToolAuthority: { getStore: no },
+    tasks: f.tasks, definitionOf: () => ({ kind: "jcode", start: { daemonPort: "owned-acp" } }),
+  } as unknown as Parameters<typeof taskOpBody>[0];
+  const run = () => taskOpBody(scope, "codex", "hub_review_decide", decision, false, false, socket);
+  await expect(run()).rejects.toThrow();
+  expect(f.state.reads).toBe(0);
+  data.launchId = "current";
+  f.state.during = () => { owner.nativeSession = "replaced"; };
+  await expect(run()).rejects.toThrow();
+  expect(activeReviewStop(f.row())).toBeDefined();
+  f.state.during = () => {};
+  expect(JSON.parse(await run()).released).toBe(true);
+}, 60000);
+
+test("#2465 Pi settles refused decisions with the guard reason and keeps uncertain writes pending", async () => {
+  const { PiToolReceipts } = await import("../src/pi/tool-receipts.ts");
+  const f = fixture(1, true);
+  const receipts = new PiToolReceipts(f.dbPath, { warn: () => {} });
+  receipts.setRegistered(name => name === "hub_review_decide");
+  const call = (key: string, input: unknown = decision) =>
+    receipts.execute("session", key, "hub_review_decide", input, () => f.decide(input));
+  try {
+    expect(await call("missing", { ...decision, quote: "" })).toContain("private quote");
+    f.state.roster = false;
+    expect(await call("roster")).toContain("current conductor session");
+    f.state.roster = true;
+    f.state.code = 1;
+    expect(await call("lookup")).toContain("GitHub PR lookup failed");
+    f.state.code = 0;
+    expect(await call("lookup")).toContain("GitHub PR lookup failed");
+    f.live.headRefOid = "a".repeat(40);
+    expect(await call("drift")).toContain("PR head changed");
+    f.live.headRefOid = f.head;
+    expect(await call("unknown", { ...decision, choice: "accepted", finding: "bugs:unknown" })).toContain("open finding");
+    expect(receipts.unsettledCount).toBe(0);
+    f.board.recordReviewDecision = () => { throw new Error(quote); };
+    expect(await call("write")).not.toContain(quote);
+    expect(receipts.unsettledCount).toBe(1);
+  } finally { await receipts.close(); }
+}, 60000);
+
+test("#2465 board-only release records the screened public reason without the private quote", async () => {
+  const f = fixture(1, true);
+  await f.decide();
+  const note = f.row().history.at(-1)?.note;
+  expect(note).toContain(reason);
+  expect(note).not.toContain(quote);
+}, 60000);
