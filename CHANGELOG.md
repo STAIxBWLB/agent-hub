@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- Release N-1 for 0.72.x is published 0.71.0. Both declare agent-mem `>=0.67.0 <1.0.0`, agent-review `>=0.25.0 <1.0.0` and use protocol 17 with descriptor floor 16. See the [upgrade notes](docs/quickstart.md#upgrading-to-0720) (Refs #2565).
 - Local agent shells can diagnose their own hub with `ahub memory profile-check`. Migration still requires the person's registry inventory (Refs #2532).
 - Conductor restart and upgrade refusals identify the failed recovery check without printing private paths or package errors (Refs #2531).
 - In lean advise mode, `ahub export --since 7d` reports query outcomes and why evidence was unavailable. Background quality computation now has 35 seconds. Other alean calls retain their 5-second limit (Refs #2543).
@@ -13,7 +14,6 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Review briefs can use the PR base on the first submission that links the PR, so alean can report changed symbols and quality without another GitHub read (Refs #2545).
 - A compiled CLI can launch Kimi and agy with a matching npm daemon using the daemon's own MCP bundle. Missing Bun or package scripts are reported before project files change (Refs #2501).
 - A person can run an opt-in sandboxed macOS account check for `codex-review` and an account-free `agy` controller check, with `bun scripts/compat-local.ts`. It is off by default, turned on only by `compat_local.enabled` in the machine-local config, refused from an agent shell, uses its own home, says what it needs first and writes a local receipt without account data. It changes no compatibility row and trusts nothing (Refs #2473).
-
 - CLI compatibility checks retry transient GitHub release downloads within the install deadline and report the cause of failed installs. Missing assets and integrity failures stop immediately (Refs #2466).
 - When a running hub disables native memory, its log and status report the first binding failure without exposing paths or package errors (Refs #2523).
 - If the final process scan fails, the CLI compatibility check writes a failed receipt with process shutdown marked unconfirmed (Refs #2479).
