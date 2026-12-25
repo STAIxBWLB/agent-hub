@@ -9,7 +9,7 @@ import { canonicalHome } from "../src/hub/instances.ts";
 import { profile, sandboxAvailable } from "../src/local/sandbox.ts";
 import { sbplString } from "../src/local/deny.ts";
 import { installCompatArtifact } from "./compat-receipts/install.ts";
-import { runBoundedReceiptCommand } from "./compat-receipts/runner.ts";
+import { runBoundedReceiptCommand, runRootHasSurvivor } from "./compat-receipts/runner.ts";
 import type { CommandResult, InstalledArtifact, ManifestEntry, ReceiptCommand, ReceiptContext, ReceiptFetch } from "./compat-receipts/types.ts";
 
 /**
@@ -58,6 +58,7 @@ export interface LocalPorts {
   enabled?: () => boolean;
   install?: (context: ReceiptContext, entry: ManifestEntry, fetcher: ReceiptFetch) => Promise<InstalledArtifact>;
   run?: ReceiptCommand;
+  scanRoot?: typeof runRootHasSurvivor;
   fetch?: ReceiptFetch;
   say?: (line: string) => void;
   entry?: ManifestEntry;
@@ -152,8 +153,12 @@ function sandboxCommand(root: string, home: string, personal: string[], tools: s
     `(allow file-read* file-write* ${paths([home])})`,
     `(deny file-read* file-write* process-exec ${paths(personal)})`,
   ].join("\n");
-  return (argv, options) => run(["/usr/bin/sandbox-exec", "-p", policy, ...argv],
-    argv[0] === "npm" ? { ...options, env: { ...options.env, npm_config_ignore_scripts: "true" } } : options);
+  // The signed-in HOME is persistent. Give the runner a private per-pass
+  // marker even there, so a reparented helper can still be observed.
+  return (argv, options) => run(["/usr/bin/sandbox-exec", "-p", policy, ...argv], {
+    ...options, ownedMarker: `${root}/`,
+    env: { ...options.env, AGENTHUB_HOME: join(root, "hub"), ...(argv[0] === "npm" ? { npm_config_ignore_scripts: "true" } : {}) },
+  });
 }
 
 export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}): Promise<LocalReceipt> {
@@ -173,7 +178,7 @@ export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}):
   const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("./compat-receipts/manifest.json", import.meta.url)), "utf8")) as { entries: Record<string, ManifestEntry> };
   const entry = ports.entry ?? manifest.entries[input.id];
   if (!entry) throw new LocalRefused("unknown-id", "no install recipe for this id");
-  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-compat-local-")));
+  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-compat-receipt-local-")));
   const prefix = join(root, "prefix"), cwd = join(root, "project"), installHome = join(root, "home"), tools = join(root, "tools");
   for (const folder of [prefix, cwd, installHome, tools]) mkdirSync(folder, { mode: 0o700 });
   // The install helper keeps its home inside its own root, so the install runs in a throwaway home; only the check steps use the signed-in one.
@@ -224,6 +229,13 @@ export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}):
       row.status = passed ? "pass" : "fail"; row.cause = passed ? "ok" : result.timedOut ? "timeout" : !result.ownedStopConfirmed ? "cleanup" : "step-failed";
       if (!passed) receipt.status = "fail";
       if (!passed && step.name === "version") break;                                        // the wrong version makes every later step meaningless
+    }
+    let survivor: boolean | undefined;
+    try { survivor = await (ports.scanRoot ?? runRootHasSurvivor)(root); }
+    catch { /* A failed process table read cannot attest cleanup. */ }
+    if (survivor !== false) {
+      receipt.status = "fail";
+      for (const step of receipt.steps) if (step.status === "pass") { step.status = "fail"; step.cause = "cleanup"; }
     }
     receipt.generatedAt = new Date().toISOString();
     writeFileSync(join(out, "local-receipt.json"), JSON.stringify(receipt, null, 2) + "\n", { flag: "wx", mode: 0o600 });

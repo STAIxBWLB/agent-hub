@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { COMPAT, readTrust } from "../src/adapters/compat.ts";
 import { loadConfig } from "../src/hub/config.ts";
 import { realPath } from "../src/hub/project.ts";
@@ -18,6 +18,8 @@ const MARKER = "ACCOUNT-MARKER-7f3a9c";
 
 const answer = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "OK" } }) + "\n" + JSON.stringify({ type: "turn.completed" });
 const fixtureRun: NonNullable<LocalPorts["run"]> = async (argv, options) => {
+  expect(options.ownedMarker).toBe(dirname(options.env.AGENTHUB_HOME!) + "/");
+  expect(options.ownedMarker).toContain("/ahub-compat-receipt-");
   expect(argv.slice(0, 2)).toEqual(["/usr/bin/sandbox-exec", "-p"]);
   expect(argv[2]).toContain("(deny default)");
   expect(argv[2]).toContain("(deny file-read* file-write* process-exec");
@@ -39,7 +41,7 @@ case "$1" in --version) echo "9.8.7";; *) echo "${MARKER} signed in as someone@e
 `, { mode: 0o700 });
   const said: string[] = [];
   const env: NodeJS.ProcessEnv = { HOME: person, PATH: process.env.PATH, AGENTHUB_LOCAL_CHECK_HOME: isolatedBase };
-  const ports: LocalPorts = { env, run: fixtureRun, sandboxAvailable: () => true, enabled: () => true, say: line => said.push(line), personalHomes: [join(person, ".codex")],
+  const ports: LocalPorts = { env, run: fixtureRun, scanRoot: async () => false, sandboxAvailable: () => true, enabled: () => true, say: line => said.push(line), personalHomes: [join(person, ".codex")],
     install: async () => ({ method: "fixture", integrity: "sha256:fixture", packageRoot: root, command: [cli] }) };
   const input: LocalInput = { id: "codex-review", version: "9.8.7", out, confirm: true };
   return { root, person, out, isolatedBase, cli, said, env, ports, input, home: join(isolatedBase, "codex-review") };
@@ -136,6 +138,26 @@ test("a run uses only its own home, writes a receipt without account data, and c
   expect(readdirSync(f.person)).toEqual(personBefore);                                               // the person's own home gained nothing
 });
 
+test("a reparented helper or missing final inventory invalidates the local receipt", async () => {
+  for (const outcome of [true, undefined, "throw"] as const) {
+    const f = fixture();
+    const markers: string[] = [];
+    const receipt = await runCompatLocal(f.input, { ...f.ports,
+      run: (argv, options) => { markers.push(options.ownedMarker!); return fixtureRun(argv, options); },
+      scanRoot: async root => {
+        markers.push(root + "/");
+        if (outcome === "throw") throw new Error(MARKER);
+        return outcome;
+      },
+    });
+    expect(markers).toHaveLength(3);
+    expect(new Set(markers).size).toBe(1);
+    expect(receipt.status).toBe("fail");
+    expect(receipt.steps.map(step => step.cause)).toEqual(["cleanup", "cleanup"]);
+    expect(JSON.parse(readFileSync(join(f.out, "local-receipt.json"), "utf8"))).toEqual(receipt);
+  }
+});
+
 test("a wrong version stops the run before any model call and records a failure", async () => {
   const f = fixture(`#!/bin/sh\necho "1.0.0"\n`);
   const receipt = await runCompatLocal(f.input, f.ports);
@@ -211,6 +233,8 @@ test("the real installer runs with its home inside the run root, then the check 
     expect(argv[2]).toContain(`(subpath "${npm}")`);
     expect(argv[2]).toContain(`(subpath "${join(bin, "node")}")`);
     expect(argv[2]).not.toContain(`(subpath "${bin}")`);
+    expect(options.ownedMarker).toBe(dirname(options.env.HOME!) + "/");
+    expect(options.env.AGENTHUB_HOME).toBe(join(dirname(options.env.HOME!), "hub"));
     expect(options.env.npm_config_ignore_scripts).toBe("true");
     expect(argv[2]).toContain(`(subpath "${f.home}")`); // denied in the install profile
     expect(argv[2]!.split("\n").at(-1)).toContain("(deny file-read*");
@@ -226,6 +250,31 @@ test("the real installer runs with its home inside the run root, then the check 
   const receipt = await runCompatLocal(f.input, { ...ports, entry, fetch: fetcher, run });
   expect(receipt.status).toBe("pass");
   expect(installHome.startsWith(prefix.replace(/\/prefix$/, "/home"))).toBe(true); expect(installHome).not.toBe(f.home);
+});
+
+test("the agy producer requires a real denial even when the fixture home has no settings", () => {
+  const f = fixture(), root = join(f.root, "owned");
+  mkdirSync(root, { mode: 0o700 });
+  // Load the controller in its own process because it validates its environment on import.
+  const env = { TASK801_WT: dirname(import.meta.dir), TASK801_REAL_HOME: f.person, TASK801_ROOT: root,
+    TASK801_BUN: process.execPath, TASK801_AGY: f.cli, TASK801_VERSION: "1.5.21", TASK801_EXECUTE: "root-approved",
+    TASK801_EXPECTED_SHA256: "a".repeat(64), AGY_CLI_DISABLE_AUTO_UPDATE: "1", HOME: root, TMPDIR: root,
+    XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root, XDG_DATA_HOME: root, XDG_STATE_HOME: root,
+    AGENTHUB_HOME: root, AGENTHUB_STATE_DIR: root, AGENTHUB_PROJECT_DIR: root, AMEM_HOME: root };
+  const code = `
+    const { guardPolicy } = await import(process.env.TASK801_WT + "/docs/verification/agy/runtime.ts");
+    const probe = async message => guardPolicy("fixture", process.cwd(), {}, async argv => {
+      if (argv[0] === "/usr/bin/true") return { code: 0 };
+      if (argv[2].includes("O_RDONLY") && argv[3] !== process.env.TASK801_REAL_HOME) throw Error("wrong control");
+      return { code: 1, stderr: message };
+    });
+    if (!(await probe("Operation not permitted")).realHomeReadDenied) throw Error("no denial");
+    if (await probe("No such file or directory").then(() => true, () => false)) throw Error("accepted ENOENT");
+  `;
+  const child = Bun.spawnSync([process.execPath, "--no-install", "-e", code], { cwd: root, env, timeout: 5000 });
+  expect(child.stderr.toString()).toBe("");
+  expect(child.exitCode).toBe(0);
+  expect(readdirSync(f.person)).toEqual([]);
 });
 
 test("agy runs only through the account-free controller, with its own binary copy, and keeps nothing it prints", async () => {
