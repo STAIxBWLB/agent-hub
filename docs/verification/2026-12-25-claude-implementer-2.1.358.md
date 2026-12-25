@@ -35,7 +35,7 @@ I compared the [pinned changelog](https://github.com/anthropics/claude-code/blob
 | Version | Impact on the tested path |
 | --- | --- |
 | 2.1.346 | Long command timeouts and dynamic MCP tool discovery changed. The probe uses a fixed tool list and short deadlines. Long jobs and changing tool lists remain outside the result. |
-| 2.1.347 | Bash rules tightened for commands nested under `xargs`. The host sees the actual requested input. The rewrite checks exercise a direct command and confer no permission on nested commands. |
+| 2.1.347 | Bash allow rules tightened for commands under `xargs`. Agent SDK apps and Claude Code GitHub Actions also require authorization for read-only shell expressions such as variable expansion or bracket tests. Whether this applies to the hub's `-p` launch with a host permission tool is open. If it does, more calls could wait for permission or be denied. The fixture writes a file and rewrites a direct `bun test` command. It exercises neither a read-only shell expression nor an `xargs` invocation. |
 | 2.1.348 | Working-directory selection, stopping processes and fallback from `xargs` changed. Wrapper checks cover a prior directory change and exact executable selection. They do not simulate PID reuse or arbitrary shell startup files. |
 | 2.1.349 | Deferred hooks on multiple calls and resume changed. The test issues one request at a time. Its failed command hook exercises neither deferral nor background output. |
 | 2.1.350, 2.1.351 | observed behavior only. The notes give no component detail. |
