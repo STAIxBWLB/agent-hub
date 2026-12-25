@@ -1,4 +1,3 @@
-import { PERSON_STEP_ROUTE } from "./sdlc-person-step.ts";
 import { isCompiledCli } from "../cli/self-command.ts";
 import type { Task } from "./board.ts";
 import type { Release } from "./planning.ts";
@@ -133,6 +132,8 @@ export async function readReleaseReadiness(root: string, repo: string, liveIssue
   if (readers.reportPolicy) {
     try { releasePolicy = readers.reportPolicy(head, repo); } catch { releasePolicy = { versionSource: "unknown", docsSource: "unknown", authorization: "unavailable" }; }
     if (releasePolicy) {
+      // Standalone document evidence runs without the control and role modules.
+      const { PERSON_STEP_ROUTE } = await import("./sdlc-person-step.ts");
       report.releasePolicy = { versionSource: releasePolicy.versionSource, docsSource: releasePolicy.docsSource, authorization: releasePolicy.authorization };
       if (releasePolicy.versionSource === "package.json") {
         try { const r = git(["show",`${head}:package.json`]), pkg = JSON.parse(r.stdout); if (r.code === 0 && typeof pkg.version === "string" && VERSION.test(pkg.version)) report.version = pkg.version; else report.blockers.push("package version unknown"); } catch { report.blockers.push("package version unknown"); }
