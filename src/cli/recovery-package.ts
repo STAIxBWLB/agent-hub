@@ -170,11 +170,13 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
   const name = "@staix/agent-review";
   const deps = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).dependencies ?? {};
   const pin: unknown = deps[name];
+  // A recovery snapshot can belong to an older hub. Check its declared floor without lowering this hub's.
+  const previousRange = pin === ">=0.25.0 <1.0.0";
   if (pin === undefined) return undefined;
   const refuse = (cause: string): never => {
     throw new Error(`AREV recovery dependency: ${cause}; reinstall the reviewed agent-hub package with its runtime dependencies, then retry`);
   };
-  if (typeof pin !== "string" || !(isArevFloorRange(pin) || /^\d+\.\d+\.\d+$/.test(pin))) return refuse("@staix/agent-review must declare a floor range such as >=0.37.0 <1.0.0");
+  if (typeof pin !== "string" || !(previousRange || isArevFloorRange(pin) || /^\d+\.\d+\.\d+$/.test(pin))) return refuse("@staix/agent-review must declare a floor range such as >=0.37.0 <1.0.0");
   if (!memory || !output) return refuse("agent-mem and cli-output are required siblings");
   const scope = dirname(memory.source), modules = dirname(scope), source = join(scope, "agent-review");
   if (basename(scope) !== "@staix" || basename(modules) !== "node_modules" || dirname(output) !== scope)
@@ -186,7 +188,9 @@ function reviewRuntime(root: string, memory: RuntimePackage | undefined, output:
       || !lstatSync(manifest).isFile() || !lstatSync(entry).isFile()) throw new Error("invalid AREV runtime layout");
     installed = JSON.parse(readFileSync(manifest, "utf8"));
   } catch { return refuse("agent-review has no readable, regular sibling manifest or core entry"); }
-  if (installed?.name !== name || (isArevFloorRange(pin) ? !arevVersionInRange(installed.version, pin) : installed.version !== pin) || installed.exports?.["./core"] !== "./src/core.ts")
+  const matches = previousRange ? typeof installed?.version === "string" && /^0\.\d+\.\d+$/.test(installed.version) && Bun.semver.satisfies(installed.version, pin)
+    : isArevFloorRange(pin) ? arevVersionInRange(installed?.version, pin) : installed?.version === pin;
+  if (installed?.name !== name || !matches || installed.exports?.["./core"] !== "./src/core.ts")
     return refuse("the agent-review manifest name, version or core entry does not match the reviewed package");
   // #2024: the declared floor range carries the contract in package.json, as does any exact pin at a release that
   // publishes it. A legacy exact pin (#1605 and earlier) predates that field and is reviewed as one version, so it

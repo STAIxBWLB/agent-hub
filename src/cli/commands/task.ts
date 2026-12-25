@@ -9,7 +9,7 @@ import { unknownOption, unknownOptionRefusal, withoutSeparator } from "../free-t
 import { readEvents } from "../../hub/events.ts";
 import { appendRecords, LABELS, labelTarget, RESEARCH_SCHEMA, projectKey, readStores, type Label, type TaskRecord } from "../../hub/research.ts";
 import { refuseSynthesisTaskMismatch } from "../commands/shared-refusals.ts";
-import { type Span } from "../console-state.ts";
+import { terminalText, type Span } from "../console-state.ts";
 import { subcommandUsage } from "../help.ts";
 import { renderTaskCancel, renderTaskShow } from "../task-output.ts";
 import type { CommandContext } from "../command-context.ts";
@@ -36,7 +36,8 @@ export async function run(context: CommandContext) {
       let fields: unknown;
       try { fields = JSON.parse(Buffer.concat(chunks).toString()); } catch { return invalid(); }
       if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.hasOwn(fields, "id")) return invalid();
-      return console.log(JSON.stringify(JSON.parse(await taskOp("hub_review_decide", { ...fields, id: Number(rest[0]) }))));
+      const reply = JSON.parse(await taskOp("hub_review_decide", { ...fields, id: Number(rest[0]) }));
+      return console.log(terminalText(`${reply.actor} recorded the person's decision for ${reply.repo}#${reply.pr} at ${reply.head}: ${reply.choice}${reply.finding ? " " + reply.finding : ""}. ${reply.reason}\n${reply.next}`));
     }
     if (sub === "role") {
       if (rest.length !== 2 || !/^[1-9]\d*$/.test(rest[0]!)) fail("usage: ahub task role <id> <role|none>");

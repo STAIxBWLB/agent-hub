@@ -75,7 +75,7 @@ export function activeReviewStop(task: Task): ReviewStop | undefined {
 export function roundsAction(task: Task, board: boolean, root?: string, conductor = false): string {
   const pr = board ? activeReviewStop(task)?.pr : task.sdlc?.pr;
   if (conductor && pr !== undefined) return `Tell the configured conductor your choice (redesign, narrow, split or continue) and reason for PR #${pr} in its session. It records your decision with hub_review_decide for task #${task.id}.`;
-  const release = board ? `The person releases the board hold with ${root === undefined ? "" : `cd ${shellQuote(root)} && `}ahub task escalate ${task.id}.` : "";
+  const release = board ? `The person releases the board hold in a terminal with ${root === undefined ? "" : `cd ${shellQuote(root)} && `}ahub task escalate ${task.id}.` : "";
   if (pr === undefined) return release;
   // The supported core 2 entry point exports roundSignal but not its decisionCommand formatter.
   const action = `In the review checkout the person runs arev decide --pr ${pr} with --as set to redesign, narrow, split or continue and --rationale set to the reason.`;

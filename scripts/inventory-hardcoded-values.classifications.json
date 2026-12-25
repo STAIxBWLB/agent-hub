@@ -2611,7 +2611,7 @@
   "src/hub/memory-symbols.ts:MEMORY_SYMBOL_LIMIT:constant:MEMORY_SYMBOL_LIMIT=16#0": "safety floor",
   "src/hub/memory-symbols.ts:MEMORY_SYMBOL_START_BUDGET_MS:constant:MEMORY_SYMBOL_START_BUDGET_MS=2000#0": "operational",
   "src/hub/memory-sync-identity.ts:CONFIG_BYTES:constant:CONFIG_BYTES=64 * 1024#0": "contract",
-  "src/hub/memory-sync-identity.ts:SYNC_SCREEN_REVISION:constant:SYNC_SCREEN_REVISION=3#0": "contract",
+  "src/hub/memory-sync-identity.ts:SYNC_SCREEN_REVISION:constant:SYNC_SCREEN_REVISION=4#0": "contract",
   "src/hub/memory-sync-state.ts:DEFAULT_MEMORY_SYNC_INTERVAL_MIN:constant:DEFAULT_MEMORY_SYNC_INTERVAL_MIN=10#0": "operational",
   "src/hub/memory-sync-state.ts:MAX_SYNC_RETRY_MS:constant:MAX_SYNC_RETRY_MS=86400000#0": "operational",
   "src/hub/memory-sync-state.ts:delayMs:inline:Math.min=previous.delayMs * 2#0": "operational",
