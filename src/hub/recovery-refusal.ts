@@ -1,4 +1,5 @@
 /** Only these codes may cross a tools connection. Never forward the source's error text. */
+// used-by: test/conductor-recovery-cli.test.ts
 export const RECOVERY_CAUSES = [
   "actor-privacy", "audit", "binding", "board-changed", "board-file", "board-limit", "board-signals",
   "caller-authority", "checkpoint", "conductor-role", "configuration-changed", "continuation-caller",
