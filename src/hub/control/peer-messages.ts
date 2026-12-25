@@ -105,10 +105,10 @@ export function startMessage(scope: DaemonScope, m: ControlMessage): void {
     .catch((e: Error) => ({ ok: false, error: e.message }))
     .then((r) => {
       if (!r.ok) scope.log(`start ${msg.peer} failed: ${r.error}`);
-      else if (msg.peer === "jcode" && msg.args?.mode === "tui") {
+      else if (msg.args?.mode === "tui") {
         // Cover the interval between the start reply and the first launch poll.
         const owner = scope.bus.peers.get(msg.peer);
-        if (isJcodePeer(owner)) owner.trackTuiWait(c, true);
+        if (isJcodePeer(owner) && msg.peer === scope.definitionOf(msg.peer)?.kind) owner.trackTuiWait(c, true);
       }
       reply({ t: "started", ...includeRetainedLaunchConfig(scope, String(msg.peer), r) });
     });
