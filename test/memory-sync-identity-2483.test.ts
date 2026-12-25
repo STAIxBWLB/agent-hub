@@ -8,7 +8,7 @@ import { MemoryStore, declaredRowScreen, realPath, type SyncResult } from "@stai
 import { rowScreenIdentity } from "../node_modules/@staix/agent-mem/src/memory/sync-screen.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon, type DaemonOptions } from "../src/hub/daemon.ts";
-import { composeMemorySyncOptions, hostSyncPolicyInputs } from "../src/cli/memory.ts";
+import { boardPathsDigester, composeMemorySyncOptions, hostSyncPolicyInputs } from "../src/cli/memory.ts";
 import { SYNC_SCREEN_REVISION, pinSyncIdentity, syncScreenIdentity, type SyncScreenIdentityInput } from "../src/hub/memory-sync-identity.ts";
 import { taskPathsDigest } from "../src/hub/task-paths-digest.ts";
 
@@ -24,6 +24,40 @@ function boardDb(file = ":memory:") {
   db.run("INSERT INTO tasks (title, refs, plan, created) VALUES ('a', '{\"paths\":[\"src/a.ts\"]}', '{\"paths\":[\"src/b.ts\"]}', 100)");
   return db;
 }
+
+test("a boardless CLI pass resolves state once and still notices a late board", () => {
+  const dir = temp();
+  let resolutions = 0;
+  const board = boardPathsDigester(dir, cwd => { resolutions++; return cwd; });
+  cleanup.push(board.close);
+  const identity = pinSyncIdentity(board.digest)!;
+  for (let i = 0; i < 32; i++) expect(identity()).toBe("no board");
+  expect(resolutions).toBe(1);
+  boardDb(join(dir, "hub.db")).close();
+  expect(identity).toThrow("memory sync policy inputs changed");
+  expect(resolutions).toBe(1);
+});
+
+test("a redirected state directory cannot mix one board's identity with another board's paths", () => {
+  const first = temp(), second = temp();
+  boardDb(join(first, "hub.db")).close();
+  const other = boardDb(join(second, "hub.db"));
+  other.run("UPDATE tasks SET refs = ?", [JSON.stringify({ paths: ["secret"] })]);
+  other.close();
+  let state = first;
+  const resolveState = () => state;
+  const board = boardPathsDigester(first, resolveState);
+  cleanup.push(board.close);
+  const identity = pinSyncIdentity(board.digest)!;
+  const before = identity();
+  state = second;
+  expect(board.taskPaths("p", "p", "p#1@100")).toEqual(["src/a.ts", "src/b.ts"]);
+  expect(identity()).toBe(before);
+  const next = boardPathsDigester(first, resolveState);
+  cleanup.push(next.close);
+  expect(next.digest()).not.toBe(before);
+  expect(next.taskPaths("p", "p", "p#1@100")).toEqual(["secret", "src/b.ts"]);
+});
 
 test("the task paths digest follows the stored refs and plan paths only, across a fresh handle and a rollback", () => {
   const dir = temp(), file = join(dir, "hub.db");
@@ -281,9 +315,10 @@ test("the sources a sync screen decides in are pinned to the screen revision", (
   for (const file of ["src/hub/memory-sync-policy.ts", "src/hub/memory-policy.ts"]) digest.update(readFileSync(join(import.meta.dir, "..", file)));
   // The host screens live in large files; pin their function bodies, not the files, so an unrelated edit does not demand a bump.
   for (const [file, marker] of [["src/hub/daemon-startup-memory.ts", "const memorySyncHostScreen ="], ["src/cli/memory.ts", "function memoryTaskPaths("],
+    ["src/cli/memory.ts", "function boardPathsDigester("],
     ["src/cli/memory.ts", "function createHubMemorySyncPolicy("], ["src/hub/routing.ts", "export function detectSignals("]] as const) digest.update(functionSource(file, marker));
   // Changing these sources changes what a screen decides: bump SYNC_SCREEN_REVISION in src/hub/memory-sync-identity.ts and update the digest here.
-  expect({ revision: SYNC_SCREEN_REVISION, sources: digest.digest("hex") }).toEqual({ revision: 2, sources: "2d055ad64ab1df26213ccc60202040e65917b672910553b10e041d8ab4f73ef9" });
+  expect({ revision: SYNC_SCREEN_REVISION, sources: digest.digest("hex") }).toEqual({ revision: 3, sources: "40e02d86348040319010b22d84392bfb2c06492092bca14c1aed5f7003da8255" });
 });
 
 test("the host sync policy version moves when local.deny, routing pii_patterns or the profile receipt generation change alone", () => {
