@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).
+- If the final process scan fails, the CLI compatibility check writes a failed receipt with process shutdown marked unconfirmed (Refs #2479).
 - In projects without a board, `ahub memory sync` resolves the board path once per declared pass instead of starting Git for every identity check. A board created at that path still stops the pass (Refs #2525).
 
 ## 0.71.0

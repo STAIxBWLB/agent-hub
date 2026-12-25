@@ -196,7 +196,9 @@ export async function runCompatReceipt(input: { id: string; version: string; out
       for (let at = 0; at < groups.length; at += plan.parallel) await Promise.all(groups.slice(at, at + plan.parallel).map(settle));
       // Each group judged only its own survivors, so one check over the whole run root after every group settled still catches a real leftover.
       if (groups.some(group => group.name !== "all")) {
-        const left = await (ports.scanRoot ?? runRootHasSurvivor)(root);
+        let left: boolean | undefined;
+        try { left = await (ports.scanRoot ?? runRootHasSurvivor)(root); }
+        catch { left = undefined; }
         if (left !== false) { ownedStopConfirmed = false; if (left) survivorDetected = true; }   // an unreadable table is never a clean one
       }
     }
