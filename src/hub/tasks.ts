@@ -89,6 +89,7 @@ import { MEMORY_REVIEW_SCHEDULE_ID, memoryReviewCandidate, memoryReviewTask } fr
 import type { MemoryScreen } from "./read-tools.ts";
 import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
 import { createMemorySyncPolicy } from "./memory-sync-policy.ts";
+import { createMemorySettlement, type MemorySettlement, type SettlementSnapshot } from "./memory-settlement.ts";
 import { profileClass, profileData, profileTaskLabel, projectProfile, type ProfileName, type ProfileSelection, type ProjectProfile } from "./profiles.ts";
 import { criteriaView, unmetCriteriaIds, workflowHash } from "./workflow.ts";
 import { candidateCard, CHECKLIST_MAX_LINES, checklistLineMarker, criterionKey, groupUnmetCriteria, LEARNING_DEFAULTS, overridesDiff, parseCandidateCard, parseRemovalCard, removalCard, removalKey, selectGroups, type CriterionGroup } from "./learning.ts";
@@ -669,6 +670,7 @@ export class Tasks {
   private readonly audit: AuditDomain;
   private readonly handoff: HandoffDomain;
   private readonly specs: SpecDomain;
+  private readonly memorySettlement: MemorySettlement;
 
   constructor(private readonly d: TasksDeps) {
     // #1830 S4a: a host property is read through a getter so it is the value at the call, never one captured here.
@@ -1032,6 +1034,16 @@ export class Tasks {
       } catch {
         // the task is gone: nothing to attach the answer to
       }
+    });
+    // #2371: the port set is fixed at construction and every value is read again at the attempt, never captured here.
+    this.memorySettlement = createMemorySettlement({
+      store: () => this.d.store?.store,
+      fence: () => this.d.memoryCheck?.(),
+      task: id => this.d.board.get(id),
+      key: task => taskKey(this.d.store!.project, task),
+      refused: task => this.isPii(task),
+      actor: task => task.reviewer ?? task.owner ?? HUB,
+      notify: line => this.releaseNotice(line),
     });
   }
 
@@ -4074,6 +4086,9 @@ export class Tasks {
     if (this.queuePressureContinuation) clearImmediate(this.queuePressureContinuation);
     this.queuePressureContinuation = undefined; this.queuePressurePass = undefined;
   }
+  /** #2371: the deferred settlement of approved tasks, observable without waiting on the store's lock. */
+  memorySettlementSnapshot = (): SettlementSnapshot => this.memorySettlement.snapshot();
+  stopMemorySettlement(): void { this.memorySettlement.stop(); }
   private ordinaryQueueProposal(stall: TaskStall, task: Task | undefined): task is Task {
     return !!task && task.state === "proposed" && !task.owner && !task.draft
       && !this.waitsFor(task).length && !this.personUnassigned(task) && !this.plannerPullRecord(task)?.pull;
@@ -8836,10 +8851,10 @@ export class Tasks {
         const taskNode = `task:${this.memoryKey(task)}`;
         about.splice(0, about.length, ...[...new Set([taskNode, ...symbols.nodes, ...about])].slice(0, 64).sort());
       }
-      // A short-term note on a task already approved (before hub memory existed, or late): the task is settled first, so
-      // the note gets its own deadline and is never taken for a source waiting for promotion.
-      if (task && approved && tier === "short" && !st.store.settled(this.memoryKey(task))) this.settleMemory(task);
-      const row: NoteInput = { op: "note", project: st.project, scope, tier, kind, peer: by, ...(title ? { title } : {}), text, ...(task ? { task: this.memoryKey(task) } : {}), about, source: by === USER ? "person" : "hub" };
+      // A short-term note on a task already approved (before hub memory existed, or late): the note carries its own
+      // deadline, so it is never taken for a source waiting for promotion and the note path settles nothing (#2371).
+      const deferred = !!task && approved && tier === "short" && !st.store.settled(this.memoryKey(task));
+      const row: NoteInput = { op: "note", project: st.project, scope, tier, kind, peer: by, ...(title ? { title } : {}), text, ...(task ? { task: this.memoryKey(task) } : {}), about, source: by === USER ? "person" : "hub", ...(deferred ? { expires: st.store.shortExpiry() } : {}) };
       if (tier === "long") {
         try {
           const result = this.memorySyncPolicy().screen(row);
@@ -8887,18 +8902,24 @@ export class Tasks {
     try {
       this.d.memoryCheck?.();
       const key = this.memoryKey(task);
-      return store.hasTask(key) && !store.settled(key, { includeLegacy: true }) && this.settleMemory(task);
+      return store.hasTask(key) && !store.settled(key, { includeLegacy: true }) && this.repairMemory(task);
     } catch { return false; /* Tried again at the next start. */ }
   }
 
+  /**
+   * A startup repair is not the control loop, so it settles now: the daemon answers memory reads against a settled board
+   * from its first request. A store that cannot be settled here leaves the record to the queue's own bounded attempts.
+   */
+  private repairMemory(task: Task): boolean {
+    const target = { id: task.id, key: this.memoryKey(task) };
+    if (!this.memorySettlement.enqueue(target)) return false;
+    this.memorySettlement.drive(target.key);
+    return !this.memorySettlement.snapshot().entries.some(entry => entry.key === target.key && entry.state === "pending");
+  }
+
   private settleMemory(task: Task): boolean {
-    const st = this.d.store;
-    if (!st || this.isPii(task)) return false;
-    try {
-      this.d.memoryCheck?.();
-      st.store.settle(this.memoryKey(task), task.reviewer ?? task.owner ?? HUB);
-      return true;
-    } catch (e) { this.releaseNotice(`task #${task.id}: hub memory could not settle its notes (${(e as Error).message})`); return false; }
+    if (!this.d.store || this.isPii(task)) return false;
+    return this.memorySettlement.enqueue({ id: task.id, key: this.memoryKey(task) });
   }
 
   /** Standalone outbound rules plus the hub's current routing and project-private-path policy. */

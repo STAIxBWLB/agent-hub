@@ -20,6 +20,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - In projects without a board, `ahub memory sync` resolves the board path once per declared pass instead of starting Git for every identity check. A board created at that path still stops the pass (Refs #2525).
 - The compiled CLI lets agents preview restarts of matching npm runtimes with `restart --dry-run` and optional trailing `--json`. For other forms it explains the caller restriction and gives the command to run in a separate terminal (Refs #2524).
 
+- An approval no longer performs the task's memory settlement inline. It makes one board transition and queues the settlement, coalesced per project and task key, which runs after the response in at most three bounded attempts and reports `pending`, `settled`, `failed` or `unresolved`. The queue reads the store's own settlement outcome (`@staix/agent-mem` 0.65.0): a settle that provably wrote nothing is retried, one that may have written is `unresolved` unless the store's status says complete, and a project row without its user overlay is never counted settled. It is not replayed, and a replaced, un-approved or PII task is dropped; startup reconciliation still repairs a settlement an interrupted write cut off. A held store lock can still delay one attempt for its window, and the approval's own automatic note is still written inline (Refs #2371).
+
 ## 0.71.0
 
 - Release N-1 for 0.71.x is published 0.70.0. 0.71.0 declares `@staix/agent-mem` `>=0.67.0 <1.0.0`. 0.70.0 declares `>=0.54.0 <1.0.0` and its fixture pins 0.54.0. Control protocol 17, descriptor floor 16, the daemon feature list, the board schema and MCP tool names are unchanged. See the [upgrade notes](docs/quickstart.md#upgrading-to-0710).
