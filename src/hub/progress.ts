@@ -1,3 +1,4 @@
+import { reviewCaptureExcluded } from "./memory-policy.ts";
 import { asRecord as record } from "../primitives.ts";
 import { EscalationControl } from "../models/route/escalation-control.ts";
 import type { EscalationCategory, EscalationReply } from "../models/route/judge-replies.ts";
@@ -35,6 +36,7 @@ export function normalizeCodexObservation(value: unknown): ToolObservation | und
   }
   if (item.type !== "commandExecution") return undefined;
   const command = typeof item.command === "string" ? item.command : undefined;
+  if (command && reviewCaptureExcluded("exec_command", command)) return undefined;
   const output = typeof item.aggregatedOutput === "string" ? item.aggregatedOutput : undefined;
   const exitCode = typeof item.exitCode === "number" && Number.isFinite(item.exitCode) ? item.exitCode : undefined;
   const failed = item.status === "failed" || (exitCode !== undefined && exitCode !== 0);
@@ -42,7 +44,8 @@ export function normalizeCodexObservation(value: unknown): ToolObservation | und
 }
 
 /** Claude hooks see tool inputs before execution; this records a tool action without inventing an outcome. */
-export function normalizeClaudeObservation(tool: string, input: unknown): ToolObservation {
+export function normalizeClaudeObservation(tool: string, input: unknown): ToolObservation | undefined {
+  if (reviewCaptureExcluded(tool, JSON.stringify(input ?? {}))) return undefined;
   const args = record(input);
   const command = tool.toLowerCase() === "bash" && typeof args?.command === "string" ? args.command : undefined;
   return { name: tool.slice(0, 80), ...(command ? { command } : {}), source: "claude_hook" };

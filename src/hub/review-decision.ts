@@ -23,8 +23,9 @@ function parse(input: unknown, safe: (text: string) => boolean) {
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || !q.ok || !r.ok
     || choice !== "accepted" && choice !== "redesign" && choice !== "split" && choice !== "continue" && choice !== "narrow"
     || (choice === "accepted" ? typeof finding !== "string" || !finding.trim() : finding !== undefined)
-    || !safe(r.value) || r.value.includes(q.value)
+    || !safe(r.value)
     || typeof finding === "string" && (!safe(finding) || finding.includes(q.value))) throw new Error(invalid);
+  if (q.value !== choice && r.value.includes(q.value)) throw new Error("The public reason repeats the private quote. Reword the reason.");
   return { id, choice, reason: r.value, quote: q.value, finding: typeof finding === "string" ? finding : undefined } as const;
 }
 
@@ -37,37 +38,56 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   if (!task || !cwd || !repo || !pr || !head || !/^[a-f0-9]{40}$/.test(head)
     || !["changes_requested", "in_review", "in_progress"].includes(task.state)
     || githubOriginRepository(cwd)?.toLowerCase() !== repo.toLowerCase()) throw new Error("Select an open public task with its filed PR and local review checkout.");
-  const stale = "The task, review or PR changed. Read the latest task and ask the person again.";
+  const snapshot = () => {
+    const value = core.conductorSnapshot(cwd);
+    const last = value.events.findLast(e => e.type === "record" && e.record.packet.subject.pr === pr);
+    return { ...value, latest: last?.type === "record" ? last : undefined };
+  };
+  const { project, events, revision, latest } = snapshot();
+  let state = "unknown", publicHead = head;
+  const changed = (cause: string, record = snapshot().latest?.id) =>
+    new Error(`${cause}. PR #${pr} ${state} head ${publicHead} record ${record ?? "none"}. Read the current review and confirm the decision again.`);
   const current = () => {
     const row = board.get(id);
     if (!row || root(row) !== cwd || row.updated !== task.updated || row.history.length !== task.history.length
-      || row.created !== task.created || githubOriginRepository(cwd)?.toLowerCase() !== repo.toLowerCase()) throw new Error(stale);
+      || row.created !== task.created || githubOriginRepository(cwd)?.toLowerCase() !== repo.toLowerCase()) throw changed("Task or checkout changed");
   };
   const pins = async () => {
     current();
-    const result = await gh(["pr", "view", String(pr), "--repo", repo, "--json", "number,state,headRefOid,baseRefOid"]);
+    const failed = new Error("GitHub PR lookup failed. Check gh access and connectivity, then retry.");
+    const result = await gh(["pr", "view", String(pr), "--repo", repo, "--json", "number,state,headRefOid,baseRefOid"]).catch(() => { throw failed; });
+    let live;
+    try { live = result.code === 0 && JSON.parse(result.stdout); } catch { throw failed; }
+    if (live?.number !== pr || !["OPEN", "CLOSED", "MERGED"].includes(live.state)
+      || typeof live.headRefOid !== "string" || !/^[a-f0-9]{40}$/.test(live.headRefOid)
+      || typeof live.baseRefOid !== "string" || !/^[a-f0-9]{40}$/.test(live.baseRefOid)) throw failed;
+    state = live.state;
+    publicHead = live.headRefOid;
     current();
-    const live = result.code === 0 && JSON.parse(result.stdout);
-    if (live?.state !== "OPEN" || live.number !== pr || live.headRefOid !== head || !/^[a-f0-9]{40}$/.test(live.baseRefOid)) throw new Error(stale);
+    if (state !== "OPEN") throw changed("PR is no longer open");
+    if (publicHead !== head) throw changed("PR head changed");
+    const now = snapshot();
+    if (now.revision !== revision) throw changed(now.latest?.id !== latest?.id ? "Review record changed" : "Ledger changed", now.latest?.id);
     return String(live.baseRefOid);
   };
-  const { project, events, revision } = core.conductorSnapshot(cwd);
-  const latest = events.findLast(e => e.type === "record" && e.record.packet.subject.pr === pr);
-  if (latest?.type !== "record") throw new Error("No current review record for this PR.");
-  const base = await pins(), range = resolveReviewRange(cwd, head, base);
+  const base = await pins();
+  if (!latest) throw changed("No current review record");
+  const range = resolveReviewRange(cwd, head, base);
   const subject = latest.record.packet.subject, record = subject.head === head ? latest.id : null;
-  if ("unavailable" in range || (record && range.mergeBase !== (subject.mergeBase ?? subject.base)) || (!record && finding)) throw new Error(stale);
+  if ("unavailable" in range) throw new Error("Review commits or merge base unavailable locally. Fetch the PR head and base, then retry.");
+  if (record && range.mergeBase !== (subject.mergeBase ?? subject.base)) throw changed("Review merge base changed");
+  if (!record && finding) throw changed("Latest review is for a different head");
   const hold = activeReviewStop(task);
   const control: ReviewControl | undefined = !finding && hold ? { authority: HOST_REVIEW_CONTROL, release: hold, reported: true } : undefined;
   if (control) {
-    if (hold?.record && hold.record !== latest.id) throw new Error(stale);
+    // A refile keeps the first stop. Validate its target and the newest filing, not the first record id.
     reviewHistory(task, by, "review released", {}, task.history.length, control, {});
   }
   // Bind the retry to the same public operands. Neither the quote nor a hash of it leaves the database.
-  const instruction = sha256Hex(JSON.stringify([by, id, task.created, repo, pr, head, base, latest.id, choice, reason, finding]));
+  const instruction = sha256Hex(JSON.stringify([by, id, task.created, repo, pr, head, latest.id, choice, reason, finding]));
   const prior = events.findLast(e => (e.type === "decision" || e.type === "resolve") && e.delegation?.instruction === instruction);
   const retry = prior && (prior.type === "decision" || prior.type === "resolve") ? prior.delegation : undefined;
-  if (board.hasReviewDecision(instruction)) throw new Error("This decision is already recorded.");
+  if (board.hasReviewDecision(instruction)) throw changed("This decision is already recorded");
   if (finding && !retry) {
     const item = latest.record.findings.find(f => f.id === finding);
     const open = item ? item.disposition === "open" && !events.slice(events.lastIndexOf(latest) + 1)
@@ -77,17 +97,25 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   }
   const settings = core.packetSettings(cwd, core.buildPacket(cwd, { kind: "range", base, head, pr }));
   const latched = core.roundSignal(events, pr, settings.stopAfter).latched;
-  if (!latched && !control && !finding && !retry) throw new Error("This PR has no active review stop.");
-  if (await pins() !== base || core.conductorSnapshot(cwd).revision !== revision) throw new Error(stale);
+  if (!latched && !control && !finding && !retry) throw changed("This PR has no active review stop");
+  if (await pins() !== base) throw changed("PR base changed");
+  current();
+  if (snapshot().revision !== revision) throw changed("Ledger changed");
   const target = { project, revision: retry?.revision ?? revision, pr, head, rationale: reason };
   const action: core.ConductorAction = choice === "accepted"
     ? { ...target, kind: "resolve", as: choice, record: latest.id, finding: finding! }
-    : { ...target, kind: "decide", as: choice, ...(record ? { record } : { record: null, base }) };
+    : { ...target, kind: "decide", as: choice, ...(record ? { record } : { record: null, base: retry?.base ?? base }) };
   const ledger = !!(latched || finding || retry);
   if (ledger) {
     try {
       core.applyConductorAction(cwd, action, (_, digest) => ({ actor: by, instruction, digest, basis: "reported" }));
-    } catch { throw new Error("AREV refused the decision. Check the latest review, open finding and stop before retrying."); }
+    } catch (error) {
+      if (error instanceof core.Refusal) {
+        const detail = `${error.message} ${error.next}`;
+        if (!detail.includes(quote) && safe(detail)) throw new Error(detail);
+      }
+      throw new Error("AREV could not record the decision. Check ledger access and the latest record before retrying.");
+    }
   }
   const note = `Reported the person's decision for ${repo}#${pr} at ${head}: ${choice}${finding ? " " + finding : ""}`;
   try { board.recordReviewDecision(instruction, quote, task, by, note, control); }

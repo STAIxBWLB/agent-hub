@@ -1967,7 +1967,14 @@ on the latest review, name its id and reason and choose `accepted`.
 The conductor shell can use `ahub task review-decide <id>` with a JSON
 object on stdin containing `choice`, `reason`, a separate short `quote`
 and, for acceptance, `finding`. Check the public reason in the reply.
+Prefer the tool so shell history never receives the quote. Keep the quote
+out of the public reason unless it is just the choice word.
 If the ledger succeeded but the board update failed, retry the same request.
+An advance of the base alone preserves the receipt. If the head or review
+changed, read the current record and confirm the choice again. A decision on a refiled
+head can release the original board hold on that task and PR.
+An acceptance applies to the named record. A later reviewer must still
+account for a blocking finding before approving a new record.
 Narrowing still needs a spec edit and fresh review. No decision gives approval.
 
 If no conductor is eligible or you prefer the terminal, the person's

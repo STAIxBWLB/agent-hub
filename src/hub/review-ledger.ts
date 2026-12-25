@@ -148,12 +148,11 @@ const asReport = (f: RecordFinding): ReviewFinding => ({
   disposition: f.disposition, ...(f.origin === "pre_existing" ? { origin: f.origin } : {}),
 });
 
-/**
- * A resolution a conductor recorded on another reviewer's behalf; the core leaves those out of an approval's obligations. The resolve event this
- * package ships carries no `delegation` field, so nothing is excluded today: the clause holds the core's exclusion rather than inventing one, and it
- * starts excluding a resolve the moment an event gains that field.
- */
-const delegated = (event: object): boolean => (event as { delegation?: unknown }).delegation !== undefined;
+/** A reported acceptance is the person's disposition. Never invent a fix for it.
+ * The core still checks the new approval independently of any earlier delegation. */
+function delegated(event: Extract<ReturnType<typeof readLedger>[number], { type: "resolve" }>): boolean {
+  return event.delegation !== undefined && !(event.as === "accepted" && event.delegation.basis === "reported");
+}
 
 /** An open downgrade preserves an earlier blocker until an explicit answer, including on the resolution path. */
 function stillOpenBlockers(events: ReturnType<typeof readLedger>, head: string, pr: number | undefined, taken: ReadonlySet<string>): ReviewFinding[] {

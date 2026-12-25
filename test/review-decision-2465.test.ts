@@ -1,8 +1,10 @@
+import { normalizeClaudeObservation, normalizeCodexObservation } from "../src/hub/progress.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gateReport, readLedger, roundSignal } from "@staix/agent-review/core";
+import { reportDecision } from "../src/hub/review-decision.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { reviewCaptureExcluded } from "../src/hub/memory-policy.ts";
@@ -50,12 +52,12 @@ function fixture(count = 1, hold = false) {
   const control = hold ? stopDecision(task, { ...roundSignal(readLedger(dir), 7, 5), stop: true, record: latest?.id }) : undefined;
   board.update(1, "claude", "changes_requested", { state: "changes_requested" }, "check", {}, task.history.length, undefined, undefined, control);
   const live = { headRefOid: head, baseRefOid: base, state: "OPEN", number: 7 };
-  const state = { reads: 0, private: false, roster: true, during: () => {} };
+  const state = { reads: 0, code: 0, private: false, roster: true, during: () => {} };
   const bus = new Bus({ batchMs: 0, rostered: () => state.roster });
   const tasks = new Tasks({ board, bus, roles: { codex: ["conductor"] }, routing: () => loadRouting(dir),
     cwd: dir, project: "fixture", privateTurn: () => state.private, notify: () => {},
     sdlc: { config: () => sdlcConfig({ mode: "advise" }), gh: async () => {
-      state.reads++; state.during(); return { code: 0, stdout: JSON.stringify(live) };
+      state.reads++; state.during(); return { code: state.code, stdout: JSON.stringify(live) };
     } } });
   const decide = (input: unknown = decision, peer = "codex") => tasks.reviewDecide(peer, input, () => {});
   return { dir, head, dbPath, board, tasks, decide, live, state, add, row: () => board.get(1)! };
@@ -193,4 +195,120 @@ test("#2465 only the current direct conductor transport reaches the decision wri
   data.closed = false;
   expect(await run()).toBe("recorded");
   expect(writes).toBe(1);
+});
+
+test("#2465 release the original hold against the latest reviewed filing, never a bare refs edit", async () => {
+  const f = fixture(4, true);
+  f.add(5);
+  const latest = readLedger(f.dir).findLast(e => e.type === "record")!;
+  if (latest.type !== "record") throw new Error("expected a record");
+  const head = latest.record.packet.subject.head;
+  f.live.headRefOid = head;
+  const refs = { ...f.row().refs, commit: head };
+  f.board.update(1, "codex", "accepted", { refs, state: "in_progress" });
+  await expect(f.decide()).rejects.toThrow("Review stop belongs to another PR or head");
+  expect(activeReviewStop(f.row())).toBeDefined();
+  f.board.update(1, "codex", "done", { refs, state: "in_review", sdlc: { ...f.row().sdlc!, head } },
+    "refile", { requestHead: head }, f.row().history.length);
+  f.board.update(1, "claude", "changes_requested", { state: "changes_requested" });
+  expect(JSON.parse(await f.decide())).toMatchObject({ head, record: latest.id, released: true, ledger: true });
+  expect(activeReviewStop(f.row())).toBeUndefined();
+  expect(readLedger(f.dir).at(-1)).toMatchObject({ type: "decision", delegation: { record: latest.id } });
+}, 60000);
+
+test("#2465 refusals distinguish discovery, local range, public PR drift and settled state", async () => {
+  const f = fixture(1, true), base = f.live.baseRefOid;
+  const latest = readLedger(f.dir).findLast(e => e.type === "record")!;
+  f.state.code = 1;
+  await expect(f.decide()).rejects.toThrow("GitHub");
+  f.state.code = 0;
+  f.live.baseRefOid = "a".repeat(40);
+  await expect(f.decide()).rejects.toThrow("Fetch");
+  f.live.baseRefOid = base;
+  f.live.headRefOid = "b".repeat(40);
+  await expect(f.decide()).rejects.toThrow(`PR #7 OPEN head ${f.live.headRefOid} record ${latest.id}`);
+  f.live.headRefOid = f.head;
+  f.state.during = () => { f.live.state = "CLOSED"; };
+  await expect(f.decide()).rejects.toThrow(`PR #7 CLOSED head ${f.head} record ${latest.id}`);
+  f.state.during = () => {};
+  f.live.state = "OPEN";
+  await f.decide();
+  await expect(f.decide()).rejects.toThrow(`already recorded. PR #7 OPEN head ${f.head} record ${latest.id}`);
+  await expect(f.decide({ ...decision, reason: "new reason" })).rejects.toThrow("no active review stop. PR #7 OPEN");
+  expect(readLedger(f.dir).at(-1)).toEqual(latest);
+});
+
+test("#2465 report the new record observed during discovery without releasing the hold", async () => {
+  const f = fixture(1, true);
+  f.state.during = () => { f.state.during = () => {}; f.add(2); };
+  const refusal = await f.decide().catch(e => e.message);
+  expect(refusal).toContain(`record ${readLedger(f.dir).findLast(e => e.type === "record")!.id}`);
+  expect(activeReviewStop(f.row())).toBeDefined();
+});
+
+test("#2465 retry after the base advances retains the one reported decision", async () => {
+  const f = fixture(5, true), git = reviewGit(f.dir, "throw");
+  const save = f.board.recordReviewDecision.bind(f.board);
+  f.board.recordReviewDecision = () => { throw new Error(quote); };
+  await expect(f.decide()).rejects.toThrow("Board update failed");
+  f.board.recordReviewDecision = save;
+  git("checkout", "--detach", f.live.baseRefOid);
+  git("commit", "--allow-empty", "-qm", "advance base");
+  f.live.baseRefOid = git("rev-parse", "HEAD");
+  const ledger = readLedger(f.dir);
+  expect(JSON.parse(await f.decide())).toMatchObject({ released: true, ledger: true });
+  expect(readLedger(f.dir)).toEqual(ledger);
+}, 60000);
+
+test("#2465 observers exclude decision pipes and heredocs before capture", () => {
+  for (const command of [`echo '${quote}' | ahub task review-decide 1`, `ahub task  review-decide 1 <<'END'\n${quote}\nEND`]) {
+    expect(reviewCaptureExcluded("Bash", JSON.stringify({ command }))).toBe(true);
+    expect(normalizeClaudeObservation("Bash", { command })).toBeUndefined();
+    expect(normalizeCodexObservation({ type: "commandExecution", command, aggregatedOutput: quote })).toBeUndefined();
+  }
+  expect(reviewCaptureExcluded("Bash", JSON.stringify({ command: "ahub task show 1" }))).toBe(false);
+});
+
+test("#2465 a public choice word may occur in the reason, a private quote may not", async () => {
+  const f = fixture(1, true);
+  await expect(f.decide({ ...decision, reason: "because " + quote })).rejects.toThrow("Reword");
+  await f.decide({ ...decision, quote: "narrow", reason: "narrow the spec to a closed list" });
+  expect(activeReviewStop(f.row())).toBeUndefined();
+});
+
+test("#2465 acceptance retry survives a base advance and a later approval cannot call it fixed", async () => {
+  const f = fixture(), git = reviewGit(f.dir, "throw");
+  const input = { ...decision, choice: "accepted", finding: "bugs:missing-parser-case-1" };
+  const save = f.board.recordReviewDecision.bind(f.board);
+  f.board.recordReviewDecision = () => { throw new Error(quote); };
+  await expect(f.decide(input)).rejects.toThrow("Board update failed");
+  f.board.recordReviewDecision = save;
+  git("checkout", "--detach", f.live.baseRefOid);
+  git("commit", "--allow-empty", "-qm", "advance base");
+  f.live.baseRefOid = git("rev-parse", "HEAD");
+  const ledger = readLedger(f.dir);
+  await f.decide(input);
+  expect(readLedger(f.dir)).toEqual(ledger);
+  git("checkout", "--detach", f.head);
+  writeFileSync(join(f.dir, "a.ts"), "export const a = 2;\n");
+  git("commit", "-am", "follow up");
+  // Contract 4 requires a fresh answer for a new record. An earlier delegation cannot supply it.
+  expect(() => recordHubReview({ task: 1, head: git("rev-parse", "HEAD"), reviewer: "claude", family: "claude",
+    implementer: "codex", implementerFamily: "codex", pr: 7, verdict: "approved", unmet: [], person: false,
+    coverage: { reviewed: ["a.ts"] }, findings: [] }, { cwd: f.dir, base: f.live.baseRefOid, privatePath: () => false }))
+    .toThrow("abandons");
+  expect(readLedger(f.dir).filter(e => e.type === "resolve").map(e => e.as)).toEqual(["accepted"]);
+});
+
+test("#2465 core refusal gives its reason and remedy without the private quote", async () => {
+  const f = fixture(), before = readLedger(f.dir);
+  const input = { ...decision, choice: "accepted", finding: "bugs:missing-parser-case-1",
+    reason: ["https://", "fixture:example", "@example.invalid"].join("") };
+  // Exercise the independent core check, even when the host allows the public metadata.
+  const error = await reportDecision(f.board, "codex", input, () => f.dir,
+    async () => ({ code: 0, stdout: JSON.stringify(f.live) }), () => true).catch(e => e.message);
+  expect(error).toContain("The action matches a secret pattern.");
+  expect(error).toContain("Refresh the review snapshot");
+  expect(error).not.toContain(quote);
+  expect(readLedger(f.dir)).toEqual(before);
 });
