@@ -304,7 +304,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/sdlc-output.ts:renderSdlcSurvey | CLI | Direct | LayoutReport | 29 |
 | src/cli/sdlc-output.ts:renderSdlcQueue | CLI | Direct | LayoutReport, grid | 36 |
 | src/cli/sdlc-output.ts:renderSdlcAudit | CLI | Direct | LayoutReport | 50 |
-| src/cli/sdlc-output.ts:renderSdlcRelease | CLI | Direct | LayoutReport, grid, moment | 74 |
+| src/cli/sdlc-output.ts:renderSdlcRelease | CLI | Direct | LayoutReport, grid, moment | 78 |
 | src/cli/sdlc-output.ts:renderSdlcMetrics | CLI | Direct | LayoutReport, grid, moment | 80 |
 | src/cli/sdlc-output.ts:renderSdlcCosts | CLI | Direct | LayoutReport, grid | 39 |
 | src/cli/sdlc-output.ts:renderAuthorization | CLI | Direct | LayoutReport, moment | 46 |
@@ -359,7 +359,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/hub/delivery-hints.ts:renderHeldHint | Hub | - | Inline / indirect | 43 |
 | src/hub/delivery-public.ts:renderHeldInbox | Hub | - | Inline / indirect | 0 |
 | src/hub/dogfood.ts:formatDogfood | Hub | - | Inline / indirect | 43 |
-| src/hub/envelope.ts:renderDigest | Hub | - | Inline / indirect | 1483 |
+| src/hub/envelope.ts:renderDigest | Hub | - | Inline / indirect | 1790 |
 | src/hub/guidance-variants.ts:renderGuidanceVariantV1 | Hub | - | Inline / indirect | Guidance payload for agents |
 | src/hub/hub-check.ts:renderHubCheck | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/hub-check.ts:renderHubCheckUnavailable | Hub | - | Inline / indirect | Unmeasured |
