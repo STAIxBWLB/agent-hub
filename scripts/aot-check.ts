@@ -470,7 +470,12 @@ echo '${JSON.stringify({ version: VERSION, "dist.integrity": integrity })}'
     const status = () => JSON.parse(check(["status", "--json"]).out);
     const running = status(), started = snapshot();
     assert.equal(running.version, VERSION);
-    assert.notEqual(call(preview, { AGENTHUB_PEER_ID: "claude" }).code, 0);
+    const agent = { AGENTHUB_PEER_ID: "claude" };
+    assert.notEqual(call([...preview, "--yes"], agent).code, 0);
+    const agentPlan = JSON.parse(success("agent restart preview", call(preview, agent)).out);
+    assert.equal(agentPlan.projects[0].source.instanceId, running.instanceId);
+    assert.match(success("agent restart preview", call(["restart", "--dry-run"], agent)).out, /restart to/);
+    assert.deepEqual(snapshot(), started);
     assert.match(call(["restart", "--yes", "--json"], { AGENTHUB_PEER_ID: "claude" }).err, /conductor recovery needs the npm package proof/);
     assert.notEqual(call(["--live-test", ...preview]).code, 0);
     renameSync(receipt, receipt + ".missing");
