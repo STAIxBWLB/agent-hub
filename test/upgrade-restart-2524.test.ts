@@ -43,7 +43,7 @@ test("compiled restart delegates only exact agent previews to the package coordi
     expect(snapshot()).toEqual(before);
     // The npm preview audits the agent call, but does not start recovery or replace the selected runtime.
     const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.js"), "restart", "--dry-run", "--json"], {
-      cwd: root, env: { PATH: process.env.PATH, HOME: base, AGENTHUB_HOME: home, AGENTHUB_PEER_ID: "claude" },
+      cwd: root, env: { PATH: process.env.PATH, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", HOME: base, AGENTHUB_HOME: home, AGENTHUB_PEER_ID: "claude" },
     });
     expect(JSON.parse(result.stdout.toString()).kind).toBe("restart");
     const audit = join(project.stateDir, "cli-audit");
