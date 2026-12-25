@@ -2513,6 +2513,7 @@
   "src/hub/kimi-usage.ts:TURN_INTERVAL_LIMIT:constant:TURN_INTERVAL_LIMIT=32#0": "operational",
   "src/hub/kimi-usage.ts:index:inline:bound?.turns.findIndex(interval => interval.id === turn) ?? -1=-1#0": "contract",
   "src/hub/kimi-usage.ts:observeReviewer:inline:counters.reduce=0#0": "operational",
+  "src/hub/lean-memory-facts.ts:decodeLeanLookup:inline:similar.length > 5=5#0": "contract",
   "src/hub/lean-quality-delta.ts:MARKER_BYTES:constant:MARKER_BYTES=400#0": "contract",
   "src/hub/lean-review.ts:DELTA_LIMIT:constant:DELTA_LIMIT=64#0": "operational",
   "src/hub/lifecycle-display.ts:mergeCommit:inline:commit.slice=12#0": "contract",
