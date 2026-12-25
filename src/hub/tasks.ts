@@ -6070,7 +6070,8 @@ export class Tasks {
     // Advise may continue on the current task, but evidence from its previous link cannot admit that task's review.
     if (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || current.state !== task.state || this.isPii(current) !== this.isPii(task)) return;
     if (!evidence) this.planReads.delete(current.id);
-    this.capturePlanRead(current, evidence);
+    // The first done stages its PR until admission. Bind this read to the same link the brief will use.
+    this.capturePlanRead(!current.sdlc?.pr && task.sdlc?.pr ? { ...current, sdlc: task.sdlc } : current, evidence);
     const planReport = this.planReport(current, evidence);
     const status = sdlcStatus(config, receipt, evidence, this.workflowView(current), undefined, this.isPii(current) ? [] : findings ?? this.reviewFindingSets(current), current.refs.commit, planReport, integrity, evalResult, this.securityView(current, evidence, transition === "approval" ? securityPass : undefined),
       undefined, transition === "approval" && this.arevApproved(current, config, receipt, evidence));
