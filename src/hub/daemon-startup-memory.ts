@@ -4,7 +4,7 @@ import type { Board } from "./board.ts";
 import type { ControlWriteTelemetry } from "./control-write-trace.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { HubConfig } from "./config.ts";
-import { memoryCause, memoryProjectFor, openProfileMemory, type MemoryProfileBinding } from "./memory-profile.ts";
+import { memoryCause, memoryProjectFor, openProfileMemory, type MemoryLatchCause, type MemoryProfileBinding } from "./memory-profile.ts";
 import { promotionScreen, withoutPii } from "./memory-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";
 import { LOCAL_SYNC_FAILURE, classifyMemorySyncFailure, effectiveMemorySyncIntervalMin, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncFailureLine,
@@ -42,10 +42,10 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
   let memoryBinding: MemoryProfileBinding | undefined;
   const syncStop = new AbortController();
   let memoryNotice = (line: string) => log(line);
-  const memoryUnavailable = (reason: string) => {
+  const memoryUnavailable = (reason: string, cause?: MemoryLatchCause) => {
     scope.memoryProblem = reason;
     syncStop.abort();
-    memoryNotice(`hub native memory disabled: ${reason}`);
+    memoryNotice(`hub native memory disabled: ${reason}${cause ? ` [cause: ${cause}]` : ""}`);
   };
   const memorySyncHostScreen = (row: Record<string, unknown>) => {
     const title = typeof row.title === "string" ? row.title : "";
