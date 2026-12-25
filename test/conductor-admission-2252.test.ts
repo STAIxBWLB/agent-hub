@@ -721,3 +721,16 @@ test("#2252 a proposed cancellation and another delivery of the same issue confe
     expect(f.state.events).toEqual([]);
   } finally { f.close(); }
 });
+
+test("#2464 AC6b an instructed owner change may remove the person", async () => {
+  for (const command of ["unassign 1", "assign 1 kimi"]) {
+    const f = await assignmentFixture("run task " + command);
+    try {
+      f.board.update(f.id, USER, "assigned", { owner: USER });
+      const result = await f.execute();
+      expect(result.ok, result.error).toBe(true);
+      expect(f.board.get(f.id)?.owner).toBe(command.startsWith("unassign") ? null : "kimi");
+      expect(f.board.get(f.id)?.history.at(-1)).toMatchObject({ by: "claude", instructed: true });
+    } finally { f.close(); }
+  }
+});

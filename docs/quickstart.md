@@ -804,7 +804,7 @@ Recovery uses the existing evidence boundaries:
   the person can run `ahub sdlc accept-departure <task> <head> <reason...>` for a
   currently known, complete departure on that head. Repair unknown coverage before
   departure consent; see [plan conformance](sdlc.md#plan-conformance-481-s2).
-- **Obsolete work:** the configured conductor can inspect the card and cancel open public work directly with `hub_task_cancel`. Use the flow revision for started work or work with evidence. Private and person-reserved work stays with the person. For a replacement, create the newer replacement and record the same repository
+- **Obsolete work:** the configured conductor can inspect the card and cancel open public work directly with `hub_task_cancel`. Use the flow revision for started work or work with evidence. Private cards and cards that currently name the person as owner or reserved owner, or have `needsPerson` set, require the person to cancel. The conductor cannot independently remove or replace the person as owner or reserved owner. For a replacement, create the newer replacement and record the same repository
   and issue first. The person can then cancel the old task with an explicit local
   reference, for example `ahub task cancel 12 --reason "superseded work" --superseded-by "#13"`
   when task 13 replaces task 12. At the replacement's build admission, the host

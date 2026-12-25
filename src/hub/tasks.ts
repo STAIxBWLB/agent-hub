@@ -109,7 +109,7 @@ import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import { captureSessionKey, candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
 import { driftCardOf, driftCardUntouched, driftCards, type DriftedAgent } from "./agent-drift.ts";
-import { cancellationRemainder, hasPersonReservation, personCancellation, requireCancellationRevision } from "./tasks-cancel.ts";
+import { cancellationRemainder, personCancellation, requireCancellationRevision, requirePersonOwnerDecision } from "./tasks-cancel.ts";
 import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
@@ -2340,7 +2340,8 @@ export class Tasks {
     return task.history.findLast(entry => entry.event === "backlog pulled" || entry.event === "backlog returned")?.planning;
   }
   private hasPersonReservation(task: Task): boolean {
-    return hasPersonReservation(task);
+    const reservation = task.history.findLast(entry => entry.event === "reserved" || entry.planning?.fields.includes("reserved") && !["backlog pulled", "backlog returned"].includes(entry.event)) ?? (task.history[0]?.event === "backlogged" ? task.history[0] : undefined);
+    return !!task.reserved && reservation?.by === USER;
   }
   wip(peer: PeerId, except?: number): number {
     return this.d.board.plannerWip(peer, except);
@@ -3512,15 +3513,10 @@ export class Tasks {
 
   /** Authorized manual owner removal sticks until a later explicit assignment/reservation, across hub runs. */
   private personUnassigned(task: Task): boolean {
-    return this.manualUnassignment(task) !== undefined;
-  }
-
-  /** Both actors pause routing, but only the person's removal reserves cancellation. */
-  private manualUnassignment(task: Task): HistoryEntry | undefined {
     const manual = (h: HistoryEntry) => h.by === USER || h.conductorManual === true;
-    const last = task.history.findLast(h => manual(h)
-      && ["unassigned", "assigned", "reassigned", "escalated", "reserved", "backlog pulled"].includes(h.event));
-    return last?.event === "unassigned" ? last : undefined;
+    const removed = task.history.findLastIndex((h) => h.event === "unassigned" && manual(h));
+    if (removed < 0) return false;
+    return !task.history.slice(removed + 1).some((h) => manual(h) && ["assigned", "reassigned", "escalated", "reserved", "backlog pulled"].includes(h.event));
   }
 
   /**
@@ -8369,6 +8365,7 @@ export class Tasks {
     const instruction = assignmentInstruction(this.d.board, by, id, "escalate");
     if (instruction && (why !== "by hand" || reason !== "manual")) throw new PreEffectToolRefusal(`escalation does not match the instruction. Check ahub task show ${instruction.taskId} before issuing a new instruction`);
     let task = this.need(id, false, preEffect);
+    if (!instruction) requirePersonOwnerDecision(task, by, { owner: null });
     const held = activeReviewStop(task);
     if (!OPEN.includes(task.state) && !(held && task.state === "in_review")) return this.need(id, true, preEffect);
     if (held) {
@@ -8520,6 +8517,7 @@ export class Tasks {
     queueAssignment?.current();
     const task = this.need(id, role === "owner", preEffect);
     this.checkFlowRevision(task, expectedFlowRevision, preEffect);
+    if (role === "owner" && !instruction) requirePersonOwnerDecision(task, by, { owner: peer, reserved: peer });
     if (role === "reviewer" && peer === AREV_REVIEWER) return this.retryArev(task, by, preEffect, expectedFlowRevision);
     // #1176: routing hands a person-run leg to nobody, so naming an owner would only be a silent no-op plus a stall report. Refused for the conductor and planner (they are agents) and for the person alike: the person clears the mark first.
     if (role === "owner" && task.needsPerson) throw new (preEffect ? PreEffectToolRefusal : Error)(`task #${task.id} is a person-run leg: no agent is named its owner. Clear the mark first (ahub backlog plan ${task.id} <revision> '{"needsPerson":false}' <reason>), then assign it`);

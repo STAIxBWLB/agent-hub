@@ -14,6 +14,7 @@ paths:
   - src/hub/tasks.ts
   - src/hub/tasks-audit.ts
   - src/hub/tasks-backlog.ts
+  - src/hub/tasks-cancel.ts
   - src/hub/tasks-experiment.ts
   - src/hub/tasks-handoff.ts
   - src/hub/tasks-release.ts
@@ -207,7 +208,9 @@ Untouched returns may atomically update `reserved` while moving eligible propose
 
 ## Direct task cancellation
 
-The single configured local conductor on the roster can cancel any open public task from its own session after checking the card (#2464). This includes hub proposals, handoffs, started tasks and reviews. The conductor makes the decision. A message cannot authorize it. The conductor rule precedes the planner rule. Private, person-owned, person-run, person-reserved and explicitly person-unassigned cards stay with the person. If the conductor changes the owner or reservation of a protected card, history preserves the cancellation restriction until the person makes a new owner or reservation decision. The conductor can still cancel after unassigning ordinary work.
+The single configured local conductor on the roster can cancel any open public task from its own session after checking the card (#2464). This includes hub proposals, handoffs, started tasks and reviews. The conductor makes the decision. A message cannot authorize it. The conductor rule precedes the planner rule. Private cards and cards that currently name the person as owner or reserved owner, or have `needsPerson` set, require the person to cancel. The conductor cannot independently remove or replace the person as owner or reserved owner. The board checks this before assignment, unassignment, escalation, reservation changes, pull and undo. The person and a validated exact assignment instruction retain their authority. Reviewer changes are unaffected.
+
+Cancellation uses current state only. A past unassignment, an agent reservation, a cleared person-run mark or a planner or automatic pull of a task filed by the person leaves no cancellation restriction. Routing still uses assignment history.
 
 `Tasks.cancel` checks identity, eligibility, recovery and shutdown holds, and the flow revision again after privacy screening. Historical starts or work evidence require the current revision. An owner's budget pause or delivery hold remains in force. The board records the actor, reason, optional replacement and checked revision, then notifies the owner and reviewer. The reply reports retained refs, PR, all registered worktrees, possible running owner and blocked public dependents. Direct cancellation never removes a worktree, closes a PR, stops a native turn or releases dependent work. The separate instructed form retains its own receipt and restrictions.
 

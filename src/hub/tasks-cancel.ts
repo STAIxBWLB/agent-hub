@@ -1,22 +1,22 @@
-import { isClosedTaskState, taskHasStarted, taskHasWorkEvidence, type Task, type HistoryEntry } from "./board-types.ts";
-import { USER } from "./envelope.ts";
+import { isClosedTaskState, taskHasStarted, taskHasWorkEvidence, type Task } from "./board-types.ts";
+import { HUB, USER, type PeerId } from "./envelope.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import type { TasksDeps } from "./tasks-types.ts";
 
-export function hasPersonReservation(task: Task): boolean {
-  const reservation = task.history.findLast(entry => entry.event === "reserved" || entry.planning?.fields.includes("reserved") && !["backlog pulled", "backlog returned"].includes(entry.event)) ?? (task.history[0]?.event === "backlogged" ? task.history[0] : undefined);
-  return !!task.reserved && reservation?.by === USER;
+/** #2464 D3: only the current assignment and mark matter. Tasks checks privacy separately. */
+export function personCancellation(task: Pick<Task, "owner" | "reserved" | "needsPerson">): string | undefined {
+  if (task.owner === USER) return "person-owned";
+  if (task.reserved === USER) return "person-reserved";
+  if (task.needsPerson) return "person-run";
 }
 
-/** Routing can resume after a conductor assignment. Cancellation requires a new person decision. */
-export function personCancellation(task: Task): HistoryEntry["cancellationHold"] {
-  if (task.owner === USER) return "person-owned";
-  if (task.reserved === USER || hasPersonReservation(task)) return "person-reserved";
-  if (task.needsPerson) return "person-run";
-  const decision = task.history.findLast(h => h.cancellationHold || (h.by === USER &&
-    (["assigned", "reassigned", "escalated", "reserved", "unassigned", "backlog pulled"].includes(h.event)
-      || h.planning?.fields.includes("reserved"))));
-  return decision?.event === "unassigned" && decision.by === USER ? "person-unassigned" : decision?.cancellationHold;
+/** D3a: do not let an agent remove the person's assignment to make a card cancellable. */
+export function requirePersonOwnerDecision(task: Task, by: PeerId, patch: Partial<Pick<Task, "owner" | "reserved">>): void {
+  if (by === USER || by === HUB) return;
+  if ((task.owner === USER && "owner" in patch && patch.owner !== USER)
+    || (task.reserved === USER && "reserved" in patch && patch.reserved !== USER)) {
+    throw new PreEffectToolRefusal(`task #${task.id} belongs to the person. Ask the person to change the owner or reservation after checking ahub task show ${task.id}`);
+  }
 }
 
 /** A first offer is not execution. Declining or returning work never erases its earlier evidence. */

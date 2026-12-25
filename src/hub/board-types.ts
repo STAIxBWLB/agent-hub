@@ -350,8 +350,6 @@ export interface HistoryEntry extends ReviewHistory {
   decline?: DeclineRecord;
   /** Host-observed explicit conductor assignment/removal, retained independently of later role changes. */
   conductorManual?: true;
-  /** Cancellation protection carried across an agent's owner or reservation change (#2464). */
-  cancellationHold?: "person-owned" | "person-reserved" | "person-run" | "person-unassigned";
   /** On a hand-over: the new owner's split profile then (#109); absent when it was unknown. */
   profile?: string;
   /** Structured cause recorded at the operation source, never inferred from note text. */
