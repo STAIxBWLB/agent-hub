@@ -150,13 +150,27 @@ test("#2545 a same-head quality result is visible only after the staged PR ident
     return { files: 1, added: 1, removed: 0, unread: 0, quality: { state: "unknown" } };
   });
   const staged: Task = { ...task, sdlc: { repo: "owner/repo", pr: 42, stage: "review" } };
-  await lean.prepare(staged, root, packet);
+  const current = await lean.prepare(staged, root, packet);
   await Promise.resolve();
   expect(calls).toBe(1);
   expect(lean.quality(staged, root, packet)).toBeUndefined();
   state.stored = { ...staged, updated: 3, state: "in_review" };
+  expect(current()).toBe(true);
+  expect(lean.lookup(state.stored, root, packet).state).toBe("known");
   expect(lean.quality(staged, root, packet)?.added).toBe(1);
   state.stored = { ...state.stored, sdlc: { ...staged.sdlc!, pr: 43 } };
   expect(lean.quality(staged, root, packet)).toBeUndefined();
   expect(lean.quality(state.stored, root, packet)).toBeUndefined();
+  expect(current()).toBe(false);
+  expect(lean.lookup(staged, root, packet).state).toBe("unknown");
+});
+
+test("#2545 storing a different repository for the same PR number revokes the prepared symbols", async () => {
+  const { state, lean, task, observations } = fixture(head);
+  const staged: Task = { ...task, sdlc: { repo: "owner/repo", pr: 42, stage: "review" } };
+  const current = await lean.prepare(staged, root, packet);
+  expect(observations.size).toBe(1);
+  state.stored = { ...staged, updated: 3, state: "in_review", sdlc: { ...staged.sdlc!, repo: "other/repo" } };
+  expect(current()).toBe(false);
+  expect(observations.size).toBe(0);
 });

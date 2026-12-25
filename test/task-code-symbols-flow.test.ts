@@ -194,7 +194,7 @@ test("symbol overlap projection excludes pii markers even when routing locality 
  }
 });
 
-async function filing(linked: boolean, storedHead: boolean, duringRead?: (board: Board, task: Task) => void) {
+async function filing(linked: boolean, storedHead: boolean, duringRead?: (board: Board, task: Task) => void, afterPrepare?: (board: Board, task: Task) => void) {
   const calls: string[] = [], targets: unknown[] = [];
   const repo = "owner/repo", pr = 42;
   const packet = brief();
@@ -213,6 +213,7 @@ async function filing(linked: boolean, storedHead: boolean, duringRead?: (board:
       const target = f.tasks.reviewTarget(staged);
       targets.push(target);
       if (target && target !== "default") await lean.prepare(staged, f.cwd, packet);
+      afterPrepare?.(f.board, staged);
     },
     reviewBrief: (current, staged): ReviewBrief => ({
       ...withCodeSymbols(packet, lean.lookup(current, f.cwd, packet, staged), [], () => true),
@@ -269,3 +270,16 @@ for (const [change, patch] of Object.entries({
     expect(f.tasks.reviewTarget({ ...f.task, sdlc: { repo: "owner/repo", pr: 42, stage: "review" } }, HEAD)).toBeNull();
   });
 }
+
+test("#2545 a refused done cannot expose staged evidence on the unlinked row", async () => {
+  const f = await filing(false, true, undefined, (board, staged) => {
+    board.update(staged.id, "user", "reassigned", { owner: "kimi" });
+  });
+  await expect(f.done()).rejects.toThrow("changed during review admission");
+  const stored = f.board.get(f.task.id)!;
+  expect(stored.sdlc?.pr).toBeUndefined();
+  expect(stored.codeSymbols).toBeUndefined();
+  expect(f.tasks.reviewTarget(stored)).toBeUndefined();
+  expect(f.tasks.briefText(stored)).not.toContain("observed (fn");
+  expect(f.tasks.briefText(stored)).not.toContain("quality 1 regression");
+});

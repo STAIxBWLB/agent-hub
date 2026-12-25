@@ -69,7 +69,8 @@ export class LeanReview {
         if (now?.key !== key || !LeanReview.sameAcceptance(acceptance, now.acceptance) || !now.provider || deltaRangeKey(now.provider, root, this.host.policy()) !== range) return false;
         // During a background read the admitted done may have replaced the previous board head with the staged one.
         // A first PR link can be staged even when the commit was already on the board.
-        const pendingLink = task.sdlc?.pr && !stored.sdlc?.pr && !now.stored.sdlc?.pr;
+        const pendingLink = task.sdlc?.pr && !stored.sdlc?.pr && !now.stored.sdlc?.pr
+          && (!now.stored.sdlc?.repo || now.stored.sdlc.repo === task.sdlc.repo) && now.acceptance === acceptance;
         return now.stored.refs.commit === packet.head && !pendingLink ? this.subject(now.stored, root, packet)?.key === key
           : now.stored.updated === stored.updated && now.stored.history.length === stored.history.length && now.stored.refs.commit === stored.refs.commit;
       } catch { return false; }
@@ -116,8 +117,11 @@ export class LeanReview {
             && now.stored.state === stored.state && now.stored.refs.commit === stored.refs.commit) return true;
           // The admitted done this read was prepared for replaces the previous board head with the staged one (and writes its own history and state): that is the same subject, not a stale read.
           // The done may also be the task's first acceptance (an implicit accept), which adds its own history entry and state change even when the commit did not move.
+          // A first PR link can also be the only identity change. Require the full submitted key after the write.
+          const firstLink = !stored.sdlc?.pr && task.sdlc?.pr;
           if (now?.key === key && LeanReview.sameAcceptance(acceptance, now.acceptance) && now.stored.refs.commit === brief.head
-            && (stored.refs.commit !== brief.head || now.acceptance !== acceptance) && this.subject(now.stored, root, brief)?.key === key) return true;
+            && (stored.refs.commit !== brief.head || now.acceptance !== acceptance || firstLink)
+            && this.subject(now.stored, root, brief)?.key === key) return true;
         } catch { /* unavailable */ }
         revoked = true;
         this.host.observations.delete(key);
