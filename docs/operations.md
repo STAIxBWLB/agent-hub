@@ -752,7 +752,7 @@ let an agent write, and every other key keeps both forms the person's. The table
 | `ahub models status [--json] [--color=...]` | Allowed | reads local model state; `setup\|start\|stop` stay Console |
 | `ahub recovery status [<op-id>] [--json]` | Allowed | reads a preflight operation; the bare interactive screen and `reattach` stay Console |
 | `ahub upgrade ... --dry-run` (no `--yes`) | Allowed | reviews the upgrade plan and applies nothing; apply is a separate person or conductor operation |
-| `ahub restart --dry-run [--json]` (no `--yes`) | Allowed | reviews the restart plan and applies nothing |
+| `ahub restart --dry-run [--json]` (no `--yes`) | Allowed | reviews the restart plan and applies nothing; the compiled CLI accepts exactly these two forms for a matching npm runtime |
 | `ahub task cancel\|label\|role <id> ...` | Allowed | the daemon decides per task (#933): `label` and `role` only on a task the caller owns, `role` not while it is in review, and `cancel` by the `hub_task_cancel` rule (the configured conductor on eligible open tasks or the effective planner on its own untouched proposals) |
 | `ahub deliverables [--task <id>] [--approved] [--check] [--json]` | Allowed | only the rows `hub_task_show` would show the caller, through the same public screening (#933) |
 | `ahub room list [--json]`, `ahub room status [<name>] [--json]` | Allowed | room metadata only; every other `room` form, the inbox included, stays Console |
@@ -2628,7 +2628,7 @@ fallback. The person's recovery path still applies its usual checks.
 project directory.
 
 ```sh
-bun x --package @staix/agent-hub@0.71.0 ahub upgrade --to 0.71.0
+bun x --package @staix/agent-hub@0.72.0 ahub upgrade --to 0.72.0
 ```
 
 From 0.71.0, the Suite executable runs `ahub upgrade`
@@ -2636,6 +2636,9 @@ through Bun and the matching npm package in its own version directory.
 A stopped project's selection changes only after confirmation and the
 project stays stopped. For a package runtime matching the CLI version,
 `ahub restart` uses the same coordinator from a person's terminal.
+From 0.72.0, an agent shell can run exactly `ahub restart --dry-run` or
+`ahub restart --dry-run --json` through it. For any other form the compiled CLI
+prints the command for the person to run.
 A recorded executable still requires the digest check above. If Bun or
 the matching package is missing, install Bun and use the npm command
 printed by the CLI. A standalone download has no Suite coordinator.
@@ -2669,8 +2672,8 @@ Use the program with the matching installed npm package through Bun's
 
 | Target | Archive example | Checksum example |
 | --- | --- | --- |
-| macOS arm64 | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz.sha256` |
-| Linux x64 | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+| macOS arm64 | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
 
 The checksum file has one line containing the lowercase SHA-256 of the exact
 archive bytes, two spaces, the archive basename, and a final newline. Verify it
@@ -4969,14 +4972,22 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.71.0 | 2026-12-25 |
+| 17 | v0.26.0 | 2026-11-01 | v0.72.0 | 2026-12-26 |
 
-Through 2026-12-25, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-26, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.71.x, N-1 is 0.70.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.72.x, N-1 is 0.71.0,
+the latest published patch of 0.71.x. Both declare `@staix/agent-mem`
+`>=0.67.0 <1.0.0` and the fixture pins 0.67.0. Both use protocol 17 with
+descriptor floor 16, the same board schema and the same MCP tool names. The new
+daemon accepts a conductor's direct cancellation of another agent's open public
+task and an agent's profile check of its own hub. 0.71.0 refuses both after a
+rollback. See the [upgrade notes](quickstart.md#upgrading-to-0720).
+
+For 0.71.x, N-1 is 0.70.0,
 the latest published patch of 0.70.x. 0.71.x declares `@staix/agent-mem`
 `>=0.67.0 <1.0.0`. 0.70.x declares `>=0.54.0 <1.0.0` and its fixture pins
 0.54.0. Both use protocol 17 with descriptor floor 16, the same board schema and
