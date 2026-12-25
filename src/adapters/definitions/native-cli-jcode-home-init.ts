@@ -64,7 +64,7 @@ export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle
   return { applicable: true, plan, lines, diagnostics };
 }
 
-/** Set `jcode_home` in the untracked local config, keeping every other byte. Refuses a tracked or unreadable file. */
+/** Setting `jcode_home` preserves unrelated bytes. Removing it on rollback reserializes the other settings. Refuses a tracked or unreadable file. */
 export function writeJcodeHomeConfig(cwd: string, home: string | undefined, expected?: string): void {
   const file = join(cwd, ".agenthub", "config.local.json");
   const refusal = configRefusal(cwd, "config.local.json");

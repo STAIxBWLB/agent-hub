@@ -132,6 +132,40 @@ test("#2293 the idle switch waits for a turn and delivers work queued during sto
   expect(f.rows().filter(r => r.kind === "serve").map(r => r.home)).toEqual([f.own, f.target]);
 });
 
+test("#2293 pending TUI start keeps the owner through the first saved session", async () => {
+  const f = await fixture({ tui: true });
+  expect((await f.client.request({ t: "start", peer: "jcode", args: { mode: "tui" } }, 10000)).ok).toBe(true);
+  writeFileSync(f.login, "");
+  await f.setup(); // setup can finish before the first native_tui_launch poll
+  expect((await f.status()).jcodeHomeReason).toBe("waiting for idle");
+  const request = { t: "native_tui_launch", peer: "jcode" } as const;
+  const first = await f.client.request(request);
+  expect(first.state).toBe("waiting");
+  f.send("save session");
+  await until(() => existsSync(join(f.own, "sessions/jcode-s1.json")) && f.daemon.bus.stateOf("jcode") === "idle");
+  const ready = await f.client.request({ ...request, binding: first.binding });
+  expect(ready.state).toBe("ready");
+  expect(ready.binding).toEqual(first.binding);
+  expect(f.rows().some(r => r.kind === "term")).toBe(false);
+});
+
+test("#2293 pending TUI polls protect an existing owner until the last waiting console closes", async () => {
+  const f = await fixture();
+  expect((await f.start()).ok).toBe(true);
+  const clients = await Promise.all([1, 2].map(() => ControlClient.connect(f.stateDir, { role: "console" })));
+  for (const client of clients) {
+    cleanups.push(() => client.close());
+    expect((await client.request({ t: "native_tui_launch", peer: "jcode" })).state).toBe("waiting");
+  }
+  clients[0]!.close();
+  writeFileSync(f.login, "");
+  await f.setup();
+  expect((await f.status()).jcodeHomeReason).toBe("waiting for idle");
+  expect(f.rows().some(r => r.kind === "term")).toBe(false);
+  clients[1]!.close();
+  await until(() => f.rows().some(r => r.kind === "serve" && r.home === f.target), f.trace);
+});
+
 test("#2293 a served TUI waits for the next independent launch", async () => {
   const f = await fixture({ tui: true });
   expect((await f.start()).ok).toBe(true);
@@ -416,7 +450,7 @@ test("#2293 T5 login follows launch, command and saved defaults in order", async
     expect(await check("kimi", name), name).toBe("login needed");
     expect(await check(id, "private-profile", ["-p", name]), name).toBe("ready");
   }
-  for (const flags of [["-p", "claude"], ["--provider", "claude"], ["--provider=claude"]]) {
+  for (const flags of [["-p", "claude"], ["-pclaude"], ["-p=claude"], ["--provider", "claude"], ["--provider=claude"]]) {
     expect(await check("claude", "private-profile", flags)).toBe("ready");
     expect(await check("anthropic-api", "private-profile", flags)).toBe("login needed");
     expect(await check("openai", "private-profile", flags)).toBe("login needed");

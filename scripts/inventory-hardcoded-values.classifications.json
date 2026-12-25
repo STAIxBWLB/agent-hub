@@ -898,6 +898,7 @@
   "src/cli/commands/host.ts:attempt:inline:attempt=0#0": "contract",
   "src/cli/commands/host.ts:run:inline:Bun.sleep=250#0": "operational",
   "src/cli/commands/host.ts:run:inline:attempt < 20=20#0": "operational",
+  "src/cli/commands/init.ts:reason:inline:response.error.slice=1024#0": "safety floor",
   "src/cli/commands/instruction-hook.ts:run:inline:size > 1024 * 1024=1024 * 1024#0": "safety floor",
   "src/cli/commands/lineage.ts:run:inline:terminalText(result.error ?? lineage request refused).replace(/[\\r\\n]+/g, ).slice=512#0": "safety floor",
   "src/cli/commands/model.ts:run:inline:values.length > 512=512#0": "safety floor",

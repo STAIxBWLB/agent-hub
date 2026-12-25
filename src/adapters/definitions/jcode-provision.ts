@@ -133,6 +133,7 @@ function requiredLogin(config: HubConfig, launch: LoginOptions, saved?: string):
       if (arg === "--") break;
       if (arg === "--provider-profile" || arg.startsWith("--provider-profile=")) return null;
       if (arg === "-p" || arg === "--provider") name = args[++i] ?? "";
+      else if (arg.startsWith("-p")) name = arg.slice(2).replace(/^=/, "");
       else if (arg.startsWith("--provider=")) name = arg.slice("--provider=".length);
     }
   }

@@ -148,7 +148,7 @@ export function createJcodeHomeSwitch(host: SwitchHost) {
     const idle = () => {
       if (!pending || waiting || host.stopping() || cancelOptOut()) return false;
       if (owner.nativeFrontendAttached) { report("terminal attached"); return false; }
-      if (host.unavailable(peer) || host.changing(peer) || stops.has(peer) || launches.get(peer) !== owner
+      if (owner.waitingForTui || host.unavailable(peer) || host.changing(peer) || stops.has(peer) || launches.get(peer) !== owner
         || bus.peers.get(peer) !== owner || bus.stateOf(peer) !== "idle" || bus.hasInFlight(peer)) {
         report("waiting for idle"); schedule(); return false;
       }

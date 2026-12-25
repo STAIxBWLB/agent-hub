@@ -252,6 +252,21 @@ export class JcodePeer extends AcpPeer {
   private stopPromise: Promise<void> | undefined;
   /** #1085: a ready TUI launch was served for this owned launch, so the person is on the way to its TUI. */
   private tuiServed = false;
+  // Waiting is tied to the console connection. A served terminal, in
+  // contrast, outlives the control socket and stays attached for this launch.
+  private readonly tuiWaiters = new Set<{ readonly closed?: boolean }>();
+
+  trackTuiWait(client: { readonly closed?: boolean }, waiting: boolean): void {
+    for (const waiter of this.tuiWaiters) if (waiter.closed) this.tuiWaiters.delete(waiter);
+    if (waiting && !client.closed && !this.tuiServed) this.tuiWaiters.add(client);
+    else this.tuiWaiters.delete(client);
+  }
+
+  get waitingForTui(): boolean {
+    for (const client of this.tuiWaiters) if (!client.closed) return true;
+    this.tuiWaiters.clear();
+    return false;
+  }
 
   constructor(private readonly jcode: JcodeOptions, activityKinds?: ActivityTable) {
     if (!isAbsolute(jcode.home)) throw new Error("jcode_home must be an absolute native data path");
@@ -405,6 +420,7 @@ export class JcodePeer extends AcpPeer {
     try { saved = savedSession(this.jcode.home, sessionId); } catch { throw new JcodeTuiRefusal("session_proof_refused"); }
     if (!saved) return { state: "waiting", binding };
     this.tuiServed = true;
+    this.tuiWaiters.clear();
     const [cmd, ...args] = jcodeTuiCommand(this.jcode.command, this.socket, sessionId, this.jcode.launchModel, this.jcode.providerProfile, this.jcode.provider);
     // The TUI is the person's own client of this peer's server. The shared project MCP entry names no peer (#685), so every launch
     // path supplies its own id: the base Jcode's too, or its MCP child would fall back to the channel default.

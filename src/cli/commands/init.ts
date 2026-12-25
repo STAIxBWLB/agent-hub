@@ -141,8 +141,11 @@ export async function run(context: CommandContext) {
           const hub = await context.connect();
           try {
             const response = await hub.request({ t: "jcode_home_init" }, 60_000);
-            if (!response.ok) warn("Jcode home setup unavailable. Check ahub status.");
-            else if (response.reason) {
+            if (!response.ok) {
+              const reason = typeof response.error === "string" ? response.error.slice(0, 1024) : "setup refused";
+              warn(terminalText(`Jcode home: ${reason}. Check ahub status before retrying ahub init.`));
+              process.exitCode = 1;
+            } else if (response.reason) {
               const notice = homeNotice(response.reason, cwd, home);
               warn(terminalText(`Jcode home: ${notice.reason}. ${notice.command}`));
             }
