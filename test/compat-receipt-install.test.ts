@@ -224,3 +224,71 @@ for (const method of ["npm-exact", "github-release-asset-checksum"]) {
     expect((await readdir(context.root)).sort()).toEqual(["cwd", "home", "prefix"]);
   });
 }
+
+for (const [status, headers, errorClass, expected] of [
+  [403, {}, "http-4xx", 1],
+  [403, { "x-ratelimit-remaining": "0" }, "rate-limit", 1],
+  [429, { "retry-after": "60" }, "rate-limit", 1],
+  [404, {}, "http-4xx", 1],
+  [503, {}, "http-5xx", 3],
+  [0, {}, "network", 3],
+] as const) test(`#2466 release ${status} reports ${errorClass} after ${expected} requests`, async () => {
+  const { context, releaseEntry } = await releaseFixture(archive("jcode"));
+  let calls = 0;
+  await expect(installCompatArtifact(context, releaseEntry, async (_, options) => {
+    calls++;
+    expect(options?.credentials).toBe("omit");
+    if (!status) throw new TypeError("private");
+    return new Response("private", { status, headers });
+  })).rejects.toMatchObject({ message: "install-unavailable", diagnostic: { phase: "install", errorClass } });
+  expect(calls).toBe(expected);
+});
+
+for (const status of [503, 403, 0]) test(`#2466 retry a transient ${status} once then verify the release`, async () => {
+  const { context, releaseEntry, fetcher } = await releaseFixture(archive("jcode"));
+  let calls = 0;
+  const result = await installCompatArtifact(context, releaseEntry, async (...args) => {
+    if (++calls > 1) return fetcher(...args);
+    if (!status) throw new TypeError("private");
+    return new Response(null, { status, headers: { "retry-after": "0" } });
+  });
+  expect(result.command).toEqual([join(context.prefix, "jcode")]);
+  expect(calls).toBe(4);
+}, RECEIPT_OUTPUT_MS);
+
+for (const [errorClass, expected] of [["missing-asset", 1], ["digest-mismatch", 2], ["checksum-mismatch", 3], ["extraction", 3]] as const) {
+  test(`#2466 never retry ${errorClass}`, async () => {
+    const { context, releaseEntry, fetcher } = await releaseFixture(archive("jcode"));
+    let calls = 0;
+    context.run = async () => ({ ...ok, exitCode: 1 });
+    await expect(installCompatArtifact(context, releaseEntry, async (...args) => {
+      calls++;
+      if (errorClass === "missing-asset") return Response.json({ tag_name: "v" + context.version, assets: [] });
+      if (calls === expected && errorClass !== "extraction") return new Response("wrong");
+      return fetcher(...args);
+    })).rejects.toMatchObject({ causeCode: "integrity", diagnostic: { phase: "install", errorClass } });
+    expect(calls).toBe(expected);
+  });
+}
+
+test("#2466 install timeout interrupts a short rate limit wait", async () => {
+  const { context, releaseEntry } = await releaseFixture(archive("jcode"));
+  context.limits.installMs = 100;
+  let calls = 0;
+  await expect(installCompatArtifact(context, releaseEntry, async () => {
+    calls++;
+    return new Response(null, { status: 429, headers: { "retry-after": "1" } });
+  })).rejects.toMatchObject({ causeCode: "timeout" });
+  expect(calls).toBe(1);
+});
+
+test("#2466 retry only the interrupted checksum download and keep the verified archive", async () => {
+  const { context, releaseEntry, fetcher } = await releaseFixture(archive("jcode"));
+  const requests: string[] = [];
+  await installCompatArtifact(context, releaseEntry, async (...args) => {
+    requests.push(new URL(String(args[0])).pathname);
+    if (requests.length === 3) return new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("private")); } }));
+    return fetcher(...args);
+  });
+  expect(requests).toEqual(["/repos/owner/project/releases/tags/v0.167.0", "/asset", "/sums", "/sums"]);
+}, RECEIPT_OUTPUT_MS);

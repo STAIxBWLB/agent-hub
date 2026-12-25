@@ -226,6 +226,7 @@ const schema: Record<string, Check> = {
   budget: block({ gate: number(0, 1), stale_min: timerMinutes, poll_min: timerMinutes, checkpoint_timeout_s: timerSeconds, kimi_tokens_5h: number(0), wait_max_min: number(0), cross_account_handoff: bool, rotate: block({ mode: words(["off", "shadow", "enforce"]), at_tokens: number(1), after_calls: number(1, Number.MAX_SAFE_INTEGER, true), after_idle_min: number(1, Number.MAX_SAFE_INTEGER / 60_000) }) }),
   context: block({ gate: number(0, 1), stale_min: timerMinutes, max_assignment_used: number(0, 1) }),
   supervision: block({ mode: words(["off", "shadow", "advisory"]) }),
+  compat_local: block({ enabled: bool }),
   edit_governance: block({ arm: words(["baseline", "route_guard", "occ_guard", "combined_guard"]) }),
   // #2118: roadmap.spec_ack_since is validated by the same owner that reads it, so a reload accepts exactly what roadmapConfig accepts.
   roadmap: block({ github_mirror: bool, github_write: words(["off", "conductor"]), spec_ack_since: value => { roadmapConfig({ spec_ack_since: value }); } }),
@@ -307,7 +308,7 @@ const restart: Record<string, string> = {
   profile: "Session tool schemas and profile contracts are bound at startup", profile_overrides: "Session tool schemas and profile contracts are bound at startup",
   text_projection: "Converter and cache ownership are bound at startup", corpus: "The corpus index is bound to its roots at startup", roadmap: "GitHub mirror authority is bound at startup", terminal: "Terminal provider is supplied by the daemon lifecycle", bench: "Benchmark execution environment is selected before work starts", host: "The process a project runs in is chosen when it starts",
 };
-const live = new Set(["instructed", "visuals", "action_policy", "permission", "roster", "roles", "planner", "conductor", "protect_instruction_files", "task_sweep", "capabilities", "invocation", "research", "snapshots", "worktrees", "tasks.wip_limits", "tasks.wip_default", "tasks.escalate_after", "tasks.auto_pull", "tasks.auto_pull_unreserved", "tasks.queue_backpressure", "schedules", "approvals.notify", "questions", "pet", "specs", "supervision", "edit_governance"]);
+const live = new Set(["instructed", "visuals", "action_policy", "permission", "roster", "roles", "planner", "conductor", "protect_instruction_files", "task_sweep", "capabilities", "invocation", "research", "snapshots", "worktrees", "tasks.wip_limits", "tasks.wip_default", "tasks.escalate_after", "tasks.auto_pull", "tasks.auto_pull_unreserved", "tasks.queue_backpressure", "schedules", "approvals.notify", "questions", "pet", "specs", "supervision", "compat_local", "edit_governance"]);
 const nextMemory = new Set(["memory.inject_tokens", "memory.brief_items", "memory.suggest_edges", "memory.preface_unused_after"]);
 /** Closed top-level schema; leaf overrides retain the existing session/runtime boundaries. */
 export function configApply(key: string, scopes: readonly ConfigIdentityScope[] = []): ApplyRule {
