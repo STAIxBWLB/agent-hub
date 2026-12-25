@@ -61,5 +61,13 @@ for (const peer of ["kimi", "agy"] as const) {
       writeFileSync(file, "");
     }
     expect(snapshot()).toEqual(before);
+    if (peer === "agy") {
+      apply(true, { mcpExecutable: "/old/ahub" });
+      const hooks = files[2]!;
+      writeFileSync(hooks, readFileSync(hooks, "utf8").replaceAll("/old/ahub", "/other/tool"));
+      const mismatched = snapshot();
+      expect(() => apply(true, {})).toThrow("foreign MCP entry");
+      expect(snapshot()).toEqual(mismatched);
+    }
   });
 }
