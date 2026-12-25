@@ -598,7 +598,7 @@ export class Board {
   recordReviewDecision(instruction: string, quote: string, task: Task, by: PeerId, note: string, control?: ReviewControl): Task {
     return this.reviewTransition(() => {
       this.db.query("INSERT INTO review_decisions (instruction, task, quote) VALUES (?, ?, ?)").run(instruction, task.id, quote);
-      return this.update(task.id, by, control ? "review released" : "review decision", {}, note, {}, task.history.length, undefined, undefined, control);
+      return this.update(task.id, by, control && "release" in control ? "review released" : "review decision", {}, note, {}, task.history.length, undefined, undefined, control);
     });
   }
 

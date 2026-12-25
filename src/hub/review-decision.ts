@@ -78,10 +78,14 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   if (record && range.mergeBase !== (subject.mergeBase ?? subject.base)) throw changed("Review merge base changed");
   if (!record && finding) throw changed("Latest review is for a different head");
   const hold = activeReviewStop(task);
-  const control: ReviewControl | undefined = !finding && hold ? { authority: HOST_REVIEW_CONTROL, release: hold, reported: true } : undefined;
+  const priorFinding = finding && task.history.findLast(entry => entry.reviewFindings?.items.some(item => item.id === finding))?.reviewFindings;
+  const control: ReviewControl | undefined = finding
+    ? priorFinding && priorFinding.head === head && priorFinding.items.some(item => item.id === finding && item.disposition === "open")
+      ? { authority: HOST_REVIEW_CONTROL, acceptance: { head, record: latest.id, id: finding, reason } } : undefined
+    : hold ? { authority: HOST_REVIEW_CONTROL, release: hold, reported: true } : undefined;
   if (control) {
     // A refile keeps the first stop. Validate its target and the newest filing, not the first record id.
-    reviewHistory(task, by, "review released", {}, task.history.length, control, {});
+    reviewHistory(task, by, "release" in control ? "review released" : "review decision", {}, task.history.length, control, {});
   }
   // Bind the retry to the same public operands. Neither the quote nor a hash of it leaves the database.
   const instruction = sha256Hex(JSON.stringify([by, id, task.created, repo, pr, head, latest.id, choice, reason, finding]));
@@ -120,6 +124,6 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   const note = `Reported the person's decision for ${repo}#${pr} at ${head}: ${choice}${finding ? " " + finding : ""}`;
   try { board.recordReviewDecision(instruction, quote, task, by, note, control); }
   catch { throw new Error(ledger ? "AREV recorded the decision. Board update failed. Retry the same request to finish it." : "Board update failed. Check the hold before retrying."); }
-  return JSON.stringify({ task: id, repo, pr, head, record, actor: by, choice, finding, reason, ledger, released: !!control,
+  return JSON.stringify({ task: id, repo, pr, head, record, actor: by, choice, finding, reason, ledger, released: !!control && "release" in control,
     next: "Update the spec if needed and check the review gate. This decision grants no approval." });
 }

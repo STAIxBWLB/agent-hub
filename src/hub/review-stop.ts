@@ -29,13 +29,14 @@ export interface ReviewHistory {
   reviewStop?: ReviewStop;
   reviewRelease?: ReviewStop;
   reportedRelease?: true;
+  reportedAcceptance?: string;
   refiledUnderStop?: true;
   escalationWaiting?: EscalationWait;
 }
 
 export const HOST_REVIEW_CONTROL = Symbol("host review control");
 export type ReviewControl = { authority: typeof HOST_REVIEW_CONTROL } & (
-  { stop: ReviewStop } | { release: ReviewStop; reported?: true } | { waiting: EscalationWait } | { resumed: PeerId }
+  { acceptance: { head: string; record: string; id: string; reason: string } } | { stop: ReviewStop } | { release: ReviewStop; reported?: true } | { waiting: EscalationWait } | { resumed: PeerId }
 );
 
 function sameStop(a: ReviewStop, b: ReviewStop): boolean {
@@ -102,7 +103,7 @@ export function waitingEscalation(task: Task): EscalationWait | undefined {
 export function reviewHistory(task: Task, by: PeerId, event: string, patch: Partial<Task>, revision: number | undefined,
   control: ReviewControl | undefined, extra: Partial<HistoryEntry>): ReviewHistory {
   const reserved = ["review stopped", "review released", "escalation waiting", "escalation reasons", "escalation resumed"].includes(event);
-  if (extra.reportedRelease || extra.reviewStop || extra.reviewRelease || extra.refiledUnderStop || extra.escalationWaiting) throw new Error("review history is host-only");
+  if (extra.reportedAcceptance !== undefined || extra.reportedRelease || extra.reviewStop || extra.reviewRelease || extra.refiledUnderStop || extra.escalationWaiting) throw new Error("review history is host-only");
   if (!control && !reserved) {
     if (event === "done" && revision === task.history.length && (by === task.owner || by === USER) && patch.state === "in_review"
       && extra.requestHead && extra.requestHead === patch.refs?.commit && /^[a-f0-9]{40}$/.test(extra.requestHead)) {
@@ -113,7 +114,11 @@ export function reviewHistory(task: Task, by: PeerId, event: string, patch: Part
   }
   if (control?.authority !== HOST_REVIEW_CONTROL || revision !== task.history.length) throw new Error("review control needs host authority and the current task revision");
   const active = activeReviewStop(task);
-  if ("stop" in control) {
+  if ("acceptance" in control) {
+    const { head, record } = control.acceptance;
+    if (event === "review decision" && !Object.keys(patch).length && task.refs.commit === head
+      && /^[a-f0-9]{40}$/.test(head) && /^[a-f0-9]{64}$/.test(record)) return { reportedAcceptance: record };
+  } else if ("stop" in control) {
     const stop = control.stop;
     if (!active && sameTarget(task, stop) && stop.head === (task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead)
       && Number.isSafeInteger(stop.round) && stop.round > 0 && /^[a-f0-9]{40}$/.test(stop.head)

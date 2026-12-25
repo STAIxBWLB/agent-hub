@@ -1,4 +1,7 @@
 // #1830 S2a: the `hub_*` tool dispatch moved out of startDaemon. Every name it read from the daemon's scope is a field of `scope` (src/hub/control/scope.ts).
+import { attestedClaude } from "./conductor-session.ts";
+import { probeSessionGeneration } from "../guidance-probes.ts";
+import { EXECUTION_REFERENCE_LIMITS, executionText } from "../execution-reference.ts";
 import { conductorPeer } from "../conductor.ts";
 import { USER, type PeerId } from "../envelope.ts";
 import { parseGuidanceCreateInput, parseGuidanceIdQuery } from "../guidance-variants.ts";
@@ -76,10 +79,27 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
   }
   if (op === "hub_review_decide") {
     const turn = scope.turns.get(by), adapter = scope.bus.peers.get(by);
+    const client = toolSocket?.data, role = client?.role;
+    const generation = adapter?.sessionGeneration, session = adapter?.nativeSession;
+    const claude = scope.definitionOf(by)?.transport === "claude-channel";
+    const boundSocket = () => {
+      if (!toolSocket || !client || client !== toolSocket.data || client.role !== role || client.closed
+        || client.peer !== by || client.detachedByPerson || client.externalOwner || client.toolsOwner
+        || toolSocket.readyState !== WebSocket.OPEN || !adapter) return false;
+      if (!probeSessionGeneration(generation) || adapter.sessionGeneration !== generation || adapter.nativeSession !== session)
+        throw new PreEffectToolRefusal("Conductor session generation unavailable or changed. Reconnect the current native session and retry hub_review_decide there.");
+      const owner = claude ? scope.claudeLaunchProof.owner(by) : undefined;
+      if (claude && (owner !== adapter || !owner.attached)) return false;
+      if (role === "peer") return claude
+        && client.peerGeneration === generation && adapter.ownsSocket?.(toolSocket) === true;
+      if (role !== "tools") return false;
+      if (!executionText(session, EXECUTION_REFERENCE_LIMITS.id))
+        throw new PreEffectToolRefusal("Conductor shell has no native session binding. Reconnect the current native session and retry hub_review_decide there.");
+      if (!claude) return true;
+      return attestedClaude(scope, by, adapter, client.claudeSessionId) === session;
+    };
     const current = () => {
-      const c = toolSocket?.data;
-      const direct = inProcess ? !!turn && scope.turns.get(by) === turn
-        : c?.role === "tools" && c.peer === by && !c.closed && toolSocket?.readyState === WebSocket.OPEN && !c.externalOwner && !c.toolsOwner;
+      const direct = inProcess ? !!turn && scope.turns.get(by) === turn : boundSocket();
       if (!direct || !adapter || scope.bus.peers.get(by) !== adapter || adapter.state === "offline"
         || !scope.membershipAllowed(by) || conductorPeer(scope.config.roles) !== by || scope.childToolAuthority.getStore()
         || piiTurn || scope.turns.get(by)?.private || scope.contextPii(by) || reviewTurn || scope.reviewObserverHeld(by)

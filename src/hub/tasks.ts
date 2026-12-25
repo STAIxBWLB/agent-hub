@@ -7839,7 +7839,7 @@ export class Tasks {
       const previous = initial.history.findLast(entry => entry.reviewFindings?.items.some(finding => finding.id === item.id));
       const disposition = previous?.reviewFindings?.items.find(finding => finding.id === item.id)?.disposition;
       return previous && (disposition === "false_positive" || disposition === "accepted")
-        ? [{ item, disposition, by: previous.by }] : [];
+        ? [{ item, disposition, by: previous.by, reported: !!previous.reportedAcceptance }] : [];
     });
     const missingReopenReason = settledReopens.filter(entry => !entry.item.reopen_reason);
     const proposedSets = (task: Task) => [...this.reviewFindingSets(task), ...(report ? [report] : [])];
@@ -7853,8 +7853,8 @@ export class Tasks {
         if (parsed.filter(item => item.severity === "nit").length > (this.d.sdlc?.config().maxNits ?? DEFAULT_MAX_NITS)) throw new PreEffectToolRefusal("review nit cap exceeded");
         if (report?.items.length && !report.head && this.d.sdlc?.config().mode === "enforce") throw new PreEffectToolRefusal("a finding report requires a resolvable full reviewed head in enforce");
         if (this.d.sdlc?.config().mode === "enforce" && missingReopenReason.length) {
-          const settled = missingReopenReason.map(({ item, disposition, by }) =>
-            item.id + " (" + disposition + " by " + (by === USER ? "the person" : by) + ")").join(", ");
+          const settled = missingReopenReason.map(({ item, disposition, by, reported }) =>
+            item.id + " (" + disposition + " by " + (reported ? "the person, recorded by " + by : by === USER ? "the person" : by) + ")").join(", ");
           throw new PreEffectToolRefusal(`Settled findings need a reason to reopen: ${settled}. Re-file hub_review with reopen_reason on each finding or omit those findings.`);
         }
         const current = findingsForHead(proposedSets(task), findingHead);
@@ -8003,7 +8003,8 @@ export class Tasks {
       if (!lifecycleOn || !acceptedReopens.length) return;
       const details = pii || withheld || observerExcluded ? String(acceptedReopens.length) + " previously accepted findings"
         : acceptedReopens.map(({ item }) => item.id).join(", ");
-      this.releaseNotice(`task #${task.id}: reopened ${details} after person acceptance`);
+      const recorders = pii || withheld || observerExcluded ? [] : [...new Set(acceptedReopens.filter(entry => entry.reported).map(entry => entry.by))];
+      this.releaseNotice(`task #${task.id}: reopened ${details} after person acceptance${recorders.length ? " recorded by " + recorders.join(", ") : ""}`);
     };
     const result = (saved: Task) => reopenedWithoutReason.length
       ? { ...saved, reopenedWithoutReason } : saved;

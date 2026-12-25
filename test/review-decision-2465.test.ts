@@ -50,7 +50,9 @@ function fixture(count = 1, hold = false) {
   const task = board.update(row.id, "codex", "done", { owner: "codex", reviewer: "claude", state: "in_review", sdlc: { stage: "review", repo: "owner/repo", pr: 7, head } });
   const latest = readLedger(dir).findLast(e => e.type === "record");
   const control = hold ? stopDecision(task, { ...roundSignal(readLedger(dir), 7, 5), stop: true, record: latest?.id }) : undefined;
-  board.update(1, "claude", "changes_requested", { state: "changes_requested" }, "check", {}, task.history.length, undefined, undefined, control);
+  board.update(1, "claude", "changes_requested", { state: "changes_requested" }, "check", {
+    reviewFindings: { head, items: [{ id: "bugs:missing-parser-case-" + count, pass: "bugs", severity: "important", disposition: "open" }] },
+  }, task.history.length, undefined, undefined, control);
   const live = { headRefOid: head, baseRefOid: base, state: "OPEN", number: 7 };
   const state = { reads: 0, code: 0, private: false, roster: true, during: () => {} };
   const bus = new Bus({ batchMs: 0, rostered: () => state.roster });
@@ -182,7 +184,8 @@ test("#2465 only the current direct conductor transport reaches the decision wri
   const scope = {
     startupSpecPending: no, reviewObserverHeld: no, reviewObserverInput: no, contextPii: no, recoveryActive: no,
     config: { roles: { codex: ["conductor"] } }, turns: new Map(), membershipAllowed: () => true,
-    bus: { peers: new Map([["codex", { state: "idle" }]]), lastDeliveredTo: () => [] },
+    definitionOf: () => ({ transport: "codex" }),
+    bus: { peers: new Map([["codex", { state: "idle", sessionGeneration: 1, nativeSession: "thread" }]]), lastDeliveredTo: () => [] },
     childToolAuthority: { getStore: () => delegated },
     tasks: { reviewDecide: () => { writes++; return "recorded"; } },
   } as unknown as Parameters<typeof taskOpBody>[0];
@@ -311,4 +314,80 @@ test("#2465 core refusal gives its reason and remedy without the private quote",
   expect(error).toContain("Refresh the review snapshot");
   expect(error).not.toContain(quote);
   expect(readLedger(f.dir)).toEqual(before);
+});
+
+async function channelFixture() {
+  const f = fixture(5, true);
+  const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
+  const no = () => false;
+  const data = { role: "peer", peer: "codex", closed: false, peerGeneration: "current", detachedByPerson: false, standbyId: "", claudeSessionId: "native" };
+  const socket = { data, readyState: WebSocket.OPEN } as unknown as Parameters<typeof taskOpBody>[6];
+  const owner = { state: "idle", attached: true, nativeSession: "native", sessionGeneration: "current", managedLaunchId: "launch",
+    ownsSocket: (s: unknown) => s === socket && !data.standbyId };
+  const peers = new Map([["codex", owner]]);
+  const scope = {
+    startupSpecPending: no, reviewObserverHeld: no, reviewObserverInput: no, contextPii: no, recoveryActive: no,
+    config: { roles: { codex: ["conductor"] } }, turns: new Map(), membershipAllowed: () => true,
+    bus: { peers, lastDeliveredTo: () => [] }, childToolAuthority: { getStore: no }, tasks: f.tasks,
+    definitionOf: () => ({ transport: "claude-channel" }),
+    claudeLaunchProof: { owner: () => peers.get("codex"), attestedSession: (_: string, launch: string, id: string) =>
+      launch === "launch" && id === "native" ? id : undefined },
+  } as unknown as Parameters<typeof taskOpBody>[0];
+  return { ...f, data, owner, peers, run: () => taskOpBody(scope, "codex", "hub_review_decide", decision, false, false, socket) };
+}
+
+test("#2465 only the attached owner channel settles both holds", async () => {
+  const f = await channelFixture();
+  f.owner.attached = false;
+  await expect(f.run()).rejects.toThrow();
+  f.owner.attached = true;
+  f.data.detachedByPerson = true;
+  await expect(f.run()).rejects.toThrow();
+  f.data.detachedByPerson = false; f.data.standbyId = "other";
+  await expect(f.run()).rejects.toThrow();
+  f.data.standbyId = ""; f.data.peerGeneration = "old";
+  await expect(f.run()).rejects.toThrow();
+  expect(f.state.reads).toBe(0);
+  f.data.peerGeneration = "current";
+  expect(JSON.parse(await f.run())).toMatchObject({ ledger: true, released: true });
+  expect(activeReviewStop(f.row())).toBeUndefined();
+  expect(roundSignal(readLedger(f.dir), 7, 5).latched).toBe(false);
+}, 60000);
+
+test("#2465 tools session must be attested even when another shell names the same peer", async () => {
+  const f = await channelFixture(), before = readLedger(f.dir);
+  f.data.role = "tools"; f.data.claudeSessionId = "other";
+  await expect(f.run()).rejects.toThrow();
+  expect(f.state.reads).toBe(0);
+  expect(readLedger(f.dir)).toEqual(before);
+  f.data.claudeSessionId = "native";
+  f.state.during = () => { f.owner.managedLaunchId = "replaced"; };
+  await expect(f.run()).rejects.toThrow();
+  expect(readLedger(f.dir)).toEqual(before);
+  f.state.during = () => {};
+  f.owner.managedLaunchId = "launch";
+  expect(JSON.parse(await f.run())).toMatchObject({ ledger: true, released: true });
+}, 60000);
+
+test("#2465 owner replacement or generation change during discovery cannot settle either hold", async () => {
+  const f = await channelFixture(), before = readLedger(f.dir);
+  f.state.during = () => { if (f.state.reads === 2) f.peers.set("codex", { ...f.owner }); };
+  await expect(f.run()).rejects.toThrow();
+  expect(f.state.reads).toBe(2);
+  f.peers.set("codex", f.owner);
+  f.data.role = "tools";
+  f.state.during = () => { f.owner.sessionGeneration = "next"; };
+  await expect(f.run()).rejects.toThrow();
+  expect(readLedger(f.dir)).toEqual(before);
+  expect(activeReviewStop(f.row())).toBeDefined();
+}, 60000);
+
+test("#2465 accepted board finding keeps its record, head and actual recorder", async () => {
+  const f = fixture(), finding = "bugs:missing-parser-case-1";
+  const record = readLedger(f.dir).findLast(e => e.type === "record")!;
+  const answer = JSON.parse(await f.decide({ ...decision, choice: "accepted", finding }));
+  expect(answer.record).toBe(record.id);
+  expect(f.row().history.at(-1)).toMatchObject({ by: "codex", reportedAcceptance: record.id,
+    reviewFindings: { head: f.head, items: [{ id: finding, disposition: "accepted", rationale: reason }] } });
+  expect(f.row().state).toBe("changes_requested");
 });

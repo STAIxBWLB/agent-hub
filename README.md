@@ -286,7 +286,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
 
 ## Upgrading
 
-Background: on 2026-12-07 the hub pinned agent-review 0.20.1 (contract 1.1.0) while the installed arev 0.21.0 (contract 1.2.0) wrote to the same ledger. The hub now declares agent-review as `>=0.25.0 <1.0.0` and loads its core only at a supported contract major (#2024).
+Background: on 2026-12-07 the hub pinned agent-review 0.20.1 (contract 1.1.0) while the installed arev 0.21.0 (contract 1.2.0) wrote to the same ledger. The hub now declares agent-review as `>=0.37.0 <1.0.0` and loads its core only at a supported contract major (#2024).
 
 Run `ahub upgrade` in a project while its hub is running (`--project` selects
 another); other projects keep their version. Update the CLI with `asuite update ahub` for a Suite installation or
