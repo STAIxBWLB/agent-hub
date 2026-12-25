@@ -6,7 +6,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## 0.72.0
 
-- Release N-1 for 0.72.x is published 0.71.0. Both declare agent-mem `>=0.67.0 <1.0.0`, agent-review `>=0.25.0 <1.0.0` and use protocol 17 with descriptor floor 16. See the [upgrade notes](docs/quickstart.md#upgrading-to-0720) (Refs #2565).
+- Release N-1 for 0.72.x is published 0.71.0. Both declare agent-mem `>=0.67.0 <1.0.0`, agent-review `>=0.25.0 <1.0.0` and use protocol 17 with descriptor floor 16. The daemon feature list, the board schema and MCP tool names are unchanged, and no file or memory format floor moves. The 0.71.0 CLI refuses `ahub memory profile-check` from an agent shell, and a 0.71.0 daemon lets the configured conductor cancel another agent's task only on the person's exact command. 0.71.0 refuses to reload a config that contains `compat_local`. See the [upgrade notes](docs/quickstart.md#upgrading-to-0720) (Refs #2565).
 - Local agent shells can diagnose their own hub with `ahub memory profile-check`. Migration still requires the person's registry inventory (Refs #2532).
 - Conductor restart and upgrade refusals identify the failed recovery check without printing private paths or package errors (Refs #2531).
 - In lean advise mode, `ahub export --since 7d` reports query outcomes and why evidence was unavailable. Background quality computation now has 35 seconds. Other alean calls retain their 5-second limit (Refs #2543).

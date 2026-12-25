@@ -114,13 +114,15 @@ Check that only the intended managed ranges changed. Text you keep inside the ma
 
 Run `ahub upgrade --to 0.72.0` in the project and verify the running version with `ahub status --json`. On a Suite installation, run `asuite update ahub` first. The agent-mem requirement stays at 0.67.0 or later, and no configuration change is needed. The [changelog](../CHANGELOG.md#0720) lists every change.
 
-These apply on upgrade without new use. First, the configured conductor can cancel another agent's open public task after it reads the card. A task you own or reserved stays your decision. Work that has started or holds evidence needs the current revision, and the reply names what is left in place (#2464). Second, an agent in a public local turn can run `ahub memory profile-check` for its own running hub. Migration still needs you (#2532). Third, restart and upgrade refusals name the recovery check that failed (#2531), and a hub that disables native memory names the first cause in its log and status (#2523). Fourth, with alean in advise mode the background quality check may run for 35 seconds instead of 5 (#2543).
+These apply on upgrade without new use. First, the configured conductor can cancel another agent's open public task after it reads the card. A task you own, one reserved for you and one marked for a person to run stay your decision. A task reserved for an agent does not, whoever reserved it. Work that has started or holds evidence needs the current revision, and the reply names what is left in place (#2464). Second, an agent in a public local turn can run `ahub memory profile-check` for its own running hub. Migration still needs you (#2532). Third, restart and upgrade refusals name the recovery check that failed (#2531), and a hub that disables native memory names the first cause in its log and status (#2523). Fourth, with alean in advise mode the background quality check may run for 35 seconds instead of 5 (#2543). A project in that mode needs alean 0.8.1 or later first. The hub still accepts 0.8.0, but there an interrupted quality check can leave its engine running and a copy of the source in the temporary directory.
 
-The local macOS account and desktop check stays off until you set `compat_local.enabled` in the project's `.agenthub/config.local.json` (#2473). The hub block in `AGENTS.md` has new wording. Run `ahub init` once per project to refresh it, and commit the change through that project's own review (#2402).
+The local macOS account and desktop check stays off until you set `compat_local.enabled` in the project's `.agenthub/config.local.json` (#2473).
 
-Rolling back to 0.71.0 keeps the board and shared memory readable: this release changes no board schema and no hub protocol. 0.71.0 loads a config that sets `compat_local` and ignores it.
+`ahub upgrade` does not update the global CLI or the shared Claude plugin. Without a Suite installation, run `bun add -g @staix/agent-hub@0.72.0`. Then run `ahub setup` yourself in both cases. `ahub doctor` warns while either is older than a running daemon.
 
-`ahub upgrade` does not update the global CLI or the shared Claude plugin: run `bun add -g @staix/agent-hub@0.72.0` and then `ahub setup` yourself, and `ahub doctor` warns while either is older than a running daemon.
+The hub block in `AGENTS.md` has new wording. After `ahub version` prints 0.72.0, run `ahub init` once per project to refresh it, and commit the change through that project's own review (#2402). An older CLI writes its own older block.
+
+Rolling back to 0.71.0 keeps the board and shared memory readable: this release changes no board schema and no hub protocol. If you set `compat_local`, remove the whole block from `.agenthub/config.local.json` before you roll back. 0.71.0 starts with it, but then refuses `ahub settings reload` and other settings changes while the block is there, even with `enabled` set to false.
 
 ## Upgrading to 0.71.0
 
