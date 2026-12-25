@@ -4983,7 +4983,7 @@ Release N-1 is counted in minor versions, separately from this protocol window
 the latest published patch of 0.71.x. Both declare `@staix/agent-mem`
 `>=0.67.0 <1.0.0` and the fixture pins 0.67.0. Both use protocol 17 with
 descriptor floor 16, the same board schema and the same MCP tool names. The new
-daemon accepts a conductor's direct cancellation of another owner's open public
+daemon accepts a conductor's direct cancellation of another agent's open public
 task and an agent's profile check of its own hub. 0.71.0 refuses both after a
 rollback. See the [upgrade notes](quickstart.md#upgrading-to-0720).
 
