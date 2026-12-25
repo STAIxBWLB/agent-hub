@@ -200,3 +200,32 @@ test("full status shows aggregate timing counters while ordinary and older statu
   expect(text(false)).not.toContain("control writes:");
   expect(text(true, false)).not.toContain("control writes:");
 });
+
+test("final-answer capture uses the late peer privacy guard and never reports answer text", () => {
+  const source = readFileSync(new URL("../src/hub/daemon.ts", import.meta.url), "utf8");
+  const extract = (start: string, end: string) => {
+    const from = source.indexOf(start), to = source.indexOf(end, from);
+    expect(from).toBeGreaterThan(0); expect(to).toBeGreaterThan(from);
+    return source.slice(from, to);
+  };
+  const body = new Bun.Transpiler({ loader: "ts" }).transformSync(
+    extract("  function controlWritePrivacyGuard(", "  // #878:") + extract("  bus.onFinalAnswer =", "  bus.onFinalAnswerBytes ="));
+  const bind = new Function("bus", "turns", "recordFrames", "recordOwnerEligible", "recordInputAllowed", "contextPii", "controlWriteTelemetry", body);
+  for (const changed of [false, true]) {
+    const lines: string[] = [], turn = { private: false };
+    const bus = {} as { onFinalAnswer(peer: string, raw: string, input: object): void };
+    let clock = 0, answer = "";
+    const capture = { finish(raw: string) { answer = raw; clock = 500; } };
+    const telemetry = new ControlWriteTelemetry({ now: () => clock, emit: line => lines.push(line) });
+    bind(bus, new Map([["codex", turn]]), new Map([["codex", { turn, capture }]]), () => true, () => true, () => false, telemetry);
+    telemetry.start();
+    try {
+      bus.onFinalAnswer("codex", "synthetic", {});
+      turn.private = changed;
+      telemetry.sample();
+      expect(answer).toBe("synthetic");
+      expect(lines.join("")).not.toContain("synthetic");
+      expect(lines.some(line => line.includes("record-capture"))).toBe(!changed);
+    } finally { telemetry.stop(); }
+  }
+});

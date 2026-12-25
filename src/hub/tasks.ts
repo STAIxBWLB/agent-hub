@@ -108,6 +108,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import { captureSessionKey, candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
+import { driftCardOf, driftCardUntouched, driftCards, type DriftedAgent } from "./agent-drift.ts";
 import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
@@ -1631,6 +1632,48 @@ export class Tasks {
       this.incomingBacklog.add(proposal.id); keys.add(key); created.push(proposal.id);
     }
     for (const id of created) this.releaseNotice(`task #${id}: finding follow-up proposed in the backlog`);
+  }
+
+  /**
+   * #2466 T5: one backlog card per upstream CLI that has drift, found again by its key lines so a repeat sweep or a restart never files a second. A newer version supersedes a card nobody has started
+   * (the board has no text edit, so the old card is withdrawn and the new one names the new versions); a started card is left alone and blocks a second one. A version that became verified, or a CLI
+   * that is no longer installed, withdraws only an untouched card. Nothing is filed without a rostered planner, and the card never starts, assigns, accepts or trusts anything.
+   */
+  async syncAgentDriftCards(drift: readonly DriftedAgent[], plannerReady: boolean, unsettled: ReadonlySet<string> = new Set()): Promise<{ filed: number[]; withdrawn: number[] }> {
+    const filed: number[] = [], withdrawn: number[] = [];
+    // The same host holds every other hub board write respects: recovery, shutdown, a storage fault and the sweep hold.
+    const held = () => !!this.d.sweepHeld?.() || !!this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || !!this.d.bus.storageError;
+    if (held()) return { filed, withdrawn };
+    const wanted = new Map(driftCards(drift).map(card => [card.cli, card]));
+    const mine = this.d.board.list().flatMap(row => { const card = driftCardOf(row); return card ? [{ row, card }] : []; });
+    for (const cli of new Set([...wanted.keys(), ...mine.map(entry => entry.card.cli)])) {
+      // A version that could not be read says nothing: the card stays as it is until a sweep can judge it.
+      if (unsettled.has(cli)) continue;
+      if (held()) break;
+      const want = wanted.get(cli), ofCli = mine.filter(entry => entry.card.cli === cli).sort((a, b) => a.row.id - b.row.id);
+      const open = ofCli.filter(entry => !isClosedTaskState(entry.row.state));
+      let replacement = open.find(entry => want && entry.card.versions === want.versions)?.row.id;
+      // The same versions already had a card that was started, finished or cancelled by a person: it is not asked for again. A card the hub withdrew itself may come back.
+      const answered = !!want && ofCli.some(entry => entry.card.versions === want.versions && isClosedTaskState(entry.row.state) && !(entry.row.state === "cancelled" && entry.row.history.findLast(item => item.event === "cancelled")?.by === HUB));
+      if (want && plannerReady && replacement === undefined && !open.some(entry => !driftCardUntouched(entry.row))) {
+        const draft = { title: want.title, detail: want.detail, refs: {} };
+        const signals = this.signalsFor(draft);
+        if (!answered && !held() && !this.isPii({ signals }) && this.candidateTextAllowed(`${draft.title}\n${draft.detail}`)) {
+          // The key lines are the durable marker and live in the card itself, so one write is the card and its marker together.
+          const proposal = this.d.board.propose(HUB, { ...draft, class: "plan", backlog: true, signals });
+          this.incomingBacklog.add(proposal.id); filed.push(proposal.id); replacement = proposal.id;
+        }
+      }
+      // Withdraw only what nobody touched: an old version once its replacement exists, a duplicate of the kept card, or a card whose CLI no longer drifts.
+      for (const entry of open) {
+        const keep = want && entry.card.versions === want.versions && entry.row.id === replacement;
+        if (keep || !driftCardUntouched(entry.row) || (want && replacement === undefined && !answered) || held()) continue;
+        try { await this.cancel(entry.row.id, HUB, { reason: want ? (replacement === undefined ? "These drift versions were already answered, so this card for other versions is stale." : "Superseded by a card for the newer drift versions.") : "The CLI is verified or no longer installed.", ...(want && replacement !== undefined ? { supersededBy: `task #${replacement}` } : {}) }); withdrawn.push(entry.row.id); }
+        catch { /* the next sweep tries again: the card is still untouched */ }
+      }
+    }
+    for (const id of filed) this.releaseNotice(`task #${id}: agent CLI drift proposed in the backlog`);
+    return { filed, withdrawn };
   }
 
   private publicClaimBindings(task: Task): ReturnType<typeof taskClaimIdentity>[] | undefined {
@@ -4299,7 +4342,12 @@ export class Tasks {
       else if (by === HUB) {
         // Audit setup uses host authority only to remove its just-created card when assignment or ledger creation fails.
         const auditTask = task.class === "review" && task.title.startsWith("Security audit (") && !this.d.board.auditOfTask(task.id, task.created);
-        if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
+        // #2466 T5: the hub may also withdraw its own drift card, and only while nobody has touched it.
+        const driftCard = !!driftCardOf(task) && driftCardUntouched(task);
+        // validate() runs again after the awaited privacy screen, right before the write, so a hold that began meanwhile stops it here.
+        if (driftCard && (this.d.sweepHeld?.() || this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError)) throw new PreEffectToolRefusal(`task #${task.id} is not withdrawn while the hub is held (recovery, shutdown or a storage fault); the next sweep tries again. Check ahub status, then ahub task show ${task.id}`);
+        if (driftCard && !taskHasWorkEvidence(task)) { /* withdrawn by the drift sweep */ }
+        else if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
       }
       else if (by !== USER) {
         // The conductor without the planner role is refused with its own rule (#1175): the planner sentence below would point it at a role it does not hold.
@@ -5809,6 +5857,14 @@ export class Tasks {
     return { ...report, accepted: !!acceptance, earlierPushes: "unknown" as const,
       ...(observation && observation.repo === task.sdlc?.repo && observation.pr === task.sdlc?.pr ? { revisionsAfterFirstObservedPush: Math.max(0, (revision ?? 0) - observation.revision) } : {}) };
   }
+  reviewTarget(task: Task, head = task.refs.commit): HubReviewRecord["target"] {
+    if (!task.sdlc?.pr) return undefined;
+    if (this.isPii(task)) return null;
+    if ((this.d.sdlc?.config().mode ?? "off") === "off") return "default";
+    const read = this.planReads.get(task.id);
+    if (!read || read.identity !== this.planReadIdentity(task) || read.evidence.head !== head || !read.evidence.baseHead || !read.evidence.base) return null;
+    return { baseHead: read.evidence.baseHead, baseRef: read.evidence.base };
+  }
   private capturePlanRead(task: Task, evidence: PrEvidence | undefined): void {
     if ((this.d.sdlc?.config().mode ?? "off") === "off" || !evidence || this.isPii(task) || !task.sdlc?.repo || !task.sdlc.pr) return;
     if (this.planReads.size >= 256 && !this.planReads.has(task.id)) this.planReads.delete(this.planReads.keys().next().value!);
@@ -5909,6 +5965,7 @@ export class Tasks {
     const evalResult = task.sdlc && !this.isPii(task) ? await readEvalFor(config, evidence, task.sdlc.repo, read) : undefined;
     const current = valid();
     if (this.planIdentity(current) !== this.planIdentity(task) || current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed during lifecycle readback");
+    if (refresh && !evidence) this.planReads.delete(current.id);
     this.capturePlanRead(current, evidence);
     return this.displayLifecycle(current, sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
       config.mode !== "off" ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, integrity, evalResult, this.securityView(current, evidence), this.readbackView(current, edit),
@@ -5986,6 +6043,7 @@ export class Tasks {
     if (config.mode === "enforce" && (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || current.state !== task.state)) throw new PreEffectToolRefusal(`task #${task.id}: changed during lifecycle readback; retry on current work`);
     // Advise may continue on the current task, but evidence from its previous link cannot admit that task's review.
     if (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || current.state !== task.state || this.isPii(current) !== this.isPii(task)) return;
+    if (!evidence) this.planReads.delete(current.id);
     this.capturePlanRead(current, evidence);
     const planReport = this.planReport(current, evidence);
     const status = sdlcStatus(config, receipt, evidence, this.workflowView(current), undefined, this.isPii(current) ? [] : findings ?? this.reviewFindingSets(current), current.refs.commit, planReport, integrity, evalResult, this.securityView(current, evidence, transition === "approval" ? securityPass : undefined),
@@ -6840,7 +6898,7 @@ export class Tasks {
     const storedRefs = { ...task.refs, ...checkedRefs };
     this.warmRepository({ ...task, refs: { ...task.refs, ...checkedRefs } });
     this.assertSpecInspection(specInspection, { ...task, refs: storedRefs }, by);
-    const pending = write(task.id, by, "done (checking)", { ...(refresh ? { state: "in_progress" as const } : {}), ...(refresh?.state === "approved" && !task.reviewer ? { reviewer: USER } : {}), codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }), refs: checkedRefs, ...(task.sdlc ? { sdlc: task.sdlc } : {}) }, summary, { withheld: withheld || undefined, ...(records ? { deliverables: records } : {}), ...(specInspection.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
+    const pending = write(task.id, by, "done (checking)", { ...(refresh ? { state: "in_progress" as const } : {}), ...(refresh?.state === "approved" && !task.reviewer ? { reviewer: USER } : {}), codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), refs: checkedRefs, ...(task.sdlc ? { sdlc: task.sdlc } : {}) }, summary, { withheld: withheld || undefined, ...(records ? { deliverables: records } : {}), ...(specInspection.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     if (refresh) this.heldReviews.delete(pending.id);
     this.watchCi(pending);
     this.releaseNotice(`task ${this.publicTitle(pending)} done by ${by}; its check is queued or running: ${command}`);
@@ -7052,7 +7110,7 @@ export class Tasks {
     // tier is never read across heads; no `[risk]` table, no inventory for this head, or a head no gate read records none.
     // A done that `done()` already gated (#382) read that inventory once there, so its cached read is the one to classify (as the review request does).
     const risk = this.riskForFiling(reviewEvidence ?? this.planReads.get(task.id)?.evidence, requestHead);
-    const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
+    const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     this.reviewQuotaTaskChanged(next);
     // #554 H4a: a class without a reviewer approves directly, which is a first-pass outcome for the observer.
     if (next.state === "approved") {
@@ -7608,10 +7666,10 @@ export class Tasks {
     return !!repository && repository.key === this.repositories.project.key && !this.repositories.mismatch(task.refs, task.plan);
   }
 
-  /** Read-only host input for exists verification; private/foreign/stale observations supply nothing. */
-  memorySymbolCandidates(task: Task): string[] | undefined {
+  /** Read-only host input for exists verification; private/foreign/stale observations supply nothing. `staged` is for prepareReviewBrief, which is handed the head a done is about to store while the board still holds the previous one. */
+  memorySymbolCandidates(task: Task, staged = false): string[] | undefined {
     if (this.isPii(task) || !this.d.store) return undefined;
-    const observed = this.observedCodeSymbols(task);
+    const observed = this.observedCodeSymbols(task, staged);
     return observed?.state === "known" ? observed.symbols.map(symbol => symbol.id) : undefined;
   }
 
@@ -7635,14 +7693,14 @@ export class Tasks {
   }
 
   /** Host observations are saved only with an admitted transition, never by an optional read. */
-  private observedCodeSymbols(task: Task) {
+  private observedCodeSymbols(task: Task, staged = false) {
     if (this.isPii(task) || !task.refs.commit) return undefined;
     const repository = this.codeSymbolsRepository(task);
     // ponytail: the brief analyzes the validated project execution root. Foreign repositories stay unknown
     // until the brief carries independent repository provenance; a model's refs.repo cannot supply that proof.
     if (!repository || repository.key !== this.repositories.project.key) return undefined;
     try {
-      const brief = this.d.reviewBrief?.(task);
+      const brief = this.d.reviewBrief?.(task, staged);
       const observation = brief && !("unavailable" in brief) ? buildTaskCodeSymbols(brief, repository.key, this.publicMetadataText) : undefined;
       // A resolved short ref or a stale provider result is unknown advice, never a reason to refuse done.
       return observation?.head === task.refs.commit ? observation : undefined;
@@ -7681,7 +7739,7 @@ export class Tasks {
     let findingGuard: ((task: Task) => void) | undefined;
     // #520: what the coverage was checked against, pinned through every await: the commit and the lifecycle receipt (the
     // inherited reviewedHead lives there).
-    let covered: { commit: string | undefined; receipt: string } | undefined;
+    let covered: { commit: string | undefined; receipt: string; target?: string; head: string } | undefined;
     let ledgerCoverageGap: string[] | undefined;
     const list = (paths: string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", ..." : ""}`;
     const refuseCoverageGap = (gap: string[]): never => {
@@ -7703,6 +7761,7 @@ export class Tasks {
       if (withdrawalRevision !== undefined && t.history.length !== withdrawalRevision) throw new PreEffectToolRefusal(`task #${t.id}: approval changed during withdrawal`);
       if (reviewRound !== undefined && this.reviewRequestRevision(t) !== reviewRound) throw new PreEffectToolRefusal(`task #${t.id}: review request changed during the verdict; review the new head`);
       if (covered && (t.refs.commit !== covered.commit || JSON.stringify(t.sdlc ?? null) !== covered.receipt)) throw new PreEffectToolRefusal(`task #${t.id}'s commit or lifecycle receipt changed during the verdict: review the new head`);
+      if (covered?.target && covered.target !== JSON.stringify(this.reviewTarget(t, covered.head))) throw new PreEffectToolRefusal(`PR target changed during the verdict. Run ahub review brief ${t.id} and check coverage again.`);
       if (!arevVerdict) this.mine(t, by, "reviewer", true);
       else if (this.isPii(t) || this.reviewHead(t) !== arevVerdict.head) throw new PreEffectToolRefusal(`Review head or privacy changed. Check hub_task_show {id: ${t.id}} before retrying.`);
       if (verdict !== "approved" && verdict !== "changes_requested") throw new PreEffectToolRefusal('verdict must be "approved" or "changes_requested"');
@@ -7800,7 +7859,7 @@ export class Tasks {
         const effective = typeof head === "string" ? head : t.sdlc?.reviewedHead;
         if (effective !== undefined && effective !== brief.head && enforce) throw new PreEffectToolRefusal(`coverage: the verdict ${typeof head === "string" ? "names" : "inherits"} head ${effective}, but the review brief is for ${brief.head} (the commit under review)`);
         // The commit and the lifecycle receipt are pinned for a rejection too: the coverage it records is checked against them.
-        covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null) };
+        covered = { commit: t.refs.commit, receipt: JSON.stringify(t.sdlc ?? null), head: brief.head, target: JSON.stringify(this.reviewTarget(t, brief.head)) };
         if (approving) checkout = this.checkoutEvidence(brief, by);
         const gap = coverageGap(brief, coverage);
         if (gap.length) {
@@ -8101,7 +8160,7 @@ export class Tasks {
     let rounds: HubRounds | undefined;
     const family: string = by === USER ? "human" : (this.d.adapterCatalog?.familyOf ?? familyOf)(by, this.d.instances?.()) ?? by;
     const implementerFamily = task.owner ? (this.d.adapterCatalog?.familyOf ?? familyOf)(task.owner, this.d.instances?.()) : undefined;
-    const input: HubReviewRecord = { task: task.id, head, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr } : {}), reviewer: by, family,
+    const input: HubReviewRecord = { task: task.id, head, ...(task.sdlc?.pr !== undefined ? { pr: task.sdlc.pr, target: this.reviewTarget(task, head) } : {}), reviewer: by, family,
       ...(task.owner ? { implementer: task.owner } : {}), ...(implementerFamily ? { implementerFamily } : {}), verdict, findings, unmet, coverage, person: by === USER };
     const queue = this.ledgerPending.get(task.id) ?? [];
     if (!coverageUnknown) queue.push(input);

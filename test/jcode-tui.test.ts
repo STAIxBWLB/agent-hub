@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { definitionOf } from "../src/adapters/registry.ts";
 import { peerStartConfig, startModeOf } from "../src/hub/start-mode.ts";
 import { launcherPreview } from "../src/cli/preview.ts";
@@ -313,5 +313,64 @@ test("Jcode refuses an unverified target or project override before rewriting a 
     writeFileSync(join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { [JCODE_MCP_NAME]: {} } }));
     await expect(run("0.61.0", pluginBundle)).rejects.toThrow("overrides");
     expect(starts).toBe(0); expect(readFileSync(file, "utf8")).toBe(before);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+// #2495: the caller kind is a parameter, so one process covers every caller and daemon pair.
+test("a compiled or package CLI writes the entry a package daemon accepts, and refuses what it cannot verify (#2495)", async () => {
+  const { jcodeMcpReady } = await import("../src/adapters/definitions/native-cli-jcode-mcp.ts");
+  const cwd = realPath(mkdtempSync(join(tmpdir(), "ahub-jcode-2495-")));
+  const stateDir = join(cwd, "state"), file = join(cwd, JCODE_MCP_FILE);
+  const plugin = join(cwd, "plugins/agent-hub"), bundle = join(plugin, "server.js"), launcher = join(plugin, "relay-launcher.js");
+  const noBun: { compiled: boolean; bun: () => string | undefined } = { compiled: true, bun: () => undefined };
+  const compiled: typeof noBun = { compiled: true, bun: () => "/usr/bin/bun" }, pkg: typeof noBun = { compiled: false, bun: () => "/usr/bin/bun" };
+  const run = (target: Record<string, unknown>, caller = compiled) =>
+    configureJcodeMcp(cwd, stateDir, { version: VERSION, pluginBundle: bundle, fallback: "/nowhere/server.js", ...target }, false, caller);
+  const reset = (servers: Record<string, unknown> = { other: { command: "keep" } }) => {
+    mkdirSync(join(cwd, ".jcode"), { recursive: true }); writeFileSync(file, JSON.stringify({ servers }));
+  };
+  const refused = (target: Record<string, unknown>, text: string, caller = compiled) => {
+    const before = readFileSync(file, "utf8");
+    expect(() => run(target, caller)).toThrow(text);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  };
+  try {
+    mkdirSync(plugin, { recursive: true }); writeFileSync(bundle, ""); writeFileSync(launcher, "");
+    const wanted = (script: string) => ({ command: "bun", args: ["run", script], shared: false,
+      env: { AGENTHUB_MODE: "tools", AGENTHUB_DELIVERY_ONLY: "true", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd } });
+    // Both callers against a package daemon: the daemon's own ready check accepts the entry.
+    for (const caller of [compiled, pkg]) {
+      reset(); run({}, caller);
+      const servers = JSON.parse(readFileSync(file, "utf8")).servers;
+      expect(servers.other).toEqual({ command: "keep" });
+      expect(JSON.stringify(servers[JCODE_MCP_NAME])).toBe(JSON.stringify(wanted(launcher)));
+      expect(jcodeMcpReady(cwd, stateDir, bundle)).toBe(true);
+    }
+    // Before 0.62.0 the script is server.js.
+    reset(); run({ version: "0.61.0" });
+    expect(JSON.parse(readFileSync(file, "utf8")).servers[JCODE_MCP_NAME].args).toEqual(["run", bundle]);
+    // A stale owned entry from 0.69.0 (the compiled caller's own executable) is rewritten.
+    reset({ other: { command: "keep" }, [JCODE_MCP_NAME]: { ...wanted(launcher), command: "/old/ahub", args: ["mcp-server"] } });
+    run({ version: "0.69.0" });
+    expect(jcodeMcpReady(cwd, stateDir, bundle)).toBe(true);
+    // A compiled daemon's advertised executable still wins for both callers.
+    for (const caller of [compiled, pkg]) {
+      reset(); run({ mcpExecutable: "/opt/ahub" }, caller);
+      expect(JSON.parse(readFileSync(file, "utf8")).servers[JCODE_MCP_NAME].command).toBe("/opt/ahub");
+    }
+    // Negative controls leave the file byte-identical.
+    reset();
+    for (const caller of [compiled, pkg]) for (const bad of ["relative/ahub", null, 5, ""]) refused({ mcpExecutable: bad }, "MCP executable", caller);
+    refused({ pluginBundle: "/$bunfs/plugins/agent-hub/server.js" }, "compiled executable");
+    const gone = join(cwd, "gone/plugins/agent-hub/server.js");
+    refused({ pluginBundle: gone }, "not a readable file");
+    refused({}, "Bun was not found", noBun);
+    for (const version of [null, "bad", "0.12.0", "99.0.0"]) refused({ version }, "CLI matching the daemon version");
+    refused({ pluginBundle: undefined, version: undefined }, "no plugin files of its own"); // first-time path has no own copy to fall back on
+    reset({ [JCODE_MCP_NAME]: { command: "x", env: { AGENTHUB_MODE: "other" } } });
+    refused({}, "foreign MCP entry");
+    // A package CLI keeps its first-time fallback.
+    reset(); run({ version: undefined, pluginBundle: undefined }, pkg);
+    expect(JSON.parse(readFileSync(file, "utf8")).servers[JCODE_MCP_NAME].args).toEqual(["run", join(dirname("/nowhere/server.js"), "relay-launcher.js")]);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });

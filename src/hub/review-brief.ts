@@ -4,6 +4,7 @@ import { parseStructureBaseline, scanStructureRevision } from "./structure-scan.
 import type { CodeFactResult, CodeSymbol } from "./code-facts.ts";
 import { renderLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 import type { LeanReview } from "./lean-review.ts";
+import { looksSecret } from "@staix/agent-mem";
 import { CORE_CONTRACT, buildPacket, coverageGap as coreCoverageGap } from "@staix/agent-review/core";
 import { assertArevContract } from "./arev-range.ts";
 import { packetHasPrivatePath, recordHubReview, type HubReviewRecord, type LedgerOutcome } from "./review-ledger.ts";
@@ -28,7 +29,7 @@ export function renderFindingAnchor(finding: ReviewFinding, placement: ReviewAnc
 
 /**
  * #520: the review brief ahub builds itself, in place of `ocr delegate preview` and `rule`. Every reviewer gets the same
- * one: the changed files of the head against the default branch it merges into, the files left out and why, the review rules
+ * one: the changed files of the head against its review target, the files left out and why, the review rules
  * that apply to each file, and the files the plain name list shows that the brief does not. The head and the merge base are
  * full commit ids and the list does not depend on any checkout's state, so the same pair always gives the same brief. Only
  * git is read, bounded; nothing here touches the board.
@@ -36,13 +37,14 @@ export function renderFindingAnchor(finding: ReviewFinding, placement: ReviewAnc
 export interface BriefFile { path: string; status: string; oldPath?: string; insertions?: number; deletions?: number }
 interface BriefExcluded { path: string; status: string; oldPath?: string; reason: string }
 export interface ReviewBrief {
-  /** Rendered guidance only. Stored task symbols and memory anchors use the legacy observation. */
+  /** Advise mode: alean guidance. Stored task symbols come from the same alean read, bound to the stored or staged head. */
   leanSymbols?: ReviewBrief["symbols"];
   leanQuality?: LeanDelta;
-  symbols?: { state: "known" | "unknown"; provider?: "alean"; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
+  symbols?: { state: "known" | "unknown"; provider?: "alean"; reason?: "unsupported version" | "shortened answer" | "tree too large"; version?: string; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
   head: string;
-  /** The default branch the head is compared with: origin/HEAD, origin/main or origin/master. */
+  /** The reported PR target commit, or the default branch for an unlinked review or lifecycle off. */
   base: string;
+  baseRef?: string;
   mergeBase: string;
   reviewable: BriefFile[];
   excluded: BriefExcluded[];
@@ -137,19 +139,48 @@ export function resolveReviewRange(cwd: string, head: unknown, base?: string): R
  * ponytail: the packet builds every file patch in memory (one git call per reviewable file, 8 MiB total), which the local
  * classification did not; a core export that lists the files without patches is the upgrade if brief latency shows it.
  */
-interface BriefOptions { private?: boolean; pr?: number; buildPacket?: typeof buildPacket; contract?: string }
+// AREV 0.25 checks the literal branch name, but validPrBaseRef is not a core export.
+function validTargetBranch(cwd: string, name: string): boolean {
+  if (name.startsWith("-") || name.startsWith("@{-") || /[\p{Cc}\p{Cf}]/u.test(name)) return false;
+  const checked = git(cwd, ["check-ref-format", "--branch", name]);
+  return checked.status === 0 && checked.stdout.replace(/\r?\n$/, "") === name;
+}
+
+// AREV checks a named PR against origin/<branch>. Preserve the historical packet
+// identity on the default branch, whose name was never part of the packet.
+function packetBaseRef(cwd: string, name: string): string | undefined {
+  for (const ref of ["origin/HEAD", "origin/main", "origin/master"]) {
+    const resolved = git(cwd, ["rev-parse", "--symbolic-full-name", "--verify", "-q", ref]);
+    if (resolved.status === 0) return resolved.stdout.trim() === `refs/remotes/origin/${name}` ? undefined : name;
+  }
+  return name;
+}
+
+interface BriefOptions { target?: HubReviewRecord["target"]; private?: boolean; pr?: number; buildPacket?: typeof buildPacket; contract?: string }
 
 export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy, options: BriefOptions = {}): ReviewBrief | { unavailable: string } {
-  const range = resolveReviewRange(cwd, head);
+  const target = options.target === "default" ? undefined : options.target;
+  if (target === null || target && (!target.baseRef || !/^[a-f0-9]{40}$/.test(target.baseHead))) return { unavailable: "PR target is unknown. Refresh the task with ahub sdlc status <id>" };
+  const range = resolveReviewRange(cwd, head, target?.baseHead);
   if ("unavailable" in range) return range;
   const { commit, from, baseHead, mergeBase } = range;
+  // Unlike AREV 0.25, looksSecret does not exempt lowercase words ending in prose punctuation.
+  if (target?.baseRef && looksSecret(target.baseRef))
+    return { unavailable: "invalid PR target branch for hub review. The hub's secret screen is stricter than AREV's and can reject a valid name. Use a branch name without credential-like text, then refresh with ahub sdlc status <id>" };
+  if (target?.baseRef && !validTargetBranch(cwd, target.baseRef))
+    return { unavailable: "invalid PR target branch. Correct the PR base branch on GitHub, then refresh with ahub sdlc status <id>" };
+  const baseRef = target?.baseRef && packetBaseRef(cwd, target.baseRef);
+  if (target) {
+    const tracked = resolveReviewRange(cwd, head, baseRef ? `refs/remotes/origin/${baseRef}` : undefined);
+    if ("unavailable" in tracked || tracked.mergeBase !== mergeBase) return { unavailable: "fetch the PR target branch in this checkout and refresh status" };
+  }
   const groups = changedPathGroups(cwd, commit, baseHead, mergeBase);
   if (!groups) return { unavailable: `the changes of ${head} could not be read` };
   if (!groups.length) return { unavailable: `commit ${head} has no changes against ${from}` };
   const shown = groups.filter(g => !g.paths.some(path => policy.privatePath(path) || !policy.nameable(path)));
   if (shown.length > MAX_FILES) return { unavailable: `${shown.length} changed files, over the brief's ${MAX_FILES}` };
   let withheld = groups.length - shown.length;
-  const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head, policy, options);
+  const classified = options.private ? classifyLocally(cwd, commit, from, mergeBase, shown, head) : classifyWithPacket(cwd, commit, from, mergeBase, shown, head, policy, options, baseRef);
   if ("unavailable" in classified) return classified;
   const { reviewable, excluded, scopedRules, ledgerSkipsPrivatePaths } = classified;
   withheld += classified.withheld;
@@ -184,15 +215,16 @@ export function buildReviewBrief(cwd: string, head: unknown, policy: BriefPolicy
   const listed = new Set(shown.flatMap(g => g.paths)), hidden = new Set(groups.filter(g => !shown.includes(g)).flatMap(g => g.paths));
   const unlisted = plain.stdout.split("\0").filter(path => path && !listed.has(path) && !hidden.has(path));
   const structure = reviewStructure(cwd, mergeBase, commit, policy);
-  return { ...(structure?.length ? { structure } : {}), head: commit, base: from, mergeBase, reviewable, excluded, withheld, ...(ledgerSkipsPrivatePaths ? { ledgerSkipsPrivatePaths } : {}), rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
+  return { ...(structure?.length ? { structure } : {}), head: commit, base: from, ...(baseRef && { baseRef }), mergeBase, reviewable, excluded, withheld, ...(ledgerSkipsPrivatePaths ? { ledgerSkipsPrivatePaths } : {}), rules: [...ruleText].map(([source, text]) => ({ source, text })), rulesMissing: [...rulesMissing].map(([source, reason]) => ({ source, reason })), ruleGroups: [...byKey.values()], unlisted };
 }
 
 /** Use the brief's changed-path inventory to decide whether its subject can be recorded. */
 export function recordHubReviewFromBrief(cwd: string, input: HubReviewRecord, policy: BriefPolicy): LedgerOutcome {
-  const brief = buildReviewBrief(cwd, input.head, policy, { pr: input.pr });
+  if (input.pr !== undefined && !input.target) return { kind: "skipped", why: `PR target is unknown. Refresh with ahub sdlc status ${input.task} before reviewing again.` };
+  const brief = buildReviewBrief(cwd, input.head, policy, { pr: input.pr, target: input.target });
   if ("unavailable" in brief) throw new Error(`the review brief is unavailable (${brief.unavailable}); nothing was recorded`);
   // ponytail: public subjects build the packet again for recording. The upgrade is passing a validated brief packet bundle to the recorder.
-  return recordHubReview(input, { cwd, base: brief.base, privatePath: policy.privatePath, hasWithheldPaths: brief.withheld > 0 || brief.ledgerSkipsPrivatePaths === true });
+  return recordHubReview(input, { cwd, base: brief.base, baseRef: brief.baseRef, privatePath: policy.privatePath, hasWithheldPaths: brief.withheld > 0 || brief.ledgerSkipsPrivatePaths === true });
 }
 
 interface Classified { reviewable: BriefFile[]; excluded: BriefExcluded[]; withheld: number; ledgerSkipsPrivatePaths?: true; scopedRules: (file: BriefFile) => string[]; missing: { source: string; reason: string }[] }
@@ -223,11 +255,11 @@ function classifyLocally(cwd: string, commit: string, from: string, mergeBase: s
 }
 
 /** The AREV packet of the same head and merge base decides which files are reviewable, which are excluded and why (its reason names, verbatim), and which rules apply to each. */
-function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown, policy: BriefPolicy, options: BriefOptions): Classified | { unavailable: string } {
+function classifyWithPacket(cwd: string, commit: string, from: string, mergeBase: string, shown: Shown, head: unknown, policy: BriefPolicy, options: BriefOptions, baseRef?: string): Classified | { unavailable: string } {
   try { assertArevContract(options.contract ?? CORE_CONTRACT); }
   catch (error) { return { unavailable: (error as Error).message }; }
   let bundle: ReturnType<typeof buildPacket>;
-  try { bundle = (options.buildPacket ?? buildPacket)(cwd, { kind: "range", base: from, head: commit, ...(options.pr === undefined ? {} : { pr: options.pr }) }); }
+  try { bundle = (options.buildPacket ?? buildPacket)(cwd, { kind: "range", base: from, head: commit, ...(baseRef && { baseRef }), ...(options.pr === undefined ? {} : { pr: options.pr }) }); }
   catch (error) {
     // AREV's own refusal (over its file or patch limit, an unreadable subject) is the cause a reviewer needs; it is screened first.
     const cause = sanitize(error instanceof Error ? error.message : "unknown error").slice(0, CAUSE_CHARS);
@@ -328,9 +360,9 @@ export const planSymbolMatches = (left: string, right: string): boolean => symbo
 /** Project derived names through the host metadata screen before comparing or rendering them. */
 export function withCodeSymbols(brief:ReviewBrief,result:CodeFactResult<CodeSymbol[]>,plan:readonly string[]|undefined,publicMetadataText:(text:string)=>boolean):ReviewBrief {
   const attach = (symbols: NonNullable<ReviewBrief["symbols"]>): ReviewBrief => result.provider === "alean"
-    ? { ...brief, leanSymbols: { ...symbols, provider: "alean" } } : { ...brief, symbols };
+    ? { ...brief, leanSymbols: { ...symbols, provider: "alean", ...(result.state === "known" && result.version ? { version: result.version } : {}) } } : { ...brief, symbols };
   const unknown=attach({state:"unknown",files:[],planned:[],unplanned:[],unseen:[]});
-  if(result.state!=="known")return unknown;
+  if(result.state!=="known")return result.reason && !result.provider ? attach({state:"unknown",reason:result.reason,files:[],planned:[],unplanned:[],unseen:[]}) : unknown;
   try {
     const paths=new Set(brief.reviewable.map(file=>file.path).filter(path => !result.provider || publicMetadataText(path)));
     const changed=result.value.filter(s=>!s.ambiguous && paths.has(s.path) && publicMetadataText(s.path) && publicMetadataText(s.name) && publicMetadataText(s.kind)
@@ -346,9 +378,9 @@ export function withCodeSymbols(brief:ReviewBrief,result:CodeFactResult<CodeSymb
 function renderCodeSymbols(brief:ReviewBrief):string[] {
   const symbols=brief.leanSymbols ?? brief.symbols;
   if(!symbols)return [];
-  if(symbols.state === "unknown")return [symbols.provider === "alean" ? "Changed symbols: unknown (alean review facts unavailable)." : "Changed symbols: unknown (optional code facts unavailable)."];
+  if(symbols.state === "unknown")return [symbols.provider === "alean" ? "Changed symbols: unknown (alean review facts unavailable)." : symbols.reason ? `Changed symbols: unknown (ripwire code facts: ${symbols.reason}).` : "Changed symbols: unknown (optional code facts unavailable)."];
   const lines=[
-    symbols.provider === "alean" ? "Changed symbols (alean 0.5.0, changed-lines; advisory; change: unknown):" : "Changed symbols (advisory; change: unknown):",
+    symbols.provider === "alean" ? `Changed symbols (alean ${symbols.version ?? "unknown version"}, changed-lines; advisory; change: unknown):` : "Changed symbols (advisory; change: unknown):",
     ...symbols.files.flatMap(file=>file.symbols.length ? file.symbols.map(symbol=>`- ${file.path}: ${symbol.name} (${symbol.kind}, lines ${symbol.line}${symbol.endLine === undefined ? "..unknown" : `..${symbol.endLine}`}; change: unknown)`) : [`- ${file.path}: no changed symbol observed`]),
     `Changed and planned: ${symbols.planned.join(", ") || "none observed"}`,
     `Changed, not planned: ${symbols.unplanned.join(", ") || "none observed"}`,

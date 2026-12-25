@@ -210,6 +210,27 @@ test("opaque reports retain their type and byte bounds before preparation effect
   }
 });
 
+test("#2466 a closed diagnostic code on a failed leg is accepted and never forwarded, and an unknown code refuses the batch", async () => {
+  const mark = (change: (summary: any) => void) => {
+    const f = fixture(), file = join(f.summariesDir, "compat-receipt-pi-1.1.0", "summary.json"), summary = JSON.parse(readFileSync(file, "utf8"));
+    summary.legs[0].status = "fail"; summary.legs[0].cause = "proof-failed"; summary.outcome = "fail"; summary.survivorDetected = true; change(summary);
+    writeFileSync(file, JSON.stringify(summary));
+    return f;
+  };
+  const good = mark(summary => { summary.legs[0].diagnostic = { phase: "assertion", errorClass: "assertion-failed", exitCode: 2, assertion: "native-identity" }; });
+  const accepted = await prepareCompatArtifacts(good.input, { head: () => head, build: good.build });
+  expect(accepted.rejectedBatch).toBe(false);
+  expect(JSON.stringify(accepted.artifacts)).not.toContain("diagnostic");                  // the publisher keeps its exact leg keys
+  for (const bad of [{ phase: "assertion", errorClass: "UNTRUSTED_MARKER" }, { phase: "assertion", errorClass: "timeout", assertion: "/tmp/secret" },
+    { phase: "assertion", errorClass: "timeout", exitCode: 999 }, { phase: "assertion", errorClass: "timeout", extra: "ghp_token" }, "text"]) {
+    const f = mark(summary => { summary.legs[0].diagnostic = bad; });
+    const result = await prepareCompatArtifacts(f.input, { head: () => head, build: f.build });
+    expect(result.rejectedBatch).toBe(true); expect(result.artifacts).toEqual([]); f.restored();
+  }
+  const f = mark(summary => { summary.installation.diagnostic = { phase: "install", errorClass: "nonsense" }; });
+  expect((await prepareCompatArtifacts(f.input, { head: () => head, build: f.build })).rejectedBatch).toBe(true);
+});
+
 function mergedCandidate(ids: string[]) {
   const f = fixture(ids);
   const source = f.originals[SOURCE]!.bytes.toString().replace('verified: ["1.0.0"]', 'verified: ["1.0.0", "1.1.0"]');
@@ -261,4 +282,29 @@ test("#2466 first preparation still refuses a duplicate verification", async () 
   const f = mergedCandidate(["pi"]);
   await expect(prepareCompatArtifacts(f.input, { head: () => head, build: f.build })).rejects.toMatchObject({ cause: "input" });
   expect(f.calls).toEqual([]);
+});
+
+// The workflow runs these through Node, whose strip-only mode refuses syntax that Bun accepts, in any module they load.
+const NODE_SCRIPTS: Record<string, string> = {
+  "scripts/agent-compat-issue.ts": "agent-compat: malformed JSON open-issue inventory\n",
+  "scripts/compat-prepare.ts": "compat preparation input; no GitHub operation performed\n",
+  "scripts/compat-publish-run.ts": "compat publisher refused (repository); inspect the trusted preparation and bot branch before retrying\n",
+};
+const node = (...args: string[]) => {
+  const proc = Bun.spawnSync(["node", "--no-warnings", "--experimental-strip-types", ...args],
+    { cwd: join(import.meta.dir, ".."), env: { PATH: process.env.PATH }, stdin: Buffer.from("{"), stdout: "pipe", stderr: "pipe" });
+  return { code: proc.exitCode, stderr: proc.stderr.toString() };
+};
+test("#2466 every script agent-compat runs with Node loads in Node", () => {
+  const workflow = readFileSync(join(import.meta.dir, "../.github/workflows/agent-compat.yml"), "utf8");
+  const run = new Set([...workflow.matchAll(/node --experimental-strip-types ([\w./-]+)/g)].map(match => match[1]!));
+  expect([...run].sort()).toEqual(Object.keys(NODE_SCRIPTS));
+  for (const script of run)
+    expect({ script, ...node("--input-type=module", "-e", `await import("./${script}")`) }).toEqual({ script, code: 0, stderr: "" });
+});
+
+// The workflow pins Node 24. Older Node has no import.meta.main, so a direct run does nothing there.
+const runsMain = Number(/^v(\d+)/.exec(Bun.spawnSync(["node", "--version"]).stdout.toString())?.[1]) >= 24;
+test.skipIf(!runsMain)("#2466 each script agent-compat runs with Node reaches its own refusal", () => {
+  for (const [script, stderr] of Object.entries(NODE_SCRIPTS)) expect({ script, ...node(script) }).toEqual({ script, code: 1, stderr });
 });

@@ -4,7 +4,8 @@ import { dirname } from "node:path";
 import type { CommandResult, ReceiptCommand } from "./types.ts";
 
 // Operational cleanup bounds; diagnostics never inherit the caller's credential environment.
-const TABLE_MS = 2_000, TERM_MS = 250, KILL_MS = 1_000;
+export const RECEIPT_TABLE_MS = 2_000;
+const TABLE_MS = RECEIPT_TABLE_MS, TERM_MS = 250, KILL_MS = 1_000;
 export const RECEIPT_CLEANUP_MS = 10_000;
 async function cleanProcessTable(): Promise<ProcRow[] | undefined> {
   const executable = Bun.which("ps", { PATH: "/usr/bin:/bin" });
@@ -21,6 +22,11 @@ async function cleanProcessTable(): Promise<ProcRow[] | undefined> {
   } finally { clearTimeout(timer); }
 }
 
+/** The whole-run check after every group has settled: anything still running whose command line names the run root is a real leftover, whichever group left it. `undefined` when the process table cannot be read. */
+export async function runRootHasSurvivor(runRoot: string): Promise<boolean | undefined> {
+  const table = await cleanProcessTable();
+  return table?.some(row => row.pid !== process.pid && row.command.includes(`${runRoot}/`));
+}
 /** Uses the production owned-group/descendant teardown, including on normal exit. */
 export const runBoundedReceiptCommand: ReceiptCommand = async (argv, options) => {
   if (!argv.length || options.signal.aborted) return { exitCode: null, stdout: "", stderr: "", timedOut: false, ownedStopConfirmed: true, processCleanup: "proven", processCleanupReason: "No process was started." };
@@ -45,8 +51,9 @@ export const runBoundedReceiptCommand: ReceiptCommand = async (argv, options) =>
             const runRoot = privateHome ? dirname(privateHome) : undefined;
             // Observed identities or a private-run path are sufficient to report a
             // survivor, never authority to signal an otherwise unowned process.
+            // A command judges only what carries its own marker. Proof groups run in separate worker processes under one run root, so no in-process list could see a sibling (#2466).
             survivorDetected = !!after?.some(row => known.some(owned => owned.pid === row.pid && owned.started === row.started) ||
-              row.pid !== process.pid && runRoot?.includes("/ahub-compat-receipt-") && row.command.includes(`${runRoot}/`));
+              row.pid !== process.pid && runRoot?.includes("/ahub-compat-receipt-") && row.command.includes(options.ownedMarker ?? `${runRoot}/`));
             return !!before && !!after && !survivorDetected;
           } catch { return false; }
         })(),

@@ -31,11 +31,12 @@ import { pullRegistrationChecks } from "../../adapters/presets.ts";
 import { Registry } from "../../hub/registry.ts";
 import { GatewayInventoryError, OmniRoute } from "../../omniroute/client.ts";
 import { planInit, sharedConfigRow } from "../init.ts";
-import { HUB_SKILL_NAMES, hubSkillsPresent, parseList, pluginState, type InstalledPlugin } from "../setup.ts";
+import { HUB_SKILL_NAMES, hubSkillsPresent, parseList, type InstalledPlugin } from "../setup.ts";
 import { skillHostStates, skillRepairs, skillStateRow } from "../skills-install.ts";
 import { jcodeHomeSkillStates, jcodeSkillHomes } from "../../adapters/definitions/native-cli-jcode-home-init.ts";
+import { setupRepair } from "../upgrade-coordinator.ts";
 import { VERSION } from "../../version.ts";
-import { runtimeVersionWarnings } from "../runtime-version-warning.ts";
+import { doctorPlugin, runtimeVersionWarnings } from "../runtime-version-warning.ts";
 import { inspectMlx } from "../../models/mlx.ts";
 import { type PeerRow } from "../status-lines.ts";
 import { memoryStaleAnchorsCommand } from "../memory.ts";
@@ -49,8 +50,8 @@ import type { SdlcCheckReport } from "../../hub/sdlc-check.ts";
 import type { CommandContext } from "../command-context.ts";
 
 /** The repair clause of the hub skills row: one command per owner that has something to repair. */
-function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, cwd: string): string {
-  const setup = repairs.setup || (!repairs.suite && !repairs.path) ? `; repair: cd ${shellQuote(cwd)} && ahub setup` : "";
+function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, cwd: string, repair: string): string {
+  const setup = repairs.setup || (!repairs.suite && !repairs.path) ? `; repair: cd ${shellQuote(cwd)} && ${repair}` : "";
   const suite = repairs.suite ? "; suite-linked skills repair: run `asuite sync --tools ahub --apply`; if asuite refuses the link (no placement receipt), the link was not placed by asuite: remove it and rerun the sync" : "";
   const path = repairs.path ? `; running ahub ${VERSION} differs from the suite-installed ${repairs.path}: put the asuite user bin first on PATH and restart the hub` : "";
   return repairs.path ? `${path}${setup ? `${setup} (run it with the ahub you just put first on PATH)` : ""}${suite}` : `${setup}${suite}`;
@@ -171,19 +172,20 @@ export async function run(context: CommandContext) {
         } finally { hub.close(); }
       }
       const plugins = parseList<InstalledPlugin>(spawnSync(DOCTOR_PLUGIN_PROBE.command, [...DOCTOR_PLUGIN_PROBE.argv], { encoding: "utf8" }).stdout ?? "");
-      const plugin = pluginState(plugins, join(cliDir, "..", ".."));
-      row(plugin.state === "current", DOCTOR_PLUGIN_PROBE.name, plugin.state === "missing" ? "missing: run ahub setup" : plugin.state === "current" ? `agent-hub@agent-hub ${plugin.version}` : `agent-hub@agent-hub is stale (${plugin.why}): run ahub setup`);
+      const plugin = doctorPlugin(plugins, join(cliDir, "..", ".."), daemonVersion);
+      const repair = setupRepair(daemonVersion);
+      row(plugin.state === "current", DOCTOR_PLUGIN_PROBE.name, plugin.state === "missing" ? `missing: run ${repair}` : plugin.state === "current" ? `agent-hub@agent-hub ${plugin.version}` : `agent-hub@agent-hub is stale (${plugin.why}): run ${repair}`);
       // #1622: one row for the hub's own skills, in the Claude plugin and on every other installed host; a tree the hub will not touch is a warning.
       const skillsPresent = hubSkillsPresent(plugins);
       const hostStates = skillHostStates({ home: homedir(), env: process.env }, HUB_SKILL_NAMES);
       const hostSkills = skillStateRow(hostStates);
       const repairs = skillRepairs(hostStates);
-      const claudeSkills = skillsPresent ? "Claude plugin skills present" : `missing from Claude user plugin; repair: cd ${shellQuote(cwd)} && ${plugin.state === "missing" ? "ahub setup" : "claude plugin uninstall agent-hub@agent-hub --scope user && ahub setup"}`;
-      const hostRepair = hostSkills.ok === false ? repairText(repairs, cwd) : "";
+      const claudeSkills = skillsPresent ? "Claude plugin skills present" : `missing from Claude user plugin; repair: cd ${shellQuote(cwd)} && ${plugin.state === "missing" ? repair : `claude plugin uninstall agent-hub@agent-hub --scope user && ${repair}`}`;
+      const hostRepair = hostSkills.ok === false ? repairText(repairs, cwd, repair) : "";
       // #1627 AC1b: the hub-owned jcode homes carry the skills too; a missing or stale tree there is the same repair.
       const ownedHomes = jcodeHomeSkillStates(jcodeSkillHomes(loadConfig(cwd), process.env), HUB_SKILL_NAMES);
       const ownedBad = ownedHomes.filter(state => state.state === "missing" || state.state === "stale" || state.state === "failed" || state.suiteStale);
-      const ownedText = ownedHomes.length ? `; hub-owned jcode ${ownedHomes.map(state => `${state.home} ${state.state}`).join(", ")}${ownedBad.length ? repairText(skillRepairs(ownedBad), cwd) : ""}` : "";
+      const ownedText = ownedHomes.length ? `; hub-owned jcode ${ownedHomes.map(state => `${state.home} ${state.state}`).join(", ")}${ownedBad.length ? repairText(skillRepairs(ownedBad), cwd, repair) : ""}` : "";
       row(skillsPresent ? (ownedBad.length ? false : hostSkills.ok) : false, "hub skills", `${claudeSkills}; ${hostSkills.detail}${hostRepair}${ownedText}`);
       let profileRegistry: Registry | undefined;
       try {
@@ -195,14 +197,14 @@ export async function run(context: CommandContext) {
         for (const profile of profiles.homes) {
           const installed = profile.hook.state === "installed";
           checks.push({ name: `Claude profile hook: ${profile.home.path}`, section: "Hub", level: installed ? "ok" : "warn",
-            detail: installed ? profile.hook.reason : `${profile.hook.reason} Run CLAUDE_CONFIG_DIR=${shellQuote(profile.home.path)} ahub setup.` });
+            detail: installed ? profile.hook.reason : `${profile.hook.reason.replace("run ahub setup", () => `run ${repair}`)} Run CLAUDE_CONFIG_DIR=${shellQuote(profile.home.path)} ${repair}.` });
         }
         if (!profiles.complete) checks.push({ name: "Claude profile discovery", section: "Hub", level: "unknown",
           detail: profiles.notices.join("; ") || "Claude profile discovery is incomplete; inspect the registered projects and selected homes before setup." });
       } catch {
         checks.push({ name: "Claude profile discovery", section: "Hub", level: "unknown", detail: "Claude profile inventory is unavailable; inspect the machine registry and selected homes before setup." });
       } finally { profileRegistry?.close(); }
-      if (up) checks.push(...runtimeVersionWarnings(daemonVersion, VERSION, plugin.state === "missing" ? undefined : plugin.version));
+      if (up) checks.push(...runtimeVersionWarnings(daemonVersion, VERSION, plugin.state === "missing" ? undefined : plugin.version, {}, repair));
 
       // #1856 T2 AC2: one offline row; the hub answers from its own state and no GitHub read runs.
       try {

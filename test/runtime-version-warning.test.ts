@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { InstallPathOptions } from "../src/cli/install-paths.ts";
+import { VERSION } from "../src/version.ts";
+import { setupRepair } from "../src/cli/upgrade-coordinator.ts";
 import { runtimeVersionWarnings } from "../src/cli/runtime-version-warning.ts";
 
 const installHome = mkdtempSync(join(tmpdir(), "ahub-version-install-1245-"));
@@ -173,4 +175,19 @@ test("a staged handover with no PATH CLI gives generic guidance without claiming
     expect(output).not.toContain(staged); expect(output).not.toContain(bunPackage);
     expect(output).not.toContain(join(import.meta.dir, ".."));
   }
+});
+
+test("plugin repair follows the available setup command without treating the CLI update as a refresh", () => {
+  const repair = "bun x --package @staix/agent-hub@0.70.0 ahub setup";
+  expect(runtimeVersionWarnings("0.70.0", "0.70.0", "0.69.0", bunInstall, repair)[0]?.detail).toContain(repair);
+  expect(runtimeVersionWarnings("0.70.0", "0.70.0", undefined, bunInstall, repair)[0]?.detail).toContain(repair);
+  expect(runtimeVersionWarnings("0.70.0", "0.70.0", "0.70.0", bunInstall, repair)).toEqual([]);
+});
+
+test("an untrusted compiled tree repairs to the newer daemon version, never the older CLI", () => {
+  const daemon = "999.0.0";
+  const repair = setupRepair(daemon, join(installHome, "untrusted", "ahub"));
+  const rows = runtimeVersionWarnings(daemon, VERSION, "0.69.0", bunInstall, repair);
+  expect(repair).toBe(`bun x --package @staix/agent-hub@${daemon} ahub setup`);
+  expect(rows.find(row => row.name === "plugin versus daemon")?.detail).toContain(repair);
 });

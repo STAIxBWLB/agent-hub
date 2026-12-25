@@ -164,7 +164,7 @@ AREV records the head it reviewed; the person can record an explicit override di
 
 An approved AREV record whose same-PR gate is open only for blocking findings proven open on earlier heads is recorded as `review carried`. It remains `in_review`, does not increment rejections or trigger escalation, and tells the owner the carried ids and evidence step once per head/id set. The next normal review pass rereads the same task incarnation, repository, PR, head and stable ledger; after the findings are resolved, a passing gate applies the existing record without refiling or starting another AREV run. Empty, mixed, malformed, current-head or unscoped evidence remains an ordinary refusal. If the carried state reaches `task_sweep.review_min`, the person receives a judgment notice naming the ids.
 
-**What the AREV review reads (#1646).** The review request carries the hub's brief of the task head: the changed files of that commit against the work it merges into (the remote default branch), the files left out and why, and the rules that apply to each, with the reviewed head and the merge base as full commit ids. The brief is built from Git objects, so the same pair gives the same brief whatever any checkout holds. An authorized caller can read any file the brief lists at the reviewed head with `hub_review_file`, which serves the immutable commit rather than a working tree; the path must be one the brief lists, and the hub's material caps bound each answer. The verdict records what the review checkout held for those files, as that checkout's head plus the reviewed paths that differ from the reviewed commit or are untracked, and names which checkout it was: the review checkout when the hub knows it, otherwise the project checkout. A known checkout that cannot be read records no evidence rather than a clean one, and in `advise` a difference is recorded and allowed (no refusal is implemented yet).
+**What the AREV review reads (#1646).** The review request carries the hub's brief of the task head: the changed files of that commit against its merge base with the reported PR target in `advise` and `enforce` (the remote default branch for unlinked tasks or lifecycle `off`), the files left out and why, and the rules that apply to each, with the reviewed head and the merge base as full commit ids. The brief is built from Git objects, so the same pair gives the same brief whatever any checkout holds. An authorized caller can read any file the brief lists at the reviewed head with `hub_review_file`, which serves the immutable commit rather than a working tree; the path must be one the brief lists, and the hub's material caps bound each answer. The verdict records what the review checkout held for those files, as that checkout's head plus the reviewed paths that differ from the reviewed commit or are untracked, and names which checkout it was: the review checkout when the hub knows it, otherwise the project checkout. A known checkout that cannot be read records no evidence rather than a clean one, and in `advise` a difference is recorded and allowed (no refusal is implemented yet).
 
 ### Inspect a failed AREV run (#2299)
 
@@ -199,7 +199,11 @@ lacks the target commit, fetch the target branch there and rerun `ahub sdlc stat
 If retargeting changes the merge base, get a new AREV review of the current range
 or request a non-author GitHub approval. The hub can reuse the old record at
 an unchanged head, so a retry alone cannot refresh it. To trigger a new hub
-review, rebase onto the intended target and submit the new head for review.
+review, rebase onto the intended target and push the new head. If the rebase
+changes nothing, push an additional commit to create a new head SHA, then
+submit that head for review. In `advise` and `enforce`, a linked PR's review brief
+and verdict use the reported target commit. If that target is unknown or unavailable locally,
+the board keeps the verdict and reports why the ledger record was omitted.
 A hub verdict alone cannot supply this proof.
 
 The list form (including `--all`) does not fetch PR evidence.
@@ -569,7 +573,7 @@ Person ruling 2026-10-19 supersedes the earlier S11 upgrade-admission ruling: up
 
 Configured cut dates must be positive safe UTC millisecond timestamps; the train tool does not accept null to clear a date. A configured active/frozen train also requires a recovery target advertising `release_trains`, so an older daemon cannot silently drop the safeguards after restart. Target proof is checked before preparation and again before commit; queued future planning rows and legacy rows retain their existing compatibility.
 
-Release-cut refusals name the applicable exits: stop or resume a paused peer, adjust `ahub budget set`, or drop the train with `ahub release drop`. Install the resource controller or fix PATH when `dot` is unavailable or shadowed; retry the cut outside an outer admission lease when nested admission is refused.
+Release-cut refusals name the applicable exits: stop or resume a paused peer, adjust `ahub budget set`, or drop the train with `ahub release drop`. Install the resource controller or fix PATH when `dot` is unavailable or shadowed; retry the cut outside an outer admission lease when nested admission is refused. A hub running from the standalone executable refuses the cut and the release documentation evidence: run the npm build in the release checkout.
 
 Train history retains at most 256 events. Configuration no-ops retain the revision and history; meaningful configuration reserves the final two slots for cut and shipment. Capacity refusals occur before effects; an already exhausted legacy train requires a person-selected replacement.
 

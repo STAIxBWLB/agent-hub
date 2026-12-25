@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -279,3 +279,27 @@ for (const [label, damage] of [["a file missing inside it", (capture: string) =>
     } finally { registry.close(); }
   });
 }
+
+for (const place of ["outside home", "inside home"] as const) test(`a pruned capture whose restage fails for another reason never prints the original runtime path, ${place} (#2472)`, () => {
+  const { home, registry, restart } = restartFixture(true);
+  let runtime = restart.sourceRoot;
+  try {
+    const capture = preserveSource(restart, home);
+    let plan = restart;
+    if (place === "inside home") {
+      runtime = join(home, "original-runtime");
+      cpSync(restart.sourceRoot, runtime, { recursive: true });
+      const { fingerprint, ...body } = { ...restart, sourceRoot: realPath(runtime) };
+      plan = { ...body, fingerprint: planFingerprint(body) };
+    }
+    rmSync(capture, { recursive: true, force: true });
+    chmodSync(join(runtime, "README.md"), 0);                                   // not ENOENT: the open names the file, which sits under the original runtime
+    let message = "";
+    try { createOperation(plan, capture, home, undefined, randomUUID()); } catch (error) { message = (error as Error).message; }
+    chmodSync(join(runtime, "README.md"), 0o600);
+    expect(message).toContain("was pruned and could not be restored");
+    expect(message).not.toContain(plan.sourceRoot); expect(message).not.toContain(runtime); expect(message).not.toContain(home);
+    expect(message).not.toContain(dirname(home));
+    if (place === "inside home") expect(message).not.toContain("original-runtime");           // longest path first: no partial path after <home>
+  } finally { registry.close(); }
+});

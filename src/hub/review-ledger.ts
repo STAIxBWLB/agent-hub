@@ -13,6 +13,8 @@ export interface HubReviewRecord {
   head: string;
   /** The PR the packet is built for, when the task links one. */
   pr?: number;
+  /** Pin the target for retries. Only lifecycle off selects "default" for a linked PR. */
+  target?: { baseHead: string; baseRef?: string } | "default" | null;
   reviewer: string;
   /** The reviewer's model family (`familyOf`); a person's verdict is `human`. */
   family: string;
@@ -29,6 +31,7 @@ export interface HubReviewRecord {
 }
 
 interface HubLedgerTarget {
+  baseRef?: string;
   cwd: string;
   base: string;
   /** The hub's path policy: a subject that touches a withheld path is not recorded, so no such path is named in the ledger. */
@@ -219,7 +222,7 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
   assertArevContract(contract);
   const contractMajor = arevContractMajor(contract);
   let bundle: PacketBundle;
-  try { bundle = buildPacket(cwd, { kind: "range", base: target.base, head: input.head, ...(input.pr === undefined ? {} : { pr: input.pr }) }); }
+  try { bundle = buildPacket(cwd, { kind: "range", base: target.base, head: input.head, ...(target.baseRef && { baseRef: target.baseRef }), ...(input.pr === undefined ? {} : { pr: input.pr }) }); }
   catch (error) { throw new Error(`the AREV packet for ${input.head} could not be built (${reason(error)}); run arev packet and arev record by hand`); }
   const packet = bundle.packet;
   if (packet.subject.head !== input.head) throw new Error(`the AREV packet names head ${packet.subject.head}, not ${input.head}; nothing was recorded`);

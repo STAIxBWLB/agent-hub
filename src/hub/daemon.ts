@@ -2069,7 +2069,7 @@ export async function startDaemon(opts: DaemonOptions) {
       if (tasks.isPii(task) || !task.refs.commit) return;
       const root = executionRoot(task.owner ?? "");
       const policy = briefPolicy(root);
-      const brief = buildReviewBrief(root, task.refs.commit, policy, { private: tasks.isPii(task), pr: task.sdlc?.pr });
+      const brief = buildReviewBrief(root, task.refs.commit, policy, { private: tasks.isPii(task), pr: task.sdlc?.pr, target: task.sdlc?.pr ? tasks.reviewTarget(task) : undefined });
       if ("unavailable" in brief) return;
       // Keep optional review evidence independent of the legacy memory lookup and its cache.
       const current = policy.lean && await policy.lean.prepare(task, root, brief);
@@ -2078,10 +2078,11 @@ export async function startDaemon(opts: DaemonOptions) {
         const key = JSON.stringify([root, brief.head, brief.mergeBase]);
         // prepareOnly and completion share one exact-tree pass, including an unknown result.
         if (memoryStore && memorySymbols.has(key)) return;
-        const observed = await codeFacts.changedSymbols(root, brief.mergeBase, brief.head);
+        // Advise mode reads stored symbols from alean only: no ripwire attempt and no tree copy.
+        const observed = policy.lean ? { state: "unknown" } as const : await codeFacts.changedSymbols(root, brief.mergeBase, brief.head);
         if (current && !current()) return;
         reviewSymbols.set(key, observed);
-        const candidates = tasks.memorySymbolCandidates(task);
+        const candidates = tasks.memorySymbolCandidates(task, true);
         if (memoryStore && candidates && !tasks.isPii(board.get(task.id) ?? task)) {
           const nodes = await resolveMemorySymbolNodes(candidates,
             { cwd: root, project: memoryProject, repo: memoryRepo, deny: config.local.deny, allowed: tasks.publicMetadataText },
@@ -2108,14 +2109,14 @@ export async function startDaemon(opts: DaemonOptions) {
       return recordHubReviewFromBrief(root, input, briefPolicy(root));
     },
     undescribedFindings: (task, input) => undescribedFindings(executionRoot(task.owner ?? ""), input),
-    reviewBrief: task => {
+    reviewBrief: (task, staged) => {
       const root = executionRoot(task.owner ?? "");
-      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });
+      const brief = buildReviewBrief(root, task.refs.commit, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr, target: task.sdlc?.pr ? tasks.reviewTarget(task) : undefined });
       if ("unavailable" in brief) return brief;
       const observed = reviewSymbols.get(JSON.stringify([root, brief.head, brief.mergeBase])) ?? { state: "unknown" } as const;
       const result = withCodeSymbols(brief, observed, task.plan?.symbols, tasks.publicMetadataText);
       if (!leanReview) return result;
-      return { ...withCodeSymbols(result, leanReview.lookup(task, root, brief), task.plan?.symbols, tasks.publicMetadataText),
+      return { ...withCodeSymbols(result, leanReview.lookup(task, root, brief, staged), task.plan?.symbols, tasks.publicMetadataText),
         leanQuality: leanReview.quality(task, root, brief) };
     },
     specsConfig: () => config.specs,
@@ -2624,7 +2625,9 @@ export async function startDaemon(opts: DaemonOptions) {
   bus.onFinalAnswer = (peer, raw, input) => {
     const frame = recordFrames.get(peer);
     if (!frame || !recordOwnerEligible(frame.owner) || turns.get(peer) !== frame.turn || !recordInputAllowed(peer, input.out) || !recordInputAllowed(peer, input.originals)) return;
-    frame.capture.finish(raw);
+    const finish = () => { frame.capture.finish(raw); };
+    if (controlWriteTelemetry) controlWriteTelemetry.observe("record-capture", controlWritePrivacyGuard(true, true, peer), finish);
+    else finish();
   };
   bus.onFinalAnswerBytes = (peer, counts) => { const owner = bus.peers.get(peer); if (owner && recordOwnerEligible(owner)) log(`records forwarded before=${counts.before} after=${counts.after}`); };
 
@@ -3353,7 +3356,7 @@ export async function startDaemon(opts: DaemonOptions) {
       // #1646 T3: a reviewer reading its brief at the reviewed head is scoped to exactly the paths the brief lists, which the host
       // builds itself. The reader's caps (MAX_FILES per operation, PROJECTED_DIFF_BYTES) still bound every answer.
       if (scope === "brief") {
-        const brief = buildReviewBrief(root, head, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr });
+        const brief = buildReviewBrief(root, head, briefPolicy(root), { private: tasks.isPii(task), pr: task.sdlc?.pr, target: task.sdlc?.pr ? tasks.reviewTarget(task, head) : undefined });
         if ("unavailable" in brief) return unavailable();
         scopes.push(...brief.reviewable.map(file => file.path));
       }

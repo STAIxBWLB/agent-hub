@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAX_COMPAT_IDS, planCompatPublish, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
+import { parseDiagnostic } from "./compat-receipts/types.ts";
 import { patchCompatSource, readCompatVerified, renderPublishedReceipt } from "./compat-publish-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -87,6 +88,22 @@ function summaries(directory: string): unknown[] {
     }
   };
   visit(directory, 0); return found;
+}
+/** #2466: a receipt's legs and installation may carry closed diagnostic codes. The publisher reads exact leg keys, so they are checked here (an unknown one refuses the batch) and removed before planning; they are never forwarded. */
+function splitDiagnostics(raw: unknown[], manifest: Record<string, PublishManifestEntry>): { values: unknown[]; refused: boolean } {
+  let refused = false;
+  const strip = (row: unknown, names: ReadonlySet<string>): unknown => {
+    if (!object(row) || row.diagnostic === undefined) return row;
+    const { diagnostic, ...rest } = row;
+    if (!parseDiagnostic(diagnostic, names)) refused = true;
+    return rest;
+  };
+  const values = raw.map(value => {
+    if (!object(value)) return value;
+    const spec = typeof value.id === "string" && Object.hasOwn(manifest, value.id) ? manifest[value.id] : undefined, names = new Set(spec?.legs.map(leg => leg.id) ?? []);
+    return { ...value, ...(object(value.installation) ? { installation: strip(value.installation, names) } : {}), ...(Array.isArray(value.legs) ? { legs: value.legs.map(leg => strip(leg, names)) } : {}) };
+  });
+  return { values, refused };
 }
 /** Preserve actual scalar measurements, but never carry producer prose into the trusted artifact. */
 function canonicalEnvelopes(raw: unknown[], plan: CompatPublishPlan, candidates: PublishCandidate[], manifest: Record<string, PublishManifestEntry>): { artifacts: unknown[]; rejectedBatch: boolean } {
@@ -181,8 +198,8 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
   const manifestData = json(join(root, "scripts/compat-receipts/manifest.json"));
   if (!object(manifestData) || !object(manifestData.entries)) throw new CompatPrepareError("input");
   const manifest = manifestData.entries as Record<string, PublishManifestEntry>, observed = watch(json(resolve(input.watchFile)), manifest);
-  const raw = summaries(resolve(input.summariesDir)), planInput = { manifest, candidates: observed.candidates, existingPullRequests: [], dryRun: !!input.dryRun };
-  const originalPlan = planCompatPublish({ ...planInput, artifacts: raw }), canonical = canonicalEnvelopes(raw, originalPlan, observed.candidates, manifest);
+  const split = splitDiagnostics(summaries(resolve(input.summariesDir)), manifest), raw = split.values, planInput = { manifest, candidates: observed.candidates, existingPullRequests: [], dryRun: !!input.dryRun };
+  const originalPlan = planCompatPublish({ ...planInput, artifacts: raw }), canonical = split.refused ? { artifacts: [], rejectedBatch: true } : canonicalEnvelopes(raw, originalPlan, observed.candidates, manifest);
   const plan = planCompatPublish({ ...planInput, artifacts: canonical.rejectedBatch ? [{}] : canonical.artifacts });
   if (!canonical.rejectedBatch && JSON.stringify(plan) !== JSON.stringify(originalPlan)) throw new CompatPrepareError("input");
   const originals = new Map([SOURCE, ...ASSETS].map(file => [file, read(join(root, file), ASSET_CAP)]));
