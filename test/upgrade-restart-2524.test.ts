@@ -23,7 +23,7 @@ test("compiled restart delegates only exact agent previews to the package coordi
         root: base, version, digest: "a".repeat(64), kind: "restart",
         ...(compiled ? { executable: { mode: 0o755, size: 1 } } : {}),
       }, "fixture"));
-    const snapshot = () => [readdirSync(base, { recursive: true }).sort(), readFileSync(projectRuntimeFile(project), "utf8")];
+    const snapshot = () => [readdirSync(base, { recursive: true }).sort(), readFileSync(projectRuntimeFile(project), "utf8")] as const;
     select(VERSION);
     expect(coordinator.packageRestart(root)).toBe(true);
     const before = snapshot();
