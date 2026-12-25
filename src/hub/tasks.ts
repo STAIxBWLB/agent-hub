@@ -3518,7 +3518,8 @@ export class Tasks {
 
   /** Both actors pause routing, but only the person's removal reserves cancellation. */
   private manualUnassignment(task: Task): HistoryEntry | undefined {
-    const last = task.history.findLast(h => (h.by === USER || h.conductorManual === true)
+    const manual = (h: HistoryEntry) => h.by === USER || h.conductorManual === true;
+    const last = task.history.findLast(h => manual(h)
       && ["unassigned", "assigned", "reassigned", "escalated", "reserved", "backlog pulled"].includes(h.event));
     return last?.event === "unassigned" ? last : undefined;
   }
