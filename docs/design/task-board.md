@@ -14,6 +14,7 @@ paths:
   - src/hub/tasks.ts
   - src/hub/tasks-audit.ts
   - src/hub/tasks-backlog.ts
+  - src/hub/tasks-cancel.ts
   - src/hub/tasks-experiment.ts
   - src/hub/tasks-handoff.ts
   - src/hub/tasks-release.ts
@@ -204,6 +205,14 @@ Urgent acceptance can reclaim only enough unaccepted, unstarted, non-pinned and 
 Untouched returns may atomically update `reserved` while moving eligible proposed or accepted work back to Backlog. `Tasks` retains the existing authority, execution-evidence, pin, release and reservation gates, including post-screen rechecks. An explicit reservation patch advances planning revision and records its prior value in the same state/history write, before capacity publication can trigger auto-pull. Clearing it therefore parks the card; omitting fields preserves its planning. Assignment and auto-pull selection remain the existing rules, with no time-based suppression ([#1154](https://github.com/STAIxBWLB/agent-hub/issues/1154)).
 
 **Plan review across pulls (#2288).** The board keeps every planning revision. A review survives a continuous sequence of release-only edits, planner or automatic pulls and the hub's untouched returns after capacity declines. A pull must record `backlog pulled`, `pull: true` and only the reservation field. A return must record `backlog returned untouched` by the hub, change only the reservation and immediately follow a capacity decline for the owner of the pulled card. The prior reservation must match that owner. An explicit reservation edit, including one on a manual return, requires a fresh review. So do gaps, mixed edits and uncertain provenance. The same proof runs after restart. It leaves spec acceptance, cost scope, issue freshness, decline exclusions and offer holds to their own checks.
+
+## Direct task cancellation
+
+The single configured local conductor on the roster can cancel any open public task from its own session after checking the card (#2464). This includes hub proposals, handoffs, started tasks and reviews. The conductor makes the decision. A message cannot authorize it. The conductor rule precedes the planner rule. Private cards and cards that currently name the person as owner or reserved owner, or have `needsPerson` set, require the person to cancel. The conductor cannot independently remove or replace the person as owner or reserved owner. The board checks this before assignment, unassignment, escalation, reservation changes, pull and undo. The person and a validated exact assignment instruction retain their authority. Reviewer changes are unaffected.
+
+Cancellation uses current state only. A past unassignment, an agent reservation, a cleared person-run mark or a planner or automatic pull of a task filed by the person leaves no cancellation restriction. Routing still uses assignment history.
+
+`Tasks.cancel` checks identity, eligibility, recovery and shutdown holds, and the flow revision again after privacy screening. Historical starts or work evidence require the current revision. An owner's budget pause or delivery hold remains in force. The board records the actor, reason, optional replacement and checked revision, then notifies the owner and reviewer. The reply reports retained refs, PR, all registered worktrees, possible running owner and blocked public dependents. Direct cancellation never removes a worktree, closes a PR, stops a native turn or releases dependent work. The separate instructed form retains its own receipt and restrictions.
 
 ## Instructed task decisions (#2252)
 

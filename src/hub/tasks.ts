@@ -109,6 +109,7 @@ import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import { captureSessionKey, candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
 import { driftCardOf, driftCardUntouched, driftCards, type DriftedAgent } from "./agent-drift.ts";
+import { cancellationRemainder, personCancellation, requireCancellationRevision, requirePersonOwnerDecision } from "./tasks-cancel.ts";
 import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
@@ -803,7 +804,6 @@ export class Tasks {
     });
     this.handoff = new HandoffDomain(d, {
       assignOwner: (task, by, opts) => host.assignOwner(task, by, opts),
-      configuredManualConductor: by => host.configuredManualConductor(by),
       get isPii() { return host.isPii; },
       linkOnWrite: task => host.linkOnWrite(task),
       publicTitle: task => host.publicTitle(task),
@@ -840,6 +840,7 @@ export class Tasks {
       fillSlot: (...args) => this.fillSlot(...args),
       autoBacklogOwner: (...args) => this.autoBacklogOwner(...args),
       readyOrder: this.readyOrder,
+      cancellationHint: task => this.cancellationHint(task),
       hasPersonReservation: (...args) => this.hasPersonReservation(...args),
       health: (...args) => this.health(...args),
       get isPii() { return host.isPii; },
@@ -1125,7 +1126,7 @@ export class Tasks {
           const text = `Task #${task.id}: ready-unassigned, idle escalation ${finding.step}/3.`;
           if (finding.step === 1 || finding.step === 2) {
             if (finding.step === 2 || !planners.length) this.releaseNotice(text);
-            for (const peer of planners) this.releaseNotice(`task #${task.id}: sweep notice unavailable`, () => this.sweepNotice(task, peer, `${text} Check the board and assign, re-plan or cancel it.`, "planner"));
+            for (const peer of planners) this.releaseNotice(`task #${task.id}: sweep notice unavailable`, () => this.sweepNotice(task, peer, `${text} Check the board and assign, re-plan or cancel it.${this.cancellationHint(task)}`, "planner"));
           } else {
             const admission = this.plannerPullRecord(task)?.pull ? this.plannerAssignment(task, true) : assign(task, this.states(), this.d.routing(), { exclude: this.excluded(task), ...this.weights(task.class, task) });
             this.releaseNotice(`${text} Owner reassignment suggestion: ${admission.owner ?? "no eligible peer"}.`);
@@ -1721,6 +1722,7 @@ export class Tasks {
       ...(h.note === undefined ? {} : { note: screenHistoryText(h.note, "note", h.withheld) }),
       ...(h.reviewFindings ? { reviewFindings: !h.withheld && this.findingTextAllowed(task, h.reviewFindings.items) ? h.reviewFindings
         : { ...(h.reviewFindings.head ? { head: h.reviewFindings.head } : {}), tally: findingTally(h.reviewFindings.items), withheld: true } } : {}),
+      ...(h.cancellationRevision === undefined ? {} : { cancellationRevision: h.cancellationRevision }),
       ...(h.supersededBy === undefined ? {} : { supersededBy: screenHistoryText(h.supersededBy, "supersession", h.withheld) }),
       ...(h.invocation ? { invocation: h.invocation } : {}),
       ...(h.profile === undefined ? {} : { profile: screenHistoryText(h.profile, "profile") }),
@@ -4181,7 +4183,7 @@ export class Tasks {
     const stall: TaskStall = { task: task.id, cause, signature: JSON.stringify(cause), replanRevision: task.planningRevision ?? 0, at: now };
     if (!this.d.board.recordStall(stall)) return;
     if (cause.kind === "no-eligible-peer" && isQueuePressureCode(cause.code)) this.markQueuePressureCandidate();
-    const text = description ?? `Task #${task.id} stalled: ${cause.kind}${cause.peer ? ` ${cause.peer}` : ""}${cause.dependency ? ` #${cause.dependency}` : ""} (${cause.code}); configure the runner or peer, ahub task assign ${task.id} <peer>, re-plan dependencies, or cancel it.`;
+    const text = description ?? `Task #${task.id} stalled: ${cause.kind}${cause.peer ? ` ${cause.peer}` : ""}${cause.dependency ? ` #${cause.dependency}` : ""} (${cause.code}); configure the runner or peer, ahub task assign ${task.id} <peer>, re-plan dependencies, or cancel it.${this.cancellationHint(task)}`;
     this.releaseNotice(text);
     try { this.d.stallNotice?.(stall); } catch { /* advisory never changes task authority */ }
     // Advice joins the planner's next delivery; it must not manufacture a turn beside a withheld backlog batch.
@@ -4320,9 +4322,23 @@ export class Tasks {
     return this.d.board.update(task.id, by, "claim verdict", {}, undefined, { claim: { ...claim, list: identity.claimRevision } }, bound?.revision);  // no note: nothing a person typed beyond the closed fields is kept
   }
 
+  private cancellationHint(task: Task): string {
+    if (this.isPii(task) || personCancellation(task)) return "";
+    const peer = Object.keys(this.d.roles ?? {}).find(id => this.configuredManualConductor(id));
+    return peer && this.d.bus.isRostered(peer) ? ` Ask the configured conductor ${peer} to inspect task #${task.id} and use hub_task_cancel if obsolete.` : "";
+  }
+
+  cancellationView(task: Task): Record<string, unknown> {
+    const view = this.publicView(task);
+    if (this.isPii(task)) return view;
+    return { ...view, remaining: cancellationRemainder(task, this.d, this.isPii, this.publicMetadataText) };
+  }
+
   async cancel(id: unknown, by: PeerId, input: { reason: string; supersededBy?: string; expectedFlowRevision?: number }): Promise<Task> {
     requireLocalTaskPeer(by);
     if (typeof input.reason !== "string" || !input.reason.trim() || Buffer.byteLength(input.reason) > 4000 || input.supersededBy !== undefined && (typeof input.supersededBy !== "string" || !input.supersededBy.trim() || Buffer.byteLength(input.supersededBy) > 1000)) throw new PreEffectToolRefusal("cancellation needs a bounded reason and supersession reference");
+    // Pin the authority route across screening. A former conductor cannot fall back to a planner grant.
+    const direct = !instructedExecution.getStore() && this.configuredManualConductor(by);
     const validate = () => {
       if (this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld) throw new PreEffectToolRefusal("recovery or shutdown is holding cancellation");
       const task = this.need(id, false, true, true);
@@ -4338,7 +4354,13 @@ export class Tasks {
         if (this.hasPersonReservation(task) || this.personUnassigned(task) || this.isHeld(task))
           throw new PreEffectToolRefusal(`cancellation is held. Check ahub task show ${task.id} with the person`);
       }
-      else if (by !== USER && this.conductorHandoffCancel(by, task)) { /* #1175: the receiving conductor's own authority over a handed-off task nobody accepted; the board write below records it as the actor */ }
+      else if (direct) {
+        if (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by))
+          throw new PreEffectToolRefusal("only the current local conductor on the roster can cancel this work. Check ahub roster list");
+        const hold = this.isPii(task) ? "private" : personCancellation(task);
+        if (hold) throw new PreEffectToolRefusal(`only the person may cancel ${hold} work. The person can run ahub task cancel ${task.id} --reason <text>`);
+        requireCancellationRevision(task, input.expectedFlowRevision);
+      }
       else if (by === HUB) {
         // Audit setup uses host authority only to remove its just-created card when assignment or ledger creation fails.
         const auditTask = task.class === "review" && task.title.startsWith("Security audit (") && !this.d.board.auditOfTask(task.id, task.created);
@@ -4350,12 +4372,18 @@ export class Tasks {
         else if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
       }
       else if (by !== USER) {
-        // The conductor without the planner role is refused with its own rule (#1175): the planner sentence below would point it at a role it does not hold.
-        if (this.configuredManualConductor(by) && !this.d.roles?.[by]?.includes("planner")) throw new PreEffectToolRefusal("the conductor may cancel only a task another project handed off that nobody has accepted (no owner, branch, commit, PR, check, done or verdict) while the conductor is on the roster; for any other task the person runs `ahub task cancel <id> --reason <text>`");
-        this.planningAuthority(by, task);
+        try { this.planningAuthority(by, task); }
+        catch (error) {
+          const hint = this.cancellationHint(task);
+          if (hint && error instanceof PreEffectToolRefusal) throw new PreEffectToolRefusal(`${error.message}. Check hub_task_show.${hint}`);
+          throw error;
+        }
         const proposer = task.history.find(h => h.event === "proposed" || h.event === "backlogged")?.by;
         // #812 AC5: back in proposed or backlog with no execution evidence (the `hub_backlog_return_untouched` test: no branch, commit, PR, local check, done, verdict or reopen), an accepted-then-declined task is cancellable; any such evidence keeps today's refusal.
-        if (proposer !== by || !["backlog", "proposed"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`planner may cancel only its own historically unaccepted backlog or proposed work${proposer === HUB ? `; task #${task.id} was created by the hub, so only the person can cancel it: ahub task cancel ${task.id} --reason <text> (a recurring-finding card that matched unrelated findings is a false recurrence)` : ""}`);
+        if (proposer !== by || !["backlog", "proposed"].includes(task.state) || taskHasWorkEvidence(task)) {
+          const next = this.cancellationHint(task) || (proposer === HUB ? `; task #${task.id} was created by the hub, so only the person can cancel it: ahub task cancel ${task.id} --reason <text> (a recurring-finding card that matched unrelated findings is a false recurrence)` : "");
+          throw new PreEffectToolRefusal(`planner may cancel only its own historically unaccepted backlog or proposed work${next}`);
+        }
       }
       return task;
     };
@@ -4370,7 +4398,7 @@ export class Tasks {
     const next = this.d.board.update(task.id, by, "cancelled", { state: "cancelled", reserved: null, cancelled }, cancelled.reason, { ...(withheld ? { withheld: true as const } : {}) }, revision);
     this.ciWatchers.cancel(task.id); this.heldReviews.delete(task.id);
     this.d.triage?.adec?.drop(task.id); // #2187: a closed task keeps no triage decision
-    this.releaseHubWorktree(task, task.owner);
+    if (!direct) this.releaseHubWorktree(task, task.owner);
     this.writePlannerNotices(next, capacity);
     this.releaseNotice(`task #${task.id}: cancellation cohort cleanup unavailable`, () => this.cohorts.leave(task.id));
     this.offered.delete(task.id);
@@ -4382,8 +4410,6 @@ export class Tasks {
     });
     return next;
   }
-
-  private conductorHandoffCancel(by: PeerId, task: Task): boolean { return this.handoff.conductorHandoffCancel(by, task); }
 
   /** A slot freed for `peer` (cancel, untouched return): its held ready tasks are offered in priority order, and the cap stops the offers (#655). */
   private async releaseHeld(peer: PeerId | null | undefined): Promise<void> {
@@ -8339,6 +8365,7 @@ export class Tasks {
     const instruction = assignmentInstruction(this.d.board, by, id, "escalate");
     if (instruction && (why !== "by hand" || reason !== "manual")) throw new PreEffectToolRefusal(`escalation does not match the instruction. Check ahub task show ${instruction.taskId} before issuing a new instruction`);
     let task = this.need(id, false, preEffect);
+    if (!instruction) requirePersonOwnerDecision(task, by, { owner: null });
     const held = activeReviewStop(task);
     if (!OPEN.includes(task.state) && !(held && task.state === "in_review")) return this.need(id, true, preEffect);
     if (held) {
@@ -8490,6 +8517,7 @@ export class Tasks {
     queueAssignment?.current();
     const task = this.need(id, role === "owner", preEffect);
     this.checkFlowRevision(task, expectedFlowRevision, preEffect);
+    if (role === "owner" && !instruction) requirePersonOwnerDecision(task, by, { owner: peer, reserved: peer });
     if (role === "reviewer" && peer === AREV_REVIEWER) return this.retryArev(task, by, preEffect, expectedFlowRevision);
     // #1176: routing hands a person-run leg to nobody, so naming an owner would only be a silent no-op plus a stall report. Refused for the conductor and planner (they are agents) and for the person alike: the person clears the mark first.
     if (role === "owner" && task.needsPerson) throw new (preEffect ? PreEffectToolRefusal : Error)(`task #${task.id} is a person-run leg: no agent is named its owner. Clear the mark first (ahub backlog plan ${task.id} <revision> '{"needsPerson":false}' <reason>), then assign it`);

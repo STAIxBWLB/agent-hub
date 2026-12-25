@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- The configured conductor can cancel open public tasks directly after checking the card. Started work and work with evidence require the current revision. The reply identifies what remains in place (Refs #2464).
 - A compiled CLI can launch Kimi and agy with a matching npm daemon using the daemon's own MCP bundle. Missing Bun or package scripts are reported before project files change (Refs #2501).
 - A person can run an opt-in sandboxed macOS account check for `codex-review` and an account-free `agy` controller check, with `bun scripts/compat-local.ts`. It is off by default, turned on only by `compat_local.enabled` in the machine-local config, refused from an agent shell, uses its own home, says what it needs first and writes a local receipt without account data. It changes no compatibility row and trusts nothing (Refs #2473).
 

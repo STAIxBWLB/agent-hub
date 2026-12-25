@@ -7,6 +7,7 @@ import { pageTasks } from "./task-list-page.ts";
 import type { RiskCard } from "./risk-tier.ts";
 import type { SkillObservation } from "./skills-telemetry.ts";
 import { SpecTelemetryStore, type SpecReadRow, type SpecTelemetry } from "./specs-telemetry.ts";
+import { requirePersonOwnerDecision } from "./tasks-cancel.ts";
 import { instructedHistory } from "./instructed-exact.ts";
 import type { GuidanceVariantV1, GuidanceExperimentRecord, GuidanceStoredRecord, GuidanceWriteFence } from "./guidance-variants.ts";
 import { EXECUTION_LINK_LIMITS, type ExecutionLinkInput, type ExecutionLinkRecord, type ExecutionLinkFence } from "./execution-links.ts";
@@ -289,6 +290,7 @@ export class Board {
     const task = this.get(id);
     if (!task || (task.planningRevision ?? 0) !== revision) throw new Error("planning revision changed");
     if ((patch.sdlc !== undefined) !== (receipt !== undefined)) throw new Error("planning issue identity requires a normalized host receipt");
+    requirePersonOwnerDecision(task, by, patch);
     const next = { ...task, ...patch, sdlc: receipt ?? task.sdlc };
     if (next.plannedStart != null && next.due != null && next.plannedStart > next.due) throw new Error("planned start must not follow due");
     if (next.release != null && !this.release(next.release)) throw new Error("no such release");
@@ -306,6 +308,7 @@ export class Board {
     const task = this.get(id);
     if (!task || (task.planningRevision ?? 0) !== revision || task.state !== "backlog" || task.owner || !taskCanPlan(task)) throw new Error("planner pull changed or already started");
     if (task.draft) throw new Error(`task #${id} is an intake draft; the person approves it first`);
+    requirePersonOwnerDecision(task, by, { reserved });
     const selected = binding ? plannerMetadata(binding.planner, binding.plannerReason) : {};
     const now = Date.now(), entry: HistoryEntry = { at: now, by, ...instructedHistory(by, "task"), ...selected, event: "backlog pulled", planning: { revision: revision + 1, fields: ["reserved"], previous: { reserved: task.reserved ?? null }, pull: true }, note, ...(withheld ? { withheld: true as const } : {}) };
     const result = this.taskWrite(() => this.db.query("UPDATE tasks SET state='proposed',owner=NULL,reviewer=NULL,offer=NULL,reserved=?,planning_revision=planning_revision+1,history=?,updated=?,planner=? WHERE id=? AND planning_revision=? AND state='backlog' AND owner IS NULL")
@@ -332,6 +335,7 @@ export class Board {
   undoPlannedPull(id: number, by: PeerId, revision: number): Task {
     const task = this.get(id), pull = task ? planningUndoEntry(task)?.planning : undefined;
     if (!task || task.state !== "proposed" || task.owner || taskHasStarted(task) || (task.planningRevision ?? 0) !== revision || !pull?.pull || pull.revision !== revision) throw new Error("planner pull undo changed or already offered");
+    requirePersonOwnerDecision(task, by, { reserved: pull.previous.reserved ?? null });
     const now = Date.now(), entry: HistoryEntry = { at: now, by, event: "backlog returned", note: `undo planner pull revision ${revision}` };
     const result = this.taskWrite(() => this.db.query("UPDATE tasks SET state='backlog',owner=NULL,reviewer=NULL,reserved=?,planning_revision=planning_revision+1,history=?,updated=? WHERE id=? AND planning_revision=? AND state='proposed' AND owner IS NULL")
       .run(pull.previous.reserved ?? null, JSON.stringify([...task.history, entry]), now, id, revision));
