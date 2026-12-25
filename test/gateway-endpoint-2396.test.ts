@@ -101,7 +101,7 @@ function project(name: string, text: string) {
   return root;
 }
 
-async function doctor(root: string, args: string[], peer = false) {
+async function doctor(root: string, args: string[], peer = false, delegated = false) {
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
   for (const name of ["bun", "claude", "codex", "kimi", "jcode", "qwen", "agy", "pi", "dot"]) {
@@ -109,7 +109,7 @@ async function doctor(root: string, args: string[], peer = false) {
   }
   const cli = join(import.meta.dir, "../src/cli/main.ts"), wrapper = join(home, "doctor.ts");
   writeFileSync(wrapper, `const original = fetch; globalThis.fetch = (input, init) => new URL(String(input)).hostname === "127.0.0.1" ? original(input, init) : Promise.resolve(new Response("unavailable", {status:503})); await import(${JSON.stringify(cli)});`);
-  const child = Bun.spawn([process.execPath, wrapper, "doctor", ...args], { cwd: root, stdout: "pipe", stderr: "pipe",
+  const child = Bun.spawn([process.execPath, wrapper, ...(delegated ? ["--live-test"] : []), "doctor", ...args], { cwd: root, stdout: "pipe", stderr: "pipe",
     env: { HOME: home, AGENTHUB_HOME: join(home, "hub"), AMEM_HOME: join(home, "mem"), PATH: bin + ":" + process.env.PATH,
       ...(peer ? { AGENTHUB_PEER_ID: "codex" } : {}) } });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
@@ -141,7 +141,7 @@ test("doctor explains the active source and the person removes only pins across 
   expect(follow.out).toContain("source: machine record");
   chmodSync(endpoint, 0o620);
   expect((await doctor(a, ["--json"])).out).toContain("group- or world-writable");
-}, 30000);
+}, 20000);
 
 test("a late probe cannot restore an old gateway after a switch", async () => {
   const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
@@ -188,4 +188,30 @@ test("pin removal handles last and only keys and refuses ambiguous input before 
   expect(() => removeGatewayPin(root)).toThrow("duplicate");
   expect(readFileSync(join(root, ".agenthub/config.local.json"), "utf8")).toBe(raw);
   expect(readdirSync(join(root, ".agenthub")).some(name => name.includes(".bak-"))).toBe(false);
+});
+
+test("live-test delegation cannot remove project pins or create backups", async () => {
+  const raw = '{"omniroute":{"urls":[]}}', root = project("delegated", raw);
+  const result = await doctor(root, ["--remove-gateway-pin", root], true, true);
+  expect(result.code).not.toBe(0);
+  expect(result.err).toContain("live-test cannot write");
+  expect(readFileSync(join(root, ".agenthub/config.local.json"), "utf8")).toBe(raw);
+  expect(readdirSync(join(root, ".agenthub")).some(name => name.includes(".bak-"))).toBe(false);
+});
+
+test("test preload isolates unpinned clients from inherited and default machine endpoints", async () => {
+  const url = gateway(), override = join(home, "inherited.json");
+  publish([url]);
+  publish([url], override);
+  const script = join(home, "probe.ts");
+  writeFileSync(script, `import { OmniRoute } from ${JSON.stringify(join(import.meta.dir, "../src/omniroute/client.ts"))};
+console.log(new OmniRoute().gatewayStatus().source);`);
+  for (const inherited of [{}, { DOT_AI_GATEWAY_ENDPOINT: override }, { AGENTHUB_OMNIROUTE_URL: url }]) {
+    const child = Bun.spawn([process.execPath, "--preload", join(import.meta.dir, "hub-home.ts"), script], {
+      cwd: home, stdout: "pipe", stderr: "pipe", env: { HOME: home, AGENTHUB_HOME: join(home, "hub"), ...inherited },
+    });
+    const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(code, err).toBe(0);
+    expect(out.trim()).toBe("none");
+  }
 });
