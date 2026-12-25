@@ -62,7 +62,7 @@ function fixture(count = 1, hold = false) {
       state.reads++; state.during(); return { code: state.code, stdout: JSON.stringify(live) };
     } } });
   const decide = (input: unknown = decision, peer = "codex") => tasks.reviewDecide(peer, input, () => {});
-  return { dir, head, dbPath, board, tasks, decide, live, state, add, row: () => board.get(1)! };
+  return { dir, head, dbPath, board, bus, tasks, decide, live, state, add, row: () => board.get(1)! };
 }
 
 test("#2465 one reported decision releases both holds without reassignment, approval or quote projection", async () => {
@@ -450,3 +450,65 @@ test("#2465 board-only release records the screened public reason without the pr
   expect(note).toContain(reason);
   expect(note).not.toContain(quote);
 }, 60000);
+
+test("#2465 continued commands never reach raw or serialized observers", () => {
+  for (const newline of ["\n", "\r\n"]) for (const prefix of ["ahub task ", "ahub task"]) {
+    const command = [prefix, "review-decide 1"].join("\\" + newline) + " <<'END'\n" + quote + "\nEND";
+    expect(reviewCaptureExcluded("exec_command", command)).toBe(true);
+    expect(reviewCaptureExcluded("Bash", JSON.stringify({ command }))).toBe(true);
+    expect(normalizeClaudeObservation("Bash", { command })).toBeUndefined();
+    expect(normalizeCodexObservation({ type: "commandExecution", command, aggregatedOutput: quote })).toBeUndefined();
+  }
+});
+
+test("#2465 decision text errors identify the unsafe or overlong field without echoing it", async () => {
+  const f = fixture(1, true);
+  for (const field of ["quote", "reason"]) {
+    const error = await f.decide({ ...decision, [field]: "x".repeat(501) }).catch(e => e.message);
+    expect(error).toContain(field);
+    expect(error).toContain("500");
+    expect(error).not.toContain("x".repeat(20));
+  }
+  const unsafe = "secret fixture value";
+  const error = await reportDecision(f.board, "codex", { ...decision, reason: unsafe }, () => f.dir,
+    async () => ({ code: 1, stdout: "" }), text => text !== unsafe).catch(e => e.message);
+  expect(error).toContain("public reason");
+  expect(error).toContain("Reword");
+  expect(error).not.toContain(unsafe);
+  expect(f.state.reads).toBe(0);
+});
+
+test("#2465 missing ledger gives Pi a settled preflight refusal and remedy", async () => {
+  const { PiToolReceipts } = await import("../src/pi/tool-receipts.ts");
+  const f = fixture(0);
+  const receipts = new PiToolReceipts(f.dbPath, { warn: () => {} });
+  try {
+    const answer = await receipts.execute("session", "missing-ledger", "hub_review_decide", decision, () => f.decide());
+    expect(answer).toContain("No review ledger exists");
+    expect(answer).toContain("Record a review before requesting an action.");
+    expect(receipts.unsettledCount).toBe(0);
+  } finally { await receipts.close(); }
+});
+
+test("#2465 conductor guidance requires a filed state and full commit", () => {
+  const f = fixture(1, true);
+  f.bus.peers.set("codex", { state: "idle" } as Parameters<typeof f.bus.peers.set>[1]);
+  const row = f.row();
+  expect(f.tasks.reviewDecisionAvailable(row)).toBe(true);
+  expect(f.tasks.reviewDecisionAvailable({ ...row, state: "proposed" })).toBe(false);
+  expect(f.tasks.reviewDecisionAvailable({ ...row, refs: {} })).toBe(false);
+});
+
+test("#2465 Pi identifies ledger success and board failure without settling the receipt", async () => {
+  const { PiToolReceipts } = await import("../src/pi/tool-receipts.ts");
+  const f = fixture(5, true);
+  const receipts = new PiToolReceipts(f.dbPath, { warn: () => {} });
+  try {
+    f.board.recordReviewDecision = () => { throw new Error(quote); };
+    const answer = await receipts.execute("session", "partial", "hub_review_decide", decision, () => f.decide());
+    expect(answer).toContain("PostEffectFailure: AREV recorded the decision. Board update failed");
+    expect(answer).not.toContain(quote);
+    expect(receipts.unsettledCount).toBe(1);
+    expect(readLedger(f.dir).filter(e => e.type === "decision")).toHaveLength(1);
+  } finally { await receipts.close(); }
+});

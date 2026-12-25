@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { assignmentInstruction, instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
-import { decisionCapable, reportDecision } from "./review-decision.ts";
+import { decisionCapable, filedDecisionHead, reportDecision } from "./review-decision.ts";
 import { activeReviewStop, HOST_REVIEW_CONTROL, roundsAction, stopDecision, waitingEscalation } from "./review-stop.ts";
 import { escalationEligibility, type EscalationCandidateEvidence, type EscalationEligibility } from "./escalation.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
@@ -8474,7 +8474,7 @@ export class Tasks {
 
   reviewDecisionAvailable(task: Task): boolean {
     const peer = conductorPeer(this.d.roles);
-    return !!peer && !!task.sdlc?.pr && this.d.bus.isRostered(peer) && this.d.bus.stateOf(peer) !== "offline"
+    return !!peer && !!filedDecisionHead(task) && this.d.bus.isRostered(peer) && this.d.bus.stateOf(peer) !== "offline"
       && !this.d.privateTurn?.(peer) && !this.reviewTaskPrivate(task) && decisionCapable();
   }
 

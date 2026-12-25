@@ -7,12 +7,18 @@ import { parseAnswerInstruction } from "./questions.ts";
 import { resolveReviewRange } from "./review-brief.ts";
 import { activeReviewStop, HOST_REVIEW_CONTROL, reviewHistory, ReviewStopMismatch, type ReviewControl } from "./review-stop.ts";
 import type { SdlcGh } from "./sdlc.ts";
-import { PreEffectToolRefusal } from "./tool-refusal.ts";
+import { PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
 import { githubOriginRepository } from "./task-repository.ts";
 
 export function decisionCapable(api = core): boolean {
   return typeof api.conductorSnapshot === "function" && typeof api.applyConductorAction === "function"
     && Bun.semver.satisfies(api.CORE_CONTRACT, ">=4.3.0 <5.0.0");
+}
+
+export function filedDecisionHead(task: Task): string | undefined {
+  const head = task.refs.commit;
+  return task.sdlc?.pr && head && /^[a-f0-9]{40}$/.test(head)
+    && ["changes_requested", "in_review", "in_progress"].includes(task.state) ? head : undefined;
 }
 
 function parse(input: unknown, safe: (text: string) => boolean) {
@@ -21,10 +27,12 @@ function parse(input: unknown, safe: (text: string) => boolean) {
     || Object.keys(input).some(k => !["id", "choice", "reason", "quote", "finding"].includes(k))) throw invalid();
   const { id, choice, reason, quote, finding } = input as Record<string, unknown>;
   const q = parseAnswerInstruction(quote), r = parseAnswerInstruction(reason);
-  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || !q.ok || !r.ok
+  if (!q.ok) throw new PreEffectToolRefusal("The private quote must be nonempty, free of control characters and at most 500 characters. Correct it and retry hub_review_decide.");
+  if (!r.ok) throw new PreEffectToolRefusal("The public reason must be nonempty, free of control characters and at most 500 characters. Correct it and retry hub_review_decide.");
+  if (!safe(r.value)) throw new PreEffectToolRefusal("The public reason failed the privacy screen. Reword it without sensitive details and retry hub_review_decide.");
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1
     || choice !== "accepted" && choice !== "redesign" && choice !== "split" && choice !== "continue" && choice !== "narrow"
     || (choice === "accepted" ? typeof finding !== "string" || !finding.trim() : finding !== undefined)
-    || !safe(r.value)
     || typeof finding === "string" && (!safe(finding) || finding.includes(q.value))) throw invalid();
   if (q.value !== choice && r.value.includes(q.value)) throw new PreEffectToolRefusal("The public reason repeats the private quote. Reword the reason and retry hub_review_decide.");
   return { id, choice, reason: r.value, quote: q.value, finding: typeof finding === "string" ? finding : undefined } as const;
@@ -35,12 +43,23 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   const { id, choice, reason, quote, finding } = parse(input, safe);
   if (!decisionCapable()) throw new PreEffectToolRefusal("Reported decisions require agent-review core 4.3.0 or later in major 4. Update both tools together before retrying hub_review_decide.");
   const task = board.get(id), cwd = task && root(task);
-  const repo = task?.sdlc?.repo ?? task?.refs.repo, pr = task?.sdlc?.pr, head = task?.refs.commit;
-  if (!task || !cwd || !repo || !pr || !head || !/^[a-f0-9]{40}$/.test(head)
-    || !["changes_requested", "in_review", "in_progress"].includes(task.state)
+  const repo = task?.sdlc?.repo ?? task?.refs.repo, pr = task?.sdlc?.pr, head = task && filedDecisionHead(task);
+  if (!task || !cwd || !repo || !pr || !head
     || githubOriginRepository(cwd)?.toLowerCase() !== repo.toLowerCase()) throw new PreEffectToolRefusal("Use hub_task_list to select an open public task with its filed PR and local review checkout.");
+  // Only synchronous read-only calls can prove that the decision has not been written.
+  const preflight = <T>(read: () => T): T => {
+    try { return read(); }
+    catch (error) {
+      if (error instanceof core.Refusal) {
+        const detail = [error.message, error.next].join(" ");
+        if (!detail.includes(quote) && safe(detail))
+          throw new PreEffectToolRefusal(`AREV refused the review lookup for hub_review_decide. ${detail}`);
+      }
+      throw new PreEffectToolRefusal("AREV review lookup failed. Check the local checkout and ledger before retrying hub_review_decide.");
+    }
+  };
   const snapshot = () => {
-    const value = core.conductorSnapshot(cwd);
+    const value = preflight(() => core.conductorSnapshot(cwd));
     const last = value.events.findLast(e => e.type === "record" && e.record.packet.subject.pr === pr);
     return { ...value, latest: last?.type === "record" ? last : undefined };
   };
@@ -102,11 +121,11 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
     const item = latest.record.findings.find(f => f.id === finding);
     const open = item ? item.disposition === "open" && !events.slice(events.lastIndexOf(latest) + 1)
       .some(e => e.type === "resolve" && e.pr === pr && e.head === head && e.finding === finding)
-      : core.coverageState(latest.record, events).open.some(skip => core.COVERAGE_PREFIX + skip.path === finding);
+      : preflight(() => core.coverageState(latest.record, events)).open.some(skip => core.COVERAGE_PREFIX + skip.path === finding);
     if (!open) throw new PreEffectToolRefusal("Select one open finding or coverage skip on the latest review and retry hub_review_decide.");
   }
-  const settings = core.packetSettings(cwd, core.buildPacket(cwd, { kind: "range", base, head, pr }));
-  const latched = core.roundSignal(events, pr, settings.stopAfter).latched;
+  const settings = preflight(() => core.packetSettings(cwd, core.buildPacket(cwd, { kind: "range", base, head, pr })));
+  const latched = preflight(() => core.roundSignal(events, pr, settings.stopAfter)).latched;
   if (!latched && !control && !finding && !retry) throw changed("This PR has no active review stop");
   if (await pins() !== base) throw changed("PR base changed");
   current();
@@ -129,7 +148,10 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   }
   const note = `Reported the person's decision for ${repo}#${pr} at ${head}: ${choice}${finding ? " " + finding : ""}`;
   try { board.recordReviewDecision(instruction, quote, task, by, ledger ? note : `${note}. Reason: ${reason}`, control); }
-  catch { throw new Error(ledger ? "AREV recorded the decision. Board update failed. Retry the same request to finish it." : "Board update failed. Check the hold before retrying."); }
+  catch {
+    if (ledger) throw new PostEffectFailure("review-board-write-failed");
+    throw new Error("Board update failed. Check the hold before retrying.");
+  }
   return JSON.stringify({ task: id, repo, pr, head, record, actor: by, choice, finding, reason, ledger, released: !!control && "release" in control,
     next: "Update the spec if needed and check the review gate. This decision grants no approval." });
 }

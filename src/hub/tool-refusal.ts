@@ -28,6 +28,7 @@ export class HubGuardRefusal extends Error {
  * (task-ops.ts:180, by its own busy branch).
  */
 export type PostEffectCause =
+  | "review-board-write-failed"
   | "commit-push-failed"
   | "authority-changed"
   | "origin-changed"
@@ -40,6 +41,7 @@ export type PostEffectCause =
 
 /** The one wording a receipt or a log line may show for a cause. Fixed text, never interpolated. */
 export const POST_EFFECT_CAUSE_TEXT: Record<PostEffectCause, string> = {
+  "review-board-write-failed": "AREV recorded the decision. Board update failed. Check the board before retrying the same request to finish it.",
   "commit-push-failed": "the hub could not confirm its commit or push; verify the branch head and the remote before relying on the commit",
   "authority-changed": "task authority changed after the commit; read the task before retrying",
   "origin-changed": "the project origin changed after the push; check the origin before retrying",
