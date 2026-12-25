@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- In projects without a board, `ahub memory sync` resolves the board path once per declared pass instead of starting Git for every identity check. A board created at that path still stops the pass (Refs #2525).
+
 ## 0.71.0
 
 - Release N-1 for 0.71.x is published 0.70.0. 0.71.0 declares `@staix/agent-mem` `>=0.67.0 <1.0.0`. 0.70.0 declares `>=0.54.0 <1.0.0` and its fixture pins 0.54.0. Control protocol 17, descriptor floor 16, the daemon feature list, the board schema and MCP tool names are unchanged. See the [upgrade notes](docs/quickstart.md#upgrading-to-0710).

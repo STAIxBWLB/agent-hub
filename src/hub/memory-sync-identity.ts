@@ -9,7 +9,7 @@ import { AGENT_MEM_VERSION } from "./memory-profile.ts";
  * `memorySyncHostScreen` or the CLI's host screen). `test/memory-sync-identity-2483.test.ts` pins the sources it covers.
  */
 // used-by: test/memory-sync-identity-2483.test.ts
-export const SYNC_SCREEN_REVISION = 2;
+export const SYNC_SCREEN_REVISION = 3;
 
 /** The bound agent-mem itself puts on a config file; a larger file is an input this identity cannot cover. */
 const CONFIG_BYTES = 64 * 1024;
