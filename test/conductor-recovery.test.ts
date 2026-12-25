@@ -161,6 +161,9 @@ test("source issuance refuses an unbound coordinator or invalid target version b
       const { fingerprint: ignored, ...original } = plan;
       const body = { ...original, ...change }, changed = { ...body, fingerprint: planFingerprint(body) };
       expect((await f.lead.request({ t: "recovery_authority", op: "issue", binding: { ...binding, planFingerprint: changed.fingerprint }, plan: changed })).ok).toBe(false);
+      const refusal = await f.lead.request({ t: "recovery_authority", op: "issue", binding: { ...binding, planFingerprint: changed.fingerprint }, plan: changed });
+      expect(refusal.recoveryCause).toBe("version" in change ? "target-version" : "source-digest");
+      expect(refusal.error).not.toContain("outside-cache");
       expect(existsSync(join(f.stateDir, "conductor-recovery.key"))).toBe(false); f.noEffects();
     }
     expect((await f.lead.request({ t: "recovery_authority", op: "issue", binding, plan })).ok).toBe(true);

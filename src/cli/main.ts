@@ -233,18 +233,18 @@ const continuationId = process.env.AGENTHUB_RECOVERY_OPERATION;
 let recoveryLauncher = false, recoveryRunnerContinuation = false;
 let recoveryLauncherCurrent: (() => void) | undefined;
 if (continuationPeer !== undefined) {
-  if (caller.role !== "tools" || caller.peer !== continuationPeer || !continuationId || !operationIdPattern.test(continuationId) || liveTest) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal");
+  if (caller.role !== "tools" || caller.peer !== continuationPeer || !continuationId || !operationIdPattern.test(continuationId) || liveTest) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: continuation-caller]");
   let operation: RecoveryOperation;
   try { operation = readOperation<RecoveryOperation>(continuationId); }
-  catch { fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal"); }
-  if (!operation || operation.id !== continuationId || typeof operation.sourceRoot !== "string") fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal");
+  catch { fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-read]"); }
+  if (!operation || operation.id !== continuationId || typeof operation.sourceRoot !== "string") fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-id]");
   if (cmd === "recovery-run" && args.length === 1 && args[0] === continuationId) {
     await authorizeConductorOperation(operation, continuationPeer);
-    if (realPath(operation.sourceRoot) !== realPath(resolve(import.meta.dir, "../.."))) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal");
+    if (realPath(operation.sourceRoot) !== realPath(resolve(import.meta.dir, "../.."))) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: source-root]");
     recoveryRunnerContinuation = true; commandAccess = "conductor";
   } else if (process.env.AGENTHUB_RECOVERY_CONTINUATION === continuationId) {
     await authorizeConductorLaunch(operation, continuationPeer, cwd, resolve(import.meta.dir, "../.."), cmd, args); recoveryLauncher = true; recoveryLauncherCurrent = () => assertConductorOperationLocal(operation, continuationPeer);
-  } else fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal");
+  } else fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: continuation-id]");
 }
 const conductorPeer = !liveTest && caller.role === "tools" && (recoveryRunnerContinuation || ["restart", "upgrade", "recovery"].includes(cmd) && commandAccess === "conductor") ? caller.peer : undefined;
 // Agent-authored content keeps its peer. Operational starts/holds may borrow console authority for live verification.

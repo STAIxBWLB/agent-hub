@@ -1,3 +1,4 @@
+import { RecoveryAuthorityError, recoveryCause } from "../hub/recovery-refusal.ts";
 import { prepareRecoveryLaunch, RecoveryLaunchError } from "./recovery-launch.ts";
 import { recoveryCommand } from "../hub/recovery-store.ts";
 import { loadConfig } from "../hub/config.ts";
@@ -117,6 +118,7 @@ async function rpc(project: Project, message: Record<string, unknown>, protocol?
     if (reply.ok === false) {
       // An older hub has only its exact SQLite message; preserve compatibility without trusting arbitrary text.
       if (isDatabaseBusyReply(reply)) throw new RecoveryDatabaseBusy();
+      if (conductorPeer && reply.recoveryCause !== undefined) throw new RecoveryAuthorityError(recoveryCause(reply.recoveryCause, "source-refused"));
       throw new Error(reply.error ?? "recovery control request failed");
     }
     return reply;
@@ -598,7 +600,7 @@ const unboundRecoveryInspection = inspectRecovery;
 
 function makeRecoveryContext(run: RunCommand, liveTestPeer?: string, clock?: Pick<RecoveryDriver, "now" | "sleep"> & { waitSliceMs?: number }, conductorPeer?: string) {
   const authority: { operation?: RecoveryOperation } = {};
-  const recoveryCurrent = async () => { if (conductorPeer) { if (!authority.operation) throw new FinalRefusal("conductor recovery authority unavailable"); await authorizeConductorOperation(authority.operation, conductorPeer); } };
+  const recoveryCurrent = async () => { if (conductorPeer) { if (!authority.operation) throw new FinalRefusal(new RecoveryAuthorityError("operation-missing").message); await authorizeConductorOperation(authority.operation, conductorPeer); } };
   const inspectRecovery = (project: Project, features?: readonly string[], purpose?: "cleanup") => unboundRecoveryInspection(project, features, purpose, conductorPeer);
   const now = clock?.now ?? (() => Date.now());
   const sleep = clock?.sleep ?? ((ms: number) => Bun.sleep(ms));

@@ -44,6 +44,13 @@ their matching CLI; the new coordinator never guesses a PID to terminate.
 - `ahub recovery abort [<operation-id>]`: cancel a preflight and release its lock
   only before a runtime has stopped or a terminal mutation has been attempted.
 
+Conductor recovery proof failures append a fixed cause to the existing
+refusal (Refs #2531). The daemon returns a code from `RECOVERY_CAUSES` in
+`src/hub/recovery-refusal.ts`. The tools client checks the code against
+its own list and uses `source-refused` for absent or unknown codes.
+No daemon error text, path or package details enter this diagnostic.
+This does not change admission, grant validity or recovery receipts.
+
 Upgrade uses all affected running registrations. Stopped projects stay stopped.
 An incompatible or unavailable active registration blocks apply. No global
 installation, plugin changes, runtime shutdown or terminal mutation occurs in

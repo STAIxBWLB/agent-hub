@@ -2616,6 +2616,13 @@ with a verified release after the reset to create a fresh selection. Managed ter
 source-only version preflight and conductor recovery remain on the npm
 recovery path.
 
+When a conductor recovery proof fails, read the cause in brackets (Refs #2531).
+For `managed-terminal`, check the terminal inventory in the preview.
+For `descriptor-feature` or `source-feature`, check the running daemon version.
+For `target-feature`, check the selected package. For `source-refused`, the
+source supplied no recognized code. Do not infer the failed check from that
+fallback. The person's recovery path still applies its usual checks.
+
 `asuite update ahub` updates the executable. The compiled 0.70.0 CLI refuses
 `ahub upgrade`: update it first, or run the versioned npm command in the
 project directory.
