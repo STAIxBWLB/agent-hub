@@ -1,0 +1,75 @@
+import { spawn } from "node:child_process";
+import { lstatSync, readFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
+import { realPath } from "../hub/project.ts";
+import { readProjectRuntime } from "../hub/project-runtime-state.ts";
+import { registeredProjects } from "../hub/registry.ts";
+import { displayVersion, VERSION } from "../version.ts";
+import { verifyPackage } from "./recovery-package.ts";
+import { bunCommand, isCompiledCli } from "./self-command.ts";
+
+const pkg = "node_modules/@staix/agent-hub";
+
+// Suite store-layout-v1 proves identity and layout inside a private store, not integrity against
+// a same-user writer. compiled_sha256 covers the archive and tree_sha256 has no public algorithm.
+export function resolveCoordinator(executable: string): string | undefined {
+  try {
+    const file = realPath(executable);
+    if (!lstatSync(file).isFile()) return;
+    for (let root = dirname(file); root !== dirname(root); root = dirname(root)) {
+      if (basename(root) !== VERSION) continue;
+      const store = dirname(dirname(dirname(root)));
+      if (join(store, "pkgs", "ahub", VERSION) !== root) continue;
+      const owner = lstatSync(store);
+      if (!owner.isDirectory() || owner.uid !== process.getuid?.() || (owner.mode & 0o7777) !== 0o700) return;
+      const receipt = join(root, ".suite.json"), stat = lstatSync(receipt);
+      if (!stat.isFile() || stat.size > 64 * 1024) return;
+      const data = JSON.parse(readFileSync(receipt, "utf8"));
+      if (data?.source !== "@staix/agent-hub" || data.version !== VERSION ||
+          data.binaries?.ahub !== relative(root, file) || data.resolved_versions?.[pkg] !== VERSION) return;
+      const target = join(root, pkg);
+      if (!lstatSync(target).isDirectory() || realPath(target) !== target) return;
+      verifyPackage(target, VERSION, { dependencyRoot: root });
+      return join(target, "src/cli/main.js");
+    }
+  } catch { return; }
+}
+
+export function npmSetup(daemonVersion?: unknown): string {
+  const running = displayVersion(daemonVersion);
+  const target = running && Bun.semver.order(running, VERSION) > 0 ? running : VERSION;
+  return `bun x --package @staix/agent-hub@${target} ahub setup`;
+}
+
+export function setupRepair(daemonVersion?: unknown, executable = isCompiledCli ? process.execPath : undefined): string {
+  if (executable && (!bunCommand() || process.env.AGENTHUB_SUITE_COORDINATOR === "1" || !resolveCoordinator(executable))) return npmSetup(daemonVersion);
+  return "ahub setup";
+}
+
+export function packageRestart(projectRoot: string): boolean {
+  const project = registeredProjects().find(p => p.root === projectRoot);
+  const runtime = project && readProjectRuntime(project);
+  return !!runtime && !runtime.executable && runtime.version === VERSION;
+}
+
+export async function delegateUpgrade(executable: string, argv: string[], invokedFrom: string): Promise<number> {
+  const bun = bunCommand();
+  if (!bun) throw new Error("Bun is missing from PATH; install Bun");
+  if (process.env.AGENTHUB_SUITE_COORDINATOR === "1") throw new Error("refusing repeated compiled CLI delegation");
+  const entry = resolveCoordinator(executable);
+  if (!entry) throw new Error("this compiled CLI has no trusted matching Suite npm coordinator");
+  // The foreground child receives terminal SIGINT too. Keep waiting until it returns the terminal.
+  const wait = () => {};
+  process.on("SIGINT", wait);
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      // main has already entered the selected root. Resolve raw selectors from the original
+      // directory and prevent its Bun preloads and dotenv from running before the verified entry.
+      const child = spawn(bun, ["--config=/dev/null", "--no-env-file", entry, ...argv], {
+        cwd: invokedFrom, stdio: "inherit", env: { ...process.env, AGENTHUB_SUITE_COORDINATOR: "1" },
+      });
+      child.once("error", reject);
+      child.once("close", status => resolve(status ?? 1));
+    });
+  } finally { process.off("SIGINT", wait); }
+}

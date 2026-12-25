@@ -78,8 +78,9 @@ export class RecordCapture {
     const counts: RecordCaptureCounts = { accepted: 0, dropped: shared.count, bytes: 0 };
     try {
       if (!this.valid(policy)) return this.result(shared.text, counts, policy);
-      const parsed = parseRecordLines(answer, () => !this.current(policy));
-      if (parsed.incomplete || !this.current(policy)) return empty;
+      // Parsing is synchronous. Recheck once on return to avoid a Git lookup per line.
+      const parsed = parseRecordLines(answer);
+      if (!this.current(policy)) return empty;
       // Preflight the entire batch before any store/config access. No partial records or silent cuts.
       const records = parsed.records.filter(record => this.clear(record, policy));
       if (!this.current(policy)) return empty;

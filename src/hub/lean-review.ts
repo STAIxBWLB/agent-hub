@@ -22,7 +22,7 @@ const unavailable = { state: "unknown", provider: "alean" } as const;
 export class LeanReview {
   constructor(private readonly host: Host) {}
 
-  private readonly submitted = new Map<number, { key: string; packet: Packet; range: string }>();
+  private readonly submitted = new Map<number, { key: string; packet: Packet; range: string; acceptance: number }>();
   private readonly ranges = new Map<string, { answer?: string }>();
   private readonly reports = new Map<string, LeanDelta>();
   private queue = Promise.resolve();
@@ -37,18 +37,21 @@ export class LeanReview {
     if (!paths.length || !paths.every(this.host.allowed)) return;
     const provider = this.host.facts.leanIdentity(root, brief.mergeBase, brief.head, paths);
     const acceptance = stored.history.findLastIndex(entry => entry.event === "accepted");
-    const key = sha256Hex(JSON.stringify([provider, this.host.policy(), task.id, task.created, task.owner, acceptance,
+    const key = sha256Hex(JSON.stringify([provider, this.host.policy(), task.id, task.created, task.owner,
       task.refs.repo, task.sdlc?.repo, task.sdlc?.pr, root, brief.head, brief.mergeBase, paths]));
-    return { key, paths, stored, provider };
+    return { key, paths, stored, provider, acceptance };
   }
+
+  /** The first acceptance may arrive inside the done itself (an implicit accept of an offered task); a later acceptance means the task was released and taken again. */
+  private static sameAcceptance(before: number, now: number): boolean { return now === before || before < 0; }
 
   /** Keep only screened packet paths, never review text. Serialize distinct ranges without holding up a submission. */
   private schedule(task: Task, root: string, brief: ReviewBrief, bound: NonNullable<ReturnType<LeanReview["subject"]>>): void {
     if (!this.host.facts.qualityDelta || !bound.provider) return;
-    const { key, paths, stored } = bound;
+    const { key, paths, stored, acceptance } = bound;
     const packet = { head: brief.head, mergeBase: brief.mergeBase, reviewable: paths.map(path => ({ path })), withheld: 0 };
     const range = deltaRangeKey(bound.provider, root, this.host.policy());
-    this.submitted.set(task.id, { key, packet, range });
+    this.submitted.set(task.id, { key, packet, range, acceptance });
     if (this.submitted.size > DELTA_LIMIT) this.submitted.delete(this.submitted.keys().next().value!);
     if (this.ranges.has(range) || this.pending >= DELTA_LIMIT) return;
     if (this.ranges.size >= DELTA_LIMIT) {
@@ -63,7 +66,7 @@ export class LeanReview {
       try {
         if (this.ranges.get(range) !== slot || this.submitted.get(task.id)?.key !== key) return false;
         const now = this.subject(task, root, packet);
-        if (now?.key !== key || !now.provider || deltaRangeKey(now.provider, root, this.host.policy()) !== range) return false;
+        if (now?.key !== key || !LeanReview.sameAcceptance(acceptance, now.acceptance) || !now.provider || deltaRangeKey(now.provider, root, this.host.policy()) !== range) return false;
         // During a background read the admitted done may have replaced the previous board head with the staged one.
         return now.stored.refs.commit === packet.head ? this.subject(now.stored, root, packet)?.key === key
           : now.stored.updated === stored.updated && now.stored.history.length === stored.history.length && now.stored.refs.commit === stored.refs.commit;
@@ -88,7 +91,7 @@ export class LeanReview {
       if (!submitted) return;
       const packet = brief ?? submitted.packet;
       const bound = this.subject(task, root, packet);
-      if (!bound?.provider || bound.key !== submitted.key || bound.stored.refs.commit !== packet.head
+      if (!bound?.provider || bound.key !== submitted.key || !LeanReview.sameAcceptance(submitted.acceptance, bound.acceptance) || bound.stored.refs.commit !== packet.head
         || this.subject(bound.stored, root, packet)?.key !== bound.key) return;
       if (submitted.range !== deltaRangeKey(bound.provider, root, this.host.policy())) return;
       const key = this.ranges.get(submitted.range)?.answer;
@@ -101,7 +104,7 @@ export class LeanReview {
     try {
       const bound = this.subject(task, root, brief);
       if (!bound) return () => false;
-      const { key, paths, stored } = bound;
+      const { key, paths, stored, acceptance } = bound;
       let revoked = false;
       const current = () => {
         if (revoked) return false;
@@ -109,6 +112,10 @@ export class LeanReview {
           const now = this.subject(task, root, brief);
           if (now?.key === key && now.stored.history.length === stored.history.length && now.stored.updated === stored.updated
             && now.stored.state === stored.state && now.stored.refs.commit === stored.refs.commit) return true;
+          // The admitted done this read was prepared for replaces the previous board head with the staged one (and writes its own history and state): that is the same subject, not a stale read.
+          // The done may also be the task's first acceptance (an implicit accept), which adds its own history entry and state change even when the commit did not move.
+          if (now?.key === key && LeanReview.sameAcceptance(acceptance, now.acceptance) && now.stored.refs.commit === brief.head
+            && (stored.refs.commit !== brief.head || now.acceptance !== acceptance) && this.subject(now.stored, root, brief)?.key === key) return true;
         } catch { /* unavailable */ }
         revoked = true;
         this.host.observations.delete(key);
@@ -124,10 +131,11 @@ export class LeanReview {
     } catch { return () => false; }
   }
 
-  lookup(task: Task, root: string, brief: ReviewBrief): Observation {
+  /** `staged` is for the host storage path of an admitted done only: the board still holds the previous head, and the prepared observation is bound to the staged one. Everything shown to a reviewer keeps the stored-head rule. */
+  lookup(task: Task, root: string, brief: ReviewBrief, staged = false): Observation {
     try {
       const bound = this.subject(task, root, brief);
-      if (bound?.provider && bound.stored.refs.commit === brief.head) return this.host.observations.get(bound.key) ?? unavailable;
+      if (bound?.provider && (staged || bound.stored.refs.commit === brief.head)) return this.host.observations.get(bound.key) ?? unavailable;
     } catch { /* optional evidence */ }
     return unavailable;
   }

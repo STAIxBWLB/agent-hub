@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -157,7 +157,10 @@ test("the source CLI attests each active placement sync and exits nonzero on a c
   expect(refusedText.stderr).toContain("amem migrate --sync-placement --dry-run");
   expect(refusedText.stderr).not.toContain(extra);
 
+  // agent-mem 0.61.0 (#864): a declared writer root proven removed (lstat ENOENT under a readable canonical ancestor) no longer refuses.
+  // Unproven absence still does, so a dangling symlink in its place keeps the refusal.
   rmSync(extra, { recursive: true });
+  symlinkSync(join(f.root, "dangling-writer-target"), extra);
   const missingJson = await ahub(f, ["memory", "sync", "--remote", f.remote, "--json"]);
   expect(missingJson.code).toBe(1);
   expect(JSON.parse(missingJson.stdout)).toMatchObject({ ok: false, writerRefusal: { category: "declared writer", causeClass: "unavailable" } });
@@ -166,6 +169,16 @@ test("the source CLI attests each active placement sync and exits nonzero on a c
   expect(missingText.code).toBe(1);
   expect(missingText.stderr).toContain("writer attestation refused: declared writer, unavailable");
   expect(missingText.stderr).not.toContain(extra);
+  expect(readFileSync(f.config)).toEqual(policy);
+
+  unlinkSync(extra);
+  const removedJson = await ahub(f, ["memory", "sync", "--remote", f.remote, "--json"]);
+  expect(removedJson.code, removedJson.stderr).toBe(0);
+  expect(JSON.parse(removedJson.stdout)).toMatchObject({ ok: true });
+  expect(removedJson.stdout).not.toContain(extra);
+  const removedText = await ahub(f, ["memory", "sync", "--remote", f.remote]);
+  expect(removedText.code, removedText.stderr).toBe(0);
+  expect(removedText.stdout).not.toContain(extra);
   expect(readFileSync(f.config)).toEqual(policy);
 });
 
@@ -212,7 +225,7 @@ test("a successful busy skip keeps exit status zero in JSON and text", async () 
     expect(JSON.parse(skippedJson.stdout)).toMatchObject({ ok: true, skipped: "busy" });
     const skippedText = await ahub(f, ["memory", "sync", "--remote", f.remote]);
     expect(skippedText.code, skippedText.stderr).toBe(0);
-    expect(skippedText.stdout).toContain("sync skipped: another placement pass holds a lock");
+    expect(skippedText.stdout).toContain("sync skipped: another sync or memory write holds a lock");
     expect(readFileSync(f.config)).toEqual(policy);
   } finally {
     rmSync(syncLock, { force: true });

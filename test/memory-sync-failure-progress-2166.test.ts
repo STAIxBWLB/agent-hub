@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { MemoryStore, openShardStore, realPath, syncMemory, type NoteInput, type SyncResult } from "@staix/agent-mem";
+import { MemoryStore, declaredRowScreen, openShardStore, realPath, syncMemory, type NoteInput, type SyncResult } from "@staix/agent-mem";
+import { rowScreenIdentity } from "../node_modules/@staix/agent-mem/src/memory/sync-screen.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
+import { memoryCommand } from "../src/cli/memory.ts";
 import { Board } from "../src/hub/board.ts";
 import { createDaemonStartupMemory } from "../src/hub/daemon-startup-memory.ts";
 import { loadRouting } from "../src/hub/routing.ts";
@@ -337,7 +339,7 @@ describe("concurrent placement passes", () => {
   let setup: Awaited<ReturnType<typeof prepareRealSync>>;
   beforeEach(async () => { setup = await prepareRealSync(); }, 60_000);
 
-  test("real multi-batch sync keeps its terminal failure while competing busy skips leave only skips in agent-mem status", async () => {
+  test("real multi-batch sync keeps its terminal failure while competing busy skips add only cancelled rows to agent-mem status", async () => {
     const { f, owner, contender, ownerSyncLog, contenderSyncLog, lastSuccessAt, canaries } = setup;
     const syncStarted = performance.now();
     const ownerCompletion = owner.syncNow();
@@ -389,11 +391,15 @@ describe("concurrent placement passes", () => {
     expect(completedBatches).toBeGreaterThanOrEqual(1);
     const amemStatusText = await runSyntheticCommand(AMEM_BIN, ["sync", "--status", "--json"], f.projects[0]!, "synthetic shared sync status");
     const amemStatus = JSON.parse(amemStatusText) as { operations?: { state?: string; skipped?: string }[] };
-    expect(amemStatus.operations?.length).toBe(4);
-    expect(amemStatus.operations?.every(row => row.state === "cancelled" && row.skipped === "busy")).toBe(true);
+    // Since agent-mem 0.61.0 (#868) a host sync writes its own status record, so the record holds the baseline success, the owner's failed pass and the four busy skips.
+    const operations = amemStatus.operations ?? [];
+    expect(operations.length).toBe(6);
+    expect(operations.filter(row => row.state === "cancelled" && row.skipped === "busy").length).toBe(4);
+    expect(operations.filter(row => row.state === "succeeded" && row.skipped === undefined).length).toBe(1);
+    expect(operations.filter(row => row.state === "failed" && row.skipped === undefined).length).toBe(1);
     expect(amemStatusText).not.toContain(canaries[0]!);
     console.info("synthetic #2166 sync/status measurement", JSON.stringify({ batches: batchCount, completedBatches, competingSkips: 4,
-      passMs: Math.round(passMs), statusDuringMs: Math.round(statusDuringMs), statusAfterMs: Math.round(statusAfterMs), agentMemStatusOnlyBusy: true }));
+      passMs: Math.round(passMs), statusDuringMs: Math.round(statusDuringMs), statusAfterMs: Math.round(statusAfterMs), agentMemStatusRows: operations.length }));
   }, 60_000);
 });
 
@@ -627,3 +633,135 @@ test("the post-return checkMemory throw preserves progress even with an unchange
   expect(logs.join("\n")).toContain("some data may already have been published");
   assertRedacted(status, memorySyncLine(status), logs.join("\n"), ["PRIVATE-BINDING", memoryDir]);
 });
+
+// #2483: the declared row screen against the real placement transport. Passes are requested one by one with `ifRecentOkWithinMs: 0`,
+// or the second pass would be skipped by the recency check and prove nothing.
+async function startRealCounted(f: RealPlacementFixture, projectIndex: number, label: string, deny: string[] = []) {
+  const cwd = f.projects[projectIndex]!;
+  const stateDir = join(f.root, `state-${label}`);
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  let trigger: (() => Promise<void>) | undefined;
+  const results: SyncResult[] = [];
+  const counts = { screen: 0 };
+  const daemon = await startDaemon({ cwd, stateDir, projectId: `p-${label}`, instanceId: `i-${label}`, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    configWatch: false,
+    memorySync: async (memory, options) => {
+      if (!options?.screen) throw new Error("missing daemon sync screen");
+      const inner = options.screen;
+      const identity = rowScreenIdentity(inner);
+      // A counting wrapper that keeps the declaration, so a hit shows as an unchanged count rather than a changed type.
+      const screen = identity === undefined ? (row: Record<string, unknown>) => { counts.screen++; return inner(row); }
+        : declaredRowScreen((row: Record<string, unknown>) => { counts.screen++; return inner(row); }, { identity: () => rowScreenIdentity(inner)! });
+      const result = await syncMemory(memory, { ...options, screen, ifRecentOkWithinMs: 0, remote: f.remote, visibility: async () => "private" });
+      results.push(result);
+      return result;
+    },
+    memorySyncTrigger: run => { trigger = run; },
+    config: { ...DEFAULT_CONFIG, batch_ms: 0, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
+      ...(deny.length ? { local: { ...DEFAULT_CONFIG.local, deny } } : {}),
+      memory: { ...DEFAULT_CONFIG.memory, enabled: true, native: true, sync_interval_min: 10 } },
+  });
+  cleanup.push(async () => { await daemon.stop(); });
+  return { results, counts, stateDir, stop: () => daemon.stop(),
+    syncNow: async () => { if (!trigger) throw new Error("synthetic sync trigger was not bound"); await trigger(); } };
+}
+
+const noopCacheEntries = (f: RealPlacementFixture): string[] => {
+  const dir = join(f.memoryDir, "sync-noop-cache");
+  return existsSync(dir) ? readdirSync(dir).sort() : [];
+};
+
+const placementOf = (result: SyncResult | undefined) => (result as unknown as { placementPublication?: { outcome?: string; withheld?: number; exported?: number } } | undefined)?.placementPublication;
+
+function seedAbout(f: RealPlacementFixture, about: string[], text: string): void {
+  const projectKey = memoryProjectFor(f.projects[0]!, { home: f.memoryDir });
+  const store = existsSync(join(f.memoryDir, "shards.json")) ? openShardStore({ memoryDir: f.memoryDir, project: projectKey, deferPromotions: true })
+    : new MemoryStore({ memoryDir: f.memoryDir, deferPromotions: true });
+  try { store.note({ ...realNote(text), project: projectKey, about }); } finally { store.close(); }
+}
+
+test("#2483 an unchanged daemon pass is served from the no-op cache, and the CLI never takes the daemon's entry", async () => {
+  const f = realPlacementFixture();
+  seedRealPlacement(f, "initial");
+  await activateRealPlacement(f);
+  const hub = await startRealCounted(f, 0, "cache");
+  const calls: number[] = [];
+  for (let pass = 0; pass < 4; pass++) {
+    const before = hub.counts.screen;
+    await hub.syncNow();
+    calls.push(hub.counts.screen - before);
+  }
+  // Pass 0 publishes, pass 1 is the live pass that records the proof, passes 2 and 3 are hits: the policy is not evaluated again.
+  expect(calls[0]).toBeGreaterThan(0);
+  expect(calls[1]).toBeGreaterThan(0);
+  expect(calls.slice(2)).toEqual([0, 0]);
+  expect(placementOf(hub.results[0])?.outcome).toBe("committed");
+  expect(placementOf(hub.results[3])?.outcome).toBe("not-needed");
+  const daemonEntries = noopCacheEntries(f);
+  expect(daemonEntries.length).toBeGreaterThan(0);
+  // `ahub memory sync` states its own identity: its first pass is live and adds entries, it does not consume the daemon's.
+  const cwd = f.projects[0]!;
+  for (let pass = 0; pass < 2; pass++) expect(JSON.parse(await memoryCommand(["sync", "--json"], cwd, { person: true }))).toMatchObject({ ok: true });
+  const both = noopCacheEntries(f);
+  expect(both.length).toBeGreaterThan(daemonEntries.length);
+  for (const entry of daemonEntries) expect(both).toContain(entry);
+}, 180_000);
+
+test("#2483 a row allowed by one pass and declined after a policy change is not served from the cache", async () => {
+  const f = realPlacementFixture();
+  seedRealPlacement(f, "initial");
+  seedAbout(f, ["path:secret/a.ts"], "fact about a path that a later policy denies");
+  await activateRealPlacement(f);
+  const allowing = await startRealCounted(f, 0, "allow");
+  for (let pass = 0; pass < 3; pass++) await allowing.syncNow();
+  const entries = noopCacheEntries(f);
+  expect(entries.length).toBeGreaterThan(0);
+  await allowing.stop();
+  // Same policy after a restart: the cached proof still holds, so no row is screened.
+  const same = await startRealCounted(f, 0, "same");
+  await same.syncNow();
+  expect(same.counts.screen).toBe(0);
+  await same.stop();
+  const denying = await startRealCounted(f, 0, "deny", ["secret/"]);
+  await denying.syncNow();
+  // The policy version moved, so the identity moved: the cached proof is not used and the rows are screened again.
+  expect(denying.counts.screen).toBeGreaterThan(0);
+  const before = placementOf(denying.results.at(-1));
+  // local.deny entries are substrings, not globs. A new row about a denied path is withheld by the denying policy and never exported.
+  seedAbout(f, ["path:secret/new.ts"], "a second fact about a denied path added under the denying policy");
+  await denying.syncNow();
+  const after = placementOf(denying.results.at(-1));
+  expect(after?.withheld ?? 0).toBe((before?.withheld ?? 0) + 1);
+  expect(after?.exported ?? 0).toBe(before?.exported ?? 0);
+}, 180_000);
+
+test("#2483 with pii.paths set the real transport publishes the same rows as the declared screen", async () => {
+  const outcomes: { exported?: number; withheld?: number; declared: boolean }[] = [];
+  for (const piiPaths of [[], ["private/"]]) {
+    const f = realPlacementFixture();
+    seedRealPlacement(f, "initial");
+    await activateRealPlacement(f);
+    let declared = false;
+    const root = f.projects[0]!, stateDir = join(f.root, "state-pii");
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    let trigger: (() => Promise<void>) | undefined;
+    let result: SyncResult | undefined;
+    const daemon = await startDaemon({ cwd: root, stateDir, projectId: "p-pii", instanceId: "i-pii", controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false,
+      memorySync: async (memory, options) => {
+        if (!options?.screen) throw new Error("missing daemon sync screen");
+        declared = rowScreenIdentity(options.screen!) !== undefined;
+        result = await syncMemory(memory, { ...options, ifRecentOkWithinMs: 0, remote: f.remote, visibility: async () => "private" });
+        return result;
+      },
+      memorySyncTrigger: run => { trigger = run; },
+      config: { ...DEFAULT_CONFIG, batch_ms: 0, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false }, ...(piiPaths.length ? { pii: { paths: piiPaths } } : {}),
+        memory: { ...DEFAULT_CONFIG.memory, enabled: true, native: true, sync_interval_min: 10 } } });
+    cleanup.push(async () => { await daemon.stop(); });
+    await trigger!();
+    outcomes.push({ ...placementOf(result), declared });
+  }
+  expect(outcomes.map(o => o.declared)).toEqual([true, false]);
+  expect(outcomes[1]!.exported).toBe(outcomes[0]!.exported);
+  expect(outcomes[1]!.withheld).toBe(outcomes[0]!.withheld);
+  expect(outcomes[0]!.exported).toBeGreaterThan(0);
+}, 240_000);
