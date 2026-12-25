@@ -141,14 +141,14 @@ function canSandbox(): boolean {
 }
 
 /** Seatbelt applies to the whole process tree. Installation never gets the signed-in directory. */
-function sandboxCommand(root: string, home: string, personal: string[], run: ReceiptCommand): ReceiptCommand {
+function sandboxCommand(root: string, home: string, personal: string[], tools: string[], run: ReceiptCommand): ReceiptCommand {
   const paths = (dirs: string[]) => dirs.map(dir => `(subpath ${sbplString(dir)})`).join(" ");
   const policy = [
     profile(root, true),
     "(deny network*)",
     '(allow network-outbound (remote tcp "*:443") (remote udp "*:53"))',
     `(deny file-read* file-write* process-exec ${paths([homedir()])})`,
-    `(allow file-read* process-exec ${paths([root])})`,
+    `(allow file-read* process-exec ${paths([root, ...tools])})`,
     `(allow file-read* file-write* ${paths([home])})`,
     `(deny file-read* file-write* process-exec ${paths(personal)})`,
   ].join("\n");
@@ -177,9 +177,16 @@ export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}):
   const prefix = join(root, "prefix"), cwd = join(root, "project"), installHome = join(root, "home"), tools = join(root, "tools");
   for (const folder of [prefix, cwd, installHome, tools]) mkdirSync(folder, { mode: 0o700 });
   // The install helper keeps its home inside its own root, so the install runs in a throwaway home; only the check steps use the signed-in one.
+  // fnm installs below the login home. Admit just Node and the npm package,
+  // never the user's PATH directories, and keep all account denies last.
+  const toolReads: string[] = [];
   for (const name of ["node", "npm"]) {
-    const target = Bun.which(name, { PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" });
-    if (target && isAbsolute(target)) symlinkSync(target, join(tools, name));
+    const target = Bun.which(name, { PATH: env.PATH });
+    if (!target || !isAbsolute(target)) continue;
+    const file = realPath(target);
+    if (name === "node" && file.endsWith("/bin/node")) toolReads.push(file);
+    if (name === "npm" && file.endsWith("/node_modules/npm/bin/npm-cli.js")) toolReads.push(dirname(dirname(file)));
+    symlinkSync(file, join(tools, name));
   }
   const isolated: NodeJS.ProcessEnv = { PATH: `${tools}:/usr/bin:/bin`, LANG: "C", LC_ALL: "C", TZ: "UTC", TERM: "dumb", HOME: home };
   const controller = new AbortController(), execute = ports.run ?? runBoundedReceiptCommand, stepMs = ports.stepMs ?? 120_000;
@@ -198,8 +205,8 @@ export async function runCompatLocal(input: LocalInput, ports: LocalPorts = {}):
       if (!inside(realHome, real)) throw new LocalRefused("personal-home", `${key}'s folder resolves outside the isolated home`);
       isolated[key] = real;
     }
-    const run = sandboxCommand(root, realHome, personal, execute);
-    const install = sandboxCommand(root, installHome, [...personal, realHome], execute);
+    const run = sandboxCommand(root, realHome, personal, toolReads, execute);
+    const install = sandboxCommand(root, installHome, [...personal, realHome], toolReads, execute);
     const context: ReceiptContext = { id: input.id as never, version: input.version, root, home: installHome, prefix, cwd, env: isolated, signal: controller.signal, run: install,
       limits: { totalMs: 10 * 60_000, installMs: 3 * 60_000, legMs: stepMs, outputBytes: 64 * 1024, artifactBytes: 512 * 1024 * 1024, expandedBytes: 1024 * 1024 * 1024, archiveEntries: 20_000 } };
     let artifact: InstalledArtifact | undefined;

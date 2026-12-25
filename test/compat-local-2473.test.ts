@@ -195,6 +195,11 @@ test("a prerelease is not the asked version, a dotted child name stays inside, a
 
 test("the real installer runs with its home inside the run root, then the check steps use the signed-in home", async () => {
   const f = fixture(), data = Buffer.from("package"), integrity = `sha512-${createHash("sha512").update(data).digest("base64")}`;
+  const bin = join(f.person, "fnm/bin"), npm = join(f.person, "fnm/lib/node_modules/npm");
+  mkdirSync(bin, { recursive: true }); mkdirSync(join(npm, "bin"), { recursive: true });
+  for (const file of [join(bin, "node"), join(npm, "bin/npm-cli.js")]) writeFileSync(file, "#!/bin/sh\nexit 99\n", { mode: 0o700 });
+  symlinkSync(join(npm, "bin/npm-cli.js"), join(bin, "npm"));
+  f.env.PATH = bin;
   const entry: ManifestEntry = { receipt: "fixture", runnerOS: ["linux"], nativePlatform: "fixture", autoAdmit: false, install: { method: "npm-exact", package: "@openai/codex" }, legs: [] };
   const fetcher = (async (url: any) => String(url).endsWith("/9.8.7")
     ? Response.json({ name: "@openai/codex", version: "9.8.7", dist: { integrity, tarball: "https://registry.npmjs.org/codex.tgz" } })
@@ -203,6 +208,9 @@ test("the real installer runs with its home inside the run root, then the check 
   const run: LocalPorts["run"] = async (argv, options) => {
     if (argv[3] !== "npm") return fixtureRun(argv, options);
     expect(argv.slice(0, 2)).toEqual(["/usr/bin/sandbox-exec", "-p"]);
+    expect(argv[2]).toContain(`(subpath "${npm}")`);
+    expect(argv[2]).toContain(`(subpath "${join(bin, "node")}")`);
+    expect(argv[2]).not.toContain(`(subpath "${bin}")`);
     expect(options.env.npm_config_ignore_scripts).toBe("true");
     expect(argv[2]).toContain(`(subpath "${f.home}")`); // denied in the install profile
     expect(argv[2]!.split("\n").at(-1)).toContain("(deny file-read*");
