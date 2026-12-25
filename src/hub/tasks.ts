@@ -3513,10 +3513,14 @@ export class Tasks {
 
   /** Authorized manual owner removal sticks until a later explicit assignment/reservation, across hub runs. */
   private personUnassigned(task: Task): boolean {
-    const manual = (h: HistoryEntry) => h.by === USER || h.conductorManual === true;
-    const removed = task.history.findLastIndex((h) => h.event === "unassigned" && manual(h));
-    if (removed < 0) return false;
-    return !task.history.slice(removed + 1).some((h) => manual(h) && ["assigned", "reassigned", "escalated", "reserved", "backlog pulled"].includes(h.event));
+    return this.manualUnassignment(task) !== undefined;
+  }
+
+  /** Both actors pause routing, but only the person's removal reserves cancellation. */
+  private manualUnassignment(task: Task): HistoryEntry | undefined {
+    const last = task.history.findLast(h => (h.by === USER || h.conductorManual === true)
+      && ["unassigned", "assigned", "reassigned", "escalated", "reserved", "backlog pulled"].includes(h.event));
+    return last?.event === "unassigned" ? last : undefined;
   }
 
   /**
@@ -4323,7 +4327,7 @@ export class Tasks {
   }
 
   private personCancellation(task: Task): boolean {
-    return task.owner === USER || task.reserved === USER || !!task.needsPerson || this.hasPersonReservation(task) || this.personUnassigned(task);
+    return task.owner === USER || task.reserved === USER || !!task.needsPerson || this.hasPersonReservation(task) || this.manualUnassignment(task)?.by === USER;
   }
 
   private cancellationHint(task: Task): string {

@@ -56,6 +56,37 @@ for (const state of ["backlog", "proposed", "in_progress", "in_review", "changes
   });
 }
 
+test("#2464 conductor unassignment keeps the cancellation hint and permits direct cancellation", async () => {
+  const { tasks, board } = fixture();
+  const task = board.propose("claude", { title: "duplicate", class: "implement" });
+  board.update(task.id, "user", "assigned", { owner: "codex" });
+  const cleared = await tasks.unassign(task.id, "claude");
+  expect(cleared.history.at(-1)).toMatchObject({ by: "claude", conductorManual: true });
+  await expect(tasks.cancel(task.id, "codex", { reason: "duplicate" })).rejects.toThrow("Ask the configured conductor claude");
+  expect((await tasks.cancel(task.id, "claude", { reason: "duplicate" })).state).toBe("cancelled");
+});
+
+test("#2464 person unassignment blocks cancellation until an explicit reassignment", async () => {
+  const { tasks, board } = fixture();
+  const task = board.propose("hub", { title: "held", class: "implement" });
+  board.update(task.id, "user", "assigned", { owner: "codex" });
+  const held = await tasks.unassign(task.id, "user");
+  await expect(tasks.cancel(task.id, "claude", { reason: "duplicate" })).rejects.toThrow("only the person");
+  expect(board.get(task.id)).toEqual(held);
+  board.update(task.id, "user", "assigned", { owner: "codex" });
+  await tasks.unassign(task.id, "claude");
+  expect((await tasks.cancel(task.id, "claude", { reason: "duplicate" })).state).toBe("cancelled");
+});
+
+test("#2464 cancellation reports a retained worktree after its owner declines", async () => {
+  const { tasks, board } = fixture();
+  const task = board.propose("hub", { title: "obsolete", class: "implement" });
+  board.update(task.id, "codex", "accepted", { owner: "codex", state: "in_progress" });
+  const declined = board.update(task.id, "codex", "declined", { owner: null, state: "proposed" });
+  const cancelled = await tasks.cancel(task.id, "claude", { reason: "duplicate", expectedFlowRevision: declined.history.length });
+  expect(tasks.cancellationView(cancelled).remaining).toEqual({ branch: "topic", worktree: expect.stringContaining("work"), blocked: [] });
+});
+
 test("#2464 a declined owner with evidence requires the current revision", async () => {
   const { tasks, board } = fixture();
   const task = board.propose("codex", { title: "superseded", class: "implement" });

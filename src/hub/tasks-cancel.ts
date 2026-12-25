@@ -17,7 +17,17 @@ export function requireCancellationRevision(task: Task, revision: number | undef
 /** The cancellation response describes work left in place. Never enumerate private dependencies. */
 export function cancellationRemainder(task: Task, deps: TasksDeps, privateTask: (task: Task) => boolean, safe: (text: string) => boolean) {
   const blocked = deps.board.list().filter(t => !isClosedTaskState(t.state) && t.deps?.includes(task.id) && !privateTask(t)).map(t => t.id);
-  const tree = task.owner ? deps.taskWorktree?.describe(task.owner, task.id) : undefined;
+  // Declining can leave a dirty worktree registered to a previous owner.
+  const owners = new Set([task.owner]);
+  for (const h of [...task.history].reverse()) {
+    if (h.event === "accepted") owners.add(h.by);
+    if (h.owner) owners.add(h.owner);
+  }
+  let tree;
+  for (const owner of owners) {
+    if (owner) tree = deps.taskWorktree?.describe(owner, task.id);
+    if (tree) break;
+  }
   const branch = task.refs.branch ?? tree?.branch;
   return {
     ...(branch && safe(branch) ? { branch } : {}),
