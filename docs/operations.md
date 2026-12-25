@@ -1154,6 +1154,13 @@ you press Dismiss.
 
 ## Multiple projects and worktrees
 
+When `--project` selects another project, a daemon refusal printed through
+the CLI task operation handler includes the selected root on stderr. This
+covers `sdlc train cut` and `sdlc record`. The line also appears for tools
+sessions and for refusals without a command. A bare command in the error
+still uses the shell's working directory. Keep the same `--project` selector
+when following up. The caller's permissions do not change.
+
 Version 0.4.0 adds one independent hub per repository or Git worktree.
 Subdirectory commands resolve to that project; symlink aliases resolve to the same
 hub. Explicit selection works from any directory:
