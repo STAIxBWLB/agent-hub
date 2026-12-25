@@ -31,6 +31,13 @@ their matching CLI; the new coordinator never guesses a PID to terminate.
   terminal (#272).
 - `ahub --project <path|id> restart [--dry-run] [--yes]`: recover one project using
   the current package, without changing the global installation or plugin.
+  For a matching npm runtime the compiled CLI delegates console calls and
+  exactly two agent previews to the verified Suite package coordinator:
+  `restart --dry-run` and `restart --dry-run --json`. A preview changes no
+  recovery operation, lock, runtime or project state. The ordinary CLI audit
+  record is still written. Registry reads may create SQLite sidecars.
+  Other agent forms, including conductor applies and mixed flags, receive
+  a quoted command for the person's terminal (Refs #2524).
 - `ahub recovery status|resume [<operation-id>]`: read redacted progress or resume
   the recorded operation after checking live ownership. Without an id every
   `recovery` command takes the operation that holds the machine's lock (#272).

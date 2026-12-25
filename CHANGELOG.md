@@ -4,10 +4,14 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 - The configured conductor can cancel open public tasks directly after checking the card. Started work and work with evidence require the current revision. The reply identifies what remains in place (Refs #2464).
+- A compiled CLI can launch Kimi and agy with a matching npm daemon using the daemon's own MCP bundle. Missing Bun or package scripts are reported before project files change (Refs #2501).
 - A person can run an opt-in sandboxed macOS account check for `codex-review` and an account-free `agy` controller check, with `bun scripts/compat-local.ts`. It is off by default, turned on only by `compat_local.enabled` in the machine-local config, refused from an agent shell, uses its own home, says what it needs first and writes a local receipt without account data. It changes no compatibility row and trusts nothing (Refs #2473).
 
+- CLI compatibility checks retry transient GitHub release downloads within the install deadline and report the cause of failed installs. Missing assets and integrity failures stop immediately (Refs #2466).
+- When a running hub disables native memory, its log and status report the first binding failure without exposing paths or package errors (Refs #2523).
 - If the final process scan fails, the CLI compatibility check writes a failed receipt with process shutdown marked unconfirmed (Refs #2479).
 - In projects without a board, `ahub memory sync` resolves the board path once per declared pass instead of starting Git for every identity check. A board created at that path still stops the pass (Refs #2525).
+- The compiled CLI lets agents preview restarts of matching npm runtimes with `restart --dry-run` and optional trailing `--json`. For other forms it explains the caller restriction and gives the command to run in a separate terminal (Refs #2524).
 
 ## 0.71.0
 

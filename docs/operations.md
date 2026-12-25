@@ -4681,6 +4681,16 @@ receipts cannot qualify a candidate while required work is missing. Source/lifec
 semantic review is not a fetched-diff pass. Synthetic loopback fixture sentinels are
 not real provider API keys; parent account/model variables never reach a worker.
 
+For GitHub release installs (#2466), each metadata, archive or checksum download
+gets at most three attempts within the same installation deadline. Network errors
+and HTTP 5xx responses retry after 100 and 200 ms. A server's Retry-After takes
+precedence and must be an integer from 0 to 2 seconds. A rate limit (429 or a
+403 with Retry-After or zero remaining quota) retries only with that short wait.
+Other 4xx responses, missing assets, digest or checksum mismatches and extraction
+failures stop immediately. The install diagnostic distinguishes `network`,
+`http-4xx`, `http-5xx`, `rate-limit`, `missing-asset`, `digest-mismatch`,
+`checksum-mismatch` and `extraction`. No response text is included.
+
 Default execution deadlines are 15 minutes overall, 3 minutes for installation
 and 5 minutes per proof group (#2466), never more than the time left. An id with
 several proof groups (Claude's `write`, `bash`, `rewrite` and `wrapper`) runs each
@@ -8306,7 +8316,7 @@ restoration uses the target-owned snapshot through a tools connection.
 
 An unmanaged reconnect-only Claude channel may reattach itself without a native launch. The source keeps a SHA-256 fingerprint of its observed session identity separate from restoration metadata (the raw unmanaged session id is omitted from the plan) and verifies the exact peer, kind and attachment against the live channel. This exception requires no terminal or restoration arguments, no managed launch proof, and an absent or confirmed-ended launcher; unknown launcher evidence refuses. Other peer identities still compare exactly.
 
-When the npm launcher starts the Claude plugin, the hub-owned Codex app-server or Jcode hub tools, the launcher checks the `asuite` executable on the inherited PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the launcher runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, it runs the bundled Bun relay. No Agent Suite installation is required. The compiled CLI registers its own hub tools using the executable and the single argument `mcp-server`, which enters its embedded relay directly. A Jcode project entry written before 0.62.0 names the bundle instead of the launcher and is stale: run `ahub jcode` once in that project (#2137).
+When the npm launcher starts the Claude plugin, the hub-owned Codex app-server or Jcode hub tools, the launcher checks the `asuite` executable on the inherited PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the launcher runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, it runs the bundled Bun relay. No Agent Suite installation is required. Jcode, Kimi and agy select their MCP command from the running hub. A compiled daemon supplies its executable with the single argument `mcp-server`. Against a matching npm daemon, even a compiled CLI writes `bun run` with the daemon's own script (`relay-launcher.js` for current Jcode, `server.js` for Kimi and agy). Keep Bun on PATH and the daemon package installed, including agy's `src/cli/facts-hook.ts` (#2495, #2501). A Jcode project entry written before 0.62.0 names the bundle instead of the launcher and is stale: run `ahub jcode` once in that project (#2137).
 
 Claude channel push mode also requires the relay's direct parent process row to begin with the exact `claude --dangerously-load-development-channels <plugin-or-server-target>` argv prefix. The inherited `AGENTHUB_CHANNEL=1` marker alone is insufficient: Claude's `daemon run` and `bg-spare` children inherit it but do not load the development channel, and print forms ignore it. The hub observes the relay and parent for a served socket, while the fallback bridge observes its own parent. The bounded `ps -ww` read is display/attachment evidence, not authentication; unreadable, truncated, changed-parent or unrecognized rows attach tools-only and keep messages for `hub_inbox`. `ahub status` shows the attach mode and the closed evidence label.
 

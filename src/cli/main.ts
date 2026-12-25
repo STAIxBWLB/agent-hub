@@ -254,6 +254,12 @@ function audit(outcome: "run" | "refused" | "invalid"): void {
 if (identity.role === "invalid") { audit("invalid"); fail(`${identity.reason}; use ahub console or a terminal with no agent markers`); }
 if (delegationRefused && cmd === "answer" && args.includes("--instructed")) { audit("refused"); fail(`${LIVE_TEST_PERSON_REFUSAL}; the person can answer with ahub console`); }
 if (delegationRefused) { audit("refused"); fail(LIVE_TEST_PERSON_REFUSAL); }
+const restartRoute = isCompiledCli && cmd === "restart"
+  ? (await import("./upgrade-coordinator.ts")).compiledRestartRoute(cwd, identity.role, liveTest, args) : undefined;
+if (restartRoute && restartRoute !== "delegate") {
+  audit("refused");
+  fail(`ahub restart refused. ${restartRoute}`, true);
+}
 if (identity.role === "tools" && commandAccess === "console") { audit("refused"); fail(peerCommandRefusal(identity.peer, commandLabel, process.env, peerPreviewAlternative(cmd, args))); }
 // Recovery keeps its authoritative delegation audit in the operation receipt, independent of an old source drain.
 // With no daemon manifest, local bootstrap commands have no consumer to negotiate with; use the compatible outcome.
@@ -847,7 +853,7 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   if (isCompiledCli) {
     if (kind === "restart" && liveTest) fail("compiled restart does not support live-test delegation; run ahub restart with the npm CLI");
     const { delegateUpgrade, packageRestart } = await import("./upgrade-coordinator.ts");
-    if (kind === "upgrade" || (caller.role === "console" && packageRestart(cwd))) {
+    if (kind === "upgrade" || (caller.role === "console" && packageRestart(cwd)) || (restartRoute === "delegate" && commandAccess === "allowed")) {
       try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2), invokedFrom)); }
       catch (error) {
         const { shellQuote } = await import("../primitives.ts");
