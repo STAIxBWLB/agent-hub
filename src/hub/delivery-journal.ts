@@ -287,6 +287,7 @@ export class DeliveryJournal {
   snapshot(): JournalSnapshot { return this.storage.snapshot(); }
   offerRead(peer: string, envelopeId: string): boolean { return this.storage.offerRead(peer, envelopeId); }
   get(id: string): JournalDelivery | undefined { return this.storage.get(id); }
+  hasPeer(peer: string): boolean { return this.storage.hasPeer(peer); }
   list(peer?: string): JournalDelivery[] { return this.storage.list(peer); }
   resolvedIds(): Set<string> { return this.storage.resolvedIds(); }
   resolution(id: string): { action: JournalResolution; reason: string; observedRevision: number; actor: string } | undefined { return this.storage.resolution(id); }

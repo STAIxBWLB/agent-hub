@@ -198,3 +198,36 @@ test("#2466 a producer that exits 0 with the wrong number of case rows is a malf
   const f = fixture(), results = await runClaudeProofs({ ...f, group: "write", run: claudePort(f, [], "short-rows") });
   for (const row of Object.values(results)) expect(row).toMatchObject({ status: "fail", cause: "proof-failed", diagnostic: { phase: "receipt", errorClass: "output-malformed" } });
 });
+
+// #2569: the finding that refuses a version must survive whatever ends the worker, and nothing else may gain from a run that did not end cleanly.
+const FOUND = { status: "fail", cause: "organization-prompt" }, PASS = { status: "pass", cause: "ok" };
+const REPORT = { "native-tool-loop": FOUND, "write-absent": PASS };
+async function kimiReceipt(command: Partial<CommandResult>) {
+  const f = fixture(), legs = ["native-tool-loop", "write-absent", "cleanup"].map(id => ({ id, label: id, category: "linux-ci" as const, runnerOS: ["linux", "macos"] as ("linux" | "macos")[], requiredForAdmission: true }));
+  return await runCompatReceipt({ id: "kimi-review", version: f.version, out: join(f.root, "kimi-output"), disposableRunner: true }, {
+    disposable: true, entry: { ...entry("native-tool-loop"), legs },
+    install: async context => { roots.push(context.root); return artifact(context.prefix, f.marker); },
+    run: async () => ({ exitCode: 0, stdout: JSON.stringify(REPORT), stderr: "", timedOut: false, ownedStopConfirmed: true, processCleanup: "proven", processCleanupReason: "fixture", ...command }),
+    limits: { totalMs: 10_000, installMs: 5_000, legMs: 5_000 },
+  });
+}
+for (const [label, command, cause, stopped] of [
+  ["its stop is not confirmed", { ownedStopConfirmed: false }, "cleanup", false],
+  ["it times out after reporting", { exitCode: null, timedOut: true }, "timeout", true],
+  ["it exits nonzero after reporting", { exitCode: 1 }, "proof-failed", true],
+  ["its own cleanup fails", { exitCode: 1, stdout: JSON.stringify({ failure: "cleanup", settled: REPORT }) }, "cleanup", false],
+] as const) test(`#2569 a reported organization prompt keeps its cause when ${label}, and no pass is kept`, async () => {
+  const result = await kimiReceipt(command);
+  expect(result.legs).toMatchObject([{ id: "native-tool-loop", ...FOUND }, { id: "write-absent", status: "fail", cause }, { id: "cleanup", status: "fail", cause }]);
+  expect(result.ownedStopConfirmed).toBe(stopped);
+  expect(result.outcome).toBe("fail"); expect(result.eligible).toBe(false);
+});
+for (const [label, stdout] of [
+  ["cut short", JSON.stringify(REPORT).slice(0, -1)], ["not a report", "[]"], ["null", "null"],
+  ["partly invalid", JSON.stringify({ ...REPORT, "write-absent": { status: "pass", cause: "cleanup" } })],
+  ["a failure without results", JSON.stringify({ failure: "cleanup" })], ["a failure with invalid results", JSON.stringify({ failure: "cleanup", settled: { "native-tool-loop": "organization-prompt" } })],
+] as const) test(`#2569 a report that is ${label} gives no finding after an unconfirmed stop`, async () => {
+  const result = await kimiReceipt({ stdout, ownedStopConfirmed: false });
+  for (const leg of result.legs) expect(leg).toMatchObject({ status: "fail", cause: "cleanup" });
+  expect(result.ownedStopConfirmed).toBe(false); expect(result.eligible).toBe(false);
+});
