@@ -307,3 +307,40 @@ test("#2588 merged validation includes local-only holders and refuses two conduc
   expect(() => plan(["--planner", "claude"], { codex: ["planner"] })).toThrow(/config.local.json/);
   expect(() => plan(["--reviewer", "person"], { codex: ["reviewer"] })).toThrow(/config.local.json/);
 });
+
+test("#2588 reviewer choices preserve declared holders and report inherited holders after changes and no-ops", () => {
+  const p = fixture(), cwd = p.repo("named-reviewers");
+  mkdirSync(join(cwd, ".agenthub"));
+  const local = JSON.stringify({
+    instances: { "codex-review": { kind: "codex", roles: ["reviewer"] }, "codex-extra": { kind: "codex" } },
+    adapters: { fixture: { command: "fixture-only", transport: "acp", displayName: "Fixture", roles: ["reviewer"] } },
+  });
+  writeFileSync(join(cwd, ".agenthub/config.local.json"), local);
+  const run = (choice: string, ...options: string[]) => p.run(cwd, ["init", "--reviewer", choice, "--no-jcode-home", ...options]);
+  const preview = run("codex", "--dry-run");
+  expect(preview.exitCode, out(preview)).toBe(0);
+  expect(existsSync(join(cwd, ".agenthub/config.json"))).toBe(false);
+  for (const choice of ["codex", "codex", "person"]) {
+    const applied = run(choice);
+    expect(applied.exitCode, out(applied)).toBe(0);
+    const other = choice === "codex" ? ["codex-extra", "codex-review", "fixture"] : ["codex-review", "fixture"];
+    expect(out(applied)).toContain("Other reviewer holders: " + other.join(", "));
+    expect(out(applied)).not.toContain("No peer holds the reviewer role");
+    expect(holders(loadConfig(cwd).roles, "reviewer")).toEqual(choice === "codex" ? ["codex", ...other] : other);
+    expect(p.text(cwd, "config.local.json")).toBe(local);
+  }
+}, 20_000);
+
+test("#2588 an off-roster planner names the requested and effective holders and explains fallback before writing", () => {
+  const p = fixture(), cwd = p.repo("off-roster");
+  mkdirSync(join(cwd, ".agenthub"));
+  const shared = JSON.stringify({ roster: { claude: false } });
+  writeFileSync(join(cwd, ".agenthub/config.json"), shared);
+  const refused = p.run(cwd, ["init", "--planner", "claude"]);
+  expect(refused.exitCode).not.toBe(0);
+  for (const part of ["--planner", "requested [claude]", "effective [codex]", "roster.claude", "automatic planner fallback", "nothing was written"])
+    expect(out(refused)).toContain(part);
+  expect(out(refused)).not.toContain("fix that key in your editor");
+  expect(p.text(cwd, "config.json")).toBe(shared);
+  expect(existsSync(join(cwd, "AGENTS.md"))).toBe(false);
+});

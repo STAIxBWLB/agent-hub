@@ -64,3 +64,20 @@ test("#2588 the dashboard shows a disconnected holder without controls", () => {
   for (const value of ["codex-plan", "Accepted roles: planner", "disconnected"]) expect(text(target)).toContain(value);
   expect(text(target)).not.toContain("Pause");
 });
+
+test("#2588 no connected peers still renders the start hint before disconnected holders", () => {
+  const target = new Node();
+  const start = html.indexOf("function appendRoleDetails(");
+  const peers = html.slice(start, html.indexOf("  renderOffice(snapshot);", start));
+  const empty = html.slice(html.indexOf("function empty("), html.indexOf("\n", html.indexOf("function empty(")));
+  const keyed = html.slice(html.indexOf("function keyedStart("), html.indexOf("const BOARD_FOCUS_COLUMNS"));
+  const render = runInNewContext(`${empty}\n${keyed}\n${peers}\n}\n render`, {
+    el, $: () => new Node(), keyedCaches: new Map(), peerRows: new Map(),
+    renderModelAvailability() {}, renderNeedsAttention() {}, syncStarts() {},
+    update: (_id: string, _signature: unknown, draw: (target: Node) => void) => draw(target),
+    renderStarts: (node: Node) => node.append(new Node("Start options")),
+  });
+  render({ status: { peers: {}, roleInfo: { "codex-plan": { roleSource: "instance", flowRoles: ["planner"], readiness: "disconnected" } } } });
+  expect(text(target)).toMatch(/No peers connected.*codex-plan.*Accepted roles: planner.*Start options/);
+  expect(text(target)).not.toContain("Pause");
+});
