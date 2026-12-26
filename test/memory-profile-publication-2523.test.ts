@@ -59,4 +59,4 @@ test("#2523: a sync publishing during the profile check keeps the binding ready,
     if (prior === undefined) delete process.env.AMEM_HOME; else process.env.AMEM_HOME = prior;
     fs.rmSync(root, { recursive: true, force: true });
   }
-}, 60_000);
+}, 20_000);

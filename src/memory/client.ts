@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { controlWriteSpan } from "../hub/control-write-trace.ts";
 import { AGENT_MEM_VERSION } from "../hub/memory-profile.ts";
-import { CaptureStore, SearchIndex, looksSecret, memoryBase, readCaptureConfig, type CaptureOptions as StoreCaptureOptions, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
+import { CaptureStore, SearchIndex, looksSecret, memoryBase, type CaptureOptions as StoreCaptureOptions, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
 
 interface CaptureEvent {
   project: string; at?: string; agent: string; event: string; tool?: string; paths?: string[]; status?: string; excerpt: string;
@@ -39,6 +41,8 @@ function toolJson(text: string | undefined): unknown {
   if (text === undefined) return undefined;
   try { return JSON.parse(text) as unknown; } catch { return undefined; }
 }
+
+const configText = (path: string): string | null => { try { return readFileSync(path, "utf8"); } catch { return null; } };
 
 /** In-process amem host. No worker URL, HTTP, model, timer or resident helper. Errors are neutral and fail open. */
 export class MemoryClient {
@@ -131,21 +135,23 @@ export class MemoryClient {
       if (!o.capture || !o.publicText(complete) || looksSecret(complete)) return undefined;
       o.check();
       const options = o.capture();
-      const config = this.captureStore ? readCaptureConfig(this.captureStore.dir, options.memoryDir ?? memoryBase(options.home)) : undefined;
-      const key = JSON.stringify([o.project, options.home, options.memoryDir, options.capMb ?? config?.capMb, options.retentionDays ?? config?.retentionDays]);
-      if (this.captureKey !== key) {
+      // An open store keeps the limits it read, and appends evict by them. The package does not export its tool window, so any change to a file that sets a limit reopens the store (#2523).
+      const base = options.memoryDir ?? memoryBase(options.home);
+      const shared = [options.home, options.memoryDir, options.capMb, options.retentionDays, ...["capture-config.json", "amem.config.json", "settings.json"].map(name => configText(join(base, name)))];
+      const keyFor = (store: CaptureStore) => JSON.stringify([...shared, configText(join(store.dir, "config.json"))]);
+      const key = this.captureStore && keyFor(this.captureStore);
+      if (!key || this.captureKey !== key) {
         this.releaseCapture();
         this.captureStore = new CaptureStore({ ...options, project: o.project, screen: text => looksSecret(text) || !o.publicText(text) });
-        const limits = this.captureStore.stats();
-        this.captureKey = JSON.stringify([o.project, options.home, options.memoryDir, limits.capMb, limits.retentionDays]);
+        this.captureKey = key ?? keyFor(this.captureStore);
       }
       const store = this.captureStore!;
       {
-        const at = event.at ?? new Date().toISOString();
+        const at = event.at ?? new Date().toISOString(), paths = event.paths ?? [];
         // The receipt binds the content: since agent-mem 0.68 rows with equal receipts at one clock tick are one event (#2523).
-        const receipt = createHash("sha256").update(JSON.stringify([o.project,event.sessionId,event.sourceId,event.toolUseId,event.event,at,event.excerpt,event.paths])).digest("hex");
+        const receipt = createHash("sha256").update(JSON.stringify([o.project,event.sessionId,event.sourceId,event.toolUseId,event.event,at,event.excerpt,paths])).digest("hex");
         o.check();
-        return store.append({ project: o.project, at, agent: event.agent, event: event.event, ...(event.tool ? { tool: event.tool } : {}), paths: event.paths ?? [], ...(event.status ? { status: event.status } : {}), excerpt: event.excerpt }, { receipt });
+        return store.append({ project: o.project, at, agent: event.agent, event: event.event, ...(event.tool ? { tool: event.tool } : {}), paths, ...(event.status ? { status: event.status } : {}), excerpt: event.excerpt }, { receipt });
       }
     });
   }

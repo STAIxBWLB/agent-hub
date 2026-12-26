@@ -12,7 +12,7 @@ test("#2523 captures at one clock tick stay separate when their content differs,
   setSystemTime(new Date());
   try {
     const event = { project: "project-a", agent: "local", event: "PostToolUse", excerpt: "first" };
-    for (const change of [{}, {}, { excerpt: "second" }, { paths: ["source.ts"] }]) await client.appendCapture({ ...event, ...change });
+    for (const change of [{}, {}, { paths: [] }, { excerpt: "second" }, { paths: ["source.ts"] }]) await client.appendCapture({ ...event, ...change });
     const stored = new CaptureStore({ home, project: "project-a" });
     try { expect(stored.rows().map(row => [row.excerpt, row.paths.length] as const).sort()).toEqual([["first", 0], ["first", 1], ["second", 0]]); }
     finally { stored.close(); }
