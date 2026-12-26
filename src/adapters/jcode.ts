@@ -199,18 +199,37 @@ export function boundedOutput(cap: number): { push(chunk: Buffer): boolean; text
  * process group: at the deadline, or once stdout passes 64 KiB, the whole group is stopped, descendants included (kimi-review's pattern).
  */
 export function jcodeVersionAsync(command: string[], cwd: string, timeoutMs = 10_000): Promise<CompatVerdict> {
+  return jcodeProbe(command, cwd, ["--quiet", "version", "--json"], { ...peerChildEnv("jcode"), ...JCODE_OWNED_ENV }, timeoutMs)
+    .then(text => assessVersion("jcode", text === undefined ? undefined : COMPAT.jcode.parse(text)));
+}
+
+/** Never return the native report: it may contain private provider details. */
+export async function jcodeHomeLogin(command: string[], home: string, cwd: string, id?: string): Promise<"ready" | "login needed" | "check failed"> {
+  const text = await jcodeProbe(command, cwd, ["auth", "status", "--json"], {
+    PATH: process.env.PATH, HOME: home, JCODE_HOME: home, ...JCODE_OWNED_ENV,
+  }, 10_000);
+  if (!text) return "check failed";
+  try {
+    const { providers } = JSON.parse(text);
+    if (!Array.isArray(providers)) return "check failed";
+    return providers.some(row => (!id || row?.id === id) && typeof row?.id === "string" && row.status === "available"
+      && (row.credential_source === "jcode-managed file" || row.credential_source === "app config file")) ? "ready" : "login needed";
+  } catch { return "check failed"; }
+}
+
+function jcodeProbe(command: string[], cwd: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string | undefined> {
   const [bin, ...prefix] = command;
-  if (!bin) return Promise.resolve(assessVersion("jcode", undefined));
+  if (!bin) return Promise.resolve(undefined);
   return new Promise(resolve => {
     let child: ChildProcess;
-    try { child = spawn(bin, [...prefix, "--quiet", "version", "--json"], { cwd, env: { ...peerChildEnv("jcode"), ...JCODE_OWNED_ENV }, detached: true, stdio: ["ignore", "pipe", "ignore"] }); }
-    catch { resolve(assessVersion("jcode", undefined)); return; }
+    try { child = spawn(bin, [...prefix, ...args], { cwd, env, detached: true, stdio: ["ignore", "pipe", "ignore"] }); }
+    catch { resolve(undefined); return; }
     const output = boundedOutput(64 * 1024);
     let done = false;
     const finish = async (code: number | null) => {
       if (done) return; done = true; clearTimeout(timer);
-      try { await stopOwnedProcess(child, { group: true }); } catch { resolve(assessVersion("jcode", undefined)); return; }
-      resolve(assessVersion("jcode", code === 0 && !output.overflowed ? COMPAT.jcode.parse(output.text()) : undefined));
+      try { await stopOwnedProcess(child, { group: true }); } catch { resolve(undefined); return; }
+      resolve(code === 0 && !output.overflowed ? output.text() : undefined);
     };
     const timer = setTimeout(() => { void finish(null); }, timeoutMs);
     child.once("spawn", () => trackGroup(child));
@@ -233,6 +252,21 @@ export class JcodePeer extends AcpPeer {
   private stopPromise: Promise<void> | undefined;
   /** #1085: a ready TUI launch was served for this owned launch, so the person is on the way to its TUI. */
   private tuiServed = false;
+  // Waiting is tied to the console connection. A served terminal, in
+  // contrast, outlives the control socket and stays attached for this launch.
+  private readonly tuiWaiters = new Set<{ readonly closed?: boolean }>();
+
+  trackTuiWait(client: { readonly closed?: boolean }, waiting: boolean): void {
+    for (const waiter of this.tuiWaiters) if (waiter.closed) this.tuiWaiters.delete(waiter);
+    if (waiting && !client.closed && !this.tuiServed) this.tuiWaiters.add(client);
+    else this.tuiWaiters.delete(client);
+  }
+
+  get waitingForTui(): boolean {
+    for (const client of this.tuiWaiters) if (!client.closed) return true;
+    this.tuiWaiters.clear();
+    return false;
+  }
 
   constructor(private readonly jcode: JcodeOptions, activityKinds?: ActivityTable) {
     if (!isAbsolute(jcode.home)) throw new Error("jcode_home must be an absolute native data path");
@@ -291,7 +325,7 @@ export class JcodePeer extends AcpPeer {
       const identity = lstatSync(this.socket);
       this.socketIdentity = { dev: identity.dev, ino: identity.ino };
       await super.start();
-    } catch (error) { await this.stop().catch(() => {}); throw error; }
+    } catch (error) { await this.stop(); throw error; }
   }
 
   protected override setState(next: PeerState): void {
@@ -386,6 +420,7 @@ export class JcodePeer extends AcpPeer {
     try { saved = savedSession(this.jcode.home, sessionId); } catch { throw new JcodeTuiRefusal("session_proof_refused"); }
     if (!saved) return { state: "waiting", binding };
     this.tuiServed = true;
+    this.tuiWaiters.clear();
     const [cmd, ...args] = jcodeTuiCommand(this.jcode.command, this.socket, sessionId, this.jcode.launchModel, this.jcode.providerProfile, this.jcode.provider);
     // The TUI is the person's own client of this peer's server. The shared project MCP entry names no peer (#685), so every launch
     // path supplies its own id: the base Jcode's too, or its MCP child would fall back to the channel default.
