@@ -107,7 +107,24 @@ for (const stop of ["legacy", "detached", "grant", "policy", "session", "phase"]
   });
 }
 
-test("#2531 a person’s restore keeps the existing console path", async () => {
+test("#2531 an idle channel must still have its own attached socket at both terminal effects", async () => {
+  const f = fixture();
+  const channel = Object.assign(f.owner, { acceptedSettlement: "explicit", attached: false });
+  let owner = channel;
+  Object.assign(f.scope, { claudeLaunchProof: { owner: () => owner } });
+  for (const register of [false, true]) {
+    expect(await f.call(register)).toMatchObject({ ok: false, recoveryCause: "caller-authority" });
+    owner = { ...channel, attached: true };
+    expect(await f.call(register)).toMatchObject({ ok: false, recoveryCause: "caller-authority" });
+    owner = channel;
+  }
+  expect(f.starts).toEqual([]); expect(f.registered).toEqual([]);
+  channel.attached = true;
+  expect((await f.call(false)).ok).toBe(true);
+  expect((await f.call(true)).ok).toBe(true);
+});
+
+test("#2531 a person's restore keeps the existing console path", async () => {
   const f = fixture("person");
   expect((await f.call(false)).ok).toBe(true);
   expect((await f.call(true)).ok).toBe(true);

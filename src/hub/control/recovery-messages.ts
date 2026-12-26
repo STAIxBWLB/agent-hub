@@ -168,6 +168,7 @@ export function conductorTerminalRestore(scope: DaemonScope, operationId: unknow
     || definition.session.restoreArgs && saved.launch?.mode !== "tui"
     || peer === bound.peer || terminal.sessionId !== saved[definition.session.idField ?? "sessionId"])
     throw new RecoveryAuthorityError("restore-peer");
+  const actor = scope.bus.peers.get(bound.peer), generation = actor?.sessionGeneration;
   const current = () => {
     if (scope.stopping || !scope.recoveryActive() || scope.recoveryPhase !== "restored"
       || operationId !== bound.operationId || scope.recoveryOperationId !== operationId) throw new RecoveryAuthorityError("restore-phase");
@@ -175,9 +176,14 @@ export function conductorTerminalRestore(scope: DaemonScope, operationId: unknow
       || scope.instanceId === bound.sourceInstanceId || scope.sourcePackageDigest !== bound.targetDigest
       || scope.projectId !== bound.projectId || scope.opts.cwd !== bound.projectRoot || scope.opts.stateDir !== bound.stateDir)
       throw new RecoveryAuthorityError("restore-binding");
-    const actor = scope.bus.peers.get(bound.peer);
-    if (!actor || actor.state === "offline" || isWsPeer(actor) && !actor.attached || scope.readOnlyPeer(bound.peer)
-      || !scope.membershipAllowed(bound.peer) || scope.contextPii(bound.peer)) throw new RecoveryAuthorityError("caller-authority");
+    const definition = scope.definitionOf(bound.peer);
+    if (!actor || !definition || scope.bus.peers.get(bound.peer) !== actor || actor.sessionGeneration !== generation
+      || actor.state === "offline" || scope.readOnlyPeer(bound.peer) || !scope.membershipAllowed(bound.peer)
+      || scope.contextPii(bound.peer)) throw new RecoveryAuthorityError("caller-authority");
+    if (definition.transport === "claude-channel" || actor.acceptedSettlement === "explicit") {
+      const owner = scope.claudeLaunchProof.owner(bound.peer);
+      if (owner !== actor || !owner.attached) throw new RecoveryAuthorityError("caller-authority");
+    }
     const policy = currentRecoveryPolicy(scope, bound.peer);
     if (policy.policyDigest !== bound.policyDigest) throw new RecoveryAuthorityError("policy-changed");
     if (policy.boardDigest !== bound.boardDigest) throw new RecoveryAuthorityError("board-changed");
