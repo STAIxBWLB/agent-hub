@@ -3700,8 +3700,8 @@ export async function startDaemon(opts: DaemonOptions) {
   const { handoffCatchUp, handoffStateByKey, handoffNotifyOrigin, handoffWatch } = handoffRuntime;
     const conductedMutations = new Set(["hub_task_propose", "hub_task_accept", "hub_task_decline", "hub_task_done", "hub_review", "hub_checkpoint", "hub_remember"]);
   const taskOp = async (...args: Parameters<typeof taskOpBody>): Promise<string> => {
-    const [by, op, input] = args;
-    if (op === "hub_review_decide" && (args[3] || definitionOf(by)?.transport !== "claude-channel"))
+    const [by, op, input, inProcess] = args;
+    if (op === "hub_review_decide" && (inProcess || definitionOf(by)?.transport !== "claude-channel"))
       throw new PreEffectToolRefusal(REVIEW_DECISION_TERMINAL);
     if (readOnlyPeer(by) && !READ_ONLY_HUB_TOOLS.has(op)) throw op === "hub_visual" ? visualOperational("role") : new PreEffectToolRefusal("read-only instance cannot mutate hub state");
     const sourceCurrent = op === "hub_source_read" || op === "hub_evidence_read" ? sourceReadCurrent(by, args[3] ?? false, args[4] ?? false) : undefined;
