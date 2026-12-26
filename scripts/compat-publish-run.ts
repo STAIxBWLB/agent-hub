@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
+import { isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
 import type { PreparedCompatArtifact, PreparedBundleDescriptor } from "./compat-prepare.ts";
@@ -222,8 +222,9 @@ function driftBlock(action: Drift): string {
       || typeof leg.requiredForAdmission !== "boolean" || !["pass", "fail", "not-run"].includes(leg.status) || !PROOF_CAUSES.has(leg.cause) || (leg.status === "pass") !== (leg.cause === "ok")) fail("drift-leg");
     seen.add(leg.id);
   }
-  const row = { id: action.id, version: action.version, cause: action.cause, legs: action.legs };
-  return `${ROW_START}${JSON.stringify(row)} -->\n### ${row.id} ${row.version}\n\nCause: ${row.cause}.\nNext step: ${NEXT[row.cause]}\n${row.legs.map(leg => `- ${leg.id}: ${leg.status} (${leg.cause}).`).join("\n")}\n${ROW_END}`;
+  if (action.control !== undefined && (!isControl(action.control) || !action.legs.some(isControlFailure))) fail("drift-control");
+  const row = { id: action.id, version: action.version, cause: action.cause, legs: action.legs, ...(action.control ? { control: action.control } : {}) };
+  return `${ROW_START}${JSON.stringify(row)} -->\n### ${row.id} ${row.version}\n\nCause: ${row.cause}.\n${row.control ? `Control: ${row.control}.\n` : ""}Next step: ${NEXT[row.cause]}\n${row.legs.map(leg => `- ${leg.id}: ${leg.status} (${leg.cause}).`).join("\n")}\n${ROW_END}`;
 }
 function receiptBlocks(body: string): Map<string, { start: number; end: number; block: string }> {
   string(body); const result = new Map<string, { start: number; end: number; block: string }>(); let cursor = 0, count = 0;
@@ -232,7 +233,7 @@ function receiptBlocks(body: string): Map<string, { start: number; end: number; 
     const markerEnd = body.indexOf(" -->", start), endAt = body.indexOf(ROW_END, markerEnd), end = endAt + ROW_END.length;
     if (markerEnd < 0 || endAt < 0 || ++count > MAX_COMPAT_IDS) fail("issue-marker");
     let value: unknown; try { value = JSON.parse(body.slice(start + ROW_START.length, markerEnd)); } catch { return fail("issue-marker"); }
-    const row = object(value); exact(row, ["id", "version", "cause", "legs"]);
+    const row = object(value); exact(row, ["id", "version", "cause", "legs", ...(Object.hasOwn(row, "control") ? ["control"] : [])]);
     const canonical = driftBlock({ kind: "update-drift", ...row } as Drift);
     if (body.slice(start, end) !== canonical || result.has(row.id as string)) fail("issue-marker");
     result.set(row.id as string, { start, end, block: canonical }); cursor = end;
@@ -261,12 +262,12 @@ export function retainManagedReceiptRows(report: string, previous: string, verif
   for (const id of verified) rows.set(id, undefined);
   return replaceRows(report, rows);
 }
-async function issue(api: GithubAPI, base: string): Promise<{ number: number; body: string } | undefined> {
+async function issue(api: GithubAPI, base: string): Promise<{ number: number; body: string; missingLabel: boolean } | undefined> {
   const rows = (await inventory(api, `${base}/issues?state=open`, ISSUE_PAGES)).filter(value => !Object.hasOwn(object(value), "pull_request"));
   const number = selectAgentCompatIssue(rows); if (number === undefined) return;
   const row = object(await api.request("GET", `${base}/issues/${number}`));
   if (row.title !== AGENT_COMPAT_ISSUE_TITLE || row.state !== "open" || row.pull_request) fail("issue-identity");
-  return { number, body: string(row.body ?? "") };
+  return { number, body: string(row.body ?? ""), missingLabel: Array.isArray(row.labels) && !row.labels.some(label => label?.name === "agent-compat") };
 }
 /** Data-only privileged phase. Prepared source is compared as bytes and is never imported or evaluated. */
 export async function runCompatPublisher(input: CompatPublisherInput, api: GithubAPI): Promise<CompatPublisherResult> {
@@ -451,6 +452,7 @@ if (import.meta.main) {
       const verified = fields["--verified-ids"] === undefined ? [] : parse(Buffer.from(fields["--verified-ids"]!));
       const candidates = fields["--candidate-ids"] === undefined ? [] : parse(Buffer.from(fields["--candidate-ids"]!));
       const merged = retainManagedReceiptRows(original, previous?.body ?? "", confirmedVerified(verified, Object.keys(manifest), []), Object.keys(manifest), confirmedVerified(candidates, Object.keys(manifest), []));
+      if (!dryRun && previous?.missingLabel) console.log("missing-label");
       if (dryRun) console.log(merged);
       else {
         const fd = openSync(file, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
