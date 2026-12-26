@@ -120,7 +120,8 @@ export async function run(context: CommandContext) {
         for (const layer of layers) { const peers = layer.raw.peers; if (peers && typeof peers === "object" && !Array.isArray(peers)) for (const [peer, block] of Object.entries(peers as Record<string, unknown>)) { const mode = block && typeof block === "object" ? (block as { start_mode?: unknown }).start_mode : undefined; if (mode === "tui" || mode === "headless") modes[peer] = mode; } }
         for (const layer of layers) if (layer.raw.roles && typeof layer.raw.roles === "object" && !Array.isArray(layer.raw.roles)) for (const [peer, list] of Object.entries(layer.raw.roles as Record<string, unknown>)) if (Array.isArray(list)) declared[peer] = list.filter((role): role is string => typeof role === "string");
         const result = rolesRow({ roles, declared: Object.keys(declared).length ? declared : undefined, startMode: peer => modes[peer], rostered });
-        row(result.ok, "roles", `File candidate: ${result.detail}. Planner source: ${source}. Use ahub roles for accepted holders and availability.`);
+        row(result.ok, "roles", result.detail);
+        row(true, "role source", `File candidate. Planner source: ${source}. Use ahub roles for accepted holders and availability.`);
         // #2004 item 4: the reviewer role stays valid and is audit-only, so a holder gets an informational row, never a warning.
         const audit = reviewerRoleRow(roles);
         if (audit) row(true, "reviewer role", audit);

@@ -580,8 +580,9 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
     const facts: [string, unknown][] = [];
     if (typeof p.form === "string") facts.push(["form", p.form]);
     if (p.flowRoles) facts.push(["flow roles", p.flowRoles.join(", ") || "none"]);
-    if (Array.isArray(p.capableRoles)) facts.push(["capable roles (static ceiling)", p.capableRoles.join(", ") || "none"]);
-    if (p.capableRoles || p.roleSource) facts.push(["eligibility", roleExplanation(roleDetails(p))]);
+    if (Array.isArray(p.capableRoles)) facts.push([p.roleSource ? "static ceiling" : "capable roles", p.capableRoles.join(", ") || "none"]);
+    if (p.roleSource || p.eligibleRoles) facts.push(["eligibility", roleExplanation(roleDetails(p))]);
+    else if (p.capableRoles) facts.push(["eligibility", "unknown (capable roles show the static ceiling only)"]);
     if (p.catalogRoles && Array.isArray(p.catalogRoles.value) && p.catalogRoles.value.length) facts.push(["catalog roles", p.catalogRoles.value.join(", ")]);
     // #2339: the same declared reading the full view names, so the terse view cannot state a different boundary.
     if (p.permissionNote || p.permissionSource) facts.push(["permission", permissionLine(p)]);
