@@ -134,7 +134,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | results | fail (4), console.log (3), printOutput (3), renderAnswerReceipt (2), renderResults (1) |
 | pet | fail (4), console.log (2), renderPet (1), process.stdout.write (1) |
 | roles | fail (1), console.log (1), printOutput (1), renderRoles (1) |
-| status | console.log (3), printOutput (1), renderStatus (1), renderStatusDefault (1), renderPet (1) |
+| status | console.log (3), printOutput (2), renderStatus (1), renderStatusDefault (1), renderPet (1) |
 | launch-line | fail (8), console.log (1) |
 | logs | console.log (3), fail (1) |
 | export | fail (1), console.log (2) |
@@ -163,7 +163,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | help | renderHelp (1), fail (1), console.log (1) |
 | projects | fail (4), console.log (2) |
 | manager | Delegated / no direct output call |
-| init | fail (6), formatActionPolicyInitPreview (2), console.log (12), console.error (1) |
+| init | fail (6), formatActionPolicyInitPreview (2), console.log (10), console.error (1) |
 | daemon | console.error (2) |
 | host | process.stderr.write (1) |
 | console | fail (2) |
