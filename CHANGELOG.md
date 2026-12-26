@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 - A configured Claude conductor can record the person's decision on one stopped review or one finding in its own attested session. Other conductors keep the terminal route. Update every agent-review reader to 0.37.0 or later before using this route (Refs #2465).
+- OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
+
+- The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
 
 ## 0.72.0
 
