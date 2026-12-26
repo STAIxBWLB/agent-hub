@@ -27,6 +27,12 @@ export function assertConductorProject(plan: UpgradePlan, root: string): void {
   if (recoveryProof("project-scope", () => recoveryScope(plan)) !== root) unavailable("project-scope");
 }
 
+/** Retained #900 operations have no scope. Both entry points still verify every project's grant. */
+export function assertConductorContinuation(operation: RecoveryOperation, root: string): void {
+  if (operation.schema === 1 && operation.plan && operation.plan.scope === undefined) return;
+  assertConductorProject(operation.plan, root);
+}
+
 /** The same plan is checked before preflight, by the issuer and when reading its sealed continuation. */
 export function conductorTerminals(plan: Pick<UpgradePlan, "projects" | "scope" | "sourceExecutable">, actor: string): readonly TerminalBinding[] {
   if (!Array.isArray(plan.projects) || !plan.projects.length) unavailable("project-scope");

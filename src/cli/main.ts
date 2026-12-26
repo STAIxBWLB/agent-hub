@@ -238,7 +238,7 @@ if (continuationPeer !== undefined) {
   try { operation = readOperation<RecoveryOperation>(continuationId); }
   catch { fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-read]"); }
   if (!operation || operation.id !== continuationId || typeof operation.sourceRoot !== "string") fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-id]");
-  (await import("./conductor-recovery.ts")).assertConductorProject(operation.plan, cwd);
+  (await import("./conductor-recovery.ts")).assertConductorContinuation(operation, cwd);
   if (cmd === "recovery-run" && args.length === 1 && args[0] === continuationId) {
     await authorizeConductorOperation(operation, continuationPeer);
     if (realPath(operation.sourceRoot) !== realPath(resolve(import.meta.dir, "../.."))) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: source-root]");
