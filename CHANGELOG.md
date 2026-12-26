@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- Hub memory no longer turns off when another process publishes a sync during the profile check. agent-hub now requires agent-mem 0.68.2 or later, which rechecks that read itself. The hub still disables memory on the first failed check and records its cause (Refs #2523).
+
 - The hub answers requests between batches of interrupted memory repairs at startup. The first automatic sync waits for the recovery pass to finish (Refs #2584).
 
 - Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).
