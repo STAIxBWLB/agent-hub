@@ -10,6 +10,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
 
+- Claude channel connections on busy Macs now check one process at a time to avoid slow multi-PID lookups. If the hub cannot verify the parent after a retry, it logs the reason and keeps the inbox available (Refs #2593).
+
 - The compiled Suite CLI recognizes Claude hooks installed by its verified npm setup. Doctor names missing, stale or duplicate instruction hooks and gives a repair command for the affected home (Refs #2566).
 
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).

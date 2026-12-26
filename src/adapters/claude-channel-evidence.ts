@@ -57,27 +57,59 @@ export function currentClaudeChannelEvidence(): ClaudeChannelEvidence {
   return claudeChannelEvidence();
 }
 
-function readClaudeRelayRows(pid: number, ppid: number): Promise<string | undefined> {
-  return new Promise(resolve => {
-    execFile("/bin/ps", ["-ww", "-p", `${pid},${ppid}`, "-o", "pid=", "-o", "ppid=", "-o", "command="], {
-      encoding: "utf8", timeout: 1500, maxBuffer: 8192, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
-    }, (error, stdout) => resolve(error ? undefined : stdout));
+// The relay allows 3 s to connect, including up to 2 s for the endpoint's uid lookup.
+const RELAY_ATTEMPT_MS = 400;
+type RelayFailure = "timeout" | "ps failure" | "missing row" | "parent mismatch";
+
+function readClaudeRelayRow(pid: number, signal: AbortSignal, includeCommand: boolean): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const args = ["-ww", "-p", String(pid), "-o", "pid=", "-o", "ppid="];
+    if (includeCommand) args.push("-o", "command=");
+    execFile("/bin/ps", args, {
+      encoding: "utf8", signal, maxBuffer: 8192, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+    }, (error, stdout, stderr) => {
+      if (!error) resolve(stdout);
+      else if (error.code === 1 && !stdout && !stderr) resolve("");
+      else reject(error);
+    });
   });
 }
 
-/** The hello supplies candidate pids only. Both process rows must agree on the direct relationship. */
-export async function claudeRelayParentEvidence(pid: number, ppid: number, read = readClaudeRelayRows): Promise<ClaudeChannelEvidence> {
-  if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid) || pid <= 1 || ppid <= 1 || pid === ppid) return "unknown";
-  try {
-    const snapshot = await read(pid, ppid);
-    if (!snapshot || snapshot.length > 8192) return "unknown";
-    const rows = snapshot.trimEnd().split("\n").map(row => /^\s*(\d+)\s+(\d+)\s+(\S.*)$/.exec(row));
-    if (rows.length !== 2 || rows.some(row => !row)) return "unknown";
-    const child = rows.find(row => Number(row?.[1]) === pid);
-    const parent = rows.find(row => Number(row?.[1]) === ppid);
-    if (Number(child?.[2]) !== ppid || !parent?.[3]) return "unknown";
-    return classifyClaudeParentCommand(parent[3]);
-  } catch {
+/** The hello supplies candidate pids only. Bracket the parent read with two checks of the relay. */
+export async function claudeRelayParentEvidence(pid: number, ppid: number, read = readClaudeRelayRow, log?: (line: string) => void): Promise<ClaudeChannelEvidence> {
+  const unknown = (cause: RelayFailure): ClaudeChannelEvidence => {
+    log?.(`Claude relay parent evidence unknown: ${cause}`);
     return "unknown";
+  };
+  if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid) || pid <= 1 || ppid <= 1 || pid === ppid) return unknown("parent mismatch");
+  // Timers can run late when the daemon is busy. A retry gets only the time left.
+  const deadline = performance.now() + 2 * RELAY_ATTEMPT_MS;
+  let failure: RelayFailure = "missing row";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const now = performance.now();
+    if (now >= deadline) return unknown("timeout");
+    const until = Math.min(deadline, now + RELAY_ATTEMPT_MS);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), until - now);
+    const expired = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason)));
+    try {
+      let command = "";
+      for (const target of [pid, ppid, pid]) {
+        const isParent = target === ppid;
+        const raw = await Promise.race([read(target, controller.signal, isParent), expired]);
+        const format = isParent ? /^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(\S[^\r\n]*)\n?$/ : /^[ \t]*(\d+)[ \t]+(\d+)[ \t]*\n?$/;
+        const row = raw.length <= 8192 && format.exec(raw);
+        if (!row) { failure = "missing row"; break; }
+        if (Number(row[1]) !== target || (target === pid && Number(row[2]) !== ppid)) return unknown("parent mismatch");
+        if (performance.now() >= until) { failure = "timeout"; break; }
+        if (isParent) command = row[3]!;
+        else if (command) return classifyClaudeParentCommand(command);
+      }
+    } catch (error) {
+      failure = performance.now() >= until || controller.signal.aborted || (error instanceof Error && error.name === "TimeoutError") ? "timeout" : "ps failure";
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return unknown(failure);
 }
