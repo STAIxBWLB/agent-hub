@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { controlWriteSpan } from "../hub/control-write-trace.ts";
 import { AGENT_MEM_VERSION } from "../hub/memory-profile.ts";
-import { CaptureStore, SearchIndex, looksSecret, memoryBase, type CaptureOptions as StoreCaptureOptions, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
+import { CaptureStore, SearchIndex, captureShardDir, looksSecret, machineId, memoryBase, type CaptureOptions as StoreCaptureOptions, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
 
 interface CaptureEvent {
   project: string; at?: string; agent: string; event: string; tool?: string; paths?: string[]; status?: string; excerpt: string;
@@ -42,7 +42,11 @@ function toolJson(text: string | undefined): unknown {
   try { return JSON.parse(text) as unknown; } catch { return undefined; }
 }
 
-const configText = (path: string): string | null => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+/** The state of a file without reading it, so a FIFO or a huge file cannot stall the hub. Only an absent file has none; any other failure throws. */
+const fileMark = (path: string): string | null => {
+  const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":") : null;
+};
 
 /** In-process amem host. No worker URL, HTTP, model, timer or resident helper. Errors are neutral and fail open. */
 export class MemoryClient {
@@ -135,24 +139,31 @@ export class MemoryClient {
       if (!o.capture || !o.publicText(complete) || looksSecret(complete)) return undefined;
       o.check();
       const options = o.capture();
-      // An open store keeps the limits it read, and appends evict by them. The package does not export its tool window, so any change to a file that sets a limit reopens the store (#2523).
+      // An open store keeps the limits, offload hold and policy it read, and appends evict by them. The package does not export them all, so a change to any file that sets one reopens the store (#2523).
       const base = options.memoryDir ?? memoryBase(options.home);
-      const shared = [options.home, options.memoryDir, options.capMb, options.retentionDays, ...["capture-config.json", "amem.config.json", "settings.json"].map(name => configText(join(base, name)))];
-      const keyFor = (store: CaptureStore) => JSON.stringify([...shared, configText(join(store.dir, "config.json"))]);
-      const key = this.captureStore && keyFor(this.captureStore);
-      if (!key || this.captureKey !== key) {
+      const keyNow = () => {
+        const shard = captureShardDir(base, o.project, options.machine ?? machineId(base).id);
+        return JSON.stringify([shard, options.capMb, options.retentionDays, ...["capture-config.json", "amem.config.json", "settings.json"].map(name => fileMark(join(base, name))),
+          ...["config.json", "capture-config.json"].map(name => fileMark(join(shard, name)))]);
+      };
+      const key = keyNow();
+      if (!this.captureStore || this.captureKey !== key) {
         this.releaseCapture();
         this.captureStore = new CaptureStore({ ...options, project: o.project, screen: text => looksSecret(text) || !o.publicText(text) });
-        this.captureKey = key ?? keyFor(this.captureStore);
+        // A file that changed while the store opened leaves unknown which version it read: the next capture reopens it.
+        this.captureKey = keyNow() === key ? key : undefined;
       }
-      const store = this.captureStore!;
-      {
-        const at = event.at ?? new Date().toISOString(), paths = event.paths ?? [];
-        // The receipt binds the content: since agent-mem 0.68 rows with equal receipts at one clock tick are one event (#2523).
-        const receipt = createHash("sha256").update(JSON.stringify([o.project,event.sessionId,event.sourceId,event.toolUseId,event.event,at,event.excerpt,paths])).digest("hex");
-        o.check();
-        return store.append({ project: o.project, at, agent: event.agent, event: event.event, ...(event.tool ? { tool: event.tool } : {}), paths, ...(event.status ? { status: event.status } : {}), excerpt: event.excerpt }, { receipt });
-      }
+      const at = event.at ?? new Date().toISOString(), paths = event.paths ?? [];
+      // The receipt binds the content: since agent-mem 0.68 rows with equal receipts at one clock tick are one event (#2523).
+      // It is stored, so it covers only the text before the first private tag.
+      // ponytail: two events that differ only after that tag, at one clock tick and with no source or tool id, are kept once; bind the screened text when agent-mem exports its private-span stripper.
+      const visible = event.excerpt.split(/<\s*\/?\s*private/i, 1)[0];
+      const receipt = createHash("sha256").update(JSON.stringify([o.project,event.sessionId,event.sourceId,event.toolUseId,event.event,at,visible,paths])).digest("hex");
+      o.check();
+      const result = this.captureStore.append({ project: o.project, at, agent: event.agent, event: event.event, ...(event.tool ? { tool: event.tool } : {}), paths, ...(event.status ? { status: event.status } : {}), excerpt: event.excerpt }, { receipt });
+      // A store that opened under another writer's lock only spools, for good: the next capture opens a new one, which also replays the spool.
+      if ("spooled" in result) this.releaseCapture();
+      return result;
     });
   }
   async health(): Promise<{ ok: boolean; version?: string }> {
