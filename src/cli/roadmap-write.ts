@@ -2,7 +2,7 @@ import { constants, closeSync, fchmodSync, fstatSync, linkSync, lstatSync, openS
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { guardPath } from "../local/tools.ts";
-import { matchesPolicy } from "../hub/path-policy.ts";
+import { fileOutputDecision } from "../hub/path-policy.ts";
 import { realPath } from "../hub/project.ts";
 import { hubGitSync } from "../hub/git.ts";
 
@@ -27,32 +27,58 @@ export function writeRoadmap(root: string, files: { json: string; markdown: stri
   const base = realPath(root), directory = resolve(base, "docs"), folder = lstatSync(directory);
   if (!folder.isDirectory() || folder.isSymbolicLink()) throw new Error("roadmap docs directory is not a plain directory");
   const items = [["docs/roadmap.md", files.markdown], ["docs/roadmap.json", files.json]] as const;
-  const targets = items.map(([name, text]) => {
-    if (matchesPolicy(base, name, policy.pii, true)) throw new Error("roadmap export path is private");
+  const currentDirectory = () => {
+    const now = lstatSync(directory, { throwIfNoEntry: false });
+    return now?.isDirectory() && now.dev === folder.dev && now.ino === folder.ino;
+  };
+  const inspect = (name: string) => {
+    for (const paths of [policy.pii, policy.readOnly]) {
+      const decision = fileOutputDecision(base, name, paths);
+      if (decision === "protected") throw new Error("roadmap export path is protected");
+      if (decision !== "clear") throw new Error("roadmap export " + decision);
+    }
+    if (!currentDirectory()) throw new Error("roadmap export target changed");
     const path = guardPath({ cwd: base, deny: policy.deny, readOnly: policy.readOnly }, name, "write");
     if (path !== resolve(base, name)) throw new Error("roadmap export path is linked");
     const before = lstatSync(path, { throwIfNoEntry: false });
     if (before && (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1)) throw new Error("roadmap export target is not a plain file");
-    return { name, text, path, before };
-  });
+    return { path, before };
+  };
+  const targets = items.map(([name, text]) => ({ name, text, ...inspect(name) }));
+  const recheck = (target: typeof targets[number]) => {
+    const now = inspect(target.name);
+    if (now.path !== target.path || !same(target.before, now.before)) throw new Error("roadmap export target changed");
+  };
   let written = 0;
   try {
     for (const target of targets) {
-      const temp = resolve(directory, `.roadmap-${randomUUID()}.tmp`); let fd: number | undefined;
+      recheck(target);
+      // Staging is also a file write. A hidden temporary name could itself be protected.
+      const { path: temp } = inspect(`docs/roadmap-${randomUUID()}.tmp`);
+      let fd: number | undefined, owned: Stats | undefined;
       try {
         fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        owned = fstatSync(fd);
         writeFileSync(fd, target.text); fchmodSync(fd, target.before ? target.before.mode & 0o777 : 0o644); const created = fstatSync(fd);
         if (!created.isFile() || created.nlink !== 1) throw new Error("temporary export is not a plain file");
         closeSync(fd); fd = undefined;
-        if (guardPath({ cwd: base, deny: policy.deny, readOnly: policy.readOnly }, target.name, "write") !== target.path || !same(target.before, lstatSync(target.path, { throwIfNoEntry: false }))) throw new Error("roadmap export target changed");
+        recheck(target);
+        if (!same(created, lstatSync(temp, { throwIfNoEntry: false }))) throw new Error("roadmap export target changed");
         // ponytail: no portable conditional rename for an existing inode; a tiny compare-to-rename race remains. Use a kernel conditional replacement if one becomes available.
         if (target.before) renameSync(temp, target.path); else { linkSync(temp, target.path); unlinkSync(temp); }
         written++;
-      } finally { if (fd !== undefined) closeSync(fd); try { unlinkSync(temp); } catch {} }
+        owned = undefined;
+      } finally {
+        if (fd !== undefined) closeSync(fd);
+        if (owned && currentDirectory()) {
+          const left = lstatSync(temp, { throwIfNoEntry: false });
+          if (left?.dev === owned.dev && left.ino === owned.ino) unlinkSync(temp);
+        }
+      }
     }
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^E[A-Z0-9]+$/.test(error.code) ? error.code : undefined;
-    const message = error instanceof Error && ["roadmap export target changed", "temporary export is not a plain file"].includes(error.message) ? error.message : undefined;
+    const message = error instanceof Error && ["roadmap export target changed", "temporary export is not a plain file", "roadmap export path is protected", "roadmap export discovery-unavailable", "roadmap export discovery-limit"].includes(error.message) ? error.message : undefined;
     const cause = code ?? message ?? "unknown write failure";
     throw new Error(written ? `roadmap export partially written (${cause}); inspect both files before retrying` : `roadmap export was not written (${cause}); inspect the paths before retrying`);
   }
