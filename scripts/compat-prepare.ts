@@ -4,7 +4,7 @@ import { appendFileSync, closeSync, constants, fchmodSync, fstatSync, ftruncateS
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MAX_COMPAT_IDS, planCompatPublish, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
+import { autoAdmit, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
 import { parseDiagnostic } from "./compat-receipts/types.ts";
 import { patchCompatSource, readCompatVerified, renderPublishedReceipt } from "./compat-publish-files.ts";
 
@@ -127,8 +127,7 @@ function canonicalEnvelopes(raw: unknown[], plan: CompatPublishPlan, candidates:
     const spec = manifest[candidate.id]!, projected = action.kind === "update-drift" ? undefined : action.receipt;
     const legs = projected?.legs ?? (action.kind === "update-drift" ? action.legs : []);
     if (!legs.length) return rejected();
-    const policy = projected?.autoAdmit ?? (spec.autoAdmit && candidate.id !== "codex-review" && candidate.id !== "agy"
-      && !spec.legs.some(leg => leg.requiredForAdmission && ["account-or-model", "tui-desktop"].includes(leg.category)));
+    const policy = projected?.autoAdmit ?? autoAdmit(candidate.id, spec);
     artifacts.push({ ...(action.kind === "update-drift" && action.control ? { control: action.control } : {}), schemaVersion: 1, id: candidate.id, version: candidate.version, generatedAt: value.generatedAt, bounds, elapsedMs: value.elapsedMs,
       procedureReceipt: spec.receipt, runnerOS: projected?.runnerOS ?? value.runnerOS, architecture: projected?.architecture ?? value.architecture,
       ownedStopConfirmed: projected?.ownedStopConfirmed ?? (action.kind === "update-drift" ? action.ownedStopConfirmed : undefined),

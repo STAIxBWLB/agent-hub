@@ -37,7 +37,8 @@ export class CompatPublishInputError extends Error { constructor() { super("comp
 
 const CAUSES = new Set<PublishCause>(["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed",
   "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup", "organization-prompt"]);
-const SOURCE_LEGS = new Set(["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"]);
+/** #2473: the one list of legs that need a person's scoped source review (receipt, prepare and publish all read it). */
+export const SOURCE_LEGS: ReadonlySet<string> = new Set(["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"]);
 const CATEGORIES = new Set(["linux-ci", "macos-runner", "account-or-model", "tui-desktop"]);
 const ID = /^[a-z][a-z0-9-]{0,63}$/;
 const LEG_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
