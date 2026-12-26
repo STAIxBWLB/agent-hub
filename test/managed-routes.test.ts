@@ -18,7 +18,7 @@ function digest(value: unknown): string {
   return "sha256:" + createHash("sha256").update(json).digest("hex");
 }
 
-function fixture() {
+function fixture(sample?: { observations: { metric: string; state: string; value: number }[]; checksum?: string }) {
   const home = realPath(mkdtempSync(join(tmpdir(), "managed-servers-")));
   clean.push(() => rmSync(home, { recursive: true, force: true }));
   const bin = join(home, ".local/bin"), dot = join(bin, "dot"), endpoint = join(home, "endpoint.json");
@@ -82,9 +82,10 @@ function fixture() {
   const publish = (gateway = first.gateway, combo = "blue", targets = ["gpu-a", "gpu-b"], limits: Record<string, unknown> = {}) => {
     const selections = targets.map(id => {
       const routes = [{ gateway, model: id }], variant = { devices: [id], context_tokens: 4096 };
-      const profile = { id, model: "same-model", routes, variant, declared: { tools: true, streaming: true, locality: "local", ...(id === "gpu-b" ? limits : {}) } };
+      const measured = id === "gpu-a" ? sample : undefined;
+      const profile = { id, model: "same-model", routes, variant, ...(measured && { observations: measured.observations }), declared: { tools: true, streaming: true, locality: "local", ...(id === "gpu-b" ? limits : {}) } };
       write(join(home, id + ".json"), { schema: "dot.ai.models.profiles/v1", profiles: [{ ...profile, current: true }] });
-      return { profile: id, profile_checksum: digest(profile), model: profile.model, routes, variant };
+      return { profile: id, profile_checksum: measured?.checksum ?? digest(profile), model: profile.model, routes, variant };
     });
     const choices = ["coding", "long-context"].map(task => ({ task, primary: selections[0], fallbacks: selections.slice(1) }));
     const decision = { schema: "dot.ai.decision/v1", id: "selected", scope: "serving", reason: "test", decided_at: "2026-12-22T12:00:00Z", choices };
@@ -589,3 +590,44 @@ test("#2552 key replacement stops the old turn and a transient inventory failure
   expect(f.sent.map(s => s.gateway)).toEqual(["east", "east"]);
   expect(JSON.stringify(omni.managedStatus())).not.toContain("canary");
 }, 15_000);
+
+// Reference digests from dot v2.104.0 aieval.CanonicalJSON and Decimal.MarshalJSON,
+// independent of the JSON.stringify fixture. 100 ties with 1e2. 1000 shortens to 1e3.
+for (const [values, checksum] of [
+  [[0.125], "sha256:0e6cf1e660e0844be779ac4baad81a1fafb7d868d551f5b881db45555d75c199"],
+  [[0.125, 1e-5, 100, 1000, 0.00012345, 1.2345678901234567, 5e-324, 0],
+    "sha256:38168a540699d80b189a05444bc0da01f932106699910468e220e3dafd36ee88"],
+] as const) test(`#2552 dot decimal observations match the adopted profile (${values.length} values)`, async () => {
+  const metrics = ["latency_seconds", "first_output_seconds", "wall_seconds", "output_tokens_per_second"];
+  const observations = values.map((value, i) => ({ metric: metrics[i % metrics.length]!, state: "simulated", value }));
+  const f = fixture({ observations, checksum }), omni = new OmniRoute();
+  expect((await omni.chat(request)).message.content).toBe("ok");
+  observations[0]!.value = 100;
+  f.publish();
+  await expect(omni.chat(request)).rejects.toThrow();
+  expect(f.sent).toHaveLength(1);
+});
+
+for (const [metric, value] of [
+  ["memory_available_bytes", 1.5], ["tested_context_tokens", 1.5], ["tested_context_tokens", 2 ** 53],
+  ["latency_seconds", -0.125], ["unknown", 0.125],
+] as const) test(`#2552 dot decimal support still rejects ${metric} = ${value}`, async () => {
+  const f = fixture({ observations: [{ metric, state: "simulated", value }] });
+  await expect(new OmniRoute().chat(request)).rejects.toThrow();
+  expect(f.attempted).toEqual([]);
+});
+
+test("#2552 failed initial managed discovery backs off until an independent refresh succeeds", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const inference = new Inference(DEFAULT_INFERENCE, { omni, fixedModel: () => "fast", log: () => {} });
+  f.write(join(f.home, "list.json"), {});
+  expect(await inference.complete("fixture", "first", 10)).toBeUndefined();
+  const reads = () => readFileSync(join(f.home, "reads"), "utf8");
+  const before = reads();
+  expect(before).toContain("decisions list");
+  f.publish(); // New stamp clears the route reader's shorter retry delay.
+  expect(await inference.complete("fixture", "second", 10)).toBeUndefined();
+  expect(reads()).toBe(before);
+  expect(await inference.complete("fixture", "person", 10, { interactive: true })).toBe("ok");
+  expect(await inference.complete("fixture", "third", 10)).toBe("ok");
+});
