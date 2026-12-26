@@ -3,7 +3,7 @@ import { safeModelLabel } from "./usage.ts";
 
 type Row = Record<string, unknown>;
 export type ServingRoles = { coding: string; fast: string };
-export interface ServingTarget {
+interface ServingTarget {
   profile: string;
   route: string;
   model: string;
@@ -20,7 +20,7 @@ export interface ServingRoute {
   targets: ServingTarget[];
 }
 export type ServingSelection = { decision: string; checksum: string; receipt: string; routes: Record<string, ServingRoute> };
-export interface ServingEvidence {
+interface ServingEvidence {
   scope: string; gateway: string; roles: ServingRoles;
   list: unknown; show: unknown; adoptions: unknown; profiles: Map<string, unknown>;
 }

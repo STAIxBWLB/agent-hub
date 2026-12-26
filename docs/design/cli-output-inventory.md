@@ -31,7 +31,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | console | commands/console.ts | 79 | Daemon and runtime / open the human console (22) | Yes | --panels --color --no-pet | Repeated forms |
 | daemon | commands/daemon.ts | 74 | Daemon and runtime / internal: the detached hub process (34) | No | --unattended | Internal, Repeated forms |
 | deliverables | commands/deliverables.ts | 80 | Tasks and review / what each task delivered and a reviewer approved (48) | Yes | --task --approved --check --json --color | Repeated forms |
-| doctor | commands/doctor.ts | 79 | Daemon and runtime / check tools, daemon, plugin, models and memory (46) | Yes | --json --full --ascii --color --remove-gateway-pin --stale-anchors --orphans --kill | Repeated forms |
+| doctor | commands/doctor.ts | 79 | Daemon and runtime / check tools, daemon, plugin, models and memory (46) | Yes | --json --full --ascii --color --preview-managed-routes --remove-gateway-pin --stale-anchors --orphans --kill | Repeated forms |
 | down | commands/down.ts | 73 | Daemon and runtime / stop this project's hub (same as kill) (38) | Yes | - | Repeated forms |
 | export | commands/export.ts | 77 | History and reports / events as JSON lines (20) | Yes | --since --format --read-only --cursor --limit | Repeated forms |
 | facts | commands/facts.ts | 79 | Hooks / Claude hook for turn-free facts (31) | No | --hook | Internal, Repeated forms |
@@ -226,7 +226,7 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 | bench | src/cli/commands/bench.ts:18 | stdout | 107 |
 | usage | src/cli/commands/usage.ts:30 | stderr | 121 |
 | projects | src/cli/commands/projects.ts:43 | stdout | 45 |
-| models | src/cli/commands/models.ts:27 | stdout | 11 |
+| models | src/cli/commands/models.ts:35 | stdout | 11 |
 | say | src/cli/commands/say.ts:17 | stdout | 46 |
 | deliverables | src/cli/commands/deliverables.ts:24 | stdout | 70 |
 | roster | src/cli/commands/roster.ts:36 | stdout | 19 |
