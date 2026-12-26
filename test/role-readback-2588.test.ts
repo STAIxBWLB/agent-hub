@@ -22,3 +22,15 @@ test("#2588 a static ceiling cannot override a negative eligibility result", () 
   expect(preview.state.confirm).toBeUndefined();
   expect(preview.state.notice).toContain("cannot plan");
 });
+
+test("#2588 a stale replacement preview cannot overwrite a changed pool", () => {
+  const s = initialConsoleState(true);
+  s.peers = { codex: { state: "idle", eligibleRoles: ["planner"] } };
+  s.plannerPool = ["claude", "jcode"];
+  const preview = reduceConsole(s, "l", 0).state;
+  expect(preview.confirm).toBeDefined();
+  preview.plannerPool = ["jcode"];
+  const result = reduceConsole(preview, "y", 1);
+  expect(result.effects).toEqual([]);
+  expect(result.state.notice).toContain("preview again");
+});

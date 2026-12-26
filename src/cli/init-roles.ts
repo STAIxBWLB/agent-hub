@@ -7,6 +7,8 @@
  * refusal (the reason from `roleEligibility` and the eligible alternatives) before anything is written. Only conductor, planner and reviewer move: implementer, verifier and every catalog
  * role stay as they are. A peer whose roles change is written as one explicit list, including the peer that loses a role, because `roles` merges per peer and a missing entry keeps the default.
  */
+import { createProjectDeclarationCatalog } from "../adapters/declaration-catalog.ts";
+import { loadConductorPolicy } from "../hub/config.ts";
 import { SUPPORTED_PEERS, defaultPeerRoles, definitionOf } from "../adapters/registry.ts";
 import { roleEligibility, type EligibleRole } from "../adapters/role-eligibility.ts";
 import { START_MODES, type StartMode } from "../hub/start-mode.ts";
@@ -141,6 +143,34 @@ export function planRoles(choices: Partial<Record<RoleKey, unknown>>, shared: Re
   const overridden = isObject(local.roles) ? changes.filter(change => Object.hasOwn(local.roles as object, change.peer)) : [];
   if (overridden.length) throw new Error(`config.local.json roles.${overridden[0]!.peer} overrides the shared roles for ${overridden[0]!.peer}, so the choice would not take effect; change it there (or remove that entry), then run ahub init again; ${nothing}`);
   return changes;
+}
+
+/** Compare only explicit choices. A local list replaces the whole peer list even
+ * if the shared plan changes nothing. The holder sets are order-independent. */
+export function validateRoleChoices(choices: Partial<Record<RoleKey, unknown>>, roles: Readonly<Record<string, readonly string[]>>, source: string): void {
+  for (const role of Object.values(ROLE_FLAGS)) {
+    const choice = choices[roleKeyOf(role)];
+    if (choice === undefined) continue;
+    const requested = choice === NO_CONDUCTOR || choice === PERSON_REVIEWS ? [] : Array.isArray(choice) ? choice : [choice];
+    const held = Object.keys(roles).filter(peer => roles[peer]!.includes(role));
+    if (requested.length !== held.length || !held.every(peer => requested.includes(peer)))
+      throw new Error(`${source}: --${role} would not select the requested holders. Check the role lists and planner setting.`);
+  }
+}
+
+/** Only the two captured role and start-mode blocks enter the in-memory check.
+ * checkCandidate also loads the project's trusted instances and roster. */
+export function checkMergedRoles(choices: Partial<Record<RoleKey, unknown>>, shared: Record<string, unknown>, local: Record<string, unknown>): void {
+  const source = local.roles !== undefined ? "config.local.json roles override config.json" : "config.json";
+  try {
+    const { roles } = loadConductorPolicy("", [
+      { name: "config.json", raw: { roles: shared.roles, peers: shared.peers } },
+      { name: "config.local.json", raw: { roles: local.roles, peers: local.peers } },
+    ], { catalog: createProjectDeclarationCatalog() });
+    validateRoleChoices(choices, roles, "merged file roles");
+  } catch (error) {
+    throw new Error(`${source}: ${(error as Error).message}; ${nothing}`);
+  }
 }
 
 /** What each choice means, in the words of the init summary. Printed after the writes, and for a choice that changed nothing too. */

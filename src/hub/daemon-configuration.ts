@@ -90,6 +90,21 @@ interface DaemonConfigurationScope {
   readonly writeStatus: () => void;
 }
 
+/** Project only the winning layer and fixed explanations from accepted state.
+ * The candidate file and raw reload diagnostics may contain private values. */
+export function declarationSource(peer: string, kind: string | undefined, instanceRoles: boolean, embedded: boolean,
+  layers: readonly ConfigLayer[], retained: readonly { key: string }[], pinned: boolean) {
+  const last = (key: string) => layers.findLast(layer => Array.isArray(layer.raw.roles?.[key]));
+  const declaration = last(peer) ?? (kind && kind !== peer ? last(kind) : undefined);
+  const roleSource = instanceRoles ? "instance" : embedded ? "embedded" : declaration?.name ?? (kind ? "default" : "unknown");
+  const plannerLayer = pinned ? layers.findLast(layer => layer.raw.planner !== undefined)?.name ?? (embedded ? "embedded" : "unknown") : undefined;
+  const held = retained.some(({ key }) =>
+    (key === "planner" && pinned) ||
+    (!instanceRoles && (key === "roles" || key === `roles.${peer}` || (kind && key === `roles.${kind}`))) ||
+    (peer === kind && key === `peers.${peer}.start_mode`));
+  return { roleSource, plannerLayer, ...(held ? { roleNotice: "previous configuration retained, check ahub settings reload" } : {}) };
+}
+
 export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
   /** Set a validated leaf in place: objects captured by policy consumers retain their identity. */
   function putConfig(target: object, key: string, value: unknown): void {

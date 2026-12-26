@@ -1412,7 +1412,8 @@ paths a broader rule already ignores.
 
 `ahub roles [--json]` prints each rostered peer's flow roles as the running hub
 settled them (defaults, overrides and ceilings applied), the planner with how it
-was chosen, and a human-readable PR-review line. It names `PR review: AREV; no peer reviewer is assigned automatically` only when `reviewFallback` is present and the running hub reports version 0.58.0 or later. If `reviewFallback` is absent, it prints `unknown: this hub does not report it; upgrade the running hub`. If that field is present but the version is missing, unparsable or older than 0.58.0, it prints `unknown: upgrade the running hub to confirm PR-review routing`. The `--json` view is unchanged.
+was chosen, and a human-readable PR-review line. It names `PR review: AREV; no peer reviewer is assigned automatically` only when `reviewFallback` is present and the running hub reports version 0.58.0 or later. If `reviewFallback` is absent, it prints `unknown: this hub does not report it; upgrade the running hub`. If that field is present but the version is missing, unparsable or older than 0.58.0, it prints `unknown: upgrade the running hub to confirm PR-review routing`. The JSON rows add the declaration source, roster membership, observed and next forms, effective eligibility and current availability (#2588). The command includes disconnected roster members and keeps an off-roster planner pin visible. Older replies leave missing facts unknown.
+The console's peers panel previews the existing planner pool and its replacement before confirmation. A change to the pool or eligibility requires a new preview. The setting leaves task-specific planner bindings intact.
 A task worktree has no `.agenthub` of its own and no hub; this read-only command
 then reads the main worktree's hub, so an agent in a worktree gets the same
 answer as the project root (#1411 T2). `ahub doctor`'s
@@ -1477,6 +1478,10 @@ AREV still reviews submissions, and the person can override the verdict with
 hub_review. Moving the conductor writes both peers in one change, so the
 single-holder rule is not tripped. A `planner` setting, or a `config.local.json` `roles` entry for a peer
 the choice would change, would outrank the write, so init refuses it and names the key.
+Init also checks the merged role lists when the shared file already matches the request.
+For example, a local Claude conductor blocks `--conductor none` even when the shared list
+contains no conductor. After writing, init checks the files again. Use `ahub roles` to
+see whether the running hub has accepted the same choices.
 `--dry-run` shows each changed peer as a `roles.<peer>` row. The guided prompt asks the
 three after the agents question, offering only eligible peers with installed agents first
 (Enter keeps the shipped holders).

@@ -2,10 +2,8 @@ import { runtimePruneHealth } from "../../hub/runtime-prune-health.ts";
 import { kimiSourceRow } from "../../hub/budget-notes.ts";
 import { agentVersions, piInstallReport } from "../agents.ts";
 import { assessVersion, COMPAT, configuredCommands } from "../../adapters/compat.ts";
-import { readInstanceRoleConfig, readInstanceConfigLayers, readStartupInstanceConfig } from "../../hub/instance-config.ts";
+import { readInstanceRoleConfig, readInstanceConfigLayers } from "../../hub/instance-config.ts";
 import { rosterAllows } from "../../hub/roster.ts";
-import { projectSettings } from "../../hub/settings.ts";
-import { resolveSettledRoles } from "../../hub/settled-roles.ts";
 import { definitionOf, DOCTOR_TOOL_PROBES, DOCTOR_MEMORY_CAPTURE_PEERS, DOCTOR_PLUGIN_PROBE, nativeDoctorCheck, nativeMemoryCaptureRow, nativeMemoryReplacementPreview, nativeDoctorRecoveryIdentity, nativeDoctorOptionalProbes } from "../../adapters/registry.ts";
 import { autonomyHomeStatus } from "../autonomy-homes.ts";
 import { removeGatewayPin } from "../gateway-pin.ts";
@@ -14,7 +12,7 @@ import { catalogAssignments, loadRoleCatalog, selectedRoles } from "../../hub/ro
 import { verifiedJcodeCommand } from "../../adapters/jcode.ts";
 import { jcodeMcpReport } from "../jcode-mcp.ts";
 import { jcodeOwnHome, sameJcodeHome } from "../../adapters/definitions/native-cli-jcode-home.ts";
-import { rolesRow, reviewerRoleRow } from "../role-doctor.ts";
+import { fileRoleFacts, rolesRow, reviewerRoleRow } from "../role-doctor.ts";
 import { isSuiteMemoryMcp } from "../doctor-memory-mcp.ts";
 import { peerPreviewAlternative } from "../identity.ts";
 import { classListRow, loadRouting } from "../../hub/routing.ts";
@@ -115,16 +113,14 @@ export async function run(context: CommandContext) {
       catch (error) { row(undefined, "shared config", `could not be checked: ${error instanceof Error ? error.message : "unknown error"}`); }
       // #1408 R2: who holds conductor, planner and reviewer as the loader settled them, and a conductor the loader ignored. A warning, never a failure, like the rows above.
       try {
-        const layers = readInstanceConfigLayers(cwd), config = loadConfig(cwd, layers), scope = readStartupInstanceConfig(cwd, layers);
-        const rostered = (peer: string) => rosterAllows(config.roster, peer, config.pi.enabled, scope.instances, scope.catalog, !!scope.adapter_modules?.length);
-        const eligible = projectSettings(scope.instances, scope.catalog).find(def => def.key === "planner")?.values ?? [];
-        const { roles } = resolveSettledRoles(config.roles, config.planner, rostered, peer => eligible.includes(peer));
+        const layers = readInstanceConfigLayers(cwd), config = loadConfig(cwd, layers);
+        const { roles, rostered, source } = fileRoleFacts(cwd, layers, config);
         const declared: Record<string, string[]> = {}, modes: Record<string, "tui" | "headless"> = {};
         // The start mode the loader reads: the raw peers.<peer>.start_mode, a later layer winning, so doctor and the loader cannot disagree for an instance peer.
         for (const layer of layers) { const peers = layer.raw.peers; if (peers && typeof peers === "object" && !Array.isArray(peers)) for (const [peer, block] of Object.entries(peers as Record<string, unknown>)) { const mode = block && typeof block === "object" ? (block as { start_mode?: unknown }).start_mode : undefined; if (mode === "tui" || mode === "headless") modes[peer] = mode; } }
         for (const layer of layers) if (layer.raw.roles && typeof layer.raw.roles === "object" && !Array.isArray(layer.raw.roles)) for (const [peer, list] of Object.entries(layer.raw.roles as Record<string, unknown>)) if (Array.isArray(list)) declared[peer] = list.filter((role): role is string => typeof role === "string");
         const result = rolesRow({ roles, declared: Object.keys(declared).length ? declared : undefined, startMode: peer => modes[peer], rostered });
-        row(result.ok, "roles", result.detail);
+        row(result.ok, "roles", `File candidate: ${result.detail}. Planner source: ${source}. Use ahub roles for accepted holders and availability.`);
         // #2004 item 4: the reviewer role stays valid and is audit-only, so a holder gets an informational row, never a warning.
         const audit = reviewerRoleRow(roles);
         if (audit) row(true, "reviewer role", audit);

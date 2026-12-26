@@ -55,3 +55,12 @@ test("#2588 web details separate a static ceiling, eligibility and present avail
   render(target, { capableRoles: ["planner", "conductor"], eligibleRoles: ["planner"], nextForm: "headless", observedForm: null, readiness: "disconnected" });
   for (const value of ["static ceiling", "Eligible roles: planner", "headless", "unknown", "disconnected"]) expect(text(target)).toContain(value);
 });
+
+test("#2588 the dashboard shows a disconnected holder without controls", () => {
+  const source = html.slice(html.indexOf("function appendRoleDetails("), html.indexOf("function render(snapshot)"));
+  const render = runInNewContext(`${source}\n appendMissingHolders`, { el });
+  const target = new Node();
+  render(target, [["codex-plan", { roleSource: "instance", flowRoles: ["planner"], readiness: "disconnected" }]]);
+  for (const value of ["codex-plan", "Accepted roles: planner", "disconnected"]) expect(text(target)).toContain(value);
+  expect(text(target)).not.toContain("Pause");
+});

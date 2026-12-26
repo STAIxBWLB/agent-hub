@@ -5700,6 +5700,7 @@ Headless and terminal forms of one kind coexist as separate ids. Neither reviews
 
 Additive optional fields, no `PROTOCOL` bump (daemon.md):
 
+- The read-only role projection (#2588) covers the roster and accepted planner and conductor holders independently of live attachments. `flowRoles` is the settled set. `roleSource` names the declaration layer, and `plannerLayer` identifies a pin. `eligibleRoles` applies the project definition, instance limits and `nextForm`. `observedForm` reports only the live adapter's evidence. Missing evidence is unknown. `readiness` describes attachment and roster state. `roleNotice` gives a bounded explanation without copying candidate values. These fields grant no rights. The console previews the full planner pool before replacing it. Init checks explicit choices before writing and after reading back the merged files, including no-op plans.
 - Status `roleInfo[peer]` (`daemon.ts:2795`) gains `form` (`channel` | `headless` | `terminal-implementer` | builtin form) and `capableRoles`; `planner` (`daemon.ts:2796`) keeps `{ peers, source }`.
 - `ui_snapshot` task rows and `ahub task show` gain `planner` and `plannerReason`; owner and reviewer rows show the reason already recorded (`reviewerReason`, `sameFamilyFallback`, reservation, named).
 - Dashboard task detail (`src/ui/index.html`) and the console Tasks panel show planner, owner and reviewer with reasons.

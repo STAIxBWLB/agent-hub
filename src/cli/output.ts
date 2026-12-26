@@ -13,6 +13,7 @@ import { peerStyle } from "../ui/peer-palette.ts";
 import { cells, TABLES, table, fitLine, wrap, duration, relative, plural, terminalText, initialConsoleState, stateTone, Report as LayoutReport, type EvidenceRead, type MarkerName, type Span, type Tone } from "./console-state.ts";
 import { taskProgress } from "../ui/task-progress.ts";
 import { backendLabel, memorySyncLine, permissionLine, reviewInputHealthLine, roomsUnavailableLine } from "./status-lines.ts";
+import { roleDetails, roleExplanation } from "./role-readback.ts";
 import { ownerIsolationText } from "./role-holders.ts";
 import { schedulePeriodText, scheduleWhen } from "../hub/schedules.ts";
 import { formatReport, formatTaskReport, type Report, type TaskReport } from "../hub/report.ts";
@@ -78,16 +79,24 @@ export function renderRoster(data: RosterRow[], columns?: number): Span[][] {
 }
 /** #1411 T2: who holds which flow role as the running hub settled them, from its status reply. */
 interface RolesView {
-  peers: { peer: string; roles: string[] }[];
+  peers: ({ peer: string; roles: string[]; rolesKnown?: boolean; rostered?: boolean | null } & Partial<ReturnType<typeof roleDetails>>)[];
   planner: { peers: string[]; source: string } | null;
   reviewFallback: { required: boolean; sameFamily: string } | null;
 }
 export function rolesView(status: any): RolesView {
-  const off = new Set((Array.isArray(status?.roster) ? status.roster : []).filter((row: any) => row?.on === false).map((row: any) => row.peer));
+  const roster = new Map<string, boolean>();
+  for (const row of Array.isArray(status?.roster) ? status.roster : [])
+    if (typeof row?.peer === "string" && typeof row.on === "boolean") roster.set(row.peer, row.on);
   const info = status?.roleInfo && typeof status.roleInfo === "object" ? status.roleInfo : {};
-  const peers = Object.keys(info).filter(peer => !off.has(peer)).sort()
-    .map(peer => ({ peer, roles: Array.isArray(info[peer]?.flowRoles) ? info[peer].flowRoles.map(String) : [] }));
-  const planner = Array.isArray(status?.planner?.peers) ? { peers: status.planner.peers.map(String), source: String(status.planner.source ?? "unknown") } : null;
+  const planner = Array.isArray(status?.planner?.peers) ? { peers: status.planner.peers.map(String) as string[], source: String(status.planner.source ?? "unknown") } : null;
+  const ids = new Set([...Object.keys(info), ...roster.keys(), ...(planner?.peers ?? [])]);
+  const peers = [...ids].filter(peer => roster.get(peer) !== false || planner?.peers.includes(peer) || (Array.isArray(info[peer]?.flowRoles) && info[peer].flowRoles.includes("conductor"))).sort()
+    .map(peer => {
+      const rolesKnown = Array.isArray(info[peer]?.flowRoles);
+      const roles: string[] = rolesKnown ? info[peer].flowRoles.map(String) : [];
+      const rostered = roster.get(peer) ?? null;
+      return { peer, roles, rolesKnown, rostered, ...roleDetails(info[peer]), ...(rostered === false ? { readiness: "off roster" } : {}) };
+    });
   const fallback = status?.reviewFallback;
   const reviewFallback = fallback && typeof fallback.required === "boolean" ? { required: fallback.required, sameFamily: String(fallback.sameFamily ?? "fallback") } : null;
   return { peers, planner, reviewFallback };
@@ -101,8 +110,10 @@ function reviewPolicyLine(view: RolesView, hubVersion?: string): string {
 }
 export function renderRoles(view: RolesView, columns?: number, hubVersion?: string): Span[][] {
   return [
-    ...rows(["PEER", "ROLES"], view.peers.map(row => [span(row.peer, peerTone(row.peer), true), span(row.roles.length ? row.roles.join(", ") : "-", row.roles.length ? undefined : "muted")]), columns),
+    ...rows(["PEER", "ROLES"], view.peers.map(row => [span(row.peer, peerTone(row.peer), true), span(row.rolesKnown === false ? "unknown" : row.roles.length ? row.roles.join(", ") : "-", row.roles.length ? undefined : "muted")]), columns),
     [],
+    ...view.peers.flatMap(row => lines(`${row.peer}: ${roleExplanation(roleDetails(row))}`, columns)),
+    ...lines("Reviewer is audit-only. Availability does not determine task admission.", columns),
     ...lines(`planner: ${view.planner ? `${view.planner.peers.join(", ") || "nobody"} (${view.planner.source})` : "unknown"}`, columns),
     ...lines(`PR review: ${reviewPolicyLine(view, hubVersion)}`, columns),
   ];
@@ -389,7 +400,8 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
       out.push(...detail(`${id} standby`, `pid ${pid}; session ${session.id}${since}; ahub peer takeover ${id} ${session.id}`, columns, "attention"));
     }
     if (typeof p.form === "string") out.push(...detail(`${id} form`, p.form, columns));
-    if (Array.isArray(p.capableRoles)) out.push(...detail(`${id} capable roles`, p.capableRoles.join(", ") || "none", columns));
+    if (Array.isArray(p.capableRoles)) out.push(...detail(`${id} capable roles (static ceiling)`, p.capableRoles.join(", ") || "none", columns));
+    if (p.capableRoles || p.roleSource) out.push(...detail(`${id} eligibility`, roleExplanation(roleDetails(p)), columns));
     if (p.flowRoles) out.push(...detail(`${id} flow roles`, p.flowRoles.join(", ") || "none", columns));
     if (p.catalogRoles) { out.push(...detail(`${id} catalog roles`, Array.isArray(p.catalogRoles.value) ? p.catalogRoles.value.join(", ") || "none" : "unconfirmed", columns)); if (p.catalogRoles.pending !== undefined) out.push(...detail(`${id} pending roles`, p.catalogRoles.pending.join(", ") || "none", columns, "attention")); }
     if (p.liveAccepted?.length) { settling = true; out.push(...detail("settling", p.liveAccepted.map((v: string) => shortId(v, columns, full)).join(", "), columns, "attention")); }
@@ -568,7 +580,8 @@ export function renderStatusDefault(data: StatusOutput, columns?: number, now = 
     const facts: [string, unknown][] = [];
     if (typeof p.form === "string") facts.push(["form", p.form]);
     if (p.flowRoles) facts.push(["flow roles", p.flowRoles.join(", ") || "none"]);
-    if (Array.isArray(p.capableRoles)) facts.push(["capable roles", p.capableRoles.join(", ") || "none"]);
+    if (Array.isArray(p.capableRoles)) facts.push(["capable roles (static ceiling)", p.capableRoles.join(", ") || "none"]);
+    if (p.capableRoles || p.roleSource) facts.push(["eligibility", roleExplanation(roleDetails(p))]);
     if (p.catalogRoles && Array.isArray(p.catalogRoles.value) && p.catalogRoles.value.length) facts.push(["catalog roles", p.catalogRoles.value.join(", ")]);
     // #2339: the same declared reading the full view names, so the terse view cannot state a different boundary.
     if (p.permissionNote || p.permissionSource) facts.push(["permission", permissionLine(p)]);
