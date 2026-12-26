@@ -142,7 +142,8 @@ export class MemoryClient {
       const store = this.captureStore!;
       {
         const at = event.at ?? new Date().toISOString();
-        const receipt = createHash("sha256").update(JSON.stringify([o.project,event.sessionId,event.sourceId,event.toolUseId,event.event,at])).digest("hex");
+        // The receipt binds the content: since agent-mem 0.68 rows with equal receipts at one clock tick are one event (#2523).
+        const receipt = createHash("sha256").update(JSON.stringify([o.project,event.sessionId,event.sourceId,event.toolUseId,event.event,at,event.excerpt,event.paths])).digest("hex");
         o.check();
         return store.append({ project: o.project, at, agent: event.agent, event: event.event, ...(event.tool ? { tool: event.tool } : {}), paths: event.paths ?? [], ...(event.status ? { status: event.status } : {}), excerpt: event.excerpt }, { receipt });
       }
