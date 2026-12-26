@@ -1949,6 +1949,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const { firstRunnerProbe, runnerRefreshAbort, settleRunner, checkRunner, orphanSweep, firstSpecProbe, startupSpecPending } = boundedChecksRuntime;
   await Promise.race([firstRunnerProbe, new Promise<void>(resolve => { const timer = setTimeout(resolve, STARTUP_RUNNER_WAIT_MS); timer.unref?.(); void firstRunnerProbe.finally(() => clearTimeout(timer)); })]);
   const taskPortsRuntime = createDaemonTaskPorts({
+    omni,
     get accountMembers() { return accountMembers; },
     get accountOf() { return accountOf; },
     get budget() { return budget; },
@@ -5043,6 +5044,7 @@ export async function startDaemon(opts: DaemonOptions) {
     reviewFallback: { required: config.review.pool !== undefined, sameFamily: config.review.same_family ?? "fallback" },
     ...(pendingPermissionDefaults.size ? { permissionDefaults: [...pendingPermissionDefaults].map(([peer, source]) => ({ peer, mode: "never-ask", source })) } : {}),
     ...(modelRuntime.modelRelay ? { models: modelRuntime.modelRelay.status() } : {}),
+    ...(omni.managed ? { serving: omni.managedStatus() } : {}),
     ...(boundedChecksRuntime.orphanChecks && { isolatedChecks: { pending: checkPending.size, orphans: boundedChecksRuntime.orphanChecks, unknownReceipts: checkRunner.unknownReceipts ?? [], maintenanceUnavailable: checkRunner.maintenanceUnavailable === true } }),
     taskCapabilities: peerCapabilities(),
     tasks: board.counts(),

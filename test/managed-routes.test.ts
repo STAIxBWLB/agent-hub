@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { OmniRoute } from "../src/omniroute/client.ts";
 import { startModelRelay } from "../src/models/relay.ts";
+import { Inference, DEFAULT_INFERENCE } from "../src/hub/inference.ts";
+import { createPiRouteAdmission } from "../src/hub/pi-route-admission.ts";
 import { realPath } from "../src/hub/project.ts";
 
 const clean: (() => void | Promise<void>)[] = [];
@@ -46,7 +48,8 @@ function fixture() {
   ].join("\n"), { mode: 0o700 });
 
   const sent: { gateway: string; model: string }[] = [], attempted: string[] = [];
-  let hold: Promise<void> | undefined;
+  let hold: Promise<void> | undefined, stall: Promise<void> | undefined;
+  let started: (() => void) | undefined;
   let listed = ["blue", "green", "gpu-a", "gpu-b", "pinned", "coding", "fast"];
   function start(gateway: string) {
     const keyFile = join(home, gateway + ".key");
@@ -54,7 +57,11 @@ function fixture() {
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
       attempted.push(gateway);
       if (req.headers.get("authorization") !== "Bearer " + gateway + "-canary") return new Response(null, { status: 403 });
-      if (req.method === "GET") return Response.json({ data: listed.map(id => ({ id })) });
+      if (req.method === "GET") {
+        started?.();
+        await stall;
+        return Response.json({ data: listed.map(id => ({ id })) });
+      }
       const { model, stream } = await req.json() as { model: string; stream?: boolean };
       sent.push({ gateway, model });
       await hold;
@@ -72,10 +79,10 @@ function fixture() {
   write(policy, settings);
   const point = (gateway: typeof first) => write(endpoint, { schema: "dot.ai.gateway.endpoint/v1", gateway: gateway.gateway, urls: gateway.urls, updated_at: "2026-12-22T12:00:00Z" });
   point(first);
-  const publish = (gateway = first.gateway, combo = "blue", targets = ["gpu-a", "gpu-b"]) => {
+  const publish = (gateway = first.gateway, combo = "blue", targets = ["gpu-a", "gpu-b"], limits: Record<string, unknown> = {}) => {
     const selections = targets.map(id => {
       const routes = [{ gateway, model: id }], variant = { devices: [id], context_tokens: 4096 };
-      const profile = { id, model: "same-model", routes, variant, declared: { tools: true, streaming: true, locality: "local" } };
+      const profile = { id, model: "same-model", routes, variant, declared: { tools: true, streaming: true, locality: "local", ...(id === "gpu-b" ? limits : {}) } };
       write(join(home, id + ".json"), { schema: "dot.ai.models.profiles/v1", profiles: [{ ...profile, current: true }] });
       return { profile: id, profile_checksum: digest(profile), model: profile.model, routes, variant };
     });
@@ -99,6 +106,7 @@ function fixture() {
   };
   publish();
   return { home, policy, dot, sent, attempted, publish, point, first, second, write, settings,
+    pauseInventory: (value?: Promise<void>, start?: () => void) => { stall = value; started = start; },
     hold: (value?: Promise<void>) => { hold = value; }, inventory: (ids: string[]) => { listed = ids; } };
 }
 
@@ -138,3 +146,270 @@ test("#2552 an adoption for another gateway blocks inventory as well as prompts"
   await expect(new OmniRoute().chat(request)).rejects.toThrow();
   expect(f.attempted).toEqual([]);
 });
+
+test("#2552 concurrent discovery is shared and an old gateway cannot overwrite a new generation", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const pause = Promise.withResolvers<void>(), start = Promise.withResolvers<void>();
+  f.pauseInventory(pause.promise, start.resolve);
+  const old = Promise.all(Array.from({ length: 12 }, () => omni.base()));
+  try {
+    await start.promise;
+    expect(f.attempted).toEqual(["east"]);
+    expect(readFileSync(join(f.home, "reads"), "utf8").trim().split("\n")).toHaveLength(5);
+    f.pauseInventory();
+    f.point(f.second);
+    f.publish("west", "green");
+    expect(await omni.base()).toBe(f.second.urls[0]);
+  } finally { pause.resolve(); }
+  expect((await old).every(v => v === undefined)).toBe(true);
+  expect(await omni.base()).toBe(f.second.urls[0]);
+  expect(omni.managedStatus()).toMatchObject({ gateway: "west", state: "ready" });
+  expect(omni.probeFailure()).toBeUndefined();
+  expect(f.sent).toHaveLength(0);
+});
+
+test("#2552 pinned URLs select only authorized gateway bindings and unmanaged model names stay explicit", async () => {
+  const f = fixture();
+  f.point(f.second);
+  const omni = new OmniRoute({ urls: f.first.urls, access_hosts: [] });
+  await omni.chat(request);
+  expect(omni.managedStatus()).toMatchObject({ gateway: "east", source: "project", pinned: true });
+  f.publish("west", "green");
+  process.env.AGENTHUB_OMNIROUTE_URL = f.second.urls[0];
+  await omni.chat({ ...request, model: "pinned" });
+  expect(omni.managedStatus()).toMatchObject({ gateway: "west", source: "env", pinned: true });
+  expect(f.sent).toEqual([{ gateway: "east", model: "blue" }, { gateway: "west", model: "pinned" }]);
+  process.env.AGENTHUB_OMNIROUTE_URL = f.second.urls[0] + "/wrong";
+  await expect(omni.chat(request)).rejects.toThrow();
+  expect(f.sent).toHaveLength(2);
+});
+
+test("#2552 an admitted request finishes on its own gateway without changing newer observations", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const pause = Promise.withResolvers<void>();
+  f.hold(pause.promise);
+  const old = omni.chat(request);
+  try {
+    for (let i = 0; i < 150 && !f.sent.length; i++) await Bun.sleep(10);
+    expect(f.sent).toHaveLength(1);
+    f.hold();
+    f.point(f.second);
+    f.publish("west", "green");
+    expect(await omni.models()).toContain("green");
+    expect(omni.managedStatus()?.observed).toEqual({});
+  } finally { pause.resolve(); }
+  expect((await old).message.content).toBe("ok");
+  expect(omni.managedStatus()?.observed).toEqual({});
+  await omni.chat(request);
+  expect(omni.managedStatus()?.observed).toEqual({ coding: "observed" });
+  expect(f.sent.map(s => s.gateway)).toEqual(["east", "west"]);
+});
+
+test("#2552 local inference, ordered variants and admission use the same authority across tool steps", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const inference = new Inference(DEFAULT_INFERENCE, { omni, fixedModel: () => "fast", log: () => {} });
+  expect(await inference.complete("fixture", "question", 10)).toBe("ok");
+  expect(omni.managedStatus()?.routes.fast).toMatchObject({ combo: "blue", task: "long-context",
+    targets: [{ profile: "gpu-a", model: "same-model" }, { profile: "gpu-b", model: "same-model" }] });
+  await omni.withGeneration(async () => {
+    await omni.chat(request);
+    f.publish("east", "green");
+    expect(() => omni.managed!.assert()).toThrow();
+    await expect(omni.chat(request)).rejects.toThrow();
+  });
+  expect(await inference.complete("fixture", "again", 10)).toBe("ok");
+  expect(f.sent.map(s => s.model)).toEqual(["blue", "blue", "green"]);
+  await expect(omni.chat({ ...request, max_tokens: 4096 })).rejects.toThrow("limits");
+  expect(f.sent).toHaveLength(3);
+});
+
+test("#2552 recheck scoped access after relay admission, even when the old URL stays healthy", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const relay = await startModelRelay({ omni, allowedDGXmodels: { "dgx/coding": "coding" }, admitRequest: async () => {
+    rmSync(f.first.keyFile);
+    return { allowed: true };
+  } });
+  clean.push(relay.close);
+  const response = await fetch(relay.url + "/chat/completions", { method: "POST", headers: { authorization: "Bearer " + relay.token },
+    body: JSON.stringify({ ...request, model: "dgx/coding" }) });
+  expect(response.ok).toBe(false);
+  expect(f.sent).toEqual([]);
+  expect(await response.text()).not.toContain("canary");
+  await expect(omni.chat(request)).rejects.toThrow();
+  expect(JSON.stringify(omni.managedStatus())).not.toContain(f.home);
+});
+
+test("#2552 only the current adopted checksum, ordered targets and matching inventory authorize a call", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const receipt = f.publish();
+  for (const changed of [
+    { ...receipt, kind: "observation" },
+    { ...receipt, decision_checksum: digest("another") },
+    { ...receipt, checks: receipt.checks.filter(c => c.type !== "combo-first") },
+    { ...receipt, checks: receipt.checks.map(c => c.type === "combo-targets" ? { ...c, actual: ["gpu-b", "gpu-a"] } : c) },
+  ]) {
+    f.write(join(f.home, "adoption.json"), { schema: "dot.ai.adoptions/v1", receipts: [{ ...changed, id: digest(changed) }] });
+    await expect(omni.chat(request)).rejects.toThrow();
+  }
+  expect(f.attempted).toEqual([]);
+  f.publish();
+  f.inventory(["blue", "gpu-a"]);
+  await expect(omni.chat(request)).rejects.toThrow();
+  expect(f.sent).toEqual([]);
+  f.inventory(["blue", "gpu-a", "gpu-b"]);
+  f.publish();
+  await omni.chat(request);
+  expect(f.sent).toHaveLength(1);
+  chmodSync(f.policy, 0o666);
+  await expect(omni.chat(request)).rejects.toThrow();
+  chmodSync(f.policy, 0o600);
+  rmSync(f.dot);
+  await expect(omni.chat(request)).rejects.toThrow();
+  expect(f.sent).toHaveLength(1);
+});
+
+test("#2552 Pi admission success expires when the serving generation changes", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const relay = await startModelRelay({ omni, allowedDGXmodels: { "dgx/coding": "coding" } });
+  clean.push(relay.close);
+  let next = Promise.withResolvers<void>();
+  const admission = createPiRouteAdmission({ now: Date.now, successMs: 60_000, retryMs: 1000, onSettled: () => next.resolve() });
+  const ready = () => admission.ready([relay.routeProbe("dgx/coding")]);
+  expect(ready()).toBe(false);
+  await next.promise;
+  expect(ready()).toBe(true);
+  f.publish("east", "green");
+  expect(omni.managedStatus()?.state).toBe("stale");
+  next = Promise.withResolvers<void>();
+  expect(ready()).toBe(false);
+  await next.promise;
+  expect(ready()).toBe(true);
+  expect(f.sent.map(s => s.model)).toEqual(["blue", "green"]);
+  expect(relay.status().serving?.routes.coding?.combo).toBe("green");
+});
+
+test("#2552 offline preview reports pinned and inherited routes in order, with no sends or edits", async () => {
+  const f = fixture();
+  const roots = ["one", "two"].map(id => join(f.home, id));
+  for (const root of roots) {
+    mkdirSync(join(root, ".agenthub"), { recursive: true });
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd: root }).exitCode).toBe(0);
+    f.write(join(root, ".agenthub/config.json"), {});
+  }
+  const pin = join(roots[0]!, ".agenthub/config.local.json");
+  f.write(pin, { omniroute: { urls: f.first.urls }, pi: { dgx_fast: "user-override" } });
+  const before = readFileSync(pin, "utf8");
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", "--preview-managed-routes", ...roots], {
+    cwd: roots[0], stdout: "pipe", stderr: "pipe", env: { HOME: f.home, AGENTHUB_HOME: join(f.home, "hub"),
+      AMEM_HOME: join(f.home, "mem"), PATH: "/usr/bin:/bin", AGENTHUB_DOT_SERVING: f.policy, DOT_AI_GATEWAY_ENDPOINT: process.env.DOT_AI_GATEWAY_ENDPOINT },
+  });
+  const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(code, err).toBe(0);
+  const { projects } = JSON.parse(out);
+  expect(projects[0]).toMatchObject({ pinned: true, gateway: "east", aliases: { "dgx/fast": "explicit" }, inventory: "unchecked" });
+  expect(projects[1]).toMatchObject({ source: "machine record", pinned: false,
+    aliases: { "dgx/fast": "fast", "dgx/coding": "coding", local: "coding" }, routes: { fast: { combo: "blue" } } });
+  for (const value of [f.home, "canary", "user-override", f.first.urls[0]!]) expect(out + err).not.toContain(value);
+  expect(readFileSync(pin, "utf8")).toBe(before);
+  expect(f.attempted).toEqual([]);
+}, 30_000);
+
+test("#2552 timeouts, missing evidence, stale profiles and checkout executables never authorize a send", async () => {
+  const f = fixture(), omni = new OmniRoute(), program = readFileSync(f.dot);
+  const file = (name: string) => join(f.home, name + ".json");
+  const data = (name: string) => JSON.parse(readFileSync(file(name), "utf8"));
+  const git = join(f.home, ".local/bin/.git");
+  mkdirSync(git);
+  await expect(omni.chat(request)).rejects.toThrow();
+  rmSync(git, { recursive: true });
+  writeFileSync(f.dot, "#!/bin/sh\nexec /bin/sleep 12\n");
+  await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+  writeFileSync(f.dot, program);
+  rmSync(file("adoption"));
+  await expect(omni.chat(request)).rejects.toThrow();
+  f.publish();
+  const list = data("list");
+  list.decisions[0].superseded_by = "next";
+  f.write(file("list"), list);
+  await expect(omni.chat(request)).rejects.toThrow();
+  f.publish();
+  const report = data("gpu-a");
+  report.profiles[0].declared.tools = false;
+  f.write(file("gpu-a"), report);
+  await expect(omni.chat(request)).rejects.toThrow();
+  expect(f.attempted).toEqual([]);
+  f.publish();
+  await omni.chat(request);
+  expect(f.sent).toEqual([{ gateway: "east", model: "blue" }]);
+}, 10_000);
+
+test("#2552 a daemon keeps its Pi owner and listening relay through replacement, rename and rollback", async () => {
+  const f = fixture();
+  const { startDaemon, DEFAULT_CONFIG: defaults } = await import("../src/hub/daemon.ts");
+  const { ControlClient } = await import("../src/hub/control-client.ts");
+  const cwd = join(f.home, "project"), stateDir = join(cwd, "state");
+  mkdirSync(join(cwd, ".agenthub"), { recursive: true });
+  expect(Bun.spawnSync(["git", "init", "-q"], { cwd }).exitCode).toBe(0);
+  const daemon = await startDaemon({ cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    boundedTools: { specAvailable: async () => ({ available: true }), fetchSpec: async () => { throw new Error("unexpected spec fetch"); } },
+    config: { ...defaults, memory: { ...defaults.memory, enabled: false, native: false },
+      inference: { ...defaults.inference, enabled: false }, snapshots: { ...defaults.snapshots, enabled: false },
+      approvals: { ...defaults.approvals, notify: false }, mlx: { ...defaults.mlx, enabled: false },
+      pi: { ...defaults.pi, enabled: true, cmd: [process.execPath, join(import.meta.dir, "fakes/pi-rpc.ts")] } } });
+  clean.push(() => daemon.stop());
+  const client = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
+  clean.push(() => client.close());
+  const start = await client.request({ t: "start", peer: "pi", args: { mode: "headless", backend: "dgx" } });
+  expect(start.ok, start.error).toBe(true);
+  const owner = daemon.bus.peers.get("pi") as import("../src/adapters/pi.ts").PiPeer;
+  const env = owner.tuiLaunch!.env;
+  const call = async (expected: string, gateway: string, profiles: string[]) => {
+    const result = await fetch(env.AGENTHUB_PI_RELAY_URL + "/chat/completions", { method: "POST",
+      headers: { authorization: "Bearer " + env.AGENTHUB_PI_RELAY_TOKEN },
+      body: JSON.stringify({ ...request, model: "dgx/coding", stream: true }) });
+    expect(await result.text()).toContain("observed");
+    expect(f.sent.at(-1)).toEqual({ gateway, model: expected });
+    const { status } = await client.request({ t: "status" });
+    expect(status.serving.routes.coding.targets.map((t: { profile: string }) => t.profile)).toEqual(profiles);
+    expect(status.serving.observed.coding).toBe("observed");
+    expect(daemon.bus.peers.get("pi") === owner).toBe(true);
+  };
+  await call("blue", "east", ["gpu-a", "gpu-b"]);
+  f.publish("east", "blue", ["gpu-b"]);
+  await call("blue", "east", ["gpu-b"]);
+  f.publish("east", "blue", ["gpu-b", "gpu-a"]);
+  await call("blue", "east", ["gpu-b", "gpu-a"]);
+  f.publish("east", "green");
+  await call("green", "east", ["gpu-a", "gpu-b"]);
+  f.point(f.second);
+  f.publish("west", "green");
+  await call("green", "west", ["gpu-a", "gpu-b"]);
+  f.point(f.first);
+  f.publish();
+  await call("blue", "east", ["gpu-a", "gpu-b"]);
+}, 45_000);
+
+test("#2552 the least capable fallback constrains tools, locality, streaming and output", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  f.publish("east", "blue", undefined, { locality: "cloud", max_output_tokens: 64, tools: false, streaming: false });
+  expect(await omni.onCampus()).toBe(false);
+  await expect(omni.chat(request, { onCampusOnly: true })).rejects.toThrow("campus");
+  await expect(omni.chat({ ...request, tools: [{ type: "function" }] })).rejects.toThrow("limits");
+  await expect(omni.chat({ ...request, max_tokens: 65 })).rejects.toThrow("limits");
+  await expect(omni.managed!.prepare("coding", { ...request, stream: true })).rejects.toThrow("limits");
+  expect((await omni.managed!.prepare("coding", request)).maxTokens).toBe(64);
+  expect(f.sent).toEqual([]);
+});
+
+test("#2552 a silent inventory change expires after five seconds and a revoked combo stays blocked", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  await omni.chat(request);
+  f.inventory(["green", "gpu-a", "gpu-b"]);
+  await Bun.sleep(5100);
+  await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+  expect(omni.managedStatus()?.state).toBe("mismatched");
+  expect(f.sent).toHaveLength(1);
+  f.publish("east", "green");
+  await omni.chat(request);
+  expect(f.sent.at(-1)?.model).toBe("green");
+}, 20_000);

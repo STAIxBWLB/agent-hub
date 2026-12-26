@@ -45,6 +45,7 @@ interface InferenceDeps {
  */
 export class Inference {
   private offUntil = 0;
+  private failedGeneration?: number;
   private readonly backoffMs: number;
 
   constructor(
@@ -57,7 +58,11 @@ export class Inference {
    * nor trips the backoff that protects the delivery path, so a slow answer cannot switch off triage and digests.
    */
   async complete(system: string, user: string, maxTokens: number, opts: { interactive?: boolean; timeoutMs?: number; onCampusOnly?: boolean; allowed?: () => boolean } = {}): Promise<string | undefined> {
-    if (!this.cfg.enabled || (!opts.interactive && Date.now() < this.offUntil)) return undefined;
+    if (!this.cfg.enabled) return undefined;
+    if (!opts.interactive && Date.now() < this.offUntil) {
+      const managed = this.d.omni.managed;
+      if (!managed || (this.failedGeneration !== undefined && this.failedGeneration === managed.probeGeneration())) return undefined;
+    }
     try { if (opts.allowed?.() === false) return undefined; } catch { return undefined; }
     // Pin the host-selected on-prem fixed model before any gateway await.
     let pinnedModel: string | undefined;
@@ -68,7 +73,11 @@ export class Inference {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // One clock over everything, the gateway probe included, not only the model call.
     const timeout = new Promise<"timeout">((resolve) => (timer = setTimeout(() => (abort.abort(), resolve("timeout")), limit)));
-    const result = await Promise.race([this.run(system, user, maxTokens, abort.signal, quiet, opts.onCampusOnly, pinnedModel, opts.allowed), timeout]);
+    const run = () => this.run(system, user, maxTokens, abort.signal, quiet, opts.onCampusOnly, pinnedModel, opts.allowed);
+    const attempt = this.d.omni.managed
+      ? this.d.omni.withGeneration(run).catch(() => abort.signal.aborted ? undefined : this.backOff("managed gateway unavailable", quiet))
+      : run();
+    const result = await Promise.race([attempt, timeout]);
     clearTimeout(timer);
     if (result === "timeout") return quiet ? undefined : this.backOff(`no answer within ${limit / 1000} s`);
     return result;
@@ -77,6 +86,7 @@ export class Inference {
   private backOff(why: string, quiet = false): undefined {
     if (quiet) return undefined;
     const backoffMs = this.backoffMs;
+    this.failedGeneration = this.d.omni.managed?.probeGeneration();
     this.offUntil = Date.now() + backoffMs; // do not make every delivery wait out the timeout while the model is down
     this.d.log(`inference: off for ${backoffMs / 60_000} min (${why.slice(0, 120)})`);
     return undefined;

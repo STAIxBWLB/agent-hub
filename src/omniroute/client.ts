@@ -1,3 +1,4 @@
+import { ManagedRoutes } from "./managed-routes.ts";
 import { readGatewayEndpoint } from "./gateway-endpoint.ts";
 import { accessServiceHeaders, readSecretFile, type AccessServiceTokenConfig } from "./access.ts";
 import { normalizeUsage, safeModelLabel, type NormalizedUsage } from "./usage.ts";
@@ -70,6 +71,14 @@ export class OmniRoute {
   private live: string | undefined;
   private selection?: string;
   private generation = 0;
+  readonly managed = process.env.AGENTHUB_DOT_SERVING === undefined ? undefined :
+    new ManagedRoutes(process.env.AGENTHUB_DOT_SERVING, () => this.gatewayStatus(), (url, key) => this.readInventory(url, key));
+
+  managedStatus() { return this.managed?.status(); }
+
+  withGeneration<T>(run: () => Promise<T>): Promise<T> {
+    return this.managed ? this.managed.withGeneration(run) : run();
+  }
 
   gatewayStatus(inspect = false) {
     const env = process.env.AGENTHUB_OMNIROUTE_URL;
@@ -77,7 +86,7 @@ export class OmniRoute {
     const machine = inspect || (!env && !pin) ? readGatewayEndpoint(this.log) : undefined;
     const source = env ? "env" : pin ? "project" : machine?.urls.length ? "machine record" : "none";
     return { source, urls: env ? [env] : pin ? this.cfg.urls : machine?.urls ?? [],
-      warning: machine?.warning, pinned: pin && !!machine?.urls.length && !machine.warning };
+      gateway: machine?.gateway, warning: machine?.warning, pinned: pin && !!machine?.urls.length && !machine.warning };
   }
   private inventoryProbeFailure: GatewayInventoryError | undefined;
 
@@ -104,6 +113,12 @@ export class OmniRoute {
    * candidate a later probe may land on the off-campus URL, so PII decisions use this, never `!offCampus()`.
    */
   async onCampus(): Promise<boolean> {
+    if (this.managed) {
+      try {
+        const { base, routes } = await this.managed.refresh();
+        return !this.isAccessHost(base) && Object.values(routes).every(r => r.targets.every(t => t.locality === "local"));
+      } catch { return false; }
+    }
     const base = await this.base();
     return !!base && !this.isAccessHost(base);
   }
@@ -174,6 +189,16 @@ export class OmniRoute {
    * campus candidate still has a chance to win in preference order. Reuse a healthy endpoint only while its source and ordered candidates match.
    */
   async base(): Promise<string | undefined> {
+    if (this.managed) {
+      try {
+        const snapshot = await this.managed.refresh();
+        this.inventoryProbeFailure = undefined;
+        return snapshot.base;
+      } catch {
+        if (this.managed.status().state !== "ready") this.inventoryProbeFailure = new GatewayInventoryError("managed gateway unavailable. Check dot serving adoption and gateway access in ahub doctor");
+        return undefined;
+      }
+    }
     const { source, urls } = this.gatewayStatus();
     const candidates = urls.map(u => u.replace(/\/$/, ""));
     const selection = JSON.stringify([source, candidates]);
@@ -212,6 +237,10 @@ export class OmniRoute {
 
   /** Authenticated model inventory; upstream response bodies never enter diagnostics. */
   async models(): Promise<string[]> {
+    if (this.managed) {
+      const snapshot = await this.managed.refresh();
+      return [...new Set([...snapshot.inventory, ...Object.keys(snapshot.routes)])];
+    }
     const base = await this.base();
     if (!base) throw this.probeFailure() ?? new GatewayInventoryError("no model gateway is configured or reachable (see ahub doctor)");
     const key = this.apiKey();
@@ -221,7 +250,7 @@ export class OmniRoute {
   }
 
   hasProbeConfiguration(): boolean {
-    return !!(this.gatewayStatus().urls.length || this.cfg.api_key_file || this.apiKey());
+    return !!(this.managed || this.gatewayStatus().urls.length || this.cfg.api_key_file || this.apiKey());
   }
 
   /** A route without a configured gateway is skipped; a partly configured or unreachable one fails. */
@@ -246,19 +275,35 @@ export class OmniRoute {
   }
 
   async chat(body: ChatRequest, opts: ChatOptions = {}): Promise<ChatResult> {
-    const base = await this.base();
+    const selected = await this.managed?.prepare(body.model, body);
+    const base = selected?.base ?? await this.base();
     if (!base) throw gatewayUnavailable(this, "no model gateway is configured or reachable (omniroute.urls in .agenthub/config.json; see ahub doctor)");
-    if (opts.onCampusOnly && this.isAccessHost(base)) throw new Error("PII model calls require the confirmed campus gateway");
+    if (opts.onCampusOnly && (this.isAccessHost(base) || selected?.local === false)) throw new Error("PII model calls require the confirmed campus gateway");
     opts.assertCurrent?.();
     if (opts.decisionChoice) {
       opts.decisionChoice.assertCurrent();
       body = { ...body, reasoning_effort: opts.decisionChoice.effort };
+    }
+    if (selected) {
+      const result = await this.chatAt(base, { ...body, model: selected.model, max_tokens: selected.maxTokens }, opts, true, selected.authorize);
+      selected.observe(result.servedModel);
+      return result;
     }
     return this.chatAt(base, body, opts);
   }
 
   /** A single endpoint and model for a confined experiment, with no route selection after admission. */
   async pinCampusChat(model: string): Promise<(body: Omit<ChatRequest, "model">, signal: AbortSignal) => Promise<ChatResult>> {
+    if (this.managed) {
+      const snapshot = await this.managed.refresh();
+      if (this.isAccessHost(snapshot.base)) throw new Error("campus gateway unavailable (Access endpoint selected). Run ahub doctor on campus");
+      return async (body, signal) => {
+        return this.withGeneration(async () => {
+          this.managed!.assert(snapshot);
+          return this.chat({ ...body, model }, { signal, onCampusOnly: true });
+        });
+      };
+    }
     const onCampus = await this.onCampus();
     const base = this.live;
     if (!base) throw gatewayUnavailable(this, "campus gateway unavailable (no healthy endpoint); run ahub doctor");
@@ -267,11 +312,15 @@ export class OmniRoute {
     return (body, signal) => this.chatAt(base, { ...body, model }, { signal }, true);
   }
 
-  private async chatAt(base: string, body: ChatRequest, opts: ChatOptions, pinned = false): Promise<ChatResult> {
+  private async chatAt(base: string, body: ChatRequest, opts: ChatOptions, pinned = false, authorize?: (headers: Record<string, string>) => void): Promise<ChatResult> {
     const headers: Record<string, string> = { "content-type": "application/json" };
-    const key = this.apiKey();
-    if (!key) throw new Error(API_KEY_HINT);
-    Object.assign(headers, { authorization: `Bearer ${key}` }, this.accessHeaders(base));
+    if (authorize) authorize(headers);
+    else {
+      const key = this.apiKey();
+      if (!key) throw new Error(API_KEY_HINT);
+      headers.authorization = `Bearer ${key}`;
+    }
+    Object.assign(headers, this.accessHeaders(base));
     let res: Response;
     try {
       res = await fetch(`${base}/chat/completions`, {

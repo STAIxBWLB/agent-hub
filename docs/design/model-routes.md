@@ -7,6 +7,12 @@ parent: agent-hub-architecture
 paths:
   - src/models/route/**
   - src/models/relay.ts
+  - src/models/relay-cooldowns.ts
+  - src/models/relay-route-probe.ts
+  - src/omniroute/managed-routes.ts
+  - src/omniroute/serving-evidence.ts
+  - src/omniroute/serving-source.ts
+  - test/managed-routes.test.ts
   - src/hub/progress.ts
   - test/model-stage-input.test.ts
   - test/model-stage-diagnostics.test.ts
@@ -52,6 +58,35 @@ review preceded commits and remote checks. The four fresh units and approved
 consumer wiring implement this contract; validation conclusions remain bound
 to their exact-head receipts. Accepted design choices are not measurements of
 implementation equivalence or runtime behavior.
+
+## Managed serving (#2552)
+
+The private machine grant maps the stable aliases to explicit task names.
+The current `dot.ai.decisions/v1` list and show must agree on scope, ID
+and checksum of the embedded `dot.ai.decision/v1`. Require current
+`dot.ai.models.profiles/v1` entries, matching profile digests, available
+run references and distinct ordered gateway routes. The latest applicable
+`dot.ai.adoptions/v1` receipt must be a matching adoption for that checksum.
+Check the receipt digest, gateway, each route, ordered combo targets and
+first-choice check. Verify inventory membership of the combo and each
+target before publication. Never derive a gateway or a physical variant
+from a shared model name.
+
+The same input shares a pending read. On change, retire the old generation
+before loading a replacement. Only the newest matching read can publish.
+A successful snapshot expires for admission after five seconds. A fresh
+read with identical source, receipt, base and inventory preserves the
+generation. Scope Pi admission successes and gateway cooldowns to that
+generation. Keep local backend health independent. Every target must fit
+the effective context and declared output, tools, streaming and privacy
+constraints. Explicit IDs outside the managed roles still require inventory
+membership. No implicit downgrade to another provider is allowed.
+
+A local tool loop holds one generation. Revalidate before a new send or
+tool effect and after permission waits. An admitted stream can finish
+without overwriting newer status. Relay request records keep the sent
+combo and actual model separate. The operational procedure and reversal
+are in [the guide](../operations.md#follow-dot-serving-decisions-2552).
 
 ## R3 retirement
 

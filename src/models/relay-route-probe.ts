@@ -12,6 +12,20 @@ export function createRelayRouteProbe(
   // so they do not spend a peer's execution budget or update its turn journal or cooldown counters.
   return alias => {
     const model = options.allowedDGXmodels[alias];
+    const managed = options.omni.managed;
+    let probed: number | undefined;
+    if (model && managed) return {
+      key: `dgx:${model}`,
+      generation: () => managed.probeGeneration(),
+      probedGeneration: () => probed,
+      probe: async () => {
+        const admitted = await managed.refresh();
+        probed = admitted.generation;
+        await managed.withGeneration(() => options.omni.checkModel(model));
+        managed.assert(admitted);
+        return "ok";
+      },
+    };
     if (model) return { key: `dgx:${model}`, skip: () => !options.omni.hasProbeConfiguration(), probe: () => options.omni.probeConfiguredModel(model) };
     return {
       key: `mlx:${url}`,

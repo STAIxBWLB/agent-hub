@@ -1,3 +1,4 @@
+import { BackendCooldowns, COOLDOWN_CAP_MS, COOLDOWN_FAILURES, COOLDOWN_MS, type RelayCooldownEvent } from "./relay-cooldowns.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { gatewayUnavailable, type OmniRoute, type ChatMessage } from "../omniroute/client.ts";
@@ -36,6 +37,7 @@ interface ModelRelayStatus {
   url: string;
   models: string[];
   backends: RelayBackendStatus[];
+  serving?: ReturnType<OmniRoute["managedStatus"]>;
 }
 
 /** Sanitized per-request identity and lifecycle evidence. One record per upstream dispatch attempt
@@ -212,12 +214,7 @@ export interface ModelRelay {
   readonly close: () => Promise<void>;
 }
 
-// used-by: test/model-operational-settings.test.ts
-export interface RelayCooldownEvent { alias: string; event: "start" | "end"; failures: number; ms?: number }
-
-/** Legacy defaults, independently pinned by the operational-settings tests. */
-// used-by: test/model-operational-settings.test.ts
-export const COOLDOWN_FAILURES = 3, COOLDOWN_MS = 30_000, COOLDOWN_CAP_MS = 300_000;
+export { BackendCooldowns, COOLDOWN_CAP_MS, COOLDOWN_FAILURES, COOLDOWN_MS, type RelayCooldownEvent };
 // used-by: test/model-operational-settings.test.ts
 export const RELAY_TERMINAL_HISTORY_LIMIT = 1000;
 /** The longest one upstream request may take. */
@@ -225,72 +222,6 @@ const REQUEST_DEADLINE_MS = 180_000;
 // ponytail: a moved attempt (a load move or an enforced pin, both only optimizations) gets 15 s to its response headers
 // and is then abandoned for MLX; tune it from the #199 AC5 measurement.
 const MOVE_FIRST_BYTE_MS = 15_000;
-
-/**
- * Per-alias health in the relay (#199). A cooldown follows consecutive transport or startup failures, and any HTTP
- * answer, a success included, ends it. Separately, a backend whose last dispatch failed in any way (an error status too)
- * gets no load move for COOLDOWN_MS or until it succeeds.
- */
-// used-by: test/model-operational-settings.test.ts
-export class BackendCooldowns {
-  private readonly entries = new Map<string, { failures: number; until?: number; failedAt?: number; countedAt?: number }>();
-  private readonly policy: { failures: number; cooldownMs: number; capMs: number };
-  constructor(
-    private readonly now: () => number = Date.now,
-    private readonly notify: (event: RelayCooldownEvent) => void = () => {},
-    policy: { failures: number; cooldownMs: number; capMs: number } = { failures: COOLDOWN_FAILURES, cooldownMs: COOLDOWN_MS, capMs: COOLDOWN_CAP_MS },
-  ) { this.policy = { ...policy }; }
-
-  /** The alias's cooldown while it lasts. Its end is recorded when it is first seen to have passed, or at an answer. */
-  cooling(alias: string): { until: number; failures: number } | undefined {
-    const entry = this.entries.get(alias);
-    if (entry?.until === undefined) return undefined;
-    if (this.now() < entry.until) return { until: entry.until, failures: entry.failures };
-    entry.until = undefined;
-    this.notify({ alias, event: "end", failures: entry.failures });
-    return undefined;
-  }
-
-  /**
-   * A failed dispatch. `streak`: a transport or startup failure, which counts toward a cooldown unless one is running (a
-   * request already in flight, or a cooling alias tried as a fallback); otherwise it only marks the alias `failing`. A
-   * streak whose last counted failure is more than twice the cap old starts over, so an old cooldown does not double.
-   */
-  failed(alias: string, streak = true): void {
-    const cooling = this.cooling(alias);
-    const entry = this.entry(alias);
-    entry.failedAt = this.now();
-    if (cooling || !streak) return;
-    if (entry.countedAt !== undefined && this.now() - entry.countedAt > 2 * this.policy.capMs) entry.failures = 0;
-    entry.countedAt = this.now();
-    entry.failures++;
-    if (entry.failures < this.policy.failures) return;
-    const ms = Math.min(this.policy.capMs, this.policy.cooldownMs * 2 ** (entry.failures - this.policy.failures));
-    entry.until = this.now() + ms;
-    this.notify({ alias, event: "start", failures: entry.failures, ms });
-  }
-
-  /** The backend answered: its transport works, so the failure streak and any cooldown end. Only a success clears `failing`. */
-  answered(alias: string, ok: boolean): void {
-    const entry = this.entry(alias);
-    if (entry.until !== undefined) this.notify({ alias, event: "end", failures: entry.failures });
-    entry.failures = 0;
-    entry.until = undefined;
-    entry.failedAt = ok ? undefined : this.now();
-  }
-
-  /** Until when the alias's last dispatch counts as failed for a load move, while it does. */
-  failing(alias: string): number | undefined {
-    const at = this.entries.get(alias)?.failedAt;
-    return at !== undefined && this.now() < at + this.policy.cooldownMs ? at + this.policy.cooldownMs : undefined;
-  }
-
-  private entry(alias: string) {
-    let entry = this.entries.get(alias);
-    if (!entry) this.entries.set(alias, entry = { failures: 0 });
-    return entry;
-  }
-}
 
 type Probe = { release: () => void } | { error: unknown };
 
@@ -448,7 +379,9 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
   const models = relayModelIds(options);
   const efficientWaitMs = options.efficientWaitMs;
   const moveFirstByteMs = options.moveFirstByteMs ?? MOVE_FIRST_BYTE_MS;
-  const cooldowns = new BackendCooldowns(options.now, (event) => { try { options.onCooldown?.(event); } catch { /* observation cannot fail routing */ } }, { failures: options.cooldownFailures ?? COOLDOWN_FAILURES, cooldownMs: options.cooldownMs ?? COOLDOWN_MS, capMs: options.cooldownCapMs ?? COOLDOWN_CAP_MS });
+  const newCooldowns = () => new BackendCooldowns(options.now, (event) => { try { options.onCooldown?.(event); } catch { /* observation cannot fail routing */ } }, { failures: options.cooldownFailures ?? COOLDOWN_FAILURES, cooldownMs: options.cooldownMs ?? COOLDOWN_MS, capMs: options.cooldownCapMs ?? COOLDOWN_CAP_MS });
+  const localCooldowns = newCooldowns();
+  let cooldowns = newCooldowns(), generation = 0;
   const autoRoute = options.enableHubAuto ? new AutoRouteSelector({ ...options, dgxMaxInputTokens }, defaultBackend, mlxAlias, estimateInputTokens) : undefined;
   let mlx: MlxHandle | undefined;
   let mlxStarting: Promise<MlxHandle> | undefined;
@@ -530,10 +463,11 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
 
   /** `pre`: the load probe's outcome for MLX, a held generation slot (released exactly once by whoever ends the request)
    *  or the error it met, reported here without asking MLX again. */
-  const upstream = async (request: RelayRequest, backend: ModelBackend, signal: AbortSignal, journalEntry: RequestJournalEntry, pre?: Probe, firstByteMs?: number): Promise<{ response: Response; release: () => void; onModel?: (model: string) => void }> => {
+  const upstream = async (request: RelayRequest, backend: ModelBackend, signal: AbortSignal, journalEntry: RequestJournalEntry, admitted: number | undefined, pre?: Probe, firstByteMs?: number): Promise<{ response: Response; release: () => void; onModel?: (model: string) => void }> => {
     const alias = aliasOf(backend, mlxAlias);
     let base: string;
     let model: string;
+    let managed: Awaited<ReturnType<NonNullable<OmniRoute["managed"]>["prepare"]>> | undefined;
     let release = () => {};
     let released = false;
     const count = (delta: number) => activeByAlias.set(alias, Math.max(0, (activeByAlias.get(alias) ?? 0) + delta));
@@ -553,13 +487,15 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
       if (pre && "error" in pre) throw pre.error;
       release = pre?.release ?? await handle.acquire(signal, options.slotWaitMs);
     } else {
-      const endpoint = await options.omni.base();
+      const alias = options.allowedDGXmodels[backend.alias]!;
+      if (options.omni.managed && admitted === undefined) throw new Error("managed gateway unavailable at admission");
+      managed = await options.omni.managed?.prepare(alias, { ...request, stream: true }, admitted);
+      const endpoint = managed?.base ?? await options.omni.base();
       if (!endpoint) throw gatewayUnavailable(options.omni, "DGX gateway is unavailable");
       base = endpoint;
-      model = options.allowedDGXmodels[backend.alias]!;
+      model = managed?.model ?? alias;
     }
-    const key = backend.kind === "dgx" ? options.omni.apiKey() : "";
-    if (backend.kind === "dgx" && !key) throw new Error("DGX gateway key is unavailable");
+    const current = () => !managed || generation === managed.generation;
     // What the relay will ask the upstream for is known before the call: a failed dispatch keeps it too.
     journalEntry.record.requestedModel = model;
     count(1);
@@ -570,7 +506,6 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
       count(-1);
     };
     const headers: Record<string, string> = { "content-type": "application/json" };
-    if (key) Object.assign(headers, { authorization: `Bearer ${key}` }, options.omni.accessHeaders(base));
     let response: Response;
     let budgetDeadline: AbortSignal | undefined;
     const firstByte = firstByteMs === undefined ? undefined : new AbortController();
@@ -579,20 +514,29 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
       const isOllama = backend.kind === "mlx" && options.mlx?.provider === "ollama";
       const boundedRequest = isOllama
         ? { ...request, max_tokens: request.max_tokens ?? options.mlx!.maxTokens ?? 2048, reasoning_effort: request.reasoning_effort ?? "none" }
-        : request;
+        : managed ? { ...request, max_tokens: managed.maxTokens } : request;
       const decision = await options.admitRequest?.();
       if (decision && !decision.allowed) throw new ExecutionAdmissionError(decision.reason ?? "execution budget exhausted");
       const deadline = decision?.remainingMs === undefined ? REQUEST_DEADLINE_MS : Math.max(1, Math.min(REQUEST_DEADLINE_MS, decision.remainingMs));
       const timeout = AbortSignal.timeout(deadline);
       if (deadline < REQUEST_DEADLINE_MS) budgetDeadline = timeout;
       if (firstByte) firstByteTimer = setTimeout(() => firstByte.abort(new Error(`moved attempt had no answer within ${firstByteMs} ms`)), firstByteMs);
-      response = await fetch(`${base.replace(/\/$/, "")}/chat/completions`, { method: "POST", ...(isOllama ? { redirect: "error" as const } : {}), headers, body: JSON.stringify(bodyForUpstream(boundedRequest, model)), signal: AbortSignal.any([signal, timeout, ...(firstByte ? [firstByte.signal] : [])]) });
+      if (backend.kind === "dgx") {
+        if (managed) managed.authorize(headers);
+        else {
+          const key = options.omni.apiKey();
+          if (!key) throw new Error("DGX gateway key is unavailable");
+          headers.authorization = `Bearer ${key}`;
+        }
+        Object.assign(headers, options.omni.accessHeaders(base));
+      }
+      response = await fetch(`${base.replace(/\/$/, "")}/chat/completions`, { method: "POST", ...(isOllama || managed ? { redirect: "error" as const } : {}), headers, body: JSON.stringify(bodyForUpstream(boundedRequest, model)), signal: AbortSignal.any([signal, timeout, ...(firstByte ? [firstByte.signal] : [])]) });
     } catch (error) {
       releaseOnce();
       journalEntry.record.failureClass = "transport";
       if (firstByte?.signal.aborted) journalEntry.cut = "move";
       else if (budgetDeadline?.aborted) journalEntry.cut = "budget";
-      setState(backend, { state: "error", lastError: error instanceof Error ? error.message.slice(0, 160) : "upstream request failed" });
+      if (current()) setState(backend, { state: "error", lastError: error instanceof Error ? error.message.slice(0, 160) : "upstream request failed" });
       throw error;
     } finally { clearTimeout(firstByteTimer); }
     const provider = safeHeader(response.headers.get("x-omniroute-provider"));
@@ -606,19 +550,19 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
       journalEntry.record.failureClass = "http";
       journalEntry.record.httpStatus = response.status;
       const message = `backend returned HTTP ${response.status}`;
-      setState(backend, { state: "error", lastError: message });
+      if (current()) setState(backend, { state: "error", lastError: message });
       throw new Error(message);
     }
     const actualModel = safeHeader(response.headers.get("x-model-router-selected-model"));
-    if (actualModel) journalEntry.identify(actualModel, "header");
+    if (actualModel) { journalEntry.identify(actualModel, "header"); managed?.observe(actualModel); }
     else if (backend.kind === "mlx") journalEntry.identify(model, "configured");
-    setState(backend, { state: "ready", requestedModel: request.model, active: activeByAlias.get(alias) ?? 0,
+    if (current()) setState(backend, { state: "ready", requestedModel: request.model, active: activeByAlias.get(alias) ?? 0,
       provider: provider ?? undefined, actualModel: actualModel ?? (backend.kind === "mlx" ? model : undefined) });
     const releaseWithStatus = () => {
       releaseOnce();
-      setState(backend, { active: activeByAlias.get(alias) ?? 0 });
+      if (current()) setState(backend, { active: activeByAlias.get(alias) ?? 0 });
     };
-    return { response, release: releaseWithStatus, ...(actualModel ? {} : { onModel: (value: string) => { setState(backend, { actualModel: value }); journalEntry.identify(value, "stream"); } }) };
+    return { response, release: releaseWithStatus, ...(actualModel ? {} : { onModel: (value: string) => { if (current()) setState(backend, { actualModel: value }); journalEntry.identify(value, "stream"); managed?.observe(value); } }) };
   };
 
   const server = Bun.serve({
@@ -686,7 +630,28 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
       // backend and, for MLX, its DGX fallback, exactly as before; a cooldown, an enforced pin or a busy MLX slot only
       // reorders them. Nothing goes ahead to a fallback that is failing or cooling down.
       const candidates: ModelBackend[] = [own, ...(own.kind === "mlx" && options.fallbackDGXAlias ? [{ kind: "dgx", alias: options.fallbackDGXAlias } as ModelBackend] : [])];
-      const second = candidates[1];
+      let admitted: number | undefined;
+      if (options.omni.managed && candidates.some(c => c.kind === "dgx")) {
+        try {
+          const next = await options.omni.managed.refresh();
+          admitted = next.generation;
+          if (next.generation !== generation) {
+            generation = next.generation;
+            cooldowns = newCooldowns();
+            for (const [id, state] of states) if (state.kind === "dgx") states.delete(id);
+          }
+        } catch {
+          if (own.kind === "dgx") {
+            emitRoute();
+            record.cleanup();
+            activeRequests.delete(record);
+            return Response.json({ error: "managed gateway unavailable. Check serving evidence in ahub doctor" }, { status: 502 });
+          }
+          // MLX stays independent. Never move or fall back to an unadmitted gateway.
+        }
+      }
+      const admittedCooldowns = cooldowns;
+      const second = options.omni.managed && admitted === undefined ? undefined : candidates[1];
       let moved: "optional" | "cooldown" | undefined;
       const swap = (source: "load" | "cooldown" | "pin") => { candidates.reverse(); moved = source === "cooldown" ? "cooldown" : "optional"; auto?.moved(aliasOf(candidates[0]!, mlxAlias), source); };
       // A load move or pin is only an optimization: opt-in (`efficientWaitMs`) until #199 AC5 measures it, bounded by its
@@ -696,8 +661,8 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
       let room = efficientWaitMs !== undefined;
       try { room &&= !options.underBudget?.(); } catch { room = false; }
       let pre: Probe | undefined;
-      if (auto && second && !cooldowns.failing(aliasOf(second, mlxAlias)) && !cooldowns.cooling(aliasOf(second, mlxAlias))) {
-        if (cooldowns.cooling(aliasOf(own, mlxAlias))) swap("cooldown");
+      if (auto && second && !admittedCooldowns.failing(aliasOf(second, mlxAlias)) && !admittedCooldowns.cooling(aliasOf(second, mlxAlias))) {
+        if (localCooldowns.cooling(aliasOf(own, mlxAlias))) swap("cooldown");
         else if (auto.prefer === aliasOf(second, mlxAlias) && room) swap("pin");
         else if (auto.movable && mlx && room) {
           try {
@@ -714,6 +679,7 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
       const dispatchGroupId = randomUUID();
       let primaryDispatchId: string | undefined;
       const dispatch = async (selected: ModelBackend, body: RelayRequest, pre?: Probe, firstByteMs?: number) => {
+        const health = selected.kind === "mlx" ? localCooldowns : admittedCooldowns;
         const journalEntry = openRequestRecord(aliasOf(selected, mlxAlias), dispatchGroupId);
         // The surface is a property of the request as admitted: even a failed dispatch keeps what the
         // native published. A request without a tools array carries no observation, never an empty one.
@@ -729,7 +695,7 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
         record.closeRecord = journalEntry.close;
         let result: Awaited<ReturnType<typeof upstream>>;
         try {
-          result = await upstream(body, selected, controller.signal, journalEntry, pre, firstByteMs);
+          result = await upstream(body, selected, controller.signal, journalEntry, admitted, pre, firstByteMs);
         } catch (error) {
           if (pre && "release" in pre) pre.release();
           journalEntry.record.failureClass ??= controller.signal.aborted ? "cancelled" : error instanceof ExecutionAdmissionError ? "admission" : "startup";
@@ -737,13 +703,13 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
           // A busy MLX slot is load, never a failure; neither is a cancelled request, an admission refusal or a budget cut.
           if (!controller.signal.aborted && !journalEntry.cut && !(error instanceof ExecutionAdmissionError) && !(error instanceof MlxBusyError) && (failure === "transport" || failure === "startup")) {
             // A DGX alias can fail before it has a status row (gateway or key unavailable); a cooldown must still show.
-            if (!states.has(journalEntry.record.alias)) setState(selected, { state: "error", lastError: error instanceof Error ? error.message.slice(0, 160) : "backend unavailable" });
-            cooldowns.failed(journalEntry.record.alias);
-          } else if (journalEntry.cut === "move") cooldowns.failed(journalEntry.record.alias, false); // slow, not unreachable
-          else if (failure === "http") cooldowns.answered(journalEntry.record.alias, false);
+            if ((selected.kind === "mlx" || admittedCooldowns === cooldowns) && !states.has(journalEntry.record.alias)) setState(selected, { state: "error", lastError: error instanceof Error ? error.message.slice(0, 160) : "backend unavailable" });
+            health.failed(journalEntry.record.alias);
+          } else if (journalEntry.cut === "move") health.failed(journalEntry.record.alias, false); // slow, not unreachable
+          else if (failure === "http") health.answered(journalEntry.record.alias, false);
           throw error;
         }
-        cooldowns.answered(journalEntry.record.alias, true);
+        health.answered(journalEntry.record.alias, true);
         let released = false;
         const release = () => {
           if (released) return;
@@ -754,15 +720,15 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
         };
         record.release = release;
         const onUsage = journalEntry.usage;
-        return { result, release, journalEntry, onUsage };
+        return { result, release, journalEntry, onUsage, health };
       };
       let lastError: unknown;
       for (const [i, candidate] of candidates.entries()) {
         try {
-          const { result, release, journalEntry, onUsage } = await dispatch(candidate, i ? { ...body, model: aliasOf(candidate, mlxAlias) } : body, i ? undefined : pre, i === 0 && moved === "optional" ? moveFirstByteMs : undefined);
+          const { result, release, journalEntry, onUsage, health } = await dispatch(candidate, i ? { ...body, model: aliasOf(candidate, mlxAlias) } : body, i ? undefined : pre, i === 0 && moved === "optional" ? moveFirstByteMs : undefined);
           // A stream that fails after its headers cannot fall back; it still marks the alias failing, so no move follows. A
           // client that went away can fail the pending read before the cancel arrives: that says nothing about the backend.
-          const close = (outcome: RelayRequestRecord["outcome"]) => { journalEntry.close(outcome); if (outcome === "failed" && !controller.signal.aborted) cooldowns.failed(journalEntry.record.alias, false); };
+          const close = (outcome: RelayRequestRecord["outcome"]) => { journalEntry.close(outcome); if (outcome === "failed" && !controller.signal.aborted) health.failed(journalEntry.record.alias, false); };
           return sseResponse(result.response, release, result.onModel, (cancel) => { record.cancel = cancel; }, close, onUsage);
         } catch (error) {
           record.closeRecord?.(controller.signal.aborted ? "cancelled" : "failed");
@@ -776,8 +742,9 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
     },
   });
   const url = `http://${host}:${server.port}/v1`;
-  const status = (): ModelRelayStatus => ({ url, models, backends: [...states.values()].map((value) => {
-    const cooling = cooldowns.cooling(value.alias), failing = cooldowns.failing(value.alias);
+  const status = (): ModelRelayStatus => ({ url, models, ...(options.omni.managed ? { serving: options.omni.managedStatus() } : {}), backends: [...states.values()].map((value) => {
+    const health = value.kind === "mlx" ? localCooldowns : cooldowns;
+    const cooling = health.cooling(value.alias), failing = health.failing(value.alias);
     return { ...value, ...(cooling ? { coolingUntil: new Date(cooling.until).toISOString(), failures: cooling.failures } : {}), ...(failing ? { failingUntil: new Date(failing).toISOString() } : {}) };
   }) });
   const requests = (): RelayRequestRecord[] => journal.map(copyRecord);

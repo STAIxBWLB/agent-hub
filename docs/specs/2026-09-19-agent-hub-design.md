@@ -390,6 +390,14 @@ No binary, generated model-router config or model-router listener remains. The
 migration mapping is in the retirement amendment above; historical native binary
 observations remain in `docs/smoke.md`.
 
+Managed serving (#2552) is an opt-in L3 resolution step. The same ordered
+environment, project and machine endpoint selection applies. Before any
+managed inventory call, require a private grant and matching dot adoption
+for that gateway. Dispatch the validated combo under the stable role alias.
+The [generation rules](../design/model-routes.md#managed-serving-2552)
+keep the relay listening through changes and preserve independent providers,
+routing policy, limits and response identity.
+
 L3, OmniRoute (amended in M3): candidates from `omniroute.urls` (for the owner: the internal
 URL over VPN, then a public URL behind Cloudflare Access; the tool ships with none)
 are probed at the same time with `GET <base>/models`. The most preferred candidate that serves

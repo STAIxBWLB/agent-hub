@@ -261,6 +261,7 @@ Run `scripts/check.sh --changed` with both shard variables unset to check the de
 
 | Feature | State here | Measured by |
 | --- | --- | --- |
+| Managed dot serving (#2552) | Off here. Fixture homes and loopback gateways only. | In `test/managed-routes.test.ts`, one daemon and one Pi owner serve six requests through replacement, reorder, rename, switch and rollback. Compare each requested combo and observed model with `status.serving`. Count sends on rejected bindings. |
 | Machine gateway (#2396) | Fixture homes and loopback gateways only. Compare the host and source in doctor before and after a switch. | Count switches where the next unpinned resolution follows the new list and explicit pins stay in place. |
 | Orca account import (#1811 T4) | off here by default: person-run only, source and fixture coverage | a person pastes the printed block and `readAccounts` accepts it once homes are filled in |
 | Instance accounts, setup homes and cross-account handoff (#1810 T4-T6) | off here: no `accounts` in this repository's `config.local.json`; source and fixture coverage | a paused `claude:<label>` account's task lands on a peer of another label and the `budget_handoff` event names both |
