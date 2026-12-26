@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
+- Hub calls no longer stall behind repeated memory checks. On a memory home with an active sync placement each check took about 0.25 seconds and one `hub_task_done` could run dozens. An operation now re-checks the whole profile only when its metadata changed or the last full check is 10 seconds old; a sync pass still checks in full. Damage to an existing placement journal or archive can go unnoticed for up to 10 seconds (Refs #2573, #2287).
 
 ## 0.72.0
 

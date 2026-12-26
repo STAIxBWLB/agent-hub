@@ -197,7 +197,7 @@ function statStamp(path: string, follow = false): string {
  * Every metadata object `assertCurrent()` resolves, in a fixed order: the selector pair and machine identity, the alias log,
  * the public-prune and placement markers, this project's shard descriptor and generation files. A stamped directory covers a
  * child created, removed or renamed inside it; an append to an existing placement journal changes no identity the version
- * reads, and the next full fence sees it.
+ * reads, and the next full fence sees it, at most `FULL_FENCE_MAX_AGE_MS` later.
  * ponytail: a stat tuple per call is the whole change signal. A filesystem with a coarser mtime tick could hide an in-place
  * rewrite of the same size within one tick; agent-mem's own placement-binding memo accepts the same ceiling (agent-mem 0.30.0,
  * `readActivePlacementBinding`). Upgrade to a kernel-sequenced revision if a target filesystem loses nanosecond stamps.
@@ -352,6 +352,12 @@ export function inspectProjectSelection(home: string, projectRoot: string): Memo
   } catch { return "unknown"; }
 }
 
+/**
+ * How long one passing full fence answers for `assertCurrent()` while the fence stamp stays the same (#2573). It bounds what the stamp does
+ * not cover: a placement journal or archive damaged in place under an unchanged selector, shard and generation.
+ */
+export const FULL_FENCE_MAX_AGE_MS = 10_000;
+
 export class MemoryProfileBinding {
   readonly home: string;
   readonly profile: BoundProfile;
@@ -364,7 +370,8 @@ export class MemoryProfileBinding {
   private readonly projectKey: string | undefined;
   private latchCause?: MemoryLatchCause;
 
-  constructor(opts: ProfileMemoryOptions = {}, private readonly onUnavailable?: UnavailableObserver, directMemoryDir?: string) {
+  constructor(opts: ProfileMemoryOptions = {}, private readonly onUnavailable?: UnavailableObserver, directMemoryDir?: string,
+    private readonly clock: () => number = () => performance.now()) {
     assertLoadedAgentMem();
     this.options = { home: opts.home };
     this.directMemoryDir = directMemoryDir;
@@ -397,8 +404,31 @@ export class MemoryProfileBinding {
     return this.resolvedHome();
   }
 
+  /** #2573: the stamp and start time of the last full fence that passed. */
+  private passed: { stamp: string; at: number } | undefined;
+
+  /**
+   * The fence at a memory operation. A split home's full check re-verifies the whole placement journal through agent-mem, synchronously
+   * (about 0.2 s on a home in use), and one hub call fences dozens of times. So it runs in full when the stamp moved or the last pass is
+   * `FULL_FENCE_MAX_AGE_MS` old; a cutover (selector, shard, generation, alias or placement activation) moves the stamp and is refused at once.
+   */
   assertCurrent(): void {
     if (this.latchCause) throw new Error(UNAVAILABLE);
+    const passed = this.passed;
+    if (passed && this.clock() - passed.at < FULL_FENCE_MAX_AGE_MS && this.stampOrUndefined() === passed.stamp) return;
+    this.assertCurrentInFull();
+  }
+
+  /** The fence without the gate: the sync pass takes it at its entry and after its transport returns. */
+  assertCurrentInFull(): void {
+    if (this.latchCause) throw new Error(UNAVAILABLE);
+    // Stamp and time are taken before the check, so a change during it is seen by the next fence.
+    const stamp = this.stampOrUndefined(), at = this.clock();
+    this.resolveCurrent();
+    this.passed = stamp === undefined ? undefined : { stamp, at };
+  }
+
+  private resolveCurrent(): void {
     let cause: MemoryLatchCause;
     try {
       const currentHome = this.resolvedHome();
@@ -421,7 +451,7 @@ export class MemoryProfileBinding {
 
   /** Entry fence only; migration requires quiescing and closing all consumers first. */
   run<T>(work: () => T): T {
-    this.assertCurrent();
+    this.assertCurrentInFull();
     return work();
   }
 
@@ -441,13 +471,20 @@ export class MemoryProfileBinding {
    */
   fenceStamp(): string {
     if (this.latchCause) return "unavailable";
-    try {
-      const anchor = this.homeSignal();
-      return [anchor, ...fenceObjects(this.home, this.profile, this.project, this.projectKey).map(path => statStamp(path))].join("|");
-    } catch {
+    try { return this.readStamp(); } catch {
       this.invalidate("metadata-stat");
       return "unavailable";
     }
+  }
+
+  private readStamp(): string {
+    const anchor = this.homeSignal();
+    return [anchor, ...fenceObjects(this.home, this.profile, this.project, this.projectKey).map(path => statStamp(path))].join("|");
+  }
+
+  /** A stamp that cannot be read never matches a pass: the full fence then gives the verdict and its cause. */
+  private stampOrUndefined(): string | undefined {
+    try { return this.readStamp(); } catch { return undefined; }
   }
 
   /** #1747: the fence stamp of the last status read whose full check passed. */
@@ -456,9 +493,9 @@ export class MemoryProfileBinding {
   status(store?: MemoryStore, opts: { skippedRows?: boolean } = {}): MemoryProfileReceipt {
     // #1747: status is read on every status answer, and the full fence re-resolves the profile through agent-mem (every shard placement through
     // canonicalJSON). Run it only when the cheap stamp moved since the last passing check. The stamp is taken first, so a change during the check
-    // is seen by the next read; run() stays a full check on every call.
+    // is seen by the next read.
     // ponytail: a change the stamp does not cover (an append to an existing placement journal, see fenceObjects) shows in status only after the
-    // next run() latches the binding; stamp that journal too if status alone must report it.
+    // next full fence latches the binding; stamp that journal too if status alone must report it.
     const stamp = this.fenceStamp();
     if (stamp === "unavailable" || stamp !== this.verifiedStamp) {
       try { this.assertCurrent(); this.verifiedStamp = stamp; } catch { /* Report the latched state without exposing metadata errors. */ }
