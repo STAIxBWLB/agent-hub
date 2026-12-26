@@ -14,12 +14,14 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The compiled Suite CLI recognizes Claude hooks installed by its verified npm setup. Doctor names missing, stale or duplicate instruction hooks and gives a repair command for the affected home (Refs #2566).
 
+- Stopping a daemon now closes its remaining database connections. Garbage collection can no longer invalidate a project move preview by checkpointing the stopped hub's database (Refs #2550).
+
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
 - Hub calls no longer stall behind repeated memory checks. On a memory home with an active sync placement each check took about 0.25 seconds and one `hub_task_done` could run dozens. An operation now re-checks the whole profile only when its metadata changed or the last full check is 10 seconds old; the daemon's sync pass still checks in full. A file rewritten inside a placement window that a checkpoint has frozen, where the full check reads it, is refused by the first memory operation after those 10 seconds, no longer by the very next one. A home whose public-prune view advanced after its placement activation still pays the full check on every operation (Refs #2573, #2287).
 
 - The Kimi reviewer compatibility proof answers the account configuration requests that Kimi Code 2.11.0 sends, and names an organization's instructions reaching the reviewer prompt as `organization-prompt`. 2.11.0 has no setting that stops them, so it stays refused for `kimi-review`. The reviewer's private config now sets `cloud_instructions = false` (Refs #2569).
 
-- Stopping a daemon now closes its remaining database connections. Garbage collection can no longer invalidate a project move preview by checkpointing the stopped hub's database (Refs #2550).
+- Pi 1.12.0 is verified for the model-free extension load, RPC session identity and managed tool receipt path (Refs #888).
 
 ## 0.72.0
 
