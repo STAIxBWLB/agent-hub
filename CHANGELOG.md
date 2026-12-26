@@ -3,8 +3,14 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+
 - Roadmap export can create ordinary files under a hidden-path rule. It distinguishes protected paths from unavailable or incomplete alias checks and refuses unsafe writes (Refs #2567).
+
+- The hub checks named recipients without reading the full delivery history. Once a planner has received a CLI drift notice, the hub skips the reachability check for that notice on later ticks (Refs #2583).
+
 - OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
+
+- The compiled Suite CLI recognizes Claude hooks installed by its verified npm setup. Doctor names missing, stale or duplicate instruction hooks and gives a repair command for the affected home (Refs #2566).
 
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
 

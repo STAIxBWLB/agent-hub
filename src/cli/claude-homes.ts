@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { realPath } from "../hub/project.ts";
 import { launcherOf, recordPath, MAX_COMMAND_MS, type ProcessIdentity } from "./terminal-recovery.ts";
 import { CLAUDE_PLUGIN_INVENTORY, PLUGIN, nextStep, pluginState, type InstalledPlugin, type Marketplace, type PluginState, type SetupStep } from "./setup.ts";
-import { checkClaudeProfileHook, type ClaudeProfileHookCheck, type ClaudeProfileHookOptions } from "./claude-profile-hook.ts";
+import { checkClaudeProfileHook, type ClaudeProfileHookCheck, type ClaudeHookInspection } from "./claude-profile-hook.ts";
 
 type ClaudeHomeSource = "environment" | "default" | "recorded-launch" | "declared";
 /** `label` (#1810) is the declared account label of a home the person declared in `accounts`; setup shows it beside the home and the hub never derives one. */
@@ -97,7 +97,7 @@ export interface ClaudeHomeCheck {
 }
 
 /** Read-only per-home plugin inspection. Installation never proves that a live permission hook is present. */
-export async function checkClaudeHome(home: ClaudeHome, packageRoot: string, env: NodeJS.ProcessEnv, probe: ClaudeHomeProbe, timeoutMs = MAX_COMMAND_MS, probeMissingDefault = false, hookOptions?: ClaudeProfileHookOptions): Promise<ClaudeHomeCheck> {
+export async function checkClaudeHome(home: ClaudeHome, packageRoot: string, env: NodeJS.ProcessEnv, probe: ClaudeHomeProbe, timeoutMs = MAX_COMMAND_MS, probeMissingDefault = false, hookOptions?: ClaudeHookInspection): Promise<ClaudeHomeCheck> {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_COMMAND_MS) throw new Error("invalid Claude plugin probe time bound");
   const hook = checkClaudeProfileHook(home, hookOptions);
   const unknown = (): ClaudeHomeCheck => ({ home, plugin: { state: "unknown", reason: "Claude plugin inventory is unavailable or invalid for this home." }, hook });
