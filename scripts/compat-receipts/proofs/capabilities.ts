@@ -8,7 +8,6 @@ import { type Cause, type ProofContext, type ProofResult, type ProofResults } fr
 // #1808: the `listing-shape` legs of kimi-capabilities and qwen-capabilities. The candidate is started as an ACP agent with a fixture model, one session is opened, no
 // prompt is sent, and the `available_commands_update` of that session is compared with the shape the C0 receipt recorded (capabilities-acp.py holds the comparison and
 // lists each difference that fails). This module only prepares the private fixture, runs the driver through the bounded command port and maps its result file.
-// It was written from the receipt text and the existing proofs, and tested only with fake executables: no real candidate has been measured.
 // kimi-acp (#1808 T3) is the same candidate and rules with one difference: its leg `acp-handshake` stops after `initialize` and `session/new` and compares no listing.
 const LEG_OF = { "kimi-capabilities": "listing-shape", "qwen-capabilities": "listing-shape", "kimi-acp": "acp-handshake" } as const;
 const NODE_GUARD = { kimi: "kimi-loopback-only.cjs", qwen: "qwen-network.cjs" } as const;
@@ -55,7 +54,8 @@ export async function runCapabilityProofs(context: ProofContext): Promise<ProofR
       const metadata = JSON.parse(read(join(packageRoot, "package.json"), context.limits.outputBytes).toString("utf8")) as { name?: unknown; version?: unknown };
       if (metadata.name !== PACKAGE.qwen || metadata.version !== context.version) return fail("integrity", "fail");
       watched = [cli, join(packageRoot, "package.json")];
-      argv = [node, cli, "--acp", "--bare", "--advisor", "off", "--auth-type", "openai", "--model", "fixture-model", "--openai-base-url", "http://127.0.0.1:9/v1", "--telemetry=false"];
+      // C0 leg 1b needs both bundled skills and the private fixture. Bare mode suppresses them (#2466).
+      argv = [node, cli, "--acp", "--advisor", "off", "--auth-type", "openai", "--model", "fixture-model", "--openai-base-url", "http://127.0.0.1:9/v1", "--telemetry=false"];
     } else {
       if (context.artifact.method !== "github-release-asset-checksum" || !/^sha256:[a-f0-9]{64}$/.test(context.artifact.integrity)) return fail("input", "not-run");
       argv = [binary, "acp"];

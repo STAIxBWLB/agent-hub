@@ -4761,6 +4761,12 @@ used as an execution-time proof.
 | Jcode | Reconstructed isolated serve/ACP/MCP, fixed-stream steering, telemetry and owned-group checks | Human source comparison; native macOS qualification remains unverified. The 0.99.1 Linux control is not qualified: telemetry identity and strict persisted-context binding fail; see the [reconstruction receipt](verification/2026-11-07-jcode-receipt-reconstruction-1248.md) |
 | agy and qwen-dual | Policy and unavailable/manual-leg reporting | No public agy installer; account/model/TUI or unspecified-platform legs |
 
+The `qwen-capabilities` listing check uses the [C0 ACP session](verification/2026-10-30-445-capability-probes.md)
+with skills enabled. Bare mode hides both the bundled skills and the fixture skill.
+The check accepts an optional boolean `_meta.isSkill` on each command and rejects
+other new keys. A matching listing can still fail the check if the network guard
+records a blocked attempt. A count alone cannot identify the attempted calls.
+
 Every manifest leg appears as pass, fail or not-run with a cause and next step.
 Missing producers are not inferred from configuration or other host tests. Partial
 receipts cannot qualify a candidate while required work is missing. Source/lifecycle

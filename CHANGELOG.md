@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The Qwen capability check now starts with skills enabled and accepts the optional boolean `_meta.isSkill`. It still rejects unknown metadata and blocked network attempts (Refs #2466).
+
 - Roadmap export can create ordinary files under a hidden-path rule. It distinguishes protected paths from unavailable or incomplete alias checks and refuses unsafe writes (Refs #2567).
 
 - The hub checks named recipients without reading the full delivery history. Once a planner has received a CLI drift notice, the hub skips the reachability check for that notice on later ticks (Refs #2583).
