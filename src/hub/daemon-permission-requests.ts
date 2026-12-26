@@ -1,3 +1,4 @@
+import { reviewDecisionInput } from "./memory-policy.ts";
 import { type PermissionResult } from "./daemon-capability-runtime.ts";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -91,7 +92,7 @@ export function createDaemonPermissionRequests(scope: DaemonPermissionRequestsSc
       try { observe?.({ source, answerEpoch: permissionAnswerEpoch(req.peer), ...(source === "expired" ? { eligibleExpiry: requestEpoch === permissionAnswerEpoch(req.peer) } : {}) }); }
       catch { try { scope.log(`permission observer failed for ${req.peer}`); } catch { /* settlement is authoritative */ } }
     };
-    if (scope.stopping || signal?.aborted) { observed("aborted"); return { outcome: "cancelled" }; }
+    if (scope.stopping || signal?.aborted || reviewDecisionInput(req.tool ?? "", req.title)) { observed("aborted"); return { outcome: "cancelled" }; }
     if (req.personOnly && scope.opts.unattended) { observed("aborted"); return { outcome: "cancelled" }; }
     // Always-ask (#636): a classed call is never answered for the person, `--unattended` included; it waits for a person and expires as a denial.
     if (scope.opts.unattended && !req.classed && !requirePerson && !req.personOnly) { observed("automatic"); return { outcome: "answered", optionId: req.options.find((o) => o.kind === "allow_once")?.optionId }; }

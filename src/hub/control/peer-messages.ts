@@ -71,7 +71,9 @@ export function nativeTuiLaunchMessage(scope: DaemonScope, m: ControlMessage): v
     if (msg.binding !== undefined && (!msg.binding || typeof msg.binding.launchId !== "string" || typeof msg.binding.sessionId !== "string")) throw new Error("invalid binding");
     const options = msg.args ?? {};
     for (const key of ["model", "providerProfile", "sessionId"]) if (options[key] !== undefined && typeof options[key] !== "string") throw new Error("invalid option");
-    return void reply({ ok: true, ...owner.tuiLaunch(msg.binding, options) });
+    const launch = owner.tuiLaunch(msg.binding, options);
+    owner.trackTuiWait(c, launch.state === "waiting");
+    return void reply({ ok: true, ...launch });
   } catch (error) {
     if (error instanceof JcodeOptionMismatch) return void reply({ ok: false, option: error.option, error: `owned Jcode launch differs from its running session in ${error.option}; start without it or stop jcode first` });
     if (error instanceof JcodeTuiRefusal) return refuseTui(error.code, "owned Jcode launch or saved session could not be verified; details withheld", owner.resumedSession);
@@ -103,6 +105,11 @@ export function startMessage(scope: DaemonScope, m: ControlMessage): void {
     .catch((e: Error) => ({ ok: false, error: e.message }))
     .then((r) => {
       if (!r.ok) scope.log(`start ${msg.peer} failed: ${r.error}`);
+      else if (msg.args?.mode === "tui") {
+        // Cover the interval between the start reply and the first launch poll.
+        const owner = scope.bus.peers.get(msg.peer);
+        if (isJcodePeer(owner) && msg.peer === scope.definitionOf(msg.peer)?.kind) owner.trackTuiWait(c, true);
+      }
       reply({ t: "started", ...includeRetainedLaunchConfig(scope, String(msg.peer), r) });
     });
   return;
