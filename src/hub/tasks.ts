@@ -670,6 +670,7 @@ export class Tasks {
   private readonly handoff: HandoffDomain;
   private readonly specs: SpecDomain;
   private readonly memorySettlement: MemorySettlement;
+  private unresolvedAtStart: Set<string> | undefined;
 
   constructor(private readonly d: TasksDeps) {
     // #1830 S4a: a host property is read through a getter so it is the value at the call, never one captured here.
@@ -4086,6 +4087,8 @@ export class Tasks {
   }
   /** #2371: the deferred settlement of approved tasks, observable without waiting on the store's lock. */
   memorySettlementSnapshot = (): SettlementSnapshot => this.memorySettlement.snapshot();
+  /** Holds settlement arming until the returned release runs, after the response that queued it has been written (#2371). */
+  holdMemorySettlement = (): (() => void) => this.memorySettlement.hold();
   stopMemorySettlement(): void { this.memorySettlement.stop(); }
   private ordinaryQueueProposal(stall: TaskStall, task: Task | undefined): task is Task {
     return !!task && task.state === "proposed" && !task.owner && !task.draft
@@ -8849,6 +8852,8 @@ export class Tasks {
     if (!st) return 0;
     let n = 0;
     let after: string | undefined;
+    try { this.d.memoryCheck?.(); } catch { return n; }
+    this.unresolvedAtStart = this.adoptUnresolved(st);
     do {
       try { this.d.memoryCheck?.(); } catch { return n; }
       let page: ReturnType<MemoryStore["unsettledTaskKeys"]> | undefined;
@@ -8873,6 +8878,7 @@ export class Tasks {
     try {
       this.d.memoryCheck?.();
       const key = this.memoryKey(task);
+      if (this.unresolvedAtStart?.has(key)) return false; // unresolved evidence is reported, never replayed
       return store.hasTask(key) && !store.settled(key, { includeLegacy: true }) && this.repairMemory(task);
     } catch { return false; /* Tried again at the next start. */ }
   }
@@ -8883,9 +8889,31 @@ export class Tasks {
    */
   private repairMemory(task: Task): boolean {
     const target = { id: task.id, key: this.memoryKey(task) };
+    const before = this.memorySettlement.snapshot().settled;
     if (!this.memorySettlement.enqueue(target)) return false;
     this.memorySettlement.drive(target.key);
-    return !this.memorySettlement.snapshot().entries.some(entry => entry.key === target.key && entry.state === "pending");
+    // Counted only when the queue itself settled it: a failed or unresolved entry stays in the snapshot, not in the count.
+    return this.memorySettlement.snapshot().settled > before;
+  }
+
+  /** Keys the store reports as attempted but unresolved: adopted as visible unresolved entries, never replayed. */
+  private adoptUnresolved(st: NonNullable<Tasks["d"]["store"]>): Set<string> | undefined {
+    const keys = new Set<string>();
+    if (typeof st.store.unresolvedSettlementKeys !== "function") return undefined;
+    try {
+      let after: string | undefined;
+      do {
+        const page = st.store.unresolvedSettlementKeys(st.project, { after });
+        for (const key of page.keys) {
+          keys.add(key);
+          const id = /#(\d+)@\d+$/.exec(key)?.[1];
+          const task = id === undefined ? undefined : this.d.board.get(Number(id));
+          if (task?.state === "approved" && this.memoryKey(task) === key && !this.isPii(task)) this.memorySettlement.adopt({ id: task.id, key });
+        }
+        after = page.next;
+      } while (after !== undefined);
+    } catch { return undefined; /* Without a complete sweep the point predicates still never replay a key this run holds unresolved. */ }
+    return keys;
   }
 
   private settleMemory(task: Task): boolean {

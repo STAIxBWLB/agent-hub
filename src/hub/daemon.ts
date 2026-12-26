@@ -3698,6 +3698,9 @@ export async function startDaemon(opts: DaemonOptions) {
     const traceId = admittedId ?? (typeof input?.id === "string" && /^[1-9][0-9]{0,15}$/.test(input.id) && Number.isSafeInteger(Number(input.id)) ? Number(input.id) : undefined);
     if (reviewTool && traceId !== undefined) reviewerToolObservers.get(by)?.(traceId, reviewTool);
     taskOpsInFlight++;
+    // #2371: an approval's memory settlement must not start before its reply is written, so its timer stays held until
+    // the macrotask after this op resolves, which is after the caller's continuation has produced the reply.
+    const releaseSettlement = tasks.holdMemorySettlement();
     try {
       const readAuthority=op==="hub_task_show"?runningReviewAuthority(by,Number(input?.id)):undefined;
       const before=readAuthority?.();if(before)throw new PreEffectToolRefusal(before);
@@ -3722,6 +3725,7 @@ export async function startDaemon(opts: DaemonOptions) {
     } finally {
       if (nativeTurn && effectful) nativeTurn.effectsPending = Math.max(0, (nativeTurn.effectsPending ?? 1) - 1);
       taskOpsInFlight--;
+      setImmediate(releaseSettlement);
     }
   };
   const deliveryRetryAllowed = (owner: PeerAdapter | undefined): boolean => !owner || !("deliveryOnly" in owner) || owner.deliveryOnly === false;

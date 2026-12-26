@@ -19,6 +19,13 @@ const BACKOFF_MS = [100, 400];
  * lock window. Settlement is background work, so the delay costs nothing but keeps the first attempt off that tail.
  */
 const QUIET_MS = 250;
+/**
+ * ponytail: these values are fixed in code and not settings (docs/agent-notes/daemon.md settings rule). They bound a
+ * background retry of one store call, they are not an operator policy, and a tunable here could only widen the window in
+ * which a held lock stalls the daemon. Ceiling: no per-store tuning. Upgrade path: an `OPERATIONAL_NUMBERS` row.
+ * Failed and unresolved entries are bounded at TERMINAL_MAX so a store that keeps failing cannot grow the map.
+ */
+const TERMINAL_MAX = 64;
 
 // used-by: test/memory-profile-settle.test.ts
 export type SettlementStore = Pick<MemoryStore, "settleWithOutcome" | "settlementStatus">;
@@ -43,25 +50,32 @@ export type MemorySettlement = Readonly<{
   enqueue: (target: SettlementTarget) => boolean;
   /** Attempts one entry now: the named key when given, else the first one nobody has tried or whose backoff has run out. */
   drive: (key?: string) => void;
+  /** Records a settlement the store reports unresolved from an earlier run: visible in the snapshot, never attempted. */
+  adopt: (target: SettlementTarget) => void;
+  /**
+   * Holds arming while an approval's response is being produced. Entries queued under a hold start no timer. The
+   * returned release runs after the response has been written, and then arms every held entry for the next wake.
+   */
+  hold: () => () => void;
   stop: () => void;
   snapshot: () => SettlementSnapshot;
 }>;
 
-type Entry = { key: string; id: number; state: SettlementState; attempts: number; error?: string; at: number };
+type Entry = { key: string; id: number; state: SettlementState; attempts: number; error?: string; at: number; held?: boolean };
 
 export function createMemorySettlement(ports: SettlementPorts): MemorySettlement {
   const entries = new Map<string, Entry>();
   const now = ports.now ?? (() => Date.now());
-  let settled = 0, dropped = 0, running = false, stopped = false;
+  let settled = 0, dropped = 0, running = false, stopped = false, holds = 0, evictedUnresolved = 0;
   let wake: ReturnType<typeof setImmediate> | undefined, retry: ReturnType<typeof setTimeout> | undefined;
 
   const ready = (): Entry | undefined => {
-    for (const entry of entries.values()) if (entry.state === "pending" && entry.at <= now()) return entry;
+    for (const entry of entries.values()) if (entry.state === "pending" && !entry.held && entry.at <= now()) return entry;
     return undefined;
   };
   const earliest = (): number | undefined => {
     let at: number | undefined;
-    for (const entry of entries.values()) if (entry.state === "pending" && (at === undefined || entry.at < at)) at = entry.at;
+    for (const entry of entries.values()) if (entry.state === "pending" && !entry.held && (at === undefined || entry.at < at)) at = entry.at;
     return at;
   };
   function schedule(delay: number): void {
@@ -76,6 +90,16 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
     if (stopped) return;
     const at = earliest();
     if (at !== undefined) schedule(at - now());
+  }
+  /** Past the bound the oldest failed entry goes first, then the oldest unresolved one, which stays counted in the snapshot. */
+  function trim(): void {
+    const terminal = [...entries.values()].filter(entry => entry.state !== "pending");
+    for (let extra = terminal.length - TERMINAL_MAX; extra > 0; extra--) {
+      const victim = terminal.find(entry => entry.state === "failed") ?? terminal[0]!;
+      terminal.splice(terminal.indexOf(victim), 1);
+      entries.delete(victim.key);
+      if (victim.state === "unresolved") evictedUnresolved += 1; else dropped += 1;
+    }
   }
   function attempt(entry: Entry): void {
     // The board can go away under a pending record, because a daemon stop races this timer and a shard closes its board
@@ -107,6 +131,7 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
     entry.error = error;
     if (!proven && entry.attempts < SETTLEMENT_ATTEMPTS) { entry.at = now() + (BACKOFF_MS[entry.attempts - 1] ?? 0); return; }
     entry.state = proven ? "unresolved" : "failed";
+    trim();
     // The host that would carry the line can be gone as well; the record still reads as it ended in the snapshot.
     try { ports.notify(`task #${entry.id}: hub memory could not settle its notes (${entry.error})`); } catch { /* no carrier */ }
   }
@@ -117,12 +142,28 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
       const entry = entries.get(target.key);
       if (entry) {
         if (entry.state === "unresolved") return false;
-        if (entry.state === "failed") { entry.attempts = 0; entry.at = now() + QUIET_MS; entry.state = "pending"; schedule(QUIET_MS); }
+        if (entry.state === "failed") { entry.attempts = 0; entry.at = now() + QUIET_MS; entry.state = "pending"; if (holds > 0) entry.held = true; else schedule(QUIET_MS); }
         return true;
       }
-      entries.set(target.key, { key: target.key, id: target.id, state: "pending", attempts: 0, at: now() + QUIET_MS });
-      schedule(QUIET_MS);
+      entries.set(target.key, { key: target.key, id: target.id, state: "pending", attempts: 0, at: now() + QUIET_MS, ...(holds > 0 ? { held: true } : {}) });
+      if (holds === 0) schedule(QUIET_MS);
       return true;
+    },
+    adopt(target) {
+      if (stopped || entries.has(target.key)) return;
+      entries.set(target.key, { key: target.key, id: target.id, state: "unresolved", attempts: 0, at: 0, error: "settlement unresolved before this start" });
+      trim();
+    },
+    hold() {
+      holds += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true; holds -= 1;
+        if (holds > 0 || stopped) return;
+        for (const entry of entries.values()) if (entry.held) { delete entry.held; entry.at = now(); }
+        schedule(0);
+      };
     },
     drive(key) {
       if (stopped || running) return;
@@ -148,7 +189,7 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
     snapshot() {
       const rows = [...entries.values()].map(entry => ({ key: entry.key, id: entry.id, state: entry.state, attempts: entry.attempts, ...(entry.error === undefined ? {} : { error: entry.error }) }));
       const count = (state: SettlementState) => rows.filter(row => row.state === state).length;
-      return { pending: count("pending"), settled, failed: count("failed"), unresolved: count("unresolved"), dropped, entries: rows };
+      return { pending: count("pending"), settled, failed: count("failed"), unresolved: count("unresolved") + evictedUnresolved, dropped, entries: rows };
     },
   };
 }

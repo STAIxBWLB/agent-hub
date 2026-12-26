@@ -286,3 +286,71 @@ test("a record whose eligibility was revoked is dropped without touching the sto
     expect(notices).toEqual([]);
   } finally { settlement.stop(); }
 });
+
+test("a held settlement starts no timer until the response is written, then runs once", async () => {
+  const h = stage("done without reviewer");
+  try {
+    h.note();
+    const release = h.tasks.holdMemorySettlement();
+    expect((await h.approve()).state).toBe("approved");
+    // Longer than the quiet window: only the release, never the elapsed time, may start the attempt.
+    await new Promise(resolve => setTimeout(resolve, 600));
+    expect(h.counts().settles).toBe(0);
+    expect(h.snapshot()).toMatchObject({ pending: 1, settled: 0 });
+    release();
+    await untilExpectDeadlineTimeoutSleep10AsyncP1(h.settled, "the settlement runs after the release", 4000);
+    expect(h.counts().settles).toBe(1);
+  } finally { h.close(); }
+}, 15000);
+
+test("an approval slowed by a held store lock answers before settlement starts", async () => {
+  const h = stage("done without reviewer");
+  const lock = lockStore(h.opened.store.dir);
+  try {
+    h.note();
+    lock.run("BEGIN IMMEDIATE");
+    const release = h.tasks.holdMemorySettlement();
+    const started = Date.now();
+    const result = await h.approve();
+    // The approval's work (the lock wait for its own note included) can outlast the quiet window; settlement had not started.
+    expect(Date.now() - started).toBeGreaterThan(250);
+    expect(result.state).toBe("approved");
+    expect(h.counts().settles).toBe(0);
+    release();
+    lock.run("ROLLBACK");
+    await untilExpectDeadlineTimeoutSleep10AsyncP1(h.settled, "settles once the reply is out and the lock clears", 15000);
+  } finally { lock.close(); h.close(); }
+}, 25000);
+
+test("an unresolved settlement stays visible across restarts and is never replayed or counted settled", async () => {
+  const h = stage("done without reviewer");
+  try {
+    h.note();
+    const profile = join(h.opened.store.dir, "profile.json");
+    writeFileSync(profile, JSON.stringify({ schema: "agent-mem.profile/v1", kind: "generation", generation: "f".repeat(32) }));
+    await h.approve();
+    await untilExpectDeadlineTimeoutSleep10AsyncP1(() => h.snapshot().failed === 1, "the fenced settlement is reported failed", 4000);
+    rmSync(profile);
+    for (let restart = 0; restart < 2; restart++) {
+      const again = h.reopen();
+      const store = again.opened.store;
+      store.unresolvedSettlementKeys = () => ({ keys: [h.key] });
+      expect(again.tasks.reconcileMemory()).toBe(0);
+      expect(again.counts.settles).toBe(0);
+      expect(again.tasks.memorySettlementSnapshot()).toMatchObject({ pending: 0, settled: 0, unresolved: 1 });
+      expect(again.tasks.memorySettlementSnapshot().entries[0]).toMatchObject({ key: h.key, state: "unresolved" });
+      expect(again.tasks.reconcileMemory()).toBe(0);
+      expect(again.counts.settles).toBe(0);
+    }
+  } finally { h.close(); }
+}, 20000);
+
+test("failed and unresolved entries are bounded without losing the unresolved count", () => {
+  const { settlement } = queue();
+  try {
+    for (let id = 1; id <= 100; id++) settlement.adopt({ id, key: `p#${id}@1` });
+    const snapshot = settlement.snapshot();
+    expect(snapshot.entries.length).toBeLessThanOrEqual(64);
+    expect(snapshot.unresolved).toBe(100);
+  } finally { settlement.stop(); }
+});
