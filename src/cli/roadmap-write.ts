@@ -21,6 +21,13 @@ export function roadmapWorktree(project: string, caller: string): string {
 }
 
 const same = (a: Stats | undefined, b: Stats | undefined) => a === undefined ? b === undefined : !!b && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+const nonPlainTarget = "roadmap export target is not a plain file";
+function plainTarget(path: string): Stats | undefined {
+  const leaf = lstatSync(path, { throwIfNoEntry: false });
+  if (leaf && (!leaf.isFile() || leaf.isSymbolicLink() || leaf.nlink !== 1)) throw new Error(nonPlainTarget);
+  return leaf;
+}
+
 /** Only the two fixed generated files are written. A changed or linked target refuses; partial completion is reported. */
 export function writeRoadmap(root: string, files: { json: string; markdown: string }, policy: { deny: string[]; readOnly: string[]; pii: string[] }): void {
   if (typeof files.json !== "string" || typeof files.markdown !== "string") throw new Error("roadmap export is malformed");
@@ -40,17 +47,17 @@ export function writeRoadmap(root: string, files: { json: string; markdown: stri
     if (!currentDirectory()) throw new Error("roadmap export target changed");
     const path = guardPath({ cwd: base, deny: policy.deny, readOnly: policy.readOnly }, name, "write");
     if (path !== resolve(base, name)) throw new Error("roadmap export path is linked");
-    const before = lstatSync(path, { throwIfNoEntry: false });
-    if (before && (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1)) throw new Error("roadmap export target is not a plain file");
-    return { path, before };
-  };
-  const targets = items.map(([name, text]) => ({ name, text, ...inspect(name) }));
-  const recheck = (target: typeof targets[number]) => {
-    const now = inspect(target.name);
-    if (now.path !== target.path || !same(target.before, now.before)) throw new Error("roadmap export target changed");
+    return { path, before: plainTarget(path) };
   };
   let written = 0;
   try {
+    // A dangling second destination can interrupt policy discovery for the first.
+    for (const [name] of items) plainTarget(resolve(base, name));
+    const targets = items.map(([name, text]) => ({ name, text, ...inspect(name) }));
+    const recheck = (target: typeof targets[number]) => {
+      const now = inspect(target.name);
+      if (now.path !== target.path || !same(target.before, now.before)) throw new Error("roadmap export target changed");
+    };
     for (const target of targets) {
       recheck(target);
       // Staging is also a file write. A hidden temporary name could itself be protected.
@@ -78,8 +85,13 @@ export function writeRoadmap(root: string, files: { json: string; markdown: stri
     }
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^E[A-Z0-9]+$/.test(error.code) ? error.code : undefined;
-    const message = error instanceof Error && ["roadmap export target changed", "temporary export is not a plain file", "roadmap export path is protected", "roadmap export discovery-unavailable", "roadmap export discovery-limit"].includes(error.message) ? error.message : undefined;
-    const cause = code ?? message ?? "unknown write failure";
-    throw new Error(written ? `roadmap export partially written (${cause}); inspect both files before retrying` : `roadmap export was not written (${cause}); inspect the paths before retrying`);
+    const message = error instanceof Error && [nonPlainTarget, "roadmap export target changed", "temporary export is not a plain file", "roadmap export path is protected", "roadmap export discovery-unavailable", "roadmap export discovery-limit"].includes(error.message) ? error.message : undefined;
+    const denied = error instanceof Error && error.message.endsWith(" is on the secrets denylist");
+    const cause = code ?? message ?? (denied ? "destination on the secrets denylist" : "unknown write failure");
+    const result = written ? "partially written" : "was not written";
+    const next = cause === nonPlainTarget
+      ? "inspect both fixed destinations and move any directory or link aside before retrying"
+      : written ? "inspect both files before retrying" : "inspect the paths before retrying";
+    throw new Error(`roadmap export ${result} (${cause}). Next, ${next}.`);
   }
 }

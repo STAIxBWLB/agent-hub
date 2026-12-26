@@ -68,6 +68,12 @@ for (const name of ["roadmap.md", "roadmap.json"]) for (const kind of ["director
   });
 }
 
+test("#2567 the preflight wrapper preserves a redacted denylist cause", () => {
+  const root = fixture();
+  expect(() => writeRoadmap(root, files, { ...rules, deny: ["docs/roadmap.json"] })).toThrow(/was not written.*denylist.*inspect/i);
+  expect(existsSync(join(root, "docs/roadmap.md"))).toBe(false);
+});
+
 test("recheck the parent and destination after preflight and before publication", () => {
   for (const kind of ["directory", "parent", "alias", "link", "late-alias"]) {
     const root = fixture(), docs = join(root, "docs"), destination = join(docs, "roadmap.md");
