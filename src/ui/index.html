@@ -2381,7 +2381,7 @@ function render(snapshot) {
   syncStarts(snapshot);
   update('peers', [peers, missing, snapshot.runtimeModels, snapshot.status.runtimeModels, modelUnavailable, snapshot.settings?.sessionUntil, starts, starts.map(start => { const pending = pendingStarts.get(startKey(start.peer)); return pending ? [pending.phase, pending.retryAt || null] : null; })], (target) => {
     peerRows.clear();
-    if (!ids.length && !missing.length) { empty(target, 'No peers connected. Start one below, or run ahub claude or ahub codex in a terminal.'); return renderStarts(target, starts); }
+    if (!ids.length) empty(target, 'No peers connected. Start one below, or run ahub claude or ahub codex in a terminal.');
     const keyed = keyedStart('peers');
     for (const [id, peer] of Object.entries(peers)) {
       const row = keyed(id, JSON.stringify([peer, snapshot.runtimeModels, snapshot.status.runtimeModels, modelUnavailable, snapshot.settings?.sessionUntil, (snapshot.boardLegend || []).find(item => item.peer === id)?.activeTasks]), () => {

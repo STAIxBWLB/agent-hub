@@ -302,7 +302,7 @@ function selection(cwd: string, requested: string | undefined): { profile?: Prof
   const bad = loaded.errors.filter(error => error.id === requested || error.id === "project").map(error => `${error.id}: ${error.reason}`);
   throw new Error(`unknown profile or pack "${requested.slice(0, 48)}"; profiles: ${PROFILE_NAMES.join(", ")}; packs in .agenthub/roles: ${[...loaded.packs.keys()].join(", ") || "none"}${bad.length ? `; not loaded: ${bad.join("; ")}` : ""}`);
 }
-function changes(cwd: string, requestedName?: string, shadow = false, releaseGuard = false, settings?: InitSettingsRequest): { writes: PlannedWrite[]; settingRows: InitSettingRow[] } {
+function changes(cwd: string, requestedName?: string, shadow = false, releaseGuard = false, settings?: InitSettingsRequest): { writes: PlannedWrite[]; settingRows: InitSettingRow[]; roles?: Record<string, string[]> } {
   const { profile: requested, pack } = selection(cwd, requestedName);
   const originalAgents = existsSync(join(cwd, "AGENTS.md")) ? readFileSync(join(cwd, "AGENTS.md"), "utf8") : "";
   const guarded = releaseGuard || originalAgents.includes("<!-- AGENT_HUB_RELEASE_GUARD:BEGIN");
@@ -472,14 +472,14 @@ function changes(cwd: string, requestedName?: string, shadow = false, releaseGua
       else changed.push({ ...actionPolicyChange, next, privateFile: true });
     }
   }
-  if (settings && ROLE_KEYS.some(key => Object.hasOwn(settings.values, key))) checkCandidate(cwd, changed, settings);
-  return { writes: [...hooks, ...changed], settingRows };
+  const roles = settings && ROLE_KEYS.some(key => Object.hasOwn(settings.values, key)) ? checkCandidate(cwd, changed, settings) : undefined;
+  return { writes: [...hooks, ...changed], settingRows, roles };
 }
 /**
  * #1065: the files init is about to write for the settings flags are checked by the loaders the daemon uses, before anything is written. A refusal
  * names the loader's reason and writes nothing. Only the settings files are judged, so an unrelated project that already has a warning is not blocked.
  */
-function checkCandidate(cwd: string, plan: readonly PlannedWrite[], choices?: InitSettingsRequest): void {
+function checkCandidate(cwd: string, plan: readonly PlannedWrite[], choices?: InitSettingsRequest): Record<string, string[]> | undefined {
   const at = (name: string) => plan.find(row => row.path === join(cwd, ".agenthub", name) && row.next !== undefined)?.next;
   const config = at("config.json"), local = at("config.local.json"), sdlc = at("sdlc.toml");
   if (!choices && config === undefined && local === undefined && sdlc === undefined) return;
@@ -487,13 +487,18 @@ function checkCandidate(cwd: string, plan: readonly PlannedWrite[], choices?: In
     const raw = text ?? (existsSync(join(cwd, ".agenthub", name)) ? readFileSync(join(cwd, ".agenthub", name), "utf8") : undefined);
     return raw === undefined ? [] : [{ name, raw: JSON.parse(raw) as Record<string, unknown> }];
   };
+  let facts: ReturnType<typeof fileRoleFacts> | undefined;
   if (choices || config !== undefined || local !== undefined) {
     try {
       const layers = [...layer("config.json", config), ...layer("config.local.json", local)];
       const candidate = loadConfig(cwd, layers);
-      if (choices) validateRoleChoices(choices.values, fileRoleFacts(cwd, layers, candidate).roles, "merged config.json and config.local.json");
+      if (choices) facts = fileRoleFacts(cwd, layers, candidate);
     }
     catch (error) { throw new Error(`the resulting .agenthub config does not pass the hub's config check: ${(error as Error).message}; fix that key in your editor, then run ahub init again; nothing was written`); }
+  }
+  if (choices && facts) {
+    try { validateRoleChoices(choices.values, facts.roles, "merged config.json and config.local.json", facts); }
+    catch (error) { throw new Error(`${(error as Error).message} Init stopped and nothing was written.`); }
   }
   if (sdlc !== undefined) {
     try {
@@ -502,6 +507,7 @@ function checkCandidate(cwd: string, plan: readonly PlannedWrite[], choices?: In
     }
     catch (error) { throw new Error(`the resulting .agenthub/sdlc.toml does not pass the hub's check: ${(error as Error).message}; fix it in your editor, then run ahub init again; nothing was written`); }
   }
+  return facts?.roles;
 }
 /**
  * The plan row for the machine autonomy preset a new project inherits after the writes (`inheritMachineAutonomy`, run by `ahub init` once the files exist): `--dry-run` and the guided prompt's
@@ -637,6 +643,8 @@ function gsdPlanningState(cwd: string): boolean {
 /** Prepare person guidance before writes; the CLI prints it only after successful apply. Creates no lifecycle evidence or acceptance. */
 export function initNextSteps(cwd: string, settings?: InitSettingsRequest): string[] {
   const track = settings?.values[TRACK_CONFIG];
+  const preview = track === true || (settings && ROLE_KEYS.some(key => Object.hasOwn(settings.values, key)))
+    ? changes(cwd, undefined, false, false, settings) : undefined;
   const mode = settings?.values["sdlc.mode"] ?? loadSdlc(cwd, VERSION).mode;
   const lines = ["Next steps:"];
   // An ignore line does not untrack a file git already has: name the command that does.
@@ -649,7 +657,7 @@ export function initNextSteps(cwd: string, settings?: InitSettingsRequest): stri
     untrack(committed(SHARED_CONFIG));
   } else if (track === true) {
     // #1411: the files to commit, and what must not go in with them.
-    const ignorePlan = planInit(cwd, undefined, false, false, settings).find(change => change.path === join(cwd, ".gitignore") && change.reason.startsWith("re-include"));
+    const ignorePlan = preview?.writes.find(change => change.path === join(cwd, ".gitignore") && change.reason.startsWith("re-include"));
     if (ignorePlan) lines.push(`- ${ignorePlan.reason}.`);
     const endpoints = routingMachineKeys(cwd);
     const files = SHARED_CONFIG.filter(name => !(name === "routing.toml" && endpoints.length) && (name !== "sdlc.toml" || existsSync(join(cwd, ".agenthub", name)) || mode !== "off"));
@@ -663,7 +671,7 @@ export function initNextSteps(cwd: string, settings?: InitSettingsRequest): stri
     "- Start with ahub up or ahub claude; sessions started otherwise miss hub pushes.",
   );
   // #1408 T2: what each role choice means, for a choice that changed nothing too (AC5: `none` and `person` are described, not only accepted).
-  const selected = roleSummaryLines(settings?.values ?? {});
+  const selected = roleSummaryLines(settings?.values ?? {}, preview?.roles);
   if (selected.length) lines.push("Effective file roles (check ahub roles for the running hub):", ...selected);
   if (mode !== "off") lines.push(
     `- SDLC ${mode}. For spec acceptance or plan departure, decide in conversation with the configured conductor. ${PERSON_STEP_ROUTE}`,
@@ -718,7 +726,8 @@ export function init(cwd: string, profile?: string, shadow = false, releaseGuard
   }
   if (settings && ROLE_KEYS.some(key => Object.hasOwn(settings.values, key))) {
     const layers = readInstanceConfigLayers(cwd);
-    validateRoleChoices(settings.values, fileRoleFacts(cwd, layers, loadConfig(cwd, layers)).roles, "files after init");
+    const facts = fileRoleFacts(cwd, layers, loadConfig(cwd, layers));
+    validateRoleChoices(settings.values, facts.roles, "files after init", facts);
   }
   return plan.map(change => change.path);
 }

@@ -13,6 +13,7 @@ import { SUPPORTED_PEERS, defaultPeerRoles, definitionOf } from "../adapters/reg
 import { roleEligibility, type EligibleRole } from "../adapters/role-eligibility.ts";
 import { START_MODES, type StartMode } from "../hub/start-mode.ts";
 import { isRecord as isObject } from "../primitives.ts";
+import type { fileRoleFacts } from "./role-doctor.ts";
 
 export const ROLE_FLAGS = { "--conductor": "conductor", "--planner": "planner", "--reviewer": "reviewer" } as const satisfies Record<string, EligibleRole>;
 export type RoleFlag = keyof typeof ROLE_FLAGS;
@@ -105,8 +106,7 @@ function refusal(flag: RoleFlag, peer: string, role: EligibleRole, startMode: St
  */
 export function planRoles(choices: Partial<Record<RoleKey, unknown>>, shared: Record<string, unknown>, local: Record<string, unknown>): RoleChange[] {
   const startMode = (peer: string) => startModeIn(peer, shared, local);
-  const peers = new Set<string>([...SUPPORTED_PEERS, ...(isObject(shared.roles) ? Object.keys(shared.roles) : [])]);
-  const held = new Map<string, Set<string>>([...peers].map(peer => [peer, new Set(effectiveRoles(peer, shared))]));
+  const held = new Map<string, Set<string>>(SUPPORTED_PEERS.map(peer => [peer, new Set(effectiveRoles(peer, shared))]));
   const give = (role: EligibleRole, to: readonly string[]) => {
     for (const roles of held.values()) roles.delete(role);
     for (const peer of to) (held.get(peer) ?? held.set(peer, new Set()).get(peer)!).add(role);
@@ -145,16 +145,23 @@ export function planRoles(choices: Partial<Record<RoleKey, unknown>>, shared: Re
   return changes;
 }
 
-/** Compare only explicit choices. A local list replaces the whole peer list even
- * if the shared plan changes nothing. The holder sets are order-independent. */
-export function validateRoleChoices(choices: Partial<Record<RoleKey, unknown>>, roles: Readonly<Record<string, readonly string[]>>, source: string): void {
+type RoleMap = Readonly<Record<string, readonly string[]>>;
+
+/** Only built-in ids are writable by the flags. An instance may also inherit the new choice. */
+export function validateRoleChoices(choices: Partial<Record<RoleKey, unknown>>, roles: RoleMap, source: string,
+  planner?: Pick<ReturnType<typeof fileRoleFacts>, "source" | "rostered">): void {
   for (const role of Object.values(ROLE_FLAGS)) {
     const choice = choices[roleKeyOf(role)];
     if (choice === undefined) continue;
     const requested = choice === NO_CONDUCTOR || choice === PERSON_REVIEWS ? [] : Array.isArray(choice) ? choice : [choice];
-    const held = Object.keys(roles).filter(peer => roles[peer]!.includes(role));
-    if (requested.length !== held.length || !held.every(peer => requested.includes(peer)))
-      throw new Error(`${source}: --${role} would not select the requested holders. Check the role lists and planner setting.`);
+    const held = SUPPORTED_PEERS.filter(peer => roles[peer]?.includes(role));
+    if (requested.length === held.length && held.every(peer => requested.includes(peer))) continue;
+    const mismatch = `${source}: --${role} requested [${requested.join(", ")}], effective [${held.join(", ")}].`;
+    if (role === "planner" && planner?.source === "automatic") {
+      const excluded = requested.filter(peer => !planner.rostered(peer)).map(peer => `roster.${peer}`);
+      throw new Error(`${mismatch} The automatic planner fallback applied. Check ${excluded.join(", ") || "the roster"} or select a rostered planner.`);
+    }
+    throw new Error(`${mismatch} Check ${[...new Set([...requested, ...held])].map(peer => `roles.${peer}`).join(", ")} in the shared and local config files.`);
   }
 }
 
@@ -174,13 +181,21 @@ export function checkMergedRoles(choices: Partial<Record<RoleKey, unknown>>, sha
 }
 
 /** What each choice means, in the words of the init summary. Printed after the writes, and for a choice that changed nothing too. */
-export function roleSummaryLines(choices: Partial<Record<RoleKey, unknown>>): string[] {
+export function roleSummaryLines(choices: Partial<Record<RoleKey, unknown>>, roles: RoleMap = {}): string[] {
   const lines: string[] = [];
   const conductor = choices["roles.conductor"], planner = choices["roles.planner"], reviewer = choices["roles.reviewer"];
-  if (conductor === NO_CONDUCTOR) lines.push("- Conductor: none. You conduct from ahub console.");
+  const others = (role: EligibleRole) => Object.keys(roles).filter(peer => !isPeer(peer) && roles[peer]!.includes(role)).sort();
+  if (conductor === NO_CONDUCTOR && others("conductor").length) lines.push("- Conductor: no built-in peer selected.");
+  else if (conductor === NO_CONDUCTOR) lines.push("- Conductor: none. You conduct from ahub console.");
   else if (typeof conductor === "string") lines.push(`- Conductor: ${conductor}. It must run interactively; ahub doctor shows who holds each role.`);
   if (Array.isArray(planner)) lines.push(`- Planner: ${planner.join(", ")}.`);
-  if (reviewer === PERSON_REVIEWS) lines.push("- Reviewer: person. No peer holds the reviewer role, so reviews go to you. AREV still reviews submissions; you can override its verdict.");
+  if (reviewer === PERSON_REVIEWS && others("reviewer").length) lines.push("- Reviewer: person. No built-in peer holds the reviewer role. AREV still reviews submissions.");
+  else if (reviewer === PERSON_REVIEWS) lines.push("- Reviewer: person. No peer holds the reviewer role, so reviews go to you. AREV still reviews submissions; you can override its verdict.");
   else if (Array.isArray(reviewer)) lines.push(`- Reviewer: ${reviewer.join(", ")}.`);
+  for (const role of Object.values(ROLE_FLAGS)) {
+    if (choices[roleKeyOf(role)] === undefined) continue;
+    const additional = others(role);
+    if (additional.length) lines.push(`- Other ${role} holders: ${additional.join(", ")}.`);
+  }
   return lines;
 }

@@ -8,6 +8,8 @@ The static ceiling is kept for older readers. Eligibility uses the configured la
 
 `ahub doctor` describes the file candidate. A running hub can retain its previous holders when it refuses a reload. Check `ahub settings reload` for the affected keys before confirming a change.
 
+The role flags in `ahub init` select built-in peers. The summary lists other holders separately. A named instance with its own role list keeps it. An instance that inherits from its kind follows that kind's new roles. If the roster causes automatic planner selection to override a choice, init reports the requested and effective holders before writing.
+
 ## Authority and guidance
 
 - Flow roles remain conductor, planner, implementer, verifier and reviewer. Only the existing `roles` block controls their authority and routing. Catalog roles are bounded guidance selected through `catalog_roles`; they add no tool, capability, permission mode, sandbox reach or routing preference.

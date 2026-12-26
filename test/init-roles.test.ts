@@ -344,3 +344,8 @@ test("#2588 an off-roster planner names the requested and effective holders and 
   expect(p.text(cwd, "config.json")).toBe(shared);
   expect(existsSync(join(cwd, "AGENTS.md"))).toBe(false);
 });
+
+test("#2588 changing a built-in reviewer leaves id-specific role lists alone", () => {
+  const shared = { roles: { "codex-review": ["reviewer"], fixture: ["reviewer"] } };
+  expect(planRoles({ "roles.reviewer": "person" }, shared, {}).map(change => change.peer)).toEqual(["claude"]);
+});
