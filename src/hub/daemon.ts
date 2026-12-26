@@ -33,6 +33,7 @@ import { createFrontendProxyState, createStartupSessionHello, openStartupJournal
 import { bindDaemonExternalStartup, bindDaemonPeerConfig, bindStartupPeerSettings, loadDaemonStartupConfig, startupConfigSources } from "./daemon-startup-config.ts";
 import { createStartupRoles } from "./daemon-startup-roles.ts";
 import { createDaemonStartupMemory } from "./daemon-startup-memory.ts";
+import { startupReconciliation } from "./reconcile-memory-batches.ts";
 import { createStartupResearch } from "./daemon-startup-research.ts";
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
@@ -50,7 +51,8 @@ import { repoGitArgs, repoGitEnv } from "./snapshots.ts";
 import { createReviewMaterialReader, type ReviewReadRequest, type ReviewMaterialBatch } from "./review-material.ts";
 import { readSdlcPr } from "./sdlc.ts";
 import type { ActionMeta } from "@staix/agent-console/contract";
-import { isReviewObserverExcluded, reviewCaptureExcluded } from "./memory-policy.ts";
+import { reviewDecisionRefusal } from "./review-stop.ts";
+import { isReviewObserverExcluded, reviewCaptureExcluded, reviewDecisionInput } from "./memory-policy.ts";
 import { queueBackpressurePolicy } from "./queue-backpressure.ts";
 import { assertNativeProofPorts } from "../adapters/native-proof-ports.ts";
 import { externalInstanceCatalog } from "../adapters/external-metadata.ts";
@@ -108,6 +110,7 @@ import { reviewOutputRoot } from "./arev-retention.ts";
 import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
+import { createJcodeHomeSwitch } from "../adapters/definitions/jcode-home-switch.ts";
 import { jcodeDetachedNotice, refusedHelloProcess } from "../adapters/jcode.ts";
 import { VERSION_REFUSAL, describe, isCompatId } from "../adapters/compat.ts";
 import { type AgentVersionRow } from "../cli/agents.ts";
@@ -265,6 +268,7 @@ import { effectiveMemorySyncIntervalMin, memorySyncView } from "./memory-sync-st
 
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { DEFAULT_WIP_LIMIT } from "./planning.ts";
+import { attestedClaude } from "./control/conductor-session.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
 import { uiAction as runUiAction } from "./control/ui-actions.ts";
 import type { DaemonScope, ModelGrant, ImplementerFailureEntry, GuidanceProbeRequestContext, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
@@ -1249,8 +1253,9 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   const {
     memoryProjectRaw, memoryProject, executionLineageProjectKey, executionLineageCursorKey,
-    memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, syncNow, clearMemorySyncTimers, rescheduleMemorySync,
+    memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, clearMemorySyncTimers,
   } = memoryStartup;
+  const reconciliation = startupReconciliation(memoryStartup, log);
   const memoryProfileStatus = (person = false) => {
     const value = memoryBinding?.status(memoryStore) ?? ({
       state: config.memory.native ? "unavailable" : "disabled", home: memoryHome(), agentMemVersion: AGENT_MEM_VERSION,
@@ -1851,13 +1856,14 @@ export async function startDaemon(opts: DaemonOptions) {
   bus.onAnswer = (peer, text, handed) => {
     const request = handed.find(e => e.kind === "invocation" && e.from === HUB && e.refs?.invocation === e.id);
     if (!request) return false;
+    if (stopping) return true; // swallow late invocation answers without consulting the ledger
     const row = invocations.get(request.id);
     if (!row || row.target !== peer) return true; // not ours to settle, and never a broadcast
     if (row.outcome !== "queued" && row.outcome !== "delivered") return true;
-    void settleAnswer(row, text);
+    invocationRuntime.trackAnswer(cancelled => settleAnswer(row, text, cancelled));
     return true;
   };
-  const settleAnswer = async (row: InvocationRow, text: string): Promise<void> => {
+  const settleAnswer = async (row: InvocationRow, text: string, cancelled: Promise<undefined>): Promise<void> => {
     let refused: string | undefined;
     const withhold = () => finishInvocation(row, refused === undefined ? "withheld" : "refused", refused === undefined ? {} : { reason: `${row.target} declined; the reason was withheld` });
     try {
@@ -1866,8 +1872,11 @@ export async function startDaemon(opts: DaemonOptions) {
       const privateNow = () => !!turns.get(row.target)?.private || contextPii(row.target) || (row.task !== null && (() => { const t = board.get(row.task!); return !!t && tasks.isPii(t); })());
       let clear = !privateNow() && boundedSafe(text); // boundedSafe is the PII-pattern, secret and private-path screen the bounded tools use
       if (clear && tasks.screenOn()) {
-        const verdict = await (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text.slice(0, 20_000)).catch(() => undefined);
-        clear = verdict?.label === "clear" && !privateNow() && boundedSafe(text); // unknown is PII; recheck current privacy after the await
+        const verdict = await Promise.race([
+          (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text.slice(0, 20_000)).catch(() => undefined),
+          cancelled,
+        ]);
+        clear = !stopping && verdict?.label === "clear" && !privateNow() && boundedSafe(text); // unknown is PII; recheck current privacy after the await
       }
       if (!clear) return void withhold();
       if (refused !== undefined) return void finishInvocation(row, "refused", { reason: `${row.target} declined: ${refused}` });
@@ -1949,6 +1958,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const { firstRunnerProbe, runnerRefreshAbort, settleRunner, checkRunner, orphanSweep, firstSpecProbe, startupSpecPending } = boundedChecksRuntime;
   await Promise.race([firstRunnerProbe, new Promise<void>(resolve => { const timer = setTimeout(resolve, STARTUP_RUNNER_WAIT_MS); timer.unref?.(); void firstRunnerProbe.finally(() => clearTimeout(timer)); })]);
   const taskPortsRuntime = createDaemonTaskPorts({
+    omni,
     get accountMembers() { return accountMembers; },
     get accountOf() { return accountOf; },
     get budget() { return budget; },
@@ -2004,6 +2014,12 @@ export async function startDaemon(opts: DaemonOptions) {
   const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: PI_ROUTE_SUCCESS_MS, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
   const routeAdmissionRegistry = createAdapterRouteAdmissionRegistry();
   const tasks: Tasks = new Tasks({
+    reviewSessionAttested: peer => {
+      const adapter = bus.peers.get(peer), session = adapter?.nativeSession;
+      return !!claudeLaunchProof.owner(peer)?.attached && probeSessionGeneration(adapter?.sessionGeneration)
+        && executionText(session, EXECUTION_REFERENCE_LIMITS.id)
+        && attestedClaude({ claudeLaunchProof }, peer, adapter, session) === session;
+    },
     ownerRouteReady: (task, peer) => routeAdmissionRegistry.ownerReady(definitionOf(peer)?.start.daemonPort, bus.peers.get(peer), task),
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
@@ -3699,7 +3715,9 @@ export async function startDaemon(opts: DaemonOptions) {
   const { handoffCatchUp, handoffStateByKey, handoffNotifyOrigin, handoffWatch } = handoffRuntime;
     const conductedMutations = new Set(["hub_task_propose", "hub_task_accept", "hub_task_decline", "hub_task_done", "hub_review", "hub_checkpoint", "hub_remember"]);
   const taskOp = async (...args: Parameters<typeof taskOpBody>): Promise<string> => {
-    const [by, op, input] = args;
+    const [by, op, input, inProcess] = args;
+    if (op === "hub_review_decide" && (inProcess || definitionOf(by)?.transport !== "claude-channel"))
+      throw reviewDecisionRefusal();
     if (readOnlyPeer(by) && !READ_ONLY_HUB_TOOLS.has(op)) throw op === "hub_visual" ? visualOperational("role") : new PreEffectToolRefusal("read-only instance cannot mutate hub state");
     const sourceCurrent = op === "hub_source_read" || op === "hub_evidence_read" ? sourceReadCurrent(by, args[3] ?? false, args[4] ?? false) : undefined;
     const nativeTurn = turns.get(by);
@@ -3855,7 +3873,17 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   const { executionLineageRead, guidanceRead, visualPathPublic, visualPorts, visualPublic, visualRecord, visualTaskPublic, visualView, visualList } = visualRuntime;
     // #1830 S2a: the body lives in src/hub/control/hub-tools.ts; every startDaemon name it reads is a getter on this one object.
+  const homeSwitchAuthority = Symbol("owned home switch");
+  const homeSwitch = createJcodeHomeSwitch({
+    cwd: opts.cwd, stateDir: opts.stateDir, bundle: SERVER_JS, config, bus, launches: jcodeLaunches, stops: requestedPeerStops,
+    unavailable: (peer, setupOnly) => stopping || recoveryActive() || (!setupOnly && !membershipAllowed(peer)),
+    changing: peer => starting.has(peer) || permissionChanges.has(peer) || rosterChanging === peer || turns.has(peer),
+    stopping: () => stopping, updated: () => { if (ready && !stopping) writeStatus(); },
+    publishHome: (effective, local) => configurationRuntime.acceptJcodeHome(effective, local),
+    launch: (peer, options) => startPeer(peer, { mode: "headless", ...options }, homeSwitchAuthority),
+  });
   const daemonScope: DaemonScope = {
+    initJcodeHome: async () => { await homeSwitch.init(true); return homeSwitch.reason; },
     get activeRouting() { return activeRouting; },
     get admit() { return admit; },
     get admitOperational() { return admitOperational; },
@@ -4966,6 +4994,7 @@ export async function startDaemon(opts: DaemonOptions) {
     // #1385: separate metadata, like roleInfo (#295), so the legacy peer row keeps its shape.
     const peerVersions = Object.fromEntries(peerIds.map(id => [id, ahubStatus(bus.peers.get(id), toolsByPeer.get(id))] as const).filter(([, row]) => Object.keys(row).length));
     const view = {
+    ...(homeSwitch.reason ? { jcodeHomeReason: homeSwitch.reason } : {}),
     ...(deliveryFailures ? { deliveryFailures } : {}),
     ...runtimeModelProjection(),
     ...(queueBackpressure ? { queueBackpressure } : {}),
@@ -5043,6 +5072,7 @@ export async function startDaemon(opts: DaemonOptions) {
     reviewFallback: { required: config.review.pool !== undefined, sameFamily: config.review.same_family ?? "fallback" },
     ...(pendingPermissionDefaults.size ? { permissionDefaults: [...pendingPermissionDefaults].map(([peer, source]) => ({ peer, mode: "never-ask", source })) } : {}),
     ...(modelRuntime.modelRelay ? { models: modelRuntime.modelRelay.status() } : {}),
+    ...(omni.managed ? { serving: omni.managedStatus() } : {}),
     ...(boundedChecksRuntime.orphanChecks && { isolatedChecks: { pending: checkPending.size, orphans: boundedChecksRuntime.orphanChecks, unknownReceipts: checkRunner.unknownReceipts ?? [], maintenanceUnavailable: checkRunner.maintenanceUnavailable === true } }),
     taskCapabilities: peerCapabilities(),
     tasks: board.counts(),
@@ -5100,6 +5130,7 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // #2004 part 1: AREV owns the review of a head. `done` files it, the next pass retries what could not run, and the record that lands is the verdict.
   const arevReviewer = opts.arevReview ? new ArevReviewer({
+    decisionAvailable: task => tasks.reviewDecisionAvailable(task),
     tasks: () => board.list("in_review"),
     get: id => board.get(id),
     root: task => executionRoot(task.owner ?? ""),
@@ -5586,7 +5617,7 @@ export async function startDaemon(opts: DaemonOptions) {
     if (stopping) return Promise.resolve({ ok: false, error: "hub is stopping" });
     if (!membershipAllowed(peer)) return Promise.resolve({ ok: false, error: `${peer} is off roster; a person can add it with ahub roster add ${peer}` });
     if (rosterChanging === peer) return Promise.resolve({ ok: false, error: `${peer} roster change is in progress` });
-    if (requestedPeerStops.has(peer)) return Promise.resolve({ ok: false, error: "peer stop is in progress; wait for ahub status to show offline before starting it" });
+    if (requestedPeerStops.has(peer) && replacementAuthority !== homeSwitchAuthority) return Promise.resolve({ ok: false, error: "peer stop is in progress; wait for ahub status to show offline before starting it" });
     const exclusiveStartRefusal = definitionOf(peer)?.start.exclusiveStartRefusal;
     if (exclusiveStartRefusal && starting.has(peer)) return Promise.resolve({ ok: false, error: exclusiveStartRefusal });
     const joined = starting.get(peer);
@@ -5968,8 +5999,9 @@ export async function startDaemon(opts: DaemonOptions) {
       return { ok: true, mode: "tui", ...(tui.adopted ? { adopted: true } : { launch: tui.launch }) };
     }
     if (adapter?.start.daemonPort === "owned-acp") {
-      return startOwnedAcp(adapter, peer, args, executionCwd, startCurrent,
+      const launch = () => startOwnedAcp(adapter, peer, args, executionCwd, startCurrent,
         () => ({ tui: startMode(peer) === "tui", afterCrash: crashReported }));
+      return declarations[peer] || recoveryActive() ? launch() : homeSwitch.firstStart(launch, args);
     }
     if (adapter?.start.acpCommand) {
       return startBuiltinAcp(adapter, peer, args, executionCwd, startCurrent);
@@ -6184,6 +6216,9 @@ export async function startDaemon(opts: DaemonOptions) {
         relay: { url: modelRelay.url, token: modelRelay.token, models: modelRelay.models.map((id) => ({ id, contextWindow: id.startsWith("mlx/") ? Math.min(routing.pi.mlx_max_context_tokens, config.mlx.provider === "ollama" ? (config.mlx.contextWindow ?? 8192) : routing.pi.mlx_max_context_tokens) : routing.pi.dgx_max_context_tokens, maxTokens: id === "hub/auto" ? (config.mlx.enabled === false ? 8192 : Math.min(config.mlx.maxTokens ?? 2048, 8192)) : id.startsWith("mlx/") ? (config.mlx.maxTokens ?? 2048) : 8192 })) },
         tools: piTools,
         executeTool: async (name, raw, callId, sessionId, signal, context) => {
+          // Refuse before Pi hashes the arguments, records a receipt, or asks to display the command.
+          if (name === "hub_review_decide" || name === "bash" && reviewDecisionInput(name, JSON.stringify(raw ?? {})))
+            return "error: " + reviewDecisionRefusal().message;
           const reviewToolTurn = reviewObserverHeld(peer) || pi.budgetEnvelopes.some(isReviewObserverExcluded) || bus.lastDeliveredTo(peer).some(isReviewObserverExcluded);
           if (MEMORY_READ_TOOLS.has(name)) validateMemoryRead(name, raw as Record<string, unknown>);
           if (signal?.aborted) return "error: turn cancelled before tool effects";
@@ -6598,6 +6633,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get event() { return event; },
     get HUB_TOOL_TITLES() { return HUB_TOOL_TITLES; },
     get jcodeDetached() { return jcodeDetached; },
+    retainFailedJcode: homeSwitch.retain,
     get jcodeHomeRefusal() { return jcodeHomeRefusal; },
     get jcodeLaunches() { return jcodeLaunches; },
     get jcodeRefusedHello() { return jcodeRefusedHello; },
@@ -7020,6 +7056,7 @@ export async function startDaemon(opts: DaemonOptions) {
   });
 
   const configurationRuntime = createDaemonConfiguration({
+    onJcodeHomeReload: homeSwitch.onReload,
     get acceptedSources() { return acceptedSources; },
     set acceptedSources(value: ConfigSources) { acceptedSources = value; },
     get actionBudgets() { return actionBudgets; },
@@ -7065,7 +7102,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get reloadConfirmation() { return reloadConfirmation; },
     set reloadConfirmation(value: { token: string; fingerprint: string; revision: number; keys: string[]; } | undefined) { reloadConfirmation = value; },
     get repo() { return repo; },
-    get rescheduleMemorySync() { return rescheduleMemorySync; },
+    get rescheduleMemorySync() { return reconciliation.reschedule; },
     get rescheduleSchedules() { return rescheduleSchedules; },
     get rescheduleSweep() { return rescheduleSweep; },
     get resolvedProfile() { return resolvedProfile; },
@@ -7959,6 +7996,8 @@ export async function startDaemon(opts: DaemonOptions) {
 
 
   const stopRuntime = createDaemonStop({
+    completionStore, invocations, usageRollup,
+    proposalStore: supervisionRuntime.proposalStore, questionStore: taskPortsRuntime.questionStore,
     get arevReviewer() { return arevReviewer; },
     get arevTimer() { return arevTimer; },
     get board() { return board; },
@@ -8018,7 +8057,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get stopConfigWatch() { return stopConfigWatch; },
     get stopMergeReadbackSchedule() { return stopMergeReadbackSchedule; },
     get stopping() { return stopping; },
-    set stopping(value: boolean) { stopping = value; },
+    set stopping(value: boolean) { stopping = value; if (value) reconciliation.stop(); },
     get sweepTimer() { return sweepTimer; },
     get syncStop() { return syncStop; },
     get tasks() { return tasks; },
@@ -8092,7 +8131,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // #1780 T1: the per-project MCP socket. A refusal (a group-accessible directory, a stale or live socket, a path too long) is logged with its fix and the hub runs without the endpoint.
   if (opts.mcpHome) {
     const started = await startMcpEndpoint({ home: opts.mcpHome, projectId, token, log, exclusiveOwner: opts.controlPort !== 0,
-      ...(opts.mcpServe ? { serve: openMcpSession, channelEvidence: opts.mcpChannelEvidence ?? (hello => claudeRelayParentEvidence(hello.pid, hello.ppid)) } : {}),
+      ...(opts.mcpServe ? { serve: openMcpSession, channelEvidence: opts.mcpChannelEvidence ?? (hello => claudeRelayParentEvidence(hello.pid, hello.ppid, undefined, log)) } : {}),
       accountLabel: (home, peer) => { const label = labelForHome(home, definitionOf(peer)?.budget?.account ?? declarations[peer]?.kind ?? peer, config.accounts); return label === DEFAULT_ACCOUNT_LABEL ? undefined : label; } });
     if (started.ok) mcpEndpoint = started.endpoint; else log(`mcp endpoint unavailable: ${started.refusal}`);
   }
@@ -8136,9 +8175,7 @@ export async function startDaemon(opts: DaemonOptions) {
   }
   startupCleanup.push(stopConfigWatch);
   startupTimings.mark("post_ready_watch");
-  // #258: approvals whose settle entry a crash cut off are settled now (decisions, contracts and fails reach long-term).
-  try { const settled = tasks.reconcileMemory(); if (settled) log(`hub memory: settled ${settled} approved task${settled === 1 ? "" : "s"} a stop had left unsettled`); }
-  catch (e) { log(`hub memory reconciliation failed: ${(e as Error).message}`); }
+  const firstPage = reconciliation.start(tasks);
   startupTimings.mark("post_ready_reconcile");
   if (memoryStore) {
     // #258: which long-term tasks are open, and who holds them, after this machine's last sync.
@@ -8147,10 +8184,9 @@ export async function startDaemon(opts: DaemonOptions) {
     startupTimings.mark("post_ready_goals");
     renewAllLeases();
     const leases = setInterval(renewAllLeases, 10 * 60_000); leases.unref?.(); intervals.push(leases);
-    rescheduleMemorySync(true);
   }
   startupTimings.mark("post_ready_leases");
-  opts.memorySyncTrigger?.(syncNow);
+  opts.memorySyncTrigger?.(reconciliation.syncNow);
   if (crashed) {
     // This run owns the record now, so its clean stop removes it even if no peer attaches to rewrite it.
     try { if (readSessions(opts.stateDir)?.instanceId === crashed.instanceId) writeSessions(opts.stateDir, { ...crashed, instanceId, at: Date.now() }); } catch (error) { log(`session record not adopted: ${(error as Error).message}`); }
@@ -8167,11 +8203,25 @@ export async function startDaemon(opts: DaemonOptions) {
   // #843 AC3: at hub start, after the roster and the control socket exist; never awaited, so a slow probe delays no start.
   startupTimings.mark("post_ready_pi");
   void sweepAgentDrift();
+  // An upgrade starts its replacement daemon under a recovery hold. Wait for release before provisioning.
+  if (config.roster.jcode === true) {
+    if (!recoveryActive()) void homeSwitch.init();
+    else {
+      const afterRecovery = setInterval(() => {
+        if (recoveryActive()) return;
+        clearInterval(afterRecovery);
+        void homeSwitch.init();
+      }, 1000);
+      afterRecovery.unref(); intervals.push(afterRecovery);
+    }
+  }
   startupTimings.mark("post_ready_drift");
   // #515b: the loopback ports of the two egress proxies, for a host-only test that connects to the proxy this daemon actually started. Ports only: no list, no authority.
   startupTimings.mark("post_ready");
   log(startupTimings.finish());
-  return { bus, token, port: server.port as number, egressPorts: () => ({ bash: egress?.port, web: webEgress?.port }), bandEvaluations: () => bandEvaluations, sdlcFileReads: () => sdlcFileReads, stop, stopped: new Promise<void>((r) => (stopRuntime.onStop = r)) };
+  const daemon = { bus, token, port: server.port as number, egressPorts: () => ({ bash: egress?.port, web: webEgress?.port }), bandEvaluations: () => bandEvaluations, sdlcFileReads: () => sdlcFileReads, stop, stopped: new Promise<void>((r) => (stopRuntime.onStop = r)) };
+  if (memoryStore) await firstPage;
+  return daemon;
   } finally {
     if (!ready) for (const cleanup of startupCleanup.reverse()) { try { await cleanup(); } catch { /* preserve startup error */ } }
   }

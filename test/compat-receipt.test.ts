@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
+import { COMPAT } from "../src/adapters/compat.ts";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -398,4 +399,183 @@ test("#2466 after a failed install a leg of an id with no producer keeps produce
     expect(runnable.length).toBeGreaterThan(0);
     for (const leg of runnable) expect(summary.legs.find(row => row.id === leg.id)?.cause).toBe(expected);
   }
+});
+
+test("#2466 a reference-only version cannot act as a verified control", async () => {
+  const f = fixture();
+  const summary = await runCompatReceipt({ id: "claude-channel", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, scanRoot: async () => false,
+    proofs: async context => Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail", cause: "proof-failed" }])),
+  });
+  expect(summary).toMatchObject({ control: "control-unavailable", outcome: "fail", eligible: false });
+  expect(f.contexts).toHaveLength(1);
+});
+
+for (const expected of ["both", "candidate-only", "control-unavailable"]) test(`#2466 T3 ${expected} repeats only the failed group in a fresh home`, async () => {
+  const f = fixture(), groups: string[] = [];
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, entry: groupedEntry(), scanRoot: async () => false,
+    proofs: async context => {
+      groups.push(context.group!);
+      const candidate = context.version === version;
+      if (!candidate && expected === "control-unavailable") throw new ReceiptError("timeout");
+      const results: ProofResults = {};
+      for (const leg of context.entry.legs) results[leg.id] = leg.id === "write-deny" && (candidate || expected === "both")
+        ? { status: "fail", cause: "proof-failed" } : { status: "pass", cause: "ok" };
+      return results;
+    },
+  });
+  expect(groups).toEqual(["write", "wrapper", "write"]);
+  expect(f.contexts[0]!.home).not.toBe(f.contexts[1]!.home);
+  expect(f.contexts[1]!.version).toBe(COMPAT["claude-implementer"].verified.at(-1)!);
+  expect(summary).toMatchObject({ control: expected, eligible: false, outcome: "fail", version });
+  expect(output(summary, f.out).markdown).toContain(expected);
+});
+
+test("#2466 T3 an exhausted deadline keeps the failed candidate and starts no control", async () => {
+  const f = fixture();
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, entry: groupedEntry(), limits: { totalMs: 1000, groupMs: 1000 },
+    proofs: async context => { await stall(context.signal); return {}; }, scanRoot: async () => false,
+  });
+  expect(f.contexts).toHaveLength(1);
+  expect(summary).toMatchObject({ control: "control-unavailable", eligible: false, outcome: "fail", version });
+  expect(output(summary, f.out).json).toMatchObject({ control: "control-unavailable" });
+});
+
+test("#2466 a timed-out candidate install never starts a comparison", async () => {
+  const f = fixture(), installs: string[] = [];
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, entry: groupedEntry(),
+    install: async context => { installs.push(context.version); throw new ReceiptError("timeout"); },
+  });
+  expect(installs).toEqual([version]);
+  expect(summary.installation).toMatchObject({ status: "fail", cause: "timeout" });
+  expect(summary.legs.every(leg => leg.cause === "timeout")).toBe(true);
+  expect(output(summary, f.out).json).not.toHaveProperty("control");
+});
+
+for (const fault of ["candidate cleanup", "control cleanup", "control install", "same version"]) {
+  test(`#2466 ${fault} cannot provide a comparison even with a failed proof`, async () => {
+    const f = fixture(), id = "claude-implementer", verified = COMPAT[id].verified.at(-1)!;
+    const selected = fault === "same version" ? verified : version;
+    const installs: string[] = [], proofs: string[] = [];
+    const summary = await runCompatReceipt({ id, version: selected, out: f.out, disposableRunner: true, control: true }, {
+      ...f.ports, entry: groupedEntry(),
+      install: async (...args) => {
+        installs.push(args[0].version);
+        // The failed install can give every prevented leg the same cause as a real proof failure.
+        if (installs.length === 2 && fault === "control install") throw new ReceiptError("proof-failed");
+        return f.ports.install!(...args);
+      },
+      scanRoot: async () => fault === (installs.length === 1 ? "candidate cleanup" : "control cleanup"),
+      proofs: async context => {
+        proofs.push(context.version);
+        return Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail", cause: "proof-failed" }]));
+      },
+    });
+    expect(installs).toEqual(fault.startsWith("control") ? [selected, verified] : [selected]);
+    expect(proofs).toEqual(fault === "control cleanup" ? [selected, selected, verified, verified] : [selected, selected]);
+    expect(summary).toMatchObject({ version: selected, control: "control-unavailable", outcome: "fail",
+      eligible: false, ownedStopConfirmed: fault !== "candidate cleanup" });
+    expect(output(summary, f.out).json.control).toBe("control-unavailable");
+  });
+}
+
+test("#2466 a control finishing at the remaining deadline cannot classify the failure", async () => {
+  const f = fixture(), totalMs = 10_000;
+  const clock = spyOn(performance, "now").mockReturnValue(0);
+  try {
+    const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control: true }, {
+      ...f.ports, entry: groupedEntry(), limits: { ...f.ports.limits, totalMs },
+      proofs: async context => Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail", cause: "proof-failed" }])),
+      scanRoot: async () => {
+        // The candidate used part of the total. The control uses exactly the rest during teardown.
+        clock.mockReturnValue(f.contexts.length === 1 ? 1000 : totalMs);
+        return false;
+      },
+    });
+    expect(f.contexts.map(context => context.limits.totalMs)).toEqual([totalMs, totalMs - 1000]);
+    expect(summary).toMatchObject({ elapsedMs: totalMs, control: "control-unavailable", outcome: "fail", eligible: false });
+  } finally { clock.mockRestore(); }
+});
+
+test("#2466 only an enabled comparison of a proof failure starts a control", async () => {
+  for (const control of [false, true]) {
+    const f = fixture();
+    const cause = control ? "input" : "proof-failed";
+    const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control }, {
+      ...f.ports, entry: groupedEntry(), scanRoot: async () => false,
+      proofs: async context => Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail", cause }])),
+    });
+    expect(f.contexts).toHaveLength(1);
+    expect(summary.legs.every(leg => leg.status === "fail" && leg.cause === cause)).toBe(true);
+    expect(summary).not.toHaveProperty("control");
+  }
+});
+
+test("#2466 a partial control cannot classify two failed legs from one passing result", async () => {
+  const f = fixture(), entry = groupedEntry(), compared: string[] = [];
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, entry,
+    scanRoot: async () => {
+      // Simulate a lost leg in control selection after the candidate results are complete.
+      entry.legs = entry.legs.filter(leg => leg.id !== "write-deny");
+      return false;
+    },
+    proofs: async context => {
+      const results: ProofResults = {};
+      for (const leg of context.entry.legs) {
+        if (context.version !== version) compared.push(leg.id);
+        results[leg.id] = context.version === version && context.group === "write"
+          ? { status: "fail", cause: "proof-failed" } : { status: "pass", cause: "ok" };
+      }
+      return results;
+    },
+  });
+  expect(summary.legs.filter(leg => leg.status === "fail").map(leg => leg.id)).toEqual(["write-allow", "write-deny"]);
+  expect(compared).toEqual(["write-allow"]);
+  expect(summary).toMatchObject({ control: "control-unavailable", eligible: false });
+});
+
+for (const scenario of ["control passes", "same prompt", "mixed failures", "control timeout"]) {
+  test(`#2466 review Kimi organization prompt: ${scenario}`, async () => {
+    const f = fixture(), id = "kimi-review", candidate = "2.11.0";
+    const summary = await runCompatReceipt({ id, version: candidate, out: f.out, disposableRunner: true, control: true }, {
+      ...f.ports, entry: undefined,
+      proofs: async context => {
+        const results: ProofResults = {};
+        for (const { id } of context.entry.legs) results[id] = { status: "pass", cause: "ok" };
+        if (context.version === candidate || scenario === "same prompt" || scenario === "mixed failures")
+          results["native-tool-loop"] = { status: "fail", cause: "organization-prompt" };
+        if (context.version === candidate && scenario === "mixed failures")
+          results.inventory = { status: "fail", cause: "proof-failed" };
+        if (context.version !== candidate && scenario === "control timeout")
+          results["native-tool-loop"] = { status: "fail", cause: "timeout" };
+        return results;
+      },
+    });
+    expect(f.contexts.map(context => context.version)).toEqual([candidate, COMPAT[id].verified.at(-1)!]);
+    const control = scenario === "control passes" ? "candidate-only" : scenario === "control timeout" ? "control-unavailable" : "both";
+    expect(summary).toMatchObject({ outcome: "fail", eligible: false, control, version: candidate });
+    const failures = summary.legs.filter(leg => leg.status === "fail").map(leg => [leg.id, leg.cause]);
+    expect(failures).toEqual([...(scenario === "mixed failures" ? [["inventory", "proof-failed"]] : []), ["native-tool-loop", "organization-prompt"]]);
+    expect(output(summary, f.out).markdown).toContain("Control: " + control);
+  });
+}
+
+test("#2466 review Jcode telemetry still needs source review on the verified control", async () => {
+  const f = fixture();
+  const summary = await runCompatReceipt({ id: "jcode", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, entry: undefined,
+    proofs: async context => {
+      const results: ProofResults = {};
+      for (const { id } of context.entry.legs) results[id] = { status: "pass", cause: "ok" };
+      results.telemetry = context.version === version ? { status: "fail", cause: "proof-failed" }
+        : { status: "not-run", cause: "source-review-required" };
+      return results;
+    },
+  });
+  expect(f.contexts.map(context => context.version)).toEqual([version, COMPAT.jcode.verified.at(-1)!]);
+  expect(summary).toMatchObject({ outcome: "fail", eligible: false, control: "control-unavailable" });
 });

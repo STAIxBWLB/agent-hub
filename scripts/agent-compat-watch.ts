@@ -6,7 +6,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type CompatPolicy } from "../src/adapters/compat.ts";
 import { piInstallReport } from "../src/cli/agents.ts";
-import { MAX_COMPAT_IDS } from "./compat-publish.ts";
+import { CompatDispatchError, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
 import { ownership } from "./compat-publish-run.ts";
 
 export type WatchSource = { kind: "npm"; pkg: string } | { kind: "github"; repo: string } | { kind: "none" };
@@ -184,7 +184,7 @@ export async function watch(fetchImpl: FetchLike = fetch, now = new Date(), heal
   return { code: 3, report, ahead, verified };
 }
 
-export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch): Promise<number> {
+export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch, pair?: { id: string; version: string }): Promise<number> {
   try {
     const options: Record<string, string> = {};
     let json = false;
@@ -194,22 +194,30 @@ export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch):
       if (!["--report", "--output", "--github-output"].includes(arg) || options[arg] !== undefined || !args[index + 1]) throw Error("arguments");
       options[arg] = args[++index]!;
     }
-    const repo = process.env.GITHUB_REPOSITORY, health = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? await publisherHealth(repo, fetchImpl, process.env.GITHUB_TOKEN) : undefined;
-    const verdict = await watch(fetchImpl, new Date(), health);
     const manifest = JSON.parse(readFileSync(new URL("./compat-receipts/manifest.json", import.meta.url), "utf8"));
-    // A hosted watch has no person's PATH Pi to check. Keep the credential-bearing step data-only.
-    const pi = piInstallReport(!options["--github-output"]);
-    const report = [verdict.report, `Pi install: ${pi.detail}`, pi.command].filter(Boolean).join("\n\n");
+    const selected = pair && dispatchCandidate(pair.id, pair.version, manifest.entries);
+    let verdict: WatchVerdict, report: string;
+    if (selected) {
+      if (!isCompatId(selected.id)) throw Error("unknown id");
+      report = "Single receipt only. Publication disabled.";
+      verdict = { code: 0, report, ahead: [{ id: selected.id, version: selected.version }], verified: [] };
+    } else {
+      const repo = process.env.GITHUB_REPOSITORY, health = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? await publisherHealth(repo, fetchImpl, process.env.GITHUB_TOKEN) : undefined;
+      verdict = await watch(fetchImpl, new Date(), health);
+      // A hosted watch has no person's PATH Pi to check. Keep the credential-bearing step data-only.
+      const pi = piInstallReport(!options["--github-output"]);
+      report = [verdict.report, `Pi install: ${pi.detail}`, pi.command].filter(Boolean).join("\n\n");
+    }
     const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, report, matrix };
     if (options["--report"]) writeFileSync(options["--report"], `${report}\n`);
     if (options["--output"]) writeFileSync(options["--output"], `${JSON.stringify(result)}\n`);
     if (options["--github-output"]) appendFileSync(options["--github-output"], `ahead=${verdict.code === 3}\nahead_json=${JSON.stringify(verdict.ahead)}\nverified_json=${JSON.stringify(verdict.verified)}\nmatrix=${JSON.stringify(matrix)}\nhas_runners=${matrix.include.length > 0}\n`);
     console.log(json ? JSON.stringify(result) : report);
     return options["--github-output"] ? 0 : verdict.code;
-  } catch {
-    console.error("agent-compat: watcher input or output unavailable; next: inspect arguments, trusted manifest and runner filesystem before retrying.");
+  } catch (error) {
+    console.error(error instanceof CompatDispatchError ? error.message : "agent-compat: watcher input or output unavailable; next: inspect arguments, trusted manifest and runner filesystem before retrying.");
     return 1;
   }
 }
 
-if (import.meta.main) process.exitCode = await runWatchCli(process.argv.slice(2));
+if (import.meta.main) process.exitCode = await runWatchCli(process.argv.slice(2), fetch, { id: process.env.COMPAT_ID ?? "", version: process.env.COMPAT_VERSION ?? "" });

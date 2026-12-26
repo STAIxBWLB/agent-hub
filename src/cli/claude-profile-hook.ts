@@ -10,6 +10,7 @@ import type { ClaudeHome } from "./claude-homes.ts";
 import { isRecord as object } from "../primitives.ts";
 
 export interface ClaudeProfileHookOptions { script?: string; runtime?: string; instruction?: boolean }
+export interface ClaudeHookInspection extends ClaudeProfileHookOptions { coordinator?: { root: string; runtime: string } }
 export interface ClaudeProfileHookCheck { state: "installed" | "missing" | "refused"; reason: string; outdated?: true }
 interface ClaudeProfileHookInstall extends ClaudeProfileHookCheck { changed: boolean }
 const MAX_SETTINGS_BYTES = 1024 * 1024;
@@ -37,16 +38,18 @@ function profileCommand(runtime: string, script: string): string {
   return `${PROFILE_GUARD}${profileInvocation(runtime, script)}${PROFILE_GUARD_END}`;
 }
 
-function hookEntry(options: ClaudeProfileHookOptions): Record<string, unknown> {
-  if (isCompiledCli) return { matcher: "*", hooks: [{ type: "command", command: `${PROFILE_GUARD}${shellQuote(process.execPath)} __claude-profile-hook${PROFILE_GUARD_END}`, timeout: 5 }] };
-  const script = options.script ?? join(stablePackageRoot(join(import.meta.dir, "../..")), "src/cli/claude-profile-hook.ts"), runtime = options.runtime ?? stableBunRuntime();
+function hookEntry(options: ClaudeHookInspection): Record<string, unknown> {
+  if (isCompiledCli && !options.coordinator) return { matcher: "*", hooks: [{ type: "command", command: `${PROFILE_GUARD}${shellQuote(process.execPath)} __claude-profile-hook${PROFILE_GUARD_END}`, timeout: 5 }] };
+  const script = options.script ?? join(options.coordinator?.root ?? stablePackageRoot(join(import.meta.dir, "../..")), "src/cli/claude-profile-hook.ts");
+  const runtime = options.coordinator?.runtime ?? options.runtime ?? stableBunRuntime();
   if (!validPath(script) || !validPath(runtime)) throw new Error("invalid profile hook command");
   return { matcher: "*", hooks: [{ type: "command", command: profileCommand(runtime, script), timeout: 5 }] };
 }
 
-function instructionEntry(options: ClaudeProfileHookOptions): Record<string, unknown> {
-  if (isCompiledCli) return { hooks: [{ type: "command", command: `${shellQuote(process.execPath)} __claude-instruction-hook`, timeout: 5 }] };
-  const script = join(stablePackageRoot(join(import.meta.dir, "../..")), "src/cli/main.js"), runtime = options.runtime ?? stableBunRuntime();
+function instructionEntry(options: ClaudeHookInspection): Record<string, unknown> {
+  if (isCompiledCli && !options.coordinator) return { hooks: [{ type: "command", command: `${shellQuote(process.execPath)} __claude-instruction-hook`, timeout: 5 }] };
+  const script = join(options.coordinator?.root ?? stablePackageRoot(join(import.meta.dir, "../..")), "src/cli/main.js");
+  const runtime = options.coordinator?.runtime ?? options.runtime ?? stableBunRuntime();
   if (!validPath(script) || !validPath(runtime)) throw new Error("invalid instruction hook command");
   return { hooks: [{ type: "command", command: `${shellQuote(runtime)} ${shellQuote(script)} instruction-hook`, timeout: 5 }] };
 }
@@ -111,7 +114,7 @@ function settingsSource(file: string): { value: Record<string, unknown>; text?: 
 }
 
 /** A shared read-only plan keeps inspection and installation's refusal rules identical. */
-function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptions): HookPlan {
+function planClaudeProfileHook(home: ClaudeHome, options: ClaudeHookInspection): HookPlan {
   const file = validPath(home.path) ? join(home.path, "settings.json") : "";
   const refuse = (reason: string): HookPlan => ({ file, check: { state: "refused", reason } });
   if (!file || !home.sources.length || home.sources.some(source => !["environment", "default", "recorded-launch"].includes(source))) return refuse("No explicitly selected Claude configuration home is available.");
@@ -144,7 +147,7 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
     });
     if (!first) normalized.push(entry);
     const nextHooks: Record<string, unknown> = { ...hooks, PreToolUse: normalized };
-    let instructionConfigured = true;
+    const missingInstructions: string[] = [];
     if (options.instruction) {
       const entry = instructionEntry(options), expected = (entry.hooks as { command: string }[])[0]!.command;
       for (const event of ["UserPromptSubmit", "Stop"]) {
@@ -153,7 +156,7 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
         const managed = list.map(managedInstructionHook), first = managed.find(candidate => candidate !== undefined);
         const count = managed.filter(candidate => candidate !== undefined).length;
         const current = count === 1 && first?.hook.command === expected && hookPathPresent(first.runtime) && hookPathPresent(first.script);
-        if (!current) instructionConfigured = false;
+        if (!current) missingInstructions.push(`${event} (${count === 0 ? "missing" : count > 1 ? "duplicate" : "stale"})`);
         const rewritten = list.flatMap((candidate, index) => {
           const owned = managed[index];
           if (!owned) return [candidate];
@@ -163,6 +166,7 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
         nextHooks[event] = rewritten;
       }
     }
+    const instructionConfigured = missingInstructions.length === 0;
     const next = configured && instructionConfigured ? undefined
       : legacy && instructionConfigured && text !== undefined
         ? replaceJsonValue(text, ["hooks", "PreToolUse", managed.indexOf(first), "hooks", 0, "command"], expectedCommand)
@@ -173,11 +177,12 @@ function planClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptio
     if (stale) reason = "A managed profile hook script or runtime is missing; run ahub setup to refresh the selected home's hook.";
     if (outdated) reason = "The installed project-neutral profile hook is outdated; run ahub setup to add the shell guard.";
     if (configured) reason = "The project-neutral profile hook is configured; this does not prove live permission enforcement.";
+    if (!instructionConfigured) reason += ` Check the instruction hooks for ${missingInstructions.join(" and ")}.`;
     return { file, home: directory, parent, source, next, check: { state: (configured || outdated) && instructionConfigured ? "installed" : "missing", reason, ...(outdated ? { outdated: true as const } : {}) } };
   } catch { return refuse("Claude profile settings could not be safely inspected; no settings were changed."); }
 }
 
-export function checkClaudeProfileHook(home: ClaudeHome, options: ClaudeProfileHookOptions = {}): ClaudeProfileHookCheck {
+export function checkClaudeProfileHook(home: ClaudeHome, options: ClaudeHookInspection = {}): ClaudeProfileHookCheck {
   return planClaudeProfileHook(home, options).check;
 }
 

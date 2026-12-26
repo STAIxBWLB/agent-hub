@@ -1,4 +1,5 @@
 // #1830 S2c: the board-workflow control messages moved out of onMessage. Each function is one case group of the switch, unchanged apart from reading the daemon's names through `scope`.
+import { attestedClaude } from "./conductor-session.ts";
 import { conductorPeer } from "../conductor.ts";
 import { readControl } from "../control-client.ts";
 import { dogfoodLines } from "../dogfood-read.ts";
@@ -177,11 +178,6 @@ export function guidanceProbeMessage(scope: DaemonScope, m: ControlMessage): voi
       return void reply({ ok: false, error: "guidance probe request identity is unavailable; reconnect through the authenticated project connection" });
     let generation: string | number, nativeSession: string | null, owner: PeerAdapter | undefined;
     const claudeChannel = role === "tools" && scope.definitionOf(actor)?.transport === "claude-channel";
-    const attestedClaude = () => {
-      const peer = scope.claudeLaunchProof.owner(actor);
-      return peer === owner && peer
-        ? scope.claudeLaunchProof.attestedSession(actor, peer.managedLaunchId, c.claudeSessionId) : undefined;
-    };
     if (role === "console") {
       generation = requestConnectionId;
       nativeSession = null;
@@ -194,7 +190,7 @@ export function guidanceProbeMessage(scope: DaemonScope, m: ControlMessage): voi
         return void reply({ ok: false, error: claudeChannel
           ? "guidance probe conductor session identity is unavailable; start a new session with ahub claude"
           : "guidance probe conductor session identity is unavailable; reconnect the current native peer session" });
-      if (claudeChannel && attestedClaude() !== peerNativeSession)
+      if (claudeChannel && attestedClaude(scope, actor, owner, c.claudeSessionId) !== peerNativeSession)
         return void reply({ ok: false, error: "guidance probe conductor session is not attested; start a new session with ahub claude" });
       generation = peerGeneration;
       nativeSession = peerNativeSession;
@@ -202,7 +198,7 @@ export function guidanceProbeMessage(scope: DaemonScope, m: ControlMessage): voi
     const current = (): void => {
       if (sock.data !== c || c.closed || sock.readyState !== WebSocket.OPEN || c.role !== role || c.guidanceProbeConnectionId !== requestConnectionId
         || role === "tools" && (c.peer !== actor || scope.bus.peers.get(actor) !== owner || owner!.sessionGeneration !== generation || owner!.nativeSession !== nativeSession
-          || claudeChannel && attestedClaude() !== nativeSession))
+          || claudeChannel && attestedClaude(scope, actor, owner, c.claudeSessionId) !== nativeSession))
         throw new PreEffectToolRefusal("guidance probe request connection or native peer session changed; inspect retained state and reconnect");
       authorityCurrent();
     };

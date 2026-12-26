@@ -133,7 +133,12 @@ export class BusPublish {
 
   /** Who an envelope is queued for: its `to`, or every peer but its sender. */
   audience(env: Envelope): PeerId[] {
-    const known = new Set([...this.host.peers.keys(), ...this.state.queues.keys(), ...(this.host.journal?.list().map((d) => d.peer) ?? [])]);
+    const known = new Set(this.host.peers.keys());
+    // Probe each unresolved name once, keeping the original order and duplicates in the result.
+    for (const id of new Set(env.to)) {
+      if (id === env.from || known.has(id)) continue;
+      if (this.state.queues.has(id) || (this.host.isRostered(id) && this.host.journal?.hasPeer(id))) known.add(id);
+    }
     return (env.to ?? [...this.host.peers.keys()]).filter((id) => id !== env.from && (known.has(id) || !this.host.isRostered(id)) && (env.to !== undefined || this.host.isRostered(id)) && (env.to !== undefined || !remoteId(id)));
   }
 

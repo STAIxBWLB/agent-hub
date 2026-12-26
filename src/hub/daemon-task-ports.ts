@@ -12,7 +12,7 @@ import { startSpecsStatusWorker } from "./specs-status-worker.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { type SandboxNetwork } from "../local/sandbox.ts";
 import { createLiveGuidanceProbeLocalAdapter } from "../adapters/local-probe.ts";
-import { OmniRoute } from "../omniroute/client.ts";
+import type { OmniRoute } from "../omniroute/client.ts";
 import { type Task } from "./board.ts";
 import { type Budget } from "./budget.ts";
 import { type Tasks } from "./tasks.ts";
@@ -32,6 +32,7 @@ interface DaemonTaskPortsScope {
   readonly bus: Bus;
   readonly checkRunner: Pick<ContainerRunner, "available" | "start" | "result" | "consumeOutput" | "cancel" | "sweep" | "stopAll" | "markStale"> & Partial<Pick<ContainerRunner, "unknownReceipts" | "maintenanceUnavailable" | "compactTask">>;
   readonly config: HubConfig;
+  readonly omni: OmniRoute;
   readonly currentExecutionOwner: (peer: string, fresh?: boolean) => { owner: PeerAdapter; cwd: string; socket?: Sock; launchId?: string; generation?: string | number; } | undefined;
   readonly definitionOf: (peer: string) => AdapterDefinition | undefined;
   readonly executionOwners: Map<string, { owner: PeerAdapter; cwd: string; socket?: Sock; launchId?: string; generation?: string | number; }>;
@@ -149,7 +150,7 @@ export function createDaemonTaskPorts(scope: DaemonTaskPortsScope) {
   const liveProbe = probeSha256(liveProbeId) ? {
     id: liveProbeId,
     adapter: createLiveGuidanceProbeLocalAdapter({
-      cwd: scope.opts.cwd, omni: new OmniRoute(scope.config.omniroute), permit: async () => false,
+      cwd: scope.opts.cwd, omni: scope.omni, permit: async () => false,
       current: () => {
         // refusal:by-design operator-knowledge: the operator must choose the npm runtime before starting a live probe
         if (isCompiledCli) throw new PreEffectToolRefusal("the live guidance probe needs the hub source tree; start the hub with the npm build before retrying");

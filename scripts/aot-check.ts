@@ -6,7 +6,7 @@ import { recordProjectRuntime, readProjectRuntime } from "../src/hub/project-run
 import { projectRuntimeFile } from "../src/hub/project-runtime-state.ts";
 import { spawn } from "node:child_process";
 import { text } from "node:stream/consumers";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -581,6 +581,29 @@ esac
   assert.equal(refreshed.plugin, VERSION);
   assert.ok(!refreshed.older.includes("plugin"));
   assert.deepEqual(doctor().map(row => row.level), ["ok"]);
+  // #2566: the installed default is also inspected when another profile is selected.
+  const active = join(home, "selected-profile");
+  mkdirSync(active, { mode: 0o700 });
+  writeFileSync(join(active, "settings.json"), readFileSync(join(profile, "settings.json")), { mode: 0o600 });
+  const snapshot = () => [active, profile].map(dir => {
+    const file = join(dir, "settings.json"), info = statSync(file);
+    return [readdirSync(dir).sort(), statSync(dir).mode, info.mode, info.ino, info.mtimeMs, readFileSync(file, "utf8")];
+  });
+  const before = snapshot();
+  const inspect = (cli: string[]) => {
+    const result = command([...cli, "doctor", "--json"], project, { ...isolated, CLAUDE_CONFIG_DIR: active });
+    const rows: { name: string; level: string; detail: string }[] = JSON.parse(result.out);
+    assert.equal(result.code, rows.some(row => row.level === "fail") ? 1 : 0);
+    assert.deepEqual(snapshot(), before);
+    return rows.filter(row => row.name.startsWith("Claude profile hook:"));
+  };
+  const npmRows = inspect([process.execPath, join(target, "src/cli/main.js")]);
+  assert.equal(npmRows.length, 2);
+  assert.ok(npmRows.every(row => row.level === "ok" && !row.detail.includes("setup")));
+  assert.deepEqual(inspect([executable]), npmRows);
+  renameSync(receipt, receipt + ".missing");
+  try { assert.deepEqual(inspect([executable]).map(row => row.level), ["warn", "warn"]); }
+  finally { renameSync(receipt + ".missing", receipt); }
   assert.deepEqual(readFileSync(log, "utf8").split("\n").filter(line => /^plugin (uninstall|install) /.test(line)),
     ["plugin uninstall agent-hub@agent-hub --scope user", "plugin install agent-hub@agent-hub --scope user"]);
   success("compiled setup undo", call([...setup, "--undo"], noBun));

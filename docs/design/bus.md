@@ -39,6 +39,14 @@ The bus carries bounded messages among peers in one project. Its operational con
 
 ## Message contract
 
+Broadcasts follow connection order and include only rostered local peers other than the sender.
+For explicit recipients the bus keeps input order and duplicates, skips the sender, and retains
+off-roster names for the existing refusal handling. A rostered name qualifies if it is connected,
+has a queue (even an empty one), or appears in this project's delivery history. Only that last
+case needs a lookup. The peer index answers it once per unresolved name, including completed
+deliveries. Damage to a payload does not change membership. Reading a delivery still validates
+its payload ([#2583](https://github.com/STAIxBWLB/agent-hub/issues/2583)).
+
 An envelope binds a sender, kind, priority, trace and hop count to a body and optional recipients, references, and privacy marker. An omitted recipient list means broadcast, while a reply inherits its addressee; malformed recipient input is refused rather than changed into a broadcast. This prevents a typo in a directed message from widening its audience ([#963](https://github.com/STAIxBWLB/agent-hub/issues/963)).
 
 Replies keep the highest hop from the delivery they answer, including when the peer received a condensed digest. The hop cap therefore cannot be reset through a summary or relay ([#546](https://github.com/STAIxBWLB/agent-hub/issues/546)). Message bodies are framed as untrusted peer or hub text, not a new authority source; private envelopes remain private in logs and public views ([#193](https://github.com/STAIxBWLB/agent-hub/issues/193), [#198](https://github.com/STAIxBWLB/agent-hub/issues/198)).
