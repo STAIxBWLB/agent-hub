@@ -60,6 +60,7 @@ export type ProofResults = Record<string, ProofResult>;
 export type ReceiptProofs = (context: ProofContext) => Promise<ProofResults>;
 export interface LegResult extends ProofResult { id: string; requiredForAdmission: boolean; reason: string; nextStep: string }
 export interface ReceiptSummary {
+  control?: import("../compat-publish.ts").ControlOutcome;
   schemaVersion: 1;
   id: CompatId;
   version: string;

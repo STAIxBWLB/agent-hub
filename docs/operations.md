@@ -4646,6 +4646,35 @@ JSON directly; matrix construction never parses report prose. At most sixteen ID
 publish scripts reads it) are considered, with two hosted jobs at once. An unspecified manifest OS stays
 not-run rather than receiving an invented native-platform proof.
 
+For one receipt, set both manual inputs, for example `id=pi` and
+`version=1.11.0`. The workflow checks the manifest id, supported runner and
+exact version before installation. A partial or invalid pair stops the run.
+This mode accepts a verified version, runs only that receipt and skips all
+preparation, publication and tracker jobs even with `dry: false`.
+Read the job summary for the receipt verdict (`pass`, `fail` or `not-run`).
+The job can succeed with any of these verdicts. Use only public values for the
+id and version. Actions can log the step environment before validation.
+
+In an ordinary run, a failed proof (including Kimi's `organization-prompt`)
+or timeout triggers one comparison of the failed groups with the newest
+verified version for that id. The comparison runs in a fresh home within the
+time left in the receipt deadline. Read the receipt or the #888 row for the
+result (#2466).
+
+- `candidate-only` means the failing legs passed on the verified version. Check for a CLI change.
+- `both` means a failing leg also failed on the verified version. Check the harness first.
+- `control-unavailable` means there was no usable comparison, including a timeout, a failed control install or an unconfirmed stop.
+
+Jcode 1.5.0 requires source review even when its telemetry check finds no
+unexpected files. That control reports `not-run` for telemetry. If telemetry
+alone failed on the candidate, the result is `control-unavailable` in this
+case. Complete the source review before relying on the telemetry evidence.
+
+The comparison never changes candidate eligibility. On a failed publication
+the tracker reports the failure from the validated watch report when the base
+check permits it. The job still fails. Updating an existing tracker also
+restores a missing `agent-compat` label without replacing other labels.
+
 The candidate matrix has only `contents: read`, no supplied secrets, checkout
 credentials disabled and a 20-minute job bound. It runs the disposable harness and
 uploads JSON/Markdown even for failed or not-run legs. A separate trusted read-only

@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync }
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { isCompatId } from "../src/adapters/compat.ts";
+import { isControlFailure, isFailedProof, newestControl, type ControlOutcome } from "./compat-publish.ts";
+import { COMPAT, isCompatId, type CompatId } from "../src/adapters/compat.ts";
 import { realPath } from "../src/hub/project.ts";
 import { openReceiptOutput, RECEIPT_OUTPUT_MS } from "./compat-receipts/output.ts";
 import { installCompatArtifact } from "./compat-receipts/install.ts";
@@ -91,6 +92,7 @@ function renderReceipt(summary: ReceiptSummary): string {
     `Procedure: ${summary.procedureReceipt}. Runner: ${summary.runnerOS} ${summary.architecture}.`, "",
     `Artifact: ${summary.artifact ? `${summary.artifact.method}, ${summary.artifact.integrity}` : "not installed"}.`,
     `Outcome: ${summary.outcome}. Policy autoAdmit: ${summary.autoAdmit}; eligible: ${summary.eligible}.`,
+    ...(summary.control ? [`Control: ${summary.control}.`] : []),
     "No real account, API key or model is supplied. A not-run leg is not admission evidence.", "",
     "| Leg | Required | Status | Cause | Next step | Diagnostic |", "| --- | --- | --- | --- | --- | --- |",
     ...summary.legs.map(leg => `| ${leg.id} | ${leg.requiredForAdmission} | ${leg.status} | ${leg.reason} | ${leg.nextStep} | ${diagnosticText(leg.diagnostic)} |`), "",
@@ -101,7 +103,7 @@ function renderReceipt(summary: ReceiptSummary): string {
 }
 
 /** Host/test ports are programmatic only; the CLI never selects code or credentials from configuration. */
-export async function runCompatReceipt(input: { id: string; version: string; out: string; disposableRunner?: boolean }, ports: ReceiptPorts = {}): Promise<ReceiptSummary> {
+export async function runCompatReceipt(input: { id: string; version: string; out: string; disposableRunner?: boolean; control?: boolean }, ports: ReceiptPorts = {}): Promise<ReceiptSummary> {
   if (!isCompatId(input.id) || input.version.length > 64 || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(input.version)) throw new ReceiptError("input");
   const disposableHost = ports.disposable ?? (process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted" ||
     process.platform === "linux" && existsSync("/.dockerenv"));
@@ -112,15 +114,50 @@ export async function runCompatReceipt(input: { id: string; version: string; out
   if (!entry?.legs.length || !entry.legs.some(leg => leg.requiredForAdmission) || new Set(entry.legs.map(leg => leg.id)).size !== entry.legs.length ||
     entry.legs.some(leg => !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(leg.id) || !categories.has(leg.category) || typeof leg.requiredForAdmission !== "boolean")) throw new ReceiptError("input");
   const limits = limitsFor(ports.limits), out = openReceiptOutput(input.out), started = performance.now();
+  try {
+    const candidate = await attempt({ id: input.id, version: input.version }, entry, limits, ports);
+    if (input.control && candidate.installation.status === "pass") {
+      const failed = candidate.legs.filter(isControlFailure);
+      if (failed.length) {
+        const remaining = Math.floor(limits.totalMs - (performance.now() - started));
+        candidate.control = await compareControl(candidate, failed, entry, limits, remaining, ports);
+        candidate.elapsedMs = Math.round(performance.now() - started);
+      }
+    }
+    await out.write(candidate, renderReceipt(candidate));
+    return candidate;
+  } finally { out.close(); }
+}
+
+async function compareControl(candidate: ReceiptSummary, failed: LegResult[], entry: ManifestEntry, limits: ReceiptLimits, remaining: number, ports: ReceiptPorts): Promise<ControlOutcome> {
+  const policy = COMPAT[candidate.id];
+  if ("referenceOnly" in policy && policy.referenceOnly) return "control-unavailable";
+  const version = newestControl(policy.verified);
+  if (!candidate.ownedStopConfirmed || !version || version === candidate.version || remaining <= 0) return "control-unavailable";
+  const selected = proofGroups(candidate.id, entry.legs.map(leg => leg.id))
+    .filter(group => failed.some(leg => group.legs.includes(leg.id))).flatMap(group => group.legs);
+  try {
+    const control = await attempt({ id: candidate.id, version }, { ...entry, legs: entry.legs.filter(leg => selected.includes(leg.id)) },
+      { ...limits, totalMs: remaining, installMs: Math.min(remaining, limits.installMs) }, ports);
+    if (!control.ownedStopConfirmed || control.installation.status !== "pass" || control.elapsedMs >= remaining) return "control-unavailable";
+    const comparable = control.legs.filter(leg => failed.some(original => original.id === leg.id));
+    if (comparable.some(isFailedProof)) return "both";
+    if (comparable.length === failed.length && comparable.every(leg => leg.status === "pass")) return "candidate-only";
+  } catch { /* A control setup failure must leave the candidate intact. */ }
+  return "control-unavailable";
+}
+
+async function attempt(input: { id: CompatId; version: string }, entry: ManifestEntry, limits: ReceiptLimits, ports: ReceiptPorts): Promise<ReceiptSummary> {
+  const started = performance.now();
   let root: string;
   try { root = realPath(mkdtempSync(join(tmpdir(), "ahub-compat-receipt-"))); }
-  catch { out.close(); throw new ReceiptError("input"); }
+  catch { throw new ReceiptError("input"); }
   const home = join(root, "home"), prefix = join(root, "prefix"), cwd = join(root, "project");
   let env: NodeJS.ProcessEnv;
   try {
     for (const folder of [home, prefix, cwd]) mkdirSync(folder, { mode: 0o700 });
     env = isolatedEnvironment(root, home);
-  } catch { rmSync(root, { recursive: true, force: true }); out.close(); throw new ReceiptError("input"); }
+  } catch { rmSync(root, { recursive: true, force: true }); throw new ReceiptError("input"); }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), limits.totalMs);
   const active = new Set<Promise<unknown>>();
@@ -236,7 +273,6 @@ export async function runCompatReceipt(input: { id: string; version: string; out
     installation: { status: installation.status, cause: installation.cause, reason, nextStep, ...(installation.diagnostic ? { diagnostic: installation.diagnostic } : {}) },
     artifact: artifact ? { method: artifact.method, integrity: artifact.integrity } : null, integrity: artifact?.integrity ?? null, autoAdmit, eligible: outcome === "pass" && autoAdmit && ownedStopConfirmed && !survivorDetected,
     outcome, elapsedMs: Math.round(performance.now() - started), legs };
-  try { await out.write(summary, renderReceipt(summary)); } finally { out.close(); }
   if (!ownedStopConfirmed || lifetime.status === "unproven") console.error(`Process cleanup is unproven; next: destroy the disposable runner after inspecting only the retained private workspace ${root}.`);
   return summary;
 }
@@ -247,7 +283,7 @@ if (import.meta.main) {
     console.error("Disposable runner required; next: bun scripts/compat-receipt.ts <id> <version> --out <dir> --disposable-runner on a GitHub-hosted runner or disposable Linux container."); process.exitCode = 2;
   }
   else try {
-    const result = await runCompatReceipt({ id, version, out, disposableRunner: true });
+    const result = await runCompatReceipt({ id, version, out, disposableRunner: true, control: process.env.COMPAT_CONTROL === "true" });
     await new Promise<void>(done => { process.stdout.write(`${JSON.stringify(result)}\n`, () => done()); });
     process.exit({ pass: 0, "not-run": 3, fail: 1 }[result.outcome]);
   }
