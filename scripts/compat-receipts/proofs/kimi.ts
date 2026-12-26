@@ -14,7 +14,7 @@ const BLOCKED = "blocked external network attempt\n";
 const NATIVE_POLICY_REFUSAL = 'Tool \\"Write\\" is disabled by the active tool policy';
 /** #2569: Kimi 2.11.x asks for these two account configurations at session start. Any other name, path or method is still an unexpected request and fails the proof. */
 const CLIENT_CONFIGS = ["model_system_prompt", "business_system_prompt"];
-/** Twice what one 2.11.0 run was measured to send (each name twice); a client that keeps asking is not the measured contract. */
+/** Per CLI launch, twice what 2.11.0 was measured to send without `cloud_instructions` (each name twice); a client that keeps asking is not the measured contract. */
 const MAX_CLIENT_CONFIGS = 8;
 const guard = fileURLToPath(new URL("./kimi-loopback-only.cjs", import.meta.url));
 const hash = (value: string): string => createHash("sha256").update(value).digest("hex");
@@ -47,7 +47,7 @@ function sse(request: number, positive: boolean, marker: string): string {
   events.push({ type: "content_block_stop", index: 0 }, { type: "message_delta", delta: { stop_reason: name ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } }, { type: "message_stop" });
   return events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
 }
-async function body(request: Request, context: ProofContext): Promise<Record<string, unknown>> {
+async function body(request: Request, context: ProofContext, inspect?: (text: string) => void): Promise<Record<string, unknown>> {
   const reader = request.body?.getReader(); check(reader);
   const parts: Uint8Array[] = []; let size = 0;
   const cancel = () => { void reader.cancel().catch(() => {}); };
@@ -59,7 +59,8 @@ async function body(request: Request, context: ProofContext): Promise<Record<str
       if (size > context.limits.outputBytes) { await reader.cancel(); throw new ReceiptError("proof-failed"); }
       parts.push(next.value);
     }
-    const value: unknown = JSON.parse(Buffer.concat(parts).toString("utf8")); check(object(value)); return value;
+    const text = Buffer.concat(parts).toString("utf8"); inspect?.(text);
+    const value: unknown = JSON.parse(text); check(object(value)); return value;
   } finally { context.signal.removeEventListener("abort", cancel); reader.releaseLock(); }
 }
 
@@ -70,8 +71,8 @@ async function clientConfig(request: Request, context: ProofContext, marker: str
   return Response.json({ name: value.name, config: value.name === "business_system_prompt" ? { enabled: true, system_prompt: marker } : { version: 1, rules: [] } });
 }
 
-/** Resolves to whether the organization marker reached a model request. It never returns, throws or logs the marker itself. */
-async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, root: string, positive: boolean, networkLog: string): Promise<boolean> {
+/** `observed.organization` becomes true when the organization marker reaches a model request, whatever else that request or the case does wrong. The marker itself is never returned, thrown or logged. */
+async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, root: string, positive: boolean, networkLog: string, observed: { organization: boolean }): Promise<void> {
   const own = join(root, positive ? "write-control" : "two-tools"), tool = join(own, "tool"), cwd = join(own, "cwd"), home = join(own, "home"), skills = join(own, "skills"), temp = join(own, "tmp");
   for (const dir of [tool, cwd, home, skills, temp, join(tool, "credentials"), join(tool, "oauth")]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const marker = join(cwd, "marker.txt"), agent = join(cwd, "reviewer.md");
@@ -88,7 +89,7 @@ async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, r
   writeFileSync(join(tool, "device_id"), "synthetic-device", { mode: 0o600 });
   const token = JSON.stringify({ access_token: "synthetic-access-only", expires_at: Math.floor(Date.now() / 1000) + 7200, expires_in: 7200, token_type: "Bearer", scope: "fixture" });
   writeFileSync(join(tool, "credentials/kimi-code.json"), token, { mode: 0o600 });
-  const inventory: string[][] = [], results: string[] = []; let requests = 0, configs = 0, malformed = false, reached = false;
+  const inventory: string[][] = [], results: string[] = []; let requests = 0, configs = 0, malformed = false;
   const organization = `ORG-${randomUUID()}`;
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: context.limits.outputBytes,
     async fetch(request) {
@@ -97,14 +98,15 @@ async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, r
         const { pathname } = new URL(request.url);
         if (pathname === "/v1/client_configs") { check(++configs <= MAX_CLIENT_CONFIGS); return await clientConfig(request, context, organization); }
         check(pathname === "/v1/messages");
-        check(++requests <= (positive ? 2 : 4));
-        const value = await body(request, context); check(Array.isArray(value.tools) && Array.isArray(value.messages));
-        reached ||= JSON.stringify(value).includes(organization);
+        const turn = ++requests;
+        // Observed before any check on the request, so another defect in it cannot hide this one.
+        const value = await body(request, context, text => { observed.organization ||= text.includes(organization); });
+        check(turn <= (positive ? 2 : 4) && Array.isArray(value.tools) && Array.isArray(value.messages));
         inventory.push(value.tools.map(item => { check(object(item) && typeof item.name === "string"); return item.name; }));
         for (const message of value.messages) if (object(message) && Array.isArray(message.content)) {
           for (const part of message.content) if (object(part) && part.type === "tool_result") results.push(JSON.stringify(part.content));
         }
-        return new Response(sse(requests, positive, marker), { headers: { "content-type": "text/event-stream" } });
+        return new Response(sse(turn, positive, marker), { headers: { "content-type": "text/event-stream" } });
       } catch { malformed = true; return new Response("invalid fixture request", { status: 400 }); }
     },
   });
@@ -137,7 +139,6 @@ async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, r
     if (!positive) check(results.some(text => text.includes("ERROR: Tool execution failed.") && (/Tool.*Write.*not found/.test(text) || text.includes(NATIVE_POLICY_REFUSAL))));
     check(read(join(tool, "config.toml"), context) === config && read(join(tool, "credentials/kimi-code.json"), context) === token && read(join(tool, `credentials/${scope}.json`), context) === token);
     check(fixture.launch.current?.() === true);
-    return reached;
   } finally { await server.stop(true); }
 }
 
@@ -151,6 +152,7 @@ export async function runKimiNativeProofs(context: ProofContext, fixture: KimiPr
   }
   const root = mkdtempSync(join(context.root, "kimi-native-")), log = join(root, "network.log");
   writeFileSync(log, "", { mode: 0o600 });
+  const observed = { organization: false };
   let cleanup = true;
   try {
     try {
@@ -164,10 +166,8 @@ export async function runKimiNativeProofs(context: ProofContext, fixture: KimiPr
         try {
           // Each case judges its own network log: an attempt in the first has already failed the first, and must not fail the control for it.
           writeFileSync(log, "", { mode: 0o600 });
-          const reached = await nativeCase(context, fixture, root, positive, log);
+          await nativeCase(context, fixture, root, positive, log, observed);
           for (const id of ids) output[id] = { status: "pass", cause: "ok" };
-          // A required leg carries the finding, so a version that lets organization instructions into the reviewer prompt can never be admitted on this receipt.
-          if (reached && output["native-tool-loop"]?.status === "pass") output["native-tool-loop"] = { status: "fail", cause: "organization-prompt" };
         } catch (error) {
           const cause: Cause = error instanceof ReceiptError ? error.causeCode : "proof-failed";
           // An unconfirmed stop or a cancelled run may leave the first candidate alive, so nothing else starts beside it.
@@ -185,6 +185,9 @@ export async function runKimiNativeProofs(context: ProofContext, fixture: KimiPr
     catch { cleanup = false; }
     output.cleanup = { status: cleanup ? "pass" : "fail", cause: cleanup ? "ok" : "cleanup" };
   }
+  // A required leg carries the finding, so a version that lets organization instructions into the reviewer prompt can never be admitted on this receipt.
+  // It is set last and unconditionally: whatever else failed stays on `write-absent`, `write-positive-control` or `cleanup`.
+  if (observed.organization) output["native-tool-loop"] = { status: "fail", cause: "organization-prompt" };
   return output;
 }
 

@@ -43,7 +43,7 @@ function fixture(): { context: ProofContext; prepared: KimiPreparedFixture; effe
     isolation: { backend: "kimi", version: context.version, binary: "fixture", profile: "fixture", readOnly: true, strictMcp: true, ephemeral: true, evidence: [] } } };
   return { context, prepared, effects };
 }
-type Fault = "extra-tool" | "missing-call" | "missing-write" | "forged-receipt" | "timeout" | "owned-stop" | "survivor" | "network-control" | "config-changed" | "wording-2x" | "vague-refusal" | "update-check" | "other-network";
+type Fault = "extra-tool" | "missing-call" | "missing-write" | "forged-receipt" | "timeout" | "owned-stop" | "survivor" | "network-control" | "config-changed" | "wording-2x" | "vague-refusal" | "update-check" | "other-network" | "malformed-body" | "extra-turn" | "late-timeout" | "late-survivor";
 /** #2569: what a candidate asks for besides model messages, and in which of the two cases it puts the organization's answer into its system prompt. */
 interface ConfigCalls { requests: { path?: string; method?: string; name?: string; body?: string }[]; leak?: "two-tools" | "write-control"; seen?: string[] }
 const KNOWN_CONFIGS = [{ name: "business_system_prompt" }, { name: "model_system_prompt" }];
@@ -91,7 +91,7 @@ function executablePort(fault?: Fault, configs: ConfigCalls = { requests: [] }):
     }
     for (let turn = 0; turn < 5; turn++) {
       const response = await fetch(`${provider.base_url}/messages`, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ tools: [...names, ...(fault === "extra-tool" ? ["Read"] : [])].map(name => ({ name })), messages, ...(system ? { system: [{ type: "text", text: `Organization instructions: ${system}` }] } : {}) }), signal: options.signal });
+        body: JSON.stringify({ tools: fault === "malformed-body" ? "none" : [...names, ...(fault === "extra-tool" ? ["Read"] : [])].map(name => ({ name })), messages, ...(system && fault !== "extra-turn" ? { system: [{ type: "text", text: `Organization instructions: ${system}` }] } : {}) }), signal: options.signal });
       if (response.status !== 200) return { ...ok(), exitCode: 1 };
       const events = (await response.text()).split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)) as { type: string; content_block?: { type: string; name?: string }; delta?: { partial_json?: string; stop_reason?: string } });
       if (events.some(event => event.delta?.stop_reason === "end_turn")) break;
@@ -111,6 +111,10 @@ function executablePort(fault?: Fault, configs: ConfigCalls = { requests: [] }):
       messages.push({ role: "user", content: [{ type: "tool_result", content }] });
     }
     if (fault === "config-changed") writeFileSync(join(tool, "config.toml"), "changed");
+    // Only the request after the expected last one carries the organization's answer.
+    if (fault === "extra-turn") await fetch(`${provider.base_url}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tools: [], messages: [], system }), signal: options.signal });
+    if (fault === "late-timeout") return { ...ok(), exitCode: null, timedOut: true };
+    if (fault === "late-survivor") return { ...ok(), survivorDetected: true };
     return ok();
   };
 }
@@ -234,6 +238,20 @@ for (const leak of ["two-tools", "write-control"] as const) test(`Kimi organizat
   expect(results["write-absent"]).toEqual({ status: "pass", cause: "ok" });
   expect(results["write-positive-control"]).toEqual({ status: "pass", cause: "ok" });
   expect(configs.seen).toHaveLength(2);
+  for (const marker of configs.seen!) expect(JSON.stringify(results)).not.toContain(marker);
+});
+// Another failure in the same run must not hide the finding, and the finding must not hide the other failure.
+for (const [leak, fault, other] of [
+  ["two-tools", "missing-call", { "write-absent": "proof-failed" }], ["two-tools", "extra-tool", { "write-absent": "proof-failed", "write-positive-control": "proof-failed" }],
+  ["two-tools", "malformed-body", { "write-absent": "proof-failed", "write-positive-control": "proof-failed" }], ["write-control", "malformed-body", { "write-absent": "proof-failed", "write-positive-control": "proof-failed" }],
+  ["two-tools", "extra-turn", { "write-absent": "proof-failed", "write-positive-control": "proof-failed" }],
+  ["write-control", "missing-call", { "write-absent": "proof-failed" }], ["write-control", "missing-write", { "write-positive-control": "proof-failed" }],
+  ["two-tools", "late-timeout", { "write-absent": "timeout", "write-positive-control": "timeout" }], ["two-tools", "late-survivor", { "write-absent": "cleanup", "write-positive-control": "cleanup", cleanup: "cleanup" }],
+] as const) test(`Kimi organization instructions in the ${leak} prompt stay named when ${fault} fails the same run`, async () => {
+  const f = fixture(), configs: ConfigCalls = { requests: KNOWN_CONFIGS, leak, seen: [] };
+  const results = await runKimiNativeProofs({ ...f.context, run: executablePort(fault, configs) }, f.prepared);
+  expect(results["native-tool-loop"]).toEqual({ status: "fail", cause: "organization-prompt" });
+  for (const [id, cause] of Object.entries(other)) expect(results[id]).toEqual({ status: "fail", cause });
   for (const marker of configs.seen!) expect(JSON.stringify(results)).not.toContain(marker);
 });
 test("Kimi write positive control runs on its own after the two-tool case fails", async () => {

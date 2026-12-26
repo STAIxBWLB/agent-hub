@@ -32,7 +32,9 @@ At session start 2.11.0 sends `POST /v1/client_configs` with the body `{"name": 
 
 The fixture now answers those two names and counts them apart from model messages. The answer for `business_system_prompt` is a random marker made for that run. Any other name, path, method or body shape still fails the proof.
 
-| 2.11.0 configuration | Client configuration requests per run | Marker in `/v1/messages` |
+One proof run launches the CLI twice: the two-tool case (4 model requests) and the write positive control (2 model requests).
+
+| 2.11.0 configuration | Client configuration requests, in each launch | Marker in `/v1/messages`, over both launches |
 | --- | --- | --- |
 | Without `cloud_instructions` | 4 (both names, twice each) | 6 of 6 requests |
 | With `cloud_instructions = false` | 2 (`business_system_prompt` only) | 6 of 6 requests |
@@ -50,7 +52,11 @@ The marker arrives in the first `system` block, under a heading that tells the m
 | `network-guard-control`, `cleanup` | pass | pass |
 | `source-review` | not run, person step | not run, person step |
 
-On 2.11.0 the tool boundary itself held: the candidate saw exactly two tools, Write was absent and the marker file did not change. The required `native-tool-loop` check carries the new cause so that this version cannot be admitted on such a receipt. The marker is never written to the receipt or a log.
+On 2.11.0 the tool boundary itself held: the candidate saw exactly two tools, Write was absent and the marker file did not change. The required `native-tool-loop` check carries the new cause so that this version cannot be admitted on such a receipt. The cause is reported even when another check fails in the same run: the other failure then stays on `write-absent`, `write-positive-control` or `cleanup`.
+
+The harness writes the marker to none of its own output: not the receipt, not the summary, not its logs. Kimi 2.11.0 itself keeps the rendered system prompt in its session journal under the disposable root. The harness deletes that root at the end, but a killed worker can leave it behind. The marker is a random value with no organization content.
+
+Two cases can still end without the cause, and both leave the version refused. A model request larger than the output limit is rejected by the fixture server before the proof can read it. A worker that is stopped before it reports leaves no result for the check.
 
 The write positive control now runs even when the two-tool case fails. It is skipped only when a candidate may still be alive or the run was cancelled.
 

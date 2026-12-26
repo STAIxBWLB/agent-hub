@@ -3380,10 +3380,10 @@
     {
       "id": "kimi-review-organization-prompt",
       "file": "scripts/compat-receipts/proofs/kimi.ts",
-      "search": "reached ||= JSON.stringify(value).includes(organization);",
-      "replacement": "void organization;",
+      "search": "if (observed.organization) output[\"native-tool-loop\"]",
+      "replacement": "if (observed.organization && output[\"native-tool-loop\"]?.status === \"pass\") output[\"native-tool-loop\"]",
       "testFile": "test/compat-receipt-kimi.test.ts",
-      "testName": "Kimi organization instructions in the two-tools prompt fail a required leg by name and never appear in the result"
+      "testName": "Kimi organization instructions in the two-tools prompt stay named when missing-call fails the same run"
     },
     {
       "id": "reviewer-task-mcp-tool-fence",
