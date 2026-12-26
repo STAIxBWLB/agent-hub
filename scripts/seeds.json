@@ -3381,7 +3381,7 @@
       "id": "kimi-review-organization-prompt",
       "file": "scripts/compat-receipts/proofs/kimi.ts",
       "search": "reached ||= JSON.stringify(value).includes(organization);",
-      "replacement": "",
+      "replacement": "void organization;",
       "testFile": "test/compat-receipt-kimi.test.ts",
       "testName": "Kimi organization instructions in the two-tools prompt fail a required leg by name and never appear in the result"
     },
