@@ -1,9 +1,9 @@
 import { normalizeClaudeObservation, normalizeCodexObservation } from "../src/hub/progress.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { coverageState, gateReport, readLedger, resolveFinding, roundSignal } from "@staix/agent-review/core";
+import { coverageState, gateReport, ledgerPath, readLedger, resolveFinding, roundSignal } from "@staix/agent-review/core";
 import { reportDecision } from "../src/hub/review-decision.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
@@ -24,7 +24,7 @@ afterEach(() => {
 });
 const quote = "private-choice-canary", reason = "Keep the parser scope small";
 const decision = { id: 1, choice: "narrow", reason, quote };
-function fixture(count = 1, hold = false, conductor = "claude", skip = false) {
+function fixture(count = 1, hold = false, conductor = "claude", skip = false, reviewSessionAttested?: (peer: string) => boolean) {
   const dir = scratch("decision-repo-"), home = scratch("decision-home-");
   process.env.AGENTHUB_HOME = home;
   const git = reviewGit(dir, "throw");
@@ -59,7 +59,7 @@ function fixture(count = 1, hold = false, conductor = "claude", skip = false) {
   const state = { reads: 0, code: 0, private: false, roster: true, during: () => {} };
   const bus = new Bus({ batchMs: 0, rostered: () => state.roster });
   const tasks = new Tasks({ board, bus, roles: { [conductor]: ["conductor"] }, routing: () => loadRouting(dir),
-    cwd: dir, project: "fixture", privateTurn: () => state.private, notify: () => {},
+    cwd: dir, project: "fixture", reviewSessionAttested, privateTurn: () => state.private, notify: () => {},
     sdlc: { config: () => sdlcConfig({ mode: "advise" }), gh: async () => {
       state.reads++; state.during(); return { code: state.code, stdout: JSON.stringify(live) };
     } } });
@@ -539,7 +539,7 @@ test("#2465 receipt classification for a missing ledger gives a settled prefligh
 });
 
 test("#2465 conductor guidance requires a filed state and full commit", async () => {
-  const f = fixture(1, true);
+  const f = fixture(1, true, "claude", false, peer => peer === "claude");
   const peer = new Peer("claude");
   f.bus.add(peer);
   await peer.start();
@@ -593,7 +593,7 @@ test("#2465 D7 channel attestation is checked again before the write", async () 
 test("#2465 D7 only Claude stop notices offer the conductor route", async () => {
   const { roundsAction } = await import("../src/hub/review-stop.ts");
   for (const peer of ["codex", "pi", "jcode", "kimi", "claude"]) {
-    const f = fixture(1, true, peer);
+    const f = fixture(1, true, peer, false, id => id === "claude");
     const adapter = new Peer(peer);
     f.bus.add(adapter);
     await adapter.start();
@@ -726,3 +726,66 @@ test("#2465 D7 no decision schema in the shared in-process or tools-mode list", 
     expect(mcpToolList(surface, undefined).tools.some(t => t.name === "hub_review_decide")).toBe(!toolsMode);
   }
 });
+
+test("#2465 D7 regression: absent or lost attestation keeps both terminal commands in stop notices", async () => {
+  const { roundsAction } = await import("../src/hub/review-stop.ts");
+  let verified = false;
+  for (const attest of [undefined, (peer: string) => peer === "claude" && verified]) {
+    const f = fixture(1, true, "claude", false, attest);
+    const adapter = new Peer("claude");
+    f.bus.add(adapter);
+    await adapter.start();
+    const advice = () => roundsAction(f.row(), true, f.dir, f.tasks.reviewDecisionAvailable(f.row()));
+    if (attest) {
+      verified = true;
+      expect(advice()).toContain("hub_review_decide");
+      verified = false;
+    }
+    expect(advice()).toContain("ahub task escalate 1");
+    expect(advice()).toContain("arev decide --pr 7");
+    expect(advice()).not.toContain("hub_review_decide");
+  }
+}, 60000);
+
+test("#2465 D7 regression: an unattested channel or shell gets a recovery step before the quote is read", async () => {
+  const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
+  const f = await channelFixture(), before = readLedger(f.dir), row = f.row();
+  const input = { ...decision, get quote() { throw new Error("read private input"); } };
+  for (const role of ["peer", "tools"]) {
+    f.data.role = role;
+    for (const session of ["", "native"]) {
+      f.owner.nativeSession = session;
+      f.owner.managedLaunchId = "";
+      const call = (data: object) => taskOpBody(f.scope, "claude", "hub_review_decide", data, false, false, f.socket);
+      const help = /not attested.*ahub claude.*ahub task escalate.*arev decide/;
+      await expect(call(input)).rejects.toThrow(help);
+      if (role === "tools") await expect(call({ preflight: true })).rejects.toThrow(help);
+    }
+  }
+  expect(f.state.reads).toBe(0);
+  expect(f.row()).toEqual(row);
+  expect(readLedger(f.dir)).toEqual(before);
+}, 60000);
+
+for (const pr of [7, 8]) {
+  test(`#2465 D7 regression: a terminal decision on PR ${pr} ${pr === 7 ? "supersedes" : "does not supersede"} a partial PR 7 stop write`, async () => {
+    const f = fixture(5, true), save = f.board.recordReviewDecision.bind(f.board);
+    f.board.recordReviewDecision = () => { throw new Error("fixture board failure"); };
+    await expect(f.decide()).rejects.toThrow("Board update failed");
+    f.board.recordReviewDecision = save;
+    // A terminal decision is PR-wide and need not carry a head or a delegation.
+    appendFileSync(ledgerPath(f.dir), JSON.stringify({
+      v: 1, type: "decision", at: new Date().toISOString(), pr, as: "split", rationale: "Separate the parser",
+    }) + "\n");
+    const before = readLedger(f.dir), row = f.row();
+    expect(before.at(-1)).toMatchObject({ type: "decision", pr, as: "split" });
+    if (pr === 7) {
+      await expect(f.decide()).rejects.toThrow(/newer decision.*PR #7/i);
+      expect(f.row()).toEqual(row);
+      expect(activeReviewStop(f.row())).toBeDefined();
+    } else {
+      expect(JSON.parse(await f.decide())).toMatchObject({ released: true, ledger: true });
+    }
+    expect(readLedger(f.dir)).toEqual(before);
+  }, 60000);
+}
