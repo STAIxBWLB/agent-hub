@@ -75,7 +75,7 @@ install the skills are suite-owned links that setup leaves alone and `ahub docto
 version, see [hub skills on other hosts](docs/operations.md#hub-skills-on-other-hosts-1622)), and registers
 agent-hub as a plugin of the family console
 ([agent-console](https://github.com/STAIxBWLB/agent-console), `acon ui`): the same dashboard
-appears as a panel for every registered project, and pending approvals, reviews assigned
+appears there as **Hub**, with a panel for every registered project, and pending approvals, reviews assigned
 to you, questions agents ask you and, where acon supports them, unread results reach the
 console inbox. The plugin is `@staix/agent-hub/ui-plugin`; it uses the dashboard manager's
 own listing and forwarding, and an answer, a result receipt or a review comment sent from
