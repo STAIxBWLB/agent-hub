@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { preflightConductorRecovery } from "../src/cli/conductor-recovery.ts";
@@ -113,3 +113,52 @@ test("#2531 a conductor request from another root or a delegated run fails befor
     expect(message).not.toContain(root);
   }
 }, 20_000);
+
+for (const mode of ["admitted", "unsupported", "registry", "revoked", "changed"] as const) {
+  test(`#2531 checks the exact newer coordinator before a tools handover (${mode})`, async () => {
+    const { withVerifiedCoordinator } = await import("../src/cli/recovery-handover.ts");
+    const calls: string[] = [];
+    const version = "99.0.0", integrity = "sha512-fixture";
+    let root: string | undefined;
+    const pending = withVerifiedCoordinator(version, async () => {
+      calls.push("authorize");
+      if (root && mode === "changed") writeFileSync(join(root, "src/cli/main.js"), "changed");
+      return root && mode === "revoked" ? "replacement" : "source";
+    }, async entry => {
+      calls.push("handover");
+      expect(entry).toBe(join(root!, "src/cli/main.js"));
+      expect(existsSync(entry)).toBe(true);
+      return 17;
+    }, async argv => {
+      if (argv[0] === "npm") {
+        calls.push("registry");
+        if (mode === "registry") throw Error("PRIVATE_REGISTRY_CANARY");
+        return { code: 0, stdout: JSON.stringify({ version, "dist.integrity": integrity }), stderr: "" };
+      }
+      calls.push("install");
+      expect(argv).toContain("--ignore-scripts");
+      expect(argv).toContain("--cwd");
+      const work = argv[argv.indexOf("--cwd") + 1]!;
+      root = join(work, "node_modules/@staix/agent-hub");
+      for (const dir of ["src/hub", "src/cli", "plugins/agent-hub/.claude-plugin", "templates", ".claude-plugin"])
+        mkdirSync(join(root, dir), { recursive: true });
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@staix/agent-hub", version }));
+      writeFileSync(join(root, "src/cli/main.js"), 'throw Error("never execute this fixture")');
+      const features = mode === "unsupported" ? ["conductor_recovery"] : ["conductor_recovery", "conductor_project_lifecycle"];
+      writeFileSync(join(root, "src/hub/control-client.ts"), `export const DAEMON_FEATURES = ${JSON.stringify(features)};`);
+      writeFileSync(join(root, "plugins/agent-hub/.claude-plugin/plugin.json"), JSON.stringify({ version }));
+      writeFileSync(join(work, "bun.lock"), JSON.stringify({ packages: { "@staix/agent-hub": [integrity] } }));
+      root = join(work, "../", version, "node_modules/@staix/agent-hub");
+      return { code: 0, stdout: "", stderr: "" };
+    });
+    if (mode === "admitted") {
+      expect(await pending).toBe(17);
+      expect(calls).toEqual(["authorize", "registry", "authorize", "install", "authorize", "handover"]);
+    } else {
+      const cause = { unsupported: "target-feature", registry: "registry", revoked: "source-instance", changed: "target-digest" }[mode];
+      await expect(pending).rejects.toThrow(`[cause: ${cause}]`);
+      expect(calls).not.toContain("handover");
+    }
+    if (root) expect(existsSync(root)).toBe(false);
+  });
+}
