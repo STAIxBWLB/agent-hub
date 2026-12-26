@@ -9,24 +9,25 @@ import { realPath } from "../src/hub/project.ts";
 
 const launcher = "/usr/bin/claude --dangerously-load-development-channels plugin:agent-hub@agent-hub";
 
-for (const scenario of ["proven", "wrong parent", "print launch", "process gone", "real non-Claude parent", "tools", "session join"] as const) {
+for (const scenario of ["proven", "wrong parent", "print launch", "process gone", "real non-Claude parent", "real parent mismatch", "tools", "session join"] as const) {
   test(`#1780 T3 endpoint uses host launch evidence: ${scenario}`, async () => {
     const root = realPath(mkdtempSync("/tmp/ahp3-"));
     const cwd = join(root, "project"), stateDir = join(cwd, "state"), home = join(root, "hub");
     mkdirSync(stateDir, { recursive: true });
-    const observations: number[][] = [];
-    const read = async (pid: number, ppid: number) => {
-      observations.push([pid, ppid]);
-      if (scenario === "process gone") return undefined;
-      const childParent = scenario === "wrong parent" ? ppid + 1 : ppid;
+    const observations: number[] = [];
+    const useHost = scenario === "real non-Claude parent" || scenario === "real parent mismatch";
+    const read = async (pid: number) => {
+      observations.push(pid);
+      if (scenario === "process gone") return "";
+      const childParent = scenario === "wrong parent" ? process.ppid + 1 : process.ppid;
       const command = scenario === "print launch" ? launcher + " --print" : launcher;
-      return ` ${pid} ${childParent} relay\n ${ppid} 1 ${command}\n`;
+      return pid === process.pid ? ` ${pid} ${childParent} relay\n` : ` ${pid} 1 ${command}\n`;
     };
     let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
     let socket: ReturnType<typeof createConnection> | undefined;
     try {
       daemon = await startDaemon({ cwd, stateDir, projectId: "p1", controlPort: 0, codexAppPort: 0, codexProxyPort: 0, mcpHome: home, mcpServe: true,
-        ...(scenario === "real non-Claude parent" ? {} : { mcpChannelEvidence: hello => claudeRelayParentEvidence(hello.pid, hello.ppid, read) }),
+        ...(useHost ? {} : { mcpChannelEvidence: hello => claudeRelayParentEvidence(hello.pid, hello.ppid, read) }),
         config: { ...DEFAULT_CONFIG, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false },
           inference: { ...DEFAULT_CONFIG.inference, enabled: false }, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false } } });
       const token = readFileSync(join(stateDir, "control-token"), "utf8").trim();
@@ -52,10 +53,17 @@ for (const scenario of ["proven", "wrong parent", "print launch", "process gone"
       });
       const tools = scenario === "tools", joinSession = scenario === "session join";
       connection.write(JSON.stringify({ v: 1, mode: tools ? "tools" : "channel", peer: "claude", pid: process.pid,
-        ppid: process.ppid, cwd, token, ...(joinSession ? { session: "fixture" } : {}) }) + "\n");
+        ppid: scenario === "real parent mismatch" ? process.ppid + 1 : process.ppid, cwd, token, ...(joinSession ? { session: "fixture" } : {}) }) + "\n");
       const initialize = await request(1, "initialize", { protocolVersion: "2025-06-18" });
       expect(initialize.result.capabilities.experimental?.["claude/channel"] !== undefined).toBe(scenario === "proven");
-      expect(observations).toEqual(tools || joinSession || scenario === "real non-Claude parent" ? [] : [[process.pid, process.ppid]]);
+      expect(observations).toEqual(tools || joinSession || useHost ? []
+        : scenario === "wrong parent" ? [process.pid]
+        : scenario === "process gone" ? [process.pid, process.pid]
+        : [process.pid, process.ppid, process.pid]);
+      if (scenario === "real parent mismatch") {
+        const lines = readFileSync(join(stateDir, "hub.log"), "utf8").split("\n").filter(line => line.includes("Claude relay parent evidence"));
+        expect(lines.map(line => line.slice(line.indexOf(" ") + 1))).toEqual(["Claude relay parent evidence unknown: parent mismatch"]);
+      }
       if (!tools && !joinSession && scenario !== "proven") {
         expect(initialize.result.instructions).toContain("pull-only");
         daemon.bus.publish(newEnvelope("user", "pull-only fixture message", { to: ["claude"] }));

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { runClaudeEntry } from "../src/adapters/definitions/native-cli-entry-claude.ts";
 import { buildLaunch, type ClaudeLaunchRecord } from "../src/cli/launch.ts";
 import { isClaudeSessionUuid } from "../src/hub/claude-state.ts";
-import { claudeChannelEvidence, classifyClaudeParentCommand } from "../src/adapters/claude-channel-evidence.ts";
+import { claudeChannelEvidence, claudeRelayParentEvidence, classifyClaudeParentCommand } from "../src/adapters/claude-channel-evidence.ts";
 
 const launch = "claude --dangerously-load-development-channels plugin:agent-hub@agent-hub";
 
@@ -42,6 +42,56 @@ test("inherited marker is insufficient and an unreadable parent fails closed", (
   expect(claudeChannelEvidence({ AGENTHUB_CHANNEL: "1" }, 1, () => launch)).toBe("unknown");
 });
 
+
+const child = " 42 21 relay\n";
+const parent = ` 21 1 ${launch} --resume private-session\n`;
+
+test("#2593 a timed out parent read restarts the whole observation once", async () => {
+  const reads: number[] = [], logs: string[] = [];
+  const result = await claudeRelayParentEvidence(42, 21, async pid => {
+    reads.push(pid);
+    if (reads.length === 2) return new Promise<string>(() => {});
+    return pid === 42 ? child : parent;
+  }, line => logs.push(line));
+  expect(result).toBe("development-channel-launch");
+  expect(reads).toEqual([42, 21, 42, 21, 42]);
+  expect(logs).toEqual([]);
+});
+
+test("#2593 only the final failure class reaches the log", async () => {
+  for (const [cause, read] of [
+    ["timeout", async () => { throw new DOMException("/private/ps", "TimeoutError"); }],
+    ["ps failure", async () => { throw new Error(parent); }],
+    ["missing row", async () => ""],
+    ["missing row", async () => child + parent],
+    ["missing row", async () => child.padEnd(8193)],
+  ] as const) {
+    const logs: string[] = [];
+    let calls = 0;
+    expect(await claudeRelayParentEvidence(42, 21, async () => { calls++; return read(); }, line => logs.push(line))).toBe("unknown");
+    expect(calls).toBe(2);
+    expect(logs).toEqual([`Claude relay parent evidence unknown: ${cause}`]);
+  }
+});
+
+test("#2593 mismatched identities and reparenting stop the check without retry", async () => {
+  for (const rows of [["42 22 relay"], ["43 21 relay"], [child, `22 1 ${launch}`], [child, parent, "42 22 relay"]]) {
+    const logs: string[] = [];
+    let calls = 0;
+    const result = await claudeRelayParentEvidence(42, 21, async pid => rows[calls++] ?? (pid === 42 ? child : parent), line => logs.push(line));
+    expect(result).toBe("unknown");
+    expect(calls).toBe(rows.length);
+    expect(logs).toEqual(["Claude relay parent evidence unknown: parent mismatch"]);
+  }
+});
+
+test("#2593 invalid candidate PIDs never reach ps", async () => {
+  for (const [pid, ppid] of [[1, 21], [42, 0], [42, 42], [42.5, 21], [42, Infinity]] as const) {
+    let calls = 0;
+    expect(await claudeRelayParentEvidence(pid, ppid, async () => { calls++; return child; })).toBe("unknown");
+    expect(calls).toBe(0);
+  }
+});
 
 async function observeManagedLaunch(args: string[], leadingArgs: string[] = []) {
   const root = mkdtempSync(join(tmpdir(), "ahub-claude-channel-argv-"));
