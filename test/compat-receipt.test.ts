@@ -513,3 +513,27 @@ test("#2466 only an enabled comparison of a proof failure starts a control", asy
     expect(summary).not.toHaveProperty("control");
   }
 });
+
+test("#2466 a partial control cannot classify two failed legs from one passing result", async () => {
+  const f = fixture(), entry = groupedEntry(), compared: string[] = [];
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, entry,
+    scanRoot: async () => {
+      // Simulate a lost leg in control selection after the candidate results are complete.
+      entry.legs = entry.legs.filter(leg => leg.id !== "write-deny");
+      return false;
+    },
+    proofs: async context => {
+      const results: ProofResults = {};
+      for (const leg of context.entry.legs) {
+        if (context.version !== version) compared.push(leg.id);
+        results[leg.id] = context.version === version && context.group === "write"
+          ? { status: "fail", cause: "proof-failed" } : { status: "pass", cause: "ok" };
+      }
+      return results;
+    },
+  });
+  expect(summary.legs.filter(leg => leg.status === "fail").map(leg => leg.id)).toEqual(["write-allow", "write-deny"]);
+  expect(compared).toEqual(["write-allow"]);
+  expect(summary).toMatchObject({ control: "control-unavailable", eligible: false });
+});

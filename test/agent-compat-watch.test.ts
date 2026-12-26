@@ -165,3 +165,12 @@ test("#2466 single receipt checks the known id at selection and again at matrix 
     expect(JSON.parse(readFileSync(file, "utf8")).ahead).toEqual([{ id: "pi", version }]);
   } finally { known.mockRestore(); }
 });
+
+test("#2466 the watch reports the dispatch refusal and next step without echoing input", async () => {
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const pair = { id: "pi", version: "PRIVATE_BAD_VERSION" };
+    expect(await runWatchCli([], async () => { throw Error("unexpected lookup"); }, pair)).toBe(1);
+    expect(error.mock.calls).toEqual([["Dispatch refused because the version is not exact. Next time enter a version such as 1.2.3 without a prefix or range."]]);
+  } finally { error.mockRestore(); }
+});
