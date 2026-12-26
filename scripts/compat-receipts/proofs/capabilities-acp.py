@@ -7,7 +7,7 @@ never listing text, paths or environment values. Importing this file runs nothin
 
 What a pass means: the exact agent name and the candidate version were reported, the update has the recorded fields, no entry has a field,
 source or prefix the record does not know, the recorded builtins precede everything else in the recorded order, exactly one fixture skill is classified as a
-skill, no network attempt was logged, the process group is gone, and a preload ran INSIDE the candidate process (its marker names the candidate's pid).
+skill, the denial log matches the startup profile, the process group is gone, and a preload ran INSIDE the candidate process (its marker names the candidate's pid).
 Without that marker the result is never a pass.
 """
 import json
@@ -116,13 +116,23 @@ def open_regular(path, limit):
         os.close(fd)
 
 
-def network_attempts(path):
-    """0 only for an absent or zero-byte regular file. Any content, link, other type, oversize or read failure is -1: never a pass."""
+# Only these denied calls were observed on the verified 0.29.8 control (#2466).
+QWEN_STARTUP = sorted([b'blocked network attempt: startup-get\n'] * 2
+                      + [b'blocked network attempt: startup-post\n'] * 4
+                      + [b'blocked network attempt: peer-socket\n'])
+
+
+def network_attempts(path, kind):
+    """Return the unaccounted-attempt sentinel and the number of verified startup denials."""
     try:
         data = open_regular(path, 1048576)
     except Mismatch:
-        return -1
-    return 0 if data is None or data == b'' else -1
+        return -1, 0
+    if kind == 'qwen':
+        if data and len(data) == sum(map(len, QWEN_STARTUP)) and sorted(data.splitlines(keepends=True)) == QWEN_STARTUP:
+            return 0, len(QWEN_STARTUP)
+        return -1, 0
+    return (0 if not data else -1), 0
 
 
 def read_regular(path, limit, line):
@@ -303,7 +313,7 @@ def run_listing(config):
                     result['survivor'] = True  # a member outlived its leader: reported, never signalled
             # A leader that never exited, or a group that is still there, is not a stop: the leg fails with cleanup, never a pass.
         result['marker'] = p is not None and read_regular(marker, 4096, 'pid=%d' % p.pid)
-        result['networkAttempts'] = network_attempts(network)
+        result['networkAttempts'], result['startupDenials'] = network_attempts(network, kind)
         sel.close()
         for number, handler in previous.items():
             signal.signal(number, handler)

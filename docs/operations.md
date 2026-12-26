@@ -4764,8 +4764,18 @@ used as an execution-time proof.
 The `qwen-capabilities` listing check uses the [C0 ACP session](verification/2026-10-30-445-capability-probes.md)
 with skills enabled. Bare mode hides both the bundled skills and the fixture skill.
 The check accepts an optional boolean `_meta.isSkill` on each command and rejects
-other new keys. A matching listing can still fail the check if the network guard
-records a blocked attempt. A count alone cannot identify the attempted calls.
+other new keys. Every attempted connection is blocked. The 0.29.8 control
+produced exactly two fetch GETs and four HTTPS POSTs to the recorded destinations,
+and one local socket probe for the process's own PID. The guard compares the
+complete URL for fetch and the hostname and request path for POST, including
+any query. It writes only closed denial codes. Missing, extra and unknown calls
+fail the check even when the total is seven.
+
+The fixture sets `XDG_RUNTIME_DIR` to its private `TMPDIR` so Qwen chooses a
+fixed socket directory. Its socket candidate must fit Qwen's 103-byte limit.
+Use a short temporary root on the disposable runner. A fallback outside that
+directory fails the proof. The separate Qwen permission check still requires
+an empty network log.
 
 Every manifest leg appears as pass, fail or not-run with a cause and next step.
 Missing producers are not inferred from configuration or other host tests. Partial

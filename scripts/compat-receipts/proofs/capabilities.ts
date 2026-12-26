@@ -26,7 +26,7 @@ function read(file: string, maximum: number): Buffer {
   finally { closeSync(fd); }
 }
 const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
-interface Driver { status: unknown; cause: unknown; marker: unknown; networkAttempts: unknown; groupGone: unknown; survivor: unknown; version: unknown; promptsSent: unknown; shape: unknown; kind: unknown; counts: unknown }
+interface Driver { status: unknown; cause: unknown; marker: unknown; networkAttempts: unknown; startupDenials: unknown; groupGone: unknown; survivor: unknown; version: unknown; promptsSent: unknown; shape: unknown; kind: unknown; counts: unknown }
 
 /** One listing-shape leg. Never starts anything but the exact installed candidate and the private driver; never reads a real home, account or network. */
 export async function runCapabilityProofs(context: ProofContext): Promise<ProofResults> {
@@ -74,7 +74,7 @@ export async function runCapabilityProofs(context: ProofContext): Promise<ProofR
       ? { PATH: context.env.PATH ?? "", HOME: home, KIMI_CODE_HOME: tool, TMPDIR: `${tmp}/`, XDG_CONFIG_HOME: join(home, ".config"), KIMI_CODE_NO_AUTO_UPDATE: "1", KIMI_CLI_NO_AUTO_UPDATE: "1",
         KIMI_MODEL_NAME: "fixture-model", KIMI_MODEL_API_KEY: "fixture-not-a-key", KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: "http://127.0.0.1:9/v1",
         NODE_OPTIONS: preload, PROBE_NETWORK_LOG: network, PROBE_GUARD_MARKER: marker, NO_COLOR: "1", CI: "1" }
-      : { PATH: context.env.PATH ?? "", HOME: home, QWEN_HOME: home, QWEN_RUNTIME_DIR: home, TMPDIR: tmp, XDG_CONFIG_HOME: join(home, ".config"), OPENAI_API_KEY: "fixture-not-a-real-key",
+      : { PATH: context.env.PATH ?? "", HOME: home, QWEN_HOME: home, QWEN_RUNTIME_DIR: home, TMPDIR: realPath(tmp), XDG_RUNTIME_DIR: realPath(tmp), XDG_CONFIG_HOME: join(home, ".config"), OPENAI_API_KEY: "fixture-not-a-real-key",
         NODE_OPTIONS: preload, PROBE_NETWORK_LOG: network, PROBE_GUARD_MARKER: marker, NO_COLOR: "1", CI: "1" };
     writeFileSync(config, JSON.stringify({ root: directory, marker, network, output, kind, mode, version: context.version, agentName: AGENT[kind], argv, env, cwd,
       maxBytes: context.limits.outputBytes, rpcSeconds: Math.max(1, Math.min(30, Math.floor(context.limits.legMs / 1000) - 14)) }), { flag: "wx", mode: 0o600 });
@@ -93,7 +93,8 @@ export async function runCapabilityProofs(context: ProofContext): Promise<ProofR
     if (result.status === "not-run") return result.cause === "input" && result.marker === false ? fail("input", "not-run") : fail("proof-failed");
     const cause = typeof result.cause === "string" && (FAILURE_CAUSES as readonly string[]).includes(result.cause) ? result.cause as Cause : "proof-failed";
     // A pass needs every observation, so a driver that says pass while the marker, the network log or the group disagrees is a failure.
-    if (result.status === "pass" && result.cause === "ok" && result.shape === "match" && result.marker === true && result.networkAttempts === 0 && result.groupGone === true && result.survivor === false && run.exitCode === 0) return { [LEG]: proof("pass", "ok") };
+    const clean = result.networkAttempts === 0 && (kind !== "qwen" || result.startupDenials === 7);
+    if (result.status === "pass" && result.cause === "ok" && result.shape === "match" && result.marker === true && clean && result.groupGone === true && result.survivor === false && run.exitCode === 0) return { [LEG]: proof("pass", "ok") };
     return fail(result.groupGone === false || result.survivor === true ? "cleanup" : cause);
   } catch { return fail(context.signal.aborted ? "cancelled" : "proof-failed"); }
 }
