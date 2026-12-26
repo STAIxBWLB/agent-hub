@@ -204,7 +204,7 @@ function entries(dir: string): string[] {
  * and placement markers with the realm admissions, the checkpoint log and every file of the live placement window (journal records, publications,
  * writer revisions and an unfinished append), then this project's shard descriptor and generation files. A stamped directory covers a child
  * created, removed or renamed inside it. Of a window a checkpoint has frozen only the directory is stamped: the first operation after
- * `FULL_FENCE_MAX_AGE_MS` sees a file rewritten there. The newest window is the live one, because agent-mem refuses every read while a
+ * `FULL_FENCE_MAX_AGE_MS` sees a file rewritten there, if the full fence reads that file. The newest window is the live one, because agent-mem refuses every read while a
  * checkpoint is unfinished. States in which the fence reads more than these objects are `stampCoversFence()`'s: no pass is reused there.
  * ponytail: a stat tuple per call is the whole change signal. A filesystem with a coarser mtime tick could hide an in-place
  * rewrite of the same size within one tick; agent-mem's own placement-binding memo accepts the same ceiling (agent-mem 0.30.0,

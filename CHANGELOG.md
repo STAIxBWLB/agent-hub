@@ -5,7 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
-- Hub calls no longer stall behind repeated memory checks. On a memory home with an active sync placement each check took about 0.25 seconds and one `hub_task_done` could run dozens. An operation now re-checks the whole profile only when its metadata changed or the last full check is 10 seconds old; the daemon's sync pass still checks in full. A file rewritten inside a placement window that a checkpoint has frozen is refused by the first memory operation after those 10 seconds, no longer by the very next one. A home whose public-prune view advanced after its placement activation still pays the full check on every operation (Refs #2573, #2287).
+- Hub calls no longer stall behind repeated memory checks. On a memory home with an active sync placement each check took about 0.25 seconds and one `hub_task_done` could run dozens. An operation now re-checks the whole profile only when its metadata changed or the last full check is 10 seconds old; the daemon's sync pass still checks in full. A file rewritten inside a placement window that a checkpoint has frozen, where the full check reads it, is refused by the first memory operation after those 10 seconds, no longer by the very next one. A home whose public-prune view advanced after its placement activation still pays the full check on every operation (Refs #2573, #2287).
 
 ## 0.72.0
 
