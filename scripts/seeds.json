@@ -4396,7 +4396,7 @@
     {
       "id": "conductor-recovery-coordinator",
       "file": "src/hub/control/recovery-messages.ts",
-      "search": "if (!ds.sourcePackageDigest || plan.sourceDigest !== ds.sourcePackageDigest && (plan.kind !== \"upgrade\" || plan.sourceDigest !== raw.targetDigest)) throw new RecoveryAuthorityError(\"source-digest\");",
+      "search": "if (!ds.sourcePackageDigest || plan.sourceDigest !== ds.sourcePackageDigest && (scope === undefined || plan.kind !== \"upgrade\" || plan.sourceDigest !== raw.targetDigest)) throw new RecoveryAuthorityError(\"source-digest\");",
       "replacement": "if (false) throw new RecoveryAuthorityError(\"source-digest\");",
       "testFile": "test/conductor-recovery.test.ts",
       "testName": "source issuance refuses an unbound coordinator or invalid target version before creating a grant"
