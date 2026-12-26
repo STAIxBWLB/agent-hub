@@ -116,3 +116,14 @@ test("a planner moved while its screen runs cannot finish the write (#455)", asy
   await expect(tasks.newRelease("claude", { name: "r1", goal: "ship", order: 1 })).rejects.toThrow("planning requires");
   expect(board.releases()).toHaveLength(0);
 });
+
+test("#2588 an off-roster pin is an unavailable holder and a fallback keeps its source", async () => {
+  const f = await hub({ planner: "claude", roster: { claude: false } });
+  const status = await f.status();
+  expect(status.roleInfo.claude).toMatchObject({ flowRoles: ["planner", "reviewer"], planner: "setting", readiness: "off roster" });
+  expect(status.planner.peers).toEqual(["claude"]);
+  expect(await f.plans(f.codex)).toBe(false);
+  const fallback = await hub({ roster: { claude: false } });
+  expect((await fallback.status()).roleInfo.codex).toMatchObject({ planner: "automatic", readiness: "idle" });
+  expect(await fallback.plans(fallback.codex)).toBe(true);
+});

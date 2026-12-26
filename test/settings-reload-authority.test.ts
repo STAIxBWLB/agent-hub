@@ -82,6 +82,9 @@ test("#439 removing the conductor remains guarded even when its role list only s
   f.local({ roles: { claude: ["reviewer"] } });
   await until(async () => f.pushes.some(message => message.t === "notice" && String(message.line).includes("roles.claude")) || !(await roles()).includes("conductor"), "watcher processes conductor withdrawal");
   expect(await roles()).toContain("conductor");
+  const retained = (await f.client.request({ t: "status" })).status.roleInfo.claude;
+  expect(retained.roleNotice).toContain("retained");
+  expect(retained.flowRoles).toContain("conductor");
   const preview = await f.reload();
   expect(preview.ok).toBe(true);
   expect(preview.confirmation.keys).toContain("roles.claude");

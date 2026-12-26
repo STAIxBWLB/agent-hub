@@ -90,3 +90,16 @@ test("ahub roles reports AREV review policy; an older hub reads as unknown (#141
   expect(line({ required: true, sameFamily: "fallback" }, "not-a-version")).toContain("PR review: unknown: upgrade the running hub to confirm PR-review routing");
   expect(line(undefined, "0.58.0")).toContain("unknown: this hub does not report it");
 });
+
+test("#2588 roles includes missing roster rows and off-roster pins without inventing availability", () => {
+  const status = { roster: [{ peer: "claude", on: true }, { peer: "codex", on: false }], peers: {},
+    planner: { peers: ["codex"], source: "setting" }, roleInfo: { codex: { flowRoles: ["planner"], roleSource: "config.json", readiness: "off roster" } } };
+  const before = JSON.stringify(status);
+  const view = rolesView(status);
+  expect(view.peers.map(row => row.peer)).toEqual(["claude", "codex"]);
+  const shown = text(renderRoles(view, 120));
+  expect(shown).toContain("off roster");
+  expect(shown).toContain("config.json");
+  expect(shown).toContain("unknown");
+  expect(JSON.stringify(status)).toBe(before);
+});
