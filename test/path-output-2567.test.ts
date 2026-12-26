@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeRoadmap } from "../src/cli/roadmap-write.ts";
@@ -48,6 +48,25 @@ test("a file-looking directory, a link and a reverse hidden alias never become p
     if (kind === "reverse") expect(readFileSync(destination, "utf8")).toBe("private");
   }
 });
+
+for (const name of ["roadmap.md", "roadmap.json"]) for (const kind of ["directory", "symlink", "dangling", "hardlink"]) {
+  test(`#2567 preflight explains a ${kind} at ${name} before writing either output`, () => {
+    const root = fixture(), docs = join(root, "docs"), target = join(docs, name);
+    const other = join(docs, name === "roadmap.md" ? "roadmap.json" : "roadmap.md");
+    writeFileSync(other, "original");
+    if (kind === "directory") mkdirSync(target);
+    else if (kind === "hardlink") linkSync(join(docs, "sub/.hidden"), target);
+    else symlinkSync(kind === "dangling" ? "private-missing" : "sub/.hidden", target);
+    let message = "";
+    try { writeRoadmap(root, files, rules); }
+    catch (error) { message = (error as Error).message; }
+    expect(message).toMatch(/was not written.*not a plain file.*inspect.*destination/i);
+    expect(message).not.toMatch(/discovery|private|\.hidden|partially/);
+    expect(message).not.toContain(root);
+    expect(readFileSync(other, "utf8")).toBe("original");
+    expect(readFileSync(join(docs, "sub/.hidden"), "utf8")).toBe("private");
+  });
+}
 
 test("recheck the parent and destination after preflight and before publication", () => {
   for (const kind of ["directory", "parent", "alias", "link", "late-alias"]) {
