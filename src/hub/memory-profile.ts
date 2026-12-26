@@ -195,8 +195,8 @@ function statStamp(path: string, follow = false): string {
 
 /**
  * Every metadata object `assertCurrent()` resolves, in a fixed order: the selector pair and machine identity, the alias log,
- * the public-prune and placement markers, this project's shard descriptor and generation files. A stamped directory covers a
- * child created, removed or renamed inside it; an append to an existing placement journal changes no identity the version
+ * the public-prune and placement markers with the realm admissions and writer revisions, this project's shard descriptor and generation files. A stamped directory covers a
+ * child created, removed or renamed inside it; an append to the placement checkpoint journal changes no identity the version
  * reads, and the next full fence sees it, at most `FULL_FENCE_MAX_AGE_MS` later.
  * ponytail: a stat tuple per call is the whole change signal. A filesystem with a coarser mtime tick could hide an in-place
  * rewrite of the same size within one tick; agent-mem's own placement-binding memo accepts the same ceiling (agent-mem 0.30.0,
@@ -215,7 +215,8 @@ function fenceObjects(home: string, profile: BoundProfile, project: string | und
   }
   if (profile.placementHead !== undefined) {
     const epochs = join(home, "sync-placement", "epochs"), epoch = join(epochs, profile.placementHead);
-    paths.push(epochs, epoch, join(epoch, "epoch.json"), join(epoch, "activation.json"));
+    paths.push(epochs, epoch, join(epoch, "epoch.json"), join(epoch, "activation.json"), join(epoch, "writer-revisions.jsonl"),
+      join(home, "placement-realm-extensions.jsonl"));
   }
   if (profile.sharded === true && project !== undefined) {
     const projects = join(home, "projects"), descriptor = join(projects, shardKeyHash(project));
@@ -354,7 +355,7 @@ export function inspectProjectSelection(home: string, projectRoot: string): Memo
 
 /**
  * How long one passing full fence answers for `assertCurrent()` while the fence stamp stays the same (#2573). It bounds what the stamp does
- * not cover: a placement journal or archive damaged in place under an unchanged selector, shard and generation.
+ * not cover: a file of the placement publication archive or its checkpoints damaged in place (test/memory-fence-gate-cutover-2573.test.ts).
  */
 export const FULL_FENCE_MAX_AGE_MS = 10_000;
 
