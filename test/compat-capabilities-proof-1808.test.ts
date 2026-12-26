@@ -255,6 +255,35 @@ for (const kind of kinds) {
   }, 20_000);
 }
 
+test("qwen: the startup multiset is order independent and accepts only the private process socket", async () => {
+  for (const fault of [undefined, "socket-string"]) {
+    const { result, f } = await leg("qwen", fault);
+    expect(result).toEqual(PASS);
+    const dir = join(f.root, "capabilities-qwen");
+    const { env } = JSON.parse(readFileSync(join(dir, "input.json"), "utf8"));
+    expect(env.XDG_RUNTIME_DIR).toBe(env.TMPDIR);
+    expect(JSON.parse(readFileSync(join(dir, "result.json"), "utf8")).startupDenials).toBe(7);
+    expect(readFileSync(join(dir, "network.log"), "utf8").split("\n")[4]).toBe("blocked network attempt: peer-socket");
+  }
+}, 20_000);
+
+for (const fault of ["socket-outside", "socket-prefix", "socket-stem", "socket-length", "socket-alphabet", "socket-other-pid",
+  "socket-extension", "socket-traversal", "socket-link", "socket-tcp", "socket-mixed", "extra-socket", "missing-socket",
+  "missing-post", "wrong-post", "wrong-get", "no-denials"]) {
+  test(`qwen: startup denies the ${fault} substitution or count change`, async () => {
+    const { result, f } = await leg("qwen", fault);
+    expect(result).toEqual({ status: "fail", cause: "proof-failed" });
+    const dir = join(f.root, "capabilities-qwen");
+    expect(JSON.parse(readFileSync(join(dir, "result.json"), "utf8")).shape).toBe("match");
+    if (fault.startsWith("socket-") || fault === "wrong-post") {
+      const codes = readFileSync(join(dir, "network.log"), "utf8").trimEnd().split("\n");
+      expect(codes).toHaveLength(7);
+      expect(codes).toContain("blocked network attempt: unknown");
+      for (const code of codes) expect(code).toMatch(/^blocked network attempt: (startup-get|startup-post|peer-socket|unknown)$/);
+    }
+  }, 20_000);
+}
+
 test("qwen: listing starts with skills enabled as in the recorded ACP session", async () => {
   expect((await leg("qwen", "bare-hides-skills")).result).toEqual(PASS);
 }, 20_000);
