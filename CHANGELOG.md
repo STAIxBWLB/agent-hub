@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The hub answers requests between batches of interrupted memory repairs at startup. The first automatic sync waits for the recovery pass to finish (Refs #2584).
+
 - Roadmap export can create ordinary files under a hidden-path rule. It distinguishes protected paths from unavailable or incomplete alias checks and refuses unsafe writes (Refs #2567).
 
 - Claude channel connections on busy Macs now check one process at a time to avoid slow multi-PID lookups. If the hub cannot verify the parent after a retry, it logs the reason and keeps the inbox available (Refs #2593).

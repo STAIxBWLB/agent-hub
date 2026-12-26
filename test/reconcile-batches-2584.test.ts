@@ -10,6 +10,7 @@ import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { memoryProjectFor } from "../src/hub/memory-profile.ts";
 import { realPath } from "../src/hub/project.ts";
+import { reconcileMemoryBatches, startupReconciliation } from "../src/hub/reconcile-memory-batches.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 
@@ -56,7 +57,7 @@ for (const indexed of [true, false]) {
         settled.add(key);
         if (seen.length === 1) queueMicrotask(() => {
           changed = true;
-          board.update(rows[20]!.id, USER, "reopened", { state: "in_progress" });
+          board.update(rows[20]!.id, USER, "changes_requested", { state: "changes_requested" }, undefined, {}, rows[20]!.history.length);
           board.update(rows[22]!.id, USER, "private", { signals: ["pii_path"] });
           // Another approval has already written this settlement.
           settled.add(keys[23]!);
@@ -119,3 +120,42 @@ test("#2584 a slow startup pass answers hello and status, stops at shutdown and 
   expect(published).toEqual([keys.length]);
   expect(seen.sort()).toEqual([...keys].sort());
 }, 20_000);
+
+test("#2584 both the count and elapsed limits yield before another step", async () => {
+  for (const slow of [false, true]) {
+    const stop = new AbortController();
+    let steps = 0;
+    function* work() {
+      for (let i = 0; i < 10; i++) {
+        steps++;
+        if (i === 0) {
+          if (slow) Bun.sleepSync(12);
+          queueMicrotask(() => stop.abort());
+        }
+        yield true;
+      }
+    }
+    const done = reconcileMemoryBatches(work(), stop.signal);
+    expect(steps).toBe(0);
+    expect(await done).toBe(steps);
+    expect(steps).toBeGreaterThan(0);
+    expect(steps).toBeLessThanOrEqual(slow ? 1 : 4);
+  }
+});
+
+test("#2584 a reload cannot start the first sync early and a failed recovery is reported once", async () => {
+  const events: string[] = [];
+  const recovery = startupReconciliation({
+    rescheduleMemorySync: first => { events.push(first ? "first" : "reload"); },
+    syncNow: async () => { events.push("sync"); },
+  }, line => events.push(line));
+  recovery.start({ reconcileMemoryInBatches: async () => { throw Error("unreadable board"); } });
+  recovery.reschedule(false);
+  const sync = recovery.syncNow();
+  expect(events).toEqual([]);
+  await sync;
+  expect(events).toEqual(["hub memory reconciliation failed: unreadable board", "first", "sync"]);
+  recovery.reschedule(false);
+  expect(events.at(-1)).toBe("reload");
+  recovery.stop();
+});

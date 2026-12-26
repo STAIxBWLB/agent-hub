@@ -4014,6 +4014,13 @@ and rebuilds; the dashboard's Memory section is read-only inside the existing CS
 (`memory.native`). Proposed defaults 1 to 5 of #258 are taken as confirmed by the request to implement it. Machine sync,
 long-term tasks with leases (decision 9's amendment), claude-mem import and model-suggested edges follow in later phases.
 
+After ready, startup recovery (#2584) yields before reading outstanding task keys and after four steps or 8 ms,
+whichever comes first. A step reads one page or processes one key. A synchronous store call can take longer.
+The hub checks the current task's approval, incarnation, privacy and settlement immediately before repair.
+Goal notices read the goal ledger and leases cover work in progress, so both can run while approved tasks
+are being repaired. Sync timers and the first sync wait until this pass ends. Shutdown cancels the remaining
+steps. Any outstanding keys are eligible again on the next start.
+
 
 ## Dashboard attention projection (#280, superseded by #391)
 

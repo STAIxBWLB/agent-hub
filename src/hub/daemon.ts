@@ -33,6 +33,7 @@ import { createFrontendProxyState, createStartupSessionHello, openStartupJournal
 import { bindDaemonExternalStartup, bindDaemonPeerConfig, bindStartupPeerSettings, loadDaemonStartupConfig, startupConfigSources } from "./daemon-startup-config.ts";
 import { createStartupRoles } from "./daemon-startup-roles.ts";
 import { createDaemonStartupMemory } from "./daemon-startup-memory.ts";
+import { startupReconciliation } from "./reconcile-memory-batches.ts";
 import { createStartupResearch } from "./daemon-startup-research.ts";
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
@@ -1251,8 +1252,9 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   const {
     memoryProjectRaw, memoryProject, executionLineageProjectKey, executionLineageCursorKey,
-    memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, syncNow, clearMemorySyncTimers, rescheduleMemorySync,
+    memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, clearMemorySyncTimers,
   } = memoryStartup;
+  const reconciliation = startupReconciliation(memoryStartup, log);
   const memoryProfileStatus = (person = false) => {
     const value = memoryBinding?.status(memoryStore) ?? ({
       state: config.memory.native ? "unavailable" : "disabled", home: memoryHome(), agentMemVersion: AGENT_MEM_VERSION,
@@ -7083,7 +7085,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get reloadConfirmation() { return reloadConfirmation; },
     set reloadConfirmation(value: { token: string; fingerprint: string; revision: number; keys: string[]; } | undefined) { reloadConfirmation = value; },
     get repo() { return repo; },
-    get rescheduleMemorySync() { return rescheduleMemorySync; },
+    get rescheduleMemorySync() { return reconciliation.reschedule; },
     get rescheduleSchedules() { return rescheduleSchedules; },
     get rescheduleSweep() { return rescheduleSweep; },
     get resolvedProfile() { return resolvedProfile; },
@@ -8038,7 +8040,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get stopConfigWatch() { return stopConfigWatch; },
     get stopMergeReadbackSchedule() { return stopMergeReadbackSchedule; },
     get stopping() { return stopping; },
-    set stopping(value: boolean) { stopping = value; },
+    set stopping(value: boolean) { stopping = value; if (value) reconciliation.stop(); },
     get sweepTimer() { return sweepTimer; },
     get syncStop() { return syncStop; },
     get tasks() { return tasks; },
@@ -8156,9 +8158,7 @@ export async function startDaemon(opts: DaemonOptions) {
   }
   startupCleanup.push(stopConfigWatch);
   startupTimings.mark("post_ready_watch");
-  // #258: approvals whose settle entry a crash cut off are settled now (decisions, contracts and fails reach long-term).
-  try { const settled = tasks.reconcileMemory(); if (settled) log(`hub memory: settled ${settled} approved task${settled === 1 ? "" : "s"} a stop had left unsettled`); }
-  catch (e) { log(`hub memory reconciliation failed: ${(e as Error).message}`); }
+  reconciliation.start(tasks);
   startupTimings.mark("post_ready_reconcile");
   if (memoryStore) {
     // #258: which long-term tasks are open, and who holds them, after this machine's last sync.
@@ -8167,10 +8167,9 @@ export async function startDaemon(opts: DaemonOptions) {
     startupTimings.mark("post_ready_goals");
     renewAllLeases();
     const leases = setInterval(renewAllLeases, 10 * 60_000); leases.unref?.(); intervals.push(leases);
-    rescheduleMemorySync(true);
   }
   startupTimings.mark("post_ready_leases");
-  opts.memorySyncTrigger?.(syncNow);
+  opts.memorySyncTrigger?.(reconciliation.syncNow);
   if (crashed) {
     // This run owns the record now, so its clean stop removes it even if no peer attaches to rewrite it.
     try { if (readSessions(opts.stateDir)?.instanceId === crashed.instanceId) writeSessions(opts.stateDir, { ...crashed, instanceId, at: Date.now() }); } catch (error) { log(`session record not adopted: ${(error as Error).message}`); }

@@ -71,7 +71,9 @@ reading are fail-open: a store that cannot be written costs one notice, and neve
 
 Notes on open tasks stay short-term. Approval settles the task and can promote decision, contract and fail notes; findings stay short-term. The hub injects its current project screen through `StoreOptions.screen`: another project's notes are left to that project's processes, and secret-looking text, current PII patterns and private paths keep a note local rather than promoting it. A task's current paths are screened as well as its stored nodes. Task-specific deadlines retain the existing configured TTL and package lifecycle semantics.
 
-At hub start, an approved task whose settlement an interrupted write cut off is settled then, so its decisions, contracts and fails still reach long-term memory. The hub pages through the package's outstanding (unsettled) task keys for this project rather than walking every approved task, and repairs a key only when the current board still holds that task as `approved`, the key is the task's own, and the task is not PII. If the index cannot answer at that start, the hub falls back to checking each approved task. A repair that fails is tried again at the next start.
+After startup, the hub repairs interrupted settlements in small batches so it can answer requests between them. It pages through outstanding task keys for this project. If the index cannot answer, it checks approved tasks individually. Before each repair it reads the current task again and checks its approval, identity, privacy and existing settlement. A concurrent approval can therefore finish the work first.
+
+Goal notices and lease renewals can run while repairs are pending. The first automatic memory sync waits for the pass to finish. Stopping the daemon cancels further batches. Failed or interrupted repairs remain eligible at the next start.
 
 ## What gets written
 
