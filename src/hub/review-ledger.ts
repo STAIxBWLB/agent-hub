@@ -148,12 +148,11 @@ const asReport = (f: RecordFinding): ReviewFinding => ({
   disposition: f.disposition, ...(f.origin === "pre_existing" ? { origin: f.origin } : {}),
 });
 
-/**
- * A resolution a conductor recorded on another reviewer's behalf; the core leaves those out of an approval's obligations. The resolve event this
- * package ships carries no `delegation` field, so nothing is excluded today: the clause holds the core's exclusion rather than inventing one, and it
- * starts excluding a resolve the moment an event gains that field.
- */
-const delegated = (event: object): boolean => (event as { delegation?: unknown }).delegation !== undefined;
+/** A reported acceptance is the person's disposition. Never invent a fix for it.
+ * The core still checks the new approval independently of any earlier delegation. */
+function delegated(event: Extract<ReturnType<typeof readLedger>[number], { type: "resolve" }>): boolean {
+  return event.delegation !== undefined && !(event.as === "accepted" && event.delegation.basis === "reported");
+}
 
 /** An open downgrade preserves an earlier blocker until an explicit answer, including on the resolution path. */
 function stillOpenBlockers(events: ReturnType<typeof readLedger>, head: string, pr: number | undefined, taken: ReadonlySet<string>): ReviewFinding[] {
@@ -310,7 +309,16 @@ export function recordHubReview(input: HubReviewRecord, target: HubLedgerTarget,
     const answered = new Set(findings.map(f => f.id));
     const reported = contractMajor !== undefined && contractMajor >= 4 ? answered : undefined;
     // A matching report can still have a newer, conflicting resolution. Recheck explicit dispositions on retry.
-    if (identical && reportAnswers) return resolveKnown(cwd, input, packet.subject.head, packet.id, events, newest, new Set(unmet.map(f => f.id)), true);
+    if (identical && reportAnswers) {
+      // A head-only approval may have committed before the last dropped blocker was resolved.
+      // Replay only missing writes. The standing report owns every answer it already gave.
+      const standing = new Set(newest.findings.map(f => f.id));
+      const missing = settleReplaced(cwd, input, packet.subject.head, packet.id, events, priorRecords, standing,
+        target.resolve ?? resolveFinding, standing, true);
+      const explicit = resolveKnown(cwd, input, packet.subject.head, packet.id, events, newest, new Set(unmet.map(f => f.id)), true);
+      if (missing.kind !== "resolved") return explicit;
+      return { kind: "resolved", count: missing.count + (explicit.kind === "resolved" ? explicit.count : 0) };
+    }
     if (identical) return settleReplaced(cwd, input, packet.subject.head, packet.id, events, priorRecords, answered, target.resolve ?? resolveFinding);
     const done = (target.record ?? recordReview)(cwd, report, { label: `hub task ${input.task}`, ...(input.implementer ? { implementer: input.implementer } : {}) });
     // Every peer approval that follows a rejection and writes a record settles the rejection's dropped blockers, same coverage or not.

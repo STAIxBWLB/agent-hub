@@ -1,4 +1,7 @@
 // #1830 S2a: the `hub_*` tool dispatch moved out of startDaemon. Every name it read from the daemon's scope is a field of `scope` (src/hub/control/scope.ts).
+import { attestedClaude } from "./conductor-session.ts";
+import { probeSessionGeneration } from "../guidance-probes.ts";
+import { EXECUTION_REFERENCE_LIMITS, executionText } from "../execution-reference.ts";
 import { conductorPeer } from "../conductor.ts";
 import { USER, type PeerId } from "../envelope.ts";
 import { parseGuidanceCreateInput, parseGuidanceIdQuery } from "../guidance-variants.ts";
@@ -7,6 +10,7 @@ import { correctionInput } from "../memory-candidates.ts";
 import { isReviewObserverExcluded, reviewCaptureExcluded } from "../memory-policy.ts";
 import { memoryReviewScope } from "../memory-review.ts";
 import { MEMORY_READ_TOOLS, validateMemoryRead } from "../read-tools.ts";
+import { reviewDecisionRefusal } from "../review-stop.ts";
 import { PreEffectToolRefusal } from "../tool-refusal.ts";
 import type { Sock } from "../daemon.ts";
 import type { DaemonScope } from "./scope.ts";
@@ -14,6 +18,8 @@ import { briefField, reviewTurnCard, reviewerView, specRoutingOps, visualTool } 
 import { taskOpPart1 } from "./task-ops.ts";
 
 export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock, lineageTurns?: boolean): Promise<string> {
+  if (op === "hub_review_decide" && (inProcess || scope.definitionOf(by)?.transport !== "claude-channel"))
+    throw reviewDecisionRefusal();
   if (scope.startupSpecPending() && specRoutingOps.has(op)) {
     await scope.firstSpecProbe;
     // refusal:by-design world-action: routing is held by the hub until it finishes stopping or recovering.
@@ -73,6 +79,38 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
       if (seen.task === taskId && (seen.attribution === "delivery" || seen.attribution === "launch_env")) return origin.id;
     };
     return JSON.stringify({ ok: true, link: await scope.tasks.linkExecutionReference(by, a, observed) });
+  }
+  if (op === "hub_review_decide") {
+    const adapter = scope.bus.peers.get(by);
+    const client = toolSocket?.data, role = client?.role;
+    const generation = adapter?.sessionGeneration, session = adapter?.nativeSession;
+    const boundSocket = () => {
+      if (!toolSocket || !client || client !== toolSocket.data || client.role !== role || client.closed
+        || client.peer !== by || client.detachedByPerson || client.externalOwner || client.toolsOwner
+        || toolSocket.readyState !== WebSocket.OPEN || !adapter) return false;
+      if (!probeSessionGeneration(generation) || adapter.sessionGeneration !== generation || adapter.nativeSession !== session)
+        throw new PreEffectToolRefusal("Conductor session generation unavailable or changed. Reconnect the current native session and retry hub_review_decide there.");
+      const owner = scope.claudeLaunchProof.owner(by);
+      if (scope.definitionOf(by)?.transport !== "claude-channel" || owner !== adapter || !owner.attached) return false;
+      if (role === "peer") {
+        if (client.peerGeneration !== generation || adapter.ownsSocket?.(toolSocket) !== true) return false;
+      } else if (role !== "tools") return false;
+      const reported = role === "peer" ? session : client.claudeSessionId;
+      if (!executionText(session, EXECUTION_REFERENCE_LIMITS.id) || attestedClaude(scope, by, adapter, reported) !== session)
+        throw new PreEffectToolRefusal("This Claude session is not attested. Start a new session with ahub claude, or ask the person to use ahub task escalate for the board hold, arev decide for the PR stop or arev resolve for a finding.");
+      return true;
+    };
+    const current = () => {
+      if (!adapter || scope.bus.peers.get(by) !== adapter || adapter.state === "offline"
+        || !scope.membershipAllowed(by) || conductorPeer(scope.config.roles) !== by || scope.childToolAuthority.getStore()
+        || piiTurn || scope.turns.get(by)?.private || scope.contextPii(by) || reviewTurn || scope.reviewObserverHeld(by)
+        || scope.reviewObserverInput(by) || scope.recoveryActive() || scope.stopping || !boundSocket())
+        throw new PreEffectToolRefusal("Use hub_review_decide only in the configured conductor's own public session outside recovery.");
+    };
+    current();
+    // The shell checks this same connection before reading any decision from stdin.
+    if (role === "tools" && a?.preflight === true && Object.keys(a).length === 1) return "attested";
+    return scope.tasks.reviewDecide(by, a, current);
   }
   if (op === "hub_ask_answer") {
     if (by === USER || conductorPeer(scope.config.roles) !== by) throw new PreEffectToolRefusal("only the configured conductor may record an instructed answer; the person can use ahub console");

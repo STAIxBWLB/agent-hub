@@ -10,6 +10,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The hub checks named recipients without reading the full delivery history. Once a planner has received a CLI drift notice, the hub skips the reachability check for that notice on later ticks (Refs #2583).
 
+- A configured Claude conductor can record the person's decision on one stopped review or one finding in its own attested session. Other conductors keep the terminal route. Update every agent-review reader to 0.37.0 or later before using this route (Refs #2465).
+
 - The CLI compatibility workflow can run one exact version without publishing. Daily receipts compare failed proof groups with the newest verified version and report the result in #888. The tracker also reports publication failures and restores its missing label (Refs #2466).
 
 - OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).

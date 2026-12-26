@@ -66,10 +66,21 @@ export function isTrustedReviewPackage(env: Pick<Envelope, "from" | "kind" | "re
     && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(env.refs.reviewPackage);
 }
 
+/** Protect the inline command before any permission prompt or observer projection. */
+export function reviewDecisionInput(tool: string, args: string): boolean {
+  if (tool.replace(/^mcp__[^ ]+__/, "") === "hub_review_decide") return true;
+  // Stdin may be supplied inline by a pipe or heredoc, including in serialized tool arguments.
+  const continuation = /\\\r?\n|\\\\(?:\\r)?\\n/g;
+  const decision = /\btask(?:\s|\\[nrt'"]|['",])+review-decide\b/;
+  // Shells join split words. Also screen the spaced form used by command observers.
+  const joined = args.replace(continuation, "");
+  return decision.test(joined) || (joined !== args && decision.test(args.replace(continuation, " ")));
+}
+
 /** Structured review and visual tool bodies never enter observer capture, including refused inputs. */
 export function reviewCaptureExcluded(tool: string, args: string): boolean {
   const name = tool.replace(/^mcp__[^ ]+__/, "");
-  if (name === "hub_visual" || name === "hub_visual_show") return true;
+  if (reviewDecisionInput(name, args) || name === "hub_visual" || name === "hub_visual_show") return true;
   // #1646: a brief file body is the reviewed commit's content, read for one verdict; it belongs to no memory.
   if (["review_comment_put", "review_comment_delete", "review_comment_send", "review_blob", "hub_review_file"].includes(name)) return true;
   if (name !== "hub_review") return false;

@@ -714,7 +714,10 @@ export function factsMessage(scope: DaemonScope, m: ControlMessage): void {
       }
       return void reply({ t: "facts", ok: true, ...permissionReply });
     }
-    if (scope.definitionOf(peer)?.transport === "claude-channel" && phase === "pre" && !reviewCaptureExcluded(tool, JSON.stringify(input ?? {}))) scope.observeProgress(peer, normalizeClaudeObservation(tool, input));
+    if (scope.definitionOf(peer)?.transport === "claude-channel" && phase === "pre") {
+      const observation = normalizeClaudeObservation(tool, input);
+      if (observation) scope.observeProgress(peer, observation);
+    }
     scope.factSession(peer, sessionId);
     const transcript = claudeTranscript(scope, sessionId, msg.transcriptPath, peer);
     if (phase === "post") {

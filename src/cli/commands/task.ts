@@ -1,3 +1,4 @@
+import { reviewDecisionRefusal } from "../../hub/review-stop.ts";
 import { INSTRUCTION_CONTROL_TIMEOUT_MS } from "../../hub/instructed-exact.ts";
 import { parseSynthesisManifest, synthesisManifestHash } from "../../hub/synthesis-readiness.ts";
 import { renderHandoffReceipt, renderHandoffs } from "../handoff-output.ts";
@@ -11,7 +12,7 @@ import { appendRecords, LABELS, labelTarget, RESEARCH_SCHEMA, projectKey, readSt
 import { refuseSynthesisTaskMismatch } from "../commands/shared-refusals.ts";
 import { type Span } from "../console-state.ts";
 import { subcommandUsage } from "../help.ts";
-import { renderTaskCancel, renderTaskShow } from "../task-output.ts";
+import { renderReviewDecision, renderTaskCancel, renderTaskShow } from "../task-output.ts";
 import type { CommandContext } from "../command-context.ts";
 
 export async function run(context: CommandContext) {
@@ -20,8 +21,30 @@ export async function run(context: CommandContext) {
     const presentation = splitPresentation(args, { valueFlags: ["--reason", "--superseded-by", "--revision"], edges: true });
     const shownTask = (render: (data: any, columns?: number, now?: number, ascii?: boolean) => Span[][]) => async (text: Promise<string>) => showToolText(render, await text, outputOptions(presentation.flags));
     // task show and task cancel read their presentation options before the request goes out (a refusal after a cancel would invite a retry of work already done)
-    if (["show", "cancel"].includes(args[0] ?? "")) outputOptions(presentation.flags);
-    const [sub, ...rest] = ["show", "cancel"].includes(args[0] ?? "") ? presentation.operands : args;
+    if (["show", "cancel", "review-decide"].includes(args[0] ?? "")) outputOptions(presentation.flags);
+    const [sub, ...rest] = ["show", "cancel", "review-decide"].includes(args[0] ?? "") ? presentation.operands : args;
+    if (sub === "review-decide") {
+      const invalid = (): never => fail("Use ahub task review-decide <id> from the attested Claude conductor shell with one JSON object on stdin (choice, reason, quote, finding for accepted).");
+      if (identity.role !== "tools" || process.env.CLAUDECODE !== "1" || !process.env.CLAUDE_CODE_SESSION_ID)
+        return fail(`Check ahub status for the configured conductor. ${reviewDecisionRefusal().message}`);
+      if (rest.length !== 1 || !/^[1-9]\d*$/.test(rest[0]!) || process.stdin.isTTY) return invalid();
+      const hub = await connect();
+      try {
+        if (await taskOp("hub_review_decide", { preflight: true }, false, hub) !== "attested") return invalid();
+        const chunks: Buffer[] = [];
+        let bytes = 0;
+        for await (const chunk of process.stdin) {
+          const part = Buffer.from(chunk);
+          bytes += part.length;
+          if (bytes > 16 * 1024) return invalid();
+          chunks.push(part);
+        }
+        let fields: unknown;
+        try { fields = JSON.parse(Buffer.concat(chunks).toString()); } catch { return invalid(); }
+        if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.hasOwn(fields, "id")) return invalid();
+        return await shownTask(renderReviewDecision)(taskOp("hub_review_decide", { ...fields, id: Number(rest[0]) }, false, hub));
+      } finally { hub.close(); }
+    }
     if (sub === "role") {
       if (rest.length !== 2 || !/^[1-9]\d*$/.test(rest[0]!)) fail("usage: ahub task role <id> <role|none>");
       const hub = await connect();

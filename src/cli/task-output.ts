@@ -92,6 +92,15 @@ export function renderTaskShow(task: unknown, columns?: number, now = Date.now()
   return out.lines();
 }
 
+export function renderReviewDecision(receipt: any, columns?: number, _now?: number, ascii = false): Span[][] {
+  const out = new Report(columns, ascii).titled("ahub", "Review decision", `Task #${receipt.task}`);
+  const rows: Rows = [["PR", `${receipt.repo}#${receipt.pr}`], ["head", receipt.head],
+    ["recorded by", receipt.actor], ["person's decision", receipt.choice]];
+  if (receipt.finding) rows.push(["finding", receipt.finding]);
+  rows.push(["reason", receipt.reason]);
+  return out.kv(rows).note(receipt.next, "value").lines();
+}
+
 /** `ahub task cancel`: the cancelled task, with who superseded it and why. */
 export function renderTaskCancel(task: unknown, columns?: number, now = Date.now(), ascii = false): Span[][] {
   const t = task as any;
