@@ -12,7 +12,15 @@ export async function run(context: CommandContext) {
   const fail: CommandContext["fail"] = context.fail;
   const action = outputArguments()[0] ?? "status";
   const options = ["status", "start", "setup"].includes(action) ? outputOptions() : undefined;
-  const showStatus = (data: unknown) => options!.json ? console.log(JSON.stringify(data, null, 2)) : printOutput(renderModelsStatus(data, options!.columns, Date.now()), options!.color);
+  let serving: unknown;
+  if (action === "status" && options?.json && process.env.AGENTHUB_DOT_SERVING !== undefined) {
+    try {
+      const hub = await context.connect();
+      try { serving = (await hub.request({ t: "status" })).status.serving; }
+      finally { hub.close(); }
+    } catch { serving = { state: "unavailable", remedy: "Check ahub status or preview the project with ahub doctor --preview-managed-routes ." }; }
+  }
+  const showStatus = (data: object) => options!.json ? console.log(JSON.stringify(serving ? { ...data, serving } : data, null, 2)) : printOutput(renderModelsStatus(data, options!.columns, Date.now()), options!.color);
   const configured = projectConfig().mlx;
   if (configured.enabled === false) {
     if (action === "status") return showStatus({ state: "disabled", enabled: false });

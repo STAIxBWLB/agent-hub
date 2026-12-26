@@ -418,7 +418,8 @@ export class LocalPeer extends BasePeer {
     // A PII turn speaks to the console user only, and privately: its answer must not be broadcast to cloud-hosted peers.
     // The task id travels with it, so the board can keep the text (`ahub task show`) while tail and log show a stub.
     const reply: EnvelopeOpts = { inReplyTo: replyParent(envs), to: replyAudience(envs), ...(policy?.pii ? { to: [USER], private: true, priority: "important" as const, ...(policy.task ? { refs: { task: policy.task } } : {}) } : {}) };
-    this.run(envs, turn, msgs, progress, policy, reply, reviewScope, selection, modelFailure)
+    const run = () => this.run(envs, turn, msgs, progress, policy, reply, reviewScope, selection, modelFailure);
+    (this.opts.omni.withGeneration?.(run) ?? run())
       .then((answer) => {
         if (turn !== this.turn) return;
         if (preserveHistory && !reviewScope.excluded) this.commit(msgs); // Private, remote and review turns never enter later local capture through model history.
@@ -533,6 +534,7 @@ export class LocalPeer extends BasePeer {
           if (!this.probeConfinement) this.onActivity?.(nativeActivity(LOCAL_ACTIVITY, name, TASK_TOOL_NAMES.has(name) || CONDUCTOR_TOOL_NAMES.has(name) ? "hub" : "unknown"));
           try {
             await this.requireBudget(envs, "tool_calls");
+            await this.opts.omni.managed?.refresh();
             if (turnSignal.aborted) throw new ExecutionBudgetStop(this.budgetStopReason || "turn cancelled before tool execution");
           } catch (error) { clearInterval(alive); throw error; }
           const taskToolName = name.replace(/^mcp__[^ ]+__/, "");
@@ -635,6 +637,7 @@ export class LocalPeer extends BasePeer {
           void asking.then(finish, (error) => { turnSignal.removeEventListener("abort", onAbort); reject(error); })
             .finally(() => { this.probePermits.delete(asking); });
         });
+        if (picked === true) await this.opts.omni.managed?.refresh();
         if (generation !== this.turn || (turnSignal.aborted && picked !== "expired")) return "aborted";
         // Legacy permit callbacks can represent a person's denial without provenance. A true
         // result may be automatic, so it must never reset the unanswered-request streak.
