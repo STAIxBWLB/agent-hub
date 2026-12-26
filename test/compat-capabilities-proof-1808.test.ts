@@ -255,6 +255,23 @@ for (const kind of kinds) {
   }, 20_000);
 }
 
+test("qwen: listing starts with skills enabled as in the recorded ACP session", async () => {
+  expect((await leg("qwen", "bare-hides-skills")).result).toEqual(PASS);
+}, 20_000);
+
+test("qwen: both boolean isSkill values are valid alongside the recorded metadata", async () => {
+  expect((await leg("qwen", "is-skill")).result).toEqual(PASS);
+}, 20_000);
+
+for (const fault of ["is-skill-number", "is-skill-string", "is-skill-null", "is-skill-extra"]) {
+  test(`qwen: ${fault} still fails the closed metadata check`, async () => {
+    const { result, f } = await leg("qwen", fault);
+    expect(result).toEqual({ status: "fail", cause: "proof-failed" });
+    const report = JSON.parse(readFileSync(join(f.root, "capabilities-qwen", "result.json"), "utf8"));
+    expect(report.shape).toBe("meta-keys");
+  }, 20_000);
+}
+
 test("qwen: an artifact whose package metadata names another version or package is refused before it is started", async () => {
   const f = fixture("qwen", undefined, { version: "1.2.3" });
   expect((await runCapabilityProofs(f.context))["listing-shape"]).toEqual({ status: "fail", cause: "integrity" });
