@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CandidateStore, CaptureStore, MemoryStore } from "@staix/agent-mem";
@@ -77,7 +77,7 @@ function rig() {
     try { return { dir: stored.dir, excerpts: stored.rows().map(row => row.excerpt).sort() }; } finally { stored.close(); }
   };
   const capture = (excerpt: string) => client.appendCapture({ project: "project-a", agent: "local", event: "PostToolUse", excerpt });
-  return { base: store.dir, rows, capture, end() { setSystemTime(); client.close(); candidates.close(); store.close(); rmSync(home, { recursive: true, force: true }); } };
+  return { base: store.dir, home, rows, capture, end() { setSystemTime(); client.close(); candidates.close(); store.close(); rmSync(home, { recursive: true, force: true }); } };
 }
 
 test("#2523 a policy file that cannot be read stops capture until it is gone", async () => {
@@ -87,25 +87,56 @@ test("#2523 a policy file that cannot be read stops capture until it is gone", a
     mkdirSync(policy);
     expect(await r.capture("under an unreadable policy")).toBeUndefined();
     rmSync(policy, { recursive: true });
+    expect(await r.capture("between")).toHaveProperty("id");
+    symlinkSync(join(r.base, "no-such-file"), policy);
+    expect(await r.capture("under a dangling link")).toBeUndefined();
+    rmSync(policy);
     expect(await r.capture("after")).toHaveProperty("id");
-    expect(r.rows().excerpts).toEqual(["after", "before"]);
+    expect(r.rows().excerpts).toEqual(["after", "before", "between"]);
   } finally { r.end(); }
 });
 
-test("#2523 a limit that changes while the store opens applies at the next capture", async () => {
+test("#2523 a limit that changes while the store opens applies before that capture deletes anything", async () => {
   const r = rig(), config = join(r.rows().dir, "config.json"), start = Date.now();
   const toolDays = (days: number) => writeFileSync(config, JSON.stringify({ retention_days: 45, tool_retention_days: days }));
   // migrateLegacy is the constructor's last step, after it read its limits.
-  const opening = CaptureStore.prototype as unknown as { migrateLegacy(): number }, original = opening.migrateLegacy;
+  const opening = CaptureStore.prototype as unknown as { migrateLegacy(): number; close(): void }, original = opening.migrateLegacy, close = opening.close;
   try {
-    toolDays(1);
+    toolDays(30);
     setSystemTime(start);
-    opening.migrateLegacy = function () { opening.migrateLegacy = original; toolDays(30); return original.call(this); };
     await r.capture("old");
     setSystemTime(start + 3 * DAY);
-    await r.capture("new");
+    toolDays(1);
+    opening.migrateLegacy = function () { opening.migrateLegacy = original; toolDays(30); return original.call(this); };
+    expect(await r.capture("new")).toHaveProperty("id");
     expect(r.rows().excerpts).toEqual(["new", "old"]);
-  } finally { opening.migrateLegacy = original; r.end(); }
+    // Settings that never hold still: the capture is skipped, nothing is deleted and no store stays open.
+    toolDays(1);
+    let opened = 0, closed = 0;
+    opening.migrateLegacy = function () { toolDays(++opened + 1); writeFileSync(join(r.base, "settings.json"), " ".repeat(opened) + "{}"); return original.call(this); };
+    opening.close = function () { closed++; close.call(this); };
+    expect(await r.capture("skipped")).toBeUndefined();
+    expect([opened, closed]).toEqual([3, 4]);
+    opening.migrateLegacy = original; opening.close = close;
+    toolDays(30);
+    expect(r.rows().excerpts).toEqual(["new", "old"]);
+  } finally { opening.migrateLegacy = original; opening.close = close; r.end(); }
+});
+
+test("#2523 a home that refuses this version is left unchanged by the first capture", async () => {
+  const r = rig(), identity = join(r.base, "machine.json"), listing = () => readdirSync(r.home, { recursive: true }).sort();
+  try {
+    rmSync(identity, { force: true });
+    writeFileSync(join(r.base, "formats.json"), JSON.stringify([{ surface: "capture", minReader: "99.0.0", since: "2026-12-27" }]));
+    const before = listing();
+    expect(await r.capture("refused")).toBeUndefined();
+    expect(existsSync(identity)).toBe(false);
+    expect(listing()).toEqual(before);
+    // The refusal came from the floor: without it the same capture is stored and the home gets its identity.
+    rmSync(join(r.base, "formats.json"));
+    expect(await r.capture("stored")).toHaveProperty("id");
+    expect(existsSync(identity)).toBe(true);
+  } finally { r.end(); }
 });
 
 test("#2523 a store that opened under another writer's lock is replaced once the lock is gone", async () => {

@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- Hub memory no longer turns off when a sync creates or extends its publication slot during the profile check. agent-hub now requires agent-mem 0.68.2 or later, which rechecks that read itself. The hub still disables memory on the first failed check and records its cause. Two captures in the same millisecond with different content both stay stored under the new release. Capture appends now also delete tool events past the tool window (14 days by default) on shards that agent-mem 0.68.0 or later created, compacted or purged, and a running hub applies a changed window or offload hold at its next append (Refs #2523).
+- Hub memory no longer turns off when a sync creates or extends its publication slot during the profile check. agent-hub now requires agent-mem 0.68.2 or later, which rechecks that read itself. The hub still disables memory on the first failed check and records its cause. Under the new release a repeat of one tool call is stored once, and events without a source or tool id are always all stored, even in the same millisecond. Capture appends now also delete tool events past the tool window (14 days by default) on shards that agent-mem 0.68.0 or later created, compacted or purged, and a running hub applies a changed window or offload hold at its next append (Refs #2523).
 
 - The hub answers requests between batches of interrupted memory repairs at startup. The first automatic sync waits for the recovery pass to finish (Refs #2584).
 
