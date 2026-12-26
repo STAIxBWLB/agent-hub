@@ -1640,17 +1640,38 @@ export class Tasks {
    * (the board has no text edit, so the old card is withdrawn and the new one names the new versions); a started card is left alone and blocks a second one. A version that became verified, or a CLI
    * that is no longer installed, withdraws only an untouched card. Nothing is filed without a rostered planner, and the card never starts, assigns, accepts or trusts anything.
    */
-  async syncAgentDriftCards(drift: readonly DriftedAgent[], plannerReady: boolean, unsettled: ReadonlySet<string> = new Set()): Promise<{ filed: number[]; withdrawn: number[] }> {
+  async syncAgentDriftCards(drift: readonly DriftedAgent[], plannerReady: boolean, unsettled: ReadonlySet<string> = new Set()): Promise<{ filed: number[]; withdrawn: number[]; failure?: unknown }> {
     const filed: number[] = [], withdrawn: number[] = [];
+    // The first withdrawal that failed, for the caller to log as a closed cause. The other cards are still tried; the next sweep tries this one again.
+    let failure: unknown;
     // The same host holds every other hub board write respects: recovery, shutdown, a storage fault and the sweep hold.
     const held = () => !!this.d.sweepHeld?.() || !!this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || !!this.d.bus.storageError;
     if (held()) return { filed, withdrawn };
     const wanted = new Map(driftCards(drift).map(card => [card.cli, card]));
-    const mine = this.d.board.list().flatMap(row => { const card = driftCardOf(row); return card ? [{ row, card }] : []; });
-    for (const cli of new Set([...wanted.keys(), ...mine.map(entry => entry.card.cli)])) {
+    // Read afresh: a cancel below awaits the privacy screen, and a planner may start or reserve another CLI's card meanwhile (#2466).
+    const readCards = () => this.d.board.list().flatMap(row => { const card = driftCardOf(row); return card ? [{ row, card }] : []; });
+    // A started card is the person's or a planner's and blocks a second one (#2466): when any open card of the CLI is started, every untouched card beside it is withdrawn,
+    // read again just before each cancel, so the one-card rule also repairs a pair an earlier sweep left. Returns whether a started card exists.
+    const settleStarted = async (cli: string): Promise<boolean> => {
+      const cards = readCards().filter(entry => entry.card.cli === cli && !isClosedTaskState(entry.row.state));
+      const started = cards.find(entry => !driftCardUntouched(entry.row));
+      if (!started) return false;
+      for (const entry of cards) {
+        if (entry === started || !driftCardUntouched(entry.row) || held()) continue;
+        try {
+          await this.cancel(entry.row.id, HUB, { reason: "A card for this CLI was started, so that one stays and this one is withdrawn.", supersededBy: `task #${started.row.id}` });
+          withdrawn.push(entry.row.id);
+          const at = filed.indexOf(entry.row.id); if (at >= 0) filed.splice(at, 1);
+        } catch (error) { failure ??= error; }
+      }
+      return true;
+    };
+    for (const cli of new Set([...wanted.keys(), ...readCards().map(entry => entry.card.cli)])) {
       // A version that could not be read says nothing: the card stays as it is until a sweep can judge it.
       if (unsettled.has(cli)) continue;
       if (held()) break;
+      if (await settleStarted(cli)) continue;
+      const mine = readCards();
       const want = wanted.get(cli), ofCli = mine.filter(entry => entry.card.cli === cli).sort((a, b) => a.row.id - b.row.id);
       const open = ofCli.filter(entry => !isClosedTaskState(entry.row.state));
       let replacement = open.find(entry => want && entry.card.versions === want.versions)?.row.id;
@@ -1670,11 +1691,14 @@ export class Tasks {
         const keep = want && entry.card.versions === want.versions && entry.row.id === replacement;
         if (keep || !driftCardUntouched(entry.row) || (want && replacement === undefined && !answered) || held()) continue;
         try { await this.cancel(entry.row.id, HUB, { reason: want ? (replacement === undefined ? "These drift versions were already answered, so this card for other versions is stale." : "Superseded by a card for the newer drift versions.") : "The CLI is verified or no longer installed.", ...(want && replacement !== undefined ? { supersededBy: `task #${replacement}` } : {}) }); withdrawn.push(entry.row.id); }
-        catch { /* the next sweep tries again: the card is still untouched */ }
+        catch (error) {
+          // A planner may have started the old card while the cancel awaited its screen: then it stays and the untouched card beside it goes, whichever sweep filed it.
+          if (!(await settleStarted(cli))) failure ??= error;
+        }
       }
     }
     for (const id of filed) this.releaseNotice(`task #${id}: agent CLI drift proposed in the backlog`);
-    return { filed, withdrawn };
+    return { filed, withdrawn, ...(failure === undefined ? {} : { failure }) };
   }
 
   private publicClaimBindings(task: Task): ReturnType<typeof taskClaimIdentity>[] | undefined {
@@ -5492,7 +5516,7 @@ export class Tasks {
     if (!Number.isSafeInteger(pr) || (pr as number) <= 0) throw new PreEffectToolRefusal("merge adoption needs a positive PR number; run ahub sdlc adopt-merge <task> --pr <n>");
     if (!Number.isSafeInteger(id) || (id as number) <= 0) throw new PreEffectToolRefusal("merge adoption needs a positive task id; run ahub sdlc adopt-merge <task> --pr <n>");
     const task = this.d.board.get(id as number);
-    if (!task) throw new PreEffectToolRefusal("merge adoption task does not exist; inspect ahub task list and choose the task to adopt");
+    if (!task) throw new PreEffectToolRefusal("merge adoption task does not exist; inspect ahub board and choose the task to adopt");
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined), recordedHead = this.reviewHead(task);
     const identity = (row: Task) => JSON.stringify([row, this.isPii(row)]);
     const before = identity(task), policy = JSON.stringify(config);

@@ -9,6 +9,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
 
+- The agent CLI drift card sync reads the board again for each CLI, so a card a planner starts during an earlier withdrawal is not duplicated, and a failed sync logs one closed cause word with a next step instead of nothing (Refs #2466).
+- A started agent CLI drift card now always stays alone: an untouched card beside it, filed by an earlier or the same sweep, is withdrawn, and the card sync failure log names a storage or recovery hold before a refusal. A refusal that asks to inspect a merged pull request now points at `ahub board` instead of the nonexistent `ahub task list` (Refs #2466).
+
 ## 0.72.0
 
 - Release N-1 for 0.72.x is published 0.71.0. Both declare agent-mem `>=0.67.0 <1.0.0`, agent-review `>=0.25.0 <1.0.0` and use protocol 17 with descriptor floor 16. The daemon feature list, the board schema and MCP tool names are unchanged, and no file or memory format floor moves. The 0.71.0 CLI refuses `ahub memory profile-check` from an agent shell, and a 0.71.0 daemon lets the configured conductor cancel another agent's task only on the person's exact command. 0.71.0 refuses to reload a config that contains `compat_local`. See the [upgrade notes](docs/quickstart.md#upgrading-to-0720) (Refs #2565).
