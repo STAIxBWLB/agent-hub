@@ -41,5 +41,5 @@ async function main(): Promise<void> {
 }
 if (import.meta.main) {
   try { await main(); }
-  catch (error) { process.stdout.write(JSON.stringify({ failure: error instanceof ReceiptError ? error.causeCode : "proof-failed" })); process.exitCode = 1; }
+  catch (error) { process.stdout.write(JSON.stringify(error instanceof ReceiptError ? { failure: error.causeCode, settled: error.settled } : { failure: "proof-failed" })); process.exitCode = 1; }
 }
