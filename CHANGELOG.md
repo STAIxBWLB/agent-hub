@@ -17,6 +17,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The Kimi reviewer compatibility proof answers the account configuration requests that Kimi Code 2.11.0 sends, and names an organization's instructions reaching the reviewer prompt as `organization-prompt`. 2.11.0 has no setting that stops them, so it stays refused for `kimi-review`. The reviewer's private config now sets `cloud_instructions = false` (Refs #2569).
 
+- Stopping a daemon now closes its remaining database connections. Garbage collection can no longer invalidate a project move preview by checkpointing the stopped hub's database (Refs #2550).
+
 ## 0.72.0
 
 - Release N-1 for 0.72.x is published 0.71.0. Both declare agent-mem `>=0.67.0 <1.0.0`, agent-review `>=0.25.0 <1.0.0` and use protocol 17 with descriptor floor 16. The daemon feature list, the board schema and MCP tool names are unchanged, and no file or memory format floor moves. The 0.71.0 CLI refuses `ahub memory profile-check` from an agent shell, and a 0.71.0 daemon lets the configured conductor cancel another agent's task only on the person's exact command. 0.71.0 refuses to reload a config that contains `compat_local`. See the [upgrade notes](docs/quickstart.md#upgrading-to-0720) (Refs #2565).

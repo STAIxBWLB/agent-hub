@@ -7959,6 +7959,8 @@ export async function startDaemon(opts: DaemonOptions) {
 
 
   const stopRuntime = createDaemonStop({
+    completionStore, invocations, usageRollup,
+    proposalStore: supervisionRuntime.proposalStore, questionStore: taskPortsRuntime.questionStore,
     get arevReviewer() { return arevReviewer; },
     get arevTimer() { return arevTimer; },
     get board() { return board; },
