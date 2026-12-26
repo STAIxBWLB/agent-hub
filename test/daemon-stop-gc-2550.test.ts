@@ -1,12 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Budget } from "../src/hub/budget.ts";
 import { CompletionStore } from "../src/hub/completions-store.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
-import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { DEFAULT_CONFIG, startDaemon, type DaemonOptions } from "../src/hub/daemon.ts";
+import { HUB, newEnvelope } from "../src/hub/envelope.ts";
+import { MemoryClient } from "../src/memory/client.ts";
 import { InvocationLedger } from "../src/hub/invocations.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { realPath } from "../src/hub/project.ts";
@@ -41,9 +43,9 @@ function fixture() {
   return { base, home, registry, add };
 }
 
-function start(project: Project) {
+function start(project: Project, piiScreen?: DaemonOptions["piiScreen"]) {
   return startDaemon({
-    cwd: project.root, stateDir: project.stateDir, projectId: project.id,
+    piiScreen, cwd: project.root, stateDir: project.stateDir, projectId: project.id,
     controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, notifier() {},
     config: {
       ...DEFAULT_CONFIG, batch_ms: 0,
@@ -154,3 +156,58 @@ for (const failing of [Budget, CompletionStore]) {
     expect(events.slice(1).sort()).toEqual(stores.map(store => store.name).sort());
   });
 }
+
+test("stop withholds a pending answer before closing the ledger and ignores a late clear verdict (#2550)", async () => {
+  const project = fixture().add("source");
+  writeFileSync(join(project.root, ".agenthub", "routing.toml"),
+    '[local]\nroute = "hub/stage"\nfixed_model = "coding"\n[signals]\npii_screen = "local"\n[constraints]\npii = "local_only"\n');
+  const verdict = Promise.withResolvers<{ label: "clear"; ms: number }>();
+  const answer = "pending-answer-marker";
+  let entered = false;
+  const daemon = await start(project, async text => {
+    if (text !== answer) return { label: "clear", ms: 1 };
+    entered = true;
+    return verdict.promise;
+  });
+  const request = newEnvelope(HUB, "read", { kind: "invocation", to: ["kimi"] });
+  request.refs = { invocation: request.id };
+  const ledger = new InvocationLedger(join(project.stateDir, "hub.db"));
+  try {
+    ledger.open({ id: request.id, trace: request.trace, caller: "codex", target: "kimi", capability: "read",
+      digest: "a".repeat(64), class: "read", args: {}, timeoutMs: 60_000 });
+    ledger.markDelivered(request.id);
+    expect(daemon.bus.onAnswer!("kimi", answer, [request])).toBe(true);
+    expect(entered).toBe(true);
+    await daemon.stop();
+    const stopped = ledger.get(request.id);
+    expect(stopped).toMatchObject({ outcome: "withheld", resultBytes: 0 });
+    verdict.resolve({ label: "clear", ms: 1 });
+    await stat(join(project.stateDir, "hub.db"));
+    expect(ledger.get(request.id)).toEqual(stopped);
+    for (const filename of ["events.jsonl", "hub.log"]) {
+      expect(readFileSync(join(project.stateDir, filename), "utf8")).not.toContain(answer);
+    }
+  } finally {
+    verdict.resolve({ label: "clear", ms: 1 });
+    ledger.close();
+    await daemon.stop();
+  }
+});
+
+test("a memory close error does not strand later stores or disclose private error text (#2550)", async () => {
+  const project = fixture().add("source");
+  const daemon = await start(project);
+  const memory = MemoryClient.prototype.close, ledger = InvocationLedger.prototype.close;
+  let count = 0;
+  MemoryClient.prototype.close = function () {
+    memory.call(this);
+    throw Object.assign(new Error("private-close-marker"), { code: "SQLITE_BUSY" });
+  };
+  InvocationLedger.prototype.close = function () { count++; ledger.call(this); };
+  try { await daemon.stop(); }
+  finally { MemoryClient.prototype.close = memory; InvocationLedger.prototype.close = ledger; }
+  expect(count).toBe(1);
+  const log = readFileSync(join(project.stateDir, "hub.log"), "utf8");
+  expect(log).toMatch(/MemoryClient.*SQLITE_BUSY.*[Cc]heck/);
+  expect(log).not.toContain("private-close-marker");
+});
