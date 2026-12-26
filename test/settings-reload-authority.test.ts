@@ -82,6 +82,9 @@ test("#439 removing the conductor remains guarded even when its role list only s
   f.local({ roles: { claude: ["reviewer"] } });
   await until(async () => f.pushes.some(message => message.t === "notice" && String(message.line).includes("roles.claude")) || !(await roles()).includes("conductor"), "watcher processes conductor withdrawal");
   expect(await roles()).toContain("conductor");
+  const retained = (await f.client.request({ t: "status" })).status.roleInfo.claude;
+  expect(retained.roleNotice).toContain("retained");
+  expect(retained.flowRoles).toContain("conductor");
   const preview = await f.reload();
   expect(preview.ok).toBe(true);
   expect(preview.confirmation.keys).toContain("roles.claude");
@@ -431,3 +434,17 @@ test("#439 partial or malformed undo identity refuses without consuming the curr
   expect((await f.client.request({ t: "settings_undo" })).ok).toBe(true);
   expect((await f.row("research.enabled")).value).toBe(false);
 }, 15_000);
+
+test("#2588 a tracked conductor edit reports the retained holder without disclosing candidate values", async () => {
+  const f = await fixture({ claude: true, codex: true, roles: { claude: ["conductor"], codex: ["planner"] } });
+  const candidate = { ...f.shared, roles: { claude: ["reviewer"], codex: ["planner"] } };
+  writeFileSync(f.file("config.json"), JSON.stringify(candidate));
+  await until(async () => (await f.client.request({ t: "status" })).status.retainedConfig.some((row: { key: string }) => row.key === "roles.claude"), "tracked holder edit retained");
+  const before = readFileSync(f.file("config.json"), "utf8");
+  const { roleInfo, planner } = (await f.client.request({ t: "status" })).status;
+  expect(roleInfo.claude).toMatchObject({ flowRoles: ["conductor"], roleSource: "config.json", readiness: "disconnected" });
+  expect(roleInfo.claude.roleNotice).toContain("retained");
+  expect(roleInfo.claude.roleNotice).not.toContain(f.dir);
+  expect(planner.peers).toEqual(["codex"]);
+  expect(readFileSync(f.file("config.json"), "utf8")).toBe(before);
+});

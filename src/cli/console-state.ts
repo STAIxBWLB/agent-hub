@@ -6,7 +6,8 @@ import { CHARACTERS, petFrame, petSize, petFooterRows, type CharacterId, type Pe
 import { SGR_RESET, TONE_SGR, ROLE_SGR, MARKERS, MARKER_COLUMN, SECTION_MARKER, cellWidth, markerCell, resolveColor, asciiMarkers, streamEnv, MARKER_NAMES, type Role, type MarkerName, type ColorEnv } from "./output-standard.ts";
 export { SGR_RESET, TONE_SGR, ROLE_SGR, MARKERS, MARKER_COLUMN, SECTION_MARKER, cellWidth, markerCell, resolveColor, asciiMarkers, streamEnv, MARKER_NAMES, type Role, type MarkerName, type ColorEnv };
 import { PERMISSION_MODES, permissionBoundary } from "../hub/permission-mode.ts";
-import { DECLARATION_PLANNER_PEERS as PLANNER_PEERS, builtinDeclarationOf as definitionOf, createProjectDeclarationCatalog as createProjectAdapterCatalog } from "../adapters/declaration-catalog.ts";
+import { plannerReplacement } from "./role-readback.ts";
+import { builtinDeclarationOf as definitionOf, createProjectDeclarationCatalog as createProjectAdapterCatalog } from "../adapters/declaration-catalog.ts";
 import { nativeStreamTone } from "../adapters/definitions/native-display.ts";
 import { listNextText } from "../hub/lifecycle-display.ts";
 import { taskProgress } from "../ui/task-progress.ts";
@@ -66,6 +67,7 @@ export interface ConsoleState {
   /** A request was selected on arrival once; after that only [ ], j or k select, so a closed selection never moves. */
   autoSelected?: boolean;
   input: string; editing: boolean; history: string[]; historyIndex: number;
+  plannerPool?: string[];
   approvals: Approval[]; events: ConsoleEvent[]; peers: Record<string, any>; budget: Record<string, any>;
   /** #784 AC3: the split of `wip` (active, review-wait, reserved); absent from an older hub. */
   taskWip?: Record<string, { wip: number; wipLimit: number; active?: number; reviewWait?: number; reserved?: number }>;
@@ -598,6 +600,10 @@ function consoleKeysChoices(c: ConsoleKeyContext): ConsoleKeyResult | undefined 
       return done();
     }
     if (key === "y") {
+      if (confirm.type === "command" && confirm.prompt && confirm.args[2] === "planner" && confirm.args[0] === "settings") {
+        const current = plannerReplacement(s, confirm.args[3]!);
+        if (!("prompt" in current) || current.prompt !== confirm.prompt) { notify(s, "planner pool or eligibility changed, preview again", now); return done(); }
+      }
       if (confirm.type === "command" && confirm.lock) {
         try { validateLockedRow(s, confirm.lock); } catch (error) { notify(s, (error as Error).message, now); return done(); }
       }
@@ -898,9 +904,9 @@ function consoleKeysRowAct(c: ConsoleKeyContext): ConsoleKeyResult | undefined {
     // #455: the planner is a setting; the command runs only after y, as a person's terminal command.
     if (s.panel === 1 && key === "l") {
       const peer = String(item);
-      if (!(PLANNER_PEERS as readonly string[]).includes(peer)) notify(s, `${peer} cannot plan: the planner is one of ${PLANNER_PEERS.join(", ")}`, now);
-      else if (s.peers[peer]?.planner === "setting") notify(s, `${peer} is already the pinned planner`, now, "attention");
-      else s.confirm = { type: "command", args: ["settings", "set", "planner", peer], prompt: `make ${peer} the planner` };
+      const preview = plannerReplacement(s, peer);
+      if ("refusal" in preview) notify(s, preview.refusal, now);
+      else s.confirm = { type: "command", args: ["settings", "set", "planner", peer], prompt: preview.prompt };
       return done();
     }
     // #711: `r` on a task in review asks which verdict first, from the row or from the open detail, so the person is never left to guess the next word.
@@ -1334,7 +1340,11 @@ export function renderConsoleLines(s: ConsoleState, columns: number, rows = 24, 
   const noticeLines = noticeShown && s.petEnabled && petSize(s.petSize, columns, rows) !== "line" ? wrap(`Notice: ${s.notice}`, columns).slice(0, Math.max(0, bodyHeight - 6 - commandRow)).map(text => [span(text, s.noticeTone ?? "failure")]) : [];
   const height = bodyHeight - noticeLines.length;
   const lines: Span[][] = [];
-  if (s.confirm?.type === "permission_default") lines.push(...fieldLines([["default", `${s.confirm.peer} never-ask`], ["source", s.confirm.source], ["bounds", permissionBoundary(s.confirm.peer, undefined, createProjectAdapterCatalog())], ["decision", "y enables; n cancels for this hub; Esc defers; until then ask"]], columns, now).flat());
+  if (s.confirm?.type === "command" && s.confirm.prompt && s.confirm.args[0] === "settings" && s.confirm.args[2] === "planner") {
+    lines.push(...wrap(s.confirm.prompt, columns).map(text => [span(text, "attention")]));
+    footer[2] = fitLine([span("Set the planner for future choices? y/N", "attention")], columns);
+  }
+  else if (s.confirm?.type === "permission_default") lines.push(...fieldLines([["default", `${s.confirm.peer} never-ask`], ["source", s.confirm.source], ["bounds", permissionBoundary(s.confirm.peer, undefined, createProjectAdapterCatalog())], ["decision", "y enables; n cancels for this hub; Esc defers; until then ask"]], columns, now).flat());
   else if (s.configForm && !s.configForm.choosing && (s.configForm.lines?.length || s.configForm.phase !== "fields")) {
     // #689: what the hub's loaders said about the request, as the person will confirm it: the diff, then the decision.
     const form = s.configForm;
