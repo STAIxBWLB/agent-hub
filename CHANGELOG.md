@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 - Roadmap export can create ordinary files under a hidden-path rule. It distinguishes protected paths from unavailable or incomplete alias checks and refuses unsafe writes (Refs #2567).
+- OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
+
+- The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
 
 ## 0.72.0
 

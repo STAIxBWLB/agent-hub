@@ -1,3 +1,4 @@
+import { readGatewayEndpoint } from "./gateway-endpoint.ts";
 import { accessServiceHeaders, readSecretFile, type AccessServiceTokenConfig } from "./access.ts";
 import { normalizeUsage, safeModelLabel, type NormalizedUsage } from "./usage.ts";
 
@@ -7,7 +8,7 @@ export interface OmniRouteConfig extends AccessServiceTokenConfig {
   /** Used when `OMNIROUTE_API_KEY` is not set. */
   api_key_file?: string;
 }
-/** No gateway by default: `omniroute.urls` in `.agenthub/config.json` (or AGENTHUB_OMNIROUTE_URL) names yours. */
+/** An empty project list follows the trusted machine gateway unless overridden by the environment. */
 export const DEFAULT_OMNIROUTE: OmniRouteConfig = { urls: [], access_hosts: [] };
 
 export interface ToolCall {
@@ -67,6 +68,17 @@ const API_KEY_HINT = "no OmniRoute API key (set OMNIROUTE_API_KEY or omniroute.a
 /** L3 client. Secrets are read here and go nowhere but request headers: never into logs, errors or return values. */
 export class OmniRoute {
   private live: string | undefined;
+  private selection?: string;
+  private generation = 0;
+
+  gatewayStatus(inspect = false) {
+    const env = process.env.AGENTHUB_OMNIROUTE_URL;
+    const pin = this.cfg.urls.length > 0;
+    const machine = inspect || (!env && !pin) ? readGatewayEndpoint(this.log) : undefined;
+    const source = env ? "env" : pin ? "project" : machine?.urls.length ? "machine record" : "none";
+    return { source, urls: env ? [env] : pin ? this.cfg.urls : machine?.urls ?? [],
+      warning: machine?.warning, pinned: pin && !!machine?.urls.length && !machine.warning };
+  }
   private inventoryProbeFailure: GatewayInventoryError | undefined;
 
   constructor(
@@ -159,11 +171,20 @@ export class OmniRoute {
 
   /**
    * Pick the first configured candidate that serves a JSON model list. Probe concurrently so a slow
-   * campus candidate still has a chance to win in preference order. Cache until a chat transport fails.
+   * campus candidate still has a chance to win in preference order. Reuse a healthy endpoint only while its source and ordered candidates match.
    */
   async base(): Promise<string | undefined> {
+    const { source, urls } = this.gatewayStatus();
+    const candidates = urls.map(u => u.replace(/\/$/, ""));
+    const selection = JSON.stringify([source, candidates]);
+    if (this.selection !== selection) {
+      this.selection = selection;
+      this.generation++;
+      this.live = undefined;
+      this.inventoryProbeFailure = undefined;
+    }
     if (this.live) return this.live;
-    const candidates = (process.env.AGENTHUB_OMNIROUTE_URL ? [process.env.AGENTHUB_OMNIROUTE_URL] : this.cfg.urls).map((u) => u.replace(/\/$/, ""));
+    const generation = this.generation;
     const key = this.apiKey();
     const round = () => Promise.all(candidates.map(async url => {
       try {
@@ -177,14 +198,15 @@ export class OmniRoute {
     // The first request over an idle VPN tunnel can stall past the timeout and work a second later (seen live, twice).
     if (candidates.length && !results.some(result => result.url)) results = await round();
     const url = results.find(result => result.url)?.url;
+    if (generation !== this.generation) return url; // An older in-flight probe cannot replace the new selection.
     this.inventoryProbeFailure = url ? undefined
       : results.find(result => result.error?.missingKey)?.error
         ?? results.find(result => result.access && result.error)?.error ?? results.find(result => result.error)?.error;
     if (url) {
-      this.log(`omniroute: using ${new URL(url).host}`);
+      this.log(`omniroute: using ${new URL(url).host} (source: ${source})`);
       return (this.live = url);
     }
-    this.log(candidates.length ? `omniroute: no candidate is healthy (${candidates.map((u) => new URL(u).host).join(", ")})` : "omniroute: no gateway configured (omniroute.urls in .agenthub/config.json, or AGENTHUB_OMNIROUTE_URL)");
+    this.log(candidates.length ? `omniroute: no candidate is healthy (source: ${source}; ${candidates.map((u) => new URL(u).host).join(", ")})` : "omniroute: no gateway configured (omniroute.urls in .agenthub/config.json, or AGENTHUB_OMNIROUTE_URL); see dot ai gateway use");
     return undefined;
   }
 
@@ -199,7 +221,7 @@ export class OmniRoute {
   }
 
   hasProbeConfiguration(): boolean {
-    return !!(process.env.AGENTHUB_OMNIROUTE_URL || this.cfg.urls.length || this.cfg.api_key_file || this.apiKey());
+    return !!(this.gatewayStatus().urls.length || this.cfg.api_key_file || this.apiKey());
   }
 
   /** A route without a configured gateway is skipped; a partly configured or unreachable one fails. */
@@ -260,7 +282,7 @@ export class OmniRoute {
         ...(opts.signal ? { signal: opts.signal } : {}),
       });
     } catch (e) {
-      if (!pinned) this.live = undefined; // probe again next time: the VPN may have dropped
+      if (!pinned && this.live === base) this.live = undefined; // probe again next time: the VPN may have dropped
       throw e;
     }
     if (!res.ok) throw new Error(`model call failed: HTTP ${res.status}${pinned ? "" : ` ${(await res.text()).slice(0, 300)}`}`);
