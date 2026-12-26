@@ -1,10 +1,11 @@
 // #2573: on a split home with an active placement, every change the full fence refuses is refused at once by the gated fence too,
 // except a file rewritten inside a placement window a checkpoint has frozen, which the time limit bounds. The full fence is the oracle, file by file.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as agentMem from "@staix/agent-mem";
 import { appendAlias, MemoryStore, memoryProjectKey, migrateShards, realPath, resolveShardProfile } from "@staix/agent-mem";
 import { AGENT_MEM_VERSION, FULL_FENCE_MAX_AGE_MS, MemoryProfileBinding } from "../src/hub/memory-profile.ts";
 
@@ -49,6 +50,23 @@ test("the gated fence refuses at once whatever the full fence refuses, except a 
       return binding;
     };
     expect(primed().profile.placementHead).toBeString();
+    // The reuse this gate exists for: one full check per window on an active placement, with an ordinary capture queue in the home.
+    mkdirSync(join(memoryDir, "ingest-pending"));
+    const reused = primed(), full = spyOn(agentMem, "resolveShardProfile");
+    try {
+      for (let i = 0; i < 20; i++) reused.assertCurrent();
+      now += FULL_FENCE_MAX_AGE_MS - 1; reused.assertCurrent();
+      expect(full).toHaveBeenCalledTimes(0);
+      now += 1; reused.assertCurrent(); reused.assertCurrent();
+      expect(full).toHaveBeenCalledTimes(1);
+    } finally { full.mockRestore(); }
+    // A placement directory over the listing bound gives no stamp, so nothing is reused and the full fence decides.
+    const crowded = primed(), windows = join(memoryDir, "sync-placement-checkpoints", crowded.profile.placementHead!, "windows");
+    mkdirSync(windows, { recursive: true, mode: 0o700 });
+    for (let i = 0; i <= 4096; i++) writeFileSync(join(windows, String(i)), "");
+    expect(crowded.fenceStamp()).not.toBe(crowded.fenceStamp());
+    expect(passes(() => crowded.assertCurrent())).toBe(false);
+    rmSync(join(memoryDir, "sync-placement-checkpoints"), { recursive: true });
     /** Damages every file of the home, or those `only` picks, in turn: what the full fence refuses, and what the gated fence refuses late. */
     const sweep = (only: (file: string) => boolean = () => true, frozen?: RegExp) => {
       const files = readdirSync(memoryDir, { recursive: true, withFileTypes: true })

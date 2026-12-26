@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, opendirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   CandidateStore, MemoryStore, aliasLogPath, assertProjectActive, realPath, memoryHome, memoryProjectKey, openShardStore, readProfileJSON, readShardedSelection, resolveAlias, resolveProfile,
@@ -193,19 +193,39 @@ function statStamp(path: string, follow = false): string {
   return `${kind}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
-/** The sorted names in a directory; none when it is absent or no longer a directory, which its own stamp shows. */
-function entries(dir: string): string[] {
-  try { return readdirSync(dir).sort(); }
-  catch (error) { if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return []; throw error; }
+/** A directory with more names than the fence lists: no stamp is made, and the full fence gives the verdict. */
+class DirectoryBound extends Error {}
+/** Above agent-mem's own limits for a placement directory (4 names in a checkpoint, 256 records in a window) and for the memory home. */
+const PLACEMENT_DIR_MAX_NAMES = 4096, HOME_MAX_NAMES = 20_000;
+/** agent-mem's own limit for a placement activation. */
+const ACTIVATION_MAX_BYTES = 262_144;
+
+/** The sorted names in a directory; none when it is absent, a link or no longer a directory, which its own stamp shows. */
+function entries(dir: string, limit = PLACEMENT_DIR_MAX_NAMES): string[] {
+  try {
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
+    const names: string[] = [], reader = opendirSync(dir);
+    try {
+      for (let entry = reader.readSync(); entry; entry = reader.readSync()) if (names.push(entry.name) > limit) throw new DirectoryBound();
+    } finally { reader.closeSync(); }
+    return names.sort();
+  } catch (error) { if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return []; throw error; }
 }
+
+/**
+ * The home's intent files, with their staging and adoption names, that agent-mem reads or refuses on. Other names must not count: `ingest-pending`
+ * holds an ordinary capture queue. A name agent-mem adds later needs an entry here; the oracle sweep in test/memory-fence-gate-cutover-2573.test.ts covers today's.
+ */
+const HOME_INTENT = /^(?:\.?placement-remote-adoption-|placement-realm-intent-|sync-placement-writer-renewal\.json|sync-placement-activation\.json|public-prune-view\.intent\.json|purge-intent\.json)/;
 
 /**
  * Every metadata object `assertCurrent()` resolves, in a fixed order: the selector pair and machine identity, the alias log, the public-prune
  * and placement markers with the realm admissions, the checkpoint log and every file of the live placement window (journal records, publications,
  * writer revisions and an unfinished append), then this project's shard descriptor and generation files. A stamped directory covers a child
  * created, removed or renamed inside it. Of a window a checkpoint has frozen only the directory is stamped: the first operation after
- * `FULL_FENCE_MAX_AGE_MS` sees a file rewritten there, if the full fence reads that file. The newest window is the live one, because agent-mem refuses every read while a
- * checkpoint is unfinished. States in which the fence reads more than these objects are `stampCoversFence()`'s: no pass is reused there.
+ * `FULL_FENCE_MAX_AGE_MS` sees a file rewritten there, if the full fence reads that file. The newest window is the live one wherever the full fence
+ * reads the placement history, because agent-mem then refuses while a checkpoint is unfinished. A project included at the activation, with no
+ * realm admitted since, still reads with a new window staged but not committed; its full fence reads no window, so none decides its verdict. States in which the fence reads more than these objects are `stampCoversFence()`'s: no pass is reused there.
  * ponytail: a stat tuple per call is the whole change signal. A filesystem with a coarser mtime tick could hide an in-place
  * rewrite of the same size within one tick; agent-mem's own placement-binding memo accepts the same ceiling (agent-mem 0.30.0,
  * `readActivePlacementBinding`). Upgrade to a kernel-sequenced revision if a target filesystem loses nanosecond stamps.
@@ -436,9 +456,9 @@ export class MemoryProfileBinding {
     if (this.latchCause) throw new Error(UNAVAILABLE);
     // Stamp and time are taken before the check, so a change during it is seen by the next fence.
     const stamp = this.stampOrUndefined(), at = this.clock();
-    const covered = stamp !== undefined && this.stampCoversFence();
     this.resolveCurrent();
-    this.passed = covered ? { stamp: stamp!, at } : undefined;
+    // Asked only of metadata the check has accepted. A state that began or ended meanwhile has moved the stamp.
+    this.passed = stamp !== undefined && this.stampCoversFence() ? { stamp, at } : undefined;
   }
 
   private resolveCurrent(): void {
@@ -481,14 +501,18 @@ export class MemoryProfileBinding {
    * A stat can still throw where `assertCurrent()` would have latched (ENOTDIR once a metadata directory became a file,
    * EACCES on a directory that lost read permission), and callers poll this unguarded on a peer's turn: every stat error
    * latches the binding unavailable and returns `unavailable`, the same fail-closed result the fence gives.
+   * A directory over its listing bound is not a verdict: each read then gives a new value, so the caller runs the full check.
    */
   fenceStamp(): string {
     if (this.latchCause) return "unavailable";
-    try { return this.readStamp(); } catch {
+    try { return this.readStamp(); } catch (error) {
+      if (error instanceof DirectoryBound) return `unstamped:${++this.unstamped}`;
       this.invalidate("metadata-stat");
       return "unavailable";
     }
   }
+
+  private unstamped = 0;
 
   private readStamp(): string {
     const anchor = this.homeSignal();
@@ -506,10 +530,10 @@ export class MemoryProfileBinding {
   private stampCoversFence(): boolean {
     try {
       const home = this.home, { placementHead, pruneInputSetHash } = this.profile;
-      if (readdirSync(home).some(name => /intent|renewal|pending/.test(name))) return false;
+      if (entries(home, HOME_MAX_NAMES).some(name => HOME_INTENT.test(name))) return false;
       if (this.projectKey !== undefined && lstatSync(aliasLogPath(home), { throwIfNoEntry: false })?.isSymbolicLink()) return false;
       if (placementHead === undefined || pruneInputSetHash === undefined) return true;
-      const activation: unknown = JSON.parse(readFileSync(join(home, "sync-placement", "epochs", placementHead, "activation.json"), "utf8"));
+      const activation = readProfileJSON(join(home, "sync-placement", "epochs", placementHead, "activation.json"), ACTIVATION_MAX_BYTES);
       return (activation as { targetProfile?: { pruneInputSetHash?: unknown } } | null)?.targetProfile?.pruneInputSetHash === pruneInputSetHash;
     } catch { return false; }
   }

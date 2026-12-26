@@ -39,6 +39,22 @@ test("repeated fences on an unchanged home resolve the profile once per window",
   expect(resolve).toHaveBeenCalledTimes(2);
 });
 
+test("an ordinary capture queue in the home keeps the reuse; an unfinished intent stops it", () => {
+  const { binding, resolve } = bound();
+  mkdirSync(join(binding.home, "ingest-pending"));
+  for (let i = 0; i < 5; i++) binding.assertCurrent();
+  expect(resolve).toHaveBeenCalledTimes(1);
+  for (const name of ["sync-placement-writer-renewal.json", `placement-realm-intent-${"a".repeat(64)}.json.pending-1`, ".placement-remote-adoption-1", "purge-intent.json"]) {
+    const path = join(binding.home, name);
+    writeFileSync(path, "{}");
+    resolve.mockClear();
+    // The library's own reaction to the file is not the subject here, only that no earlier pass answers.
+    for (let i = 0; i < 3; i++) try { binding.assertCurrent(); } catch { /* refused in full */ }
+    expect({ name, full: resolve.mock.calls.length > 1 || binding.fenceStamp() === "unavailable" }).toEqual({ name, full: true });
+    rmSync(path);
+  }
+});
+
 test("a change the stamp covers is refused by the next fence inside the window", () => {
   const { home, binding, causes } = bound();
   binding.assertCurrent();
