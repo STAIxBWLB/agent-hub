@@ -41,7 +41,7 @@ export async function withVerifiedCoordinator(version: string, prove: () => Prom
   const scratch = recoveryProof("target-package", () => mkdtempSync(join(realPath(tmpdir()), "ahub-coordinator-")));
   try {
     const staged = await stageRelease(version, release.integrity, run, scratch);
-    requireLifecycleTarget(staged.root);
+    await requireLifecycleTarget(staged.root);
     if (await prove() !== source) throw new RecoveryAuthorityError("source-instance");
     if (verifyRecoveryTarget("upgrade", staged.root, version) !== staged.digest) throw new RecoveryAuthorityError("target-digest");
     return await invoke(join(staged.root, "src/cli/main.js"));

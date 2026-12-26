@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { RecoveryAuthorityError } from "../hub/recovery-refusal.ts";
-import { readRecoveryTargetFeatures } from "../hub/recovery-policy.ts";
 import { conductorOperation } from "../hub/operational-authority.ts";
 import { realPath } from "../hub/project.ts";
 import { readProjectRuntime } from "../hub/project-runtime-state.ts";
@@ -82,7 +81,9 @@ export function compiledRestartRoute(projectRoot: string, role: "tools" | "conso
   return `An agent cannot ${action} through the compiled CLI for this npm runtime.${detail} Run in your own terminal outside the agent session:\ncd ${shellQuote(projectRoot)} && ahub restart${preview ? " --dry-run" : ""}`;
 }
 
-export function requireLifecycleTarget(root: string): void {
+export async function requireLifecycleTarget(root: string): Promise<void> {
+  // Version warnings and help also read this module. Load the adapter registry only for a handover.
+  const { readRecoveryTargetFeatures } = await import("../hub/recovery-policy.ts");
   if (!readRecoveryTargetFeatures(root).includes("conductor_project_lifecycle")) throw new RecoveryAuthorityError("target-feature");
 }
 
@@ -92,7 +93,7 @@ export async function delegateUpgrade(executable: string, argv: string[], invoke
   if (process.env.AGENTHUB_SUITE_COORDINATOR === "1") throw new Error("refusing repeated compiled CLI delegation");
   const entry = resolveCoordinator(executable);
   if (!entry) throw new Error("this compiled CLI has no trusted matching Suite npm coordinator");
-  if (conductorPeer) requireLifecycleTarget(dirname(dirname(dirname(entry))));
+  if (conductorPeer) await requireLifecycleTarget(dirname(dirname(dirname(entry))));
   return runCoordinator(bun, entry, argv, invokedFrom, "AGENTHUB_SUITE_COORDINATOR");
 }
 
