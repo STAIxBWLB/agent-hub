@@ -1974,6 +1974,7 @@ session capture can still retain it (see [security](security.md), #2465).
 Keep the quote out of the public reason unless it is just the choice word.
 The shell checks its session with the daemon before reading stdin.
 If the ledger succeeded but the board update failed, retry the original choice and reason.
+A newer decision on the same PR takes precedence and prevents that retry.
 A later settlement on any head of this PR prevents acceptance, even on a retry.
 An advance of the base alone preserves the receipt. If the head or review
 changed, read the current record and confirm the choice again. A decision on a refiled
@@ -1982,6 +1983,9 @@ An acceptance applies to the named record. A later reviewer must still
 account for a blocking finding before approving a new record.
 Narrowing still needs a spec edit and fresh review. No decision gives approval.
 
+If the current Claude session lacks launcher attestation, start a new session
+with `ahub claude` or use the terminal commands below. A plain plugin session
+and launches with `--continue`, `--fork-session` or `--from-pr` can lack that proof.
 All other conductors and in-process calls use the terminal route (#2579).
 Their stop notices give the terminal commands. For a finding or coverage skip,
 the person can run `arev resolve` with the id, `--as accepted` and a rationale.

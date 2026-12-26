@@ -8480,7 +8480,8 @@ export class Tasks {
     const peer = conductorPeer(this.d.roles);
     return !!peer && !!filedDecisionHead(task) && this.d.bus.isRostered(peer) && this.d.bus.stateOf(peer) !== "offline"
       && this.claudeConductor(peer)
-      && !this.d.privateTurn?.(peer) && !this.reviewTaskPrivate(task) && decisionCapable();
+      && !this.d.privateTurn?.(peer) && !this.reviewTaskPrivate(task) && decisionCapable()
+      && this.d.reviewSessionAttested?.(peer) === true;
   }
 
   async reviewDecide(by: PeerId, input: unknown, current: () => void): Promise<string> {

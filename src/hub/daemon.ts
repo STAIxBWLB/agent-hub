@@ -266,6 +266,7 @@ import { effectiveMemorySyncIntervalMin, memorySyncView } from "./memory-sync-st
 
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { DEFAULT_WIP_LIMIT } from "./planning.ts";
+import { attestedClaude } from "./control/conductor-session.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
 import { uiAction as runUiAction } from "./control/ui-actions.ts";
 import type { DaemonScope, ModelGrant, ImplementerFailureEntry, GuidanceProbeRequestContext, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
@@ -2005,6 +2006,12 @@ export async function startDaemon(opts: DaemonOptions) {
   const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: PI_ROUTE_SUCCESS_MS, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
   const routeAdmissionRegistry = createAdapterRouteAdmissionRegistry();
   const tasks: Tasks = new Tasks({
+    reviewSessionAttested: peer => {
+      const adapter = bus.peers.get(peer), session = adapter?.nativeSession;
+      return !!claudeLaunchProof.owner(peer)?.attached && probeSessionGeneration(adapter?.sessionGeneration)
+        && executionText(session, EXECUTION_REFERENCE_LIMITS.id)
+        && attestedClaude({ claudeLaunchProof }, peer, adapter, session) === session;
+    },
     ownerRouteReady: (task, peer) => routeAdmissionRegistry.ownerReady(definitionOf(peer)?.start.daemonPort, bus.peers.get(peer), task),
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),

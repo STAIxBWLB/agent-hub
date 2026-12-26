@@ -91,17 +91,20 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
       if (!probeSessionGeneration(generation) || adapter.sessionGeneration !== generation || adapter.nativeSession !== session)
         throw new PreEffectToolRefusal("Conductor session generation unavailable or changed. Reconnect the current native session and retry hub_review_decide there.");
       const owner = scope.claudeLaunchProof.owner(by);
-      if (scope.definitionOf(by)?.transport !== "claude-channel" || owner !== adapter || !owner.attached
-        || !executionText(session, EXECUTION_REFERENCE_LIMITS.id)) return false;
-      if (role === "peer") return client.peerGeneration === generation && adapter.ownsSocket?.(toolSocket) === true
-        && attestedClaude(scope, by, adapter, session) === session;
-      return role === "tools" && attestedClaude(scope, by, adapter, client.claudeSessionId) === session;
+      if (scope.definitionOf(by)?.transport !== "claude-channel" || owner !== adapter || !owner.attached) return false;
+      if (role === "peer") {
+        if (client.peerGeneration !== generation || adapter.ownsSocket?.(toolSocket) !== true) return false;
+      } else if (role !== "tools") return false;
+      const reported = role === "peer" ? session : client.claudeSessionId;
+      if (!executionText(session, EXECUTION_REFERENCE_LIMITS.id) || attestedClaude(scope, by, adapter, reported) !== session)
+        throw new PreEffectToolRefusal("This Claude session is not attested. Start a new session with ahub claude, or ask the person to use ahub task escalate for the board hold, arev decide for the PR stop or arev resolve for a finding.");
+      return true;
     };
     const current = () => {
-      if (!boundSocket() || !adapter || scope.bus.peers.get(by) !== adapter || adapter.state === "offline"
+      if (!adapter || scope.bus.peers.get(by) !== adapter || adapter.state === "offline"
         || !scope.membershipAllowed(by) || conductorPeer(scope.config.roles) !== by || scope.childToolAuthority.getStore()
         || piiTurn || scope.turns.get(by)?.private || scope.contextPii(by) || reviewTurn || scope.reviewObserverHeld(by)
-        || scope.reviewObserverInput(by) || scope.recoveryActive() || scope.stopping)
+        || scope.reviewObserverInput(by) || scope.recoveryActive() || scope.stopping || !boundSocket())
         throw new PreEffectToolRefusal("Use hub_review_decide only in the configured conductor's own public session outside recovery.");
     };
     current();

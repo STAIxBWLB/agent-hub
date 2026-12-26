@@ -130,6 +130,8 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
     const open = item ? item.disposition === "open" : preflight(() =>
       core.coverageState(latest.record, events.filter(e => e !== prior))).open.some(skip => core.COVERAGE_PREFIX + skip.path === finding);
     if (!open || settled !== prior) throw new PreEffectToolRefusal("Select one open finding or coverage skip on the latest review and retry hub_review_decide.");
+  } else if (retry && since.findLast(e => e.type === "decision" && e.pr === pr) !== prior) {
+    throw changed("A newer decision superseded this stop request");
   } else if (control && !retry && since.some(e => e.type === "decision" && e.pr === pr && e.head === head && e.actor
     && e.delegation?.basis === "reported" && e.delegation.instruction === key(e.actor, e.as, e.rationale)
     && !board.hasReviewDecision(e.delegation.instruction))) {
