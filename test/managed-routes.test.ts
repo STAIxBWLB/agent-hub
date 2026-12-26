@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -430,3 +430,141 @@ test("#2552 the default offline preview describes aliases and leaves inventory u
   expect(out + err).not.toContain(f.home);
   expect(f.attempted).toEqual([]);
 }, 30_000);
+
+test("#2552 a cask link chain binds the checked executable and detects a retarget", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const bin = join(f.home, "brew/bin"), link = join(bin, "dot");
+  mkdirSync(bin, { recursive: true });
+  chmodSync(bin, 0o775);
+  const program = readFileSync(f.dot, "utf8");
+  function install(version: string) {
+    const dir = join(f.home, "brew/Caskroom/dotfiles", version);
+    mkdirSync(dir, { recursive: true, mode: 0o755 });
+    const target = join(dir, "dot");
+    writeFileSync(target, program.replace('cd "$HOME"', 'cd "$HOME"\necho "$0" >> executed'), { mode: 0o755 });
+    symlinkSync(target, link + ".new");
+    renameSync(link + ".new", link);
+    return target;
+  }
+  const first = install("one");
+  rmSync(f.dot);
+  symlinkSync(link, f.dot);
+  await omni.chat(request);
+  const generation = omni.managedStatus()!.generation;
+  const second = install("two");
+  await omni.chat(request);
+  expect(omni.managedStatus()!.generation).toBeGreaterThan(generation);
+  expect([...new Set(readFileSync(join(f.home, "executed"), "utf8").trim().split("\n"))]).toEqual([first, second]);
+  const attempted = f.attempted.length;
+  const unsafe = install("unsafe");
+  chmodSync(unsafe, 0o775);
+  await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+  chmodSync(unsafe, 0o755);
+  chmodSync(join(unsafe, ".."), 0o775);
+  await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+  install("project");
+  mkdirSync(join(f.home, "brew/Caskroom/dotfiles/project/.git"));
+  await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+  expect(f.attempted).toHaveLength(attempted);
+  expect(readFileSync(join(f.home, "executed"), "utf8")).not.toContain("unsafe");
+});
+
+test("#2552 linking a grant or scoped key never confers command-link privileges", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  for (const file of [f.policy, f.first.keyFile]) {
+    renameSync(file, file + ".real");
+    symlinkSync(file + ".real", file);
+    await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+    renameSync(file + ".real", file);
+  }
+  expect(f.attempted).toEqual([]);
+});
+
+test("#2552 unrelated inventory additions and reordering preserve an admitted tool loop", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const ids = ["blue", "green", "gpu-a", "gpu-b", "pinned", "coding", "fast", "extra"];
+  await omni.withGeneration(async () => {
+    await omni.chat(request);
+    const generation = omni.managedStatus()!.generation;
+    for (const change of [ids, [...ids].reverse()]) {
+      f.inventory(change);
+      await Bun.sleep(5200);
+      await omni.chat(request);
+      expect(omni.managedStatus()!.generation).toBe(generation);
+    }
+  });
+  expect(f.sent.map(s => s.model)).toEqual(["blue", "blue", "blue"]);
+}, 30_000);
+
+test("#2552 withdrawing a directly used ID fences that turn and its cached probe only", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const relay = await startModelRelay({ omni, allowedDGXmodels: { "dgx/coding": "pinned" } });
+  clean.push(relay.close);
+  const probe = relay.routeProbe("dgx/coding");
+  await omni.withGeneration(async () => {
+    await omni.chat({ ...request, model: "pinned" });
+    const generation = probe.generation!();
+    expect(generation).toBeDefined();
+    f.inventory(["blue", "gpu-a", "gpu-b"]);
+    await Bun.sleep(5200);
+    await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+    await expect(omni.chat({ ...request, model: "pinned" })).rejects.toThrow("managed gateway");
+    expect(probe.generation!()).toBeUndefined();
+    expect(omni.managedStatus()!.generation).toBe(generation);
+  });
+  await omni.chat(request);
+  expect(f.sent.map(s => s.model)).toEqual(["pinned", "blue"]);
+}, 20_000);
+
+test("#2552 a slow admission revalidates and joins an in-progress refresh before attaching a key", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const inventory = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let admitted = 0;
+  const relay = await startModelRelay({ omni, allowedDGXmodels: { "dgx/coding": "coding" }, admitRequest: async () => {
+    await Bun.sleep(5200);
+    if (++admitted === 2) {
+      f.pauseInventory(release.promise, inventory.resolve);
+      void omni.base();
+      await inventory.promise;
+      setTimeout(release.resolve, 50);
+    }
+    return { allowed: true };
+  } });
+  clean.push(relay.close);
+  try {
+    for (let i = 0; i < 2; i++) {
+      const response = await fetch(relay.url + "/chat/completions", { method: "POST",
+        headers: { authorization: "Bearer " + relay.token }, body: JSON.stringify({ ...request, model: "dgx/coding" }) });
+      const result = await response.text();
+      expect(response.status, result).toBe(200);
+    }
+  } finally { release.resolve(); }
+  expect(f.sent.map(s => s.model)).toEqual(["blue", "blue"]);
+  expect(f.attempted).toHaveLength(5);
+}, 30_000);
+
+test("#2552 slow admission cannot send a withdrawn direct model even if both roles remain valid", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  const relay = await startModelRelay({ omni, allowedDGXmodels: { "dgx/coding": "pinned" }, admitRequest: async () => {
+    f.inventory(["blue", "gpu-a", "gpu-b"]);
+    await Bun.sleep(5200);
+    return { allowed: true };
+  } });
+  clean.push(relay.close);
+  const response = await fetch(relay.url + "/chat/completions", { method: "POST", headers: { authorization: "Bearer " + relay.token },
+    body: JSON.stringify({ ...request, model: "dgx/coding" }) });
+  expect(response.status).toBe(502);
+  await response.text();
+  expect(f.sent).toEqual([]);
+  expect(f.attempted).toEqual(["east", "east"]);
+}, 20_000);
+
+test("#2552 an undeclared fallback locality cannot authorize a campus-only request", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  f.publish("east", "blue", undefined, { locality: undefined });
+  expect(await omni.onCampus()).toBe(false);
+  await expect(omni.chat(request, { onCampusOnly: true })).rejects.toThrow("campus");
+  expect(f.sent).toEqual([]);
+  await omni.chat(request);
+  expect(f.sent).toHaveLength(1);
+});
