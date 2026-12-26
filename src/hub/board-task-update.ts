@@ -185,11 +185,24 @@ export class BoardTaskUpdate {
     const resolvedReviewComments = requestedReviewComments?.length ? this.host.reviewCommentResolution(task, requestedReviewComments) : undefined;
     const reviewMetadata = reviewerHistory(extra);
     let reviewFindings: ReviewFindingSet | undefined;
-    if (extra.reviewFindings !== undefined) {
-      if (!["approved", "changes_requested"].includes(event) || patch.state !== event) throw new Error("finding metadata requires a saved review verdict");
-      const head = extra.reviewFindings.head;
+    if (extra.reviewFindings !== undefined && (!["approved", "changes_requested"].includes(event) || patch.state !== event))
+      throw new Error("finding metadata requires a saved review verdict");
+    let submitted = extra.reviewFindings;
+    // reviewHistory verified the host capability and current filing. Derive the item from
+    // this head's board history, never from peer-supplied verdict metadata.
+    if (controlHistory.reportedAcceptance && control && "acceptance" in control) {
+      const { id, head, reason } = control.acceptance;
+      const prior = task.history.findLast(entry => entry.reviewFindings?.items.some(item => item.id === id));
+      const item = prior?.reviewFindings?.items.find(item => item.id === id);
+      if (!item || prior?.reviewFindings?.head !== head || item.disposition !== "open")
+        throw new Error("The board finding changed. Read the latest review before retrying.");
+      if (prior.withheld) extra = { ...extra, withheld: true };
+      submitted = { head, items: [{ ...item, disposition: "accepted", rationale: reason }] };
+    }
+    if (submitted !== undefined) {
+      const head = submitted.head;
       if (head !== undefined && !/^[a-f0-9]{40}$/.test(head)) throw new Error("finding metadata requires a full reviewed head");
-      reviewFindings = { ...(head ? { head } : {}), items: parseReviewFindings(extra.reviewFindings.items, { person: by === "user", maxNits: 64, contract: "stored" }) };
+      reviewFindings = { ...(head ? { head } : {}), items: parseReviewFindings(submitted.items, { person: by === "user" || !!controlHistory.reportedAcceptance, maxNits: 64, contract: "stored" }) };
     }
     let deliverables: DeliverableRecord[] | undefined;
     if (extra.deliverables !== undefined) {

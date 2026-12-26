@@ -1,3 +1,4 @@
+import { HOST_REVIEW_CONTROL } from "../src/hub/review-stop.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
@@ -422,4 +423,22 @@ test("reopen reasons are screened with finding rationale and stay out of public 
   expect(JSON.stringify(r.tasks.publicView(saved, true))).not.toContain(reason);
   expect(r.notices.some(note => note.includes("after person acceptance"))).toBe(true);
   expect(r.notices.join("\n")).not.toContain(reason);
+});
+
+test("#2465 reported acceptance requires a reason to reopen and notifies the person", async () => {
+  const r = rig("advise"), row = r.create();
+  const item = finding("reported-choice", { pass: "bugs" });
+  await submit(r.tasks, row.id, [item]);
+  const held = r.board.get(row.id)!;
+  const receipt = { authority: HOST_REVIEW_CONTROL, acceptance: { head: A, record: "c".repeat(64), id: item.id, reason: "Bounded risk" } } as const;
+  expect(() => r.board.update(row.id, "claude", "review decision", {}, "forged", {
+    reviewFindings: { head: A, items: [{ ...item, disposition: "accepted", rationale: "forged" }] },
+  })).toThrow();
+  r.board.recordReviewDecision("receipt", "private", held, "codex", "Reported", receipt);
+  expect((await r.tasks.lifecycleStatus(row.id)).findings?.accepted).toBe(1);
+  r.policy.head = B; r.reopen(row.id); r.policy.mode = "enforce";
+  await expect(submit(r.tasks, row.id, [item], "changes_requested", "claude", B))
+    .rejects.toThrow(/accepted by the person.*recorded by codex.*reopen_reason/);
+  await submit(r.tasks, row.id, [{ ...item, reopen_reason: "Additional evidence" }], "changes_requested", "claude", B);
+  expect(r.notices.some(note => note.includes("after person acceptance") && note.includes("recorded by codex"))).toBe(true);
 });

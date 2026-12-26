@@ -11,7 +11,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { ArevReviewer, acquireHeavySlot, arevSupervisionFields, commitArevReview, gitOut, prBaseOf, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import { SupervisionFeed } from "../src/hub/supervision.ts";
 import { readLedger, resolveFinding, type RecordFinding } from "@staix/agent-review/core";
-import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
+import { legacyReviewWriter, reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #2004 part 1 (AC1, AC2, AC5, AC7): the hub runs `arev run` once per head and applies the ledger record. Offline: a fake arev executable, a
 // temporary AGENTHUB_HOME and a scratch repository. The fake writes its record through the AREV core, as the real runner does.
@@ -680,7 +680,7 @@ async function seedRecord(dir: string, head: string, pr: number | undefined, imp
   const bundle = core.buildPacket(dir, { kind: "range", base: "origin/main", head, ...(pr === undefined ? {} : { pr }) });
   core.appendPacketEvent(dir, bundle, core.packetSettings(dir, bundle));
   const units = bundle.packet.units.map((u: { path: string }) => u.path);
-  core.recordReview(dir, {
+  legacyReviewWriter().recordReview(dir, {
     v: 1, packet: { id: bundle.packet.id, subject: { head, ...(pr === undefined ? {} : { pr }) } },
     reviewer: { id: "kimi", modelFamily: "kimi", model: "k2-test", started: "self", sameFamilyFallback: false, implementer },
     coverage: { reviewed: units, skipped: [] }, findings, verdict: findings.length ? "changes_requested" : "approved", call: { ok: true },

@@ -125,7 +125,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | roadmap | fail (2), console.log (3), renderRoadmap (1) |
 | structure | fail (4), printOutput (1) |
 | study | fail (1), showToolText (6), renderStudyEvidence (2), renderSynthesisReadiness (1), renderExperiments (1), renderStudyShow (1), renderStudyList (1), renderStudyReceipt (1) |
-| task | showToolText (3), fail (16), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
+| task | showToolText (3), fail (18), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
 | permission | fail (2), console.log (3) |
 | autonomy | console.log (4), fail (1) |
 | settings | printOutput (1), fail (17), process.stdout.write (1), console.log (2) |
@@ -134,7 +134,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | results | fail (4), console.log (3), printOutput (3), renderAnswerReceipt (2), renderResults (1) |
 | pet | fail (4), console.log (2), renderPet (1), process.stdout.write (1) |
 | roles | fail (1), console.log (1), printOutput (1), renderRoles (1) |
-| status | console.log (3), printOutput (1), renderStatus (1), renderStatusDefault (1), renderPet (1) |
+| status | console.log (3), printOutput (2), renderStatus (1), renderStatusDefault (1), renderPet (1) |
 | launch-line | fail (8), console.log (1) |
 | logs | console.log (3), fail (1) |
 | export | fail (1), console.log (2) |
@@ -163,7 +163,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | help | renderHelp (1), fail (1), console.log (1) |
 | projects | fail (4), console.log (2) |
 | manager | Delegated / no direct output call |
-| init | fail (6), formatActionPolicyInitPreview (2), console.log (12), console.error (1) |
+| init | fail (6), formatActionPolicyInitPreview (2), console.log (10), console.error (1) |
 | daemon | console.error (2) |
 | host | process.stderr.write (1) |
 | console | fail (2) |
@@ -329,6 +329,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/study-output.ts:renderSynthesisReadiness | CLI | Direct | Report | 78 |
 | src/cli/tail-render.ts:renderTailEvent | CLI | - | Inline / indirect | 17 |
 | src/cli/task-output.ts:renderTaskShow | CLI | Direct | Report | 60 |
+| src/cli/task-output.ts:renderReviewDecision | CLI | Direct | Report | Unmeasured |
 | src/cli/task-output.ts:renderTaskCancel | CLI | Direct | Report | 60 |
 | src/cli/task-output.ts:renderBacklogResult | CLI | Direct | Report, grid | 60 |
 | src/cli/task-output.ts:renderGroom | CLI | Direct | Report, grid | 50 |

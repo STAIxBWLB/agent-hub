@@ -6,15 +6,23 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The Qwen capability check now loads skills, accepts the optional boolean `_meta.isSkill` and checks every denied startup call against the verified 0.29.8 profile (Refs #2466).
 
+- Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).
+
 - Roadmap export can create ordinary files under a hidden-path rule. It distinguishes protected paths from unavailable or incomplete alias checks and refuses unsafe writes (Refs #2567).
 
+- Claude channel connections on busy Macs now check one process at a time to avoid slow multi-PID lookups. If the hub cannot verify the parent after a retry, it logs the reason and keeps the inbox available (Refs #2593).
+
 - The hub checks named recipients without reading the full delivery history. Once a planner has received a CLI drift notice, the hub skips the reachability check for that notice on later ticks (Refs #2583).
+
+- A configured Claude conductor can record the person's decision on one stopped review or one finding in its own attested session. Other conductors keep the terminal route. Update every agent-review reader to 0.37.0 or later before using this route (Refs #2465).
 
 - The CLI compatibility workflow can run one exact version without publishing. Daily receipts compare failed proof groups with the newest verified version and report the result in #888. The tracker also reports publication failures and restores its missing label (Refs #2466).
 
 - OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
 
 - The compiled Suite CLI recognizes Claude hooks installed by its verified npm setup. Doctor names missing, stale or duplicate instruction hooks and gives a repair command for the affected home (Refs #2566).
+
+- Stopping a daemon now closes its remaining database connections. Garbage collection can no longer invalidate a project move preview by checkpointing the stopped hub's database (Refs #2550).
 
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
 - Hub calls no longer stall behind repeated memory checks. On a memory home with an active sync placement each check took about 0.25 seconds and one `hub_task_done` could run dozens. An operation now re-checks the whole profile only when its metadata changed or the last full check is 10 seconds old; the daemon's sync pass still checks in full. A file rewritten inside a placement window that a checkpoint has frozen, where the full check reads it, is refused by the first memory operation after those 10 seconds, no longer by the very next one. A home whose public-prune view advanced after its placement activation still pays the full check on every operation (Refs #2573, #2287).

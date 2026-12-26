@@ -153,6 +153,8 @@ not a synthetic native ACK or an automatic remainder write.
 
 ## Channel attachment evidence (#1171)
 
+For a Claude relay, the hub checks the same direct parent before and after reading its command. The [MCP endpoint](../specs/mcp-endpoint.md#channel-pushes-and-the-buffer-t2b) defines the single-PID reads, retry budget and failure logging (#2593).
+
 The Claude plugin's inherited launcher marker is insufficient to enable push. In the inspected Claude Code 2.1.318 client path, MCP initialization advertises no usable channel opt-in; the plugin's server capability is not client evidence. The fallback checks the direct parent's bounded process row for the existing launcher's exact leading development-channel flag and supported target. Unknown, malformed, truncated or changed-parent evidence, print/background forms and repeated flags keep the plugin tools-only, with messages waiting for `hub_inbox`. The check does not walk ancestors or treat the marker as an authorization token.
 
 The flattened process row is a conservative launch observation, not authentication or proof of registration or model consumption. Unsupported invocation layouts remain pull-only. An attached peer's status reports its mode and a closed evidence label without command text. Evidence belongs to that socket's attachment and is omitted when no current attachment exists. Older clients that omit the optional evidence field retain their prior behavior and report `unreported`; no control protocol version changes. The separate delivery-settlement contract handles an accepted notification that remains unconfirmed. The [investigation report](../verification/2026-11-04-1171-channel-client-evidence.md) distinguishes static client inspection, passive process observation and synthetic fixtures.
@@ -251,6 +253,16 @@ and confirmed input cleanup, including failed native teardown. An unconfirmed jo
 retains ownership and the profile for an explicit stop retry ([#1284](https://github.com/STAIxBWLB/agent-hub/issues/1284)).
 
 Permission decisions are bound to the authenticated caller and current session. A hub CLI call inside an agent session acts as that peer, not as the person; role and task checks still apply at each tool boundary. Permission modes are person-controlled, and a conductor role does not grant them. This avoids turning a received message into user consent ([#193](https://github.com/STAIxBWLB/agent-hub/issues/193), [#242](https://github.com/STAIxBWLB/agent-hub/issues/242)).
+
+## Project-owned Jcode home (#2293)
+
+Init, daemon start and upgrade after recovery release prepare the base Jcode peer's project home. The hub copies only allowed MCP entries and provider/model defaults, installs skills and checks the separate login through bounded Jcode status. It never inspects or transfers credentials. An explicit other home, named instances and the local opt-out keep their settings.
+
+Provisioning, idle preflight and first launch use the same provider resolver. Launch options take precedence over `jcode_cmd`, then the project home's saved default. A profile or unknown provider keeps the previous home. The [provider mapping evidence](../verification/2026-12-18-jcode-home.md#launch-provider-resolution) identifies which login each built-in requires.
+
+The switch stages the local home only after readiness. Before stopping a headless owner, the hub rechecks the command, version, login and MCP prerequisites for the handoff. After the asynchronous checks the same owner must still be idle with no delivery in flight. A successful TUI start or waiting launch poll protects that owner until the waiting console disconnects. With multiple waiters the switch waits for the last one to close. Once a launch has served a TUI, only an independently requested restart can move it. Disabling automatic switching cancels a pending move. A failed first launch rolls back before starting the previous home. If the guarded file update fails, the daemon restores the previous home in memory and leaves the local file untouched. A new init or daemon start is required to retry the switch.
+
+If stopping the working owner or cleaning up a failed launch leaves exit unconfirmed, Jcode stays stopped. The daemon retains that owner, blocks competing starts and holds deliveries while checking only that owner's exit. After confirmation of exit during a switch it restores the previous setting, starts the previous home under the same fence and drains the queue once. After an ordinary failed start it releases the fence and leaves the peer stopped with deliveries queued until a successful start. Doctor and status show the reason and the guarded headless start command.
 
 ## Confined guidance probe lifecycle (#1226 T2)
 
