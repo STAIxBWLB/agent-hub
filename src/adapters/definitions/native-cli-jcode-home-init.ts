@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -15,12 +16,13 @@ import type { HubConfig } from "../../hub/config.ts";
 import { shellQuote } from "../../cli/shell-quote.ts";
 
 /** Whether init should offer the hub-owned home: jcode is installed or rostered, and `jcode_home` is unset or the person's own. */
-export function jcodeHomeApplicable(config: Pick<HubConfig, "jcode_home" | "roster" | "jcode_cmd">, env: NodeJS.ProcessEnv, installed: boolean, user = homedir()): boolean {
+export function jcodeHomeApplicable(config: Pick<HubConfig, "jcode_home" | "jcode_home_auto" | "roster" | "jcode_cmd">, env: NodeJS.ProcessEnv, installed: boolean, user = homedir()): boolean {
+  if (config.jcode_home_auto === false) return false;
   if (!installed && config.roster.jcode !== true) return false;
   return sameJcodeHome(config.jcode_home, jcodeOwnHome(env, user));
 }
 
-export interface JcodeHomeInit { applicable: boolean; plan?: JcodeHomePlan; lines: string[]; /** Read-only inventory notes: never a file action, so a change plan lists only what init would write. */ diagnostics: string[]; /** Write `jcode_home` now: the hub-owned home exists, holds a login, and the project still points at the person's own home. */ switchHome?: boolean }
+export interface JcodeHomeInit { applicable: boolean; missingConfigured?: boolean; plan?: JcodeHomePlan; lines: string[]; /** Read-only inventory notes: never a file action, so a change plan lists only what init would write. */ diagnostics: string[]; }
 
 /** A drift line names the missing entries by their raw key: show them through the bounded label instead. */
 function driftLabel(line: string, servers: Record<string, unknown>, config: Pick<HubConfig, "jcode_mcp_allow">): string {
@@ -39,38 +41,45 @@ export function planJcodeHomeInit(input: { cwd: string; stateDir: string; bundle
   const home = configured ? config.jcode_home : hubJcodeHomePath(hubHome, idFor(projectRoot(cwd)));
   const plan = planJcodeHome({ home, own, cwd, stateDir, bundle, allow: config.jcode_mcp_allow ?? [] });
   const lines: string[] = [], diagnostics: string[] = [];
-  const loggedIn = !!lstatSync(join(home, "auth.json"), { throwIfNoEntry: false });
-  const switchHome = plan.exists && !configured && loggedIn;
+  if (configured && !plan.exists) {
+    diagnostics.push(`  Restore the configured Jcode home at ${home} or correct jcode_home in .agenthub/config.local.json, then run cd ${shellQuote(cwd)} && ahub init`);
+    return { applicable: true, plan, lines, diagnostics, missingConfigured: true };
+  }
   if (plan.exists) {
     lines.push(`jcode home ${home}: ${plan.drift.length ? "drift" : "up to date"}`);
     for (const drift of plan.drift) lines.push(`  ${driftLabel(drift, plan.servers, config)}`);
-    if (switchHome) lines.push(`  modify .agenthub/config.local.json: jcode_home -> ${home} (it now holds a login)`);
-    else if (!configured) lines.push(`  jcode_home stays your own home until ${home} holds a login; then run: cd ${shellQuote(cwd)} && ahub init`);
+    if (!configured) lines.push(`  jcode_home stays your own home until a separate login passes the status check`);
   } else {
     lines.push(`create ${home}: hub-owned jcode home (mcp.json with agent-hub-jcode${Object.keys(plan.servers).length > 1 ? ` and ${Object.keys(plan.servers).filter(name => name !== "agent-hub-jcode").map(safeName).join(", ")}` : ""}; no sessions, history or login copied)`);
     if (plan.absentAllowed.length && readJcodeMcpServers(own).unreadable) lines.push(`  jcode_mcp_allow names entries, but your own mcp.json is unreadable or unsafe, so nothing can be copied: inspect it (replace a link or repair its JSON) and rerun`);
     else if (plan.absentAllowed.length) lines.push(`  jcode_mcp_allow names ${plan.absentAllowed.map(safeName).join(", ")}, which ${join(own, "mcp.json")} does not define: nothing to copy`);
     lines.push(`  jcode_home is left unchanged: a new home has no login, and switching would break a working jcode`);
-    lines.push(`  person steps: ${jcodeLoginCommand(home)}  then: cd ${shellQuote(cwd)} && ahub init`);
-    lines.push(`  provider and model defaults live in your own config.toml ([provider], [providers.*]); they are not copied, so set them in ${join(home, "config.toml")} or pass --provider-profile`);
+    lines.push(`  person step: ${jcodeLoginCommand(home)} && cd ${shellQuote(cwd)} && ahub init`);
+    lines.push(`  only default_provider and default_model under [provider] are eligible for the new config.toml`);
   }
   // #2271 AC2: what the target home would keep, and what a project file defines that a clean home does not remove. Read-only; names and origins only.
   const planned = plan.exists ? [] : Object.keys(plan.servers);
   const preview = jcodeMcpReport(cwd, home, { allow: config.jcode_mcp_allow ?? [], planned });
   for (const line of preview.lines) diagnostics.push(`  ${line}`);
-  return { applicable: true, plan, lines, diagnostics, switchHome };
+  return { applicable: true, plan, lines, diagnostics };
 }
 
-/** Set `jcode_home` in the untracked local config, keeping every other byte. Refuses a tracked or unreadable file. */
-export function writeJcodeHomeConfig(cwd: string, home: string): void {
+/** Setting `jcode_home` preserves unrelated bytes. Removing it on rollback reserializes the other settings. Refuses a tracked or unreadable file. */
+export function writeJcodeHomeConfig(cwd: string, home: string | undefined, expected?: string): void {
   const file = join(cwd, ".agenthub", "config.local.json");
   const refusal = configRefusal(cwd, "config.local.json");
   if (refusal) throw new Error(`jcode_home was not written: ${refusal}; move it to an untracked .agenthub/config.local.json`);
-  const text = existsSync(file) ? readFileSync(file, "utf8") : "{}\n";
-  const next = editJsonText(text, ["jcode_home"], home);
+  const info = lstatSync(file, { throwIfNoEntry: false });
+  if (info && (!info.isFile() || info.nlink !== 1)) throw new Error("unsafe local config");
+  const text = info ? readFileSync(file, "utf8") : "{}\n";
+  const current = JSON.parse(text);
+  if (expected !== undefined && current.jcode_home !== expected) throw new Error("jcode_home changed");
+  if (home === undefined) delete current.jcode_home;
+  const next = home === undefined ? JSON.stringify(current, null, 2) + "\n" : editJsonText(text, ["jcode_home"], home);
   if (next === text) return;
-  const temporary = `${file}.${process.pid}.tmp`;
-  try { writeFileSync(temporary, next, { mode: 0o600, flag: "wx" }); renameSync(temporary, file); }
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, next, { mode: 0o600, flag: "wx" });
+  try { renameSync(temporary, file); }
   finally { if (existsSync(temporary)) unlinkSync(temporary); }
 }
 

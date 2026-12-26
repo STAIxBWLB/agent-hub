@@ -88,6 +88,7 @@ interface DaemonConfigurationScope {
   turnFreeNow: boolean | undefined;
   turnLog: Turns | undefined;
   readonly writeStatus: () => void;
+  readonly onJcodeHomeReload: () => void;
 }
 
 export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
@@ -355,6 +356,7 @@ export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
       const failure = refusal ? `${fingerprint}:${refusal}` : undefined;
       if (failure && ports.lastReloadFailure !== failure) { try { ports.notify(`config retained: ${ports.retainedConfig.map(item => item.key).join(", ")}; run ahub settings reload`); } catch { ports.log("configuration retained notice unavailable"); } }
       ports.lastReloadFailure = failure;
+      ports.onJcodeHomeReload();
       ports.writeStatus();
       const applied = [...changes.filter(change => change.applies !== "restart").map(change => change.key), ...routingChanges.filter(key => configApply(key).applies !== "restart")];
       return { ok: true, applied, pendingRestart: ports.pendingRestart, rejected: prepared.rejected,
@@ -368,7 +370,22 @@ export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
     }
   }
 
+  // Only the switch's own validated write is trusted. Reading the file back
+  // here could silently authorize a concurrent edit to another launch key.
+  function acceptJcodeHome(effective: string, local: string | undefined) {
+    const trustLayers = structuredClone(ports.acceptedSources.trustLayers);
+    let layer = trustLayers.find(item => item.name === "config.local.json");
+    if (!layer) { layer = { name: "config.local.json", raw: {} }; trustLayers.push(layer); }
+    putConfig(layer.raw, "jcode_home", local);
+    acknowledgeConfiguration({ ...ports.acceptedSources, trustLayers }, ["jcode_home"]);
+    ports.config.jcode_home = ports.desiredConfig.jcode_home = effective;
+    ports.retainedConfig = ports.retainedConfig.filter(row => row.key !== "jcode_home");
+    ports.storedConfigCache = ports.reloadConfirmation = undefined;
+    ports.configRevision++;
+  }
+
   return {
+    acceptJcodeHome,
     configWriteCheck,
     reloadConfig,
     routingWriteCheck,

@@ -54,7 +54,6 @@ export function planJcodeHome(input: { home: string; own: string; cwd: string; s
       const missing = Object.keys(servers).filter(name => !(name in held.servers));
       if (missing.length) drift.push(`${file} lacks ${missing.join(", ")}; fix: add ${missing.length === 1 ? "it" : "them"} from ${join(own, "mcp.json")}${missing.includes(JCODE_MCP_NAME) ? ` (the hub entry: cd ${quoted(cwd)} && ahub jcode)` : ""}`);
     }
-    if (!lstatSync(join(home, "auth.json"), { throwIfNoEntry: false })) drift.push(`no jcode login in ${home}; person step: ${jcodeLoginCommand(home)}`);
   }
   return { home, own, exists, servers, absentAllowed, drift };
 }

@@ -109,6 +109,7 @@ import { reviewOutputRoot } from "./arev-retention.ts";
 import { profileName, resolveProfile } from "./profiles.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles, roleIdentity } from "./roles.ts";
 import { ActivityRing } from "./activity.ts";
+import { createJcodeHomeSwitch } from "../adapters/definitions/jcode-home-switch.ts";
 import { jcodeDetachedNotice, refusedHelloProcess } from "../adapters/jcode.ts";
 import { VERSION_REFUSAL, describe, isCompatId } from "../adapters/compat.ts";
 import { type AgentVersionRow } from "../cli/agents.ts";
@@ -3869,7 +3870,17 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   const { executionLineageRead, guidanceRead, visualPathPublic, visualPorts, visualPublic, visualRecord, visualTaskPublic, visualView, visualList } = visualRuntime;
     // #1830 S2a: the body lives in src/hub/control/hub-tools.ts; every startDaemon name it reads is a getter on this one object.
+  const homeSwitchAuthority = Symbol("owned home switch");
+  const homeSwitch = createJcodeHomeSwitch({
+    cwd: opts.cwd, stateDir: opts.stateDir, bundle: SERVER_JS, config, bus, launches: jcodeLaunches, stops: requestedPeerStops,
+    unavailable: (peer, setupOnly) => stopping || recoveryActive() || (!setupOnly && !membershipAllowed(peer)),
+    changing: peer => starting.has(peer) || permissionChanges.has(peer) || rosterChanging === peer || turns.has(peer),
+    stopping: () => stopping, updated: () => { if (ready && !stopping) writeStatus(); },
+    publishHome: (effective, local) => configurationRuntime.acceptJcodeHome(effective, local),
+    launch: (peer, options) => startPeer(peer, { mode: "headless", ...options }, homeSwitchAuthority),
+  });
   const daemonScope: DaemonScope = {
+    initJcodeHome: async () => { await homeSwitch.init(true); return homeSwitch.reason; },
     get activeRouting() { return activeRouting; },
     get admit() { return admit; },
     get admitOperational() { return admitOperational; },
@@ -4980,6 +4991,7 @@ export async function startDaemon(opts: DaemonOptions) {
     // #1385: separate metadata, like roleInfo (#295), so the legacy peer row keeps its shape.
     const peerVersions = Object.fromEntries(peerIds.map(id => [id, ahubStatus(bus.peers.get(id), toolsByPeer.get(id))] as const).filter(([, row]) => Object.keys(row).length));
     const view = {
+    ...(homeSwitch.reason ? { jcodeHomeReason: homeSwitch.reason } : {}),
     ...(deliveryFailures ? { deliveryFailures } : {}),
     ...runtimeModelProjection(),
     ...(queueBackpressure ? { queueBackpressure } : {}),
@@ -5601,7 +5613,7 @@ export async function startDaemon(opts: DaemonOptions) {
     if (stopping) return Promise.resolve({ ok: false, error: "hub is stopping" });
     if (!membershipAllowed(peer)) return Promise.resolve({ ok: false, error: `${peer} is off roster; a person can add it with ahub roster add ${peer}` });
     if (rosterChanging === peer) return Promise.resolve({ ok: false, error: `${peer} roster change is in progress` });
-    if (requestedPeerStops.has(peer)) return Promise.resolve({ ok: false, error: "peer stop is in progress; wait for ahub status to show offline before starting it" });
+    if (requestedPeerStops.has(peer) && replacementAuthority !== homeSwitchAuthority) return Promise.resolve({ ok: false, error: "peer stop is in progress; wait for ahub status to show offline before starting it" });
     const exclusiveStartRefusal = definitionOf(peer)?.start.exclusiveStartRefusal;
     if (exclusiveStartRefusal && starting.has(peer)) return Promise.resolve({ ok: false, error: exclusiveStartRefusal });
     const joined = starting.get(peer);
@@ -5983,8 +5995,9 @@ export async function startDaemon(opts: DaemonOptions) {
       return { ok: true, mode: "tui", ...(tui.adopted ? { adopted: true } : { launch: tui.launch }) };
     }
     if (adapter?.start.daemonPort === "owned-acp") {
-      return startOwnedAcp(adapter, peer, args, executionCwd, startCurrent,
+      const launch = () => startOwnedAcp(adapter, peer, args, executionCwd, startCurrent,
         () => ({ tui: startMode(peer) === "tui", afterCrash: crashReported }));
+      return declarations[peer] || recoveryActive() ? launch() : homeSwitch.firstStart(launch, args);
     }
     if (adapter?.start.acpCommand) {
       return startBuiltinAcp(adapter, peer, args, executionCwd, startCurrent);
@@ -6616,6 +6629,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get event() { return event; },
     get HUB_TOOL_TITLES() { return HUB_TOOL_TITLES; },
     get jcodeDetached() { return jcodeDetached; },
+    retainFailedJcode: homeSwitch.retain,
     get jcodeHomeRefusal() { return jcodeHomeRefusal; },
     get jcodeLaunches() { return jcodeLaunches; },
     get jcodeRefusedHello() { return jcodeRefusedHello; },
@@ -7038,6 +7052,7 @@ export async function startDaemon(opts: DaemonOptions) {
   });
 
   const configurationRuntime = createDaemonConfiguration({
+    onJcodeHomeReload: homeSwitch.onReload,
     get acceptedSources() { return acceptedSources; },
     set acceptedSources(value: ConfigSources) { acceptedSources = value; },
     get actionBudgets() { return actionBudgets; },
@@ -8187,6 +8202,18 @@ export async function startDaemon(opts: DaemonOptions) {
   // #843 AC3: at hub start, after the roster and the control socket exist; never awaited, so a slow probe delays no start.
   startupTimings.mark("post_ready_pi");
   void sweepAgentDrift();
+  // An upgrade starts its replacement daemon under a recovery hold. Wait for release before provisioning.
+  if (config.roster.jcode === true) {
+    if (!recoveryActive()) void homeSwitch.init();
+    else {
+      const afterRecovery = setInterval(() => {
+        if (recoveryActive()) return;
+        clearInterval(afterRecovery);
+        void homeSwitch.init();
+      }, 1000);
+      afterRecovery.unref(); intervals.push(afterRecovery);
+    }
+  }
   startupTimings.mark("post_ready_drift");
   // #515b: the loopback ports of the two egress proxies, for a host-only test that connects to the proxy this daemon actually started. Ports only: no list, no authority.
   startupTimings.mark("post_ready");

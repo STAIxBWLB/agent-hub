@@ -26,6 +26,18 @@ function fixture() {
   for (const key of ["PATH"]) if (process.env[key]) env[key] = process.env[key];
   Object.assign(env, { HOME: user, AGENTHUB_HOME: hub, GIT_CONFIG_GLOBAL: "/dev/null" });
   expect(hubGitSync(["init", "-q"], { cwd: project, env, encoding: "utf8", timeout: 3000 }).status).toBe(0);
+  // Only the fake Jcode sees the fixture login marker. The hub gets a status report, never the marker.
+  const bin = join(root, "fake-auth-bin"); mkdirSync(bin);
+  writeFileSync(join(bin, "jcode"), `#!/bin/sh
+if [ "$1 $2 $3" = "auth status --json" ]; then
+  if [ -f "$JCODE_HOME/refuse" ]; then echo CANARY-STATUS-SECRET >&2; exit 1; fi
+  if [ -f "$JCODE_HOME/report" ]; then cat "$JCODE_HOME/report"; exit; fi
+  if [ -f "$JCODE_HOME/auth.json" ]; then
+    echo '{"providers":[{"id":"claude","status":"available","credential_source":"jcode-managed file"}]}'
+  else echo '{"providers":[]}'; fi
+else echo '1.5.0'; fi
+`, { mode: 0o700 });
+  env.PATH = bin + ":" + env.PATH;
   const run = (args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: project, env, stdin: null });
   const digest = (dir: string): string => {
     const hash = createHash("sha256");
@@ -52,6 +64,7 @@ test("AC1: init creates the hub-owned home with only the hub entry plus allowed 
   expect(JSON.parse(readFileSync(join(f.project, ".agenthub", "config.local.json"), "utf8")).jcode_home).toBeUndefined(); // no login there yet: a working jcode is not switched to an unauthenticated home
   expect(text(done)).toContain("jcode_home is left unchanged");
   expect(f.digest(f.own)).toBe(before); // the person's own home is byte-identical
+  expect(text(done)).toContain(`jcode login && cd '${f.project}' && ahub init`);
   expect(text(done)).toContain(`JCODE_HOME='${f.home}' jcode login`); // the complete person step
   expect(readFileSync(join(f.project, ".agenthub", "config.json"), "utf8")).not.toContain("jcode_home"); // never the tracked config
 });
@@ -115,6 +128,9 @@ test("AC2: --no-jcode-home and --dry-run write nothing for the jcode home", () =
   const f = fixture(); stageJcode(f.project);
   const skipped = f.run(["init", "--yes", "--no-jcode-home"]);
   expect(skipped.exitCode, text(skipped)).toBe(0);
+  expect(text(skipped)).toContain("this run only");
+  expect(text(skipped)).toContain("later daemon start");
+  expect(text(skipped)).toContain("jcode_home_auto: false in .agenthub/config.local.json");
   expect(existsSync(f.home)).toBe(false);
   expect(readFileSync(join(f.project, ".agenthub", "config.local.json"), "utf8")).not.toContain("jcode_home");
   const dry = f.run(["init", "--dry-run", "--json"]);
@@ -236,4 +252,106 @@ test("inventory notes stay out of the change plan, and an unsafe personal mcp.js
   const unsafe = text(f.run(["init", "--dry-run"]));
   expect(unsafe).toContain("unreadable or unsafe, so nothing can be copied");
   expect(unsafe).not.toContain("nothing to copy");
+});
+
+test("#2293 init requires managed status for the selected provider and copies only provider defaults", () => {
+  const f = fixture(); stageJcode(f.project);
+  writeFileSync(join(f.own, "config.toml"), '[provider]\ndefault_provider="claude"\ndefault_model="claude-sonnet-4"\napi_key="CANARY-CONFIG"\n[hooks]\nstart="never"\n');
+  const before = f.digest(f.own);
+  expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+  const local = join(f.project, ".agenthub", "config.local.json");
+  writeFileSync(join(f.home, "auth.json"), "CANARY-LOGIN");
+  for (const [id, status, source] of [["claude", "expired", "jcode-managed file"], ["openai", "available", "jcode-managed file"], ["claude", "available", "trusted external file"]]) {
+    writeFileSync(join(f.home, "report"), JSON.stringify({ providers: [{ id, status, credential_source: source, health: "CANARY-REPORT" }] }));
+    const result = f.run(["init", "--yes"]);
+    expect(text(result)).not.toContain("CANARY");
+    expect(JSON.parse(readFileSync(local, "utf8")).jcode_home).toBeUndefined();
+  }
+  rmSync(join(f.home, "report"));
+  writeFileSync(join(f.home, "refuse"), "");
+  expect(text(f.run(["init", "--yes"]))).not.toContain("CANARY");
+  expect(JSON.parse(readFileSync(local, "utf8")).jcode_home).toBeUndefined();
+  rmSync(join(f.home, "refuse"));
+  expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+  expect(JSON.parse(readFileSync(local, "utf8")).jcode_home).toBe(f.home);
+  expect(Bun.TOML.parse(readFileSync(join(f.home, "config.toml"), "utf8"))).toEqual({ provider: { default_provider: "claude", default_model: "claude-sonnet-4" } });
+  expect(f.digest(f.own)).toBe(before);
+});
+
+test("#2293 machine opt-out skips home provisioning", () => {
+  const f = fixture(); stageJcode(f.project, { jcode_home_auto: false });
+  expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+  expect(existsSync(f.home)).toBe(false);
+});
+
+test("#2293 model variants are preserved and an unsupported model cannot block the login check", () => {
+  for (const model of ["claude-opus-4-6[1m]", "family@version+variant"]) {
+    const f = fixture(); stageJcode(f.project);
+    writeFileSync(join(f.own, "config.toml"), '[provider]\ndefault_provider = "claude"\ndefault_model = ' + JSON.stringify(model));
+    expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+    const file = join(f.home, "config.toml");
+    expect(Bun.TOML.parse(readFileSync(file, "utf8"))).toMatchObject({ provider: { default_model: model } });
+    writeFileSync(file, '[provider]\ndefault_provider = "claude"\ndefault_model = "other model"');
+    writeFileSync(join(f.home, "auth.json"), "FIXTURE-LOGIN");
+    expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+    expect(JSON.parse(readFileSync(join(f.project, ".agenthub/config.local.json"), "utf8")).jcode_home).toBe(f.home);
+  }
+});
+
+test("#2293 init accepts the selected provider's home-local API key login without an OAuth store", () => {
+  const f = fixture(); stageJcode(f.project);
+  writeFileSync(join(f.own, "config.toml"), '[provider]\ndefault_provider="cerebras"\n');
+  const before = f.digest(f.own);
+  expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+  const local = join(f.project, ".agenthub", "config.local.json");
+  const report = (id: string, status: string, source: string) => {
+    writeFileSync(join(f.home, "report"), JSON.stringify({ providers: [
+      { id, status, auth_kind: "API key", credential_source: source, health: "CANARY-REPORT" },
+    ] }));
+    const result = f.run(["init", "--yes"]);
+    expect(result.exitCode).toBe(0);
+    expect(text(result)).not.toContain("CANARY");
+    return JSON.parse(readFileSync(local, "utf8")).jcode_home;
+  };
+  expect(report("openai", "available", "app config file")).toBeUndefined();
+  expect(report("cerebras", "not_configured", "app config file")).toBeUndefined();
+  expect(report("cerebras", "available", "environment variable")).toBeUndefined();
+  expect(report("cerebras", "available", "app config file")).toBe(f.home);
+  expect(existsSync(join(f.home, "auth.json"))).toBe(false);
+  expect(f.digest(f.own)).toBe(before);
+});
+
+test("#2293 init refuses a missing explicit home without promising creation or changing the selection", () => {
+  const f = fixture(), home = join(f.root, "chosen");
+  stageJcode(f.project, { jcode_home: home });
+  const preview = f.run(["init", "--dry-run", "--json"]);
+  expect(JSON.parse(preview.stdout.toString()).some((row: { path: string }) => row.path === home)).toBe(false);
+  expect(preview.stderr.toString()).toContain("Restore the configured Jcode home");
+  const result = f.run(["init", "--yes"]);
+  expect(result.exitCode).not.toBe(0);
+  expect(text(result)).toContain("Restore the configured Jcode home");
+  expect(text(result)).not.toContain(`create ${home}`);
+  expect(existsSync(home)).toBe(false);
+  expect(loadConfig(f.project).jcode_home).toBe(home);
+});
+
+for (const label of ["app config file", "jcode-managed file"]) test("#2293 login requires the selected home for " + label, () => {
+  const f = fixture(); stageJcode(f.project);
+  const local = join(f.project, ".agenthub/config.local.json");
+  const report = JSON.stringify({ providers: [{ id: "claude", status: "available", credential_source: label }] });
+  writeFileSync(join(f.own, "report"), report);
+  f.env.JCODE_HOME = f.own;
+  f.env.ANTHROPIC_API_KEY = "CANARY-ENV";
+  const command = join(f.root, "fake-auth-bin/jcode");
+  writeFileSync(command, `#!/bin/sh
+if [ "$1 $2 $3" != "auth status --json" ]; then echo '1.5.0'; exit; fi
+if [ -n "$ANTHROPIC_API_KEY" ] || [ "$HOME" != "$JCODE_HOME" ]; then echo '${report}'; exit; fi
+if [ -f "$JCODE_HOME/report" ]; then cat "$JCODE_HOME/report"; else echo '{"providers":[]}'; fi
+`);
+  const first = f.run(["init", "--yes"]);
+  expect(text(first)).toContain("login needed");
+  expect(JSON.parse(readFileSync(local, "utf8")).jcode_home).toBeUndefined();
+  writeFileSync(join(f.home, "report"), report);
+  expect(f.run(["init", "--yes"]).exitCode).toBe(0);
+  expect(JSON.parse(readFileSync(local, "utf8")).jcode_home).toBe(f.home);
 });

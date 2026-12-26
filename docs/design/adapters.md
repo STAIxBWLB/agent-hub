@@ -254,6 +254,16 @@ retains ownership and the profile for an explicit stop retry ([#1284](https://gi
 
 Permission decisions are bound to the authenticated caller and current session. A hub CLI call inside an agent session acts as that peer, not as the person; role and task checks still apply at each tool boundary. Permission modes are person-controlled, and a conductor role does not grant them. This avoids turning a received message into user consent ([#193](https://github.com/STAIxBWLB/agent-hub/issues/193), [#242](https://github.com/STAIxBWLB/agent-hub/issues/242)).
 
+## Project-owned Jcode home (#2293)
+
+Init, daemon start and upgrade after recovery release prepare the base Jcode peer's project home. The hub copies only allowed MCP entries and provider/model defaults, installs skills and checks the separate login through bounded Jcode status. It never inspects or transfers credentials. An explicit other home, named instances and the local opt-out keep their settings.
+
+Provisioning, idle preflight and first launch use the same provider resolver. Launch options take precedence over `jcode_cmd`, then the project home's saved default. A profile or unknown provider keeps the previous home. The [provider mapping evidence](../verification/2026-12-18-jcode-home.md#launch-provider-resolution) identifies which login each built-in requires.
+
+The switch stages the local home only after readiness. Before stopping a headless owner, the hub rechecks the command, version, login and MCP prerequisites for the handoff. After the asynchronous checks the same owner must still be idle with no delivery in flight. A successful TUI start or waiting launch poll protects that owner until the waiting console disconnects. With multiple waiters the switch waits for the last one to close. Once a launch has served a TUI, only an independently requested restart can move it. Disabling automatic switching cancels a pending move. A failed first launch rolls back before starting the previous home. If the guarded file update fails, the daemon restores the previous home in memory and leaves the local file untouched. A new init or daemon start is required to retry the switch.
+
+If stopping the working owner or cleaning up a failed launch leaves exit unconfirmed, Jcode stays stopped. The daemon retains that owner, blocks competing starts and holds deliveries while checking only that owner's exit. After confirmation of exit during a switch it restores the previous setting, starts the previous home under the same fence and drains the queue once. After an ordinary failed start it releases the fence and leaves the peer stopped with deliveries queued until a successful start. Doctor and status show the reason and the guarded headless start command.
+
 ## Confined guidance probe lifecycle (#1226 T2)
 
 The host-only `LocalPeer.runProbe` / `stopProbe` path reuses the local model/tool

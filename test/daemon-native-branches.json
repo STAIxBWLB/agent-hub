@@ -258,6 +258,12 @@
     "reason": "Authenticated channel hello/receipts/inbox and native facts/Stop bind to the host socket generation; Jcode TUI tuple and Kimi admission remain fixed native proofs, with Claude hook extraction in 2e."
   },
   {
+    "predicate": "isJcodePeer",
+    "function": "src/hub/control/peer-messages.ts:startMessage",
+    "count": 1,
+    "reason": "Bind the requesting console to the owned Jcode launch before replying to a TUI start so idle home switching cannot replace it before the first native launch poll (#2293)."
+  },
+  {
     "predicate": "isLocalPeer",
     "function": "src/hub/control/delivery-messages.ts:titleMessage",
     "count": 1,
