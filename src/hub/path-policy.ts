@@ -32,9 +32,10 @@ function policyTargets(cwd: string, paths: string[]): string[] {
   const root = realPath(cwd);
   return [...new Set(paths.flatMap(path => { const lexical = resolve(root, path); return [lexical, policyRealPath(lexical)]; }))];
 }
+class DiscoveryLimit extends Error {}
 type DiscoveryBudget = { entries: number; failClosedOnDiscoveryLimit?: boolean };
 function discoveryLimit(budget: DiscoveryBudget): false {
-  if (budget.failClosedOnDiscoveryLimit) throw new Error("policy alias discovery incomplete");
+  if (budget.failClosedOnDiscoveryLimit) throw new DiscoveryLimit();
   return false;
 }
 /** A dangling direct child names a future lexical target; an ELOOP child opens no file. */
@@ -143,13 +144,14 @@ function globScope(root: string, lexical: string, actual: string, path: string, 
     const info = statSync(dir);
     if (!info.isDirectory()) return false;
     if (aliasDiscovery && budget.entries >= 4096) return discoveryLimit(budget);
-    if (depth > 32 || ancestors.has(real) || budget.entries > 4096) throw new Error("policy glob discovery unavailable");
+    if (depth > 32 || budget.entries > 4096) throw new DiscoveryLimit();
+    if (ancestors.has(real)) throw new Error("policy glob discovery unavailable");
     const chain = new Set(ancestors); chain.add(real);
     const handle = opendirSync(dir);
     try {
       for (let entry = handle.readSync(); entry; entry = handle.readSync()) {
         if (aliasDiscovery && budget.entries >= 4096) return discoveryLimit(budget);
-        if (++budget.entries > 4096) throw new Error("policy glob discovery unavailable");
+        if (++budget.entries > 4096) throw new DiscoveryLimit();
         const next = advance(pattern, states, entry.name);
         if (next.size && visit(join(dir, entry.name), next, depth + 1, chain)) return true;
       }
@@ -168,12 +170,44 @@ export function matchesPolicyLexically(cwd: string, path: string, paths: string[
 
 /** Compare declared spelling, real targets and bounded aliases; legacy discovery errors fail closed. */
 export function matchesPolicy(cwd: string, path: string, paths: string[], includeParents = false, options: { failClosedOnDiscoveryLimit?: boolean } = {}): boolean {
-  if (!paths.length) return false;
+  return evaluatePolicy(cwd, path, paths, includeParents, options.failClosedOnDiscoveryLimit) !== "clear";
+}
+
+type PolicyDecision = "clear" | "protected" | "discovery-unavailable" | "discovery-limit";
+
+/** Unclassified scopes include potential descendants. Never return paths or filesystem errors. */
+// used-by: test/path-output-2567.test.ts
+export function policyDecision(cwd: string, path: string, paths: string[]): PolicyDecision {
+  return evaluatePolicy(cwd, path, paths, true, true);
+}
+
+/** For fixed file writers only. Require a plain parent and a missing or single-link regular leaf.
+ * The writer must bind both identities and repeat this check before publication. */
+export function fileOutputDecision(cwd: string, path: string, paths: string[]): PolicyDecision {
   try {
-    if (path.length > 4096) return true;
-    const root = realPath(cwd), lexical = resolve(root, path), actual = policyRealPath(lexical);
+    const root = realPath(cwd), target = resolve(root, path);
+    if (relative(root, target) !== path || !insideRoot(path) || !path) return "discovery-unavailable";
+    for (let dir = dirname(target); dir !== root; dir = dirname(dir)) {
+      if (!lstatSync(dir).isDirectory()) return "discovery-unavailable";
+    }
+    const leaf = lstatSync(target, { throwIfNoEntry: false });
+    // Only an absent output needs the exception. An existing file already has a known type.
+    if (!leaf) return evaluatePolicy(root, path, paths, false, true);
+    if (!leaf.isFile() || leaf.nlink !== 1) return "discovery-unavailable";
+    return policyDecision(root, path, paths);
+  } catch { return "discovery-unavailable"; }
+}
+
+function evaluatePolicy(cwd: string, path: string, paths: string[], includeParents: boolean, strict?: boolean): PolicyDecision {
+  if (!paths.length) return "clear";
+  try {
+    if (path.length > 4096 || paths.length > 64) return "discovery-limit";
+    const root = realPath(cwd), lexical = resolve(root, path);
+    // A direct match needs no directory walk, even when another rule would exhaust discovery.
+    if (strict && matchesPolicyLexically(root, path, paths)) return "protected";
+    const actual = policyRealPath(lexical);
     includeParents &&= !existing(lexical) || statSync(lexical).isDirectory();
-    const budget: DiscoveryBudget = { entries: 0, failClosedOnDiscoveryLimit: options.failClosedOnDiscoveryLimit }, roots = new Set<string>(), exact: string[] = [];
+    const budget: DiscoveryBudget = { entries: 0, failClosedOnDiscoveryLimit: strict }, roots = new Set<string>(), exact: string[] = [];
     if (paths.some(entry => {
       if (/[?*]/.test(entry)) return globScope(root, lexical, actual, entry, includeParents, budget, roots);
       const targets = policyTargets(root, [entry]);
@@ -182,12 +216,12 @@ export function matchesPolicy(cwd: string, path: string, paths: string[], includ
       if (existing(real) && statSync(real).isDirectory()) roots.add(real);
       exact.push(entry);
       return false;
-    })) return true;
+    })) return "protected";
     // New exact-root discovery cannot consume the budget before legacy wildcard matches are checked.
     for (const entry of exact) {
-      if (globScope(root, lexical, actual, `${entry}/**`, includeParents, budget, roots, true)) return true;
+      if (globScope(root, lexical, actual, `${entry}/**`, includeParents, budget, roots, true)) return "protected";
     }
-    for (const dir of roots) if (aliasScope(dir, lexical, actual, includeParents, budget)) return true;
-    return false;
-  } catch { return true; }
+    for (const dir of roots) if (aliasScope(dir, lexical, actual, includeParents, budget)) return "protected";
+    return "clear";
+  } catch (error) { return error instanceof DiscoveryLimit ? "discovery-limit" : "discovery-unavailable"; }
 }

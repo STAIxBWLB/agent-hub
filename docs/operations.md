@@ -7411,6 +7411,19 @@ A bundled adapter module is authorized by the person with `adapter_modules` (at 
 
 # Private and read-only data paths (#259)
 
+For example, with `pii.paths = ["docs/**/.*"]`, a task reference to a missing
+`docs/fresh.md` could include a future hidden child. It stays private. The
+fixed outputs of `ahub roadmap export --write` can be created under that
+rule because the writer enforces regular files. A directory with the same
+name, a linked destination or an alias from a hidden name blocks publication.
+
+A protected result means a policy matched. For `discovery-unavailable`,
+check directory access and broken links. For `discovery-limit`, inspect the
+scope of the configured rules. A direct hidden match requires no walk.
+Proving absence of protected aliases can still require discovery, bounded
+by 4,096 entries and depth 32. Incomplete checks refuse export. Inspect both
+outputs before retrying a partial write.
+
 - Optional pii.paths forces matching declared refs/plans/section files to the on-prem flow before triage and memory, including when ordinary pattern routing is off. Optional data.readonly protects managed local/Pi writes and makes managed commands filesystem read-only.
 - Both lists are empty by default and apply at daemon start. Reads/stdout remain available; command-created files/caches are blocked in read-only mode. Exact path rules, alias handling and evidence: [data policy](data-policy.md).
 
