@@ -3113,7 +3113,14 @@ including entries from an older install whose script is now missing. Setup
 replaces the first managed entry in place and removes duplicate managed entries,
 preserving that entry's matcher/timeout metadata, unrelated hook commands and
 statusLine.
-Doctor reports missing managed script or runtime paths in every home it inspects.
+Doctor checks the managed PreToolUse command and the UserPromptSubmit and Stop
+instruction commands in every home it inspects. The compiled Suite CLI compares
+them with the npm commands produced by its verified setup coordinator. If the
+receipt, matching package or Bun runtime is unavailable, an npm hook cannot
+pass that check. The standalone executable still recognizes its native commands.
+Doctor names missing, stale or duplicate instruction events and retains the
+warning for an older profile hook without a shell guard. These rows describe
+configuration only. They cannot establish enforcement in a live session.
 Its read-only inventory also includes an existing default Claude home even when
 `CLAUDE_CONFIG_DIR` selected another home for setup; that inspection neither
 selects the default home for writes nor repairs it automatically. Run setup for
