@@ -20,4 +20,5 @@ if (!process.env.AGENTHUB_HOME?.trim()) process.env.AGENTHUB_HOME = mkdtempSync(
 process.env.KIMI_CODE_HOME = mkdtempSync(join(tmpdir(), "ahub-test-kimi-home-"));
 // Unpinned clients must never discover a developer's gateway. Tests opt into their own fixture endpoints.
 delete process.env.AGENTHUB_OMNIROUTE_URL;
+delete process.env.AGENTHUB_DOT_SERVING;
 process.env.DOT_AI_GATEWAY_ENDPOINT = join(mkdtempSync(join(tmpdir(), "ahub-test-gateway-")), "endpoint.json");

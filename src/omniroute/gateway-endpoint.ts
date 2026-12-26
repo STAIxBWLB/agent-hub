@@ -6,11 +6,11 @@ import { canonicalPath, hubHome } from "../hub/project.ts";
 import { registeredProjects } from "../hub/registry.ts";
 
 const MAX_ENDPOINT_BYTES = 64 * 1024;
-interface Endpoint { urls: string[]; warning?: string }
+interface Endpoint { urls: string[]; warning?: string; gateway?: string }
 const ignored = (why: string): Endpoint => ({ urls: [], warning: "machine gateway ignored: " + why });
 const same = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino && a.ctimeMs === b.ctimeMs && a.size === b.size;
 
-function validUrl(value: unknown): value is string {
+export function validUrl(value: unknown): value is string {
   if (typeof value !== "string" || !/^https?:\/\/[^/?#@]+(?:\/[^?#]*)?\/v1$/i.test(value)
     || !value.endsWith("/v1") || /[\s\\\p{Cc}]/u.test(value)) return false;
   try {
@@ -26,18 +26,18 @@ function parseEndpoint(bytes: Buffer): Endpoint {
       || typeof doc.updated_at !== "string" || !/^\d{4}-\d\d-\d\dT/.test(doc.updated_at) || !Number.isFinite(Date.parse(doc.updated_at))
       || !Array.isArray(doc.urls) || !doc.urls.length) return ignored("invalid endpoint schema");
     if (!doc.urls.every(validUrl)) return ignored("each URL must use http or https and end in /v1 without credentials");
-    return { urls: doc.urls };
+    return { urls: doc.urls, gateway: doc.gateway };
   } catch { return ignored("invalid endpoint JSON"); }
 }
 
-function projectLocation(file: string): boolean {
+export function projectLocation(file: string, projects = registeredProjects()): boolean {
   for (let dir = dirname(file); ; dir = dirname(dir)) {
     if (lstatSync(join(dir, ".agenthub", "config.local.json"), { throwIfNoEntry: false })
       || lstatSync(join(dir, ".git"), { throwIfNoEntry: false })
       || lstatSync(join(dir, ".agenthub", "config.json"), { throwIfNoEntry: false })) return true;
     if (dir === dirname(dir)) break;
   }
-  return registeredProjects().some(project => insideRoot(relative(canonicalPath(project.root), file)));
+  return projects.some(project => insideRoot(relative(canonicalPath(project.root), file)));
 }
 
 // Only a transient read failure can reuse this process's last trusted list for the same file.
