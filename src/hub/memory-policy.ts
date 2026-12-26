@@ -70,8 +70,11 @@ export function isTrustedReviewPackage(env: Pick<Envelope, "from" | "kind" | "re
 export function reviewCaptureExcluded(tool: string, args: string): boolean {
   const name = tool.replace(/^mcp__[^ ]+__/, "");
   // Stdin may be supplied inline by a pipe or heredoc, including in serialized tool arguments.
-  const command = args.replace(/\\\r?\n|\\\\(?:\\r)?\\n/g, " ");
-  if (/\btask(?:\s|\\[nrt'"]|['",])+review-decide\b/.test(command)) return true;
+  const continuation = /\\\r?\n|\\\\(?:\\r)?\\n/g;
+  const decision = /\btask(?:\s|\\[nrt'"]|['",])+review-decide\b/;
+  // Shells join split words. Also screen the spaced form used by command observers.
+  const joined = args.replace(continuation, "");
+  if (decision.test(joined) || (joined !== args && decision.test(args.replace(continuation, " ")))) return true;
   if (name === "hub_review_decide" || name === "hub_visual" || name === "hub_visual_show") return true;
   // #1646: a brief file body is the reviewed commit's content, read for one verdict; it belongs to no memory.
   if (["review_comment_put", "review_comment_delete", "review_comment_send", "review_blob", "hub_review_file"].includes(name)) return true;

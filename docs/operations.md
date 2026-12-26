@@ -1978,6 +1978,8 @@ An acceptance applies to the named record. A later reviewer must still
 account for a blocking finding before approving a new record.
 Narrowing still needs a spec edit and fresh review. No decision gives approval.
 
+An ACP conductor needs a verifiable session binding or a verified hub-owned
+launch. Without one the stop notice gives the terminal commands below.
 If no conductor is eligible or you prefer the terminal, the person's
 explicit `ahub task escalate` followed by the task number records the disposition.
 Filing a new head keeps the stop in place. After a new submission on the

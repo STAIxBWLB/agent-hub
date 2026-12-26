@@ -287,8 +287,10 @@ Natural-language intake from the CLI or dashboard enters the same `Tasks.intake`
 
 The board persists a host-authored `reviewStop` with the rejection. The
 identity includes the task id, creation time, repository, PR, head, round
-and observed record when available. Only an explicit person escalation
-can write the matching `reviewRelease`. A later `done` on the same task and PR
+and observed record when available. An explicit escalation by the person
+or a matching decision reported by the configured conductor can write
+the corresponding `reviewRelease`. The latter sets `reportedRelease`.
+A later `done` on the same task and PR
 records `refiledUnderStop` with its submitted head. This allows the person
 to release the original stop while that filing is current. The filing itself
 leaves the stop intact. Replay ignores unrelated entries.

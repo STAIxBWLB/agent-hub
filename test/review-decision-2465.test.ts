@@ -23,7 +23,7 @@ afterEach(() => {
 });
 const quote = "private-choice-canary", reason = "Keep the parser scope small";
 const decision = { id: 1, choice: "narrow", reason, quote };
-function fixture(count = 1, hold = false) {
+function fixture(count = 1, hold = false, conductor = "codex") {
   const dir = scratch("decision-repo-"), home = scratch("decision-home-");
   process.env.AGENTHUB_HOME = home;
   const git = reviewGit(dir, "throw");
@@ -56,7 +56,7 @@ function fixture(count = 1, hold = false) {
   const live = { headRefOid: head, baseRefOid: base, state: "OPEN", number: 7 };
   const state = { reads: 0, code: 0, private: false, roster: true, during: () => {} };
   const bus = new Bus({ batchMs: 0, rostered: () => state.roster });
-  const tasks = new Tasks({ board, bus, roles: { codex: ["conductor"] }, routing: () => loadRouting(dir),
+  const tasks = new Tasks({ board, bus, roles: { [conductor]: ["conductor"] }, routing: () => loadRouting(dir),
     cwd: dir, project: "fixture", privateTurn: () => state.private, notify: () => {},
     sdlc: { config: () => sdlcConfig({ mode: "advise" }), gh: async () => {
       state.reads++; state.during(); return { code: state.code, stdout: JSON.stringify(live) };
@@ -392,6 +392,32 @@ test("#2465 accepted board finding keeps its record, head and actual recorder", 
   expect(f.row().state).toBe("changes_requested");
 });
 
+test("#2465 unbound ACP conductors retain both terminal routes and refuse before effects", async () => {
+  const { roundsAction } = await import("../src/hub/review-stop.ts");
+  const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
+  const { definitionOf } = await import("../src/adapters/registry.ts");
+  for (const peer of ["kimi", "qwen"]) {
+    const f = fixture(1, true, peer), no = () => false;
+    const adapter = { state: "idle", nativeSession: peer === "kimi" ? "session" : undefined };
+    f.bus.peers.set(peer, adapter as Parameters<typeof f.bus.peers.set>[1]);
+    const available = f.tasks.reviewDecisionAvailable(f.row());
+    const advice = roundsAction(f.row(), true, f.dir, available);
+    expect(advice).toContain("ahub task escalate 1");
+    expect(advice).toContain("arev decide --pr 7");
+    expect(advice).not.toContain("hub_review_decide");
+    const socket = { data: { role: "tools", peer }, readyState: WebSocket.OPEN } as unknown as Parameters<typeof taskOpBody>[6];
+    const scope = {
+      startupSpecPending: no, reviewObserverHeld: no, reviewObserverInput: no, contextPii: no, recoveryActive: no,
+      config: { roles: { [peer]: ["conductor"] } }, turns: new Map(), membershipAllowed: () => true,
+      bus: f.bus, childToolAuthority: { getStore: no }, tasks: f.tasks, definitionOf,
+    } as unknown as Parameters<typeof taskOpBody>[0];
+    await expect(taskOpBody(scope, peer, "hub_review_decide", decision, false, false, socket))
+      .rejects.toThrow(/ahub task escalate.*arev decide/);
+    expect(f.state.reads).toBe(0);
+    expect(activeReviewStop(f.row())).toBeDefined();
+  }
+});
+
 test("#2465 owned ACP tools use the live Jcode launch and native session without a generation", async () => {
   const f = fixture(1, true);
   const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
@@ -450,6 +476,16 @@ test("#2465 board-only release records the screened public reason without the pr
   expect(note).toContain(reason);
   expect(note).not.toContain(quote);
 }, 60000);
+
+test("#2465 word-internal continuations hide decision input from raw and JSON observers", () => {
+  for (const newline of ["\n", "\r\n"]) for (const parts of [["ahub task review-", "decide 1"], ["ahub ta", "sk review-decide 1"]]) {
+    const command = parts.join("\\" + newline) + " <<'END'\n" + quote + "\nEND";
+    expect(reviewCaptureExcluded("exec_command", command)).toBe(true);
+    expect(reviewCaptureExcluded("Bash", JSON.stringify({ command }))).toBe(true);
+    expect(normalizeClaudeObservation("Bash", { command })).toBeUndefined();
+    expect(normalizeCodexObservation({ type: "commandExecution", command, aggregatedOutput: quote })).toBeUndefined();
+  }
+});
 
 test("#2465 continued commands never reach raw or serialized observers", () => {
   for (const newline of ["\n", "\r\n"]) for (const prefix of ["ahub task ", "ahub task"]) {

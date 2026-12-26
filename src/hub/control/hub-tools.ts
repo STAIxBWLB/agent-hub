@@ -10,6 +10,7 @@ import { correctionInput } from "../memory-candidates.ts";
 import { isReviewObserverExcluded, reviewCaptureExcluded } from "../memory-policy.ts";
 import { memoryReviewScope } from "../memory-review.ts";
 import { MEMORY_READ_TOOLS, validateMemoryRead } from "../read-tools.ts";
+import { unboundAcpDecision } from "../review-stop.ts";
 import { PreEffectToolRefusal } from "../tool-refusal.ts";
 import type { Sock } from "../daemon.ts";
 import type { DaemonScope } from "./scope.ts";
@@ -96,6 +97,8 @@ export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: 
           throw new PreEffectToolRefusal("The Jcode launch or session changed. Retry hub_review_decide in the current hub-owned session.");
         return true;
       }
+      if (unboundAcpDecision(definition, adapter))
+        throw new PreEffectToolRefusal("This ACP session cannot bind a review decision. Ask the person to use ahub task escalate for a board hold and arev decide for an AREV stop in a terminal.");
       if (!probeSessionGeneration(generation) || adapter.sessionGeneration !== generation || adapter.nativeSession !== session)
         throw new PreEffectToolRefusal("Conductor session generation unavailable or changed. Reconnect the current native session and retry hub_review_decide there.");
       const owner = claude ? scope.claudeLaunchProof.owner(by) : undefined;

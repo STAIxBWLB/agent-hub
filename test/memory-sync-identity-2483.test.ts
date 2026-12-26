@@ -318,7 +318,7 @@ test("the sources a sync screen decides in are pinned to the screen revision", (
     ["src/cli/memory.ts", "function boardPathsDigester("],
     ["src/cli/memory.ts", "function createHubMemorySyncPolicy("], ["src/hub/routing.ts", "export function detectSignals("]] as const) digest.update(functionSource(file, marker));
   // Changing these sources changes what a screen decides: bump SYNC_SCREEN_REVISION in src/hub/memory-sync-identity.ts and update the digest here.
-  expect({ revision: SYNC_SCREEN_REVISION, sources: digest.digest("hex") }).toEqual({ revision: 6, sources: "414564d11b52875bc696eb7b2bc8696079c1f71008c3866a93edf7a35a86d961" });
+  expect({ revision: SYNC_SCREEN_REVISION, sources: digest.digest("hex") }).toEqual({ revision: 7, sources: "7d17d53189390e765e4167a2684353309d7d61ee1413218d59e75bb805922036" });
 });
 
 test("the host sync policy version moves when local.deny, routing pii_patterns or the profile receipt generation change alone", () => {

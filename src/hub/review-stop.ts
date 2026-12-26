@@ -1,10 +1,20 @@
 import { shellQuote } from "../primitives.ts";
+import type { AdapterDefinition } from "../adapters/registry-types.ts";
 import type { HistoryEntry, Task } from "./board-types.ts";
 import { HUB, USER, type PeerId } from "./envelope.ts";
+import { executionText, EXECUTION_REFERENCE_LIMITS } from "./execution-reference.ts";
+import { probeSessionGeneration } from "./guidance-probes.ts";
+import type { PeerAdapter } from "./peers.ts";
 import type { HubRounds } from "./review-ledger.ts";
 import type { EscalationEligibility } from "./escalation.ts";
 
 export class ReviewStopMismatch extends Error {}
+
+/** An owned ACP launch has its own proof. Other ACP tools need both session bindings. */
+export function unboundAcpDecision(definition: AdapterDefinition | undefined, adapter: PeerAdapter | undefined): boolean {
+  return definition?.transport === "acp" && definition.start?.daemonPort !== "owned-acp"
+    && (!probeSessionGeneration(adapter?.sessionGeneration) || !executionText(adapter?.nativeSession, EXECUTION_REFERENCE_LIMITS.id));
+}
 
 interface ReviewStop {
   task: number;
