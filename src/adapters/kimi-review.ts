@@ -37,7 +37,7 @@ function managedConfig(raw: string): { config: string; lock: string } {
     const auth = new URL(String(oauth.oauth_host));
     if (auth.protocol !== "https:" || !["auth.kimi.ai", "auth.kimi.com"].includes(auth.hostname) || auth.username || auth.password) throw new Error("unsupported OAuth endpoint");
   }
-  const lines = ["telemetry = false", "hooks = []", `default_model = ${scalar(config.default_model)}`,
+  const lines = ["telemetry = false", "hooks = []", "cloud_instructions = false", `default_model = ${scalar(config.default_model)}`,
     ...(config.thinking === undefined ? [] : [`thinking = ${scalar(config.thinking)}`]),
     `[providers.${scalar(MANAGED)}]`, 'type = "kimi"', `base_url = ${scalar(provider.base_url)}`, `[providers.${scalar(MANAGED)}.oauth]`];
   for (const name of ["storage", "key", "oauth_host"]) if (oauth[name] !== undefined) lines.push(`${name} = ${scalar(oauth[name])}`);

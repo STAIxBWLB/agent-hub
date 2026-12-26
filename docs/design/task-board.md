@@ -363,6 +363,11 @@ A verdict also enforces the review minimum the change's risk tier owes, beside t
 
 Review independence and declared scope are different controls. Selection excludes conflicts using current implementation history; a `code` reviewer supplies code findings, while full test/CI proof belongs to the merger's gate. Evidence-only inability to run tests is not a code defect. This keeps valuable sandboxed review without inventing CI evidence or accepting self-review ([#744](https://github.com/STAIxBWLB/agent-hub/issues/744), [#852](https://github.com/STAIxBWLB/agent-hub/issues/852)).
 
+A path in task references, plan paths, exclusions or section anchors can
+select a directory, even if the name ends in a document extension. Missing
+paths retain parent checks for future private descendants (#2567). A fixed
+file export cannot transfer its proof to a task, memory entry or deliverable.
+
 Task text and private-turn words can reach owners, reviewers, overlap notices and memory. Public views use the host's current privacy projection; PII tasks remain stubs for unauthorized observers, and private turns cannot write ordinary shared task text. The projection belongs at the shared boundary because filtering individual callers would leave another observer exposed ([#198](https://github.com/STAIxBWLB/agent-hub/issues/198), [#230](https://github.com/STAIxBWLB/agent-hub/issues/230)).
 
 Spec-read telemetry (#1732 T2a) is advisory. Each public proposal or acceptance notice records the ids it names (up to 20) with zero reads. The first attributed `hub_specs covers` read in a turn snapshots the latest notice. Later reads in that turn keep that coverage. Each returned spec with an available SHA-256 contributes its id and the digest of the bytes that supplied it. A missing digest affects only that entry. A `check` diagnostic alone contributes no read.

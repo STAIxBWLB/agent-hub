@@ -440,3 +440,30 @@ test("#2466 a fresh preparation reaches the publisher without replacing the merg
     expect(f.api.files(result.pullRequests[0]!.head)[SOURCE]).toBe(patchCompatSource(source, "qwen", version, "docs/verification/2026-11-09-compat-qwen-99.0.0.md"));
   } finally { f.cleanup(); rmSync(root, { recursive: true, force: true }); }
 });
+
+for (const control of ["both", "candidate-only", "control-unavailable"]) test(`#2466 T3 ${control} survives preparation and tracker retention without a PR`, async () => {
+  const f = fixture(); try {
+    const raw = f.summary("99.0.0");
+    raw.legs[0]!.status = "fail"; raw.legs[0]!.cause = "proof-failed"; raw.outcome = "fail";
+    await runCompatPublisher(f.prepare("99.0.0", BASE, [{ ...raw, control }]).input, f.api);
+    expect(f.api.pulls).toHaveLength(0);
+    const body = f.api.issues[0]!.body;
+    expect(body).toContain("Control: " + control);
+    expect(retainManagedReceiptRows("report", body)).toContain("Control: " + control);
+    expect(() => retainManagedReceiptRows("report", body.replaceAll(control, "untrusted"))).toThrow();
+  } finally { f.cleanup(); }
+});
+
+test("#2466 review a tracker control requires a comparable failure, including organization-prompt alone", async () => {
+  const f = fixture();
+  try {
+    const raw = f.summary("99.0.0");
+    raw.legs[0]!.status = "fail"; raw.legs[0]!.cause = "organization-prompt"; raw.outcome = "fail";
+    await runCompatPublisher(f.prepare("99.0.0", BASE, [{ ...raw, control: "both" }]).input, f.api);
+    expect(f.api.pulls).toHaveLength(0);
+    const body = f.api.issues[0]!.body;
+    expect(body).toContain("organization-prompt");
+    expect(retainManagedReceiptRows("report", body)).toContain("Control: both");
+    expect(() => retainManagedReceiptRows("report", body.replaceAll("organization-prompt", "cleanup"))).toThrow();
+  } finally { f.cleanup(); }
+});

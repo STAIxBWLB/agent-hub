@@ -629,6 +629,7 @@ export class Board {
   recordBandNotice(marker: string): boolean { return this.status.recordBandNotice(marker); }
   hasRoadmapNotice(marker: string): boolean { return this.status.hasRoadmapNotice(marker); }
   recordRoadmapNotice(marker: string): boolean { return this.status.recordRoadmapNotice(marker); }
+  hasAgentDriftNotice(marker: string): boolean { return this.status.hasAgentDriftNotice(marker); }
   recordAgentDriftNotice(marker: string): boolean { return this.status.recordAgentDriftNotice(marker); }
   forgetAgentDriftNotice(marker: string): void { return this.status.forgetAgentDriftNotice(marker); }
   worktreeOverrides(): { path: string; value: "settled" | "active"; at: number }[] { return this.status.worktreeOverrides(); }
