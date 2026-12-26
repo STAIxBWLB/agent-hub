@@ -1,4 +1,4 @@
-import { REVIEW_DECISION_TERMINAL } from "../../hub/review-stop.ts";
+import { reviewDecisionRefusal } from "../../hub/review-stop.ts";
 import { INSTRUCTION_CONTROL_TIMEOUT_MS } from "../../hub/instructed-exact.ts";
 import { parseSynthesisManifest, synthesisManifestHash } from "../../hub/synthesis-readiness.ts";
 import { renderHandoffReceipt, renderHandoffs } from "../handoff-output.ts";
@@ -26,7 +26,7 @@ export async function run(context: CommandContext) {
     if (sub === "review-decide") {
       const invalid = (): never => fail("Use ahub task review-decide <id> from the attested Claude conductor shell with one JSON object on stdin (choice, reason, quote, finding for accepted).");
       if (identity.role !== "tools" || process.env.CLAUDECODE !== "1" || !process.env.CLAUDE_CODE_SESSION_ID)
-        return fail(REVIEW_DECISION_TERMINAL);
+        return fail(`Check ahub status for the configured conductor. ${reviewDecisionRefusal().message}`);
       if (rest.length !== 1 || !/^[1-9]\d*$/.test(rest[0]!) || process.stdin.isTTY) return invalid();
       const hub = await connect();
       try {

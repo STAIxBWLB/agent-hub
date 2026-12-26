@@ -10,7 +10,7 @@ import { correctionInput } from "../memory-candidates.ts";
 import { isReviewObserverExcluded, reviewCaptureExcluded } from "../memory-policy.ts";
 import { memoryReviewScope } from "../memory-review.ts";
 import { MEMORY_READ_TOOLS, validateMemoryRead } from "../read-tools.ts";
-import { REVIEW_DECISION_TERMINAL } from "../review-stop.ts";
+import { reviewDecisionRefusal } from "../review-stop.ts";
 import { PreEffectToolRefusal } from "../tool-refusal.ts";
 import type { Sock } from "../daemon.ts";
 import type { DaemonScope } from "./scope.ts";
@@ -19,7 +19,7 @@ import { taskOpPart1 } from "./task-ops.ts";
 
 export async function taskOpBody(scope: DaemonScope, by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock, lineageTurns?: boolean): Promise<string> {
   if (op === "hub_review_decide" && (inProcess || scope.definitionOf(by)?.transport !== "claude-channel"))
-    throw new PreEffectToolRefusal(REVIEW_DECISION_TERMINAL);
+    throw reviewDecisionRefusal();
   if (scope.startupSpecPending() && specRoutingOps.has(op)) {
     await scope.firstSpecProbe;
     // refusal:by-design world-action: routing is held by the hub until it finishes stopping or recovering.

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { assignmentInstruction, instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
 import { decisionCapable, filedDecisionHead, reportDecision } from "./review-decision.ts";
-import { activeReviewStop, HOST_REVIEW_CONTROL, roundsAction, stopDecision, REVIEW_DECISION_TERMINAL, waitingEscalation } from "./review-stop.ts";
+import { activeReviewStop, HOST_REVIEW_CONTROL, roundsAction, stopDecision, reviewDecisionRefusal, waitingEscalation } from "./review-stop.ts";
 import { escalationEligibility, type EscalationCandidateEvidence, type EscalationEligibility } from "./escalation.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
@@ -8485,7 +8485,7 @@ export class Tasks {
 
   async reviewDecide(by: PeerId, input: unknown, current: () => void): Promise<string> {
     const check = () => {
-      if (!this.claudeConductor(by)) throw new PreEffectToolRefusal(REVIEW_DECISION_TERMINAL);
+      if (!this.claudeConductor(by)) throw reviewDecisionRefusal();
       current();
       if (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by) || this.d.privateTurn?.(by) || this.d.bus.isRecoveryHeld)
         throw new PreEffectToolRefusal("A public, current conductor session is required for a review decision. Retry hub_review_decide there after recovery.");

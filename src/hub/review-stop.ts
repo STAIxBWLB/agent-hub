@@ -1,3 +1,4 @@
+import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { shellQuote } from "../primitives.ts";
 import type { HistoryEntry, Task } from "./board-types.ts";
 import { HUB, USER, type PeerId } from "./envelope.ts";
@@ -6,7 +7,9 @@ import type { EscalationEligibility } from "./escalation.ts";
 
 export class ReviewStopMismatch extends Error {}
 
-export const REVIEW_DECISION_TERMINAL = "Only an attested Claude conductor can report a review decision. Ask the person to use ahub task escalate for the board hold, arev decide for the PR stop or arev resolve --as accepted for one finding in a terminal (#2579).";
+export function reviewDecisionRefusal(): PreEffectToolRefusal {
+  return new PreEffectToolRefusal("Only an attested Claude conductor can report a review decision. Ask the person to use ahub task escalate for the board hold, arev decide for the PR stop or arev resolve to accept one finding in a terminal (#2579).");
+}
 
 interface ReviewStop {
   task: number;

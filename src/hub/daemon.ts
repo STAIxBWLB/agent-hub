@@ -50,7 +50,7 @@ import { repoGitArgs, repoGitEnv } from "./snapshots.ts";
 import { createReviewMaterialReader, type ReviewReadRequest, type ReviewMaterialBatch } from "./review-material.ts";
 import { readSdlcPr } from "./sdlc.ts";
 import type { ActionMeta } from "@staix/agent-console/contract";
-import { REVIEW_DECISION_TERMINAL } from "./review-stop.ts";
+import { reviewDecisionRefusal } from "./review-stop.ts";
 import { isReviewObserverExcluded, reviewCaptureExcluded, reviewDecisionInput } from "./memory-policy.ts";
 import { queueBackpressurePolicy } from "./queue-backpressure.ts";
 import { assertNativeProofPorts } from "../adapters/native-proof-ports.ts";
@@ -3702,7 +3702,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const taskOp = async (...args: Parameters<typeof taskOpBody>): Promise<string> => {
     const [by, op, input, inProcess] = args;
     if (op === "hub_review_decide" && (inProcess || definitionOf(by)?.transport !== "claude-channel"))
-      throw new PreEffectToolRefusal(REVIEW_DECISION_TERMINAL);
+      throw reviewDecisionRefusal();
     if (readOnlyPeer(by) && !READ_ONLY_HUB_TOOLS.has(op)) throw op === "hub_visual" ? visualOperational("role") : new PreEffectToolRefusal("read-only instance cannot mutate hub state");
     const sourceCurrent = op === "hub_source_read" || op === "hub_evidence_read" ? sourceReadCurrent(by, args[3] ?? false, args[4] ?? false) : undefined;
     const nativeTurn = turns.get(by);
@@ -6190,7 +6190,7 @@ export async function startDaemon(opts: DaemonOptions) {
         executeTool: async (name, raw, callId, sessionId, signal, context) => {
           // Refuse before Pi hashes the arguments, records a receipt, or asks to display the command.
           if (name === "hub_review_decide" || name === "bash" && reviewDecisionInput(name, JSON.stringify(raw ?? {})))
-            return "error: " + REVIEW_DECISION_TERMINAL;
+            return "error: " + reviewDecisionRefusal().message;
           const reviewToolTurn = reviewObserverHeld(peer) || pi.budgetEnvelopes.some(isReviewObserverExcluded) || bus.lastDeliveredTo(peer).some(isReviewObserverExcluded);
           if (MEMORY_READ_TOOLS.has(name)) validateMemoryRead(name, raw as Record<string, unknown>);
           if (signal?.aborted) return "error: turn cancelled before tool effects";
