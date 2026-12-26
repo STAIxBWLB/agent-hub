@@ -42,20 +42,55 @@ test("inherited marker is insufficient and an unreadable parent fails closed", (
   expect(claudeChannelEvidence({ AGENTHUB_CHANNEL: "1" }, 1, () => launch)).toBe("unknown");
 });
 
-
-const child = " 42 21 relay\n";
+const child = " 42 21\n";
 const parent = ` 21 1 ${launch} --resume private-session\n`;
 
 test("#2593 a timed out parent read restarts the whole observation once", async () => {
-  const reads: number[] = [], logs: string[] = [];
-  const result = await claudeRelayParentEvidence(42, 21, async pid => {
-    reads.push(pid);
+  const reads: [number, boolean][] = [], logs: string[] = [];
+  const result = await claudeRelayParentEvidence(42, 21, async (pid, _signal, includeCommand) => {
+    reads.push([pid, includeCommand]);
     if (reads.length === 2) return new Promise<string>(() => {});
     return pid === 42 ? child : parent;
   }, line => logs.push(line));
   expect(result).toBe("development-channel-launch");
-  expect(reads).toEqual([42, 21, 42, 21, 42]);
+  expect(reads).toEqual([[42, false], [21, true], [42, false], [21, true], [42, false]]);
   expect(logs).toEqual([]);
+});
+
+test("#2593 a long relay command cannot mask a parent mismatch", async () => {
+  const script = `
+    import { claudeRelayParentEvidence } from "./src/adapters/claude-channel-evidence.ts";
+    await claudeRelayParentEvidence(process.pid, process.ppid + 1000, undefined, console.log);
+  `;
+  const relay = Bun.spawn([process.execPath, "-e", script, "x".repeat(16384)], {
+    cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "inherit",
+  });
+  const output = await new Response(relay.stdout).text();
+  expect(await relay.exited).toBe(0);
+  expect(output.trim()).toBe("Claude relay parent evidence unknown: parent mismatch");
+});
+
+test("#2593 a late callback cannot renew the evidence budget or grant pushes", async () => {
+  let now = 0;
+  const clock = spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    for (const late of ["first failure", "last row"]) {
+      const logs: string[] = [];
+      let calls = 0;
+      const result = await claudeRelayParentEvidence(42, 21, async pid => {
+        calls++;
+        if (calls === 1) {
+          now += late === "first failure" ? 810 : 390;
+          throw new Error("transient failure");
+        }
+        if (calls === 4) now += 420;
+        return pid === 42 ? child : parent;
+      }, line => logs.push(line));
+      expect(result).toBe("unknown");
+      expect(calls).toBe(late === "first failure" ? 1 : 4);
+      expect(logs).toEqual(["Claude relay parent evidence unknown: timeout"]);
+    }
+  } finally { clock.mockRestore(); }
 });
 
 test("#2593 only the final failure class reaches the log", async () => {
@@ -75,7 +110,7 @@ test("#2593 only the final failure class reaches the log", async () => {
 });
 
 test("#2593 mismatched identities and reparenting stop the check without retry", async () => {
-  for (const rows of [["42 22 relay"], ["43 21 relay"], [child, `22 1 ${launch}`], [child, parent, "42 22 relay"]]) {
+  for (const rows of [["42 22"], ["43 21"], [child, `22 1 ${launch}`], [child, parent, "42 22"]]) {
     const logs: string[] = [];
     let calls = 0;
     const result = await claudeRelayParentEvidence(42, 21, async pid => rows[calls++] ?? (pid === 42 ? child : parent), line => logs.push(line));

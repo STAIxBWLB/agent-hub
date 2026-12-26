@@ -8,6 +8,8 @@ import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { z } from "zod/v4";
+import { WsPeer } from "../src/adapters/channel-peer.ts";
+import { claudeRelayParentEvidence } from "../src/adapters/claude-channel-evidence.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { newEnvelope } from "../src/hub/envelope.ts";
 import { realPath } from "../src/hub/project.ts";
@@ -64,6 +66,41 @@ for (const mcpServe of [true, false]) test(`the bundled relay uses the served en
     expect(pushes).toEqual([]);
   }
 }, 30_000);
+
+test("#2593 a hung parent reader leaves the bundled relay attached for inbox pulls", async () => {
+  const f = fixture(), logs: string[] = [];
+  let reads = 0, elapsed = Infinity;
+  const daemon = await startDaemon({ cwd: f.project, stateDir: f.stateDir, projectId: "p1", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+    mcpHome: f.home, mcpServe: true, mcpChannelEvidence: async hello => {
+      const start = performance.now();
+      const result = await claudeRelayParentEvidence(hello.pid, hello.ppid, () => {
+        reads++;
+        return new Promise<string>(() => {});
+      }, line => logs.push(line));
+      elapsed = performance.now() - start;
+      return result;
+    },
+    config: { ...DEFAULT_CONFIG, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false },
+      inference: { ...DEFAULT_CONFIG.inference, enabled: false }, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false } } });
+  cleanup.push(() => daemon.stop());
+  const client = host(f, "channel");
+  await client.connect();
+  expect(reads).toBe(2);
+  expect(elapsed).toBeLessThan(2_000);
+  expect(logs).toEqual(["Claude relay parent evidence unknown: timeout"]);
+  const peer = daemon.bus.peers.get("claude");
+  if (!(peer instanceof WsPeer)) throw new Error("missing channel peer");
+  expect(peer.claudeRelay).toBe(true);
+  expect(peer.attachMode).toBe("tools-only");
+  expect(peer.attachEvidence).toBe("unknown");
+  const owner = peer.ownerAttachment;
+  expect(owner).toBeDefined();
+  daemon.bus.publish(newEnvelope("user", "fixture after timeout", { to: ["claude"] }));
+  const reply = await client.client.callTool({ name: "hub_inbox", arguments: {} });
+  expect(JSON.stringify(reply)).toContain("fixture after timeout");
+  expect(peer.claudeRelay).toBe(true);
+  expect(peer.ownerAttachment).toEqual(owner);
+}, 15_000);
 
 async function fakeEndpoint(f: ReturnType<typeof fixture>, handle: (socket: Socket, frame: any, sequence: number, line: string) => void) {
   mkdirSync(dirname(f.endpoint), { recursive: true, mode: 0o700 });

@@ -61,9 +61,11 @@ export function currentClaudeChannelEvidence(): ClaudeChannelEvidence {
 const RELAY_ATTEMPT_MS = 400;
 type RelayFailure = "timeout" | "ps failure" | "missing row" | "parent mismatch";
 
-function readClaudeRelayRow(pid: number, signal: AbortSignal): Promise<string> {
+function readClaudeRelayRow(pid: number, signal: AbortSignal, includeCommand: boolean): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile("/bin/ps", ["-ww", "-p", String(pid), "-o", "pid=", "-o", "ppid=", "-o", "command="], {
+    const args = ["-ww", "-p", String(pid), "-o", "pid=", "-o", "ppid="];
+    if (includeCommand) args.push("-o", "command=");
+    execFile("/bin/ps", args, {
       encoding: "utf8", signal, maxBuffer: 8192, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
     }, (error, stdout, stderr) => {
       if (!error) resolve(stdout);
@@ -80,23 +82,31 @@ export async function claudeRelayParentEvidence(pid: number, ppid: number, read 
     return "unknown";
   };
   if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid) || pid <= 1 || ppid <= 1 || pid === ppid) return unknown("parent mismatch");
+  // Timers can run late when the daemon is busy. A retry gets only the time left.
+  const deadline = performance.now() + 2 * RELAY_ATTEMPT_MS;
   let failure: RelayFailure = "missing row";
   for (let attempt = 0; attempt < 2; attempt++) {
+    const now = performance.now();
+    if (now >= deadline) return unknown("timeout");
+    const until = Math.min(deadline, now + RELAY_ATTEMPT_MS);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), RELAY_ATTEMPT_MS);
+    const timer = setTimeout(() => controller.abort(), until - now);
     const expired = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason)));
     try {
       let command = "";
       for (const target of [pid, ppid, pid]) {
-        const raw = await Promise.race([read(target, controller.signal), expired]);
-        const row = raw.length <= 8192 && /^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(\S[^\r\n]*)\n?$/.exec(raw);
+        const isParent = target === ppid;
+        const raw = await Promise.race([read(target, controller.signal, isParent), expired]);
+        const format = isParent ? /^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(\S[^\r\n]*)\n?$/ : /^[ \t]*(\d+)[ \t]+(\d+)[ \t]*\n?$/;
+        const row = raw.length <= 8192 && format.exec(raw);
         if (!row) { failure = "missing row"; break; }
         if (Number(row[1]) !== target || (target === pid && Number(row[2]) !== ppid)) return unknown("parent mismatch");
-        if (target === ppid) command = row[3]!;
+        if (performance.now() >= until) { failure = "timeout"; break; }
+        if (isParent) command = row[3]!;
         else if (command) return classifyClaudeParentCommand(command);
       }
     } catch (error) {
-      failure = controller.signal.aborted || (error instanceof Error && error.name === "TimeoutError") ? "timeout" : "ps failure";
+      failure = performance.now() >= until || controller.signal.aborted || (error instanceof Error && error.name === "TimeoutError") ? "timeout" : "ps failure";
     } finally {
       clearTimeout(timer);
     }

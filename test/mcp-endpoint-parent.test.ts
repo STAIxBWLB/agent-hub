@@ -21,7 +21,7 @@ for (const scenario of ["proven", "wrong parent", "print launch", "process gone"
       if (scenario === "process gone") return "";
       const childParent = scenario === "wrong parent" ? process.ppid + 1 : process.ppid;
       const command = scenario === "print launch" ? launcher + " --print" : launcher;
-      return pid === process.pid ? ` ${pid} ${childParent} relay\n` : ` ${pid} 1 ${command}\n`;
+      return pid === process.pid ? ` ${pid} ${childParent}\n` : ` ${pid} 1 ${command}\n`;
     };
     let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
     let socket: ReturnType<typeof createConnection> | undefined;
