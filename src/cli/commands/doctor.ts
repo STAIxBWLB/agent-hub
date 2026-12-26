@@ -60,9 +60,11 @@ function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, 
 export async function run(context: CommandContext) {
     const { args, cliDir, connect, cwd, doctorSetsExit, healthy, identity, inspectDoctorRouting, orphanDoctor, outputOptions, printOutput, readMemorySetup, stateDir } = context;
     const fail: CommandContext["fail"] = context.fail;
-    if (context.outputArguments()[0] === "--preview-managed-routes") {
+    if (args.includes("--preview-managed-routes")) {
+      const [action, ...roots] = context.outputArguments();
+      if (action !== "--preview-managed-routes") fail("usage: ahub doctor --preview-managed-routes <project-dir>... [--json]");
       const { managedRoutesPreview } = await import("../managed-routes.ts");
-      return managedRoutesPreview(context.outputArguments().slice(1), context);
+      return managedRoutesPreview(roots, context);
     }
     if (args[0] === "--remove-gateway-pin") {
       const roots = args.slice(1);
