@@ -62,3 +62,54 @@ test("#2531 preflight identifies the conductor's own terminal before any control
   await expect(preflightConductorRecovery({ kind: "restart", projects }, grant.peer)).rejects.toThrow("[cause: own-terminal]");
   expect(readdirSync(grant.stateDir)).toEqual([]);
 });
+
+test("#2531 only exact restart applies can enter the compiled conductor proof route", async () => {
+  const { Registry } = await import("../src/hub/registry.ts");
+  const { writeProjectRuntimeState } = await import("../src/hub/project-runtime-state.ts");
+  const { VERSION } = await import("../src/version.ts");
+  const { compiledRestartRoute } = await import("../src/cli/upgrade-coordinator.ts");
+  const { projectRoot: root, stateDir: home } = fixture();
+  const prior = process.env.AGENTHUB_HOME;
+  process.env.AGENTHUB_HOME = home;
+  const registry = new Registry(join(home, "registry.db"));
+  try {
+    const project = registry.register(root);
+    const select = (version: string) => registry.runtimeCaptureLocked(() =>
+      writeProjectRuntimeState(project, { root, version, digest: "a".repeat(64), kind: "restart" }, "fixture"));
+    select(VERSION);
+    const route = (args: string[]) => compiledRestartRoute(root, "tools", false, args, "claude");
+    expect(route(["--yes"])).toBe("prove");
+    expect(route(["--yes", "--json"])).toBe("prove");
+    expect(route(["--dry-run"])).toBe("delegate");
+    for (const args of [[], ["--yes", "--yes"], ["--yes", "--dry-run"], ["--yes", "--recreate"]]) {
+      expect(route(args)).toContain("own terminal");
+    }
+    expect(compiledRestartRoute(root, "tools", true, ["--yes"], "claude")).toBeUndefined();
+    expect(compiledRestartRoute(root, "tools", false, ["--yes"])).toContain("own terminal");
+    select("0.0.1");
+    expect(route(["--yes"])).toBeUndefined();
+  } finally {
+    registry.close();
+    if (prior === undefined) delete process.env.AGENTHUB_HOME;
+    else process.env.AGENTHUB_HOME = prior;
+  }
+});
+
+test("#2531 a conductor request from another root or a delegated run fails before connection", async () => {
+  const { projectRoot: root, stateDir } = fixture();
+  const { projectRoot: other } = fixture();
+  const cli = join(import.meta.dir, "../src/cli/main.js");
+  for (const [flags, expected] of [
+    [["--project", other], "project-scope"], [["--live-test"], "caller-authority"],
+  ] as const) {
+    const result = Bun.spawnSync([process.execPath, cli, ...flags, "restart", "--yes"], {
+      cwd: root, env: { PATH: process.env.PATH, HOME: root, AGENTHUB_HOME: stateDir,
+        AGENTHUB_PROJECT_DIR: root, AGENTHUB_PEER_ID: "codex", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+    });
+    expect(result.exitCode).toBe(1);
+    const message = result.stderr.toString();
+    expect(message).toContain(`[cause: ${expected}]`);
+    expect(message).not.toContain(other);
+    expect(message).not.toContain(root);
+  }
+}, 20_000);
