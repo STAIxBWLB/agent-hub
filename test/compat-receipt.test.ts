@@ -372,6 +372,22 @@ test("#2466 a clean whole-run check leaves a lone Claude group's receipt as it w
   expect((await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports)).ownedStopConfirmed).toBe(true);
 });
 
+test("#2479 a rejected final scan writes a failed receipt without the process error", async () => {
+  const f = fixture();
+  const ports: ReceiptPorts = {
+    ...f.ports,
+    entry: { ...fixtureEntry(), legs: [{ id: "wrapper-cwd", label: "wrapper", category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true }] },
+    proofs: async () => ({ "wrapper-cwd": { status: "pass", cause: "ok" } }),
+    scanRoot: async () => { throw new Error("PRIVATE_SCAN_ERROR"); },
+  };
+  const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true }, ports);
+  const { json, markdown } = output(summary, f.out);
+  expect(json).toMatchObject({ outcome: "fail", ownedStopConfirmed: false, eligible: false });
+  expect(markdown).toContain("Outcome: fail");
+  expect(markdown).toContain("Owned stop confirmed: false");
+  expect(JSON.stringify(json) + markdown).not.toContain("PRIVATE_SCAN_ERROR");
+});
+
 test("#2466 after a failed install a leg of an id with no producer keeps producer-not-committed, and a producer id's legs carry the install cause", async () => {
   const manifest = JSON.parse(readFileSync(join(import.meta.dir, "../scripts/compat-receipts/manifest.json"), "utf8")) as { entries: Record<string, ManifestEntry> };
   for (const [id, expected, platform, os] of [["kimi-tui", "producer-not-committed", "linux", "linux"], ["claude-implementer", "install-unavailable", "darwin", "macos"]] as const) {

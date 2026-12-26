@@ -126,14 +126,14 @@ test("the console marks what is older than the daemon and the peers that load an
   expect(withUnknown).toMatch(/kimi +idle +attached +unreported/);
 });
 
-test("#1989 the console reads the active agent-suite version without running its launcher", () => {
+function suiteFixture(version: string) {
   const home = mkdtempSync(join(tmpdir(), "ahub-suite-version-"));
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   const pathBin = join(home, ".local", "bin");
   const suite = join(home, ".agenthub", "suite");
   const suiteBin = join(suite, "bin");
   const slot = join(suite, "pkgs", "ahub");
-  const versionDir = join(slot, "0.54.0");
+  const versionDir = join(slot, version);
   mkdirSync(pathBin, { recursive: true });
   mkdirSync(suiteBin, { recursive: true });
   mkdirSync(versionDir, { recursive: true });
@@ -141,10 +141,15 @@ test("#1989 the console reads the active agent-suite version without running its
   symlinkSync(".asuite-launcher", join(suiteBin, "ahub"));
   const entry = join(pathBin, "ahub");
   symlinkSync(join(suiteBin, "ahub"), entry);
-  symlinkSync("0.54.0", join(slot, "current"));
+  symlinkSync(version, join(slot, "current"));
 
   const env = { HOME: home, PATH: pathBin };
   const receipt = join(versionDir, ".suite.json");
+  return { env, receipt, entry };
+}
+
+test("#1989 the console reads the active agent-suite version without running its launcher", () => {
+  const { env, receipt, entry } = suiteFixture("0.54.0");
   expect(globalCliVersion(env)).toBeUndefined();
   writeFileSync(receipt, JSON.stringify({
     source: "@staix/agent-hub",
@@ -157,6 +162,47 @@ test("#1989 the console reads the active agent-suite version without running its
 
   writeFileSync(receipt, "{broken");
   expect(globalCliVersion(env)).toBeUndefined();
+  rmSync(entry);
+  writeFileSync(entry, "unrelated native executable", { mode: 0o755 });
+  expect(globalCliVersion(env)).toBeUndefined();
+});
+
+test("#2493 the compiled Suite receipt drives global comparisons independently of the plugin", () => {
+  const { env, receipt } = suiteFixture("0.70.0");
+  writeFileSync(receipt, JSON.stringify({ source: "@staix/agent-hub", version: "0.70.0", binaries: { ahub: "compiled/ahub" } }));
+  const global = globalCliVersion(env);
+  expect(global).toBe("0.70.0");
+  for (const plugin of [undefined, "0.68.0"]) {
+    for (const daemon of ["0.69.0", "0.70.0", "0.71.0"]) {
+      const view = consoleVersions(daemon, daemon, global, plugin, "/project");
+      expect(view.global).toBe("0.70.0");
+      expect(view.older.includes("global")).toBe(daemon === "0.71.0");
+      expect(Boolean(view.restart)).toBe(daemon === "0.69.0");
+    }
+  }
+});
+
+test("#2493 an unrecognized launcher or invalid Suite receipt leaves global unknown", () => {
+  const { env, receipt, entry } = suiteFixture("0.70.0");
+  const valid = { source: "@staix/agent-hub", version: "0.70.0", binaries: { ahub: "compiled/ahub" } };
+  for (const candidate of [
+    { ...valid, source: "unrelated" }, { ...valid, version: "latest" },
+    ...["/compiled/ahub", "../compiled/ahub", "compiled/other", "compiled/sub/ahub"].map(ahub => ({ ...valid, binaries: { ahub } })),
+  ]) {
+    writeFileSync(receipt, JSON.stringify(candidate));
+    expect(globalCliVersion(env)).toBeUndefined();
+  }
+  writeFileSync(receipt, JSON.stringify(valid).padEnd(65537));
+  expect(globalCliVersion(env)).toBeUndefined();
+  rmSync(receipt);
+  mkdirSync(receipt);
+  expect(globalCliVersion(env)).toBeUndefined();
+  rmSync(receipt, { recursive: true });
+  writeFileSync(receipt + ".target", JSON.stringify(valid));
+  symlinkSync(receipt + ".target", receipt);
+  expect(globalCliVersion(env)).toBeUndefined();
+  rmSync(receipt);
+  writeFileSync(receipt, JSON.stringify(valid));
   rmSync(entry);
   writeFileSync(entry, "unrelated native executable", { mode: 0o755 });
   expect(globalCliVersion(env)).toBeUndefined();

@@ -3,6 +3,8 @@
 import { USER, type PeerId } from "./envelope.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 
+export const PERSON_STEP_ROUTE = "The configured conductor may run this on your instruction in its session.";
+
 export interface PersonStepPorts {
   conductor: (by: PeerId) => boolean;
   rostered: (by: PeerId) => boolean;
@@ -13,7 +15,7 @@ export interface PersonStepPorts {
 export function personOrConductor(by: PeerId, ports: PersonStepPorts, step: string, command: string): "person" | "conductor" {
   if (by === USER) return "person";
   // refusal:by-design human-authority: the person's step; the refusal names the caller's runnable ahub command in `command`.
-  if (!ports.conductor(by) || !ports.rostered(by)) throw new PreEffectToolRefusal(`only the person or the current configured conductor may ${step}; ask the person to run ${command} in a terminal`);
+  if (!ports.conductor(by) || !ports.rostered(by)) throw new PreEffectToolRefusal(`only the person or the current configured conductor may ${step}. ${PERSON_STEP_ROUTE} If unavailable, ask the person to run ${command} in a terminal`);
   // refusal:by-design human-authority: a private turn cannot run the step; the refusal names the caller's runnable ahub command in `command`.
   if (ports.privateTurn?.(by)) throw new PreEffectToolRefusal(`${step} is unavailable in a private turn; finish that turn and retry ${command}`);
   return "conductor";

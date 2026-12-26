@@ -37,10 +37,10 @@ export function renderFindingAnchor(finding: ReviewFinding, placement: ReviewAnc
 export interface BriefFile { path: string; status: string; oldPath?: string; insertions?: number; deletions?: number }
 interface BriefExcluded { path: string; status: string; oldPath?: string; reason: string }
 export interface ReviewBrief {
-  /** Rendered guidance only. Stored task symbols and memory anchors use the legacy observation. */
+  /** Advise mode: alean guidance. Stored task symbols come from the same alean read, bound to the stored or staged head. */
   leanSymbols?: ReviewBrief["symbols"];
   leanQuality?: LeanDelta;
-  symbols?: { state: "known" | "unknown"; provider?: "alean"; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
+  symbols?: { state: "known" | "unknown"; provider?: "alean"; reason?: "unsupported version" | "shortened answer" | "tree too large"; version?: string; complete?: boolean; files: {path:string; symbols:CodeSymbol[]}[]; planned: string[]; unplanned: string[]; unseen: string[] };
   head: string;
   /** The reported PR target commit, or the default branch for an unlinked review or lifecycle off. */
   base: string;
@@ -360,9 +360,9 @@ export const planSymbolMatches = (left: string, right: string): boolean => symbo
 /** Project derived names through the host metadata screen before comparing or rendering them. */
 export function withCodeSymbols(brief:ReviewBrief,result:CodeFactResult<CodeSymbol[]>,plan:readonly string[]|undefined,publicMetadataText:(text:string)=>boolean):ReviewBrief {
   const attach = (symbols: NonNullable<ReviewBrief["symbols"]>): ReviewBrief => result.provider === "alean"
-    ? { ...brief, leanSymbols: { ...symbols, provider: "alean" } } : { ...brief, symbols };
+    ? { ...brief, leanSymbols: { ...symbols, provider: "alean", ...(result.state === "known" && result.version ? { version: result.version } : {}) } } : { ...brief, symbols };
   const unknown=attach({state:"unknown",files:[],planned:[],unplanned:[],unseen:[]});
-  if(result.state!=="known")return unknown;
+  if(result.state!=="known")return result.reason && !result.provider ? attach({state:"unknown",reason:result.reason,files:[],planned:[],unplanned:[],unseen:[]}) : unknown;
   try {
     const paths=new Set(brief.reviewable.map(file=>file.path).filter(path => !result.provider || publicMetadataText(path)));
     const changed=result.value.filter(s=>!s.ambiguous && paths.has(s.path) && publicMetadataText(s.path) && publicMetadataText(s.name) && publicMetadataText(s.kind)
@@ -378,9 +378,9 @@ export function withCodeSymbols(brief:ReviewBrief,result:CodeFactResult<CodeSymb
 function renderCodeSymbols(brief:ReviewBrief):string[] {
   const symbols=brief.leanSymbols ?? brief.symbols;
   if(!symbols)return [];
-  if(symbols.state === "unknown")return [symbols.provider === "alean" ? "Changed symbols: unknown (alean review facts unavailable)." : "Changed symbols: unknown (optional code facts unavailable)."];
+  if(symbols.state === "unknown")return [symbols.provider === "alean" ? "Changed symbols: unknown (alean review facts unavailable)." : symbols.reason ? `Changed symbols: unknown (ripwire code facts: ${symbols.reason}).` : "Changed symbols: unknown (optional code facts unavailable)."];
   const lines=[
-    symbols.provider === "alean" ? "Changed symbols (alean 0.5.0, changed-lines; advisory; change: unknown):" : "Changed symbols (advisory; change: unknown):",
+    symbols.provider === "alean" ? `Changed symbols (alean ${symbols.version ?? "unknown version"}, changed-lines; advisory; change: unknown):` : "Changed symbols (advisory; change: unknown):",
     ...symbols.files.flatMap(file=>file.symbols.length ? file.symbols.map(symbol=>`- ${file.path}: ${symbol.name} (${symbol.kind}, lines ${symbol.line}${symbol.endLine === undefined ? "..unknown" : `..${symbol.endLine}`}; change: unknown)`) : [`- ${file.path}: no changed symbol observed`]),
     `Changed and planned: ${symbols.planned.join(", ") || "none observed"}`,
     `Changed, not planned: ${symbols.unplanned.join(", ") || "none observed"}`,

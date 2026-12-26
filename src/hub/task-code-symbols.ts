@@ -31,6 +31,8 @@ export function parseTaskCodeSymbols(value: unknown): TaskCodeSymbols | undefine
 
 /** Caller must certify that the earlier preparation did not filter or truncate any symbols. */
 export function buildTaskCodeSymbols(brief: ReviewBrief | undefined, repositoryKey: string, screen: (text: string) => boolean, privateTask = false): TaskCodeSymbols | undefined {
+  // Advise mode: the alean reader is the only source and an unknown alean answer stays unknown, never a ripwire fallback.
+  if (brief?.leanSymbols) brief = { ...brief, symbols: brief.leanSymbols };
   if (privateTask || !brief || !sha(brief.head) || !sha(brief.mergeBase) || !text(repositoryKey)) return;
   const unknown: TaskCodeSymbols = { head: brief.head, mergeBase: brief.mergeBase, repositoryKey, state: "unknown", complete: false, countsFloor: true, symbols: [] };
   try {

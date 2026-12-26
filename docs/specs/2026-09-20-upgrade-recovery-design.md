@@ -31,11 +31,25 @@ their matching CLI; the new coordinator never guesses a PID to terminate.
   terminal (#272).
 - `ahub --project <path|id> restart [--dry-run] [--yes]`: recover one project using
   the current package, without changing the global installation or plugin.
+  For a matching npm runtime the compiled CLI delegates console calls and
+  exactly two agent previews to the verified Suite package coordinator:
+  `restart --dry-run` and `restart --dry-run --json`. A preview changes no
+  recovery operation, lock, runtime or project state. The ordinary CLI audit
+  record is still written. Registry reads may create SQLite sidecars.
+  Other agent forms, including conductor applies and mixed flags, receive
+  a quoted command for the person's terminal (Refs #2524).
 - `ahub recovery status|resume [<operation-id>]`: read redacted progress or resume
   the recorded operation after checking live ownership. Without an id every
   `recovery` command takes the operation that holds the machine's lock (#272).
 - `ahub recovery abort [<operation-id>]`: cancel a preflight and release its lock
   only before a runtime has stopped or a terminal mutation has been attempted.
+
+Conductor recovery proof failures append a fixed cause to the existing
+refusal (Refs #2531). The daemon returns a code from `RECOVERY_CAUSES` in
+`src/hub/recovery-refusal.ts`. The tools client checks the code against
+its own list and uses `source-refused` for absent or unknown codes.
+No daemon error text, path or package details enter this diagnostic.
+This does not change admission, grant validity or recovery receipts.
 
 Upgrade uses all affected running registrations. Stopped projects stay stopped.
 An incompatible or unavailable active registration blocks apply. No global

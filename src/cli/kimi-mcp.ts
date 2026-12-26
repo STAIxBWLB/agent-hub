@@ -29,10 +29,13 @@ export function hasKimiHubMcp(cwd: string): boolean {
 }
 
 /** Only the person's launcher applies this plan; a preview inspects it without writing or displaying foreign data. */
-export function kimiMcpPlan(cwd: string, stateDir: string, bundle: string, mode: "tui" | "headless", executable?: string) {
+export function kimiMcpPlan(cwd: string, stateDir: string, bundle: string, mode: "tui" | "headless", executable?: string | null) {
   const current = kimiMcpDocument(cwd);
   const servers = { ...current.mcpServers };
-  if (mode === "tui") servers["agent-hub"] = { ...(executable ? { command: executable, args: ["mcp-server"] } : mcpServerCommand("bun", ["run", bundle])), env: { AGENTHUB_PEER_ID: "kimi", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd } };
+  // null is a confirmed package daemon. Only a preview without status uses the local command.
+  const command = executable === undefined ? mcpServerCommand("bun", ["run", bundle])
+    : executable === null ? { command: "bun", args: ["run", bundle] } : { command: executable, args: ["mcp-server"] };
+  if (mode === "tui") servers["agent-hub"] = { ...command, env: { AGENTHUB_PEER_ID: "kimi", AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd } };
   else delete servers["agent-hub"];
   const next = { ...current, ...(current.mcpServers !== undefined || mode === "tui" ? { mcpServers: servers } : {}) };
   const tracked = hubGitSync(["ls-files", "--error-unmatch", "--", KIMI_MCP_FILE], { cwd, encoding: "utf8", timeout: 3000 }).status === 0;
@@ -40,7 +43,7 @@ export function kimiMcpPlan(cwd: string, stateDir: string, bundle: string, mode:
     changed: JSON.stringify(current) !== JSON.stringify(next), next };
 }
 
-export function configureKimiMcp(cwd: string, stateDir: string, bundle: string, mode: "tui" | "headless", executable?: string): { changed: boolean; tracked: boolean } {
+export function configureKimiMcp(cwd: string, stateDir: string, bundle: string, mode: "tui" | "headless", executable?: string | null): { changed: boolean; tracked: boolean } {
   const plan = kimiMcpPlan(cwd, stateDir, bundle, mode, executable);
   if (!plan.changed) return { changed: false, tracked: plan.tracked };
   mkdirSync(join(cwd, ".kimi-code"), { recursive: true });

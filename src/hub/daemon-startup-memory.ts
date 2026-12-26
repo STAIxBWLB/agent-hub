@@ -1,16 +1,17 @@
 import { createHash, randomBytes } from "node:crypto";
-import { looksSecret, memoryHome, memoryProjectKey, syncMemory, taskKey, type MemoryStore } from "@staix/agent-mem";
+import { declaredRowScreen, looksSecret, memoryHome, memoryProjectKey, syncMemory, taskKey, type MemoryStore } from "@staix/agent-mem";
 import type { Board } from "./board.ts";
 import type { ControlWriteTelemetry } from "./control-write-trace.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { HubConfig } from "./config.ts";
-import { memoryCause, memoryProjectFor, openProfileMemory, type MemoryProfileBinding } from "./memory-profile.ts";
+import { memoryCause, memoryProjectFor, openProfileMemory, type MemoryLatchCause, type MemoryProfileBinding } from "./memory-profile.ts";
 import { promotionScreen, withoutPii } from "./memory-policy.ts";
 import { hostPlacementAttestation, memorySyncErrorText, writerRefusalOf, type WriterRefusal } from "./memory-sync-attestation.ts";
 import { LOCAL_SYNC_FAILURE, classifyMemorySyncFailure, effectiveMemorySyncIntervalMin, initialMemorySyncState, memorySyncDeclinedDetails, memorySyncFailureDetailHash, memorySyncFailureLine,
   memorySyncPlacementCounts, memorySyncProgress, memorySyncResultFields, memorySyncStructuredFailure, reduceMemorySync, type MemorySyncBoundView, type MemorySyncCause, type MemorySyncFailureCategory,
   type MemorySyncFailureOrigin, type MemorySyncPhase, type MemorySyncProgressView } from "./memory-sync-state.ts";
 import { createMemorySyncPolicy, inspectDeclinedMemoryRows } from "./memory-sync-policy.ts";
+import { pinSyncIdentity, syncScreenIdentity } from "./memory-sync-identity.ts";
 import { MIN_MS } from "./schedules.ts";
 import type { Routing } from "./routing.ts";
 
@@ -41,10 +42,10 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
   let memoryBinding: MemoryProfileBinding | undefined;
   const syncStop = new AbortController();
   let memoryNotice = (line: string) => log(line);
-  const memoryUnavailable = (reason: string) => {
+  const memoryUnavailable = (reason: string, cause?: MemoryLatchCause) => {
     scope.memoryProblem = reason;
     syncStop.abort();
-    memoryNotice(`hub native memory disabled: ${reason}`);
+    memoryNotice(`hub native memory disabled: ${reason}${cause ? ` [cause: ${cause}]` : ""}`);
   };
   const memorySyncHostScreen = (row: Record<string, unknown>) => {
     const title = typeof row.title === "string" ? row.title : "";
@@ -112,6 +113,7 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
     let policyVersion: string | undefined;
     const schedule = () => policyVersion === undefined ? undefined : { policyVersion, intervalMs: intervalMs() };
     let attestation: ReturnType<typeof hostPlacementAttestation> | undefined;
+    let identityMoved = false;
     type Failure = { cause: MemorySyncCause; declinedCount?: number; declinedIdsFingerprint?: string; declinedIdsKnown?: false; failureDetailHash?: string; placementActive?: false;
       writerCategory?: string; writerCauseClass?: string; category?: MemorySyncFailureCategory; phase?: MemorySyncPhase; origin?: MemorySyncFailureOrigin;
       bound?: MemorySyncBoundView; progress?: MemorySyncProgressView };
@@ -144,8 +146,17 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
       try {
         memorySyncState = reduceMemorySync(memorySyncState, { type: "started", at: Date.now() }).state;
         checkMemory();
+        // #2483: pin the screen identity before the policy is built, so a change between the two fails the first identity read.
+        // A set `pii.paths` makes the verdict depend on filesystem state no identity covers: that pass keeps the plain screen.
+        // The `pii.paths` check is made inside the identity read, so the decision and the identity use one read of the config.
+        const identity = pinSyncIdentity(() => syncScreenIdentity({
+          tag: "daemon", home: memoryBinding?.home ?? memoryHome(), cwd: opts.cwd, project: memoryProject,
+          host: () => { if ((config.pii?.paths ?? []).length) throw new Error("memory sync policy input unreadable"); return scope.memorySyncPolicyVersion(); },
+          board: () => scope.board.memoryPathsDigest(),
+        }), () => { identityMoved = true; });
         const policy = currentMemorySyncPolicy();
         policyVersion = scope.memorySyncPolicyVersion();
+        const hostScreen = (row: Record<string, unknown>) => policy.screen(row, true).ok;
         // Fresh per pass: agent-mem re-measures every writer install on each check; the legacy transport ignores it.
         attestation = hostPlacementAttestation(memoryStore!.profile.home);
         const result = await (opts.memorySync ?? syncMemory)(memoryStore!, {
@@ -153,7 +164,7 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
           ifRecentOkWithinMs: intervalMs(),
           placementAttestation: attestation.attest,
           placementCheckpoint: true,
-          screen: row => policy.screen(row, true).ok,
+          screen: identity ? declaredRowScreen(hostScreen, { identity }) : hostScreen,
           policyVersion: () => scope.memorySyncPolicyVersion(),
         });
         const refused = attestation.refusal();
@@ -195,6 +206,8 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
           } else recordFailure({ ...failure, origin: "returned", ...(progress ? { progress } : {}), failureDetailHash: memorySyncFailureDetailHash(r.error) }, r.error);
         }
       } catch (error) { recordUnexpectedFailure(error); }
+      // The refusal is recorded, but a moved input is not a blocked policy: the next pass reads the new rules.
+      finally { if (identityMoved) clearBackoff(); }
     };
     // Publish the single-flight promise before invoking policy construction or telemetry: either can fail before `run` reaches its first await.
     let settle!: () => void;

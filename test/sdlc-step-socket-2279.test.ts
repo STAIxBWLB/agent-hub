@@ -11,7 +11,7 @@ import { gitProject } from "./fakes/git-project.ts";
 // #2279 review: the person-step gate over the real control path, not only by calling the handler. The daemon derives the caller from the
 // connection itself, so this pins that an agent's own tools connection cannot borrow the conductor's step, and that the conductor's own
 // connection still reaches the tool.
-const REFUSED = "only the console user or the configured conductor may run this SDLC step; ask the person to run it in a terminal";
+const REFUSED = "only the console user or the configured conductor may run this SDLC step. The configured conductor may run this on your instruction in its session. If unavailable, ask the person to run it in a terminal.";
 const HEAD = "a".repeat(40);
 
 const cleanup: (() => unknown)[] = [];

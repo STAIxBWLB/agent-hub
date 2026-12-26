@@ -1,3 +1,4 @@
+import { LeanMeasurement, type LeanObserver, type ProcessResult } from "./lean-evidence.ts";
 import { bunCommand } from "../cli/self-command.ts";
 import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -13,8 +14,9 @@ import { decodeLeanLookup, leanLookup, leanMemoryVersion } from "./lean-memory-f
 import { decodeLeanDelta, type LeanDelta } from "./lean-quality-delta.ts";
 
 export interface CodeSymbol { name: string; kind: string; path: string; line: number; endLine?: number; ambiguous: boolean; change: "unknown" }
-export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean } | { state: "unknown"; provider?: "alean" };
-interface CodeLocation { repo: string; head: string; private?: boolean; priority?: "optional" }
+type CodeFactReason = "unsupported version" | "shortened answer" | "tree too large";
+export type CodeFactResult<T> = { state: "known"; value: T; provider?: "alean"; complete?: boolean; version?: string } | { state: "unknown"; provider?: "alean"; reason?: CodeFactReason };
+interface CodeLocation { task?: number; repo: string; head: string; private?: boolean; priority?: "optional" }
 interface MemoryOptions extends Omit<CodeLocation, "repo" | "head"> {
   lean?: boolean;
   file?: string;
@@ -27,7 +29,9 @@ interface LeanOptions extends Omit<CodeLocation, "repo" | "head"> {
 }
 // used-by: test/code-facts-priority-684.test.ts
 export const OPTIONAL_CODE_UNKNOWN_TTL_MS = 5000;
-const unknown = (): {state:"unknown"} => ({state:"unknown"});
+const unknown = (reason?:CodeFactReason): {state:"unknown";reason?:CodeFactReason} => reason?{state:"unknown",reason}:{state:"unknown"};
+/** Coarse, fixed causes only: raw output, versions and paths never reach a person through these. */
+const reasons=new Set<string>(["unsupported version","shortened answer","tree too large"]);
 const SHA = /^[a-f0-9]{40}$/;
 export const unindexedSymbolSyntax = (name: string, lean = false): boolean => name.includes("->") || !lean && /#|:/.test(name);
 // Keep the owned group leader alive after the CLI exits, until the host has stopped every group member.
@@ -39,7 +43,7 @@ try { code=await Bun.spawn(process.argv.slice(1),{stdin:"ignore",stdout:"inherit
 try { closeSync(1); } catch {}
 writeSync(3,JSON.stringify({code})+"\n");
 `;
-const MAX_OUTPUT = 256 * 1024, MAX_SYMBOLS = 256, MAX_FILES = 4096, MAX_TREE_BYTES = 32 * 1024 * 1024;
+const MAX_OUTPUT = 256 * 1024, MAX_SYMBOLS = 256, MAX_FILES = 4096, MAX_TREE_BYTES = 32 * 1024 * 1024, MAX_FILE_BYTES = 4 * 1024 * 1024;
 const within = (root:string,file:string) => {const r=relative(root,file);return r !== ".." && !r.startsWith("../") && !isAbsolute(r);};
 const text = (value:unknown,cap=512): value is string => typeof value === "string" && !!value && Buffer.byteLength(value)<=cap && !/[\p{Cc}\p{Cf}]/u.test(value);
 const pathName = (value:unknown): value is string => text(value,2048) && !isAbsolute(value) && !value.includes("\\") && !value.split("/").some(p=>!p || [".","..",".git"].includes(foldSegment(p)));
@@ -75,6 +79,8 @@ function cleanSymbol(name:unknown,kind:unknown,position:unknown,via?:unknown): C
 }
 function changed(raw:string,head:string,base:string,cwd:string): CodeSymbol[] {
   const root=xml(raw),a=root.attrs;
+  // A budgeted or trimmed answer is a shortened one: name that cause, not a generic failure.
+  if(root.tag==="pr-context" && (![undefined,"0","false","none"].includes(a.truncated) || ![undefined,"0"].includes(a.trim_level)))throw Error("shortened answer");
   if(root.tag!=="pr-context" || a.schema!=="ripwire.pr-context/v1" || !a.root || realPath(a.root)!==realPath(cwd) || !a.at || !head.startsWith(a.at) || a.at.length<9 || !a.base_sha || !base.startsWith(a.base_sha) || a.base_sha.length<9
     || a.anchor!=="merge-base" || a.direction!=="head-since-fork" || ![undefined,"0","false","none"].includes(a.truncated) || ![undefined,"0"].includes(a.trim_level) || ![undefined,"0","1","false","true"].includes(a.counts_floor))throw Error();
   const files=root.children.filter(n=>n.tag==="file");if(!integer(a.files)||Number(a.files)!==files.length)throw Error();
@@ -115,7 +121,7 @@ export class CodeFacts {
   }
   get leanMemory(): boolean { return this.options.leanMemory === true; }
   /** #1261: `trace` is a read-only timing tap for tests (the step's name, its wall time in ms and its outcome). Absent in production, where it costs one undefined check per step; it never changes an answer, a bound or a cap. */
-  constructor(private readonly options:{leanMemory?:boolean;env?:NodeJS.ProcessEnv;timeoutMs?:number;now?:()=>number;trace?:(step:string,ms:number,outcome:string)=>void}={}) {}
+  constructor(private readonly options:{leanMemory?:boolean;evidence?:LeanObserver;env?:NodeJS.ProcessEnv;timeoutMs?:number;now?:()=>number;trace?:(step:string,ms:number,outcome:string)=>void}={}) {}
   private git(repo:string,args:string[]) {
     const trace=this.options.trace,t0=trace?performance.now():0;
     const r=hubGitSync(["-C",repo,...args],{encoding:"utf8",env:hubGitEnv(childEnv(),{repositoryIsolation:true}),timeout:5000,maxBuffer:1024*1024});
@@ -135,28 +141,29 @@ export class CodeFacts {
     config.forEach((item,index)=>{const at=item.indexOf("=");env[`GIT_CONFIG_KEY_${index}`]=item.slice(0,at);env[`GIT_CONFIG_VALUE_${index}`]=item.slice(at+1);});
     return env;
   }
-  private async run(bin:string,args:string[],cwd:string,label="ripwire"):Promise<{code:number;out:string}> {
-    if(this.closing || this.active?.cancelled)return {code:1,out:""};
+  private async run(bin:string,args:string[],cwd:string,label="ripwire"):Promise<ProcessResult> {
+    if(this.closing || this.active?.cancelled)return {code:1,out:"",bytes:0,cause:"stale"};
     const runtime = bunCommand();
-    if (!runtime) return { code: 1, out: "" };
+    if (!runtime) return { code: 1, out: "", bytes: 0, cause: "launcher" };
     return new Promise(resolve=>{
       let child:ReturnType<typeof spawn>;const trace=this.options.trace,t0=trace?performance.now():0;
-      try{child=spawn(runtime,["-e",LAUNCHER,"--",bin,...args],{cwd,env:this.nativeEnv(cwd),detached:true,stdio:["ignore","pipe","ignore","pipe"]});}catch{resolve({code:1,out:""});return;}
+      try{child=spawn(runtime,["-e",LAUNCHER,"--",bin,...args],{cwd,env:this.nativeEnv(cwd),detached:true,stdio:["ignore","pipe","ignore","pipe"]});}catch{resolve({code:1,out:"",bytes:0,cause:"launcher"});return;}
       let size=0,done=false,failed=false,control="";const parts:Buffer[]=[];
       let ended=false;const outputEnd=new Promise<void>(resolveEnd=>child.stdout!.once("end",()=>{ended=true;resolveEnd();}));
-      const finish=async(code:number|null)=>{
+      const finish=async(code:number|null,cause?:ProcessResult["cause"])=>{
         if(done)return;done=true;clearTimeout(timer);if(code===null)failed=true;
         if(code!==null && !ended)await Promise.race([outputEnd,Bun.sleep(500)]);
         if(!ended)code=null;
         try{await stopOwnedProcess(child,{group:true,termMs:50,killMs:500});}catch{this.failedChild=child;code=null;}
         if(this.cancelActive===cancel)this.cancelActive=undefined;
         trace?.(`${label} ${args.find(a=>a.startsWith("--"))?.split("=")[0]??"launch"}`,performance.now()-t0,failed?"failed, capped or cancelled":`code ${code}`);
-        resolve({code:failed?1:code??1,out:!failed && code!==null?Buffer.concat(parts).toString("utf8"):""});
+        resolve({bytes:size,cause:cause ?? (code===null?"launcher":code!==0 && code!==3?"exit":undefined),code:failed?1:code??1,out:!failed && code!==null?Buffer.concat(parts).toString("utf8"):""});
       };
-      const cancel=()=>{void finish(null);};this.cancelActive=cancel;
-      const timer=setTimeout(cancel,Math.max(1,Math.min(5000,this.options.timeoutMs ?? 5000)));
+      const cancel=()=>{void finish(null,"stale");};this.cancelActive=cancel;
+      const limit = label === "quality" ? 35_000 : 5000;
+      const timer=setTimeout(()=>void finish(null,"timeout"),Math.max(1,Math.min(limit,this.options.timeoutMs ?? limit)));
       child.once("spawn",()=>trackGroup(child));
-      child.stdout!.on("data",(b:Buffer)=>{if(failed)return;if(size+b.length>MAX_OUTPUT){failed=true;void finish(null);return;}parts.push(b);size+=b.length;});
+      child.stdout!.on("data",(b:Buffer)=>{if(failed)return;size+=b.length;if(size>MAX_OUTPUT){failed=true;void finish(null,"output_limit");return;}parts.push(b);});
       child.stdio[3]!.on("data",(b:Buffer)=>{
         if(done)return;control+=b.toString("utf8");if(control.length>64){void finish(null);return;}
         if(!control.endsWith("\n"))return;
@@ -166,12 +173,17 @@ export class CodeFacts {
     });
   }
   private tree(repo:string,head:string):{cwd:string;close:()=>void} {
-    const inventory=this.value(repo,["ls-tree","-rz","--full-tree",head]);
+    const listing=this.git(repo,["ls-tree","-rlz","--full-tree",head]);
+    // A listing past the git buffer is an oversized tree, not an unreadable one.
+    if((listing.error as NodeJS.ErrnoException|undefined)?.code==="ENOBUFS")throw Error("tree too large");
+    if(listing.status!==0)throw Error();
+    const inventory=listing.stdout.trim();
     const entries=inventory ? inventory.split("\0").filter(Boolean).map(line=>{
-      const m=/^(100644|100755) blob ([a-f0-9]{40})\t([\s\S]+)$/.exec(line);if(!m || !pathName(m[3]))throw Error();return {mode:m[1]!,oid:m[2]!,name:m[3]!};
+      const m=/^(100644|100755) blob ([a-f0-9]{40}) +(\d+)\t([\s\S]+)$/.exec(line);if(!m || !pathName(m[4]))throw Error();return {mode:m[1]!,oid:m[2]!,size:Number(m[3]),name:m[4]!};
     }):[];
     // ponytail: regular-file trees only, <=4096 entries/32 MiB/4 MiB per file. Symlink/gitlink trees stay unknown; a verified materializer is the upgrade.
-    if(entries.length>MAX_FILES)throw Error();
+    // Sizes come with the listing, so an oversized tree is named before any object is read.
+    if(entries.length>MAX_FILES || entries.some(e=>e.size>MAX_FILE_BYTES) || entries.reduce((sum,e)=>sum+e.size,0)>MAX_TREE_BYTES)throw Error("tree too large");
     // Always materialize: tracked-clean owner trees can still contain untracked or ignored analysis inputs.
     const parent=mkdtempSync(join(tmpdir(),"ahub-code-facts-")),cwd=join(parent,"tree");let registered=false;
     const close=()=>{
@@ -191,21 +203,23 @@ export class CodeFacts {
       for(const entry of entries){
         const end=bytes.indexOf(10,offset);if(end<0)throw Error();const m=/^([a-f0-9]{40}) blob (\d+)$/.exec(bytes.subarray(offset,end).toString("ascii"));
         if(!m || m[1]!==entry.oid || !integer(m[2]))throw Error();const size=Number(m[2]);total+=size;offset=end+1;
-        if(size>4*1024*1024 || total>MAX_TREE_BYTES || offset+size>=bytes.length || bytes[offset+size]!==10)throw Error();
+        if(size>MAX_FILE_BYTES || total>MAX_TREE_BYTES)throw Error("tree too large");if(offset+size>=bytes.length || bytes[offset+size]!==10)throw Error();
         const file=join(cwd,entry.name);mkdirSync(dirname(file),{recursive:true});writeFileSync(file,bytes.subarray(offset,offset+size));chmodSync(file,entry.mode==="100755"?0o755:0o644);offset+=size+1;
       }
       if(offset!==bytes.length || !releaseTrackedClean(cwd,args=>{const r=this.git(cwd,args);return{code:r.status??1,stdout:r.stdout};}))throw Error();
       return{cwd,close};
     }catch{close();throw Error();}
   }
-  private async query<T>(at:CodeLocation,key:string,read:(cwd:string,bin:string,version?:string)=>Promise<T>,workspace?:LeanLauncher & { memory?: boolean },retain=true):Promise<CodeFactResult<T>> {
+  private async query<T>(at:CodeLocation,key:string,read:(cwd:string,bin:string,version?:string)=>Promise<T>,workspace?:LeanLauncher & { measure: LeanMeasurement },retain=true):Promise<CodeFactResult<T>> {
+    const measure = workspace?.measure;
+    if (measure) measure.reason = "busy";
     if(this.closing || this.retained || at.private || !SHA.test(at.head))return unknown();
     const optional=at.priority==="optional";
     // A read-time graph poll must never take the next slot from review/completion work.
     if(optional && (this.priorityWaiting>0 || this.active && !this.active.optional))return unknown();
     let repo:string;try{repo=realPath(at.repo);}catch{return unknown();}
     const id=JSON.stringify([repo,at.head,key]),hit=this.cache.get(id);
-    if(hit && !(this.active?.optional && !optional && this.active.id===id))return structuredClone(await hit) as CodeFactResult<T>;
+    if(hit && !(this.active?.optional && !optional && this.active.id===id)){measure?.cacheHit();return structuredClone(await hit) as CodeFactResult<T>;}
     if(!optional && this.active?.optional) {
       const interrupted=this.active;
       this.priorityWaiting++;
@@ -215,7 +229,7 @@ export class CodeFacts {
     }
     if(optional) {
       const now=(this.options.now ?? performance.now.bind(performance))(),until=this.optionalUnknown.get(id);
-      if(until!==undefined && until>now)return unknown();
+      if(until!==undefined && until>now){measure?.cacheHit();return unknown();}
       this.optionalUnknown.delete(id);
     }
     if(this.busy)return unknown(); // Preserve default-vs-default contention semantics.
@@ -223,30 +237,38 @@ export class CodeFacts {
     const active={id,optional,cancelled:false,done:new Promise<void>(resolve=>{finished=resolve;})};
     this.active=active;this.busy=true;this.failedChild=undefined;
     const job=(async()=>{
-      let tree:ReturnType<CodeFacts["tree"]>|undefined;let answer:CodeFactResult<T>=unknown();
+      let tree:ReturnType<CodeFacts["tree"]>|undefined;let answer:CodeFactResult<T>=unknown();let reason:CodeFactReason|undefined;
       try{
         if(workspace) {
+          const { measure } = workspace;
+          measure.reason = "stale";
           if(!leanPrContextCurrent(workspace))throw Error();
           const version=await this.run(workspace.bin,["--version"],workspace.root,"alean");
-          if(active.cancelled || version.code!==0 || !leanPrContextCurrent(workspace))throw Error();
-          if(!workspace.memory && !/^alean 0\.5\.0(?:\s|$)/.test(version.out))throw Error();
-          const value=await read(workspace.root,workspace.bin,workspace.memory ? leanMemoryVersion(version.out) : undefined);
+          if(active.cancelled || !leanPrContextCurrent(workspace))throw Error();
+          measure.reason = version.cause ?? "version";
+          if(version.code!==0)throw Error();
+          const selected=leanMemoryVersion(version.out); // one rule for every alean call: 0.5.0 or later, exact output
+          measure.version = selected;
+          measure.reason = "format";
+          const value=await read(workspace.root,workspace.bin,selected);
+          measure.reason = "stale";
           if(active.cancelled || !leanPrContextCurrent(workspace))throw Error();
           answer={state:"known",value};
         } else {
           const found=Bun.which("ripwire",{PATH:(this.options.env??process.env).PATH});if(!found)throw Error();const bin=realPath(found);if(within(repo,bin))throw Error();
           tree=this.tree(repo,at.head);
-          const version=await this.run(bin,["--version"],tree.cwd);if(active.cancelled || version.code!==0 || !/^ripwire 0\.6\.7(?:\s|$)/.test(version.out))throw Error();
+          const version=await this.run(bin,["--version"],tree.cwd);if(active.cancelled || version.code!==0 || !/^ripwire 0\.6\.7(?:\s|$)/.test(version.out))throw Error(version.code===0 && /^ripwire \d+\.\d+\.\d+(?:\s|$)/.test(version.out)?"unsupported version":undefined);
           const value=await read(tree.cwd,bin);
           if(active.cancelled || this.value(tree.cwd,["rev-parse","HEAD"])!==at.head || !releaseTrackedClean(tree.cwd,args=>{const r=this.git(tree!.cwd,args);return{code:r.status??1,stdout:r.stdout};}))throw Error();
           answer={state:"known",value};
         }
-      }catch{/* Optional derived evidence is unknown, never a review refusal. */}
+      }catch(error){/* Optional derived evidence is unknown, never a review refusal. Only a fixed cause is kept. */
+        if(error instanceof Error && reasons.has(error.message))reason=error.message as CodeFactReason;}
       finally{
         if(this.failedChild){this.retained={...(tree?{tree}:{}),child:this.failedChild};answer=unknown();}else try{tree?.close();}catch{answer=unknown();}
         this.busy=false;if(this.active===active)this.active=undefined;finished();
       }
-      return answer;
+      return answer.state==="unknown" && reason && !workspace ? unknown(reason) : answer;
     })();
     this.pending=job;if(retain)this.cache.set(id,job);
     if(this.cache.size>128)this.cache.delete(this.cache.keys().next().value!);
@@ -274,6 +296,7 @@ export class CodeFacts {
   /** One background worker shares the bounded launcher and shutdown, leaving the facts slot available to review and memory. */
   async qualityDelta(root: string, base: string, head: string, paths: readonly string[], options: LeanOptions): Promise<LeanDelta | undefined> {
     if (this.closing || options.private) return;
+    const measure = new LeanMeasurement(this.options.evidence, options.task);
     try {
       const prepared = this.leanInput(root, root, base, head, paths);
       prepared.current = options.current;
@@ -281,39 +304,52 @@ export class CodeFacts {
       const result = await worker.query({ repo: root, head }, prepared.identity, async (cwd, bin) => {
         const args = ["delta", `${base}..${head}`, "--json"];
         const invoke = async (compute: boolean) => {
-          const reply = await worker.run(bin, compute ? [...args, "--quality"] : args, cwd, "alean");
-          if (!leanPrContextCurrent(prepared)) throw Error();
+          const reply = await worker.run(bin, compute ? [...args, "--quality"] : args, cwd, compute ? "quality" : "alean");
+          measure.reply(reply);
+          if (!leanPrContextCurrent(prepared)) { measure.reason = "stale"; throw Error(); }
           return decodeLeanDelta(reply.out, reply.code, compute, cwd, base, head, leanLimits, options.allowed ?? (() => true));
         };
         const computed = await invoke(true);
         if (computed.quality.state === "unknown") return computed;
         // Read the producer's cache off the synchronous path. A missing report never triggers another computation.
-        if (!leanPrContextCurrent(prepared)) throw Error();
+        if (!leanPrContextCurrent(prepared)) { measure.reason = "stale"; throw Error(); }
         const cached = await invoke(false);
         if (cached.files !== computed.files || cached.added !== computed.added || cached.removed !== computed.removed || cached.unread !== computed.unread) throw Error();
         if (cached.quality.state === "known" && (cached.quality.engine !== computed.quality.engine || cached.quality.regressions !== computed.quality.regressions
           || cached.quality.minor !== computed.quality.minor || cached.quality.gating !== computed.quality.gating)) throw Error();
         return cached;
-      }, prepared, false);
-      if (!this.closing && result.state === "known" && leanPrContextCurrent(prepared)) return result.value;
+      }, { ...prepared, measure }, false);
+      if (!this.closing && result.state === "known" && leanPrContextCurrent(prepared)) {
+        const q = result.value.quality;
+        if (q.state === "known") measure.finish({ query: "quality", state: "known", regressions: q.regressions, gating: q.gating });
+        else { measure.reason = "producer"; measure.finish({ query: "quality", state: "unknown" }); }
+        return result.value;
+      }
     } catch { /* Optional evidence, never a refusal or raw producer diagnostic. */ }
+    measure.finish({ query: "quality", state: "unknown" });
   }
   async changedSymbolsLean(repo: string, root: string, base: string, head: string, reviewable: readonly string[], options: LeanOptions = {}): Promise<CodeFactResult<CodeSymbol[]>> {
     const unavailable = { state: "unknown", provider: "alean" } as const;
+    if (options.private) return unavailable;
+    const measure = new LeanMeasurement(this.options.evidence, options.task);
     try {
-      if (options.private || options.current && !options.current()) return unavailable;
+      if (options.current && !options.current()) { measure.reason = "stale"; throw Error(); }
       const prepared = this.leanInput(repo, root, base, head, reviewable);
       prepared.current = options.current;
       const key = JSON.stringify(["alean", prepared.identity, options.binding]);
-      const result = await this.query<LeanPrContextValue>({ ...options, repo, head }, key, async (cwd, bin) => {
+      const result = await this.query<LeanPrContextValue>({ ...options, repo, head }, key, async (cwd, bin, version) => {
+        if (!version) throw Error();
         const r = await this.run(bin, prepared.args, cwd, "alean");
-        if (r.code !== 0 || !leanPrContextCurrent(prepared)) throw Error();
-        return screenLeanSymbols(decodeLeanPrContext(r.out, prepared, base, head, leanLimits), options.allowed);
-      }, prepared);
-      if (result.state !== "known" || !leanPrContextCurrent(prepared)) return unavailable;
+        measure.reply(r);
+        if (!leanPrContextCurrent(prepared)) { measure.reason = "stale"; throw Error(); }
+        if (r.code !== 0) throw Error();
+        return screenLeanSymbols(decodeLeanPrContext(r.out, prepared, base, head, leanLimits, version), options.allowed);
+      }, { ...prepared, measure });
+      if (result.state !== "known" || !leanPrContextCurrent(prepared)) throw Error();
       const screened = screenLeanSymbols(result.value, options.allowed);
-      return { state: "known", value: screened.items, complete: screened.complete, provider: "alean" };
-    } catch { return unavailable; }
+      measure.finish({ query: "symbols", state: "known", n: screened.items.length, complete: screened.complete });
+      return { state: "known", value: screened.items, complete: screened.complete, provider: "alean", version: screened.version };
+    } catch { measure.finish({ query: "symbols", state: "unknown" }); return unavailable; }
   }
   enclosing(repo:string,head:string,file:string,line:number,options:Omit<CodeLocation,"repo"|"head">={}):Promise<CodeFactResult<CodeSymbol[]>> {
     if(!pathName(file)||!Number.isSafeInteger(line)||line<1)return Promise.resolve(unknown());
@@ -333,21 +369,27 @@ export class CodeFacts {
   }
   private async memoryLookup<T>(repo: string, head: string, name: string, options: MemoryOptions, edges: boolean,
     read: (get: (verb: "callers" | "callees") => Promise<ReturnType<typeof decodeLeanLookup>>) => Promise<T>): Promise<CodeFactResult<T>> {
+    if (options.private || !SHA.test(head)) return unknown();
+    const measure = new LeanMeasurement(this.options.evidence, options.task);
     try {
-      if (options.private || !SHA.test(head)) return unknown();
+      measure.reason = "format";
       const lookup = leanLookup(name, options.file, edges, leanLimits);
+      measure.reason = "launcher";
       const launcher = prepareLeanLauncher(realPath(repo), this.options.env ?? process.env);
-      const workspace = { ...launcher, current: options.current, memory: true };
+      const workspace = { ...launcher, current: options.current, measure };
       const key = JSON.stringify(["alean", "memory", launcher.stamp, edges, name, options.file]);
       const result = await this.query({ ...options, repo, head }, key, (cwd, bin, version) => read(async verb => {
         if (!version || !leanPrContextCurrent(workspace)) throw Error();
         const args = ["facts", verb, ...(lookup.scope ? ["--in", lookup.scope] : []), name, "--rev", head, "--root", cwd];
         const answer = await this.run(bin, args, cwd, "alean");
-        if (!leanPrContextCurrent(workspace)) throw Error();
+        measure.reply(answer);
+        if (!leanPrContextCurrent(workspace)) { measure.reason = "stale"; throw Error(); }
         return decodeLeanLookup(answer, lookup, verb, cwd, head, version, leanLimits);
       }), workspace);
-      return leanPrContextCurrent(workspace) ? result : unknown();
-    } catch { return unknown(); }
+      if (!leanPrContextCurrent(workspace)) { measure.reason = "stale"; throw Error(); }
+      measure.finish({ query: "memory", state: result.state });
+      return result;
+    } catch { measure.finish({ query: "memory", state: "unknown" }); return unknown(); }
   }
 
   exists(repo:string,head:string,symbol:string,options:MemoryOptions={}):Promise<CodeFactResult<{exists:boolean;ambiguous:boolean;matchesPath?:boolean}>> {

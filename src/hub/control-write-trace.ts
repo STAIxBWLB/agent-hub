@@ -9,7 +9,7 @@ type ControlWriteKind = typeof CONTROL_WRITE_KINDS[number];
 
 const CONTROL_WRITE_PHASES = [
   "client-send", "client-wait", "daemon-dispatch", "daemon-reply",
-  "board-write", "queue-hook", "status-hook", "memory", "external", "snapshot",
+  "board-write", "queue-hook", "status-hook", "memory", "external", "snapshot", "record-capture",
 ] as const;
 type ControlWritePhase = typeof CONTROL_WRITE_PHASES[number];
 

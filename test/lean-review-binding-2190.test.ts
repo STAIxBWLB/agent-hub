@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import type { Task } from "../src/hub/board.ts";
-import type { CodeFactResult, CodeSymbol } from "../src/hub/code-facts.ts";
+import type { CodeFactResult, CodeFacts, CodeSymbol } from "../src/hub/code-facts.ts";
 import { LeanReview } from "../src/hub/lean-review.ts";
 import { renderReviewBrief, withCodeSymbols, type ReviewBrief } from "../src/hub/review-brief.ts";
 import { buildTaskCodeSymbols } from "../src/hub/task-code-symbols.ts";
@@ -14,7 +14,7 @@ const packet: ReviewBrief = {
 };
 const symbol: CodeSymbol = { name: "observed", kind: "fn", path: "a.ts", line: 1, endLine: 2, ambiguous: false, change: "unknown" };
 
-function fixture(previous?: string) {
+function fixture(previous?: string, qualityDelta?: CodeFacts["qualityDelta"]) {
   const task: Task = {
     id: 1, created: 1, updated: 2, title: "test", detail: "", class: "implement", owner: "codex", reviewer: null,
     state: "in_progress", refs: { commit: head }, rejections: 0, signals: [], history: [],
@@ -29,6 +29,7 @@ function fixture(previous?: string) {
     get: id => id === state.stored.id ? state.stored : undefined, observations, policy: () => state.policy,
     eligible: t => !state.private && !t.signals.includes("pii"), allowed: text => !text.includes("private"),
     facts: {
+      qualityDelta,
       leanIdentity: () => state.provider,
       changedSymbolsLean: async (_repo, _root, _base, _head, _paths, options) => {
         state.calls++;
@@ -137,6 +138,39 @@ test("daemon preparation keeps a memory hit separate from fresh review evidence 
   const shown = withCodeSymbols(original, lean.lookup(task, root, packet), undefined, allow);
   expect(renderReviewBrief(shown)).toContain("observed (fn");
   expect(renderReviewBrief(shown)).not.toContain("legacy (fn");
-  expect(buildTaskCodeSymbols(shown, "test", allow)).toEqual(buildTaskCodeSymbols(original, "test", allow));
-  expect(buildTaskCodeSymbols(shown, "test", allow)?.symbols.map(row => row.name)).toEqual(["legacy"]);
+  // #2485 T2: in advise mode the stored symbols come from the alean slot. Off mode keeps the ripwire ones.
+  expect(buildTaskCodeSymbols(shown, "test", allow)?.symbols.map(row => row.name)).toEqual(["observed"]);
+  expect(buildTaskCodeSymbols(original, "test", allow)?.symbols.map(row => row.name)).toEqual(["legacy"]);
+});
+
+test("#2545 a same-head quality result is visible only after the staged PR identity is stored", async () => {
+  let calls = 0;
+  const { state, lean, task } = fixture(head, async () => {
+    calls++;
+    return { files: 1, added: 1, removed: 0, unread: 0, quality: { state: "unknown" } };
+  });
+  const staged: Task = { ...task, sdlc: { repo: "owner/repo", pr: 42, stage: "review" } };
+  const current = await lean.prepare(staged, root, packet);
+  await Promise.resolve();
+  expect(calls).toBe(1);
+  expect(lean.quality(staged, root, packet)).toBeUndefined();
+  state.stored = { ...staged, updated: 3, state: "in_review" };
+  expect(current()).toBe(true);
+  expect(lean.lookup(state.stored, root, packet).state).toBe("known");
+  expect(lean.quality(staged, root, packet)?.added).toBe(1);
+  state.stored = { ...state.stored, sdlc: { ...staged.sdlc!, pr: 43 } };
+  expect(lean.quality(staged, root, packet)).toBeUndefined();
+  expect(lean.quality(state.stored, root, packet)).toBeUndefined();
+  expect(current()).toBe(false);
+  expect(lean.lookup(staged, root, packet).state).toBe("unknown");
+});
+
+test("#2545 storing a different repository for the same PR number revokes the prepared symbols", async () => {
+  const { state, lean, task, observations } = fixture(head);
+  const staged: Task = { ...task, sdlc: { repo: "owner/repo", pr: 42, stage: "review" } };
+  const current = await lean.prepare(staged, root, packet);
+  expect(observations.size).toBe(1);
+  state.stored = { ...staged, updated: 3, state: "in_review", sdlc: { ...staged.sdlc!, repo: "other/repo" } };
+  expect(current()).toBe(false);
+  expect(observations.size).toBe(0);
 });

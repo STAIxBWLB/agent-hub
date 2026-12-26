@@ -1,5 +1,5 @@
 import type { NeedItem } from "../ui/needs.ts";
-import { attentionCommand } from "./attention.ts";
+import { attentionCommand, stallAdvice } from "./attention.ts";
 import type { ReviewGate, ReviewUnknownQuota } from "../hub/review-budget.ts";
 import { projectionText } from "../hub/budget-projection.ts";
 import { quotaAccountReading } from "../hub/quota-account.ts";
@@ -334,7 +334,7 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
       out.push(...detail(`${peer} queue pressure`, `queued ${row.queued ?? "unknown"}; oldest ${age}${row.blocked ? `; automatic offers held: ${row.reason ?? row.code ?? "unknown"}` : ""}`, columns, row.blocked ? "attention" : undefined));
     }
   }
-  for (const stall of data.taskStalls ?? []) out.push(...detail(`task #${stall.task} stalled`, `${stall.cause.kind}${stall.cause.peer ? ` ${stall.cause.peer}` : ""}${stall.cause.dependency ? ` #${stall.cause.dependency}` : ""}: ${stall.cause.code}; configure the peer, ahub task assign ${stall.task} <peer>, or ahub task cancel ${stall.task} --reason <text>`, columns, "attention"));
+  for (const stall of data.taskStalls ?? []) out.push(...detail(`task #${stall.task} stalled`, `${stall.cause.kind}${stall.cause.peer ? ` ${stall.cause.peer}` : ""}${stall.cause.dependency ? ` #${stall.cause.dependency}` : ""}: ${stall.cause.code}; ${stallAdvice(stall.task)}`, columns, "attention"));
   for (const offer of data.pendingTaskOffers ?? []) out.push(...detail("task offer", `open ${offer.peer}: task #${offer.task} is waiting for it`, columns, "attention"));
   if (data.memoryProfile) {
     const memory = data.memoryProfile;

@@ -224,7 +224,43 @@ export async function checkMemoryProfiles(expected: ExpectedMemoryProfile, optio
   return { ...evaluateMemoryProfileCheck({ ...expected, home }, evidence, refusal), registryHome };
 }
 
-export function formatMemoryProfileCheck(result: MemoryProfileCheck): string {
+const latchCauses = ["home-changed", "profile-changed", "alias-changed", "metadata-read", "metadata-stat", "store-status"];
+
+// Project only a closed set of values. Never echo a path, error, sync payload or registry count.
+export async function checkOwnMemoryProfile(connect: () => Promise<ControlClient>) {
+  let client: ControlClient | undefined, reply: unknown;
+  try {
+    client = await connect();
+    reply = await client.request({ t: "status", profileCheck: true }, 5000);
+  } catch {
+    throw new Error("Cannot reach the current project hub. Check ahub status in your original project.");
+  } finally { client?.close(); }
+  if (object(reply) && reply.profileCheck === "refused")
+    throw new Error("Profile checks are unavailable to remote peers and private turns. Retry ahub memory profile-check in a public local turn.");
+  const status = object(reply) && reply.t === "status" && reply.ok !== false && reply.profileCheck === "public" ? reply.status : undefined;
+  const value = object(status) && object(status.memoryProfile) ? status.memoryProfile : undefined;
+  const profile = value?.profile === "shared-v1" || value?.profile === "generation" ? value.profile : "unknown";
+  const state = value?.state === "ready" && profile !== "unknown" ? "ready"
+    : value?.state === "disabled" || value?.state === "unavailable" || value?.state === "stale" ? value.state : "unknown";
+  const diagnosis = typeof value?.latchCause === "string" && latchCauses.includes(value.latchCause) ? value.latchCause
+    : state === "unavailable" && profile === "unknown" ? "missing-handle" : state;
+  const ready = state === "ready" && diagnosis === "ready";
+  const nextStep = ready ? "No action needed for this binding."
+    : state === "disabled" ? "Check the project's native memory setting with ahub doctor."
+    : diagnosis === "missing-handle" ? "Check ahub doctor for the memory opening failure before planning a restart."
+    : state === "unknown" ? "Check ahub status and retry with a hub that supports project profile checks."
+    : "Check the memory selection with ahub doctor and preview recovery with ahub restart --dry-run.";
+  return { scope: "own-project" as const, migrationEvidence: false, ready, profile, state, diagnosis, nextStep };
+}
+
+type OwnMemoryProfileCheck = Awaited<ReturnType<typeof checkOwnMemoryProfile>>;
+
+export function formatMemoryProfileCheck(result: MemoryProfileCheck | OwnMemoryProfileCheck): string {
+  if ("scope" in result) return [
+    "memory profile-check: own project only, not migration evidence",
+    `profile: ${result.profile}, state: ${result.state}, diagnosis: ${result.diagnosis}`,
+    result.nextStep,
+  ].join("\n");
   // #2155 AC5: `ready` means the checked hubs open a profile; unbound hubs are fail-open and counted so it is not read as
   // "every hub has memory". The exit code stays 0 for them (docs/agent-notes/daemon.md records the decision).
   const unbound = result.daemons.filter(row => row.quiesced).length;

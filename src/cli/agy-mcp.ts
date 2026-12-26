@@ -219,13 +219,27 @@ function internalPlan(options: AgyMcpOptions): Plan {
   if (manifest && (Object.keys(manifest).sort().join(",") !== "description,name" || manifest.name !== PLUGIN_KEY || manifest.description !== MANAGED_DESCRIPTION)) {
     throw new Error(`${MANIFEST_FILE} is a foreign agent-hub plugin manifest; it was not changed`);
   }
+  const hooks = current[HOOKS_FILE];
+  let previous = options;
   const mcp = current[MCP_FILE];
   if (mcp) {
     if (Object.hasOwn(mcp, "mcpServers") && !object(mcp.mcpServers)) throw new Error(`${MCP_FILE} mcpServers must be an object`);
     const entry = mcp.mcpServers?.[PLUGIN_KEY];
     // #1423: the project and state directories are compared by real path (a project directory renamed with the old path left as a symlink is still this project), and the refusal names the field.
     const managedSource = entry?.command === "bun" && Array.isArray(entry.args) && entry.args.length === 2 && entry.args[0] === "run" && typeof entry.args[1] === "string" && isAbsolute(entry.args[1]);
-    const managedExecutable = options.executable && entry?.command === options.executable && isDeepStrictEqual(entry.args, ["mcp-server"]);
+    // A stale compiled target is ours only with the managed manifest and the exact matching hook set.
+    // Use that executable for ownership checks only. The replacement always comes from daemon status.
+    if (!options.executable && manifest && hooks && typeof entry?.command === "string" && isAbsolute(entry.command)
+      && isDeepStrictEqual(entry.args, ["mcp-server"])) {
+      const candidate = { ...options, executable: entry.command };
+      const launch = managedHookLaunch(hooks, candidate, peer);
+      // Compare the exact old hook set using its MCP path spellings. managedHookLaunch
+      // checks the hook directories by real path and the MCP checks below do the same.
+      const projectRoot = entry.env?.AGENTHUB_PROJECT_DIR, stateDir = entry.env?.AGENTHUB_STATE_DIR;
+      if (launch && typeof projectRoot === "string" && isAbsolute(projectRoot) && typeof stateDir === "string"
+        && isDeepStrictEqual(hooks, desired({ ...candidate, ...launch, projectRoot, stateDir }, projectRoot, peer)[HOOKS_FILE])) previous = candidate;
+    }
+    const managedExecutable = previous.executable && entry?.command === previous.executable && isDeepStrictEqual(entry.args, ["mcp-server"]);
     const why = entry === undefined ? undefined
       : !object(entry) ? "the entry is not an object"
       : Object.keys(entry).sort().join(",") !== "args,command,env" || !(managedSource || managedExecutable) ? "command or args differ from the managed entry"
@@ -236,8 +250,7 @@ function internalPlan(options: AgyMcpOptions): Plan {
       : undefined;
     if (why !== undefined) throw new Error(`${MCP_FILE} agent-hub is a foreign MCP entry (${why}); it was not changed. If it is the hub's own entry from before the project moved, remove the agent-hub key from ${MCP_FILE} and run ahub agy again.`);
   }
-  const hooks = current[HOOKS_FILE];
-  const oldLaunch = hooks ? managedHookLaunch(hooks, options, peer) : undefined;
+  const oldLaunch = hooks ? managedHookLaunch(hooks, previous, peer) : undefined;
   if (hooks && !oldLaunch) throw new Error(`${HOOKS_FILE} agent-hub is a foreign hooks entry; it was not changed`);
 
   const wanted = desired(options, root, peer);

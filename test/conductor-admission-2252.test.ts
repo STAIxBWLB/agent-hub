@@ -122,10 +122,10 @@ function approval(f: ReturnType<typeof fixture>, offset = 0) {
 const cancel = "run task cancel 1 --reason duplicate --superseded-by issue-9 --revision 2";
 const label = "run task label 1 regressed";
 for (const mode of ["exact", "intent"] as const) {
-  test("#2252 only a typed cancellation records the conductor, reason and one use in " + mode, async () => {
+  test("#2252 a typed cancellation records the conductor, reason and one instruction use in " + mode, async () => {
     const f = fixture({ command: cancel, mode });
     try {
-      await expect(f.tasks.cancel(1, "claude", { reason: "duplicate" })).rejects.toThrow();
+      await expect(f.tasks.cancel(1, "claude", { reason: "duplicate", expectedFlowRevision: 0 })).rejects.toThrow("revision changed");
       const result = await f.execute();
       expect(result.ok, result.error).toBe(true);
       expect(result.output).toContain("claude");
@@ -716,8 +716,21 @@ test("#2252 a proposed cancellation and another delivery of the same issue confe
     f.board.update(other.id, USER, "accepted", { owner: "codex", state: "in_progress" });
     f.board.update(other.id, USER, "done", { state: "approved", sdlc: { ...shared, stage: "merge", pr: 10 } });
     expect((await f.execute({ argv: ["task", "cancel", "1", "--reason", "duplicate"] })).ok).toBe(false);
-    await expect(f.tasks.cancel(1, "claude", { reason: "duplicate" })).rejects.toThrow();
+    await expect(f.tasks.cancel(1, "claude", { reason: "duplicate", expectedFlowRevision: 0 })).rejects.toThrow("revision changed");
     expect(f.board.get(1)!.cancelled).toBeUndefined();
     expect(f.state.events).toEqual([]);
   } finally { f.close(); }
+});
+
+test("#2464 AC6b an instructed owner change may remove the person", async () => {
+  for (const command of ["unassign 1", "assign 1 kimi"]) {
+    const f = await assignmentFixture("run task " + command);
+    try {
+      f.board.update(f.id, USER, "assigned", { owner: USER });
+      const result = await f.execute();
+      expect(result.ok, result.error).toBe(true);
+      expect(f.board.get(f.id)?.owner).toBe(command.startsWith("unassign") ? null : "kimi");
+      expect(f.board.get(f.id)?.history.at(-1)).toMatchObject({ by: "claude", instructed: true });
+    } finally { f.close(); }
+  }
 });
