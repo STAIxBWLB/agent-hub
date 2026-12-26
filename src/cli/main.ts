@@ -265,11 +265,13 @@ function audit(outcome: "run" | "refused" | "invalid"): void {
   }
 }
 if (identity.role === "invalid") { audit("invalid"); fail(`${identity.reason}; use ahub console or a terminal with no agent markers`); }
+if (liveTest && caller.role === "tools" && commandAccess === "conductor" && (cmd === "restart" || cmd === "upgrade"))
+  fail(new (await import("../hub/recovery-refusal.ts")).RecoveryAuthorityError("caller-authority").message);
 if (delegationRefused && cmd === "answer" && args.includes("--instructed")) { audit("refused"); fail(`${LIVE_TEST_PERSON_REFUSAL}; the person can answer with ahub console`); }
 if (delegationRefused) { audit("refused"); fail(LIVE_TEST_PERSON_REFUSAL); }
 const restartRoute = isCompiledCli && cmd === "restart"
-  ? (await import("./upgrade-coordinator.ts")).compiledRestartRoute(cwd, identity.role, liveTest, args) : undefined;
-if (restartRoute && restartRoute !== "delegate") {
+  ? (await import("./upgrade-coordinator.ts")).compiledRestartRoute(cwd, identity.role, liveTest, args, conductorPeer) : undefined;
+if (restartRoute && restartRoute !== "delegate" && restartRoute !== "prove") {
   audit("refused");
   fail(`ahub restart refused. ${restartRoute}`, true);
 }
@@ -304,7 +306,7 @@ if (delegatedPeer && !recoveryAudit && !noAuditConsumer) {
     }
     fail((error as Error).message);
   }
-} else if ((identity.role === "tools" || delegatedPeer) && !operationalAuditReady) audit("run");
+} else if ((identity.role === "tools" || delegatedPeer) && !operationalAuditReady && restartRoute !== "delegate") audit("run");
 function assertDelegatedAuditConsumer(): void {
   if (delegatedAuditHub && ((!delegatedConnectionTaken && !delegatedAuditHub.isOpen) || readControl(stateDir)?.instanceId !== delegatedAuditHub.instanceId)) {
     throw new Error("delegated audit consumer changed; refusing further actions; inspect the result before retrying");
@@ -870,6 +872,10 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   if (isCompiledCli) {
     if (kind === "restart" && liveTest) fail("compiled restart does not support live-test delegation; run ahub restart with the npm CLI");
     const { delegateUpgrade, packageRestart } = await import("./upgrade-coordinator.ts");
+    if (conductorPeer) {
+      const { handOverCompiled } = await import("./recovery-handover.ts");
+      process.exit(await handOverCompiled(cwd, stateDir, conductorPeer, kind, invokedFrom, restartRoute));
+    }
     if (kind === "upgrade" || (caller.role === "console" && packageRestart(cwd)) || (restartRoute === "delegate" && commandAccess === "allowed")) {
       try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2), invokedFrom)); }
       catch (error) {
@@ -1252,6 +1258,8 @@ async function runConductorCommand(): Promise<void> {
   if (recoveryRunnerContinuation) return dispatchCommand(cmd);
   const operation=conductorOperation(cmd,args);
   if(operation) {
+    if (conductorPeer && (cmd === "restart" || cmd === "upgrade"))
+      (await import("./recovery-handover.ts")).assertRecoveryOrigin(cwd, invokedFrom);
     const unavailable=`conductor authorization unavailable; nothing was executed; ${OPERATIONAL_PERSON_GUIDANCE}`;
     // #2245: when the apply form has a preview the same caller may run, the refusal names it, so the agent is not left to guess.
     const preview=peerPreviewAlternative(cmd,args);

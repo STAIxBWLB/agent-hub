@@ -40,11 +40,15 @@ export function conductorRecoveryBinding(op: RecoveryOperation, project: Pick<Pr
 export async function conductorRecoveryRequest(project: Project, peer: string, message: Record<string, unknown>): Promise<any> {
   let client: ControlClient | undefined;
   try {
+    const issuing = message.op === "authorize" || message.op === "issue";
     const descriptor = readControl(project.stateDir);
     if (!descriptor?.instanceId) unavailable("source-descriptor");
     if (!descriptor.features?.includes("conductor_recovery")) unavailable("descriptor-feature");
-    client = await ControlClient.connect(project.stateDir, { role: "tools", peer, projectId: project.id, projectRoot: project.root, instanceId: descriptor.instanceId });
+    if (issuing && !descriptor.features.includes("conductor_project_lifecycle")) unavailable("descriptor-feature");
+    client = await ControlClient.connect(project.stateDir, { role: "tools", peer, projectId: project.id, projectRoot: project.root, instanceId: descriptor.instanceId,
+      ...(issuing && process.env.CLAUDECODE === "1" && process.env.CLAUDE_CODE_SESSION_ID ? { claudeSessionId: process.env.CLAUDE_CODE_SESSION_ID } : {}) });
     if (!client.features.includes("conductor_recovery")) unavailable("source-feature");
+    if (issuing && !client.features.includes("conductor_project_lifecycle")) unavailable("source-feature");
     const result = await client.request(message, 30_000);
     if (result.ok !== true) unavailable(recoveryCause(result.recoveryCause, "source-refused"));
     return result;

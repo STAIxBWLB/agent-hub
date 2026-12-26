@@ -1,4 +1,5 @@
 // #1830 S2d: moved onMessage bodies and their private helpers. The daemon owns all state.
+import { attestedClaude } from "./conductor-session.ts";
 import { recoveryDenial, recoveryProof } from "../recovery-refusal.ts";
 import { isWsPeer } from "../../adapters/channel-peer.ts";
 import { exactVersion, recoveryTargetDigest, verifyRecoveryTarget } from "../../cli/recovery-package.ts";
@@ -270,7 +271,16 @@ export function recoveryAuthorityMessage(ds: DaemonScope, m: ControlMessage): vo
   const { sock, c, msg, reply } = m;
   void (async () => { try {
     const settlingSource = msg.op === "verify" && ds.recoveryCommitted && msg.binding?.operationId === ds.recoveryOperationId && msg.binding?.sourceInstanceId === ds.instanceId;
-    const current = ds.operationalCurrent(sock, false, settlingSource); current();
+    const admitted = ds.operationalCurrent(sock, false, settlingSource);
+    const current = () => {
+      if (c.role === "tools" && c.peer && ds.contextPii(c.peer)) throw new RecoveryAuthorityError("actor-privacy");
+      admitted();
+      // Continuations use the sealed grant. An initial Claude request must still own the launching session.
+      if ((msg.op === "authorize" || msg.op === "issue") && ds.definitionOf(c.peer!)?.transport === "claude-channel"
+        && (!c.claudeSessionId || attestedClaude(ds, c.peer!, ds.bus.peers.get(c.peer!), c.claudeSessionId) !== c.claudeSessionId))
+        throw new RecoveryAuthorityError("attestation");
+    };
+    current();
     if (msg.op === "authorize" && ["restart", "upgrade"].includes(msg.command)) { currentRecoveryPolicy(ds, c.peer!); const inputs = readRecoveryPolicyInputs(ds.opts.cwd, ds.runningRoutingDefault); current(); return void reply({ ok: true, instanceId: ds.instanceId, ...(inputs.routingFallback === undefined ? {} : { routingDefault: inputs.routingFallback }) }); }
     if (!["issue", "verify"].includes(msg.op)) throw new RecoveryAuthorityError("request-kind");
     const raw = msg.binding as ConductorRecoveryBinding;
