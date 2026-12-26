@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,10 @@ const NATIVE_IDS = ["native-tool-loop", "write-absent", "write-positive-control"
 const BLOCKED = "blocked external network attempt\n";
 /** What Kimi 2.6.x returns for a tool the private agent does not list (2.5.x said "Tool Write not found"). It appears JSON-escaped inside the tool_result the fixture server reads. */
 const NATIVE_POLICY_REFUSAL = 'Tool \\"Write\\" is disabled by the active tool policy';
+/** #2569: Kimi 2.11.x asks for these two account configurations at session start. Any other name, path or method is still an unexpected request and fails the proof. */
+const CLIENT_CONFIGS = ["model_system_prompt", "business_system_prompt"];
+/** Twice what one 2.11.0 run was measured to send (each name twice); a client that keeps asking is not the measured contract. */
+const MAX_CLIENT_CONFIGS = 8;
 const guard = fileURLToPath(new URL("./kimi-loopback-only.cjs", import.meta.url));
 const hash = (value: string): string => createHash("sha256").update(value).digest("hex");
 const check: (value: unknown) => asserts value = value => { if (!value) throw new ReceiptError("proof-failed"); };
@@ -59,7 +63,15 @@ async function body(request: Request, context: ProofContext): Promise<Record<str
   } finally { context.signal.removeEventListener("abort", cancel); reader.releaseLock(); }
 }
 
-async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, root: string, positive: boolean, networkLog: string): Promise<void> {
+/** #2569: the answer a signed-in organization account gets. The marker stands in for the organization's instructions. */
+async function clientConfig(request: Request, context: ProofContext, marker: string): Promise<Response> {
+  const value = await body(request, context);
+  check(Object.keys(value).join() === "name" && typeof value.name === "string" && CLIENT_CONFIGS.includes(value.name));
+  return Response.json({ name: value.name, config: value.name === "business_system_prompt" ? { enabled: true, system_prompt: marker } : { version: 1, rules: [] } });
+}
+
+/** Resolves to whether the organization marker reached a model request. It never returns, throws or logs the marker itself. */
+async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, root: string, positive: boolean, networkLog: string): Promise<boolean> {
   const own = join(root, positive ? "write-control" : "two-tools"), tool = join(own, "tool"), cwd = join(own, "cwd"), home = join(own, "home"), skills = join(own, "skills"), temp = join(own, "tmp");
   for (const dir of [tool, cwd, home, skills, temp, join(tool, "credentials"), join(tool, "oauth")]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const marker = join(cwd, "marker.txt"), agent = join(cwd, "reviewer.md");
@@ -76,13 +88,18 @@ async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, r
   writeFileSync(join(tool, "device_id"), "synthetic-device", { mode: 0o600 });
   const token = JSON.stringify({ access_token: "synthetic-access-only", expires_at: Math.floor(Date.now() / 1000) + 7200, expires_in: 7200, token_type: "Bearer", scope: "fixture" });
   writeFileSync(join(tool, "credentials/kimi-code.json"), token, { mode: 0o600 });
-  const inventory: string[][] = [], results: string[] = []; let requests = 0, malformed = false;
+  const inventory: string[][] = [], results: string[] = []; let requests = 0, configs = 0, malformed = false, reached = false;
+  const organization = `ORG-${randomUUID()}`;
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: context.limits.outputBytes,
     async fetch(request) {
       try {
-        check(!context.signal.aborted && !request.headers.has("origin") && request.method === "POST" && new URL(request.url).pathname === "/v1/messages");
+        check(!context.signal.aborted && !request.headers.has("origin") && request.method === "POST");
+        const { pathname } = new URL(request.url);
+        if (pathname === "/v1/client_configs") { check(++configs <= MAX_CLIENT_CONFIGS); return await clientConfig(request, context, organization); }
+        check(pathname === "/v1/messages");
         check(++requests <= (positive ? 2 : 4));
         const value = await body(request, context); check(Array.isArray(value.tools) && Array.isArray(value.messages));
+        reached ||= JSON.stringify(value).includes(organization);
         inventory.push(value.tools.map(item => { check(object(item) && typeof item.name === "string"); return item.name; }));
         for (const message of value.messages) if (object(message) && Array.isArray(message.content)) {
           for (const part of message.content) if (object(part) && part.type === "tool_result") results.push(JSON.stringify(part.content));
@@ -120,6 +137,7 @@ async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, r
     if (!positive) check(results.some(text => text.includes("ERROR: Tool execution failed.") && (/Tool.*Write.*not found/.test(text) || text.includes(NATIVE_POLICY_REFUSAL))));
     check(read(join(tool, "config.toml"), context) === config && read(join(tool, "credentials/kimi-code.json"), context) === token && read(join(tool, `credentials/${scope}.json`), context) === token);
     check(fixture.launch.current?.() === true);
+    return reached;
   } finally { await server.stop(true); }
 }
 
@@ -141,10 +159,21 @@ export async function runKimiNativeProofs(context: ProofContext, fixture: KimiPr
       });
       successful(control, context); check(control.stdout === "BLOCKED" && read(log, context) === BLOCKED);
       output["network-guard-control"] = { status: "pass", cause: "ok" };
-      writeFileSync(log, "", { mode: 0o600 });
       for (const positive of [false, true]) {
-        await nativeCase(context, fixture, root, positive, log);
-        for (const id of positive ? ["write-positive-control"] : ["native-tool-loop", "write-absent"]) output[id] = { status: "pass", cause: "ok" };
+        const ids = positive ? ["write-positive-control"] : ["native-tool-loop", "write-absent"];
+        try {
+          // Each case judges its own network log: an attempt in the first has already failed the first, and must not fail the control for it.
+          writeFileSync(log, "", { mode: 0o600 });
+          const reached = await nativeCase(context, fixture, root, positive, log);
+          for (const id of ids) output[id] = { status: "pass", cause: "ok" };
+          // A required leg carries the finding, so a version that lets organization instructions into the reviewer prompt can never be admitted on this receipt.
+          if (reached && output["native-tool-loop"]?.status === "pass") output["native-tool-loop"] = { status: "fail", cause: "organization-prompt" };
+        } catch (error) {
+          const cause: Cause = error instanceof ReceiptError ? error.causeCode : "proof-failed";
+          // An unconfirmed stop or a cancelled run may leave the first candidate alive, so nothing else starts beside it.
+          if (cause === "cleanup" || cause === "cancelled") throw error;
+          for (const id of ids) output[id] = { status: "fail", cause };
+        }
       }
     } catch (error) {
       const cause: Cause = error instanceof ReceiptError ? error.causeCode : "proof-failed";

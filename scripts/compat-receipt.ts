@@ -31,6 +31,7 @@ const DIAGNOSTICS: Record<Cause, readonly [string, string]> = {
   integrity: ["The exact artifact identity or integrity binding did not match.", "Check the publisher's exact-version metadata and checksum before any execution."],
   input: ["The requested input or isolated producer contract is invalid.", "Use a known COMPAT id, exact version and safe output directory, or complete the producer extraction."],
   cleanup: ["Owned process or temporary-workspace cleanup could not be confirmed.", "Inspect the retained isolated run and stop only its verified owned processes before retrying."],
+  "organization-prompt": ["A synthetic organization instruction reached the reviewer's model request.", "Keep this version refused; the CLI needs a supported off switch, or the person must accept the risk."],
 };
 function proof(status: LegResult["status"], cause: Cause, id: string, required: boolean, diagnostic?: Diagnostic): LegResult {
   const [reason, nextStep] = DIAGNOSTICS[cause];

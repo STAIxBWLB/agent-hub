@@ -4,7 +4,7 @@ export const MAX_COMPAT_IDS = 16;
 export type PublishStatus = "pass" | "fail" | "not-run";
 export type PublishCause = "ok" | "proof-failed" | "timeout" | "cancelled" | "platform" | "model-required" | "tui-required"
   | "producer-not-committed" | "producer-not-importable" | "not-applicable" | "disposable-required" | "process-cleanup-unproven"
-  | "source-review-required" | "install-unavailable" | "integrity" | "input" | "cleanup";
+  | "source-review-required" | "install-unavailable" | "integrity" | "input" | "cleanup" | "organization-prompt";
 export interface PublishManifestEntry {
   receipt: string; runnerOS: readonly string[]; nativePlatform: string; autoAdmit: boolean;
   install: { method: string };
@@ -36,7 +36,7 @@ export interface CompatPublishPlan { dryRun: boolean; actions: CompatPublishActi
 export class CompatPublishInputError extends Error { constructor() { super("compat publish input invalid; no actions planned"); this.name = "CompatPublishInputError"; } }
 
 const CAUSES = new Set<PublishCause>(["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed",
-  "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup"]);
+  "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup", "organization-prompt"]);
 const SOURCE_LEGS = new Set(["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"]);
 const CATEGORIES = new Set(["linux-ci", "macos-runner", "account-or-model", "tui-desktop"]);
 const ID = /^[a-z][a-z0-9-]{0,63}$/;

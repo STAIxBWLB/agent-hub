@@ -41,6 +41,8 @@ test("Kimi reviewer shares auth directories but isolates config, prompt and nati
   expect(readlinkSync(join(home, "device_id"))).toBe(join(f.nativeHome, "device_id"));
   const config = readFileSync(join(home, "config.toml"), "utf8");
   expect(config).not.toContain("ambient"); expect(config).not.toContain("must-not-copy");
+  // #2569: every admitted version accepts the key (measured on all eight), so it is written without a version check.
+  expect(Bun.TOML.parse(config)).toMatchObject({ telemetry: false, hooks: [], cloud_instructions: false });
   const index = launch.args.indexOf("--agent-file");
   const agent = readFileSync(launch.args[index + 1]!, "utf8");
   expect(agent).toContain("Fixture public task facts");
