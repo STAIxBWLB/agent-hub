@@ -3,7 +3,7 @@
 import type { activeLifecycle } from "./lifecycle-schema.ts";
 import type { ProjectProfile } from "./profiles.ts";
 import type { CatalogRole } from "./roles.ts";
-import { IMPLEMENTER_HUB_TOOL_NAMES, IMPLEMENTER_PERMISSION_TOOL, ACTIONABLE_MESSAGE_INSTRUCTION, projectToolList, roleContract, projectConductorTools, profileTaskTools } from "./hub-tools.ts";
+import { IMPLEMENTER_HUB_TOOL_NAMES, IMPLEMENTER_PERMISSION_TOOL, ACTIONABLE_MESSAGE_INSTRUCTION, projectToolList, roleContract, projectConductorTools, REVIEW_DECISION_TOOL, profileTaskTools } from "./hub-tools.ts";
 import { HUB_MESSAGE_INSTRUCTION, PERSON_COMMAND_INSTRUCTION } from "./envelope.ts";
 
 /** The inputs both surfaces need. `sessionRoles` is the catalog roles a channel session announces; a tools-mode session passes none. */
@@ -93,6 +93,7 @@ export function mcpToolList(surface: McpToolSurface, lifecycle: Awaited<ReturnTy
         ]),
     ...profileTaskTools(profile, lifecycle?.stages, lifecycle?.criteria, lifecycle?.audit, lifecycle?.survey, lifecycle?.wait).filter(tool => (lifecycle !== undefined || tool.name !== "hub_sdlc_record") && (!deliveryOnly || tool.name !== "hub_delivery_retry")),
     ...projectConductorTools(lifecycle?.startPeers),
+    ...(!toolsMode ? [REVIEW_DECISION_TOOL] : []),
   ], lifecycle?.readOnly).filter(tool => !permissionTool || IMPLEMENTER_HUB_TOOL_NAMES.includes(tool.name)),
   };
 }

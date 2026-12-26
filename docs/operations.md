@@ -1959,18 +1959,20 @@ latch, the hub records the round, task incarnation, PR and full head before
 asking the person to choose a redesign, narrower scope or split. The board
 hold survives a restart, generic assignment and reopening.
 
-Tell the configured conductor your choice and reason in its own session.
+If Claude is the configured conductor, tell it your choice and reason in its own attested session.
 It can report one `redesign`, `narrow`, `split` or `continue` decision for a PR
 through `hub_review_decide`. This restarts stopped rounds and clears the matching
 board hold without reassigning work. To accept one finding or coverage skip
 on the latest review, name its id and reason and choose `accepted`.
-The conductor shell can use `ahub task review-decide <id>` with a JSON
+The attested Claude conductor shell can use `ahub task review-decide <id>` with a JSON
 object on stdin containing `choice`, `reason`, a separate short `quote`
 and, for acceptance, `finding`. Check the public reason in the reply.
 Prefer the tool to keep the quote out of shell history. Local agent-mem
 session capture can still retain it (see [security](security.md), #2465).
 Keep the quote out of the public reason unless it is just the choice word.
-If the ledger succeeded but the board update failed, retry the same request.
+The shell checks its session with the daemon before reading stdin.
+If the ledger succeeded but the board update failed, retry the original choice and reason.
+A later settlement on any head of this PR prevents acceptance, even on a retry.
 An advance of the base alone preserves the receipt. If the head or review
 changed, read the current record and confirm the choice again. A decision on a refiled
 head can release the original board hold on that task and PR.
@@ -1978,8 +1980,9 @@ An acceptance applies to the named record. A later reviewer must still
 account for a blocking finding before approving a new record.
 Narrowing still needs a spec edit and fresh review. No decision gives approval.
 
-An ACP conductor needs a verifiable session binding or a verified hub-owned
-launch. Without one the stop notice gives the terminal commands below.
+All other conductors and in-process calls use the terminal route (#2579).
+Their stop notices give the terminal commands. For a finding or coverage skip,
+the person can run `arev resolve` with the id, `--as accepted` and a rationale.
 If no conductor is eligible or you prefer the terminal, the person's
 explicit `ahub task escalate` followed by the task number records the disposition.
 Filing a new head keeps the stop in place. After a new submission on the

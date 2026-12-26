@@ -45,6 +45,7 @@ OWNER_TOOL_EFFECTS.add("hub_roadmap_triage");
 OWNER_TOOL_EFFECTS.add("hub_roadmap_decompose");
 /** A read does not prove progress; failed/pending mutations are handled conservatively by the host. */
 export function ownerToolEffect(op: string, input: Record<string, unknown> | undefined): boolean {
+  if (op === "hub_review_decide" && input?.preflight === true && Object.keys(input).length === 1) return false;
   if (op === "hub_survey_report" && input?.show === true) return false;
   if (op === "hub_roadmap_triage" && input?.list === true) return false;
   return OWNER_TOOL_EFFECTS.has(op) || op === "hub_task_accept" && !!input?.plan && typeof input.plan === "object" && Object.keys(input.plan).length > 0;

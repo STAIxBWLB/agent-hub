@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gateReport, readLedger, roundSignal } from "@staix/agent-review/core";
+import { coverageState, gateReport, readLedger, resolveFinding, roundSignal } from "@staix/agent-review/core";
 import { reportDecision } from "../src/hub/review-decision.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
@@ -13,6 +13,7 @@ import { activeReviewStop, stopDecision } from "../src/hub/review-stop.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { Peer } from "./helpers/guidance-probe-tasks.ts";
 import { reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 const cleanup: (() => void)[] = [], scratch = reviewScratch(cleanup);
@@ -23,7 +24,7 @@ afterEach(() => {
 });
 const quote = "private-choice-canary", reason = "Keep the parser scope small";
 const decision = { id: 1, choice: "narrow", reason, quote };
-function fixture(count = 1, hold = false, conductor = "codex") {
+function fixture(count = 1, hold = false, conductor = "claude", skip = false) {
   const dir = scratch("decision-repo-"), home = scratch("decision-home-");
   process.env.AGENTHUB_HOME = home;
   const git = reviewGit(dir, "throw");
@@ -35,11 +36,12 @@ function fixture(count = 1, hold = false, conductor = "codex") {
   let head = base;
   const add = (i: number) => {
     writeFileSync(join(dir, "a.ts"), `export const a = ${i};\n`);
+    if (skip) writeFileSync(join(dir, "b.ts"), "export const b = true;\n");
     git("add", "."); git("commit", "-qm", "change");
     head = git("rev-parse", "HEAD");
     return recordHubReview({ task: 1, head, reviewer: "claude", family: "claude", implementer: "codex",
       implementerFamily: "codex", pr: 7, verdict: "changes_requested", unmet: [], person: false,
-      coverage: { reviewed: ["a.ts"] }, findings: [{ id: "bugs:missing-parser-case-" + i, pass: "bugs", severity: "important",
+      coverage: skip ? { reviewed: ["b.ts"], skipped: [{ path: "a.ts", reason: "no fixture" }] } : { reviewed: ["a.ts"] }, findings: [{ id: "bugs:missing-parser-case-" + i, pass: "bugs", severity: "important",
         disposition: "open", rationale: "missing case" }] }, { cwd: dir, base, privatePath: () => false });
   };
   for (let i = 1; i <= count; i++) add(i);
@@ -61,7 +63,7 @@ function fixture(count = 1, hold = false, conductor = "codex") {
     sdlc: { config: () => sdlcConfig({ mode: "advise" }), gh: async () => {
       state.reads++; state.during(); return { code: state.code, stdout: JSON.stringify(live) };
     } } });
-  const decide = (input: unknown = decision, peer = "codex") => tasks.reviewDecide(peer, input, () => {});
+  const decide = (input: unknown = decision, peer = conductor) => tasks.reviewDecide(peer, input, () => {});
   return { dir, head, dbPath, board, bus, tasks, decide, live, state, add, row: () => board.get(1)! };
 }
 
@@ -74,13 +76,13 @@ test("#2465 one reported decision releases both holds without reassignment, appr
   const { renderReviewDecision } = await import("../src/cli/task-output.ts");
   const { paint } = await import("../src/cli/console-state.ts");
   const shown = renderReviewDecision(JSON.parse(reply), 100).map(line => paint(line, false)).join(" ");
-  for (const value of ["codex", "narrow", "owner/repo#7", reason]) expect(shown).toContain(value);
+  for (const value of ["claude", "narrow", "owner/repo#7", reason]) expect(shown).toContain(value);
   expect(shown).not.toContain(quote);
   expect(activeReviewStop(f.row())).toBeUndefined();
   expect(f.row()).toMatchObject({ owner: "codex", state: "changes_requested" });
-  expect(f.row().history.at(-1)).toMatchObject({ by: "codex", note: expect.stringContaining("person") });
+  expect(f.row().history.at(-1)).toMatchObject({ by: "claude", note: expect.stringContaining("person") });
   const events = readLedger(f.dir);
-  expect(events.at(-1)).toMatchObject({ type: "decision", as: "narrow", by: "agent", actor: "codex", delegation: { basis: "reported" } });
+  expect(events.at(-1)).toMatchObject({ type: "decision", as: "narrow", by: "agent", actor: "claude", delegation: { basis: "reported" } });
   expect(roundSignal(events, 7, 5).latched).toBe(false);
   expect(gateReport(f.dir, { head: f.head, pr: 7 }).ok).toBe(false);
   expect(JSON.stringify([events, f.row(), reply])).not.toContain(quote);
@@ -100,7 +102,7 @@ test("#2465 accept only a named current finding and reject stale heads and missi
   expect(readLedger(f.dir)).toEqual(before);
   f.live.headRefOid = f.head;
   await f.decide(input);
-  expect(readLedger(f.dir).at(-1)).toMatchObject({ type: "resolve", finding: input.finding, as: "accepted", actor: "codex", delegation: { basis: "reported" } });
+  expect(readLedger(f.dir).at(-1)).toMatchObject({ type: "resolve", finding: input.finding, as: "accepted", actor: "claude", delegation: { basis: "reported" } });
   await expect(f.decide(input)).rejects.toThrow();
   await expect(f.decide({ ...input, reason: "different reason" })).rejects.toThrow();
   expect(f.row().state).toBe("changes_requested");
@@ -108,7 +110,7 @@ test("#2465 accept only a named current finding and reject stale heads and missi
 
 test("#2465 authority and quote checks precede discovery and observer capture", async () => {
   const f = fixture(), before = f.row();
-  for (const peer of ["user", "claude", "codex~other", "hub"]) await expect(f.decide(decision, peer)).rejects.toThrow();
+  for (const peer of ["user", "codex", "claude~other", "hub"]) await expect(f.decide(decision, peer)).rejects.toThrow();
   for (const q of [undefined, "", "  "]) await expect(f.decide({ ...decision, quote: q })).rejects.toThrow();
   f.state.roster = false; await expect(f.decide()).rejects.toThrow();
   f.state.roster = true; f.state.private = true; await expect(f.decide()).rejects.toThrow();
@@ -172,7 +174,7 @@ test("#2465 only the supported contract offers reported decisions and conversati
   expect(roundsAction(f.row(), true, f.dir)).toContain("arev decide");
 });
 
-test("#2465 only the current direct conductor transport reaches the decision writer", async () => {
+test("#2465 D7 a Codex shell cannot act as the conductor even with a current session", async () => {
   const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
   const { classifyPeerCommand, liveTestRefusal } = await import("../src/cli/identity.ts");
   expect(classifyPeerCommand("task", ["review-decide", "1"])).toBe("conductor");
@@ -196,8 +198,8 @@ test("#2465 only the current direct conductor transport reaches the decision wri
   data.externalOwner = undefined; data.closed = true;
   await expect(run()).rejects.toThrow();
   data.closed = false;
-  expect(await run()).toBe("recorded");
-  expect(writes).toBe(1);
+  await expect(run()).rejects.toThrow(/ahub task escalate.*arev decide.*#2579/);
+  expect(writes).toBe(0);
 });
 
 test("#2465 release the original hold against the latest reviewed filing, never a bare refs edit", async () => {
@@ -308,7 +310,7 @@ test("#2465 core refusal gives its reason and remedy without the private quote",
   const input = { ...decision, choice: "accepted", finding: "bugs:missing-parser-case-1",
     reason: ["https://", "fixture:example", "@example.invalid"].join("") };
   // Exercise the independent core check, even when the host allows the public metadata.
-  const error = await reportDecision(f.board, "codex", input, () => f.dir,
+  const error = await reportDecision(f.board, "claude", input, () => f.dir,
     async () => ({ code: 0, stdout: JSON.stringify(f.live) }), () => true).catch(e => e.message);
   expect(error).toContain("The action matches a secret pattern.");
   expect(error).toContain("Refresh the review snapshot");
@@ -320,24 +322,31 @@ async function channelFixture() {
   const f = fixture(5, true);
   const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
   const no = () => false;
-  const data = { role: "peer", peer: "codex", closed: false, peerGeneration: "current", detachedByPerson: false, standbyId: "", claudeSessionId: "native" };
+  const data = { role: "peer", peer: "claude", closed: false, peerGeneration: "current", detachedByPerson: false, standbyId: "", claudeSessionId: "native" };
   const socket = { data, readyState: WebSocket.OPEN } as unknown as Parameters<typeof taskOpBody>[6];
   const owner = { state: "idle", attached: true, nativeSession: "native", sessionGeneration: "current", managedLaunchId: "launch",
     ownsSocket: (s: unknown) => s === socket && !data.standbyId };
-  const peers = new Map([["codex", owner]]);
+  const peers = new Map([["claude", owner]]);
+  const call = { delegated: false };
   const scope = {
     startupSpecPending: no, reviewObserverHeld: no, reviewObserverInput: no, contextPii: no, recoveryActive: no,
-    config: { roles: { codex: ["conductor"] } }, turns: new Map(), membershipAllowed: () => true,
-    bus: { peers, lastDeliveredTo: () => [] }, childToolAuthority: { getStore: no }, tasks: f.tasks,
+    config: { roles: { claude: ["conductor"] } }, turns: new Map(), membershipAllowed: () => true,
+    bus: { peers, lastDeliveredTo: () => [] }, childToolAuthority: { getStore: () => call.delegated }, tasks: f.tasks,
     definitionOf: () => ({ transport: "claude-channel" }),
-    claudeLaunchProof: { owner: () => peers.get("codex"), attestedSession: (_: string, launch: string, id: string) =>
+    claudeLaunchProof: { owner: () => peers.get("claude"), attestedSession: (_: string, launch: string, id: string) =>
       launch === "launch" && id === "native" ? id : undefined },
   } as unknown as Parameters<typeof taskOpBody>[0];
-  return { ...f, data, owner, peers, run: () => taskOpBody(scope, "codex", "hub_review_decide", decision, false, false, socket) };
+  return { ...f, data, owner, peers, scope, socket, call, run: () => taskOpBody(scope, "claude", "hub_review_decide", decision, false, false, socket) };
 }
 
 test("#2465 only the attached owner channel settles both holds", async () => {
   const f = await channelFixture();
+  f.call.delegated = true;
+  await expect(f.run()).rejects.toThrow();
+  f.call.delegated = false;
+  Object.assign(f.data, { externalOwner: {} });
+  await expect(f.run()).rejects.toThrow();
+  Object.assign(f.data, { externalOwner: undefined });
   f.owner.attached = false;
   await expect(f.run()).rejects.toThrow();
   f.owner.attached = true;
@@ -371,10 +380,10 @@ test("#2465 tools session must be attested even when another shell names the sam
 
 test("#2465 owner replacement or generation change during discovery cannot settle either hold", async () => {
   const f = await channelFixture(), before = readLedger(f.dir);
-  f.state.during = () => { if (f.state.reads === 2) f.peers.set("codex", { ...f.owner }); };
+  f.state.during = () => { if (f.state.reads === 2) f.peers.set("claude", { ...f.owner }); };
   await expect(f.run()).rejects.toThrow();
   expect(f.state.reads).toBe(2);
-  f.peers.set("codex", f.owner);
+  f.peers.set("claude", f.owner);
   f.data.role = "tools";
   f.state.during = () => { f.owner.sessionGeneration = "next"; };
   await expect(f.run()).rejects.toThrow();
@@ -387,7 +396,7 @@ test("#2465 accepted board finding keeps its record, head and actual recorder", 
   const record = readLedger(f.dir).findLast(e => e.type === "record")!;
   const answer = JSON.parse(await f.decide({ ...decision, choice: "accepted", finding }));
   expect(answer.record).toBe(record.id);
-  expect(f.row().history.at(-1)).toMatchObject({ by: "codex", reportedAcceptance: record.id,
+  expect(f.row().history.at(-1)).toMatchObject({ by: "claude", reportedAcceptance: record.id,
     reviewFindings: { head: f.head, items: [{ id: finding, disposition: "accepted", rationale: reason }] } });
   expect(f.row().state).toBe("changes_requested");
 });
@@ -418,7 +427,7 @@ test("#2465 unbound ACP conductors retain both terminal routes and refuse before
   }
 });
 
-test("#2465 owned ACP tools use the live Jcode launch and native session without a generation", async () => {
+test("#2465 D7 even a current Jcode launch and session cannot report a decision", async () => {
   const f = fixture(1, true);
   const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
   const no = () => false;
@@ -439,10 +448,13 @@ test("#2465 owned ACP tools use the live Jcode launch and native session without
   await expect(run()).rejects.toThrow();
   expect(activeReviewStop(f.row())).toBeDefined();
   f.state.during = () => {};
-  expect(JSON.parse(await run()).released).toBe(true);
+  await expect(run()).rejects.toThrow("#2579");
+  expect(f.state.reads).toBe(0);
+  expect(activeReviewStop(f.row())).toBeDefined();
 }, 60000);
 
-test("#2465 Pi settles refused decisions with the guard reason and keeps uncertain writes pending", async () => {
+// Exercise receipt classification in isolation with a Claude decision. The Pi adapter rejects this tool before its ledger.
+test("#2465 Pi receipt classification settles refused decisions with the guard reason and keeps uncertain writes pending", async () => {
   const { PiToolReceipts } = await import("../src/pi/tool-receipts.ts");
   const f = fixture(1, true);
   const receipts = new PiToolReceipts(f.dbPath, { warn: () => {} });
@@ -506,7 +518,7 @@ test("#2465 decision text errors identify the unsafe or overlong field without e
     expect(error).not.toContain("x".repeat(20));
   }
   const unsafe = "secret fixture value";
-  const error = await reportDecision(f.board, "codex", { ...decision, reason: unsafe }, () => f.dir,
+  const error = await reportDecision(f.board, "claude", { ...decision, reason: unsafe }, () => f.dir,
     async () => ({ code: 1, stdout: "" }), text => text !== unsafe).catch(e => e.message);
   expect(error).toContain("public reason");
   expect(error).toContain("Reword");
@@ -514,7 +526,7 @@ test("#2465 decision text errors identify the unsafe or overlong field without e
   expect(f.state.reads).toBe(0);
 });
 
-test("#2465 missing ledger gives Pi a settled preflight refusal and remedy", async () => {
+test("#2465 receipt classification for a missing ledger gives a settled preflight refusal and remedy", async () => {
   const { PiToolReceipts } = await import("../src/pi/tool-receipts.ts");
   const f = fixture(0);
   const receipts = new PiToolReceipts(f.dbPath, { warn: () => {} });
@@ -526,16 +538,18 @@ test("#2465 missing ledger gives Pi a settled preflight refusal and remedy", asy
   } finally { await receipts.close(); }
 });
 
-test("#2465 conductor guidance requires a filed state and full commit", () => {
+test("#2465 conductor guidance requires a filed state and full commit", async () => {
   const f = fixture(1, true);
-  f.bus.peers.set("codex", { state: "idle" } as Parameters<typeof f.bus.peers.set>[1]);
+  const peer = new Peer("claude");
+  f.bus.add(peer);
+  await peer.start();
   const row = f.row();
   expect(f.tasks.reviewDecisionAvailable(row)).toBe(true);
   expect(f.tasks.reviewDecisionAvailable({ ...row, state: "proposed" })).toBe(false);
   expect(f.tasks.reviewDecisionAvailable({ ...row, refs: {} })).toBe(false);
 });
 
-test("#2465 Pi identifies ledger success and board failure without settling the receipt", async () => {
+test("#2465 receipt classification identifies ledger success and board failure without settling the receipt", async () => {
   const { PiToolReceipts } = await import("../src/pi/tool-receipts.ts");
   const f = fixture(5, true);
   const receipts = new PiToolReceipts(f.dbPath, { warn: () => {} });
@@ -547,4 +561,168 @@ test("#2465 Pi identifies ledger success and board failure without settling the 
     expect(receipts.unsettledCount).toBe(1);
     expect(readLedger(f.dir).filter(e => e.type === "decision")).toHaveLength(1);
   } finally { await receipts.close(); }
+});
+
+test("#2465 D7 refusals precede quote access for in-process and non-Claude conductors", async () => {
+  const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
+  const f = await channelFixture(), before = readLedger(f.dir);
+  const input = { id: 1, get quote() { throw new Error("read quote"); } };
+  f.scope.turns.set("claude", {} as Parameters<typeof f.scope.turns.set>[1]);
+  await expect(taskOpBody(f.scope, "claude", "hub_review_decide", input, true, false, f.socket)).rejects.toThrow("#2579");
+  expect(f.state.reads).toBe(0);
+  expect(readLedger(f.dir)).toEqual(before);
+  expect(activeReviewStop(f.row())).toBeDefined();
+  for (const peer of ["pi", "codex", "jcode"]) {
+    const g = fixture(1, true, peer);
+    const ledger = readLedger(g.dir);
+    await expect(g.decide(input)).rejects.toThrow(/ahub task escalate.*arev decide.*#2579/);
+    expect(g.state.reads).toBe(0);
+    expect(readLedger(g.dir)).toEqual(ledger);
+  }
+}, 60000);
+
+test("#2465 D7 channel attestation is checked again before the write", async () => {
+  const f = await channelFixture(), before = readLedger(f.dir);
+  f.state.during = () => { if (f.state.reads === 2) f.owner.managedLaunchId = "replaced"; };
+  await expect(f.run()).rejects.toThrow();
+  expect(f.state.reads).toBe(2);
+  expect(readLedger(f.dir)).toEqual(before);
+  expect(activeReviewStop(f.row())).toBeDefined();
+}, 60000);
+
+test("#2465 D7 only Claude stop notices offer the conductor route", async () => {
+  const { roundsAction } = await import("../src/hub/review-stop.ts");
+  for (const peer of ["codex", "pi", "jcode", "kimi", "claude"]) {
+    const f = fixture(1, true, peer);
+    const adapter = new Peer(peer);
+    f.bus.add(adapter);
+    await adapter.start();
+    const action = roundsAction(f.row(), true, f.dir, f.tasks.reviewDecisionAvailable(f.row()));
+    if (peer === "claude") {
+      expect(action).toContain("hub_review_decide");
+      expect(action).not.toMatch(/ahub task escalate|arev decide/);
+    } else {
+      expect(action).toContain("ahub task escalate 1");
+      expect(action).toContain("arev decide --pr 7");
+      expect(action).not.toContain("hub_review_decide");
+    }
+  }
+}, 60000);
+
+test("#2465 D7 decision pipes and heredocs never reach permission views", async () => {
+  const { createDaemonPermissionRequests } = await import("../src/hub/daemon-permission-requests.ts");
+  const pushes: string[] = [], permissions = new Map();
+  const { requestPermission } = createDaemonPermissionRequests({
+    config: { approvals: { timeout_s: 30 } }, opts: {}, permissions, taskAttribution: () => ({}),
+    consoles: new Set([{ data: { tail: true }, send: (push: string) => pushes.push(push) }]),
+    writeStatus() {}, log() {}, event() {}, settleCheck() {},
+  } as unknown as Parameters<typeof createDaemonPermissionRequests>[0]);
+  for (const title of ["echo " + quote + " | ahub task review-decide 1", "ahub task review-\\\ndecide 1 <<END\n" + quote + "\nEND", "ahub task show 1"]) {
+    const controller = new AbortController();
+    const result = requestPermission({ peer: "pi", tool: "bash", title, options: [] }, controller.signal);
+    const size = permissions.size;
+    controller.abort();
+    await result;
+    expect(pushes.join("")).not.toContain(quote);
+    expect(size).toBe(title.endsWith("show 1") ? 1 : 0);
+  }
+  expect(pushes.join("")).toContain("ahub task show 1");
+});
+
+test("#2465 D7 settlement at a different head of the same PR bars acceptance", async () => {
+  const f = fixture(2), first = readLedger(f.dir).find(e => e.type === "record");
+  if (first?.type !== "record") throw new Error("missing older review");
+  const finding = "bugs:missing-parser-case-2";
+  resolveFinding(f.dir, finding, { pr: 7, head: first.record.packet.subject.head, as: "fixed", person: false, evidence: ["a.ts:1"] });
+  const before = readLedger(f.dir), row = f.row();
+  expect(before.at(-1)).toMatchObject({ type: "resolve", head: first.record.packet.subject.head, as: "fixed" });
+  await expect(f.decide({ ...decision, choice: "accepted", finding })).rejects.toThrow("open finding");
+  expect(readLedger(f.dir)).toEqual(before);
+  expect(f.row()).toEqual(row);
+}, 60000);
+
+test("#2465 D7 a superseding resolution blocks an interrupted acceptance retry", async () => {
+  const f = fixture(), row = f.row(), save = f.board.recordReviewDecision.bind(f.board);
+  const input = { ...decision, choice: "accepted", finding: "bugs:missing-parser-case-1" };
+  f.board.recordReviewDecision = () => { throw new Error(quote); };
+  await expect(f.decide(input)).rejects.toThrow("Board update failed");
+  f.board.recordReviewDecision = save;
+  resolveFinding(f.dir, input.finding, { pr: 7, head: f.head, as: "false_positive", person: false, evidence: ["a.ts:1"] });
+  const before = readLedger(f.dir);
+  expect(before.at(-1)).toMatchObject({ type: "resolve", as: "false_positive" });
+  await expect(f.decide(input)).rejects.toThrow("open finding");
+  expect(f.row()).toEqual(row);
+  expect(readLedger(f.dir)).toEqual(before);
+}, 60000);
+
+test("#2465 D7 only the original operands can complete a partial stop decision", async () => {
+  const f = fixture(5, true), save = f.board.recordReviewDecision.bind(f.board);
+  f.board.recordReviewDecision = () => { throw new Error(quote); };
+  await expect(f.decide()).rejects.toThrow("Board update failed");
+  f.board.recordReviewDecision = save;
+  const before = readLedger(f.dir), row = f.row();
+  for (const edit of [{ choice: "split" }, { reason: "Another reason" }])
+    await expect(f.decide({ ...decision, ...edit })).rejects.toThrow("original");
+  expect(f.row()).toEqual(row);
+  expect(readLedger(f.dir)).toEqual(before);
+  await f.decide();
+  expect(readLedger(f.dir)).toEqual(before);
+  expect(activeReviewStop(f.row())).toBeUndefined();
+}, 60000);
+
+test("#2465 D7 distinguish a missing checkout from an origin mismatch without echoing a URL", async () => {
+  const f = fixture(1, true), git = reviewGit(f.dir, "throw");
+  await expect(reportDecision(f.board, "claude", decision, () => undefined,
+    async () => { throw new Error("unexpected lookup"); }, () => true)).rejects.toThrow("checkout unavailable");
+  git("remote", "set-url", "origin", "https://github.com/owner/private-canary.git");
+  const error = await f.decide().catch(e => e.message);
+  expect(error).toContain("origin");
+  expect(error).not.toContain("private-canary");
+  expect(f.state.reads).toBe(0);
+});
+
+test("#2465 D7 accept only a listed open coverage skip and retry without a second ledger entry", async () => {
+  const f = fixture(1, true, "claude", true), save = f.board.recordReviewDecision.bind(f.board);
+  const input = { ...decision, choice: "accepted", finding: "coverage:a.ts" };
+  await expect(f.decide({ ...input, finding: "coverage:missing.ts" })).rejects.toThrow("open finding");
+  f.board.recordReviewDecision = () => { throw new Error(quote); };
+  await expect(f.decide(input)).rejects.toThrow("Board update failed");
+  f.board.recordReviewDecision = save;
+  const before = readLedger(f.dir);
+  await f.decide(input);
+  expect(readLedger(f.dir)).toEqual(before);
+  const latest = before.findLast(e => e.type === "record");
+  if (latest?.type !== "record") throw new Error("missing review");
+  expect(coverageState(latest.record, before).accepted.map(skip => skip.path)).toEqual(["a.ts"]);
+  expect(activeReviewStop(f.row())).toBeDefined();
+  await expect(f.decide({ ...input, reason: "changed" })).rejects.toThrow("open finding");
+  expect(readLedger(f.dir)).toEqual(before);
+}, 60000);
+
+test("#2465 D7 preflight of the shell binding neither reads stdin nor claims a task effect", async () => {
+  const f = await channelFixture(), before = readLedger(f.dir);
+  const { taskOpBody } = await import("../src/hub/control/hub-tools.ts");
+  const { ownerToolEffect } = await import("../src/hub/no-writes.ts");
+  const probe = { preflight: true };
+  f.data.role = "tools";
+  const preflight = () => taskOpBody(f.scope, "claude", "hub_review_decide", probe, false, false, f.socket);
+  expect(await preflight()).toBe("attested");
+  expect(ownerToolEffect("hub_review_decide", probe)).toBe(false);
+  expect(ownerToolEffect("hub_review_decide", decision)).toBe(true);
+  f.data.claudeSessionId = "other";
+  await expect(preflight()).rejects.toThrow();
+  await expect(f.run()).rejects.toThrow();
+  expect(f.state.reads).toBe(0);
+  expect(readLedger(f.dir)).toEqual(before);
+}, 60000);
+
+test("#2465 D7 no decision schema in the shared in-process or tools-mode list", async () => {
+  const { CONDUCTOR_TOOLS } = await import("../src/hub/hub-tools.ts");
+  const { mcpToolList } = await import("../src/hub/mcp-bridge-core.ts");
+  const { projectProfile } = await import("../src/hub/profiles.ts");
+  expect(CONDUCTOR_TOOLS.some(t => t.name === "hub_review_decide")).toBe(false);
+  for (const toolsMode of [true, false]) {
+    const surface = { toolsMode, channel: !toolsMode, permissionTool: false, deliveryOnly: false, profile: projectProfile("dev") };
+    expect(mcpToolList(surface, undefined).tools.some(t => t.name === "hub_review_decide")).toBe(!toolsMode);
+  }
 });

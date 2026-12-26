@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { assignmentInstruction, instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
 import { decisionCapable, filedDecisionHead, reportDecision } from "./review-decision.ts";
-import { activeReviewStop, HOST_REVIEW_CONTROL, roundsAction, stopDecision, unboundAcpDecision, waitingEscalation } from "./review-stop.ts";
+import { activeReviewStop, HOST_REVIEW_CONTROL, roundsAction, stopDecision, REVIEW_DECISION_TERMINAL, waitingEscalation } from "./review-stop.ts";
 import { escalationEligibility, type EscalationCandidateEvidence, type EscalationEligibility } from "./escalation.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
@@ -8472,15 +8472,20 @@ export class Tasks {
     return { role, current: () => { if (!current()) throw new (preEffect ? PreEffectToolRefusal : Error)("only the current configured conductor may override assignment admission"); } };
   }
 
+  private claudeConductor(peer: PeerId): boolean {
+    return (this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer, this.d.instances?.())?.transport === "claude-channel";
+  }
+
   reviewDecisionAvailable(task: Task): boolean {
     const peer = conductorPeer(this.d.roles);
     return !!peer && !!filedDecisionHead(task) && this.d.bus.isRostered(peer) && this.d.bus.stateOf(peer) !== "offline"
-      && !unboundAcpDecision((this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer, this.d.instances?.()), this.d.bus.peers.get(peer))
+      && this.claudeConductor(peer)
       && !this.d.privateTurn?.(peer) && !this.reviewTaskPrivate(task) && decisionCapable();
   }
 
   async reviewDecide(by: PeerId, input: unknown, current: () => void): Promise<string> {
     const check = () => {
+      if (!this.claudeConductor(by)) throw new PreEffectToolRefusal(REVIEW_DECISION_TERMINAL);
       current();
       if (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by) || this.d.privateTurn?.(by) || this.d.bus.isRecoveryHeld)
         throw new PreEffectToolRefusal("A public, current conductor session is required for a review decision. Retry hub_review_decide there after recovery.");

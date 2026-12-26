@@ -1,3 +1,4 @@
+import { REVIEW_DECISION_TERMINAL } from "../../hub/review-stop.ts";
 import { INSTRUCTION_CONTROL_TIMEOUT_MS } from "../../hub/instructed-exact.ts";
 import { parseSynthesisManifest, synthesisManifestHash } from "../../hub/synthesis-readiness.ts";
 import { renderHandoffReceipt, renderHandoffs } from "../handoff-output.ts";
@@ -23,20 +24,26 @@ export async function run(context: CommandContext) {
     if (["show", "cancel", "review-decide"].includes(args[0] ?? "")) outputOptions(presentation.flags);
     const [sub, ...rest] = ["show", "cancel", "review-decide"].includes(args[0] ?? "") ? presentation.operands : args;
     if (sub === "review-decide") {
-      const invalid = (): never => fail("Use ahub task review-decide <id> from the conductor shell with one JSON object on stdin (choice, reason, quote, finding for accepted).");
-      if (identity.role !== "tools" || rest.length !== 1 || !/^[1-9]\d*$/.test(rest[0]!) || process.stdin.isTTY) return invalid();
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      for await (const chunk of process.stdin) {
-        const part = Buffer.from(chunk);
-        bytes += part.length;
-        if (bytes > 16 * 1024) return invalid();
-        chunks.push(part);
-      }
-      let fields: unknown;
-      try { fields = JSON.parse(Buffer.concat(chunks).toString()); } catch { return invalid(); }
-      if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.hasOwn(fields, "id")) return invalid();
-      return shownTask(renderReviewDecision)(taskOp("hub_review_decide", { ...fields, id: Number(rest[0]) }));
+      const invalid = (): never => fail("Use ahub task review-decide <id> from the attested Claude conductor shell with one JSON object on stdin (choice, reason, quote, finding for accepted).");
+      if (identity.role !== "tools" || process.env.CLAUDECODE !== "1" || !process.env.CLAUDE_CODE_SESSION_ID)
+        return fail(REVIEW_DECISION_TERMINAL);
+      if (rest.length !== 1 || !/^[1-9]\d*$/.test(rest[0]!) || process.stdin.isTTY) return invalid();
+      const hub = await connect();
+      try {
+        if (await taskOp("hub_review_decide", { preflight: true }, false, hub) !== "attested") return invalid();
+        const chunks: Buffer[] = [];
+        let bytes = 0;
+        for await (const chunk of process.stdin) {
+          const part = Buffer.from(chunk);
+          bytes += part.length;
+          if (bytes > 16 * 1024) return invalid();
+          chunks.push(part);
+        }
+        let fields: unknown;
+        try { fields = JSON.parse(Buffer.concat(chunks).toString()); } catch { return invalid(); }
+        if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.hasOwn(fields, "id")) return invalid();
+        return await shownTask(renderReviewDecision)(taskOp("hub_review_decide", { ...fields, id: Number(rest[0]) }, false, hub));
+      } finally { hub.close(); }
     }
     if (sub === "role") {
       if (rest.length !== 2 || !/^[1-9]\d*$/.test(rest[0]!)) fail("usage: ahub task role <id> <role|none>");

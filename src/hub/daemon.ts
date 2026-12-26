@@ -50,7 +50,8 @@ import { repoGitArgs, repoGitEnv } from "./snapshots.ts";
 import { createReviewMaterialReader, type ReviewReadRequest, type ReviewMaterialBatch } from "./review-material.ts";
 import { readSdlcPr } from "./sdlc.ts";
 import type { ActionMeta } from "@staix/agent-console/contract";
-import { isReviewObserverExcluded, reviewCaptureExcluded } from "./memory-policy.ts";
+import { REVIEW_DECISION_TERMINAL } from "./review-stop.ts";
+import { isReviewObserverExcluded, reviewCaptureExcluded, reviewDecisionInput } from "./memory-policy.ts";
 import { queueBackpressurePolicy } from "./queue-backpressure.ts";
 import { assertNativeProofPorts } from "../adapters/native-proof-ports.ts";
 import { externalInstanceCatalog } from "../adapters/external-metadata.ts";
@@ -3700,6 +3701,8 @@ export async function startDaemon(opts: DaemonOptions) {
     const conductedMutations = new Set(["hub_task_propose", "hub_task_accept", "hub_task_decline", "hub_task_done", "hub_review", "hub_checkpoint", "hub_remember"]);
   const taskOp = async (...args: Parameters<typeof taskOpBody>): Promise<string> => {
     const [by, op, input] = args;
+    if (op === "hub_review_decide" && (args[3] || definitionOf(by)?.transport !== "claude-channel"))
+      throw new PreEffectToolRefusal(REVIEW_DECISION_TERMINAL);
     if (readOnlyPeer(by) && !READ_ONLY_HUB_TOOLS.has(op)) throw op === "hub_visual" ? visualOperational("role") : new PreEffectToolRefusal("read-only instance cannot mutate hub state");
     const sourceCurrent = op === "hub_source_read" || op === "hub_evidence_read" ? sourceReadCurrent(by, args[3] ?? false, args[4] ?? false) : undefined;
     const nativeTurn = turns.get(by);
@@ -6185,6 +6188,9 @@ export async function startDaemon(opts: DaemonOptions) {
         relay: { url: modelRelay.url, token: modelRelay.token, models: modelRelay.models.map((id) => ({ id, contextWindow: id.startsWith("mlx/") ? Math.min(routing.pi.mlx_max_context_tokens, config.mlx.provider === "ollama" ? (config.mlx.contextWindow ?? 8192) : routing.pi.mlx_max_context_tokens) : routing.pi.dgx_max_context_tokens, maxTokens: id === "hub/auto" ? (config.mlx.enabled === false ? 8192 : Math.min(config.mlx.maxTokens ?? 2048, 8192)) : id.startsWith("mlx/") ? (config.mlx.maxTokens ?? 2048) : 8192 })) },
         tools: piTools,
         executeTool: async (name, raw, callId, sessionId, signal, context) => {
+          // Refuse before Pi hashes the arguments, records a receipt, or asks to display the command.
+          if (name === "hub_review_decide" || name === "bash" && reviewDecisionInput(name, JSON.stringify(raw ?? {})))
+            return "error: " + REVIEW_DECISION_TERMINAL;
           const reviewToolTurn = reviewObserverHeld(peer) || pi.budgetEnvelopes.some(isReviewObserverExcluded) || bus.lastDeliveredTo(peer).some(isReviewObserverExcluded);
           if (MEMORY_READ_TOOLS.has(name)) validateMemoryRead(name, raw as Record<string, unknown>);
           if (signal?.aborted) return "error: turn cancelled before tool effects";

@@ -44,8 +44,10 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   if (!decisionCapable()) throw new PreEffectToolRefusal("Reported decisions require agent-review core 4.3.0 or later in major 4. Update both tools together before retrying hub_review_decide.");
   const task = board.get(id), cwd = task && root(task);
   const repo = task?.sdlc?.repo ?? task?.refs.repo, pr = task?.sdlc?.pr, head = task && filedDecisionHead(task);
-  if (!task || !cwd || !repo || !pr || !head
-    || githubOriginRepository(cwd)?.toLowerCase() !== repo.toLowerCase()) throw new PreEffectToolRefusal("Use hub_task_list to select an open public task with its filed PR and local review checkout.");
+  if (!task || !repo || !pr || !head) throw new PreEffectToolRefusal("Use hub_task_list to select an open public task with its filed PR and head.");
+  if (!cwd) throw new PreEffectToolRefusal("Review checkout unavailable. Restore the task owner's execution root before retrying hub_review_decide.");
+  if (githubOriginRepository(cwd)?.toLowerCase() !== repo.toLowerCase())
+    throw new PreEffectToolRefusal("The review checkout's origin does not identify the filed repository. Check the local Git remote before retrying hub_review_decide.");
   // Only synchronous read-only calls can prove that the decision has not been written.
   const preflight = <T>(read: () => T): T => {
     try { return read(); }
@@ -113,16 +115,25 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
     }
   }
   // Bind the retry to the same public operands. Neither the quote nor a hash of it leaves the database.
-  const instruction = sha256Hex(JSON.stringify([by, id, task.created, repo, pr, head, latest.id, choice, reason, finding]));
-  const prior = events.findLast(e => (e.type === "decision" || e.type === "resolve") && e.delegation?.instruction === instruction);
-  const retry = prior && (prior.type === "decision" || prior.type === "resolve") ? prior.delegation : undefined;
+  const key = (actor: string, decision: string, rationale: string, item?: string) =>
+    sha256Hex(JSON.stringify([actor, id, task.created, repo, pr, head, latest.id, decision, rationale, item]));
+  // AREV frames apparent hub headers in public text. Derive the same key from a stored rationale.
+  const instruction = key(by, choice, core.sanitize(reason), finding);
   if (board.hasReviewDecision(instruction)) throw changed("This decision is already recorded");
-  if (finding && !retry) {
+  const since = events.slice(events.lastIndexOf(latest) + 1);
+  const prior = since.findLast(e => (e.type === "decision" || e.type === "resolve") && e.delegation?.instruction === instruction);
+  const retry = prior && (prior.type === "decision" || prior.type === "resolve") ? prior.delegation : undefined;
+  if (finding) {
+    // A PR's finding follows the thread across heads. Only the interrupted write itself may be replayed.
+    const settled = since.findLast(e => e.type === "resolve" && e.pr === pr && e.finding === finding);
     const item = latest.record.findings.find(f => f.id === finding);
-    const open = item ? item.disposition === "open" && !events.slice(events.lastIndexOf(latest) + 1)
-      .some(e => e.type === "resolve" && e.pr === pr && e.head === head && e.finding === finding)
-      : preflight(() => core.coverageState(latest.record, events)).open.some(skip => core.COVERAGE_PREFIX + skip.path === finding);
-    if (!open) throw new PreEffectToolRefusal("Select one open finding or coverage skip on the latest review and retry hub_review_decide.");
+    const open = item ? item.disposition === "open" : preflight(() =>
+      core.coverageState(latest.record, events.filter(e => e !== prior))).open.some(skip => core.COVERAGE_PREFIX + skip.path === finding);
+    if (!open || settled !== prior) throw new PreEffectToolRefusal("Select one open finding or coverage skip on the latest review and retry hub_review_decide.");
+  } else if (control && !retry && since.some(e => e.type === "decision" && e.pr === pr && e.head === head && e.actor
+    && e.delegation?.basis === "reported" && e.delegation.instruction === key(e.actor, e.as, e.rationale)
+    && !board.hasReviewDecision(e.delegation.instruction))) {
+    throw changed("AREV already recorded this stop decision. Retry the original choice and reason to complete the board write");
   }
   const settings = preflight(() => core.packetSettings(cwd, core.buildPacket(cwd, { kind: "range", base, head, pr })));
   const latched = preflight(() => core.roundSignal(events, pr, settings.stopAfter)).latched;
