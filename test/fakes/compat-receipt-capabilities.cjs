@@ -47,6 +47,12 @@ function commands() {
       { name: "batch", description: "Batch.", _meta: meta("bundled-skill") },
     ];
     if (fault !== "no-fixture-skill") list.push({ name: "probe-fixture", description: "Fixture.", _meta: meta("skill-dir-command") });
+    if (fault === "bare-hides-skills" && process.argv.includes("--bare")) return list.filter(entry => entry._meta.source === "builtin-command");
+    if (fault === "is-skill") for (const entry of list) entry._meta.isSkill = entry._meta.source !== "builtin-command";
+    if (fault === "is-skill-number") list[0]._meta.isSkill = 0;
+    if (fault === "is-skill-string") list[3]._meta.isSkill = "true";
+    if (fault === "is-skill-null") list[3]._meta.isSkill = null;
+    if (fault === "is-skill-extra") Object.assign(list[3]._meta, { isSkill: true, unexpected: true });
     if (fault === "unknown-source") list.push({ name: "mystery", description: "x", _meta: meta("plugin-command") });
     if (fault === "extra-field") list[0].extra = true;
     if (fault === "extra-meta") list[0]._meta.surprise = 1;

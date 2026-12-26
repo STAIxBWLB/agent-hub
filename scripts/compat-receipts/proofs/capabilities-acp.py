@@ -29,7 +29,7 @@ QWEN_FIXTURE = 'probe-fixture'
 QWEN_BUILTIN_SAMPLE = ['status', 'config', 'export']
 QWEN_SKILL_SAMPLE = ['review', 'simplify', 'batch']
 QWEN_SOURCES = {'builtin-command', 'bundled-skill', 'skill-dir-command'}
-QWEN_META_KEYS = {'source', 'sourceLabel', 'supportedModes', 'subcommands', 'modelInvocable', 'argumentHint', 'altNames'}
+QWEN_META_KEYS = {'source', 'sourceLabel', 'supportedModes', 'subcommands', 'modelInvocable', 'argumentHint', 'altNames', 'isSkill'}
 BARE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
 MAX_ENTRIES = 256
 MAX_TEXT = 1024
@@ -81,6 +81,7 @@ def compare_qwen(update, commands):
         check(text(entry.get('name')) and text(entry.get('description')) and 'name' in entry, 'entry-text')
         meta = entry.get('_meta')
         check(isinstance(meta, dict) and set(meta) <= QWEN_META_KEYS, 'meta-keys')
+        check('isSkill' not in meta or isinstance(meta['isSkill'], bool), 'meta-keys')
         check(meta.get('source') in QWEN_SOURCES, 'unknown-source')
         modes = meta.get('supportedModes')
         check(isinstance(modes, list) and 'acp' in modes, 'modes')
