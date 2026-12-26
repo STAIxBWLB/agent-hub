@@ -127,3 +127,155 @@ test("#2466 three stale preparations update only the tracker once and fail the r
     expect(readFileSync(summary, "utf8")).toContain("main-moved after two retries");
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }, 20_000);
+
+test("#2466 T3 validate the pair before install and forbid all publishing jobs", () => {
+  const steps = workflow.jobs.watch!.steps;
+  const validation = steps.findIndex(s => s.run?.includes("dispatchCandidate"));
+  expect(validation).toBeGreaterThanOrEqual(0);
+  expect(validation).toBeLessThan(steps.findIndex(s => s.run?.includes("bun install")));
+  expect(steps[validation]!.env?.COMPAT_ID).toContain("inputs.id");
+  expect(steps[validation]!.env?.COMPAT_VERSION).toContain("inputs.version");
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const step of job.steps) expect(step.run ?? "").not.toContain("${{ inputs.");
+    if (/^(prepare|publish)/.test(name)) expect((job as { if?: string }).if).toContain("needs.watch.outputs.single == 'false'");
+  }
+});
+
+test("#2466 T3 failed publication still reports to tracker and fails the job", () => {
+  const steps = workflow.jobs.publish!.steps;
+  const tracker = steps.findIndex(s => s.name === "Keep the agent-compat issue current");
+  expect(steps[tracker - 1]).toMatchObject({ id: "apply", "continue-on-error": true });
+  expect(steps[tracker]!.env?.APPLY_OUTCOME).toContain("steps.apply.outcome");
+  expect(steps[tracker]!.run).toContain("Publication failed");
+  expect(steps[tracker + 1]?.if).toContain("steps.apply.outcome == 'failure'");
+  expect(steps[tracker + 1]?.run).toContain("exit 1");
+});
+
+test("#2466 T3 repair the tracker label without replacing unrelated labels", () => {
+  const tracker = workflow.jobs.publish!.steps.find(s => s.name === "Keep the agent-compat issue current")!;
+  expect(tracker.run).toContain("--add-label agent-compat");
+});
+
+test("#2466 T3 selection runs without an install and rejects invalid input", () => {
+  const step = workflow.jobs.watch!.steps.find(s => s.run?.includes("dispatchCandidate"))!;
+  const cwd = mkdtempSync(join(tmpdir(), "selection-"));
+  try {
+    symlinkSync(join(import.meta.dir, "../scripts"), join(cwd, "scripts"));
+    const file = join(cwd, "output");
+    for (const [id, version, expected] of [["pi", "1.11.0", "single=true"], ["", "", "single=false"], ["pi", "bad", ""], ["", "1.0.0", ""]] as const) {
+      writeFileSync(file, "");
+      const result = Bun.spawnSync(["bash", "-eo", "pipefail", "-c", step.run!], { cwd,
+        env: { PATH: process.env.PATH!, HOME: cwd, GITHUB_OUTPUT: file, COMPAT_ID: id, COMPAT_VERSION: version } });
+      expect(result.exitCode === 0).toBe(Boolean(expected));
+      expect(readFileSync(file, "utf8").trim()).toBe(expected);
+    }
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test("#2466 dispatch refusals name the problem and next action without repeating inputs", () => {
+  const step = workflow.jobs.watch!.steps.find(s => s.run?.includes("dispatchCandidate"))!;
+  const cwd = mkdtempSync(join(tmpdir(), "dispatch-refusal-"));
+  try {
+    symlinkSync(join(import.meta.dir, "../scripts"), join(cwd, "scripts"));
+    for (const [id, version, reason] of [
+      ["", "untrusted", "incomplete pair"],
+      ["untrusted", "", "incomplete pair"],
+      ["untrusted", "1.2.3", "id not in the manifest"],
+      ["pi", "untrusted", "version is not exact"],
+      ["qwen-dual", "1.2.3", "no supported runner"],
+    ] as const) {
+      const result = Bun.spawnSync(["bash", "-eo", "pipefail", "-c", step.run!], { cwd,
+        env: { PATH: process.env.PATH!, HOME: cwd, GITHUB_OUTPUT: join(cwd, "out"), COMPAT_ID: id, COMPAT_VERSION: version } });
+      expect(result.exitCode).toBe(1);
+      const message = result.stderr.toString().trim();
+      expect(message).toContain(reason);
+      expect(message).toContain("Next");
+      expect(message).not.toContain("untrusted");
+      expect(message).not.toContain("\n");
+      expect(readFileSync(join(cwd, "out"), "utf8")).toBe("");
+    }
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2466 tracker edits without label arguments under system Bash with nounset", () => {
+  const step = workflow.jobs.publish!.steps.find(s => s.name === "Keep the agent-compat issue current")!;
+  const script = `gh() {
+    if [ "$1 $2" = "issue list" ]; then echo '[{"number":888,"title":"${AGENT_COMPAT_ISSUE_TITLE}"}]'
+    else printf '%s\\n' "$@"; fi
+  }
+  ${step.run}`;
+  const result = Bun.spawnSync(["/bin/bash", "-c", script], { cwd: join(import.meta.dir, ".."),
+    env: { PATH: process.env.PATH!, AHEAD: "true", NODE_NO_WARNINGS: "1" } });
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(result.stdout.toString().trim().split("\n")).toEqual(["issue", "edit", "888", "--body-file", "report.md"]);
+});
+
+test("#2466 T3 the failed publisher reports failure and adds only the missing tracker label after the base check", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "compat-tracker-"));
+  try {
+    const base = "f".repeat(40);
+    symlinkSync(join(import.meta.dir, "../scripts"), join(cwd, "scripts"));
+    writeFileSync(join(cwd, "report.md"), "Validated report.\n");
+    writeFileSync(join(cwd, "gh"), `#!${process.execPath}
+      import { appendFileSync } from "node:fs";
+      import { createHash } from "node:crypto";
+      const args = process.argv.slice(2), tracker = { number: 888, title: ${JSON.stringify(AGENT_COMPAT_ISSUE_TITLE)}, labels: [{name:"other"}] };
+      appendFileSync("calls", args.join(" ") + "\\n");
+      if (args[1] === "list") console.log(JSON.stringify([tracker]));
+      else if (args[0] === "api" && args[1] === "--include") {
+        if (args[3] !== "GET") process.exit(2);
+        const route = args[4], tree = "e".repeat(40);
+        const bytes = Buffer.from(JSON.stringify({entries:{pi:{}}}));
+        const sha = createHash("sha1").update("blob " + bytes.length + String.fromCharCode(0)).update(bytes).digest("hex");
+        const body = route.endsWith("/main") ? {object:{sha:"${base}"}}
+          : route.includes("/issues?") ? [tracker]
+          : route.endsWith("/issues/888") ? {...tracker,state:"open",body:"previous"}
+          : route.includes("/git/commits/") ? {sha:"${base}",tree:{sha:tree}}
+          : route.includes("/git/trees/") ? {sha:tree,truncated:false,tree:[{path:"scripts/compat-receipts/manifest.json",mode:"100644",type:"blob",sha}]}
+          : {sha, encoding:"base64",size:bytes.length,content:bytes.toString("base64")};
+        console.log("HTTP/2 200 OK\\r\\n\\r\\n" + JSON.stringify(body));
+      } else if (args[0] === "api") console.log("${base}");
+      else if (args[1] !== "edit") process.exit(3);
+    `, { mode: 0o755 });
+    const maintain = workflow.jobs.publish!.steps.find(step => step.name === "Keep the agent-compat issue current")!.run!;
+    const proc = Bun.spawn(["bash", "-eo", "pipefail", "-c", maintain], { cwd, stderr: "pipe",
+      env: { PATH: cwd + ":" + process.env.PATH, HOME: cwd, GITHUB_TOKEN: "fixture", GITHUB_REPOSITORY: "example/repo", SOURCE_BASE_SHA: base,
+        APPLY_OUTCOME: "failure", AHEAD: "false", COMPAT_PREPARED: "prepared", COMPAT_VERIFIED: "[]", COMPAT_CANDIDATES: "[]" } });
+    expect(await proc.exited, await new Response(proc.stderr).text()).toBe(0);
+    expect(readFileSync(join(cwd, "report.md"), "utf8")).toContain("Publication failed");
+    expect(readFileSync(join(cwd, "calls"), "utf8")).toContain("label create agent-compat ");
+    expect(readFileSync(join(cwd, "calls"), "utf8").trim().split("\n").slice(-2)).toEqual([
+      "api repos/example/repo/git/ref/heads/main --jq .object.sha", "issue edit 888 --body-file report.md --add-label agent-compat"]);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2466 single selection withholds the watch token and disables control on the receipt step", () => {
+  const watch = workflow.jobs.watch!, harness = workflow.jobs.harness!;
+  const compare = watch.steps.find(step => step.run?.includes("scripts/agent-compat-watch.ts"));
+  const receipt = harness.steps.find(step => step.run?.includes("scripts/compat-receipt.ts"));
+  expect(watch.outputs?.single).toBe("${{ steps.selection.outputs.single }}");
+  expect(compare?.env).toEqual({
+    COMPAT_ID: "${{ inputs.id }}", COMPAT_VERSION: "${{ inputs.version }}",
+    GITHUB_TOKEN: "${{ steps.selection.outputs.single == 'false' && github.token || '' }}",
+  });
+  expect(receipt?.env?.COMPAT_CONTROL).toBe("${{ needs.watch.outputs.single == 'false' }}");
+  expect(receipt?.env?.COMPAT_ID).toBe("${{ matrix.id }}");
+  expect(receipt?.env?.COMPAT_VERSION).toBe("${{ matrix.version }}");
+});
+
+test("#2466 review single receipt summary names the verdict and preserves unexpected errors", async () => {
+  const script = workflow.jobs.harness!.steps.find(step => step.name === "Run the isolated candidate receipt")!.run!;
+  const cwd = mkdtempSync(join(tmpdir(), "compat-verdict-"));
+  try {
+    for (const [code, verdict] of [[0, "pass"], [1, "fail"], [3, "not-run"], [2, ""]] as const) {
+      const summary = join(cwd, String(code));
+      writeFileSync(summary, "");
+      const proc = Bun.spawn(["bash", "-eo", "pipefail", "-c", 'bun() { return "$RESULT"; }\n' + script], {
+        cwd, stderr: "pipe", env: { PATH: "/bin:/usr/bin", RESULT: String(code), GITHUB_STEP_SUMMARY: summary,
+          COMPAT_CONTROL: "false", COMPAT_ID: "fixture", COMPAT_VERSION: "1.2.3" },
+      });
+      expect(await proc.exited).toBe(code === 2 ? 2 : 0);
+      expect(readFileSync(summary, "utf8").trim()).toBe(verdict ? "Receipt verdict: " + verdict : "");
+    }
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
