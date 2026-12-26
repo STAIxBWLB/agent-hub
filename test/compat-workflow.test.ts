@@ -262,3 +262,20 @@ test("#2466 single selection withholds the watch token and disables control on t
   expect(receipt?.env?.COMPAT_ID).toBe("${{ matrix.id }}");
   expect(receipt?.env?.COMPAT_VERSION).toBe("${{ matrix.version }}");
 });
+
+test("#2466 review single receipt summary names the verdict and preserves unexpected errors", async () => {
+  const script = workflow.jobs.harness!.steps.find(step => step.name === "Run the isolated candidate receipt")!.run!;
+  const cwd = mkdtempSync(join(tmpdir(), "compat-verdict-"));
+  try {
+    for (const [code, verdict] of [[0, "pass"], [1, "fail"], [3, "not-run"], [2, ""]] as const) {
+      const summary = join(cwd, String(code));
+      writeFileSync(summary, "");
+      const proc = Bun.spawn(["bash", "-eo", "pipefail", "-c", 'bun() { return "$RESULT"; }\n' + script], {
+        cwd, stderr: "pipe", env: { PATH: "/bin:/usr/bin", RESULT: String(code), GITHUB_STEP_SUMMARY: summary,
+          COMPAT_CONTROL: "false", COMPAT_ID: "fixture", COMPAT_VERSION: "1.2.3" },
+      });
+      expect(await proc.exited).toBe(code === 2 ? 2 : 0);
+      expect(readFileSync(summary, "utf8").trim()).toBe(verdict ? "Receipt verdict: " + verdict : "");
+    }
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});

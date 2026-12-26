@@ -206,3 +206,13 @@ test("#2466 the control is the newest exact version regardless of list order", (
   expect(newestControl(["1.9.0", "1.10.0", "1.10.0-rc.2", "1.8.0", "2.x"])).toBe("1.10.0");
   expect(newestControl(["v1.2.3", "2.x"])).toBeUndefined();
 });
+
+test("#2466 review an organization prompt alone permits a control but never a PR", () => {
+  const { input, summary } = fixture("kimi-review", "2.11.0");
+  const plan = (cause: string) => planCompatPublish({ ...input, artifacts: [{
+    ...summary, control: "candidate-only", eligible: true, outcome: "fail",
+    legs: summary.legs.map((leg, i) => i === 0 ? { ...leg, status: "fail", cause } : leg),
+  }] }).actions;
+  expect(plan("organization-prompt")).toEqual([expect.objectContaining({ kind: "update-drift", cause: "proof-failed", control: "candidate-only" })]);
+  expect(plan("cleanup")).toEqual([expect.objectContaining({ kind: "update-drift", cause: "malformed-artifact" })]);
+});

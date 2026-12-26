@@ -453,3 +453,17 @@ for (const control of ["both", "candidate-only", "control-unavailable"]) test(`#
     expect(() => retainManagedReceiptRows("report", body.replaceAll(control, "untrusted"))).toThrow();
   } finally { f.cleanup(); }
 });
+
+test("#2466 review a tracker control requires a comparable failure, including organization-prompt alone", async () => {
+  const f = fixture();
+  try {
+    const raw = f.summary("99.0.0");
+    raw.legs[0]!.status = "fail"; raw.legs[0]!.cause = "organization-prompt"; raw.outcome = "fail";
+    await runCompatPublisher(f.prepare("99.0.0", BASE, [{ ...raw, control: "both" }]).input, f.api);
+    expect(f.api.pulls).toHaveLength(0);
+    const body = f.api.issues[0]!.body;
+    expect(body).toContain("organization-prompt");
+    expect(retainManagedReceiptRows("report", body)).toContain("Control: both");
+    expect(() => retainManagedReceiptRows("report", body.replaceAll("organization-prompt", "cleanup"))).toThrow();
+  } finally { f.cleanup(); }
+});

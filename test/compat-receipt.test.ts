@@ -537,3 +537,45 @@ test("#2466 a partial control cannot classify two failed legs from one passing r
   expect(compared).toEqual(["write-allow"]);
   expect(summary).toMatchObject({ control: "control-unavailable", eligible: false });
 });
+
+for (const scenario of ["control passes", "same prompt", "mixed failures", "control timeout"]) {
+  test(`#2466 review Kimi organization prompt: ${scenario}`, async () => {
+    const f = fixture(), id = "kimi-review", candidate = "2.11.0";
+    const summary = await runCompatReceipt({ id, version: candidate, out: f.out, disposableRunner: true, control: true }, {
+      ...f.ports, entry: undefined,
+      proofs: async context => {
+        const results: ProofResults = {};
+        for (const { id } of context.entry.legs) results[id] = { status: "pass", cause: "ok" };
+        if (context.version === candidate || scenario === "same prompt" || scenario === "mixed failures")
+          results["native-tool-loop"] = { status: "fail", cause: "organization-prompt" };
+        if (context.version === candidate && scenario === "mixed failures")
+          results.inventory = { status: "fail", cause: "proof-failed" };
+        if (context.version !== candidate && scenario === "control timeout")
+          results["native-tool-loop"] = { status: "fail", cause: "timeout" };
+        return results;
+      },
+    });
+    expect(f.contexts.map(context => context.version)).toEqual([candidate, COMPAT[id].verified.at(-1)!]);
+    const control = scenario === "control passes" ? "candidate-only" : scenario === "control timeout" ? "control-unavailable" : "both";
+    expect(summary).toMatchObject({ outcome: "fail", eligible: false, control, version: candidate });
+    const failures = summary.legs.filter(leg => leg.status === "fail").map(leg => [leg.id, leg.cause]);
+    expect(failures).toEqual([...(scenario === "mixed failures" ? [["inventory", "proof-failed"]] : []), ["native-tool-loop", "organization-prompt"]]);
+    expect(output(summary, f.out).markdown).toContain("Control: " + control);
+  });
+}
+
+test("#2466 review Jcode telemetry still needs source review on the verified control", async () => {
+  const f = fixture();
+  const summary = await runCompatReceipt({ id: "jcode", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, entry: undefined,
+    proofs: async context => {
+      const results: ProofResults = {};
+      for (const { id } of context.entry.legs) results[id] = { status: "pass", cause: "ok" };
+      results.telemetry = context.version === version ? { status: "fail", cause: "proof-failed" }
+        : { status: "not-run", cause: "source-review-required" };
+      return results;
+    },
+  });
+  expect(f.contexts.map(context => context.version)).toEqual([version, COMPAT.jcode.verified.at(-1)!]);
+  expect(summary).toMatchObject({ outcome: "fail", eligible: false, control: "control-unavailable" });
+});
