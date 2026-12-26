@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 - The CLI compatibility workflow can run one exact version without publishing. Daily receipts compare failed proof groups with the newest verified version and report the result in #888. The tracker also reports publication failures and restores its missing label (Refs #2466).
+- OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
+
+- The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
 
 ## 0.72.0
 
