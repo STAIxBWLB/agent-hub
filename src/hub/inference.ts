@@ -61,7 +61,8 @@ export class Inference {
     if (!this.cfg.enabled) return undefined;
     if (!opts.interactive && Date.now() < this.offUntil) {
       const managed = this.d.omni.managed;
-      if (!managed || (this.failedGeneration !== undefined && this.failedGeneration === managed.probeGeneration())) return undefined;
+      // Initial discovery can fail before there is a generation. Keep that backoff until a route is admitted.
+      if (!managed || this.failedGeneration === managed.probeGeneration()) return undefined;
     }
     try { if (opts.allowed?.() === false) return undefined; } catch { return undefined; }
     // Pin the host-selected on-prem fixed model before any gateway await.

@@ -51,17 +51,31 @@ function one(found: Row[]): Row {
   return found[0]!;
 }
 
-// dot uses canonical, sorted, compact JSON. Refuse lossy numeric conversions.
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+// dot v2.104.0 aieval.Decimal.MarshalJSON compares shortest round-trip spellings.
+// Outside JS's fixed notation range the exponent is already shorter.
+function decimal(value: unknown): string {
+  requireMatch(typeof value === "number" && Number.isFinite(value) && value >= 0);
+  const ordinary = String(value);
+  const scientific = value.toExponential().replace("e+", "e");
+  return scientific.length < ordinary.length ? scientific : ordinary;
+}
+
+// Only the selected profile's decimal observations have a float64 value.
+// Decisions, receipts, token limits and integer metrics keep exact integers.
+function canonical(value: unknown, decimals?: ReadonlySet<Row>): string {
+  if (Array.isArray(value)) return "[" + value.map(v => canonical(v, decimals)).join(",") + "]";
   if (value && typeof value === "object") {
-    return "{" + Object.keys(value).sort().map(k => JSON.stringify(k) + ":" + canonical(row(value)[k])).join(",") + "}";
+    const fields = row(value);
+    return "{" + Object.keys(fields).sort().map(k => {
+      const text = k === "value" && decimals?.has(fields) ? decimal(fields[k]) : canonical(fields[k], decimals);
+      return JSON.stringify(k) + ":" + text;
+    }).join(",") + "}";
   }
   requireMatch(value !== undefined && (typeof value !== "number" || Number.isSafeInteger(value)));
   return JSON.stringify(value);
 }
-function digest(value: unknown): string {
-  return "sha256:" + createHash("sha256").update(canonical(value)).digest("hex");
+function digest(value: unknown, decimals?: ReadonlySet<Row>): string {
+  return "sha256:" + createHash("sha256").update(canonical(value, decimals)).digest("hex");
 }
 
 export function currentServingDecision(report: unknown, scope: string): Row {
@@ -103,7 +117,9 @@ function profileDigest(report: Row) {
       return { ...entry, evidence: rows(entry.evidence).map(({ status: _status, ...e }) => e) };
     });
   }
-  return digest(content);
+  const metrics = ["first_output_seconds", "wall_seconds", "latency_seconds", "output_tokens_per_second"];
+  const decimals = rows(content.observations ?? []).filter(o => typeof o.metric === "string" && metrics.includes(o.metric));
+  return digest(content, new Set(decimals));
 }
 
 function selectedTarget(selection: Row, input: ServingEvidence, references: Row[]): ServingTarget {
