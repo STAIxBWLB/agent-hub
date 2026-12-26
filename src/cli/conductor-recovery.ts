@@ -57,6 +57,7 @@ export async function preflightConductorRecovery(plan: Pick<UpgradePlan, "projec
   if (!Array.isArray(plan.projects) || !plan.projects.length) unavailable("project-scope");
   for (const row of plan.projects) {
     if (!Array.isArray(row.terminals)) unavailable("terminal-inventory");
+    if (row.terminals.some(item => (item as { peer?: unknown } | null)?.peer === peer)) unavailable("own-terminal");
     if (row.terminals.length > 0) unavailable("managed-terminal");
   }
   for (const row of plan.projects) {
@@ -140,7 +141,7 @@ export async function authorizeConductorLaunch(op: RecoveryOperation, peer: stri
   if ((command === "up" || command === "daemon") && args.length === 0) {
     const descriptor = readControl(planned.project.stateDir);
     if (descriptor && processLiveness(descriptor.pid, descriptor.pidSignature) !== "gone") unavailable("source-running");
-    const claim = registeredProjects().find(row => row.id === planned.project.id);
+    const claim = recoveryProof("registry", () => registeredProjects()).find(row => row.id === planned.project.id);
     if (!claim || claim.root !== root || claim.stateDir !== planned.project.stateDir
       || claim.pid !== null && processLiveness(claim.pid, claim.pidSignature) !== "gone"
       || claim.pid === null && claim.instanceId !== null) unavailable("source-claim");

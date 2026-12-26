@@ -243,7 +243,7 @@ export function executionBudgetMessage(scope: DaemonScope, m: ControlMessage): v
 export function recoveryRestoreMessage(scope: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
   try {
-    const current = scope.admitOperational(sock, "recovery restore"); current();
+    const current = recoveryProof("audit", () => scope.admitOperational(sock, "recovery restore")); current();
     const raw = msg.authority as ConductorRecoveryBinding;
     if (!raw || raw.peer !== c.peer || raw.projectRoot !== scope.opts.cwd || raw.projectId !== scope.projectId || raw.stateDir !== scope.opts.stateDir
       || !scope.restored || scope.restored.operationId !== raw.operationId || scope.restored.sourceInstanceId !== raw.sourceInstanceId
@@ -294,7 +294,7 @@ export function recoveryAuthorityMessage(ds: DaemonScope, m: ControlMessage): vo
       if (plan.kind === "restart" && plan.projects.length !== 1) throw new RecoveryAuthorityError("project-scope");
       if (plan.kind === "upgrade") {
         // Scoped upgrades bind the source's one registered project; retained shared upgrades still cover every affected project.
-        const affected = registeredProjects().filter(project => {
+        const affected = recoveryProof("registry", () => registeredProjects()).filter(project => {
           if (scope !== undefined) return project.root === scope;
           const control = readControl(project.stateDir);
           return control ? processLiveness(control.pid, control.pidSignature) !== "gone" : project.pid !== null && processLiveness(project.pid, project.pidSignature) !== "gone";
@@ -350,7 +350,7 @@ export function recoveryAuthorityMessage(ds: DaemonScope, m: ControlMessage): vo
       }
       if (!ds.sourcePackageDigest || plan.sourceDigest !== ds.sourcePackageDigest && (plan.kind !== "upgrade" || plan.sourceDigest !== raw.targetDigest)) throw new RecoveryAuthorityError("source-digest");
       current();
-      if (!ds.event({ type: "agent_cli", peer: c.peer!, command: raw.kind, refused: false, ...ds.taskAttribution(c.peer!) })) throw new RecoveryAuthorityError("audit");
+      if (!recoveryProof("audit", () => ds.event({ type: "agent_cli", peer: c.peer!, command: raw.kind, refused: false, ...ds.taskAttribution(c.peer!) }))) throw new RecoveryAuthorityError("audit");
       current();
       issueConductorRecoveryAuthority(ds.opts.stateDir, expected, fresh);
     } else {
@@ -371,7 +371,7 @@ export function recoveryMessage(scope: DaemonScope, m: ControlMessage): void {
   if (c.role !== "console") {
     try {
       if (!["inspect", "prepare", "commit", "abort", "release"].includes(msg.op)) throw new RecoveryAuthorityError("request-kind");
-      const current = msg.op === "inspect" ? scope.operationalCurrent(sock) : scope.admitOperational(sock, `recovery ${msg.op}`); current();
+      const current = msg.op === "inspect" ? scope.operationalCurrent(sock) : recoveryProof("audit", () => scope.admitOperational(sock, `recovery ${msg.op}`)); current();
       if (msg.op !== "inspect" || msg.operationId !== undefined) {
         const raw = msg.authority as ConductorRecoveryBinding;
         if (!raw || raw.peer !== c.peer || raw.operationId !== msg.operationId || raw.projectRoot !== scope.opts.cwd || raw.projectId !== scope.projectId || raw.stateDir !== scope.opts.stateDir) throw new RecoveryAuthorityError("binding");
