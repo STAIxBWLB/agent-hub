@@ -18,3 +18,6 @@ if (!process.env.AGENTHUB_HOME?.trim()) process.env.AGENTHUB_HOME = mkdtempSync(
 // Kimi's data home (#285 phase 2): the daemon reads `<home>/session_index.jsonl` at every Kimi turn end, so no test may reach the person's ~/.kimi-code.
 // Always replaced, an inherited value included (an agent shell exports the real one); a test that needs its own sets and restores it after preload.
 process.env.KIMI_CODE_HOME = mkdtempSync(join(tmpdir(), "ahub-test-kimi-home-"));
+// Unpinned clients must never discover a developer's gateway. Tests opt into their own fixture endpoints.
+delete process.env.AGENTHUB_OMNIROUTE_URL;
+process.env.DOT_AI_GATEWAY_ENDPOINT = join(mkdtempSync(join(tmpdir(), "ahub-test-gateway-")), "endpoint.json");
