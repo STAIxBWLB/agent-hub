@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync }
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { newestControl, type ControlOutcome } from "./compat-publish.ts";
+import { isControlFailure, isFailedProof, newestControl, type ControlOutcome } from "./compat-publish.ts";
 import { COMPAT, isCompatId, type CompatId } from "../src/adapters/compat.ts";
 import { realPath } from "../src/hub/project.ts";
 import { openReceiptOutput, RECEIPT_OUTPUT_MS } from "./compat-receipts/output.ts";
@@ -117,7 +117,7 @@ export async function runCompatReceipt(input: { id: string; version: string; out
   try {
     const candidate = await attempt({ id: input.id, version: input.version }, entry, limits, ports);
     if (input.control && candidate.installation.status === "pass") {
-      const failed = candidate.legs.filter(leg => leg.status === "fail" && (leg.cause === "proof-failed" || leg.cause === "timeout"));
+      const failed = candidate.legs.filter(isControlFailure);
       if (failed.length) {
         const remaining = Math.floor(limits.totalMs - (performance.now() - started));
         candidate.control = await compareControl(candidate, failed, entry, limits, remaining, ports);
@@ -141,7 +141,7 @@ async function compareControl(candidate: ReceiptSummary, failed: LegResult[], en
       { ...limits, totalMs: remaining, installMs: Math.min(remaining, limits.installMs) }, ports);
     if (!control.ownedStopConfirmed || control.installation.status !== "pass" || control.elapsedMs >= remaining) return "control-unavailable";
     const comparable = control.legs.filter(leg => failed.some(original => original.id === leg.id));
-    if (comparable.some(leg => leg.status === "fail" && leg.cause === "proof-failed")) return "both";
+    if (comparable.some(isFailedProof)) return "both";
     if (comparable.length === failed.length && comparable.every(leg => leg.status === "pass")) return "candidate-only";
   } catch { /* A control setup failure must leave the candidate intact. */ }
   return "control-unavailable";

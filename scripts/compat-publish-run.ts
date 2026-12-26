@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { isControl, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
+import { isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
 import type { PreparedCompatArtifact, PreparedBundleDescriptor } from "./compat-prepare.ts";
@@ -222,8 +222,7 @@ function driftBlock(action: Drift): string {
       || typeof leg.requiredForAdmission !== "boolean" || !["pass", "fail", "not-run"].includes(leg.status) || !PROOF_CAUSES.has(leg.cause) || (leg.status === "pass") !== (leg.cause === "ok")) fail("drift-leg");
     seen.add(leg.id);
   }
-  if (action.control !== undefined && (!isControl(action.control) || !action.legs.some(leg => leg.status === "fail" &&
-      (leg.cause === "proof-failed" || leg.cause === "timeout")))) fail("drift-control");
+  if (action.control !== undefined && (!isControl(action.control) || !action.legs.some(isControlFailure))) fail("drift-control");
   const row = { id: action.id, version: action.version, cause: action.cause, legs: action.legs, ...(action.control ? { control: action.control } : {}) };
   return `${ROW_START}${JSON.stringify(row)} -->\n### ${row.id} ${row.version}\n\nCause: ${row.cause}.\n${row.control ? `Control: ${row.control}.\n` : ""}Next step: ${NEXT[row.cause]}\n${row.legs.map(leg => `- ${leg.id}: ${leg.status} (${leg.cause}).`).join("\n")}\n${ROW_END}`;
 }

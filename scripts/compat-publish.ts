@@ -63,7 +63,7 @@ function compare(a: string, b: string): number {
   }
   return 0;
 }
-/** Only fixed instructions reach the workflow log, never the dispatch inputs. */
+/** Refusals omit the supplied values. The Actions runner can still log the step environment. */
 export class CompatDispatchError extends Error {}
 
 export function dispatchCandidate(id: string, requested: string, entries: Record<string, { runnerOS: string[] }>): PublishCandidate | undefined {
@@ -80,6 +80,15 @@ export function newestControl(verified: readonly string[]): string | undefined {
 }
 
 export type ControlOutcome = "candidate-only" | "both" | "control-unavailable";
+export function isFailedProof(leg: Pick<PublishedLeg, "status" | "cause">): boolean {
+  return leg.status === "fail" && (leg.cause === "proof-failed" || leg.cause === "organization-prompt");
+}
+
+/** A timeout warrants a comparison, but a timeout on the control cannot establish a shared failure. */
+export function isControlFailure(leg: Pick<PublishedLeg, "status" | "cause">): boolean {
+  return isFailedProof(leg) || (leg.status === "fail" && leg.cause === "timeout");
+}
+
 export function isControl(value: unknown): value is ControlOutcome {
   return value === "candidate-only" || value === "both" || value === "control-unavailable";
 }
@@ -156,8 +165,7 @@ function receipt(value: unknown, candidate: PublishCandidate, entry: PublishMani
     if (refusal && (check.status !== "not-run" || check.cause !== refusal)) return;
     seen.add(spec.id); legs.push({ id: spec.id, category: spec.category, requiredForAdmission: spec.requiredForAdmission, ...check });
   }
-  if (row.control !== undefined && (!isControl(row.control) || installation.status !== "pass" ||
-      !legs.some(leg => leg.status === "fail" && (leg.cause === "proof-failed" || leg.cause === "timeout")))) return;
+  if (row.control !== undefined && (!isControl(row.control) || installation.status !== "pass" || !legs.some(isControlFailure))) return;
   const required = legs.filter(leg => leg.requiredForAdmission);
   const expected = !row.ownedStopConfirmed || row.survivorDetected === true || installation.status === "fail" || required.some(leg => leg.status === "fail") ? "fail"
     : installation.status !== "pass" || required.some(leg => leg.status === "not-run") ? "not-run" : "pass";

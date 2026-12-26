@@ -112,10 +112,16 @@ jobs:
           set +e
           bun scripts/compat-receipt.ts "$COMPAT_ID" "$COMPAT_VERSION" --out receipt --disposable-runner
           status=$?
+          set -e
           case "$status" in
-            0|1|3) exit 0 ;;
+            0) verdict=pass ;;
+            1) verdict=fail ;;
+            3) verdict=not-run ;;
             *) echo "Receipt did not produce a bounded verdict; next: inspect this job and its missing-artifact result." >&2; exit "$status" ;;
           esac
+          if [ "$COMPAT_CONTROL" = false ]; then
+            printf 'Receipt verdict: %s\n' "$verdict" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Retain the receipt even when a required leg failed or was not run
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
