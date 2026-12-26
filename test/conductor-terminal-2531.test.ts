@@ -18,7 +18,7 @@ import { realPath } from "../src/hub/project.ts";
 import { authorizeConductorRecovery, issueConductorRecoveryAuthority, retireConductorRecovery } from "../src/hub/recovery-authority.ts";
 import { captureRecoveryPolicy, readRecoveryPolicyInputs } from "../src/hub/recovery-policy.ts";
 import { operationPath, writeOperation } from "../src/hub/recovery-store.ts";
-import { writeRestartSnapshot } from "../src/hub/restart.ts";
+import { writeRestartSnapshot, type RestartPeerSnapshot } from "../src/hub/restart.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const undo of cleanup.splice(0).reverse()) undo(); });
@@ -42,7 +42,7 @@ function fixture(kind: "conductor" | "legacy" | "unlisted" | "person" = "conduct
   }
   const inputs = readRecoveryPolicyInputs(root), config = loadConfig(root, inputs.layers);
   const targetRoot = realPath(resolve(import.meta.dir, "..")), targetDigest = "e".repeat(64);
-  const saved = { id: peer, state: "idle" as const, ...(peer === "claude" ? { sessionId } : { threadId: sessionId }), queueIds: [], launch: { mode: "tui", model: "recorded" } };
+  const saved: RestartPeerSnapshot = { id: peer, state: "idle", ...(peer === "claude" ? { sessionId } : { threadId: sessionId }), queueIds: [], launch: { mode: "tui", model: "recorded" } };
   const restored = { schemaVersion: 1 as const, projectRoot: root, projectId, operationId, sourceInstanceId, committedAt: Date.now(),
     peers: [saved], manualPaused: [], bus: new Bus({ batchMs: 0 }).snapshot() };
   writeRestartSnapshot(stateDir, restored);
