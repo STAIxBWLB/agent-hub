@@ -3,10 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { definitionOf } from "../src/adapters/registry.ts";
-import { assertConductorProject, conductorTerminals } from "../src/cli/conductor-recovery.ts";
-import { verifyRecoveryTarget } from "../src/cli/recovery-package.ts";
+import { assertConductorProject, conductorRecoveryBinding, conductorTerminals } from "../src/cli/conductor-recovery.ts";
+import { VERSION } from "../src/version.ts";
+import { preserveSource } from "../src/cli/upgrade-runtime.ts";
+import { packageDigest, verifyRecoveryTarget } from "../src/cli/recovery-package.ts";
 import { recoveryAuthorityMessage } from "../src/hub/control/recovery-messages.ts";
-import { planFingerprint, type UpgradePlan } from "../src/cli/upgrade.ts";
+import { planFingerprint, type RecoveryOperation, type UpgradePlan } from "../src/cli/upgrade.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { loadConfig } from "../src/hub/config.ts";
@@ -17,7 +19,7 @@ import { startupConfigSources } from "../src/hub/daemon-startup-config.ts";
 import { realPath } from "../src/hub/project.ts";
 import { authorizeConductorRecovery, issueConductorRecoveryAuthority, retireConductorRecovery } from "../src/hub/recovery-authority.ts";
 import { captureRecoveryPolicy, readRecoveryPolicyInputs } from "../src/hub/recovery-policy.ts";
-import { operationPath, writeOperation } from "../src/hub/recovery-store.ts";
+import { claimRunner, operationPath, readOperation, writeOperation } from "../src/hub/recovery-store.ts";
 import { writeRestartSnapshot, type RestartPeerSnapshot } from "../src/hub/restart.ts";
 
 const cleanup: (() => void)[] = [];
@@ -282,3 +284,48 @@ test("#2531 a managed Claude session waits for the channel restore step", async 
   expect(f.starts).toEqual([{ mode: "tui", model: "recorded", sessionId: "saved-thread" }]);
   expect(f.registered).toHaveLength(1);
 });
+
+for (const command of ["resume", "abort", "recovery-run"] as const) {
+  test(`#2531 retained #900 ${command} requires every original grant`, () => {
+    const a = fixture("person"), b = fixture("person"), id = a.operation.id;
+    const home = join(b.project.root, "home"), packageRoot = realPath(resolve(import.meta.dir, ".."));
+    const projects = [a, b].map((f, i) => {
+      const row = f.plan.projects[0]!, project = { ...row.project, id: "project-" + i };
+      writeRestartSnapshot(project.stateDir, { ...f.scope.restored, projectId: project.id, operationId: id });
+      return { ...row, project, terminals: [] };
+    });
+    const body: Omit<UpgradePlan, "fingerprint"> = { schema: 1, kind: "restart", version: VERSION, sourceRoot: packageRoot,
+      sourceDigest: packageDigest(packageRoot), projects, blockers: [] };
+    const plan: UpgradePlan = { ...body, fingerprint: planFingerprint(body) };
+    const sourceRoot = preserveSource(plan, home);
+    const op: RecoveryOperation = { schema: 1, id, plan, sourceRoot, targetRoot: sourceRoot, targetDigest: plan.sourceDigest,
+      targetFeatures: ["conductor_recovery"], createdAt: 1, updatedAt: 1,
+      phase: command === "recovery-run" ? "completed" : "pending", step: command === "recovery-run" ? "completed" : "stage",
+      projects: projects.map(({ project }) => ({ id: project.id, phase: "pending", terminals: {} })) };
+    writeOperation(id, op, home);
+    const issue = (row: typeof projects[number]) => issueConductorRecoveryAuthority(row.project.stateDir,
+      conductorRecoveryBinding(op, row.project, a.actor), () => true);
+    const runner = command === "recovery-run";
+    const run = () => Bun.spawnSync([process.execPath, join(sourceRoot, "src/cli/main.js"),
+      ...(runner ? [command, id] : ["recovery", command, id])], { cwd: a.project.root, env: {
+      PATH: process.env.PATH, HOME: home, AGENTHUB_HOME: home, AGENTHUB_PROJECT_DIR: a.project.root, AGENTHUB_PEER_ID: a.actor,
+      ...(runner ? { AGENTHUB_RECOVERY_OPERATION: id, AGENTHUB_RECOVERY_CONDUCTOR: a.actor } : {}),
+    } });
+    issue(projects[0]!);
+    const refused = run();
+    expect(refused.exitCode).toBe(1);
+    expect(readOperation(id, home)).toEqual(op);
+    issue(projects[1]!);
+    // Observe an existing runner on resume. The completed runner case retires the grants without starting a daemon.
+    const release = command === "resume" ? claimRunner(id, home) : undefined;
+    try {
+      const result = run();
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(refused.stderr.toString()).toContain("[cause: grant-missing]");
+      if (command === "resume") expect(result.stdout.toString()).toContain("is still working on this operation");
+      if (command === "abort") expect(readOperation<RecoveryOperation>(id, home).phase).toBe("cancelled");
+      if (command !== "resume") for (const { project } of projects)
+        expect(() => authorizeConductorRecovery(project.stateDir, conductorRecoveryBinding(op, project, a.actor), () => true)).toThrow("[cause: grant-retired]");
+    } finally { release?.(); }
+  }, 20_000);
+}
