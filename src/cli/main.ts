@@ -908,7 +908,8 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   // Before the value reaches a package spec or the registry: a range such as 0.13 would resolve to whatever matches.
   if (to !== undefined) { try { exactVersion(to); } catch (error) { fail((error as Error).message); } }
   // An older CLI must not coordinate a newer target (docs/operations.md): the target's own coordinator takes over.
-  if (conductorPeer && kind === "upgrade" && newerVersion(to!, VERSION)) fail("a supporting target coordinator is required; the person runs it in ahub console or a terminal");
+  if (conductorPeer && kind === "upgrade" && newerVersion(to!, VERSION))
+    process.exit(await (await import("./recovery-handover.ts")).handOverNewer(cwd, stateDir, conductorPeer, to!, args));
   if (kind === "upgrade" && newerVersion(to!, VERSION) && process.env.AGENTHUB_UPGRADE_HANDOVER !== "1") {
     const argv = ["x", "--package", `@staix/agent-hub@${to}`, "ahub", ...(allStopped ? [] : ["--project", cwd]), ...liveTestArgs, "upgrade", "--to", to!, ...rest, ...display.flags, ...(dry && !rest.includes("--dry-run") ? ["--dry-run"] : [])];
     console.error(`ahub: ${to} is newer than this CLI (${VERSION}), so its own coordinator runs the upgrade: bun ${argv.join(" ")}`);

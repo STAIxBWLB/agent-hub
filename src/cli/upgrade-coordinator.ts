@@ -93,6 +93,11 @@ export async function delegateUpgrade(executable: string, argv: string[], invoke
   const entry = resolveCoordinator(executable);
   if (!entry) throw new Error("this compiled CLI has no trusted matching Suite npm coordinator");
   if (conductorPeer) requireLifecycleTarget(dirname(dirname(dirname(entry))));
+  return runCoordinator(bun, entry, argv, invokedFrom, "AGENTHUB_SUITE_COORDINATOR");
+}
+
+export async function runCoordinator(bun: string, entry: string, argv: readonly string[], invokedFrom: string,
+  marker: "AGENTHUB_SUITE_COORDINATOR" | "AGENTHUB_UPGRADE_HANDOVER"): Promise<number> {
   // The foreground child receives terminal SIGINT too. Keep waiting until it returns the terminal.
   const wait = () => {};
   process.on("SIGINT", wait);
@@ -101,7 +106,7 @@ export async function delegateUpgrade(executable: string, argv: string[], invoke
       // main has already entered the selected root. Resolve raw selectors from the original
       // directory and prevent its Bun preloads and dotenv from running before the verified entry.
       const child = spawn(bun, ["--config=/dev/null", "--no-env-file", entry, ...argv], {
-        cwd: invokedFrom, stdio: "inherit", env: { ...process.env, AGENTHUB_SUITE_COORDINATOR: "1" },
+        cwd: invokedFrom, stdio: "inherit", env: { ...process.env, [marker]: "1" },
       });
       child.once("error", reject);
       child.once("close", status => resolve(status ?? 1));

@@ -347,7 +347,8 @@ export function recoveryAuthorityMessage(ds: DaemonScope, m: ControlMessage): vo
       if (JSON.stringify(ordered(selected.source.peers)) !== JSON.stringify(ordered(Object.values(ds.recoveryPeers())))) throw new RecoveryAuthorityError("peer-snapshot");
       recoveryProof("target-version", () => exactVersion(plan.version));
       if (recoveryProof("target-package", () => verifyRecoveryTarget(raw.kind, raw.targetRoot, plan.version)) !== raw.targetDigest) throw new RecoveryAuthorityError("target-digest");
-      readRecoveryTargetFeatures(raw.targetRoot);
+      const features = readRecoveryTargetFeatures(raw.targetRoot);
+      if (scope !== undefined && !features.includes("conductor_project_lifecycle")) throw new RecoveryAuthorityError("target-feature");
       if (raw.kind === "restart") {
         if (!ds.sourcePackageDigest || raw.targetDigest !== ds.sourcePackageDigest) throw new RecoveryAuthorityError("target-digest");
       } else {
