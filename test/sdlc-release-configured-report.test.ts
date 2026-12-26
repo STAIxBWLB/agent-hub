@@ -95,7 +95,7 @@ test("#1381 no alternate-source receipt leaves version undetermined and never gu
   expect(report.version).toBeUndefined();
   expect(report.tag).toBe("v1.2.2");
   expect(report.releasePolicy).toMatchObject({ versionSource: "release-notes", docsSource: "none", authorization: "missing" });
-  expect(report.blockers).toContain("release version undetermined from configured release-notes source; run ahub sdlc authorize-release <version>");
+  expect(report.blockers).toContain("release version undetermined from configured release-notes source. The configured conductor may run this on your instruction in its session. If needed, run ahub sdlc authorize-release <version>");
   expect(report.documents).toBeUndefined(); expect(f.docsCalls()).toBe(0); expect(report.ready).toBe(false);
   expect(renderSdlcRelease({ report }).flat().map(span => span.text).join(" ")).toContain("undetermined");
   expect(f.host.report(report).authorization).toBeUndefined();
@@ -165,7 +165,7 @@ test("#1381 notes removed from a new committed HEAD cannot reuse a prior receipt
   const report = await readReleaseReadiness(f.root, REPO, [273], f.readers());
   expect(report.version).toBeUndefined(); expect(report.sourceReady).toBe(false); expect(report.ready).toBe(false);
   expect(report.releasePolicy?.authorization).toBe("missing");
-  expect(report.blockers).toContain("release version undetermined from configured release-notes source; run ahub sdlc authorize-release <version>");
+  expect(report.blockers).toContain("release version undetermined from configured release-notes source. The configured conductor may run this on your instruction in its session. If needed, run ahub sdlc authorize-release <version>");
   expect(f.docsCalls()).toBe(0);
 });
 

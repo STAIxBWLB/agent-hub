@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "documents": {
     "README.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "package.json",
         "src/",
@@ -11,14 +11,14 @@
       ]
     },
     "docs/security.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/",
         "templates/"
       ]
     },
     "docs/operations.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "package.json",
         "src/",
@@ -31,11 +31,25 @@
         "scripts/ci-gates.mjs",
         "scripts/ci-reuse.mjs",
         ".github/workflows/release.yml",
-        "scripts/smoke-conductor.ts"
+        "scripts/smoke-conductor.ts",
+        "scripts/agent-compat-issue.ts",
+        "scripts/agent-compat-watch.ts",
+        "scripts/bridge-protocol-table.ts",
+        "scripts/check.sh",
+        "scripts/compat-receipt.ts",
+        "scripts/compat-receipts/manifest.json",
+        "scripts/compat-receipts/proofs/capabilities.ts",
+        "scripts/compat-receipts/proofs/codex-capabilities.ts",
+        "scripts/decision-eval.ts",
+        "scripts/hang-watch.sh",
+        "scripts/make-test-timings.ts",
+        "scripts/progress-tee.sh",
+        "scripts/refresh-test-timings.ts",
+        "scripts/test-timings.json"
       ]
     },
     "docs/quickstart.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "package.json",
         "src/",
@@ -43,7 +57,7 @@
       ]
     },
     "docs/adding-an-ai-tool.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/adapters/registry-types.ts",
         "src/adapters/registry.ts",
@@ -59,11 +73,17 @@
         "src/hub/peer-catalog.ts",
         "src/hub/start-mode.ts",
         "src/hub/peers.ts",
-        "package.json"
+        "package.json",
+        "scripts/check-docs.mjs",
+        "src/adapters/definitions/native-cli-skills.ts",
+        "src/adapters/role-eligibility.ts",
+        "src/hub/daemon.ts",
+        "src/hub/routing.ts",
+        "src/hub/tasks.ts"
       ]
     },
     "docs/addons/claude-mem.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/tooling.ts",
         "src/hub/addons.ts",
@@ -145,11 +165,14 @@
         "scripts/benchmarks/manifest-v3-pi-qwen-tools-v2.json",
         "src/cli/statusline-tee.ts",
         "src/hub/child-process.ts",
-        "src/models/relay.ts"
+        "src/models/relay.ts",
+        "scripts/check.sh",
+        "src/adapters/acp.ts",
+        "src/adapters/pi.ts"
       ]
     },
     "docs/data-policy.md": {
-      "verifiedAgainst": "f9a127f20618d3b84dbcf1e7d14b00d83a8e44e0",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/path-policy.ts",
         "src/local/tools.ts",
@@ -162,7 +185,7 @@
       ]
     },
     "docs/dogfood.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/dogfood.ts",
         "src/hub/dogfood-read.ts",
@@ -171,23 +194,41 @@
         "src/cli/command-table.ts",
         "src/cli/commands",
         "src/cli/help.ts",
-        "src/adapters/definitions/native-help.ts"
+        "src/adapters/definitions/native-help.ts",
+        "scripts/aot-check.ts",
+        "scripts/benchmarks/routing-gate.ts",
+        "scripts/check-model-routing-receipt.ts",
+        "scripts/check.sh",
+        "scripts/cli-output-inventory.ts",
+        "scripts/cli-raw-output.baseline.json",
+        "scripts/decision-eval.ts",
+        "scripts/inventory-hardcoded-values.baseline.json",
+        "scripts/inventory-hardcoded-values.classifications.json",
+        "scripts/inventory-hardcoded-values.ts",
+        "scripts/release-prepare.ts",
+        "scripts/release-tag.ts",
+        "scripts/spec-dogfood-report.ts",
+        "scripts/unused-exports.baseline.json",
+        "scripts/unused-exports.ts",
+        "src/adapters/definitions/native-recovery.ts",
+        "src/cli/recovery-readiness.ts"
       ]
     },
     "docs/friction.md": {
-      "verifiedAgainst": "7aee29d9a5eab6c8a2e9b1a773f088bb8af5c845",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
-        "scripts/benchmarks/friction"
+        "scripts/benchmarks/friction",
+        "scripts/check.sh"
       ]
     },
     "docs/influences.md": {
-      "verifiedAgainst": "e6d61dca4dd4cb18d772587ffa14d8bc9beb44ce",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "docs/specs/2026-09-19-agent-hub-design.md"
       ]
     },
     "docs/events.md": {
-      "verifiedAgainst": "e6d61dca4dd4cb18d772587ffa14d8bc9beb44ce",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/events.ts",
         "src/hub/attribution.ts",
@@ -200,7 +241,7 @@
       ]
     },
     "docs/memory.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "package.json",
         "src/memory/",
@@ -217,7 +258,7 @@
       ]
     },
     "docs/profiles.md": {
-      "verifiedAgainst": "e6d61dca4dd4cb18d772587ffa14d8bc9beb44ce",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "templates/profiles/",
         "templates/packs/",
@@ -236,12 +277,13 @@
       ]
     },
     "docs/research.md": {
-      "verifiedAgainst": "f9a127f20618d3b84dbcf1e7d14b00d83a8e44e0",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/research.ts",
         "src/hub/tooling.ts",
         "src/hub/addons.ts",
-        "src/hub/config-apply.ts"
+        "src/hub/config-apply.ts",
+        "src/hub/person-figures.ts"
       ]
     },
     "docs/roles.md": {
@@ -252,11 +294,12 @@
         "templates/roles/",
         "src/hub/settings.ts",
         "scripts/check-roles.ts",
-        "scripts/build.mjs"
+        "scripts/build.mjs",
+        "src/adapters/role-eligibility.ts"
       ]
     },
     "docs/sdlc.md": {
-      "verifiedAgainst": "e6d61dca4dd4cb18d772587ffa14d8bc9beb44ce",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/sdlc.ts",
         "src/hub/sdlc-merge.ts",
@@ -285,11 +328,19 @@
         "scripts/lib/release-plan.ts",
         "scripts/ci-reuse.mjs",
         ".github/workflows/check.yml",
-        ".github/workflows/release.yml"
+        ".github/workflows/release.yml",
+        "scripts/bridge-protocol-table.ts",
+        "scripts/check.sh",
+        "scripts/lib/readme-facts.ts",
+        "scripts/readme-facts.ts",
+        "src/hub/hub-tools.ts",
+        "src/hub/protocol-window.ts",
+        "src/hub/risk-tier.ts",
+        "src/hub/structure-budget.ts"
       ]
     },
     "docs/text-projection.md": {
-      "verifiedAgainst": "e6d61dca4dd4cb18d772587ffa14d8bc9beb44ce",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/text-projection.ts",
         "src/hub/projection-exec.ts",
@@ -300,7 +351,7 @@
       ]
     },
     "docs/agent-notes/adapters.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/adapters/",
         "src/pi/",
@@ -336,7 +387,35 @@
         "test/daemon-native-branches.json",
         "test/daemon-native-branches.test.ts",
         "src/hub/claude-launch-proof.ts",
-        "src/hub/peer-activity.ts"
+        "src/hub/peer-activity.ts",
+        "scripts/agent-compat-watch.ts",
+        "scripts/compat-receipt.ts",
+        "scripts/compat-receipts/proofs.ts",
+        "scripts/compat-receipts/proofs/qwen-dual-bus-q2.ts",
+        "src/cli/agents.ts",
+        "src/cli/claude-shell-wrapper.ts",
+        "src/cli/launch.ts",
+        "src/cli/main.ts",
+        "src/cli/skills-install.ts",
+        "src/cli/upgrade-runtime.ts",
+        "src/hub/action-class.ts",
+        "src/hub/capabilities.ts",
+        "src/hub/claude-failure-stage.ts",
+        "src/hub/claude-shell-supervisor.ts",
+        "src/hub/claude-shell-wrapper.ts",
+        "src/hub/daemon-startup.ts",
+        "src/hub/delivery-failure.ts",
+        "src/hub/envelope.ts",
+        "src/hub/inbox-polling.ts",
+        "src/hub/native-write-policy.ts",
+        "src/hub/pi-exit-policy.ts",
+        "src/hub/project.ts",
+        "src/hub/shell-targets.ts",
+        "src/hub/status-roster.ts",
+        "src/hub/task-shell-command.ts",
+        "src/hub/task-shell-default.ts",
+        "src/hub/task-shell-proof.ts",
+        "src/hub/task-shell-sandbox.ts"
       ]
     },
     "docs/agent-notes/benchmarks.md": {
@@ -348,11 +427,15 @@
         "src/adapters/acp.ts",
         "src/adapters/pi.ts",
         "src/models/relay.ts",
-        "src/local/"
+        "src/local/",
+        "scripts/check-model-routing-receipt.ts",
+        "scripts/check-routing-receipt.ts",
+        "scripts/check.sh",
+        "src/hub/eval-gate.ts"
       ]
     },
     "docs/agent-notes/budget.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/budget.ts",
         "src/cli/statusline-tee.ts",
@@ -375,11 +458,23 @@
         "src/hub/budget-notes.ts",
         "src/hub/accounts.ts",
         "src/hub/home-tag.ts",
-        "src/hub/quota-origin.ts"
+        "src/hub/quota-origin.ts",
+        "src/hub/budget-projection.ts",
+        "src/hub/bus-receipts.ts",
+        "src/hub/bus-types.ts",
+        "src/hub/daemon-task-ports.ts",
+        "src/hub/delivery-journal-queue.ts",
+        "src/hub/delivery-journal-review.ts",
+        "src/hub/delivery-journal-storage.ts",
+        "src/hub/delivery-journal-types.ts",
+        "src/hub/delivery-journal-validation.ts",
+        "src/hub/pace.ts",
+        "src/hub/rotation.ts",
+        "src/ui/index.html"
       ]
     },
     "docs/agent-notes/bus.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/bus.ts",
         "src/hub/envelope.ts",
@@ -390,11 +485,25 @@
         "src/hub/daemon.ts",
         "src/hub/supervision.ts",
         "src/cli/reset.ts",
-        "src/hub/delivery-superseded.ts"
+        "src/hub/delivery-superseded.ts",
+        "src/hub/bus-delivery.ts",
+        "src/hub/bus-drain.ts",
+        "src/hub/bus-publish.ts",
+        "src/hub/bus-queue.ts",
+        "src/hub/bus-receipts.ts",
+        "src/hub/bus-recovery.ts",
+        "src/hub/bus-remote.ts",
+        "src/hub/bus-types.ts",
+        "src/hub/delivery-journal-queue.ts",
+        "src/hub/delivery-journal-review.ts",
+        "src/hub/delivery-journal-storage.ts",
+        "src/hub/delivery-journal-types.ts",
+        "src/hub/delivery-journal-validation.ts",
+        "src/hub/delivery-public.ts"
       ]
     },
     "docs/agent-notes/daemon.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/daemon.ts",
         "src/hub/config.ts",
@@ -497,7 +606,77 @@
         "src/hub/mcp-endpoint.ts",
         "src/hub/mcp-bridge-core.ts",
         "src/hub/orca-state.ts",
-        "src/cli/light-dispatch.ts"
+        "src/cli/light-dispatch.ts",
+        "scripts/bridge-protocol-table.ts",
+        "scripts/build.mjs",
+        "scripts/check-docs.mjs",
+        "scripts/check-import-graph.ts",
+        "scripts/check-package.mjs",
+        "scripts/check-process-identity.ts",
+        "scripts/cli-raw-output.baseline.json",
+        "scripts/lib/release-plan.ts",
+        "src/adapters/channel-peer.ts",
+        "src/adapters/claude-channel-evidence.ts",
+        "src/adapters/declaration-data.ts",
+        "src/cli/agents-latest.ts",
+        "src/cli/agents.ts",
+        "src/cli/attention.ts",
+        "src/cli/console-review.ts",
+        "src/cli/console-symbols.ts",
+        "src/cli/console-usage.ts",
+        "src/cli/console-versions.ts",
+        "src/cli/error-format.ts",
+        "src/cli/free-text.ts",
+        "src/cli/help.ts",
+        "src/cli/init-roles.ts",
+        "src/cli/init-settings.ts",
+        "src/cli/instruction-hook.ts",
+        "src/cli/recovery-executable.ts",
+        "src/cli/recovery-launch.ts",
+        "src/cli/recovery-readiness.ts",
+        "src/cli/recovery-version-preflight.ts",
+        "src/cli/reset.ts",
+        "src/cli/role-doctor.ts",
+        "src/cli/self-command.ts",
+        "src/cli/task-output.ts",
+        "src/cli/worktree-tidy.ts",
+        "src/hub/agent-drift.ts",
+        "src/hub/completions-store.ts",
+        "src/hub/completions.ts",
+        "src/hub/control-write-trace.ts",
+        "src/hub/corpus.ts",
+        "src/hub/daemon-preface.ts",
+        "src/hub/daemon-startup-config.ts",
+        "src/hub/daemon-startup-memory.ts",
+        "src/hub/instructed-exact.ts",
+        "src/hub/instructed-intent.ts",
+        "src/hub/instructed-ipc.ts",
+        "src/hub/instructed-runtime.ts",
+        "src/hub/instruction-receipt.ts",
+        "src/hub/memory-sync-identity.ts",
+        "src/hub/memory-sync-state.ts",
+        "src/hub/operational-authority.ts",
+        "src/hub/operational-settings.ts",
+        "src/hub/operational-view.ts",
+        "src/hub/packs.ts",
+        "src/hub/peer-catalog.ts",
+        "src/hub/peer-doing.ts",
+        "src/hub/question-desk.ts",
+        "src/hub/questions.ts",
+        "src/hub/runtime-package-assets.ts",
+        "src/hub/sdlc.ts",
+        "src/hub/shipped-packs.ts",
+        "src/hub/specs-stamp.ts",
+        "src/hub/specs-status-worker.ts",
+        "src/hub/specs-status.ts",
+        "src/hub/task-worktree.ts",
+        "src/hub/tasks.ts",
+        "src/hub/tool-request.ts",
+        "src/hub/tooling.ts",
+        "src/hub/workflow.ts",
+        "src/ui/needs.ts",
+        "src/ui/plugin-results.ts",
+        "src/ui/roadmap-model.ts"
       ]
     },
     "docs/agent-notes/local-worker.md": {
@@ -510,7 +689,11 @@
         "src/hub/permission-mode.ts",
         "src/hub/permission-paths.ts",
         "src/hub/git.ts",
-        "src/hub/instance-execution.ts"
+        "src/hub/instance-execution.ts",
+        "src/hub/claude-shell-wrapper.ts",
+        "src/hub/memory-policy.ts",
+        "src/hub/task-shell-sandbox.ts",
+        "src/hub/task-worktree.ts"
       ]
     },
     "docs/agent-notes/models.md": {
@@ -518,11 +701,13 @@
       "paths": [
         "src/models/",
         "src/hub/inference.ts",
-        "src/omniroute/"
+        "src/omniroute/",
+        "scripts/benchmarks/model-routing-gate.ts",
+        "scripts/decision-eval.ts"
       ]
     },
     "docs/agent-notes/tasks.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/tasks.ts",
         "src/hub/board.ts",
@@ -581,11 +766,57 @@
         "src/hub/sdlc-check.ts",
         "src/hub/sdlc-sync.ts",
         "src/hub/structure-budget.ts",
-        "src/hub/structure-scan.ts"
+        "src/hub/structure-scan.ts",
+        "src/adapters/declaration-data.ts",
+        "src/adapters/role-eligibility.ts",
+        "src/hub/board-audit.ts",
+        "src/hub/board-experiments.ts",
+        "src/hub/board-guidance.ts",
+        "src/hub/board-handoff.ts",
+        "src/hub/board-research.ts",
+        "src/hub/board-review.ts",
+        "src/hub/board-roadmap.ts",
+        "src/hub/board-schema.ts",
+        "src/hub/board-status.ts",
+        "src/hub/board-survey.ts",
+        "src/hub/board-task-update.ts",
+        "src/hub/board-types.ts",
+        "src/hub/build-entry.ts",
+        "src/hub/conductor-access.ts",
+        "src/hub/control/goal-messages.ts",
+        "src/hub/control/instructed-release.ts",
+        "src/hub/control/roadmap-instruction.ts",
+        "src/hub/criteria-receipt.ts",
+        "src/hub/dogfood-read.ts",
+        "src/hub/dogfood.ts",
+        "src/hub/guidance-variants.ts",
+        "src/hub/learning.ts",
+        "src/hub/memory-sync-policy.ts",
+        "src/hub/project-id.ts",
+        "src/hub/recovery-policy.ts",
+        "src/hub/research-evidence.ts",
+        "src/hub/research.ts",
+        "src/hub/review-anchor.ts",
+        "src/hub/review-comments.ts",
+        "src/hub/review-material.ts",
+        "src/hub/review-scope.ts",
+        "src/hub/roadmap-issue-states.ts",
+        "src/hub/sdlc-release-authorization.ts",
+        "src/hub/sdlc.ts",
+        "src/hub/security-audit.ts",
+        "src/hub/security-pass.ts",
+        "src/hub/supervision-proposals.ts",
+        "src/hub/supervision-rules.ts",
+        "src/hub/symbol-normalizer.ts",
+        "src/hub/synthesis-readiness.ts",
+        "src/hub/task-list-page.ts",
+        "src/hub/task-worktree.ts",
+        "src/hub/test-integrity.ts",
+        "src/hub/execution-lineage*.ts"
       ]
     },
     "docs/agent-notes/tests.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "test/",
         "scripts/check.sh",
@@ -609,11 +840,42 @@
         "scripts/release-prepare.ts",
         "scripts/release-tag.ts",
         "scripts/lib/release-plan.ts",
-        "src/hub/orca-env.ts"
+        "src/hub/orca-env.ts",
+        "scripts/build.mjs",
+        "scripts/check-docs.mjs",
+        "scripts/cli-output-inventory.ts",
+        "scripts/flake-ledger.ts",
+        "scripts/inventory-hardcoded-values.baseline.json",
+        "scripts/inventory-hardcoded-values.classifications.json",
+        "scripts/inventory-hardcoded-values.ts",
+        "scripts/lib/ci-shards.ts",
+        "scripts/make-test-timings.ts",
+        "scripts/refresh-test-timings.ts",
+        "scripts/refusal-inventory.baseline.json",
+        "scripts/refusal-inventory.ts",
+        "scripts/test-timings.json",
+        "scripts/unused-exports.baseline.json",
+        "scripts/unused-exports.ts",
+        "src/adapters/claude-channel.ts",
+        "src/cli/command-table.ts",
+        "src/cli/main.ts",
+        "src/cli/worktree-tidy.ts",
+        "src/hub/checks.ts",
+        "src/hub/claude-launch-proof.ts",
+        "src/hub/code-facts.ts",
+        "src/hub/control/operations-messages.ts",
+        "src/hub/control/recovery-messages.ts",
+        "src/hub/daemon-startup.ts",
+        "src/hub/daemon.ts",
+        "src/hub/sdlc.ts",
+        "src/hub/snapshots.ts",
+        "src/hub/task-worktree.ts",
+        "src/memory/client.ts",
+        "src/ui/index.html"
       ]
     },
     "docs/agent-notes/README.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/cli/console-state.ts",
         "src/cli/report-layout.ts",
@@ -623,7 +885,7 @@
       ]
     },
     "src/cli/help.ts": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/cli/main.ts",
         "src/cli/command-table.ts",
@@ -645,7 +907,7 @@
       ]
     },
     "docs/agent-notes/security-review.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "src/hub/envelope.ts",
         "src/hub/conductor.ts",
@@ -669,11 +931,15 @@
         "src/hub/mcp-endpoint.ts",
         "src/hub/host.ts",
         "src/hub/mcp-bridge-core.ts",
-        "src/hub/tasks-*.ts"
+        "src/hub/tasks-*.ts",
+        "scripts/check-package.mjs",
+        "scripts/release-tag.ts",
+        "src/hub/ask.ts",
+        "src/hub/inference.ts"
       ]
     },
     "docs/agent-notes/paths.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "AGENTS.md",
         "docs/agent-notes/",
@@ -685,7 +951,7 @@
       ]
     },
     "docs/agent-notes/workflow.md": {
-      "verifiedAgainst": "f9a127f20618d3b84dbcf1e7d14b00d83a8e44e0",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "AGENTS.md",
         "scripts/release-prepare.ts",
@@ -693,18 +959,26 @@
         "scripts/release-tag.ts",
         "scripts/check-docs.mjs",
         "src/hub/sdlc-merge.ts",
-        ".github/workflows/check.yml"
+        ".github/workflows/check.yml",
+        "scripts/bridge-protocol-table.ts",
+        "scripts/readme-facts.ts",
+        "src/cli/help.ts",
+        "src/hub/protocol-window.ts",
+        "src/hub/sdlc-person-step.ts"
       ]
     },
     "docs/agent-notes/dependencies.md": {
-      "verifiedAgainst": "4ca638719d6691021b871afecca18d07fa62cae4",
+      "verifiedAgainst": "4402cf0a9c5d3dbcb7cf6e12460856d785c105bb",
       "paths": [
         "package.json",
         "src/hub/arev-range.ts",
         "src/hub/check-runner.ts",
         "src/hub/memory-policy.ts",
         "src/cli/upgrade*.ts",
-        "test/arev-core-contract.test.ts"
+        "test/arev-core-contract.test.ts",
+        "src/hub/read-tools.ts",
+        "src/memory/capture.ts",
+        "src/memory/client.ts"
       ]
     }
   }

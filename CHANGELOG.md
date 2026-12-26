@@ -5,8 +5,25 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).
+
+## 0.72.0
+
+- Release N-1 for 0.72.x is published 0.71.0. Both declare agent-mem `>=0.67.0 <1.0.0`, agent-review `>=0.25.0 <1.0.0` and use protocol 17 with descriptor floor 16. The daemon feature list, the board schema and MCP tool names are unchanged, and no file or memory format floor moves. The 0.71.0 CLI refuses `ahub memory profile-check` from an agent shell, and a 0.71.0 daemon lets the configured conductor cancel another agent's task only on the person's exact command. 0.71.0 refuses to reload a config that contains `compat_local`. See the [upgrade notes](docs/quickstart.md#upgrading-to-0720) (Refs #2565).
+- Local agent shells can diagnose their own hub with `ahub memory profile-check`. Migration still requires the person's registry inventory (Refs #2532).
+- Conductor restart and upgrade refusals identify the failed recovery check without printing private paths or package errors (Refs #2531).
+- In lean advise mode, `ahub export --since 7d` reports query outcomes and why evidence was unavailable. Background quality computation now has 35 seconds. Other alean calls retain their 5-second limit (Refs #2543).
+- Memory checks recognize a missing symbol when alean includes optional suggestions or a call count. The hub validates and discards those hints (Refs #2542).
+- Guidance now explains how to decide SDLC steps in conversation, who readies and merges after AREV approval, and which delivery details peers can inspect (Refs #2366, #2402, #2292).
+- CLI task refusals name the selected project when `--project` targets a different project, so readers can scope follow-up commands correctly (Refs #2329).
+- The configured conductor can cancel open public tasks directly after checking the card. Started work and work with evidence require the current revision. The reply identifies what remains in place (Refs #2464).
+- Review briefs can use the PR base on the first submission that links the PR, so alean can report changed symbols and quality without another GitHub read (Refs #2545).
+- A compiled CLI can launch Kimi and agy with a matching npm daemon using the daemon's own MCP bundle. Missing Bun or package scripts are reported before project files change (Refs #2501).
+- A person can run an opt-in sandboxed macOS account check for `codex-review` and an account-free `agy` controller check, with `bun scripts/compat-local.ts`. It is off by default, turned on only by `compat_local.enabled` in the machine-local config, refused from an agent shell, uses its own home, says what it needs first and writes a local receipt without account data. It changes no compatibility row and trusts nothing (Refs #2473).
+- CLI compatibility checks retry transient GitHub release downloads within the install deadline and report the cause of failed installs. Missing assets and integrity failures stop immediately (Refs #2466).
+- When a running hub disables native memory, its log and status report the first binding failure without exposing paths or package errors (Refs #2523).
 - If the final process scan fails, the CLI compatibility check writes a failed receipt with process shutdown marked unconfirmed (Refs #2479).
 - In projects without a board, `ahub memory sync` resolves the board path once per declared pass instead of starting Git for every identity check. A board created at that path still stops the pass (Refs #2525).
+- The compiled CLI lets agents preview restarts of matching npm runtimes with `restart --dry-run` and optional trailing `--json`. For other forms it explains the caller restriction and gives the command to run in a separate terminal (Refs #2524).
 
 ## 0.71.0
 

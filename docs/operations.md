@@ -752,8 +752,8 @@ let an agent write, and every other key keeps both forms the person's. The table
 | `ahub models status [--json] [--color=...]` | Allowed | reads local model state; `setup\|start\|stop` stay Console |
 | `ahub recovery status [<op-id>] [--json]` | Allowed | reads a preflight operation; the bare interactive screen and `reattach` stay Console |
 | `ahub upgrade ... --dry-run` (no `--yes`) | Allowed | reviews the upgrade plan and applies nothing; apply is a separate person or conductor operation |
-| `ahub restart --dry-run [--json]` (no `--yes`) | Allowed | reviews the restart plan and applies nothing |
-| `ahub task cancel\|label\|role <id> ...` | Allowed | the daemon decides per task (#933): `label` and `role` only on a task the caller owns, `role` not while it is in review, and `cancel` by the `hub_task_cancel` rule (the planner's own unaccepted backlog or proposed work) |
+| `ahub restart --dry-run [--json]` (no `--yes`) | Allowed | reviews the restart plan and applies nothing; the compiled CLI accepts exactly these two forms for a matching npm runtime |
+| `ahub task cancel\|label\|role <id> ...` | Allowed | the daemon decides per task (#933): `label` and `role` only on a task the caller owns, `role` not while it is in review, and `cancel` by the `hub_task_cancel` rule (the configured conductor on eligible open tasks or the effective planner on its own untouched proposals) |
 | `ahub deliverables [--task <id>] [--approved] [--check] [--json]` | Allowed | only the rows `hub_task_show` would show the caller, through the same public screening (#933) |
 | `ahub room list [--json]`, `ahub room status [<name>] [--json]` | Allowed | room metadata only; every other `room` form, the inbox included, stays Console |
 | `ahub study show [<id> \| --after <id>] [--json] [--color=...]` | Allowed | the same read as `hub_study_show`: a private campaign, task or source shows ids, counts and states only; `study draft\|revise\|approve\|approve-protocol\|close` stay Console (#930) |
@@ -1153,6 +1153,13 @@ the bottom corner (`aria-live="polite"`): a success fades after 4 seconds (and s
 you press Dismiss.
 
 ## Multiple projects and worktrees
+
+When `--project` selects another project, a daemon refusal printed through
+the CLI task operation handler includes the selected root on stderr. This
+covers `sdlc train cut` and `sdlc record`. The line also appears for tools
+sessions and for refusals without a command. A bare command in the error
+still uses the shell's working directory. Keep the same `--project` selector
+when following up. The caller's permissions do not change.
 
 Version 0.4.0 adds one independent hub per repository or Git worktree.
 Subdirectory commands resolve to that project; symlink aliases resolve to the same
@@ -2412,6 +2419,8 @@ The declared `@staix/agent-mem` range (`>=0.67.0 <1.0.0` in `package.json`, reso
 
 The daemon checks its selector at hub operation entry and before candidate/counter writes. It does not hot-switch handles or provide an atomic fence against selection changes during an in-flight core call. Quiesce consumers and close their handles before migration or selection changes; reopen through the supported session-preserving lifecycle afterward. Candidate/counter storage remains `M/candidates.db`, independent of `G`; since agent-mem 0.7.0 `amem review` also lists and accepts candidates on a selected generation. Every running hub using this home needs an authenticated receipt: a matching ready binding, or a generation-capable unbound receipt (`disabled` when native memory is off, `unavailable` when opening failed) proving it holds no memory handle. An unbound daemon and zero running hubs are quiesced for memory; a stale bound handle, unreadable registry or unknown runtime is not ready. Existing JSON memory/goal results remain unchanged; the additive binding receipt belongs to daemon status, profile-check and the decay object. This source integration does not authorize installing a new runtime, migrating real memory, restarting sessions or claiming real-machine sync/capture receipts. Migration/deactivation and their limits belong to [agent-mem](https://github.com/STAIxBWLB/agent-mem); see [the hub profile contract](memory.md#selected-memory-profile).
 
+From a local agent shell, run `ahub memory profile-check [--json]` in the original project without a project selector. It uses the shell's tools identity and checks only that hub's public binding. The response includes the state, diagnosis and next step. A disabled, unavailable, stale or unknown binding exits 1. A hub that cannot confirm a public turn gives no readiness evidence. Remote peers and private turns cannot run this check. An agent's result never establishes migration readiness.
+
 Run `ahub memory profile-check [--json]` from the person's terminal for the read-only preflight. It identifies live registry owners by signed process identity and authenticated daemon replies, then reports their loaded memory package and bound home/profile. The receipt names the current `AGENTHUB_HOME` registry scope; zero results establish no live daemon in that inventory, not system-wide process absence. Inventory and check separate custom registries too when they share `AMEM_HOME`. A missing or unreadable runtime receipt never counts as a different home or permission to migrate.
 
 Before real migration, first upgrade every hub sharing the home to 0.12.30 or later. Obtain positive ready or unbound/quiesced receipts in every relevant registry; then quiesce consumers and close bound handles before changing the selector. A matching ready handle proves compatibility but is still an open handle. Verify synthetic cross-writes before the separately approved real migration, then reopen through the supported session-preserving lifecycle afterward. Merely installing this release does not authorize migration or provide live capture/device-sync evidence.
@@ -2607,12 +2616,19 @@ with a verified release after the reset to create a fresh selection. Managed ter
 source-only version preflight and conductor recovery remain on the npm
 recovery path.
 
+When a conductor recovery proof fails, read the cause in brackets (Refs #2531).
+For `managed-terminal`, check the terminal inventory in the preview.
+For `descriptor-feature` or `source-feature`, check the running daemon version.
+For `target-feature`, check the selected package. For `source-refused`, the
+source supplied no recognized code. Do not infer the failed check from that
+fallback. The person's recovery path still applies its usual checks.
+
 `asuite update ahub` updates the executable. The compiled 0.70.0 CLI refuses
 `ahub upgrade`: update it first, or run the versioned npm command in the
 project directory.
 
 ```sh
-bun x --package @staix/agent-hub@0.71.0 ahub upgrade --to 0.71.0
+bun x --package @staix/agent-hub@0.72.0 ahub upgrade --to 0.72.0
 ```
 
 From 0.71.0, the Suite executable runs `ahub upgrade`
@@ -2620,6 +2636,9 @@ through Bun and the matching npm package in its own version directory.
 A stopped project's selection changes only after confirmation and the
 project stays stopped. For a package runtime matching the CLI version,
 `ahub restart` uses the same coordinator from a person's terminal.
+From 0.72.0, an agent shell can run exactly `ahub restart --dry-run` or
+`ahub restart --dry-run --json` through it. For any other form the compiled CLI
+prints the command for the person to run.
 A recorded executable still requires the digest check above. If Bun or
 the matching package is missing, install Bun and use the npm command
 printed by the CLI. A standalone download has no Suite coordinator.
@@ -2653,8 +2672,8 @@ Use the program with the matching installed npm package through Bun's
 
 | Target | Archive example | Checksum example |
 | --- | --- | --- |
-| macOS arm64 | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz.sha256` |
-| Linux x64 | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+| macOS arm64 | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
 
 The checksum file has one line containing the lowercase SHA-256 of the exact
 archive bytes, two spaces, the archive basename, and a final newline. Verify it
@@ -4681,6 +4700,16 @@ receipts cannot qualify a candidate while required work is missing. Source/lifec
 semantic review is not a fetched-diff pass. Synthetic loopback fixture sentinels are
 not real provider API keys; parent account/model variables never reach a worker.
 
+For GitHub release installs (#2466), each metadata, archive or checksum download
+gets at most three attempts within the same installation deadline. Network errors
+and HTTP 5xx responses retry after 100 and 200 ms. A server's Retry-After takes
+precedence and must be an integer from 0 to 2 seconds. A rate limit (429 or a
+403 with Retry-After or zero remaining quota) retries only with that short wait.
+Other 4xx responses, missing assets, digest or checksum mismatches and extraction
+failures stop immediately. The install diagnostic distinguishes `network`,
+`http-4xx`, `http-5xx`, `rate-limit`, `missing-asset`, `digest-mismatch`,
+`checksum-mismatch` and `extraction`. No response text is included.
+
 Default execution deadlines are 15 minutes overall, 3 minutes for installation
 and 5 minutes per proof group (#2466), never more than the time left. An id with
 several proof groups (Claude's `write`, `bash`, `rewrite` and `wrapper`) runs each
@@ -4717,6 +4746,18 @@ writes are relative to that handle, so replacing an ancestor cannot redirect the
 receipt. The receipt excludes raw native stdout/stderr and private prefix paths.
 No PR is created by T1. The [T1b producer report](verification/2026-11-07-compat-receipt-producers-1248.md) maps the promoted Kimi and Qwen modules to their original receipts. Publisher integration is T2. The [Jcode reconstruction](verification/2026-11-07-jcode-receipt-reconstruction-1248.md) retains its failed native control legs and unverified Mac qualification.
 
+
+### Local account and desktop checks (#2473 E5)
+
+`bun scripts/compat-local.ts <id> <exact-version> --out <new-absolute-folder> [--yes]` runs the checks that need a person's account or desktop, one id and one exact version per run. Only `codex-review` (one model call) and the account-free `agy` controller are enabled for this workflow. The script refuses `kimi-tui`, `qwen-dual` and `orca-cli` pending #2521. Piped prompts cannot verify interactive completion or dual output. Installation and candidate execution require macOS sandbox-exec. The Codex installer and its descendants have a separate temporary home without access to the sign-in. The model check requires an exact OK assistant response in a completed JSON turn. The agy controller applies its own network-free sandbox and the check verifies its CLI results, including help, flags, subcommands and cleanup. `agy` signs in through the native Keychain and OAuth, which a private HOME does not move, so it has no signed-in check here. Its account-free check (no account, 0 model calls, not the signed-in TUI) runs through the repository's own controller: add `--agy <absolute path of a scratch copy of the binary> --agy-sha256 <its 64-digit sha256>` and run from a git checkout. The copy may not be a link or your installed agy, and nothing the controller prints is kept. `orca-cli` has no isolated check yet, so the script refuses it and says why: an isolated run (`orca serve` with ORCA_USER_DATA_PATH for a separate profile) is not proven, and Orca has no exact-version install recipe. That check is tracked in #2521; `ahub doctor` has its read-only shape check.
+
+It is off by default. The person turns it on with `{"compat_local": {"enabled": true}}` in the machine-local `.agenthub/config.local.json`; a committed config cannot (`compat_local.enabled` is machine-local), an agent shell is refused, and nothing schedules it. It never changes `scripts/compat-receipt.ts`, which still requires a disposable runner.
+
+The local check uses fixed verification budgets so receipts for two versions cover the same time window. Each Codex step gets 120 seconds, package installation gets 180 seconds, and the agy wrapper gets 300 seconds to let its controller finish cleanup. A timeout is a failed observation. A surviving process carrying the run directory or a missing final process inventory also prevents a passing Codex receipt. On a fresh account the agy sandbox verifies that opening the home directory itself is denied when no settings file exists.
+
+Without `--yes` it only prints what the run needs: the account, the number of model calls and where its own home is. The home is `~/.agenthub-compat-local/<id>` (or `AGENTHUB_LOCAL_CHECK_HOME`); it is never your own CLI home, and the script refuses a home that is or sits inside one. Sign in once under that home (run the CLI with `HOME` and its state variable, for example `CODEX_HOME`, pointed at it), run the check again with `--yes`, and delete the folder with `rm -r` to forget the sign-in. For Codex, put Node and npm on PATH. The sandbox admits the Node binary and npm package, including fnm installations. The exact version is installed into a temporary prefix. Keep the isolated home separate from all declared accounts. The script rejects overlap in either direction before preview.
+
+The local receipt `local-receipt.json` in the new `--out` folder holds the id, the version, each step's status, a closed cause and an exit code. It holds no output of the CLI, no account name and no path. It changes no `COMPAT` row and records no trust: it is local evidence the person may cite, nothing more. Exit codes: 0 passed, 1 failed, 2 refused, 3 not started.
 
 ## Upgrade and crash recovery
 
@@ -4931,14 +4972,22 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.71.0 | 2026-12-25 |
+| 17 | v0.26.0 | 2026-11-01 | v0.72.0 | 2026-12-26 |
 
-Through 2026-12-25, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-26, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.71.x, N-1 is 0.70.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.72.x, N-1 is 0.71.0,
+the latest published patch of 0.71.x. Both declare `@staix/agent-mem`
+`>=0.67.0 <1.0.0` and the fixture pins 0.67.0. Both use protocol 17 with
+descriptor floor 16, the same board schema and the same MCP tool names. The new
+daemon accepts a conductor's direct cancellation of another agent's open public
+task and an agent's profile check of its own hub. 0.71.0 refuses both after a
+rollback. See the [upgrade notes](quickstart.md#upgrading-to-0720).
+
+For 0.71.x, N-1 is 0.70.0,
 the latest published patch of 0.70.x. 0.71.x declares `@staix/agent-mem`
 `>=0.67.0 <1.0.0`. 0.70.x declares `>=0.54.0 <1.0.0` and its fixture pins
 0.54.0. Both use protocol 17 with descriptor floor 16, the same board schema and
@@ -6418,7 +6467,7 @@ The person can retain superseded work as closed history:
 ahub task cancel <id> --reason <text> [--superseded-by <ref>] [--revision N]
 ```
 
-The console also offers cancellation with the selected task's flow revision. Approved tasks cannot be cancelled. The planner's `hub_task_cancel` tool is limited to work it proposed that is in backlog or proposed with no execution evidence: never started, or accepted by an owner and then declined or returned untouched (no branch, commit, PR, local check, done, verdict or reopen, the same test as `hub_backlog_return_untouched`, #812). Work with any such evidence requires the person. Cancellation sends the former owner/reviewer a stop notice, releases overlap/reservation participation and keeps dependents blocked with a cancelled-dependency notice. It does not stop a native turn, delete a worktree or write an outcome memory note. Cancelled work is closed history, counted separately from approved work; it does not satisfy an approval dependency. A still-running private turn keeps its privacy fence after cancellation. Use the displayed revision to avoid acting on a task that changed while it was selected.
+The console also offers cancellation with the selected task's flow revision. Approved tasks cannot be cancelled. The planner's `hub_task_cancel` tool is limited to work it proposed that is in backlog or proposed with no execution evidence: never started, or accepted by an owner and then declined or returned untouched (no branch, commit, PR, local check, done, verdict or reopen, the same test as `hub_backlog_return_untouched`, #812). The configured local conductor on the roster may independently cancel an open public card from its own session (#2464). Check the actual card first. The conductor supplies the current flow revision with `--revision` or the tool's `revision` for started work or work with evidence. If the revision changed, inspect the card again. Private cards and cards that currently name the person as owner or reserved owner, or have `needsPerson` set, require the person to cancel. The conductor cannot independently remove or replace the person as owner or reserved owner. Earlier unassignments and reservations for agents do not block cancellation. Recovery and shutdown block cancellation. The reply identifies what remains in place, including any known worktree, PR, possible running turn and blocked public dependents. Cancellation sends the former owner/reviewer a stop notice, releases overlap/reservation participation and keeps dependents blocked with a cancelled-dependency notice. It does not stop a native turn, delete a worktree or write an outcome memory note. Cancelled work is closed history, counted separately from approved work; it does not satisfy an approval dependency. A still-running private turn keeps its privacy fence after cancellation. Use the displayed revision to avoid acting on a task that changed while it was selected.
 
 The daemon advertises `task_cancel`; a current CLI refuses cancellation against older daemons. Recovery retains verified target features beside its immutable root/digest, reuses them on resume and on each lease renewal before a terminal is closed, and checks only sources not yet past commit; a legacy receipt without that evidence needs a target probe only before commit. Upgrade/restart refuses a target without this feature while cancelled rows exist and names their ids. No cancelled row is rewritten as approved. An old binary launched by hand remains unsupported: it can count cancelled work as open or fail to move it. Use a compatible coordinator instead. Live task cancellation and sweep enablement are separate post-release operations.
 
@@ -8160,7 +8209,7 @@ A leg only the person can run (live receipts, their accounts, machines or approv
 - it counts toward no planner's WIP;
 - a planner's `hub_backlog_split` of a marked card is refused (its children would be unmarked cards an agent could take); the person's own split marks every child person-run, so person-only work stays person-only until the person clears each mark;
 - an agent's `accept` and `acceptReviewed` of a marked card are refused, a queued offer for a card marked since is dropped at delivery, and `hub_task_assign` names no agent owner of a marked card (the conductor, a planner and the person alike: clear the mark first);
-- marking a card an agent already owns (an offer in its queue, or accepted work) is refused with the way out (the owner declines, or `ahub task cancel`), so a mark never leaves an agent on the card;
+- marking a card an agent already owns (an offer in its queue, or accepted work) is refused with the way out (the owner declines, or the conductor checks the card for direct cancellation when obsolete), so a mark never leaves an agent on the card;
 - `ahub backlog list` shows it as `<peer> (person)` and ends with `waiting on you: #N...`, and `ahub status` carries a `WAITING ON YOU  #N` line (ids only).
 
 An unmarked reserved card behaves exactly as before. The column is additive (`needs_person`, default 0): an older hub ignores it, and a card marked by this hub is then offered by the older one as an ordinary reserved card.
@@ -8252,7 +8301,7 @@ The selected project's configured conductor may run the commands below through i
    ahub guidance probe receipts --id "$probe_id" --json
    ```
 
-The exact settings keys are `task_sweep.enabled`, `task_sweep.auto_reassign`, `task_sweep.no_writes_turns`, `task_sweep.interval_s`, `task_sweep.unaccepted_min`, `task_sweep.idle_min`, `task_sweep.review_min`, `task_sweep.ready_min`, `task_sweep.ladder_min`, `snapshots.enabled`, `research.enabled`, `approvals.notify` and `tasks.escalate_after`. New keys receive no authority by prefix. Generic roster setting writes still use the dedicated roster lifecycle. Conductor setting records name the initiating peer, and conductor writes preserve the person's pending undo record. An intervening write can still invalidate that undo through the existing file-digest guard; preserving the record does not bypass that guard. Permission modes, roles, `models start|stop`, arbitrary configuration reload and undo remain person commands. `task cancel` remains a separate own-task `hub_task_cancel` permission, not a conductor operation.
+The exact settings keys are `task_sweep.enabled`, `task_sweep.auto_reassign`, `task_sweep.no_writes_turns`, `task_sweep.interval_s`, `task_sweep.unaccepted_min`, `task_sweep.idle_min`, `task_sweep.review_min`, `task_sweep.ready_min`, `task_sweep.ladder_min`, `snapshots.enabled`, `research.enabled`, `approvals.notify` and `tasks.escalate_after`. New keys receive no authority by prefix. Generic roster setting writes still use the dedicated roster lifecycle. Conductor setting records name the initiating peer, and conductor writes preserve the person's pending undo record. An intervening write can still invalidate that undo through the existing file-digest guard; preserving the record does not bypass that guard. Permission modes, roles, `models start|stop`, arbitrary configuration reload and undo remain person commands. The configured local conductor may directly cancel open public tasks under [the current ownership and person-run checks](design/task-board.md#direct-task-cancellation) (#2464). Private cards and cards that currently name the person as owner or reserved owner, or have `needsPerson` set, require the person to cancel. The conductor cannot independently remove or replace the person as owner or reserved owner.
 
 Log history is limited to the last 100 retained lines and export to the last 1000 retained events, each within a 128 KiB read. Truncation is explicit. An incomplete public projection reports one bounded reason on stderr, preserving export JSON on stdout. The complete privacy inventory has no 500-task cutoff and is cached until board or privacy/config revisions change, so log-follow does not rebuild it for every line. Export accepts closed metadata shapes; unknown fields and nested records are withheld rather than copied. Task titles, paths and private delivery bodies are not part of this projection. It does not change the person's ordinary logs/export output.
 
@@ -8306,7 +8355,7 @@ restoration uses the target-owned snapshot through a tools connection.
 
 An unmanaged reconnect-only Claude channel may reattach itself without a native launch. The source keeps a SHA-256 fingerprint of its observed session identity separate from restoration metadata (the raw unmanaged session id is omitted from the plan) and verifies the exact peer, kind and attachment against the live channel. This exception requires no terminal or restoration arguments, no managed launch proof, and an absent or confirmed-ended launcher; unknown launcher evidence refuses. Other peer identities still compare exactly.
 
-When the npm launcher starts the Claude plugin, the hub-owned Codex app-server or Jcode hub tools, the launcher checks the `asuite` executable on the inherited PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the launcher runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, it runs the bundled Bun relay. No Agent Suite installation is required. The compiled CLI registers its own hub tools using the executable and the single argument `mcp-server`, which enters its embedded relay directly. A Jcode project entry written before 0.62.0 names the bundle instead of the launcher and is stale: run `ahub jcode` once in that project (#2137).
+When the npm launcher starts the Claude plugin, the hub-owned Codex app-server or Jcode hub tools, the launcher checks the `asuite` executable on the inherited PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the launcher runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, it runs the bundled Bun relay. No Agent Suite installation is required. Jcode, Kimi and agy select their MCP command from the running hub. A compiled daemon supplies its executable with the single argument `mcp-server`. Against a matching npm daemon, even a compiled CLI writes `bun run` with the daemon's own script (`relay-launcher.js` for current Jcode, `server.js` for Kimi and agy). Keep Bun on PATH and the daemon package installed, including agy's `src/cli/facts-hook.ts` (#2495, #2501). A Jcode project entry written before 0.62.0 names the bundle instead of the launcher and is stale: run `ahub jcode` once in that project (#2137).
 
 Claude channel push mode also requires the relay's direct parent process row to begin with the exact `claude --dangerously-load-development-channels <plugin-or-server-target>` argv prefix. The inherited `AGENTHUB_CHANNEL=1` marker alone is insufficient: Claude's `daemon run` and `bg-spare` children inherit it but do not load the development channel, and print forms ignore it. The hub observes the relay and parent for a served socket, while the fallback bridge observes its own parent. The bounded `ps -ww` read is display/attachment evidence, not authentication; unreadable, truncated, changed-parent or unrecognized rows attach tools-only and keep messages for `hub_inbox`. `ahub status` shows the attach mode and the closed evidence label.
 
@@ -8734,7 +8783,7 @@ ahub task handoff --project <root|id> [<class>] <title...> [--path <p>]... [--is
 - Presentation options such as `--json` and `--color=never` can appear at either end of the handoff arguments. The operation, target and all other operands must still match.
 - A missing conductor role at admission leaves the receipt unused. If the audit fails after consumption, use a new instruction after checking the list. A private or missing source task blocks instructed sync. The person can run `ahub task handoff --sync` in the origin terminal without disclosing the source to the agent.
 
-What the other project sees: an ownerless proposed task, made by its hub, whose detail ends with where it came from; `ahub board` and `ahub task show` there name the origin project and peer. Its own routing offers it as it would a local proposal. The requesting peer has no identity or authority there: it cannot accept, review, approve, assign or cancel. The receiving project's configured conductor can cancel such a task with `hub_task_cancel` (or `ahub task cancel` as the person), with a reason, while nobody has accepted it and it has no branch, commit, PR, check, done or verdict (#1175); the history records the conductor as the actor, and the origin hears `agent-hub task N cancelled` through the follow-back, never the reason. Any other peer keeps the planner's own-work rule.
+What the other project sees: an ownerless proposed task, made by its hub, whose detail ends with where it came from; `ahub board` and `ahub task show` there name the origin project and peer. Its own routing offers it as it would a local proposal. The requesting peer has no identity or authority there: it cannot accept, review, approve, assign or cancel. The receiving project's configured conductor may cancel eligible handoffs under the same revision rule as local work (#1175, #2464). In that case the history records the conductor as the actor, and the origin hears `agent-hub task N cancelled` through the follow-back, never the reason. Any other peer keeps the planner's own-work rule.
 
 What comes back: each change is recorded in `ahub board --handoffs`, and an agent that handed the task over also gets one `kind: task` message per change, `agent-hub task 123 accepted`, `in review`, `approved: PR #7 at <sha>`, `declined` or `cancelled` (a handoff you made from the terminal sends you no message: read the list). It carries an event name, a PR number and a full head, never the other project's text. If this project's hub was stopped meanwhile, it asks each running target hub where its open handoffs stand when it starts again; a target that is down then is asked at the next start. From #1203 T2 the origin also asks every 5 minutes, and at once when a target's hub restarts or moves, for every handoff that is not cancelled (an approved one for a week), in requests of 200, so a state change that missed the first notify arrives within one period; an event that arrives out of order is ignored by its sequence, and a reviewer's `changes requested` and a reopen are reported (`agent-hub task 123 changes requested`, `reopened`).
 

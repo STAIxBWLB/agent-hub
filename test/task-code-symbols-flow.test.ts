@@ -12,7 +12,8 @@ import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { realPath } from "../src/hub/project.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
-import type { ReviewBrief } from "../src/hub/review-brief.ts";
+import { LeanReview } from "../src/hub/lean-review.ts";
+import { withCodeSymbols, type ReviewBrief } from "../src/hub/review-brief.ts";
 import { HOST_CODE_SYMBOLS, buildTaskCodeSymbols } from "../src/hub/task-code-symbols.ts";
 const HEAD="a".repeat(40), OTHER="b".repeat(40), BASE="c".repeat(40);
 const cleanup:(()=>void|Promise<void>)[]=[];
@@ -191,4 +192,94 @@ test("symbol overlap projection excludes pii markers even when routing locality 
   expect(f.tasks.isPii(f.board.get(privateId)!)).toBe(false); // Exercise the routing opt-out, not the ordinary privacy branch.
   expect(f.tasks.symbolOverlaps(f.board.get(left.id)!)).toEqual([]);
  }
+});
+
+async function filing(linked: boolean, storedHead: boolean, duringRead?: (board: Board, task: Task) => void, afterPrepare?: (board: Board, task: Task) => void) {
+  const calls: string[] = [], targets: unknown[] = [];
+  const repo = "owner/repo", pr = 42;
+  const packet = brief();
+  delete packet.symbols;
+  const f = await rig({
+    repository: repo,
+    sdlc: { config: () => sdlcConfig({ mode: "advise" }), gh: async args => {
+      calls.push(args.slice(0, 2).join(" "));
+      if (args[0] !== "pr") return { code: 1, stdout: "" };
+      if (args[1] === "list") return { code: 0, stdout: JSON.stringify([{ number: pr, headRefOid: HEAD, headRefName: "feature" }]) };
+      duringRead?.(f.board, task);
+      return { code: 0, stdout: JSON.stringify({ headRefOid: HEAD, baseRefName: "main", baseRefOid: BASE,
+        state: "OPEN", isDraft: true, files: [{ path: "a.ts", changeType: "MODIFIED" }], changedFiles: 1, statusCheckRollup: [] }) };
+    } },
+    prepareReviewBrief: async staged => {
+      const target = f.tasks.reviewTarget(staged);
+      targets.push(target);
+      if (target && target !== "default") await lean.prepare(staged, f.cwd, packet);
+      afterPrepare?.(f.board, staged);
+    },
+    reviewBrief: (current, staged): ReviewBrief => ({
+      ...withCodeSymbols(packet, lean.lookup(current, f.cwd, packet, staged), [], () => true),
+      leanQuality: lean.quality(current, f.cwd, packet),
+    }),
+  });
+  cleanup.push(() => f.tasks.stopCiWatchers());
+  const lean: LeanReview = new LeanReview({
+    get: id => f.board.get(id), observations: new Map(), policy: () => 1,
+    eligible: t => f.tasks.memoryCodeEligible(t), allowed: () => true,
+    facts: {
+      leanIdentity: () => "fixture",
+      changedSymbolsLean: async () => ({ state: "known", provider: "alean", value: [
+        { name: "observed", kind: "fn", path: "a.ts", line: 1, endLine: 2, ambiguous: false, change: "unknown" },
+      ] }),
+      qualityDelta: async () => ({ files: 1, added: 2, removed: 0, unread: 0,
+        quality: { state: "known", engine: "d".repeat(64), regressions: 1, minor: 1, gating: 0 } }),
+    },
+  });
+  const task = storedHead ? f.add() : f.add("codex", HEAD, { commit: undefined });
+  if (linked) f.tasks.recordLifecycle("user", task.id, { repo, pr });
+  expect(f.board.get(task.id)?.sdlc?.pr).toBe(linked ? pr : undefined);
+  const done = () => f.tasks.done("codex", task.id, "submitted", { commit: HEAD });
+  return { ...f, task, done, calls, targets };
+}
+
+for (const [linked, storedHead] of [[false, false], [false, true], [true, true]] as const) {
+  test(`#2545 done prepares the review target with a ${linked ? "stored" : "staged"} PR and ${storedHead ? "stored" : "new"} head`, async () => {
+    const f = await filing(linked, storedHead);
+    const done = await f.done();
+    expect(done.sdlc?.pr).toBe(42);
+    expect(f.calls).toEqual([...(linked ? [] : ["pr list"]), "pr view", "api graphql"]);
+    expect(f.targets).toEqual([{ baseRef: "main", baseHead: BASE }]);
+    expect(f.board.get(done.id)?.codeSymbols).toMatchObject({ head: HEAD, state: "known", symbols: [{ name: "observed" }] });
+    await until(() => f.tasks.briefText(done).includes("quality 1 regression"));
+    expect(f.tasks.briefText(done)).toContain("observed (fn");
+    expect(f.tasks.reviewTarget(done, OTHER)).toBeNull();
+    expect(f.tasks.reviewTarget({ ...done, sdlc: { ...done.sdlc!, pr: 43 } })).toBeNull();
+  });
+}
+
+for (const [change, patch] of Object.entries({
+  task: { state: "proposed" }, owner: { owner: "kimi" }, reviewer: { reviewer: "kimi" },
+  privacy: { signals: ["pii_path"] }, head: { refs: { commit: OTHER } },
+} satisfies Record<string, Partial<Task>>)) {
+  test(`#2545 the staged target is discarded when ${change} changes during readback`, async () => {
+    let changed: Task | undefined;
+    const f = await filing(false, false, (board, task) => {
+      changed = board.update(task.id, "user", "changed during read", patch);
+    });
+    if (change === "owner") await expect(f.done()).rejects.toThrow("only its owner");
+    else await f.done();
+    expect(changed).toMatchObject(patch);
+    expect(f.tasks.reviewTarget({ ...f.task, sdlc: { repo: "owner/repo", pr: 42, stage: "review" } }, HEAD)).toBeNull();
+  });
+}
+
+test("#2545 a refused done cannot expose staged evidence on the unlinked row", async () => {
+  const f = await filing(false, true, undefined, (board, staged) => {
+    board.update(staged.id, "user", "reassigned", { owner: "kimi" });
+  });
+  await expect(f.done()).rejects.toThrow("changed during review admission");
+  const stored = f.board.get(f.task.id)!;
+  expect(stored.sdlc?.pr).toBeUndefined();
+  expect(stored.codeSymbols).toBeUndefined();
+  expect(f.tasks.reviewTarget(stored)).toBeUndefined();
+  expect(f.tasks.briefText(stored)).not.toContain("observed (fn");
+  expect(f.tasks.briefText(stored)).not.toContain("quality 1 regression");
 });

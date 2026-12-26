@@ -108,7 +108,11 @@ export interface UnboundMemoryProfileReceipt {
   skippedRows?: never;
 }
 
+export type MemoryLatchCause = "home-changed" | "profile-changed" | "alias-changed" | "metadata-read" | "metadata-stat" | "store-status";
+type UnavailableObserver = (neutralReason: string, cause: MemoryLatchCause) => void;
+
 export interface MemoryProfileReceipt {
+  latchCause?: MemoryLatchCause;
   profile: BoundProfile["kind"];
   generation?: string;
   state: "ready" | "unavailable";
@@ -358,9 +362,9 @@ export class MemoryProfileBinding {
   private readonly project: string | undefined;
   /** The raw key `project` was resolved from; an alias added later must not leave writes on the old key. */
   private readonly projectKey: string | undefined;
-  private unavailable = false;
+  private latchCause?: MemoryLatchCause;
 
-  constructor(opts: ProfileMemoryOptions = {}, private readonly onUnavailable?: (neutralReason: string) => void, directMemoryDir?: string) {
+  constructor(opts: ProfileMemoryOptions = {}, private readonly onUnavailable?: UnavailableObserver, directMemoryDir?: string) {
     assertLoadedAgentMem();
     this.options = { home: opts.home };
     this.directMemoryDir = directMemoryDir;
@@ -394,16 +398,25 @@ export class MemoryProfileBinding {
   }
 
   assertCurrent(): void {
-    if (this.unavailable) throw new Error(UNAVAILABLE);
+    if (this.latchCause) throw new Error(UNAVAILABLE);
+    let cause: MemoryLatchCause;
     try {
       const currentHome = this.resolvedHome();
-      const current = currentProfile(currentHome, this.project);
-      if (currentHome !== this.home || !sameProfile(current, this.profile)) throw new Error(UNAVAILABLE);
-      if (this.projectKey !== undefined && resolveAlias(currentHome, this.projectKey) !== this.project) throw new Error(UNAVAILABLE);
+      if (currentHome !== this.home) cause = "home-changed";
+      else if (!sameProfile(currentProfile(currentHome, this.project), this.profile)) cause = "profile-changed";
+      else if (this.projectKey !== undefined) {
+        const resolved = resolveAlias(currentHome, this.projectKey);
+        if (resolved === this.project) return;
+        // ponytail: agent-mem returns the raw key on read failure. A concurrent replacement before this
+        // diagnostic read can change only the label. Use a single resolution with read status when exported.
+        if (resolved === this.projectKey) readFileSync(aliasLogPath(currentHome));
+        cause = "alias-changed";
+      } else return;
     } catch {
-      this.invalidate();
-      throw new Error(UNAVAILABLE);
+      cause = "metadata-read";
     }
+    this.invalidate(cause);
+    throw new Error(UNAVAILABLE);
   }
 
   /** Entry fence only; migration requires quiescing and closing all consumers first. */
@@ -412,10 +425,10 @@ export class MemoryProfileBinding {
     return work();
   }
 
-  private invalidate(): void {
-    if (this.unavailable) return;
-    this.unavailable = true;
-    try { this.onUnavailable?.(UNAVAILABLE); } catch { /* Observer failures cannot undo the latch. */ }
+  private invalidate(cause: MemoryLatchCause): void {
+    if (this.latchCause) return;
+    this.latchCause = cause;
+    try { this.onUnavailable?.(UNAVAILABLE, cause); } catch { /* Observer failures cannot undo the latch. */ }
   }
 
   /**
@@ -427,12 +440,12 @@ export class MemoryProfileBinding {
    * latches the binding unavailable and returns `unavailable`, the same fail-closed result the fence gives.
    */
   fenceStamp(): string {
-    if (this.unavailable) return "unavailable";
+    if (this.latchCause) return "unavailable";
     try {
       const anchor = this.homeSignal();
       return [anchor, ...fenceObjects(this.home, this.profile, this.project, this.projectKey).map(path => statStamp(path))].join("|");
     } catch {
-      this.invalidate();
+      this.invalidate("metadata-stat");
       return "unavailable";
     }
   }
@@ -451,10 +464,12 @@ export class MemoryProfileBinding {
       try { this.assertCurrent(); this.verifiedStamp = stamp; } catch { /* Report the latched state without exposing metadata errors. */ }
     }
     let skippedRows = 0;
-    if (opts.skippedRows !== false && !this.unavailable && store) {
-      try { skippedRows = store.bridgeStatus()?.skippedRows ?? 0; } catch { this.invalidate(); }
+    if (opts.skippedRows !== false && !this.latchCause && store) {
+      try { skippedRows = store.bridgeStatus()?.skippedRows ?? 0; } catch { this.invalidate("store-status"); }
     }
-    return receipt(this.profile, this.unavailable ? "unavailable" : "ready", skippedRows);
+    return this.latchCause
+      ? { ...receipt(this.profile, "unavailable", skippedRows), latchCause: this.latchCause }
+      : receipt(this.profile, "ready", skippedRows);
   }
 
   candidateOptions(opts: { home?: string; now?: () => number } = {}): { home?: string; now?: () => number } {
@@ -467,7 +482,7 @@ export class MemoryProfileBinding {
   }
 }
 
-export function openProfileMemory(opts: ProfileMemoryOptions = {}, onUnavailable?: (neutralReason: string) => void): {
+export function openProfileMemory(opts: ProfileMemoryOptions = {}, onUnavailable?: UnavailableObserver): {
   store: MemoryStore; binding: MemoryProfileBinding;
 } {
   const { project, ...storeOptions } = opts;
@@ -508,7 +523,7 @@ export function openProfileMemory(opts: ProfileMemoryOptions = {}, onUnavailable
  * the caller resolves its project from (#240): a sharded store whose home now aliases that key to another project is
  * refused, and a later remap latches the binding unavailable, so a command never runs as B through A's shard.
  */
-export function bindProfileMemory(store: MemoryStore, onUnavailable?: (neutralReason: string) => void, projectKey?: string): {
+export function bindProfileMemory(store: MemoryStore, onUnavailable?: UnavailableObserver, projectKey?: string): {
   store: MemoryStore; binding: MemoryProfileBinding;
 } {
   const sharded = store.profile.shardKey !== undefined;

@@ -52,11 +52,25 @@ export function turnEdits(raw: unknown): TurnEdits | undefined {
 /** Bumped whenever a field changes meaning or goes away; new fields and new types do not bump it. */
 export const EVENTS_SCHEMA = 1;
 
+export type LeanFailure = "launcher" | "version" | "timeout" | "output_limit" | "exit" | "format" | "producer" | "stale" | "busy";
+export type LeanEvidence = { type: "lean_evidence"; task?: number } & (
+  | { query: "symbols"; state: "unknown"; reason: "not_started"; task: number }
+  | { ms: number; bytes: number; version?: string } & (
+    | { query: "symbols" | "quality" | "memory"; state: "unknown"; reason: LeanFailure }
+    | { state: "known"; reason?: never } & (
+      | { query: "symbols"; n: number; complete: boolean }
+      | { query: "quality"; regressions: number; gating: number }
+      | { query: "memory" }
+    )
+  )
+);
+
 /**
  * One line of `events.jsonl`, the machine-readable twin of hub.log (issue #40). Never a message body: envelopes carry
  * ids, routing and sizes, tasks carry ids and states, so the file can be exported without leaking what agents wrote.
  */
 export type HubEvent =
+  | LeanEvidence
   /** Owned reviewer accounting, never a native session/home or model text. Unmatched starts remain unknown after restart. */
   | { type: "reviewer_accounting"; peer: string; attempt: string; outcome: "started" | "complete" | "unknown" }
   /** Bounded identity-only record of a successful person or conductor operation outside task history. */

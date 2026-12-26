@@ -12,7 +12,7 @@ import { terminalText } from "./console-state.ts";
 import { configureJcodeMcp } from "./jcode-mcp.ts";
 import { qwenSessionId } from "../adapters/definitions/qwen-native.ts";
 import { startModeOf } from "../hub/start-mode.ts";
-import { OVERLAY_FILE, parseOverlay, parseRouting, routingText, type Routing, type RoutingOverlay } from "../hub/routing.ts";
+import { isRemotePeerId, OVERLAY_FILE, parseOverlay, parseRouting, routingText, type Routing, type RoutingOverlay } from "../hub/routing.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -56,6 +56,7 @@ import { LIGHT_NATIVE_CLI_ENTRIES } from "../adapters/definitions/native-light-c
 import { refuseMissingFlagValue, refuseMissingProjectSelector, refuseRepeatedProjectSelector } from "./commands/shared-refusals.ts";
 import { hasHookAuditProject, recordCliAudit, recordDelegatedCliAudit, recordPersonOpAudit } from "./identity-audit.ts";
 import { installedVersions } from "./console-versions.ts";
+import { projectNotice } from "./refusal-project.ts";
 import { errorLines, failureExitCode } from "./error-format.ts";
 import { warnLine } from "./warn-line.ts";
 import { asciiMarkers, paint, resolveColor, streamEnv, wrap, type Span } from "./console-state.ts";
@@ -111,6 +112,13 @@ if (argv[0] === "export" && argv.slice(1).some(arg => /^--(?:read-only|format|cu
     cwd: process.cwd(),
   }));
 }
+// Resolve an agent diagnosis only from its own checkout. A selector would enumerate the registry first.
+const ownProfileCheck = argv[0] === "memory" && argv.slice(1).find(arg => arg !== "--json") === "profile-check"
+  && detectCliIdentity(process.env).role !== "console";
+if (ownProfileCheck && isRemotePeerId(process.env.AGENTHUB_PEER_ID))
+  fail("Remote peers cannot inspect a local binding. Run ahub memory profile-check in a local project session.");
+if (ownProfileCheck && globalSelector !== undefined)
+  fail("Agent profile checks cannot select another project. Run ahub memory profile-check from your own project without a selector.");
 let selector = globalSelector;
 // Upgrade accepts its documented command-local selector as well as the leading global form.
 if (argv[0] === "upgrade") {
@@ -145,7 +153,12 @@ try {
       selected = projectContext(canonicalRoot);
     } else selected = projectContext(process.cwd());
   }
-} catch (error) { fail(startupDiagnostic(error)); }
+  if (ownProfileCheck && process.env.AGENTHUB_PROJECT_DIR && realPath(process.env.AGENTHUB_PROJECT_DIR) !== selected.root)
+    fail("Agent project mismatch. Run ahub memory profile-check from the original project.");
+} catch (error) {
+  if (ownProfileCheck) fail("Cannot resolve this agent's project. Run ahub memory profile-check from the original project.");
+  fail(startupDiagnostic(error));
+}
 const cwd = selected.root;
 let peerConfig: ReturnType<typeof readStartupInstanceConfig>;
 const needsProjectDeclarations = cliCommandLabel(given, rest) === "unknown"
@@ -220,18 +233,18 @@ const continuationId = process.env.AGENTHUB_RECOVERY_OPERATION;
 let recoveryLauncher = false, recoveryRunnerContinuation = false;
 let recoveryLauncherCurrent: (() => void) | undefined;
 if (continuationPeer !== undefined) {
-  if (caller.role !== "tools" || caller.peer !== continuationPeer || !continuationId || !operationIdPattern.test(continuationId) || liveTest) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal");
+  if (caller.role !== "tools" || caller.peer !== continuationPeer || !continuationId || !operationIdPattern.test(continuationId) || liveTest) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: continuation-caller]");
   let operation: RecoveryOperation;
   try { operation = readOperation<RecoveryOperation>(continuationId); }
-  catch { fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal"); }
-  if (!operation || operation.id !== continuationId || typeof operation.sourceRoot !== "string") fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal");
+  catch { fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-read]"); }
+  if (!operation || operation.id !== continuationId || typeof operation.sourceRoot !== "string") fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-id]");
   if (cmd === "recovery-run" && args.length === 1 && args[0] === continuationId) {
     await authorizeConductorOperation(operation, continuationPeer);
-    if (realPath(operation.sourceRoot) !== realPath(resolve(import.meta.dir, "../.."))) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal");
+    if (realPath(operation.sourceRoot) !== realPath(resolve(import.meta.dir, "../.."))) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: source-root]");
     recoveryRunnerContinuation = true; commandAccess = "conductor";
   } else if (process.env.AGENTHUB_RECOVERY_CONTINUATION === continuationId) {
     await authorizeConductorLaunch(operation, continuationPeer, cwd, resolve(import.meta.dir, "../.."), cmd, args); recoveryLauncher = true; recoveryLauncherCurrent = () => assertConductorOperationLocal(operation, continuationPeer);
-  } else fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal");
+  } else fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: continuation-id]");
 }
 const conductorPeer = !liveTest && caller.role === "tools" && (recoveryRunnerContinuation || ["restart", "upgrade", "recovery"].includes(cmd) && commandAccess === "conductor") ? caller.peer : undefined;
 // Agent-authored content keeps its peer. Operational starts/holds may borrow console authority for live verification.
@@ -254,6 +267,12 @@ function audit(outcome: "run" | "refused" | "invalid"): void {
 if (identity.role === "invalid") { audit("invalid"); fail(`${identity.reason}; use ahub console or a terminal with no agent markers`); }
 if (delegationRefused && cmd === "answer" && args.includes("--instructed")) { audit("refused"); fail(`${LIVE_TEST_PERSON_REFUSAL}; the person can answer with ahub console`); }
 if (delegationRefused) { audit("refused"); fail(LIVE_TEST_PERSON_REFUSAL); }
+const restartRoute = isCompiledCli && cmd === "restart"
+  ? (await import("./upgrade-coordinator.ts")).compiledRestartRoute(cwd, identity.role, liveTest, args) : undefined;
+if (restartRoute && restartRoute !== "delegate") {
+  audit("refused");
+  fail(`ahub restart refused. ${restartRoute}`, true);
+}
 if (identity.role === "tools" && commandAccess === "console") { audit("refused"); fail(peerCommandRefusal(identity.peer, commandLabel, process.env, peerPreviewAlternative(cmd, args))); }
 // Recovery keeps its authoritative delegation audit in the operation receipt, independent of an old source drain.
 // With no daemon manifest, local bootstrap commands have no consumer to negotiate with; use the compatible outcome.
@@ -562,10 +581,10 @@ async function upJsonDocument(check: unknown): Promise<void> {
  * `->` when the locale is not UTF-8); a caller passes it only where the fix is known, and a daemon refusal is passed through without one.
  * A usage error exits 2, any other failure 1; a usage error is one whose text starts with `usage:` (the form every call site already uses) or names an unknown command.
  */
-function fail(message: string, refusalAudited=false, authorityRefused?:boolean, next?: string): never {
+function fail(message: string, refusalAudited=false, authorityRefused?:boolean, next?: string, notice = ""): never {
   if(operationalAuditReady && authorityRefused!==false){if(refusalAudited)operationalRefusalRecorded=true;if(!operationalRefusalRecorded)audit("refused");}
-  if (jsonBlockers) console.error(errorLines(`blocker: ${terminalText(message)}`, undefined, false, false).join("\n"));
-  else console.error(errorLines(message, next, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n"));
+  if (jsonBlockers) console.error(errorLines(`blocker: ${terminalText(message)}`, undefined, false, false).join("\n") + notice);
+  else console.error(errorLines(message, next, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n") + notice);
   process.exit(failureExitCode(message));
 }
 function operationalIncomplete(result: {complete?:boolean;incompleteReason?:unknown;truncated?:boolean}, history: "log"|"event"): void {
@@ -592,7 +611,7 @@ function stepFailed(op: string, error: string, how: "refused" | "upgrade" | "los
     // refusal:by-design operator-knowledge: the read depends on the selected project and on the caller's own command access.
     fail(`${error}; the step may already be recorded: read ${record} before any retry and retry only if the step is absent${person ? "" : ", or ask the person if you cannot read it"}`);
   // refusal:by-design operator-knowledge: the read depends on the selected project and on the caller's own command access.
-  fail(`${error}; see where ${record} stands before any retry`);
+  fail(`${error}; see where ${record} stands before any retry`, false, undefined, undefined, selector ? projectNotice(invokedFrom, cwd) : "");
 }
 
 async function taskOp(op: string, a: Record<string, unknown>, throwOnError = false, connection?: ControlClient, timeoutMs?: number): Promise<string> {
@@ -624,8 +643,12 @@ async function taskOp(op: string, a: Record<string, unknown>, throwOnError = fal
       if(operationalAuditReady ? res.authorityRefused!==false : res.authorityRefused===true)audit("refused"); // a domain error is not a refusal (#1547)
       // #711: an agent shell refused something only the person may do is told why it counts as an agent. The refusal and the authority stay as they were.
       const cause = agentShellCause(identity, String(res.error));
-      if (cause) console.error(errorLines(`${res.error}\n${cause}`, undefined, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n")), process.exit(1);
-      fail(res.error,res.refusalAudited===true,res.authorityRefused);
+      const notice = selector ? projectNotice(invokedFrom, cwd) : "";
+      if (cause) {
+        console.error(errorLines(`${res.error}\n${cause}`, undefined, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n") + notice);
+        process.exit(1);
+      }
+      fail(res.error, res.refusalAudited === true, res.authorityRefused, undefined, notice);
     }
     return res.text;
   } finally { if (!connection) hub.close(); }
@@ -847,7 +870,7 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   if (isCompiledCli) {
     if (kind === "restart" && liveTest) fail("compiled restart does not support live-test delegation; run ahub restart with the npm CLI");
     const { delegateUpgrade, packageRestart } = await import("./upgrade-coordinator.ts");
-    if (kind === "upgrade" || (caller.role === "console" && packageRestart(cwd))) {
+    if (kind === "upgrade" || (caller.role === "console" && packageRestart(cwd)) || (restartRoute === "delegate" && commandAccess === "allowed")) {
       try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2), invokedFrom)); }
       catch (error) {
         const { shellQuote } = await import("../primitives.ts");

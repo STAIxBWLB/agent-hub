@@ -100,12 +100,18 @@ test("the local parsers name only what a title says, and read nothing", () => {
 test("a groom on a 400-task board links within its bound before any slow read, and later calls finish the rest", async () => {
   const { tasks, board } = rig("advise");
   const ids = Array.from({ length: 400 }, (_, i) => board.propose("claude", { title: `Fix #${1000 + i}: filler`, class: "implement" }).id);
-  const started = performance.now();
-  await tasks.groomingDigest("claude");
-  expect(performance.now() - started).toBeLessThan(15_000);
-  const linkedAfterOne = ids.filter(id => board.get(id)!.sdlc?.issue).length;
-  expect(linkedAfterOne).toBe(32);
-  for (let i = 0; i < 12; i++) await tasks.groomingDigest("claude");
+  // Exercise the link limit independently of the time budget tested below.
+  const original = performance.now;
+  const realNow = original.bind(performance);
+  performance.now = () => 0;
+  try {
+    const started = realNow();
+    await tasks.groomingDigest("claude");
+    expect(realNow() - started).toBeLessThan(15_000);
+    const linkedAfterOne = ids.filter(id => board.get(id)!.sdlc?.issue).length;
+    expect(linkedAfterOne).toBe(32);
+    for (let i = 0; i < 12; i++) await tasks.groomingDigest("claude");
+  } finally { performance.now = original; }
   expect(ids.every(id => board.get(id)!.sdlc?.issue === 1000 + ids.indexOf(id))).toBe(true);
 });
 

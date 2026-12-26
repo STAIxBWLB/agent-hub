@@ -1,5 +1,5 @@
 // #1830 S4e-3: the cross-project handoff methods. Tasks owns the board writes and supplies the host operations.
-import { taskHasStarted, taskHasWorkEvidence, type Board, type Task, type TaskPlan, type TaskRefs } from "./board.ts";
+import { type Board, type Task, type TaskPlan, type TaskRefs } from "./board.ts";
 import { HUB, newEnvelope, sanitize, USER, type PeerId } from "./envelope.ts";
 import { HANDOFF_EVENTS, HANDOFF_KEY, HandoffRefusal, duplicateIssueTasks, duplicateRefusalText, followBackLine, handoffEventFor, handoffRequestDigest, parseHandoff, type HandoffEvent } from "./handoff.ts";
 import type { PiiVerdict } from "./inference.ts";
@@ -8,7 +8,6 @@ import type { TasksDeps } from "./tasks-types.ts";
 
 interface HandoffHost {
   assignOwner: (task: Task, by: PeerId, opts: Record<string, never>) => Promise<Task>;
-  configuredManualConductor: (by: PeerId) => boolean;
   readonly isPii: (task: Pick<Task, "signals">) => boolean;
   linkOnWrite: (task: Task) => Task;
   publicTitle: (task: Task) => string;
@@ -194,15 +193,5 @@ export class HandoffDomain {
       catch { /* a row we hold no handoff for is not ours */ }
     }
     return changed;
-  }
-
-  /**
-   * #1175: the receiving project's configured conductor may cancel a task another project handed it, while nobody has accepted it and it has no execution evidence (the same bar as the
-   * planner's own-work rule, `taskHasStarted` and `taskHasWorkEvidence`). It is re-asked inside both validations of `cancel`, so authority that ended during the privacy screen writes
-   * nothing. The origin hears the cancel through the existing follow-back, which reads the history entry and carries no text.
-   */
-  conductorHandoffCancel(by: PeerId, task: Task): boolean {
-    return this.host.configuredManualConductor(by) && this.d.bus.isRostered(by) && this.d.board.handoffOrigin(task.id) !== undefined && ["proposed", "backlog"].includes(task.state)
-      && !taskHasStarted(task) && !taskHasWorkEvidence(task) && !this.host.isPii(task);
   }
 }

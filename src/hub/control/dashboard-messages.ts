@@ -1,6 +1,7 @@
 // #1830 S2d: moved onMessage bodies and their private helpers. The daemon owns all state.
 import { isAcpPeer } from "../../adapters/acp.ts";
 import { isWsPeer } from "../../adapters/channel-peer.ts";
+import { isRemotePeerId } from "../routing.ts";
 import { conductorPeer } from "../conductor.ts";
 import { OPERATIONAL_PERSON_GUIDANCE, OperationalAuthorityError, operationalRosterSetting, operationalSetting } from "../operational-authority.ts";
 import { loadSdlc } from "../sdlc.ts";
@@ -104,6 +105,12 @@ export function uiMessage(scope: DaemonScope, m: ControlMessage): void {
 
 export function statusMessage(scope: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
+  // Only the daemon can attest the requesting turn. Old status responders omit this acknowledgement.
+  if (msg.profileCheck === true && c.role === "tools") {
+    if (!c.peer || isRemotePeerId(c.peer) || scope.contextPii(c.peer))
+      return void reply({ t: "status", ok: false, profileCheck: "refused" });
+    return void reply({ t: "status", profileCheck: "public", status: { memoryProfile: scope.status(false).memoryProfile } });
+  }
   const sendStatus = (fields: SpecsStatusFields = {}) => {
     const current = scope.status(c.role === "console", false, true, c.role === "console" || (c.role === "tools" || c.role === "peer") && c.peer === conductorPeer(scope.config.roles), c.role === "console");
     if (c.role === "console" && msg.companion === true) for (const [id, row] of Object.entries(current.peers)) {

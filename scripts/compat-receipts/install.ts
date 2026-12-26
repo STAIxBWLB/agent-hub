@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { realPath } from "../../src/hub/project.ts";
 import { COMPAT } from "../../src/adapters/compat.ts";
-import { fetchExactNpmArtifact, parseArtifactMetadata as parseMetadata, PublicArtifactError, publicArtifactBytes as bytes, publicArtifactJson as json, publicURL } from "../../src/npm-artifact.ts";
-import { ReceiptError, type ReceiptContext, type ManifestEntry, type InstalledArtifact, type ReceiptFetch } from "./types.ts";
+import { fetchExactNpmArtifact, parseArtifactMetadata as parseMetadata, PublicArtifactError, publicArtifactBytes as bytes, publicURL } from "../../src/npm-artifact.ts";
+import { ReceiptError, type Diagnostic, type ReceiptContext, type ManifestEntry, type InstalledArtifact, type ReceiptFetch } from "./types.ts";
 
 function inside(root: string, target: string): boolean {
   const rel = relative(root, target);
@@ -27,7 +28,7 @@ async function run(context: ReceiptContext, signal: AbortSignal, argv: string[],
   // Runner lifetime containment is tracked by the controller, independently of artifact bytes.
   // A command can confirm its owned group stopped without proving all possible descendants.
   if (result.timedOut || signal.aborted) throw new ReceiptError("timeout");
-  if (result.exitCode !== 0) throw new ReceiptError(failure);
+  if (result.exitCode !== 0) throw failure === "integrity" ? integrityFailure("extraction") : new ReceiptError(failure);
 }
 async function privateCommand(prefix: string, candidate: string): Promise<string> {
   const command = realPath(candidate);
@@ -62,16 +63,56 @@ async function npmArtifact(context: ReceiptContext, entry: ManifestEntry, fetche
   if (command !== realPath(resolve(packageRoot, bin))) throw new ReceiptError("integrity");
   return { method: entry.install.method, integrity, packageRoot, command: [command] };
 }
+function integrityFailure(errorClass: Diagnostic["errorClass"]): ReceiptError {
+  return new ReceiptError("integrity", { phase: "install", errorClass });
+}
+
+// Share one install deadline across metadata, archive and checksum. Keep the
+// redirect allowlist and streaming limits in publicArtifactBytes on every try.
+const MAX_RELEASE_ATTEMPTS = 3;
+const RETRY_STEP_MS = 100;
+const MAX_RETRY_SECONDS = 2;
+async function releaseBytes(fetcher: ReceiptFetch, url: string, signal: AbortSignal, cap: number, accept?: "application/json"): Promise<Buffer> {
+  for (let attempt = 1; ; attempt++) {
+    if (signal.aborted) throw new ReceiptError("timeout");
+    let wait: number | undefined = attempt * RETRY_STEP_MS;
+    const checked: ReceiptFetch = async (...args) => {
+      const response = await fetcher(...args);
+      const { status, headers } = response;
+      if (status < 400) return response;
+      const after = headers.get("retry-after");
+      const limited = status === 429 || (status === 403 && (after !== null || headers.get("x-ratelimit-remaining") === "0"));
+      if (limited || (status >= 500 && after !== null)) {
+        wait = after !== null && /^\d+$/.test(after) && Number(after) <= MAX_RETRY_SECONDS ? Number(after) * 1000 : undefined;
+      } else if (status < 500) wait = undefined;
+      await response.body?.cancel().catch(() => {});
+      throw new ReceiptError("install-unavailable", { phase: "install", errorClass: limited ? "rate-limit" : status >= 500 ? "http-5xx" : "http-4xx" });
+    };
+    try { return await bytes(checked, url, signal, cap, accept); }
+    catch (error) {
+      if (signal.aborted) throw new ReceiptError("timeout");
+      if (error instanceof PublicArtifactError) throw error;
+      if (error instanceof ReceiptError && error.diagnostic?.errorClass !== "http-5xx" && error.diagnostic?.errorClass !== "rate-limit") throw error;
+      if (attempt >= MAX_RELEASE_ATTEMPTS || wait === undefined) {
+        throw error instanceof ReceiptError ? error : new ReceiptError("install-unavailable", { phase: "install", errorClass: "network" });
+      }
+      await delay(wait, undefined, { signal });
+    }
+  }
+}
 async function releaseArtifact(context: ReceiptContext, entry: ManifestEntry, fetcher: ReceiptFetch, signal: AbortSignal): Promise<InstalledArtifact> {
   const { repository, tagTemplate, asset, checksumAsset } = entry.install;
   if (!repository || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !tagTemplate?.includes("{version}") || !asset || !checksumAsset || basename(asset) !== asset || basename(checksumAsset) !== checksumAsset) throw new ReceiptError("input");
   const cli = entry.install.executable ?? COMPAT[context.id].probe[0]!;
   if (typeof cli !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(cli)) throw new ReceiptError("input");
   const tag = tagTemplate.replace("{version}", context.version);
-  const release = await json<ReleaseMetadata>(fetcher, `https://api.github.com/repos/${repository}/releases/tags/${encodeURIComponent(tag)}`, signal, context.limits.outputBytes);
+  const url = `https://api.github.com/repos/${repository}/releases/tags/${encodeURIComponent(tag)}`;
+  const metadata = await releaseBytes(fetcher, url, signal, context.limits.outputBytes, "application/json");
+  const release = parseMetadata<ReleaseMetadata>(metadata.toString("utf8"));
   if (release.tag_name !== tag || !Array.isArray(release.assets) || release.assets.some(item => !item || typeof item !== "object")) throw new ReceiptError("integrity");
   const select = (name: string) => {
     const matches = release.assets.filter((item: ReleaseAsset) => item.name === name);
+    if (!matches.length) throw integrityFailure("missing-asset");
     if (matches.length !== 1) throw new ReceiptError("integrity");
     return matches[0]!;
   };
@@ -79,17 +120,17 @@ async function releaseArtifact(context: ReceiptContext, entry: ManifestEntry, fe
   const download = async (item: ReleaseAsset, cap: number) => {
     const url = publicURL(item.url, ["api.github.com"]);
     // Follow public asset redirects only through the closed HTTPS host set.
-    return bytes(fetcher, url, signal, cap);
+    return releaseBytes(fetcher, url, signal, cap);
   };
   const data = await download(target, context.limits.artifactBytes);
   const hash = createHash("sha256").update(data).digest("hex");
-  if (target.digest !== `sha256:${hash}`) throw new ReceiptError("integrity");
+  if (target.digest !== `sha256:${hash}`) throw integrityFailure("digest-mismatch");
   const lines = (await download(checksum, context.limits.outputBytes)).toString("utf8").trim().split(/\r?\n/);
   const matches = lines.filter(line => {
     const parsed = /^([a-fA-F0-9]{64})(?:\s+\*?(.+))?$/.exec(line.trim());
     return parsed && parsed[1]!.toLowerCase() === hash && (parsed[2] === asset || (lines.length === 1 && !parsed[2]));
   });
-  if (matches.length !== 1) throw new ReceiptError("integrity");
+  if (matches.length !== 1) throw integrityFailure("checksum-mismatch");
   const archive = join(context.root, "verified-release.tar.gz");
   await writeFile(archive, data, { flag: "wx", mode: 0o600 });
   await mkdir(context.prefix, { recursive: true, mode: 0o700 });
@@ -105,7 +146,7 @@ async function releaseArtifact(context: ReceiptContext, entry: ManifestEntry, fe
     }
   };
   await walk(context.prefix);
-  if (candidates.length !== 1) throw new ReceiptError("integrity");
+  if (candidates.length !== 1) throw integrityFailure("extraction");
   return { method: entry.install.method, integrity: `sha256:${hash}`, packageRoot: context.prefix, command: [await privateCommand(context.prefix, candidates[0]!)] };
 }
 
