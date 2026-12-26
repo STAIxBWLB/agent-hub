@@ -71,8 +71,13 @@ before any close. The ordinary busy checks, waits and session rules apply.
 The coordinator checks the grant before each create. The replacement retains
 the proof verified at startup. During `restored` it requires the current
 same-project grant, the initiating peer, the recorded session and the sealed
-roster for console `start` and `terminal_launch`. The snapshot and plan
-supply launch values. The pane receives no grant. Agent markers still cause
+roster for console `start` and `terminal_launch`. At each request the daemon
+rereads the running operation, verifies the plan fingerprint and matches the
+initial audit entry against the sealed actor. The project must identify this
+replacement and be at `started` for native restore or `peers-restored` for
+Claude restore, before release. The audit entry alone grants no authority.
+Leaving `restored` drops the startup proof. The snapshot and plan supply
+launch values. The pane receives no grant. Agent markers still cause
 refusal. An uncertain create stays pending without a duplicate. A mismatch
 or exited launcher uses the usual blockers and `recovery resume` or `abort`
 where allowed.

@@ -23,13 +23,13 @@ import { writeRestartSnapshot } from "../src/hub/restart.ts";
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const undo of cleanup.splice(0).reverse()) undo(); });
 
-function fixture(kind: "conductor" | "legacy" | "unlisted" | "person" = "conductor") {
+function fixture(kind: "conductor" | "legacy" | "unlisted" | "person" = "conductor", peer = "codex") {
   const root = realPath(mkdtempSync(join(tmpdir(), "terminal-recovery-"))), stateDir = join(root, ".agenthub/state");
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const projectId = "synthetic", project = { id: projectId, root, stateDir };
   const operationId = crypto.randomUUID(), instanceId = crypto.randomUUID(), sourceInstanceId = crypto.randomUUID();
-  const actor = "jcode", peer = "codex", sessionId = "saved-thread";
+  const actor = "jcode", sessionId = "saved-thread";
   const configFile = join(root, ".agenthub/config.local.json");
   writeFileSync(configFile, JSON.stringify({ roster: { jcode: true }, roles: { jcode: ["conductor"] }, memory: { native: false } }));
   new Board(join(stateDir, "hub.db")).close();
@@ -42,11 +42,11 @@ function fixture(kind: "conductor" | "legacy" | "unlisted" | "person" = "conduct
   }
   const inputs = readRecoveryPolicyInputs(root), config = loadConfig(root, inputs.layers);
   const targetRoot = realPath(resolve(import.meta.dir, "..")), targetDigest = "e".repeat(64);
-  const saved = { id: peer, state: "idle" as const, threadId: sessionId, queueIds: [], launch: { mode: "tui", model: "recorded" } };
+  const saved = { id: peer, state: "idle" as const, ...(peer === "claude" ? { sessionId } : { threadId: sessionId }), queueIds: [], launch: { mode: "tui", model: "recorded" } };
   const restored = { schemaVersion: 1 as const, projectRoot: root, projectId, operationId, sourceInstanceId, committedAt: Date.now(),
     peers: [saved], manualPaused: [], bus: new Bus({ batchMs: 0 }).snapshot() };
   writeRestartSnapshot(stateDir, restored);
-  const terminal = { peer, sessionId, projectRoot: root, handle: "old", worktreeId: "tree", incarnationId: "old-pane", launch: { env: { CODEX_HOME: join(root, "profile") } } };
+  const terminal = { peer, sessionId, projectRoot: root, handle: "old", worktreeId: "tree", incarnationId: "old-pane", launch: { env: peer === "claude" ? { CLAUDE_CONFIG_DIR: join(root, "profile") } : { CODEX_HOME: join(root, "profile") } } };
   const body = { schema: 1, kind: "restart", sourceRoot: targetRoot, sourceDigest: targetDigest,
     ...(kind === "legacy" ? {} : { scope: { projectRoot: root } }),
     projects: [{ project, source: { instanceId: sourceInstanceId, peers: [saved] }, terminals: kind === "legacy" || kind === "unlisted" ? [] : [terminal], blockers: [] }], blockers: [] } as unknown as Omit<UpgradePlan, "fingerprint">;
@@ -54,7 +54,7 @@ function fixture(kind: "conductor" | "legacy" | "unlisted" | "person" = "conduct
   const operation = { id: operationId, schema: kind === "legacy" ? 1 : 3, plan, targetRoot, targetDigest, targetFeatures: DAEMON_FEATURES,
     phase: "running", step: "restore:" + projectId,
     delegatedAudits: [{ peer: actor, command: plan.kind, operationId, at: Date.now() }],
-    projects: [{ id: projectId, phase: "started", instanceId, terminals: { "restored:codex": { state: "pending" } } }] };
+    projects: [{ id: projectId, phase: "started", instanceId, terminals: { ["restored:" + peer]: { state: "pending" } } }] };
   if (kind !== "person") {
     issueConductorRecoveryAuthority(stateDir, { schema: 1, operationId, peer: actor, kind: "restart", projectId,
       projectRoot: root, stateDir, sourceInstanceId, targetRoot, targetDigest, planFingerprint: plan.fingerprint,
@@ -269,4 +269,16 @@ test("#2531 recovery resume and abort refuse a named operation belonging to a di
     expect(result.exitCode).toBe(1);
     expect(result.stderr.toString()).toContain("[cause: project-scope]");
   }
+});
+
+test("#2531 a managed Claude session waits for the channel restore step", async () => {
+  const f = fixture("conductor", "claude");
+  await refusedAtBoth(f, "restore-phase");
+  f.operation.projects[0]!.phase = "peers-restored";
+  f.operation.step = "restore-claude:" + f.project.id;
+  f.save();
+  expect((await f.call(false)).ok).toBe(true);
+  expect((await f.call(true)).ok).toBe(true);
+  expect(f.starts).toEqual([{ mode: "tui", model: "recorded", sessionId: "saved-thread" }]);
+  expect(f.registered).toHaveLength(1);
 });

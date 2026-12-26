@@ -57,7 +57,7 @@ export function terminalLaunchMessage(scope: DaemonScope, m: ControlMessage): vo
   const row = terminalLaunchCandidate(msg.launch, scope.opts.cwd, scope.opts.stateDir, scope.instanceId);
   if (!row || !scope.membershipAllowed(row.peer) || !scope.definitionOf(row.peer)?.session.launchRecord || scope.recoveryActive() && !scope.recoveryPeerAllowed(row.peer)) return void reply({ ok: false, error: "terminal launch identity unavailable" });
   try {
-    const restore = conductorTerminalRestore(scope, msg.operationId, row.peer);
+    const restore = conductorTerminalRestore(scope, msg.operationId, row.peer, c.peer);
     if (restore && (row.env.CODEX_HOME !== restore.env.CODEX_HOME || row.env.CLAUDE_CONFIG_DIR !== restore.env.CLAUDE_CONFIG_DIR))
       throw new RecoveryAuthorityError("restore-binding");
   } catch (error) { return void reply(recoveryDenial(error)); }
@@ -110,7 +110,7 @@ export function startMessage(scope: DaemonScope, m: ControlMessage): void {
   if (scope.recoveryActive() && !scope.recoveryPeerAllowed(String(msg.peer))) return void reply({ t: "started", ok: false, error: "peer is not part of the recovery roster" });
   let start: ReturnType<typeof scope.startPeer>;
   try {
-    const restore = conductorTerminalRestore(scope, msg.operationId, String(msg.peer));
+    const restore = conductorTerminalRestore(scope, msg.operationId, String(msg.peer), c.peer);
     start = restore
       ? scope.startPeer(String(msg.peer), restore.args, undefined, restore.current).catch(error => recoveryDenial(error, "restore-peer"))
       : scope.startPeer(String(msg.peer), msg.args ?? {}, msg.args?.replaceSession === true ? scope.piReplacementAuthority : undefined);

@@ -3985,7 +3985,10 @@ export async function startDaemon(opts: DaemonOptions) {
     get recordOwners() { return recordOwners; },
     get recoveryActive() { return recoveryActive; },
     get recoveryPhase() { return recoveryPhase; },
-    set recoveryPhase(value) { recoveryPhase = value; },
+    set recoveryPhase(value) {
+      if (conductorRestore && value !== "restored") delete conductorRestore.proof;
+      recoveryPhase = value;
+    },
     get refreshRunner() { return refreshRunner; },
     get releaseAuthorizations() { return releaseAuthorizations; },
     get reloadConfig() { return reloadConfig; },
