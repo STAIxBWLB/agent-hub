@@ -265,7 +265,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/learn-output.ts:renderLearnChange | CLI | Direct | Report | 70 |
 | src/cli/output.ts:renderRuntimeModels | CLI | - | Inline / indirect | 0 |
 | src/cli/output.ts:renderRoster | CLI | - | Inline / indirect | 0 |
-| src/cli/output.ts:renderRoles | CLI | - | Inline / indirect | 72 |
+| src/cli/output.ts:renderRoles | CLI | - | Inline / indirect | 76 |
 | src/cli/output.ts:renderStatus | CLI | Direct | LayoutReport | 60 |
 | src/cli/output.ts:renderStatusDefault | CLI | Direct | LayoutReport, heading | 65 |
 | src/cli/output.ts:renderBacklog | CLI | - | table | 52 |

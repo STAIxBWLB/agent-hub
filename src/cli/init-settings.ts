@@ -10,7 +10,7 @@ import { objectSpan, skip, type ObjectSpan } from "./json-text-spans.ts";
 import { checkStartAgents, START_AGENTS_ALLOWED } from "../hub/start-agents.ts";
 import { editSdlcText } from "../hub/config-edit.ts";
 import { ADAPTERS } from "../adapters/registry.ts";
-import { ROLE_ALLOWED, ROLE_FLAGS, ROLE_KEYS, parseRoleFlag, planRoles, roleKeyOf, type RoleFlag } from "./init-roles.ts";
+import { ROLE_ALLOWED, ROLE_FLAGS, ROLE_KEYS, checkMergedRoles, parseRoleFlag, planRoles, roleKeyOf, type RoleFlag } from "./init-roles.ts";
 import { isRecord as isObject } from "../primitives.ts";
 
 export type InitSettingFile = "config.json" | "config.local.json" | "sdlc.toml";
@@ -239,6 +239,7 @@ export function planInitSettings(request: InitSettingsRequest, texts: InitSettin
       rows.push({ key: `roles.${change.peer}`, file: "config.json", from: change.from, to: change.to });
     }
     if (changes.length) next["config.json"] = current["config.json"]!;
+    checkMergedRoles(request.values, parsed("config.json"), parsed("config.local.json"));
   }
   return { rows, next };
 }
