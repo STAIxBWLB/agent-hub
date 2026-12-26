@@ -819,8 +819,6 @@
   "src/local/web-fetch.ts:port:inline:port=443#0",
   "src/memory/brief.ts:<anonymous>:inline:maximum < 1=1#0",
   "src/models/relay.ts:RELAY_TERMINAL_HISTORY_LIMIT:constant:RELAY_TERMINAL_HISTORY_LIMIT=1000#0",
-  "src/models/relay.ts:failed:inline:this.now() - entry.countedAt > 2 * this.policy.capMs=2 * this.policy.capMs#0",
-  "src/models/relay.ts:ms:inline:2 ** (entry.failures - this.policy.failures)=2#0",
   "src/pi/extension.ts:poll:inline:[...command.title].length > 80=80#0",
   "src/rooms/application.ts:INVOCATION_ARGS_MAX:constant:INVOCATION_ARGS_MAX=4096#0",
   "src/rooms/application.ts:INVOCATION_RESULT_MAX:constant:INVOCATION_RESULT_MAX=8192#0",

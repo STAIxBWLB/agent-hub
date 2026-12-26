@@ -346,6 +346,7 @@ Use `ahub export --format jsonl --read-only` to export the current project's eve
 | Read | For |
 | --- | --- |
 | [Quickstart](docs/quickstart.md) | install, the first session, a working day, upgrade notes |
+| [Managed model routes](docs/operations.md#follow-dot-serving-decisions-2552) | Preview pins offline and opt in to following adopted dot combos and gateway changes without restarting the relay |
 | [Operations guide](docs/operations.md) | console, task flow, Pi and models, dashboard, projects, upgrade and recovery |
 | [Jcode MCP isolation check](docs/operations.md) | `ahub doctor`, the roster preflight and the `ahub init` preview list every extra MCP server a hub-owned Jcode would load, with its source file (search the operations guide for "Isolation check") |
 | [Hub memory](docs/memory.md) | how memory is stored, shared and recalled |

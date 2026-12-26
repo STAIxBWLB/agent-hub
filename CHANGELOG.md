@@ -8,6 +8,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
 
+- Opt in to following dot's adopted model combos and gateway changes while the hub runs. Preview project pins and selected profiles offline with `ahub doctor --preview-managed-routes` (Refs #2552).
+
 - The compiled Suite CLI recognizes Claude hooks installed by its verified npm setup. Doctor names missing, stale or duplicate instruction hooks and gives a repair command for the affected home (Refs #2566).
 
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).

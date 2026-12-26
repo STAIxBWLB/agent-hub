@@ -60,6 +60,12 @@ function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, 
 export async function run(context: CommandContext) {
     const { args, cliDir, connect, cwd, doctorSetsExit, healthy, identity, inspectDoctorRouting, orphanDoctor, outputOptions, printOutput, readMemorySetup, stateDir } = context;
     const fail: CommandContext["fail"] = context.fail;
+    if (args.includes("--preview-managed-routes")) {
+      const [action, ...roots] = context.outputArguments();
+      if (action !== "--preview-managed-routes") fail("usage: ahub doctor --preview-managed-routes <project-dir>... [--json]");
+      const { managedRoutesPreview } = await import("../managed-routes.ts");
+      return managedRoutesPreview(roots, context);
+    }
     if (args[0] === "--remove-gateway-pin") {
       const roots = args.slice(1);
       if (identity.role !== "console" || !roots.length || roots.some(dir => !dir || dir.startsWith("-")))
@@ -165,6 +171,7 @@ export async function run(context: CommandContext) {
         const hub = await connect();
         try {
           const { status } = await hub.request({ t: "status" });
+          if (status.serving) row(undefined, "daemon serving", JSON.stringify(status.serving));
           daemonVersion = status.version; // Authenticated reply, never the unauthenticated disk manifest.
           const pending = Object.values(status.peers as Record<string, PeerRow>).reduce((n, peer) => n + (peer.needsReview ?? 0), 0);
           row(!status.deliveryError && pending === 0, "delivery recovery", status.deliveryError ?? (pending ? `${pending} deliveries need review; run ahub queue list` : "journal healthy; no deliveries need review"));
@@ -266,7 +273,8 @@ export async function run(context: CommandContext) {
       const gateway = await omni.base();
       const status = omni.gatewayStatus(true);
       const configuredGateway = status.urls.length > 0;
-      const keyPresent = !!omni.apiKey();
+      const keyPresent = omni.managed ? !!gateway : !!omni.apiKey();
+      if (omni.managed) row(!!gateway, "dot serving", JSON.stringify(omni.managedStatus()));
       let inventoryFailure = omni.probeFailure()?.message;
       let inventory: string[] | undefined;
       if (gateway && routing && keyPresent) {
@@ -281,7 +289,7 @@ export async function run(context: CommandContext) {
       if (status.warning) row(undefined, "machine gateway", status.warning);
       if (status.pinned) row(undefined, "machine gateway",
         `project pin overrides the machine gateway; remove it with ahub doctor --remove-gateway-pin ${shellQuote(cwd)}`);
-      row(keyPresent, "omniroute key", keyPresent ? "present" : "missing: set OMNIROUTE_API_KEY or omniroute.api_key_file in .agenthub/config.local.json");
+      row(keyPresent, "omniroute key", keyPresent ? "present" : omni.managed ? "unconfirmed. Check the serving grant, adoption and gateway key file" : "missing: set OMNIROUTE_API_KEY or omniroute.api_key_file in .agenthub/config.local.json");
       if (!routing) {
         row(undefined, "routing models", "routing could not be read");
       } else if (inventory) {
