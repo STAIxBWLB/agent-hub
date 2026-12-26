@@ -266,8 +266,10 @@ function audit(outcome: "run" | "refused" | "invalid"): void {
   }
 }
 if (identity.role === "invalid") { audit("invalid"); fail(`${identity.reason}; use ahub console or a terminal with no agent markers`); }
-if (liveTest && caller.role === "tools" && commandAccess === "conductor" && (cmd === "restart" || cmd === "upgrade"))
-  fail(new (await import("../hub/recovery-refusal.ts")).RecoveryAuthorityError("caller-authority").message);
+if (liveTest && caller.role === "tools" && commandAccess === "conductor" && (cmd === "restart" || cmd === "upgrade")) {
+  audit("refused");
+  fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: caller-authority]");
+}
 if (delegationRefused && cmd === "answer" && args.includes("--instructed")) { audit("refused"); fail(`${LIVE_TEST_PERSON_REFUSAL}; the person can answer with ahub console`); }
 if (delegationRefused) { audit("refused"); fail(LIVE_TEST_PERSON_REFUSAL); }
 const restartRoute = isCompiledCli && cmd === "restart"
