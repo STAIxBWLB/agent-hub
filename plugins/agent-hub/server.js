@@ -757,7 +757,7 @@ var init_compat = __esm(() => {
       gate: "isolation",
       probe: ["kimi", "--version"],
       parse: (out) => plain(out.trim()),
-      trustNote: "Every launch still builds the private config, exact two-tool agent file and task-bound MCP; the native tool allowlist behaviour of an untested version is not re-proven.",
+      trustNote: "Every launch still builds the private config, exact two-tool agent file and task-bound MCP; the native tool allowlist behaviour of an untested version is not re-proven. From 2.11.0 the CLI puts an organization account's instructions into the reviewer's system prompt and has no setting that stops it; trusting such a version accepts that (docs/verification/2026-12-26-kimi-2110-client-configs.md).",
       receipt: "docs/verification/2026-11-29-kimi-281-reviewer-compat.md"
     },
     "kimi-tui": {
