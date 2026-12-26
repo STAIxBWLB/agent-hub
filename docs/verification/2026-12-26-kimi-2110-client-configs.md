@@ -56,7 +56,9 @@ On 2.11.0 the tool boundary itself held: the candidate saw exactly two tools, Wr
 
 The harness writes the marker to none of its own output: not the receipt, not the summary, not its logs. Kimi 2.11.0 itself keeps the rendered system prompt in its session journal under the disposable root. The harness deletes that root at the end, but a killed worker can leave it behind. The marker is a random value with no organization content.
 
-Two cases can still end without the cause, and both leave the version refused. A model request larger than the output limit is rejected by the fixture server before the proof can read it. A worker that is stopped before it reports leaves no result for the check.
+The cause also survives a worker that reports it and then does not end cleanly: a timeout, a nonzero exit, a failed cleanup or an unconfirmed stop. In that case only failures are kept from the report. Every check it called passed is refused with the reason the worker ended, and the version is not admitted.
+
+A request over the output limit is read up to the limit, searched for the marker and refused, so a client that ignores the refusal still fails the proof. Two cases end without the cause, and both leave the version refused: a marker that comes only after the limit in an oversized model request, and a worker that is stopped before it reports.
 
 The write positive control now runs even when the two-tool case fails. It is skipped only when a candidate may still be alive or the run was cancelled.
 

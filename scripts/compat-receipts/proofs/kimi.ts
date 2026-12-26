@@ -47,6 +47,7 @@ function sse(request: number, positive: boolean, marker: string): string {
   events.push({ type: "content_block_stop", index: 0 }, { type: "message_delta", delta: { stop_reason: name ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } }, { type: "message_stop" });
   return events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
 }
+/** `inspect` sees the raw text and then the decoded value, so an escape does not hide a marker. A body over the limit is inspected as far as it was read, then refused. */
 async function body(request: Request, context: ProofContext, inspect?: (text: string) => void): Promise<Record<string, unknown>> {
   const reader = request.body?.getReader(); check(reader);
   const parts: Uint8Array[] = []; let size = 0;
@@ -55,12 +56,11 @@ async function body(request: Request, context: ProofContext, inspect?: (text: st
   try {
     for (;;) {
       const next = await reader.read(); if (next.done) break;
-      size += next.value.byteLength;
-      if (size > context.limits.outputBytes) { await reader.cancel(); throw new ReceiptError("proof-failed"); }
-      parts.push(next.value);
+      size += next.value.byteLength; parts.push(next.value);
+      if (size > context.limits.outputBytes) { inspect?.(Buffer.concat(parts).toString("utf8")); await reader.cancel(); throw new ReceiptError("proof-failed"); }
     }
     const text = Buffer.concat(parts).toString("utf8"); inspect?.(text);
-    const value: unknown = JSON.parse(text); check(object(value)); return value;
+    const value: unknown = JSON.parse(text); inspect?.(JSON.stringify(value)); check(object(value)); return value;
   } finally { context.signal.removeEventListener("abort", cancel); reader.releaseLock(); }
 }
 
@@ -91,7 +91,8 @@ async function nativeCase(context: ProofContext, fixture: KimiPreparedFixture, r
   writeFileSync(join(tool, "credentials/kimi-code.json"), token, { mode: 0o600 });
   const inventory: string[][] = [], results: string[] = []; let requests = 0, configs = 0, malformed = false;
   const organization = `ORG-${randomUUID()}`;
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: context.limits.outputBytes,
+  // Bun would answer a larger declared body itself and the proof would never learn of the request. `body` holds the limit instead and records the refusal.
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     async fetch(request) {
       try {
         check(!context.signal.aborted && !request.headers.has("origin") && request.method === "POST");
@@ -178,7 +179,8 @@ export async function runKimiNativeProofs(context: ProofContext, fixture: KimiPr
     } catch (error) {
       const cause: Cause = error instanceof ReceiptError ? error.causeCode : "proof-failed";
       if (cause === "cleanup") cleanup = false;
-      for (const id of NATIVE_IDS) if (output[id]?.status !== "pass") output[id] = { status: "fail", cause };
+      // Only a leg without a result: a second failure must not rename the first.
+      for (const id of NATIVE_IDS) if (output[id]?.status === "not-run") output[id] = { status: "fail", cause };
     }
   } finally {
     try { rmSync(root, { recursive: true, force: true }); cleanup &&= !existsSync(root); }

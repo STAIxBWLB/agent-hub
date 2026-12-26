@@ -222,9 +222,15 @@ async function reviewerProofs(context: ProofContext, nativeKimi?: KimiNativeProo
     writeTrust(context.id, context.version, false, trustFile);
   };
   try {
-    if (context.id === "codex-review") await codex(context, result, trust); else await kimi(context, result, trust, nativeKimi);
-    return result;
-  } finally { removeFixture(trustFile); }
+    try {
+      if (context.id === "codex-review") await codex(context, result, trust); else await kimi(context, result, trust, nativeKimi);
+      return result;
+    } finally { removeFixture(trustFile); }
+  } catch (error) {
+    // A cleanup error ends the proof but not what it already found.
+    const known = error instanceof ReceiptError ? error : new ReceiptError("proof-failed");
+    known.settled = result; throw known;
+  }
 }
 
 export async function runReviewerProofs(context: ProofContext, nativeKimi?: KimiNativeProof): Promise<ProofResults> {

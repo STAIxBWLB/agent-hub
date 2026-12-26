@@ -102,5 +102,7 @@ export class ReceiptError extends Error {
   // Plain fields: agent-compat loads this module with Node, which strips types but refuses parameter properties.
   readonly causeCode: Cause;
   readonly diagnostic: Diagnostic | undefined;
+  /** What a proof had already reported when the error ended its group. Untrusted: the receipt host validates it and keeps only the failures (#2569). */
+  settled: unknown;
   constructor(causeCode: Cause, diagnostic?: Diagnostic) { super(causeCode); this.name = "ReceiptError"; this.causeCode = causeCode; this.diagnostic = diagnostic; }
 }

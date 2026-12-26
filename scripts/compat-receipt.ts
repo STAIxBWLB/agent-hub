@@ -9,7 +9,7 @@ import { installCompatArtifact } from "./compat-receipts/install.ts";
 import { PARALLEL_GROUP_IDS, proofGroups, runManifestProofs, type ProofGroup } from "./compat-receipts/proofs.ts";
 import { hasProofProducer } from "./compat-receipts/proof-registry.ts";
 import { RECEIPT_CLEANUP_MS, RECEIPT_TABLE_MS, runBoundedReceiptCommand, runRootHasSurvivor } from "./compat-receipts/runner.ts";
-import { ReceiptError, parseDiagnostic, type Cause, type Diagnostic, type LegResult, type ManifestEntry, type ReceiptContext, type ReceiptLimits, type ReceiptPorts, type ReceiptSummary, type InstalledArtifact } from "./compat-receipts/types.ts";
+import { ReceiptError, parseDiagnostic, type Cause, type Diagnostic, type LegResult, type ManifestEntry, type ProofResults, type ReceiptContext, type ReceiptLimits, type ReceiptPorts, type ReceiptSummary, type InstalledArtifact } from "./compat-receipts/types.ts";
 
 const DEFAULT_LIMITS: ReceiptLimits = { totalMs: 15 * 60_000, installMs: 3 * 60_000, legMs: 2 * 60_000, groupMs: 5 * 60_000,
   outputBytes: 1024 * 1024, artifactBytes: 512 * 1024 * 1024, expandedBytes: 1024 * 1024 * 1024, archiveEntries: 20_000 };
@@ -172,10 +172,8 @@ export async function runCompatReceipt(input: { id: string; version: string; out
         };
         if (!ownedStopConfirmed || survivorDetected || controller.signal.aborted) { fail("cancelled", undefined, "not-run"); return; }
         // `bounded` returns at the group's deadline while the proof may still be tearing down its commands, so the next wave waits for the proof itself to settle (#2466).
-        let running: Promise<unknown> | undefined;
-        try {
-          const results = await bounded(controller.signal, plan.groupMs, signal => (running = (ports.proofs ?? runManifestProofs)({ ...context, limits: { ...limits, legMs: plan.groupMs }, signal, artifact: artifact!,
-            ...(group.name !== "all" ? { group: group.name } : {}), entry: { ...entry, legs: members } })));
+        let running: Promise<ProofResults> | undefined;
+        const validated = (results: ProofResults): Map<string, LegResult> => {
           const settled = new Map<string, LegResult>();
           for (const leg of members) {
             if (!Object.hasOwn(results, leg.id)) continue;
@@ -186,12 +184,29 @@ export async function runCompatReceipt(input: { id: string; version: string; out
             settled.set(leg.id, proof(result.status, result.cause, leg.id, leg.requiredForAdmission, diagnostic));
             if (result.cause === "cleanup") ownedStopConfirmed = false;
           }
+          return settled;
+        };
+        // The group has failed, but a leg the proof itself had already failed keeps its own finding: a leftover helper or a late stop must not hide it (#2569).
+        // Only failures survive, from a report that is valid as a whole. A pass or a not-run leg keeps the group's failure.
+        const keepFailures = (results: unknown): void => {
+          if (!results || typeof results !== "object") return;
+          try { for (const [id, leg] of validated(results as ProofResults)) if (leg.status === "fail") legs[entry.legs.findIndex(row => row.id === id)] = leg; }
+          catch { /* an invalid report is no evidence */ }
+        };
+        try {
+          const results = await bounded(controller.signal, plan.groupMs, signal => (running = (ports.proofs ?? runManifestProofs)({ ...context, limits: { ...limits, legMs: plan.groupMs }, signal, artifact: artifact!,
+            ...(group.name !== "all" ? { group: group.name } : {}), entry: { ...entry, legs: members } })));
+          const settled = validated(results);
           for (const [id, leg] of settled) legs[entry.legs.findIndex(row => row.id === id)] = leg;
         } catch (error) {
           const cause = error instanceof ReceiptError ? error.causeCode : "proof-failed";
           if (cause === "cleanup") ownedStopConfirmed = false;
           fail(cause, error instanceof ReceiptError ? error.diagnostic ?? (cause === "timeout" ? { phase: "worker", errorClass: "timeout" } : { phase: "worker", errorClass: "proof-error" }) : { phase: "worker", errorClass: "proof-error" });
-        } finally { await Promise.allSettled([running]); }
+          // The group's own deadline can fire first, so the report is read from the proof once it has settled.
+          const [late] = await Promise.allSettled([running]);
+          if (late.status === "fulfilled") keepFailures(late.value);
+          else if (late.reason instanceof ReceiptError) { if (late.reason.causeCode === "cleanup") ownedStopConfirmed = false; keepFailures(late.reason.settled); }
+        }
       };
       // Waves of at most `parallel` groups; a wave starts only when the one before left no owned process behind.
       for (let at = 0; at < groups.length; at += plan.parallel) await Promise.all(groups.slice(at, at + plan.parallel).map(settle));
