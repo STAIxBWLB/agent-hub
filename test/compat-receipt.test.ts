@@ -401,6 +401,16 @@ test("#2466 after a failed install a leg of an id with no producer keeps produce
   }
 });
 
+test("#2466 a reference-only version cannot act as a verified control", async () => {
+  const f = fixture();
+  const summary = await runCompatReceipt({ id: "claude-channel", version, out: f.out, disposableRunner: true, control: true }, {
+    ...f.ports, scanRoot: async () => false,
+    proofs: async context => Object.fromEntries(context.entry.legs.map(leg => [leg.id, { status: "fail", cause: "proof-failed" }])),
+  });
+  expect(summary).toMatchObject({ control: "control-unavailable", outcome: "fail", eligible: false });
+  expect(f.contexts).toHaveLength(1);
+});
+
 for (const expected of ["both", "candidate-only", "control-unavailable"]) test(`#2466 T3 ${expected} repeats only the failed group in a fresh home`, async () => {
   const f = fixture(), groups: string[] = [];
   const summary = await runCompatReceipt({ id: "claude-implementer", version, out: f.out, disposableRunner: true, control: true }, {

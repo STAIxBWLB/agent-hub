@@ -63,10 +63,15 @@ function compare(a: string, b: string): number {
   }
   return 0;
 }
+/** Only fixed instructions reach the workflow log, never the dispatch inputs. */
+export class CompatDispatchError extends Error {}
+
 export function dispatchCandidate(id: string, requested: string, entries: Record<string, { runnerOS: string[] }>): PublishCandidate | undefined {
   if (!id && !requested) return;
-  if (!ID.test(id) || !Object.hasOwn(entries, id) || !version(requested) ||
-      !entries[id]?.runnerOS.some(os => os === "linux" || os === "macos")) throw new CompatPublishInputError();
+  if (!id || !requested) throw new CompatDispatchError("Dispatch refused for an incomplete pair. Next time supply both id and version or leave both blank.");
+  if (!ID.test(id) || !Object.hasOwn(entries, id)) throw new CompatDispatchError("Dispatch refused for an id not in the manifest. Next time choose an id from scripts/compat-receipts/manifest.json.");
+  if (!version(requested)) throw new CompatDispatchError("Dispatch refused because the version is not exact. Next time enter a version such as 1.2.3 without a prefix or range.");
+  if (!entries[id]?.runnerOS.some(os => os === "linux" || os === "macos")) throw new CompatDispatchError("Dispatch refused because the id has no supported runner. Next time choose an entry with a Linux or macOS runner.");
   return { id, version: requested };
 }
 

@@ -129,7 +129,9 @@ export async function runCompatReceipt(input: { id: string; version: string; out
 }
 
 async function compareControl(candidate: ReceiptSummary, failed: LegResult[], entry: ManifestEntry, limits: ReceiptLimits, remaining: number, ports: ReceiptPorts): Promise<ControlOutcome> {
-  const version = newestControl(COMPAT[candidate.id].verified);
+  const policy = COMPAT[candidate.id];
+  if ("referenceOnly" in policy && policy.referenceOnly) return "control-unavailable";
+  const version = newestControl(policy.verified);
   if (!candidate.ownedStopConfirmed || !version || version === candidate.version || remaining <= 0) return "control-unavailable";
   const selected = proofGroups(candidate.id, entry.legs.map(leg => leg.id))
     .filter(group => failed.some(leg => group.legs.includes(leg.id))).flatMap(group => group.legs);

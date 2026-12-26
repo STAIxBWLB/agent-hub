@@ -6,7 +6,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type CompatPolicy } from "../src/adapters/compat.ts";
 import { piInstallReport } from "../src/cli/agents.ts";
-import { dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
+import { CompatDispatchError, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
 import { ownership } from "./compat-publish-run.ts";
 
 export type WatchSource = { kind: "npm"; pkg: string } | { kind: "github"; repo: string } | { kind: "none" };
@@ -214,8 +214,8 @@ export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch, 
     if (options["--github-output"]) appendFileSync(options["--github-output"], `ahead=${verdict.code === 3}\nahead_json=${JSON.stringify(verdict.ahead)}\nverified_json=${JSON.stringify(verdict.verified)}\nmatrix=${JSON.stringify(matrix)}\nhas_runners=${matrix.include.length > 0}\n`);
     console.log(json ? JSON.stringify(result) : report);
     return options["--github-output"] ? 0 : verdict.code;
-  } catch {
-    console.error("agent-compat: watcher input or output unavailable; next: inspect arguments, trusted manifest and runner filesystem before retrying.");
+  } catch (error) {
+    console.error(error instanceof CompatDispatchError ? error.message : "agent-compat: watcher input or output unavailable; next: inspect arguments, trusted manifest and runner filesystem before retrying.");
     return 1;
   }
 }

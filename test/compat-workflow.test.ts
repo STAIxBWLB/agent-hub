@@ -172,6 +172,44 @@ test("#2466 T3 selection runs without an install and rejects invalid input", () 
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
+test("#2466 dispatch refusals name the problem and next action without repeating inputs", () => {
+  const step = workflow.jobs.watch!.steps.find(s => s.run?.includes("dispatchCandidate"))!;
+  const cwd = mkdtempSync(join(tmpdir(), "dispatch-refusal-"));
+  try {
+    symlinkSync(join(import.meta.dir, "../scripts"), join(cwd, "scripts"));
+    for (const [id, version, reason] of [
+      ["", "untrusted", "incomplete pair"],
+      ["untrusted", "", "incomplete pair"],
+      ["untrusted", "1.2.3", "id not in the manifest"],
+      ["pi", "untrusted", "version is not exact"],
+      ["qwen-dual", "1.2.3", "no supported runner"],
+    ] as const) {
+      const result = Bun.spawnSync(["bash", "-eo", "pipefail", "-c", step.run!], { cwd,
+        env: { PATH: process.env.PATH!, HOME: cwd, GITHUB_OUTPUT: join(cwd, "out"), COMPAT_ID: id, COMPAT_VERSION: version } });
+      expect(result.exitCode).toBe(1);
+      const message = result.stderr.toString().trim();
+      expect(message).toContain(reason);
+      expect(message).toContain("Next");
+      expect(message).not.toContain("untrusted");
+      expect(message).not.toContain("\n");
+      expect(readFileSync(join(cwd, "out"), "utf8")).toBe("");
+    }
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+}, 20_000);
+
+test("#2466 tracker edits without label arguments under system Bash with nounset", () => {
+  const step = workflow.jobs.publish!.steps.find(s => s.name === "Keep the agent-compat issue current")!;
+  const script = `gh() {
+    if [ "$1 $2" = "issue list" ]; then echo '[{"number":888,"title":"${AGENT_COMPAT_ISSUE_TITLE}"}]'
+    else printf '%s\\n' "$@"; fi
+  }
+  ${step.run}`;
+  const result = Bun.spawnSync(["/bin/bash", "-c", script], { cwd: join(import.meta.dir, ".."),
+    env: { PATH: process.env.PATH!, AHEAD: "true", NODE_NO_WARNINGS: "1" } });
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(result.stdout.toString().trim().split("\n")).toEqual(["issue", "edit", "888", "--body-file", "report.md"]);
+});
+
 test("#2466 T3 the failed publisher reports failure and adds only the missing tracker label after the base check", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "compat-tracker-"));
   try {
@@ -205,6 +243,7 @@ test("#2466 T3 the failed publisher reports failure and adds only the missing tr
         APPLY_OUTCOME: "failure", AHEAD: "false", COMPAT_PREPARED: "prepared", COMPAT_VERIFIED: "[]", COMPAT_CANDIDATES: "[]" } });
     expect(await proc.exited, await new Response(proc.stderr).text()).toBe(0);
     expect(readFileSync(join(cwd, "report.md"), "utf8")).toContain("Publication failed");
+    expect(readFileSync(join(cwd, "calls"), "utf8")).toContain("label create agent-compat ");
     expect(readFileSync(join(cwd, "calls"), "utf8").trim().split("\n").slice(-2)).toEqual([
       "api repos/example/repo/git/ref/heads/main --jq .object.sha", "issue edit 888 --body-file report.md --add-label agent-compat"]);
   } finally { rmSync(cwd, { recursive: true, force: true }); }

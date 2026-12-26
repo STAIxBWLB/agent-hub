@@ -51,10 +51,16 @@ jobs:
           COMPAT_VERSION: ${{ inputs.version }}
         run: |
           bun --no-install -e '
-            import { dispatchCandidate } from "./scripts/compat-publish.ts";
+            import { CompatDispatchError, dispatchCandidate } from "./scripts/compat-publish.ts";
             const { entries } = await Bun.file("scripts/compat-receipts/manifest.json").json();
-            const selected = dispatchCandidate(process.env.COMPAT_ID, process.env.COMPAT_VERSION, entries);
-            console.log("single=" + Boolean(selected));
+            try {
+              const selected = dispatchCandidate(process.env.COMPAT_ID, process.env.COMPAT_VERSION, entries);
+              console.log("single=" + Boolean(selected));
+            } catch (error) {
+              if (!(error instanceof CompatDispatchError)) throw error;
+              console.error(error.message);
+              process.exitCode = 1;
+            }
           ' >> "$GITHUB_OUTPUT"
       - run: bun install --frozen-lockfile
       - name: Compare published versions and emit structured candidates
@@ -271,17 +277,21 @@ jobs:
             WROTE=true
           fi
           if [ "$AHEAD" = "true" ]; then
-            label_args=()
+            repair=
             if [ -n "${COMPAT_PREPARED:-}" ]; then
               repair=$(node --experimental-strip-types scripts/compat-publish-run.ts --repo "$GITHUB_REPOSITORY" --retain-rows report.md --verified-ids "$COMPAT_VERIFIED" --candidate-ids "$COMPAT_CANDIDATES")
-              if [ "$repair" = missing-label ]; then label_args=(--add-label agent-compat); fi
             fi
             check_base
-            if [ -n "$number" ]; then gh issue edit "$number" --body-file report.md "${label_args[@]}"
-            else
+            if [ -z "$number" ] || [ "$repair" = missing-label ]; then
               WROTE=true
               gh label create agent-compat --color FBCA04 --description "agent CLI version drift (#691)" 2>/dev/null || true
               check_base
+            fi
+            if [ -n "$number" ]; then
+              edit=(issue edit "$number" --body-file report.md)
+              if [ "$repair" = missing-label ]; then edit+=(--add-label agent-compat); fi
+              gh "${edit[@]}"
+            else
               gh issue create --title "agent CLI versions ahead of the verified set" --label agent-compat --body-file report.md; fi
           elif [ -n "$number" ]; then
             check_base
