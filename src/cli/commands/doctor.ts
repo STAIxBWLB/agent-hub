@@ -9,6 +9,7 @@ import { projectSettings } from "../../hub/settings.ts";
 import { resolveSettledRoles } from "../../hub/settled-roles.ts";
 import { definitionOf, DOCTOR_TOOL_PROBES, DOCTOR_MEMORY_CAPTURE_PEERS, DOCTOR_PLUGIN_PROBE, nativeDoctorCheck, nativeMemoryCaptureRow, nativeMemoryReplacementPreview, nativeDoctorRecoveryIdentity, nativeDoctorOptionalProbes } from "../../adapters/registry.ts";
 import { autonomyHomeStatus } from "../autonomy-homes.ts";
+import { removeGatewayPin } from "../gateway-pin.ts";
 import { shellQuote } from "../shell-quote.ts";
 import { catalogAssignments, loadRoleCatalog, selectedRoles } from "../../hub/roles.ts";
 import { verifiedJcodeCommand } from "../../adapters/jcode.ts";
@@ -34,7 +35,7 @@ import { planInit, sharedConfigRow } from "../init.ts";
 import { HUB_SKILL_NAMES, hubSkillsPresent, parseList, type InstalledPlugin } from "../setup.ts";
 import { skillHostStates, skillRepairs, skillStateRow } from "../skills-install.ts";
 import { jcodeHomeSkillStates, jcodeSkillHomes } from "../../adapters/definitions/native-cli-jcode-home-init.ts";
-import { setupRepair } from "../upgrade-coordinator.ts";
+import { setupInspection } from "../upgrade-coordinator.ts";
 import { VERSION } from "../../version.ts";
 import { doctorPlugin, runtimeVersionWarnings } from "../runtime-version-warning.ts";
 import { inspectMlx } from "../../models/mlx.ts";
@@ -60,6 +61,18 @@ function repairText(repairs: { suite: boolean; setup: boolean; path?: string }, 
 export async function run(context: CommandContext) {
     const { args, cliDir, connect, cwd, doctorSetsExit, healthy, identity, inspectDoctorRouting, orphanDoctor, outputOptions, printOutput, readMemorySetup, stateDir } = context;
     const fail: CommandContext["fail"] = context.fail;
+    if (args[0] === "--remove-gateway-pin") {
+      const roots = args.slice(1);
+      if (identity.role !== "console" || !roots.length || roots.some(dir => !dir || dir.startsWith("-")))
+        fail("The person runs ahub doctor --remove-gateway-pin with one or more project directories.");
+      for (const dir of roots) {
+        const root = resolve(dir);
+        const backup = removeGatewayPin(root);
+        const text = backup ? `Removed omniroute.urls from ${shellQuote(root)}. Backup: ${shellQuote(backup)}` : `No local pin in ${shellQuote(root)}`;
+        printOutput([[{ text }]], outputOptions().color);
+      }
+      return;
+    }
     const options = outputOptions();
     if (args.includes("--stale-anchors")) {
       if (args.some(arg => arg !== "--stale-anchors" && arg !== "--json")) fail("usage: ahub doctor --stale-anchors [--json]");
@@ -173,7 +186,7 @@ export async function run(context: CommandContext) {
       }
       const plugins = parseList<InstalledPlugin>(spawnSync(DOCTOR_PLUGIN_PROBE.command, [...DOCTOR_PLUGIN_PROBE.argv], { encoding: "utf8" }).stdout ?? "");
       const plugin = doctorPlugin(plugins, join(cliDir, "..", ".."), daemonVersion);
-      const repair = setupRepair(daemonVersion);
+      const { repair, coordinator } = setupInspection(daemonVersion);
       row(plugin.state === "current", DOCTOR_PLUGIN_PROBE.name, plugin.state === "missing" ? `missing: run ${repair}` : plugin.state === "current" ? `agent-hub@agent-hub ${plugin.version}` : `agent-hub@agent-hub is stale (${plugin.why}): run ${repair}`);
       // #1622: one row for the hub's own skills, in the Claude plugin and on every other installed host; a tree the hub will not touch is a warning.
       const skillsPresent = hubSkillsPresent(plugins);
@@ -193,11 +206,15 @@ export async function run(context: CommandContext) {
         const profiles = await autonomyHomeStatus(profileRegistry, homedir(), process.env, join(cliDir, "..", ".."), (argv, options) => {
           const result = spawnSync(argv[0]!, argv.slice(1), { encoding: "utf8", env: options.env, timeout: options.timeoutMs, maxBuffer: 1024 * 1024 });
           return { status: result.status ?? -1, stdout: result.stdout ?? "" };
-        });
+        }, { instruction: true, coordinator });
         for (const profile of profiles.homes) {
           const installed = profile.hook.state === "installed";
-          checks.push({ name: `Claude profile hook: ${profile.home.path}`, section: "Hub", level: installed ? "ok" : "warn",
-            detail: installed ? profile.hook.reason : `${profile.hook.reason.replace("run ahub setup", () => `run ${repair}`)} Run CLAUDE_CONFIG_DIR=${shellQuote(profile.home.path)} ${repair}.` });
+          const scoped = `CLAUDE_CONFIG_DIR=${shellQuote(profile.home.path)} ${repair}`;
+          const reason = profile.hook.reason.replace("run ahub setup", () => `run ${scoped}`);
+          // A legacy guard still counts as installed. Surface its instruction failure separately.
+          if (profile.hook.outdated && !installed) checks.push({ name: `Claude instruction hooks: ${profile.home.path}`, section: "Hub", level: "warn", detail: reason });
+          checks.push({ name: `Claude profile hook: ${profile.home.path}`, section: "Hub", level: installed || profile.hook.outdated ? "ok" : "warn",
+            detail: installed || reason.includes(scoped) ? reason : `${reason} Run ${scoped}.` });
         }
         if (!profiles.complete) checks.push({ name: "Claude profile discovery", section: "Hub", level: "unknown",
           detail: profiles.notices.join("; ") || "Claude profile discovery is incomplete; inspect the registered projects and selected homes before setup." });
@@ -249,7 +266,8 @@ export async function run(context: CommandContext) {
       for (const pull of pullRegistrationChecks(config.adapters, homedir())) row(pull.state === "present" ? true : pull.state === "missing" ? false : undefined, `${pull.kind} bridge registration`, pull.state === "present" ? "the hub's bridge is registered" : pull.state === "missing" ? `not registered in ${pull.preset}'s settings; run this yourself: ${pull.command}` : "the settings file could not be read");
       const omni = new OmniRoute(config.omniroute);
       const gateway = await omni.base();
-      const configuredGateway = !!(config.omniroute.urls.length || process.env.AGENTHUB_OMNIROUTE_URL);
+      const status = omni.gatewayStatus(true);
+      const configuredGateway = status.urls.length > 0;
       const keyPresent = !!omni.apiKey();
       let inventoryFailure = omni.probeFailure()?.message;
       let inventory: string[] | undefined;
@@ -260,8 +278,11 @@ export async function run(context: CommandContext) {
       const accessHint = gateway ? omni.accessTokenHint(gateway) : undefined;
       const gatewayDetail = inventoryFailure ?? (gateway ? `${new URL(gateway).host} healthy${accessHint ? `; ${accessHint}` : ""}`
         : configuredGateway ? "no candidate reachable (VPN off?); ahub local cannot run"
-        : "not configured: set omniroute.urls in .agenthub/config.local.json (any OpenAI-compatible gateway); ahub local cannot run");
-      row(configuredGateway ? !!gateway && !inventoryFailure : undefined, "omniroute", gatewayDetail);
+        : "not configured: see dot ai gateway use or set omniroute.urls in .agenthub/config.local.json (any OpenAI-compatible gateway); ahub local cannot run");
+      row(configuredGateway ? !!gateway && !inventoryFailure : undefined, "omniroute", `${gatewayDetail}; source: ${status.source}`);
+      if (status.warning) row(undefined, "machine gateway", status.warning);
+      if (status.pinned) row(undefined, "machine gateway",
+        `project pin overrides the machine gateway; remove it with ahub doctor --remove-gateway-pin ${shellQuote(cwd)}`);
       row(keyPresent, "omniroute key", keyPresent ? "present" : "missing: set OMNIROUTE_API_KEY or omniroute.api_key_file in .agenthub/config.local.json");
       if (!routing) {
         row(undefined, "routing models", "routing could not be read");

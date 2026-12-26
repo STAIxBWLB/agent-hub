@@ -83,7 +83,10 @@ releases only the corresponding board stop and never rewrites the ledger.
 
 The owner approved V4 on 2026-12-04. Agent-review 0.17.1 publishes
 `@staix/agent-review/core` with `CORE_CONTRACT = "1.0.0"` and
-`@staix/agent-review/fixtures/review-cases.json`. The hub declares agent-review as the floor range `>=0.25.0 <1.0.0` (#2024; 0.17.1 at approval, exact pins until 0.24.0). The floor is the first release that publishes `coreContract` in its package.json and accepts the expect flags the hub sends.
+`@staix/agent-review/fixtures/review-cases.json`. The hub declares agent-review
+as `>=0.37.0 <1.0.0` for decisions reported by an attested Claude conductor (core 4.3.0, #2465).
+The earlier 0.25.0 floor introduced the `coreContract` package field and
+the expected-version flags after the exact pins through 0.24.0 (#2024).
 
 **Current status (since 0.58.0, #2004).** The historical reviewer-pool walk mentioned below is superseded. AREV reviews submitted PRs; a peer receives a review request only after explicit assignment as the named reviewer.
 

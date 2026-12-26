@@ -15,12 +15,12 @@ test("a recovery capture imports the AREV core without its CLI dependencies", ()
     expect(preserveRuntimePackage(source, destination, digest).digest).toBe(digest);
     const review = join(destination, "node_modules", "@staix", "agent-review");
     expect(readdirSync(review).sort()).toEqual(["package.json", "src"]);
-    expect(JSON.parse(readFileSync(join(review, "package.json"), "utf8"))).toMatchObject({ version: "0.25.0", coreContract: "2.0.0" });
+    expect(JSON.parse(readFileSync(join(review, "package.json"), "utf8"))).toMatchObject({ version: "0.37.0", coreContract: "4.3.0" });
     const probe = join(destination, "probe.ts");
     writeFileSync(probe, 'import { CORE_CONTRACT } from "@staix/agent-review/core"; console.log(CORE_CONTRACT);');
     const result = spawnSync(process.execPath, [probe], { cwd: destination, env: { PATH: process.env.PATH }, encoding: "utf8", timeout: 10_000 });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe("2.0.0");
+    expect(result.stdout.trim()).toBe("4.3.0");
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }, 20_000);
 
@@ -66,7 +66,7 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
       changeReviewManifest(value => { value.dependencies = { ...(value.dependencies as object), extra: "1.0.0" }; });
     }],
     ["version below the floor", "name, version or core entry does not match", () => {
-      changeReviewManifest(value => { value.version = "0.24.0"; });
+      changeReviewManifest(value => { value.version = "0.36.9"; });
     }],
     ["missing core contract", "core contract is missing, malformed or unsupported", () => {
       changeReviewManifest(value => { delete value.coreContract; });
@@ -81,7 +81,7 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
       const value = JSON.parse(readFileSync(manifest, "utf8"));
       value.dependencies["@staix/agent-review"] = "0.25.0";
       writeFileSync(manifest, JSON.stringify(value));
-      changeReviewManifest(installed => { delete installed.coreContract; });
+      changeReviewManifest(installed => { installed.version = "0.25.0"; delete installed.coreContract; });
     }],
     ["missing package", "no readable, regular sibling", () => {
       rmSync(review, { recursive: true });
@@ -91,7 +91,7 @@ test("recovery rejects invalid AREV pins, layout and dependencies", () => {
     fixture();
     expect(packageDigest(source, { ownDependencies: true })).toMatch(/^[a-f0-9]{64}$/);
     // #2024: an installed release inside the declared range with a supported contract is accepted.
-    for (const [version, coreContract] of [["0.25.0", "2.0.0"], ["0.26.0", "3.0.0"]]) {
+    for (const [version, coreContract] of [["0.37.0", "2.0.0"], ["0.38.0", "3.0.0"]]) {
       rmSync(source, { recursive: true });
       fixture();
       changeReviewManifest(value => { value.version = version; value.coreContract = coreContract; });

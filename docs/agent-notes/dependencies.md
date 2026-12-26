@@ -5,7 +5,7 @@ Read the relevant section before changing dependencies, core integrations or rem
 ## Runtime and core contracts
 
 - Use Bun for WebSocket, HTTP, SQLite, spawn and tests. Keep the MCP SDK a devDependency bundled into `plugins/agent-hub/server.js`.
-- Keep `@staix/agent-review` on `>=0.25.0 <1.0.0`. Load only a supported `CORE_CONTRACT` major (2, 3 or 4 in `src/hub/arev-range.ts`). Recovery reads the same contract from the staged package.json. Review new majors explicitly.
+- Keep `@staix/agent-review` on `>=0.37.0 <1.0.0`. Load only a supported `CORE_CONTRACT` major (2, 3 or 4 in `src/hub/arev-range.ts`). Recovery reads the same contract from the staged package.json. Review new majors explicitly.
 - Keep `@staix/agent-mem` on `>=X.Y.Z <M.0.0`, with a floor of at least 0.33.0 and M the next major. Accept a new minor automatically only if its HOST_API_MIN to HOST_API_VERSION interval intersects the supported host range. Review new majors. Raise the floor or host range only after publication and compatibility review. Compatible releases within range need no hub change.
 
 ## Memory boundary

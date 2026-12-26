@@ -57,27 +57,87 @@ export function currentClaudeChannelEvidence(): ClaudeChannelEvidence {
   return claudeChannelEvidence();
 }
 
-function readClaudeRelayRows(pid: number, ppid: number): Promise<string | undefined> {
-  return new Promise(resolve => {
-    execFile("/bin/ps", ["-ww", "-p", `${pid},${ppid}`, "-o", "pid=", "-o", "ppid=", "-o", "command="], {
-      encoding: "utf8", timeout: 1500, maxBuffer: 8192, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
-    }, (error, stdout) => resolve(error ? undefined : stdout));
+// The relay allows 3 s to connect. The endpoint can spend 2 s on the uid lookup alone.
+const RELAY_ATTEMPT_MS = 400;
+type RelayFailure = "timeout" | "ps failure" | "missing row" | "parent mismatch";
+type SnapshotReader = (pid: number, ppid: number) => Promise<string | undefined>;
+
+function readClaudeRelayRow(pid: number, signal: AbortSignal, includeCommand: boolean): Promise<string> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const args = ["-ww", "-p", String(pid), "-o", "pid=", "-o", "ppid="];
+    if (includeCommand) args.push("-o", "command=");
+    execFile("/bin/ps", args, {
+      encoding: "utf8", signal, maxBuffer: 8192, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+    }, (error, stdout, stderr) => {
+      if (!error) resolve(stdout);
+      else if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" || (error.code === 1 && !stdout && !stderr)) resolve("");
+      else reject(error);
+    });
   });
 }
 
-/** The hello supplies candidate pids only. Both process rows must agree on the direct relationship. */
-export async function claudeRelayParentEvidence(pid: number, ppid: number, read = readClaudeRelayRows): Promise<ClaudeChannelEvidence> {
-  if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid) || pid <= 1 || ppid <= 1 || pid === ppid) return "unknown";
-  try {
+function processRow(raw: string, includeCommand: boolean) {
+  const format = includeCommand ? /^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(\S[^\r\n]*)\n?$/ : /^[ \t]*(\d+)[ \t]+(\d+)[ \t]*\n?$/;
+  const row = raw.length <= 8192 && format.exec(raw);
+  if (!row) return undefined;
+  return { pid: Number(row[1]), ppid: Number(row[2]), command: row[3] ?? "" };
+}
+
+/** A snapshot reader supplies both rows at once. Separate ps calls must bracket the parent with two relay checks. */
+async function readClaudeRelayRows(pid: number, ppid: number, signal: AbortSignal, until: number, read?: SnapshotReader):
+  Promise<{ command: string } | { cause: RelayFailure }> {
+  if (read) {
     const snapshot = await read(pid, ppid);
-    if (!snapshot || snapshot.length > 8192) return "unknown";
-    const rows = snapshot.trimEnd().split("\n").map(row => /^\s*(\d+)\s+(\d+)\s+(\S.*)$/.exec(row));
-    if (rows.length !== 2 || rows.some(row => !row)) return "unknown";
-    const child = rows.find(row => Number(row?.[1]) === pid);
-    const parent = rows.find(row => Number(row?.[1]) === ppid);
-    if (Number(child?.[2]) !== ppid || !parent?.[3]) return "unknown";
-    return classifyClaudeParentCommand(parent[3]);
-  } catch {
-    return "unknown";
+    if (!snapshot || snapshot.length > 8192) return { cause: "missing row" };
+    const rows = snapshot.trimEnd().split("\n").map(raw => processRow(raw, true));
+    if (rows.length !== 2 || rows.some(row => !row)) return { cause: "missing row" };
+    const parent = rows.find(row => row?.pid === ppid);
+    if (!parent || !rows.some(row => row?.pid === pid && row.ppid === ppid)) return { cause: "parent mismatch" };
+    return { command: parent.command };
   }
+  let command = "";
+  for (const target of [pid, ppid, pid]) {
+    if (performance.now() >= until) return { cause: "timeout" };
+    const isParent = target === ppid;
+    const row = processRow(await readClaudeRelayRow(target, signal, isParent), isParent);
+    if (!row) return { cause: "missing row" };
+    if (row.pid !== target || (target === pid && row.ppid !== ppid)) return { cause: "parent mismatch" };
+    if (isParent) command = row.command;
+  }
+  return { command };
+}
+
+/** The hello supplies candidate pids only. Bound the whole observation, including one retry. */
+export async function claudeRelayParentEvidence(pid: number, ppid: number, read?: SnapshotReader, log?: (line: string) => void): Promise<ClaudeChannelEvidence> {
+  const unknown = (cause: RelayFailure): ClaudeChannelEvidence => {
+    log?.(`Claude relay parent evidence unknown: ${cause}`);
+    return "unknown";
+  };
+  if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid) || pid <= 1 || ppid <= 1 || pid === ppid) return unknown("parent mismatch");
+  // A delayed timer must not extend the retry or admit stale evidence.
+  const deadline = performance.now() + 2 * RELAY_ATTEMPT_MS;
+  let failure: RelayFailure = "missing row";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const now = performance.now();
+    if (now >= deadline) return unknown("timeout");
+    const until = Math.min(deadline, now + RELAY_ATTEMPT_MS);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), until - now);
+    const expired = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason)));
+    try {
+      const result = await Promise.race([readClaudeRelayRows(pid, ppid, controller.signal, until, read), expired]);
+      if ("cause" in result && result.cause === "parent mismatch") return unknown(result.cause);
+      if (performance.now() >= until) { failure = "timeout"; continue; }
+      if ("command" in result) return classifyClaudeParentCommand(result.command);
+      // A snapshot is definitive. A missing ps row can be transient.
+      if (read) return unknown(result.cause);
+      failure = result.cause;
+    } catch (error) {
+      failure = performance.now() >= until || controller.signal.aborted || (error instanceof Error && error.name === "TimeoutError") ? "timeout" : "ps failure";
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return unknown(failure);
 }

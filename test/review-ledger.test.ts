@@ -10,7 +10,7 @@ import { Tasks } from "../src/hub/tasks.ts";
 import { buildReviewBrief } from "../src/hub/review-brief.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 import { recordHubReview, undescribedFindings, LedgerRefusal, type HubReviewRecord } from "../src/hub/review-ledger.ts";
-import { inReview, reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
+import { inReview, legacyReviewWriter, reviewGit, reviewScratch } from "./helpers/review-fixture.ts";
 
 // #1874 V4 step 5: a head-bound hub verdict is recorded in the AREV ledger and `arev gate` answers for it.
 const cleanup: (() => void)[] = [];
@@ -40,6 +40,12 @@ function fixture({ threePaths = false } = {}) {
   return { dir, home, head, units, git };
 }
 
+// These cases assert the pre-contract-4 split between an approval and its resolve events.
+function legacyVerdict(review: HubReviewRecord, destination: Parameters<typeof recordHubReview>[1], contract = "3.1.2") {
+  const writer = legacyReviewWriter();
+  return recordHubReview(review, { record: writer.recordReview, resolve: writer.resolveFinding, ...destination }, contract);
+}
+
 const target = (dir: string) => ({ cwd: dir, base: "origin/main", privatePath });
 const input = (head: string, units: string[], over: Partial<HubReviewRecord> = {}): HubReviewRecord => ({
   task: 7, head, reviewer: "claude", family: "claude", implementer: "codex", implementerFamily: "codex", verdict: "approved",
@@ -59,6 +65,7 @@ test("an approved head gates ok, naming the chosen peer and family in the record
 });
 
 test("a changes_requested head fails the gate until its blocking finding is resolved, by a later disposition", () => {
+  const recordHubReview = legacyVerdict;
   const { dir, head, units } = fixture();
   recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:off-by-one")] }), target(dir));
   expect(gateReport(dir, { head }).open.join("\n")).toContain("blocking findings are open: bugs:off-by-one");
@@ -158,6 +165,7 @@ test("a PII task and a private turn write nothing under the review home, whateve
 });
 
 test("a failed ledger write leaves the verdict on the board, is reported with its cause, and the next verdict records once", async () => {
+  const recordHubReview = legacyVerdict;
   const { dir, head, units } = fixture();
   let fail = true;
   const { board, tasks, notices } = tasksFor(dir, { reviewLedger: (_t: unknown, i: HubReviewRecord) => {
@@ -181,6 +189,7 @@ test("a failed ledger write leaves the verdict on the board, is reported with it
 });
 
 test("#2315: a contract-4 refusal of today's verdict keeps an earlier retry queued for the next one", async () => {
+  const recordHubReview = legacyVerdict;
   const { dir, head, units } = fixture();
   let mode: "fail" | "refuse" | "write" = "fail";
   const { board, tasks } = tasksFor(dir, { reviewLedger: (_t: unknown, i: HubReviewRecord) => {
@@ -216,6 +225,7 @@ test("hub_task_show says arev gate will not pass a private task's head", () => {
 });
 
 test("an approval at a head the hub rejected before settles the rejection's blocking findings, so the gate agrees with the board", () => {
+  const recordHubReview = legacyVerdict;
   const { dir, head, units } = fixture();
   recordHubReview(input(head, units, { verdict: "changes_requested", unmet: ["Tests are missing"] }), target(dir));
   expect(gateReport(dir, { head }).ok).toBe(false);
@@ -355,13 +365,14 @@ test("#2015 AC2: a same-head approval that keeps an unmet item does not resolve 
 });
 
 test("#2015 AC3: a failure after the record write is finished by retrying the same verdict, and the gate reflects every resolve", () => {
+  const recordHubReview = legacyVerdict;
   const { dir, head, units } = fixture();
   recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] }, unmet: ["Tests are missing", "Docs not updated"] }), target(dir));
   const approval = input(head, units);
   const before = recordCount(dir);
   // the first resolve write fails: the approval record is already written, its resolves are not
   let calls = 0;
-  const failing = (...args: Parameters<typeof resolveFinding>) => { if (++calls === 2) throw new Error("injected ledger write failure"); return resolveFinding(...args); };
+  const failing = (...args: Parameters<typeof resolveFinding>) => { if (++calls === 2) throw new Error("injected ledger write failure"); return legacyReviewWriter().resolveFinding(...args); };
   expect(() => recordHubReview(approval, { ...target(dir), resolve: failing })).toThrow("injected ledger write failure");
   expect(recordCount(dir)).toBe(before + 1);
   expect(gateReport(dir, { head }).ok).toBe(false); // half settled: one rejection blocker is still open
@@ -386,6 +397,7 @@ test("#2015 AC4: retrying an identical approval whose coverage has surrounding w
 });
 
 test("#2015 review: a blocker the replacing approval marks false_positive stays false_positive, never fixed", () => {
+  const recordHubReview = legacyVerdict;
   const { dir, head, units } = fixture();
   recordHubReview(input(head, units, { verdict: "changes_requested", coverage: { reviewed: [units[0]!] }, findings: [finding("bugs:x")] }), target(dir));
   recordHubReview(input(head, units, { findings: [finding("bugs:x", { disposition: "false_positive" })] }), target(dir));
@@ -419,6 +431,7 @@ test("#2015 review: framed coverage paths still match the packet units", () => {
 });
 
 test("#2015 review: equal coverage plus a new finding, a failed resolve is finished by the retry", () => {
+  const recordHubReview = legacyVerdict;
   const { dir, head, units } = fixture();
   recordHubReview(input(head, units, { verdict: "changes_requested", findings: [finding("bugs:x")] }), target(dir));
   const approval = input(head, units, { findings: [finding("bugs:later-nit", { severity: "nit" })] });
@@ -627,6 +640,7 @@ test("#2315 contract 4: a resolution stated outside the PR's thread answers none
 });
 
 test("#2315: the contract major decides, so the same approval under major 3 keeps today's record — the blocker stays open", () => {
+  const recordHubReview = legacyVerdict;
   const { dir, head, units, git } = fixture();
   arevRecord(dir, head, units, 42);
   const { next, units: nextUnits } = secondHead(dir, git);
@@ -784,4 +798,75 @@ test("#2315 contract 4: a reviewer's fixed retried at a new head writes no secon
   expect(readLedger(dir).filter(event => event.type === "resolve")).toEqual([]);
   expect(lastFindings(dir).find(f => f.id === "bugs:off-by-one")).toMatchObject({ disposition: "fixed", evidence: ["hub task 7 review by claude"] });
   expect(gateReport(dir, { head: next }).ok).toBe(true);
+});
+
+for (const partial of [true, false]) test(`#2465 contract 4 resumes a head-only approval after a failed resolve, partial coverage=${partial}`, () => {
+  const { dir, head, units } = fixture();
+  const ids = partial ? ["compliance:unmet-tests-are-missing", "compliance:unmet-docs-not-updated"] : ["bugs:x"];
+  recordHubReview(input(head, units, { verdict: "changes_requested", ...(partial
+    ? { coverage: { reviewed: [units[0]!] }, unmet: ["Tests are missing", "Docs not updated"] }
+    : { findings: [finding("bugs:x")] }) }), target(dir));
+  const approval = input(head, units, partial ? {} : { findings: [finding("bugs:later-nit", { severity: "nit" })] });
+  let calls = 0;
+  expect(() => recordHubReview(approval, { ...target(dir), resolve: (...args) => {
+    if (++calls === ids.length) throw new Error("interrupted settlement");
+    return resolveFinding(...args);
+  } })).toThrow("interrupted settlement");
+  expect(gateReport(dir, { head }).ok).toBe(false);
+  expect(recordCount(dir)).toBe(2);
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "resolved", count: 1 });
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  const events = readLedger(dir);
+  expect(recordCount(dir)).toBe(2);
+  expect(events.filter(e => e.type === "resolve").map(e => [e.finding, e.as, e.evidence]))
+    .toEqual(ids.map(id => [id, "fixed", ["hub task 7 review by claude"]]));
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "unchanged" });
+  expect(readLedger(dir)).toEqual(events);
+});
+
+for (const refusal of [false, true]) test(`#2465 contract 4 retries a queued rejection before approval, intervening refusal=${refusal}`, async () => {
+  const { dir, head, units } = fixture();
+  let writable = false, approval: HubReviewRecord | undefined;
+  const { board, tasks } = tasksFor(dir, { reviewLedger: (_task: unknown, review: HubReviewRecord) => {
+    if (!writable) {
+      if (review.verdict === "approved") throw new LedgerRefusal("the AREV ledger refused the record", "answer each blocking finding");
+      throw new Error("disk full");
+    }
+    if (review.verdict === "approved") approval = review;
+    return recordHubReview(review, target(dir));
+  } });
+  const t = inReview(board, head);
+  await tasks.review("claude", t.id, "changes_requested", "no", undefined, undefined, { reviewed: units }, [finding("bugs:x")]);
+  expect(board.get(t.id)!.history.some(h => h.event === "changes_requested")).toBe(true);
+  board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "done");
+  if (refusal) {
+    await expect(tasks.review("claude", t.id, "approved", "ok", undefined, undefined, { reviewed: units })).rejects.toThrow(PreEffectToolRefusal);
+    expect(board.get(t.id)!.state).toBe("in_review");
+  }
+  expect(recordCount(dir)).toBe(0);
+  writable = true;
+  await tasks.review("claude", t.id, "approved", "ok", undefined, undefined, { reviewed: units }, [finding("bugs:x", { disposition: "fixed" })]);
+  const events = readLedger(dir);
+  expect(events.filter(e => e.type === "record").map(e => e.record.verdict)).toEqual(["changes_requested", "approved"]);
+  expect(lastFindings(dir)).toMatchObject([{ id: "bugs:x", disposition: "fixed", evidence: [`hub task ${t.id} review by claude`] }]);
+  expect(events.some(e => e.type === "resolve")).toBe(false);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  expect(recordHubReview(approval!, target(dir))).toEqual({ kind: "unchanged" });
+  expect(readLedger(dir)).toEqual(events);
+});
+
+for (const unmet of [[], ["Tests are missing"]]) test(`#2465 contract 4 settles a generated rejection once, unmet count=${unmet.length}`, () => {
+  const { dir, head, units } = fixture();
+  recordHubReview(input(head, units, { verdict: "changes_requested", unmet }), target(dir));
+  expect(gateReport(dir, { head }).ok).toBe(false);
+  const approval = input(head, units);
+  expect(recordHubReview(approval, target(dir)).kind).toBe("recorded");
+  const events = readLedger(dir);
+  expect(events.filter(e => e.type === "resolve")).toMatchObject([{
+    finding: unmet.length ? "compliance:unmet-tests-are-missing" : "compliance:changes-requested",
+    as: "fixed", evidence: ["hub task 7 review by claude"],
+  }]);
+  expect(gateReport(dir, { head }).ok).toBe(true);
+  expect(recordHubReview(approval, target(dir))).toEqual({ kind: "unchanged" });
+  expect(readLedger(dir)).toEqual(events);
 });

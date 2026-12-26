@@ -1,7 +1,7 @@
 import type { CompatId } from "../../src/adapters/compat.ts";
 
 export type LegStatus = "pass" | "fail" | "not-run";
-export const CAUSES = ["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed", "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup"] as const;
+export const CAUSES = ["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed", "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup", "organization-prompt"] as const;
 export type Cause = typeof CAUSES[number];
 export interface ManifestLeg { id: string; label: string; category: string; runnerOS: string[]; requiredForAdmission: boolean }
 export interface ManifestEntry {
@@ -60,6 +60,7 @@ export type ProofResults = Record<string, ProofResult>;
 export type ReceiptProofs = (context: ProofContext) => Promise<ProofResults>;
 export interface LegResult extends ProofResult { id: string; requiredForAdmission: boolean; reason: string; nextStep: string }
 export interface ReceiptSummary {
+  control?: import("../compat-publish.ts").ControlOutcome;
   schemaVersion: 1;
   id: CompatId;
   version: string;
@@ -102,5 +103,7 @@ export class ReceiptError extends Error {
   // Plain fields: agent-compat loads this module with Node, which strips types but refuses parameter properties.
   readonly causeCode: Cause;
   readonly diagnostic: Diagnostic | undefined;
+  /** What a proof had already reported when the error ended its group. Untrusted: the receipt host validates it and keeps only the failures (#2569). */
+  settled: unknown;
   constructor(causeCode: Cause, diagnostic?: Diagnostic) { super(causeCode); this.name = "ReceiptError"; this.causeCode = causeCode; this.diagnostic = diagnostic; }
 }

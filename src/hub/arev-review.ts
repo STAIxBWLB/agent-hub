@@ -102,6 +102,7 @@ export interface ArevReviewDeps {
   root: (task: Task) => string;
   /** The hub project's directory, quoted into the commands of local notices so the person can run them from anywhere. Never put it in published text. */
   projectRoot?: string;
+  decisionAvailable?: (task: Task) => boolean;
   /** A [pii] task or an owner in a private turn starts no run and writes nothing. */
   isPrivate: (task: Task) => boolean;
   /** Screen the paths in the reviewed range, including both names of a move. */
@@ -390,9 +391,9 @@ export class ArevReviewer {
     if (task.state !== "in_review" || !head || !FULL.test(head)) throw new Error(`task #${task.id} is ${task.state}${task.state === "in_review" ? " without a full head" : ""}: AREV starts by itself when hub_task_done files a full head, so there is no run to retry`);
     if (this.d.isPrivate(task)) throw new Error(`task #${task.id} is private, so AREV does not review it; a person gives the verdict through hub_review`);
     const stop = activeReviewStop(task);
-    if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true, root)}`);
+    if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true, root, this.d.decisionAvailable?.(task))}`);
     const localStop = task.sdlc?.pr === undefined ? undefined : localLatchedRounds(this.d.root(task), head, task.sdlc.pr);
-    if (localStop?.latched) throw new Error(`task #${task.id} has an AREV rounds stop latched in its execution root for PR #${task.sdlc!.pr} (record ${localStop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, false)}`);
+    if (localStop?.latched) throw new Error(`task #${task.id} has an AREV rounds stop latched in its execution root for PR #${task.sdlc!.pr} (record ${localStop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, false, undefined, this.d.decisionAvailable?.(task))}`);
     const key = `${task.id}:${head}`;
     if (this.inflight.has(key)) throw new Error(`task #${task.id}: an AREV run is in flight for ${head}; wait for its result`);
     let read: ReturnType<typeof readArevRecord>;
@@ -443,7 +444,7 @@ export class ArevReviewer {
     let kept: string | undefined, keptNote = "";
     const held = activeReviewStop(task);
     if (held) {
-      this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. ${roundsAction(task, true, this.d.projectRoot)}`);
+      this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. ${roundsAction(task, true, this.d.projectRoot, this.d.decisionAvailable?.(task))}`);
       return;
     }
     let read: ReturnType<typeof readArevRecord>;
@@ -456,7 +457,7 @@ export class ArevReviewer {
     if (!read) {
       const rounds = pr === undefined ? undefined : localLatchedRounds(root, head, pr);
       if (rounds?.latched) {
-        this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched for PR #${pr}. ${roundsAction(task, false)}`);
+        this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched for PR #${pr}. ${roundsAction(task, false, undefined, this.d.decisionAvailable?.(task))}`);
         return;
       }
       try { assertArevContract(CORE_CONTRACT); }
@@ -515,7 +516,7 @@ export class ArevReviewer {
         if (!task || task.sdlc?.pr !== pr || this.d.root(task) !== root || this.stopped) return;
         const boardHeld = !!activeReviewStop(task);
         if (boardHeld || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
-          this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld, this.d.projectRoot)}`);
+          this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld, this.d.projectRoot, this.d.decisionAvailable?.(task))}`);
           return;
         }
         out = mkdtempSync(join(this.d.outRoot(), `arev-${id}-`));

@@ -75,7 +75,7 @@ install the skills are suite-owned links that setup leaves alone and `ahub docto
 version, see [hub skills on other hosts](docs/operations.md#hub-skills-on-other-hosts-1622)), and registers
 agent-hub as a plugin of the family console
 ([agent-console](https://github.com/STAIxBWLB/agent-console), `acon ui`): the same dashboard
-appears as a panel for every registered project, and pending approvals, reviews assigned
+appears there as **Hub**, with a panel for every registered project, and pending approvals, reviews assigned
 to you, questions agents ask you and, where acon supports them, unread results reach the
 console inbox. The plugin is `@staix/agent-hub/ui-plugin`; it uses the dashboard manager's
 own listing and forwarding, and an answer, a result receipt or a review comment sent from
@@ -286,7 +286,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
 
 ## Upgrading
 
-Background: on 2026-12-07 the hub pinned agent-review 0.20.1 (contract 1.1.0) while the installed arev 0.21.0 (contract 1.2.0) wrote to the same ledger. The hub now declares agent-review as `>=0.25.0 <1.0.0` and loads its core only at a supported contract major (#2024).
+Background: on 2026-12-07 the hub pinned agent-review 0.20.1 (contract 1.1.0) while the installed arev 0.21.0 (contract 1.2.0) wrote to the same ledger. The hub now declares agent-review as `>=0.37.0 <1.0.0` and loads its core only at a supported contract major (#2024).
 
 Run `ahub upgrade` in a project while its hub is running (`--project` selects
 another); other projects keep their version. Update the CLI with `asuite update ahub` for a Suite installation or
@@ -310,6 +310,9 @@ otherwise; see
 Agent CLIs update themselves. `ahub agents` shows which installed versions the hub
 accepts, `ahub agents trust <id> <version>` accepts an untested one on this
 machine, and the hub tells the planner when an installed version is not verified.
+Before trusting Kimi Code 2.11.0 for `kimi-review`, read [what an organization
+account adds to the reviewer
+prompt](docs/verification/2026-12-26-kimi-2110-client-configs.md).
 `ahub agents install pi` pins a verified Pi and reports whether the running
 project can use it on the next start. See [Pi overrides and live drift
 checks](docs/operations.md#pi-with-dgx-and-mlx).

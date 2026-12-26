@@ -1,8 +1,15 @@
+import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { shellQuote } from "../primitives.ts";
 import type { HistoryEntry, Task } from "./board-types.ts";
 import { HUB, USER, type PeerId } from "./envelope.ts";
 import type { HubRounds } from "./review-ledger.ts";
 import type { EscalationEligibility } from "./escalation.ts";
+
+export class ReviewStopMismatch extends Error {}
+
+export function reviewDecisionRefusal(): PreEffectToolRefusal {
+  return new PreEffectToolRefusal("Only an attested Claude conductor can report a review decision. Ask the person to use ahub task escalate for the board hold, arev decide for the PR stop or arev resolve to accept one finding in a terminal (#2579).");
+}
 
 interface ReviewStop {
   task: number;
@@ -28,13 +35,15 @@ interface EscalationWait {
 export interface ReviewHistory {
   reviewStop?: ReviewStop;
   reviewRelease?: ReviewStop;
+  reportedRelease?: true;
+  reportedAcceptance?: string;
   refiledUnderStop?: true;
   escalationWaiting?: EscalationWait;
 }
 
 export const HOST_REVIEW_CONTROL = Symbol("host review control");
 export type ReviewControl = { authority: typeof HOST_REVIEW_CONTROL } & (
-  { stop: ReviewStop } | { release: ReviewStop } | { waiting: EscalationWait } | { resumed: PeerId }
+  { acceptance: { head: string; record: string; id: string; reason: string } } | { stop: ReviewStop } | { release: ReviewStop; reported?: true } | { waiting: EscalationWait } | { resumed: PeerId }
 );
 
 function sameStop(a: ReviewStop, b: ReviewStop): boolean {
@@ -62,7 +71,7 @@ export function activeReviewStop(task: Task): ReviewStop | undefined {
     const stop = h.reviewStop;
     if (!active && stop && stop.task === task.id && stop.created === task.created
       && (h.event === "changes_requested" || h.event === "review stopped" && h.by === HUB)) active = stop;
-    if (active && h.event === "review released" && h.by === USER && h.reviewRelease && sameStop(active, h.reviewRelease)) active = undefined;
+    if (active && h.event === "review released" && (h.by === USER || h.reportedRelease) && h.reviewRelease && sameStop(active, h.reviewRelease)) active = undefined;
   }
   return active;
 }
@@ -71,9 +80,10 @@ export function activeReviewStop(task: Task): ReviewStop | undefined {
  * The board disposition and the review checkout's decision are independent. `root` is the hub project's directory, for text that stays on this machine (console, a local conductor, a refusal to a local peer): the person may run the
  * command from anywhere, and a bare `ahub task escalate` reaches another hub or none. Published text passes none and keeps the bare command.
  */
-export function roundsAction(task: Task, board: boolean, root?: string): string {
+export function roundsAction(task: Task, board: boolean, root?: string, conductor = false): string {
   const pr = board ? activeReviewStop(task)?.pr : task.sdlc?.pr;
-  const release = board ? `The person releases the board hold with ${root === undefined ? "" : `cd ${shellQuote(root)} && `}ahub task escalate ${task.id}.` : "";
+  if (conductor && pr !== undefined) return `Tell the configured conductor your choice (redesign, narrow, split or continue) and reason for PR #${pr} in its session. It records your decision with hub_review_decide for task #${task.id}.`;
+  const release = board ? `The person releases the board hold in a terminal with ${root === undefined ? "" : `cd ${shellQuote(root)} && `}ahub task escalate ${task.id}.` : "";
   if (pr === undefined) return release;
   // The supported core 2 entry point exports roundSignal but not its decisionCommand formatter.
   const action = `In the review checkout the person runs arev decide --pr ${pr} with --as set to redesign, narrow, split or continue and --rationale set to the reason.`;
@@ -100,7 +110,7 @@ export function waitingEscalation(task: Task): EscalationWait | undefined {
 export function reviewHistory(task: Task, by: PeerId, event: string, patch: Partial<Task>, revision: number | undefined,
   control: ReviewControl | undefined, extra: Partial<HistoryEntry>): ReviewHistory {
   const reserved = ["review stopped", "review released", "escalation waiting", "escalation reasons", "escalation resumed"].includes(event);
-  if (extra.reviewStop || extra.reviewRelease || extra.refiledUnderStop || extra.escalationWaiting) throw new Error("review history is host-only");
+  if (extra.reportedAcceptance !== undefined || extra.reportedRelease || extra.reviewStop || extra.reviewRelease || extra.refiledUnderStop || extra.escalationWaiting) throw new Error("review history is host-only");
   if (!control && !reserved) {
     if (event === "done" && revision === task.history.length && (by === task.owner || by === USER) && patch.state === "in_review"
       && extra.requestHead && extra.requestHead === patch.refs?.commit && /^[a-f0-9]{40}$/.test(extra.requestHead)) {
@@ -111,17 +121,21 @@ export function reviewHistory(task: Task, by: PeerId, event: string, patch: Part
   }
   if (control?.authority !== HOST_REVIEW_CONTROL || revision !== task.history.length) throw new Error("review control needs host authority and the current task revision");
   const active = activeReviewStop(task);
-  if ("stop" in control) {
+  if ("acceptance" in control) {
+    const { head, record } = control.acceptance;
+    if (event === "review decision" && !Object.keys(patch).length && task.refs.commit === head
+      && /^[a-f0-9]{40}$/.test(head) && /^[a-f0-9]{64}$/.test(record)) return { reportedAcceptance: record };
+  } else if ("stop" in control) {
     const stop = control.stop;
     if (!active && sameTarget(task, stop) && stop.head === (task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead)
       && Number.isSafeInteger(stop.round) && stop.round > 0 && /^[a-f0-9]{40}$/.test(stop.head)
       && (event === "changes_requested" && patch.state === event && !extra.evidenceOnly
         || event === "review stopped" && by === HUB && task.state === "changes_requested" && task.history.at(-1)?.event === "changes_requested")) return { reviewStop: stop };
   } else if ("release" in control) {
-    if (event === "review released" && by === USER && active && sameStop(active, control.release) && !Object.keys(patch).length) {
+    if (event === "review released" && (by === USER || control.reported) && active && sameStop(active, control.release) && !Object.keys(patch).length) {
       if (!sameTarget(task, active) || !releaseHeadMatches(task, active))
-        throw new Error("Review stop belongs to another PR or head. Check the original task and PR, then file the current head before escalating.");
-      return { reviewRelease: active };
+        throw new ReviewStopMismatch("Review stop belongs to another PR or head. Check the original task and PR, then file the current head before escalating.");
+      return { reviewRelease: active, ...(control.reported ? { reportedRelease: true } : {}) };
     }
   } else if ("resumed" in control) {
     const wait = waitingEscalation(task);

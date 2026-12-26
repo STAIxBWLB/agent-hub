@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { assignmentInstruction, instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
-import { activeReviewStop, HOST_REVIEW_CONTROL, roundsAction, stopDecision, waitingEscalation } from "./review-stop.ts";
+import { decisionCapable, filedDecisionHead, reportDecision } from "./review-decision.ts";
+import { activeReviewStop, HOST_REVIEW_CONTROL, roundsAction, stopDecision, reviewDecisionRefusal, waitingEscalation } from "./review-stop.ts";
 import { escalationEligibility, type EscalationCandidateEvidence, type EscalationEligibility } from "./escalation.ts";
 import { ESCALATE_AFTER } from "./operational-settings.ts";
 import { conductorPeer } from "./conductor-peer.ts";
@@ -6538,7 +6539,7 @@ export class Tasks {
     const waitsFor = Array.isArray(waitsForValue) ? [...new Set(waitsForValue as number[])].sort((a, b) => a - b) : undefined;
     // The owner it is declined for goes on the entry, also when the console declines for it: `excluded()` keeps it out (#207).
     const capacityBefore = this.capacityBefore(task);
-    if (activeReviewStop(task)) throw new PreEffectToolRefusal(`Review rounds are held for a person. Read ahub task show ${task.id} before declining. ${roundsAction(task, true, this.localRoot(by))}`);
+    if (activeReviewStop(task)) throw new PreEffectToolRefusal(`Review rounds are held for a person. Read ahub task show ${task.id} before declining. ${roundsAction(task, true, this.localRoot(by), this.reviewDecisionAvailable(task))}`);
     const priorMove = task.history.findLastIndex(h => h.event === "escalated" || h.event === "assigned" || h.event === "unassigned"
       || h.event === "reassigned" && h.reason !== "declined");
     const escalation = task.history[priorMove];
@@ -7838,7 +7839,7 @@ export class Tasks {
       const previous = initial.history.findLast(entry => entry.reviewFindings?.items.some(finding => finding.id === item.id));
       const disposition = previous?.reviewFindings?.items.find(finding => finding.id === item.id)?.disposition;
       return previous && (disposition === "false_positive" || disposition === "accepted")
-        ? [{ item, disposition, by: previous.by }] : [];
+        ? [{ item, disposition, by: previous.by, reported: !!previous.reportedAcceptance }] : [];
     });
     const missingReopenReason = settledReopens.filter(entry => !entry.item.reopen_reason);
     const proposedSets = (task: Task) => [...this.reviewFindingSets(task), ...(report ? [report] : [])];
@@ -7852,8 +7853,8 @@ export class Tasks {
         if (parsed.filter(item => item.severity === "nit").length > (this.d.sdlc?.config().maxNits ?? DEFAULT_MAX_NITS)) throw new PreEffectToolRefusal("review nit cap exceeded");
         if (report?.items.length && !report.head && this.d.sdlc?.config().mode === "enforce") throw new PreEffectToolRefusal("a finding report requires a resolvable full reviewed head in enforce");
         if (this.d.sdlc?.config().mode === "enforce" && missingReopenReason.length) {
-          const settled = missingReopenReason.map(({ item, disposition, by }) =>
-            item.id + " (" + disposition + " by " + (by === USER ? "the person" : by) + ")").join(", ");
+          const settled = missingReopenReason.map(({ item, disposition, by, reported }) =>
+            item.id + " (" + disposition + " by " + (reported ? "the person, recorded by " + by : by === USER ? "the person" : by) + ")").join(", ");
           throw new PreEffectToolRefusal(`Settled findings need a reason to reopen: ${settled}. Re-file hub_review with reopen_reason on each finding or omit those findings.`);
         }
         const current = findingsForHead(proposedSets(task), findingHead);
@@ -8002,7 +8003,8 @@ export class Tasks {
       if (!lifecycleOn || !acceptedReopens.length) return;
       const details = pii || withheld || observerExcluded ? String(acceptedReopens.length) + " previously accepted findings"
         : acceptedReopens.map(({ item }) => item.id).join(", ");
-      this.releaseNotice(`task #${task.id}: reopened ${details} after person acceptance`);
+      const recorders = pii || withheld || observerExcluded ? [] : [...new Set(acceptedReopens.filter(entry => entry.reported).map(entry => entry.by))];
+      this.releaseNotice(`task #${task.id}: reopened ${details} after person acceptance${recorders.length ? " recorded by " + recorders.join(", ") : ""}`);
     };
     const result = (saved: Task) => reopenedWithoutReason.length
       ? { ...saved, reopenedWithoutReason } : saved;
@@ -8222,7 +8224,7 @@ export class Tasks {
   /** The person's decision request: reason rounds, counts and paths only, never finding text. The conductor is told too when one is configured. */
   private askPersonForRounds(task: Task, rounds: HubRounds): void {
     const paths = rounds.paths.length ? rounds.paths.map(path => JSON.stringify(path)).join(", ") : "(none recorded)";
-    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act. ${roundsAction(task, true, this.d.cwd)}`;
+    const text = `Task #${task.id} needs your decision (reason: rounds): ${rounds.changesRequested} reviewed heads asked for changes and the last two each named a new blocking finding. Round ${rounds.round}, ${rounds.blockingIds} blocking finding ids. Paths: ${paths}. Choose a redesign, a narrower spec or a split; the hub will not move this task to another peer until you act. ${roundsAction(task, true, this.d.cwd, this.reviewDecisionAvailable(task))}`;
     this.releaseNotice(text);
     const conductors = Object.entries(this.d.roles ?? {}).filter(([peer, roles]) => !isRemotePeerId(peer) && Array.isArray(roles) && roles.includes("conductor")).map(([actor]) => actor);
     if (conductors.length) this.releaseNotice(`task #${task.id}: could not tell the conductor the review rounds stopped`, () => {
@@ -8370,7 +8372,7 @@ export class Tasks {
     const held = activeReviewStop(task);
     if (!OPEN.includes(task.state) && !(held && task.state === "in_review")) return this.need(id, true, preEffect);
     if (held) {
-      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. Only the person in a terminal can release this hold. Inspect the stop with ahub task show ${task.id}. ${roundsAction(task, true, this.localRoot(by))}`);
+      if (by !== HUB && by !== USER) throw new PreEffectToolRefusal(`Review rounds are held. The person must decide how to proceed. Inspect the stop with ahub task show ${task.id}. ${roundsAction(task, true, this.localRoot(by), this.reviewDecisionAvailable(task))}`);
       if (by !== USER || reason !== "manual") return task;
       task = this.d.board.update(task.id, USER, "review released", {}, undefined, {}, task.history.length,
         undefined, undefined, { authority: HOST_REVIEW_CONTROL, release: held });
@@ -8468,6 +8470,34 @@ export class Tasks {
     };
     if (!current()) return undefined;
     return { role, current: () => { if (!current()) throw new (preEffect ? PreEffectToolRefusal : Error)("only the current configured conductor may override assignment admission"); } };
+  }
+
+  private claudeConductor(peer: PeerId): boolean {
+    return (this.d.adapterCatalog?.definitionOf ?? definitionOf)(peer, this.d.instances?.())?.transport === "claude-channel";
+  }
+
+  reviewDecisionAvailable(task: Task): boolean {
+    const peer = conductorPeer(this.d.roles);
+    return !!peer && !!filedDecisionHead(task) && this.d.bus.isRostered(peer) && this.d.bus.stateOf(peer) !== "offline"
+      && this.claudeConductor(peer)
+      && !this.d.privateTurn?.(peer) && !this.reviewTaskPrivate(task) && decisionCapable()
+      && this.d.reviewSessionAttested?.(peer) === true;
+  }
+
+  async reviewDecide(by: PeerId, input: unknown, current: () => void): Promise<string> {
+    const check = () => {
+      if (!this.claudeConductor(by)) throw reviewDecisionRefusal();
+      current();
+      if (!this.configuredManualConductor(by) || !this.d.bus.isRostered(by) || this.d.privateTurn?.(by) || this.d.bus.isRecoveryHeld)
+        throw new PreEffectToolRefusal("A public, current conductor session is required for a review decision. Retry hub_review_decide there after recovery.");
+    };
+    check();
+    return reportDecision(this.d.board, by, input, task => {
+      check();
+      // refusal:by-design human-authority: only the person can settle a private review outside the conductor route.
+      if (this.reviewTaskPrivate(task)) throw new PreEffectToolRefusal("Private tasks cannot receive reported decisions. Ask the person to decide privately.");
+      return this.d.executionRoot && task.owner && task.owner !== USER ? this.d.executionRoot(task.owner) : this.d.cwd;
+    }, this.d.sdlc?.gh ?? sdlcGh, this.publicMetadataText);
   }
 
   private configuredManualConductor(by: PeerId): boolean {

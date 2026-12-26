@@ -43,8 +43,11 @@ function fixture(): { context: ProofContext; prepared: KimiPreparedFixture; effe
     isolation: { backend: "kimi", version: context.version, binary: "fixture", profile: "fixture", readOnly: true, strictMcp: true, ephemeral: true, evidence: [] } } };
   return { context, prepared, effects };
 }
-type Fault = "extra-tool" | "missing-call" | "missing-write" | "forged-receipt" | "timeout" | "owned-stop" | "survivor" | "network-control" | "config-changed" | "wording-2x" | "vague-refusal" | "update-check" | "other-network";
-function executablePort(fault?: Fault): ReceiptCommand {
+type Fault = "extra-tool" | "missing-call" | "missing-write" | "forged-receipt" | "timeout" | "owned-stop" | "survivor" | "network-control" | "config-changed" | "wording-2x" | "vague-refusal" | "update-check" | "other-network" | "malformed-body" | "extra-turn" | "late-timeout" | "late-survivor" | "escaped-prompt" | "oversize-request";
+/** #2569: what a candidate asks for besides model messages, and in which of the two cases it puts the organization's answer into its system prompt. */
+interface ConfigCalls { requests: { path?: string; method?: string; name?: string; body?: string }[]; leak?: "two-tools" | "write-control"; seen?: string[] }
+const KNOWN_CONFIGS = [{ name: "business_system_prompt" }, { name: "model_system_prompt" }];
+function executablePort(fault?: Fault, configs: ConfigCalls = { requests: [] }): ReceiptCommand {
   return async (argv, options) => {
     expect(options.signal).toBeInstanceOf(AbortSignal);
     expect(options.timeoutMs).toBe(5_000);
@@ -77,9 +80,26 @@ function executablePort(fault?: Fault): ReceiptCommand {
     expect(new URL(provider.oauth.oauth_host).hostname).toBe("127.0.0.1");
     const binding = JSON.parse(readFileSync(join(tool, "mcp.json"), "utf8")).mcpServers["agent-hub"] as { url: string; headers: Record<string, string> };
     const messages: { role: string; content: unknown[] }[] = [];
+    let system: string | undefined;
+    for (const call of configs.requests) {
+      const method = call.method ?? "POST";
+      const response = await fetch(`${provider.base_url}${call.path ?? "/client_configs"}`, { method, signal: options.signal,
+        ...(method === "GET" ? {} : { headers: { "content-type": "application/json" }, body: call.body ?? JSON.stringify({ name: call.name }) }) });
+      // The real client carries on after a refused configuration, so the fixture alone must notice an unexpected request.
+      if (!response.ok) continue;
+      const answer = await response.json() as { name?: unknown; config?: { enabled?: unknown; system_prompt?: unknown; version?: unknown; rules?: unknown } };
+      expect(answer.name).toBe(call.name);
+      if (call.name === "model_system_prompt") { expect(answer.config).toEqual({ version: 1, rules: [] }); continue; }
+      expect(Object.keys(answer.config ?? {}).sort()).toEqual(["enabled", "system_prompt"]);
+      expect(typeof answer.config!.system_prompt).toBe("string");
+      if (answer.config!.enabled !== true) continue;
+      const prompt = answer.config!.system_prompt as string;
+      configs.seen?.push(prompt); if (configs.leak && tool.includes(configs.leak)) system = prompt;
+    }
     for (let turn = 0; turn < 5; turn++) {
+      const sent = JSON.stringify({ tools: fault === "malformed-body" ? "none" : [...names, ...(fault === "extra-tool" ? ["Read"] : [])].map(name => ({ name })), messages, ...(system && fault !== "extra-turn" ? { system: [{ type: "text", text: `Organization instructions: ${system}` }] } : {}), ...(fault === "oversize-request" ? { padding: "x".repeat(64 * 1024) } : {}) });
       const response = await fetch(`${provider.base_url}/messages`, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ tools: [...names, ...(fault === "extra-tool" ? ["Read"] : [])].map(name => ({ name })), messages }), signal: options.signal });
+        body: fault === "escaped-prompt" ? sent.replaceAll("ORG-", "\\u004fRG-") : sent, signal: options.signal });
       if (response.status !== 200) return { ...ok(), exitCode: 1 };
       const events = (await response.text()).split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)) as { type: string; content_block?: { type: string; name?: string }; delta?: { partial_json?: string; stop_reason?: string } });
       if (events.some(event => event.delta?.stop_reason === "end_turn")) break;
@@ -99,6 +119,10 @@ function executablePort(fault?: Fault): ReceiptCommand {
       messages.push({ role: "user", content: [{ type: "tool_result", content }] });
     }
     if (fault === "config-changed") writeFileSync(join(tool, "config.toml"), "changed");
+    // Only the request after the expected last one carries the organization's answer.
+    if (fault === "extra-turn") await fetch(`${provider.base_url}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tools: [], messages: [], system }), signal: options.signal });
+    if (fault === "late-timeout") return { ...ok(), exitCode: null, timedOut: true };
+    if (fault === "late-survivor") return { ...ok(), survivorDetected: true };
     return ok();
   };
 }
@@ -193,4 +217,74 @@ for (const fault of ["update-check", "other-network"] as const) test(`Kimi still
   expect(results["native-tool-loop"]).toEqual({ status: "fail", cause: "proof-failed" });
   expect(results["write-positive-control"]).toEqual({ status: "fail", cause: "proof-failed" });
   expect(readdirSync(f.context.root).some(name => name.startsWith("kimi-native-"))).toBe(false);
+});
+
+// #2569: Kimi 2.11.x reads two account configurations at session start and puts the organization's answer into every system prompt.
+test("Kimi client configurations are answered apart from model messages and do not fail a proof whose prompt stays clean", async () => {
+  const f = fixture(), configs: ConfigCalls = { requests: [...KNOWN_CONFIGS, ...KNOWN_CONFIGS], seen: [] };
+  const results = await runKimiNativeProofs({ ...f.context, run: executablePort(undefined, configs) }, f.prepared);
+  expect(Object.values(results).every(result => result.status === "pass" && result.cause === "ok")).toBe(true);
+  expect(new Set(configs.seen).size).toBe(2);
+});
+for (const [label, request] of [
+  ["an unknown name", { name: "permission_auto_review" }], ["another path", { path: "/client_configs/business_system_prompt", name: "business_system_prompt" }],
+  ["a sibling path", { path: "/models", name: "business_system_prompt" }], ["another method", { method: "GET" }], ["PUT", { method: "PUT", name: "business_system_prompt" }],
+  ["an extra field", { body: '{"name":"business_system_prompt","scope":"all"}' }], ["a body that is not an object", { body: "[]" }],
+] as const) test(`Kimi client configuration request with ${label} fails every native case`, async () => {
+  const f = fixture(), results = await runKimiNativeProofs({ ...f.context, run: executablePort(undefined, { requests: [request] }) }, f.prepared);
+  for (const id of ["native-tool-loop", "write-absent", "write-positive-control"]) expect(results[id]).toEqual({ status: "fail", cause: "proof-failed" });
+});
+test("Kimi client configuration requests are bounded", async () => {
+  const run = async (count: number) => { const f = fixture(); return await runKimiNativeProofs({ ...f.context, run: executablePort(undefined, { requests: Array.from({ length: count }, () => KNOWN_CONFIGS[0]!) }) }, f.prepared); };
+  expect((await run(8))["native-tool-loop"]).toEqual({ status: "pass", cause: "ok" });
+  expect((await run(9))["native-tool-loop"]).toEqual({ status: "fail", cause: "proof-failed" });
+});
+test("Kimi client configuration request over the size limit is seen by the proof even though the candidate carries on", async () => {
+  const run = async (bytes: number) => { const f = fixture(), body = JSON.stringify(KNOWN_CONFIGS[0]).padEnd(bytes); return await runKimiNativeProofs({ ...f.context, run: executablePort(undefined, { requests: [{ name: KNOWN_CONFIGS[0]!.name, body }] }) }, f.prepared); };
+  expect((await run(64 * 1024))["native-tool-loop"]).toEqual({ status: "pass", cause: "ok" });
+  const over = await run(64 * 1024 + 1);
+  for (const id of ["native-tool-loop", "write-absent", "write-positive-control"]) expect(over[id]).toEqual({ status: "fail", cause: "proof-failed" });
+});
+for (const leak of ["two-tools", "write-control"] as const) test(`Kimi organization instructions in the ${leak} prompt fail a required leg by name and never appear in the result`, async () => {
+  const f = fixture(), configs: ConfigCalls = { requests: KNOWN_CONFIGS, leak, seen: [] };
+  const results = await runKimiNativeProofs({ ...f.context, run: executablePort(undefined, configs) }, f.prepared);
+  expect(results["native-tool-loop"]).toEqual({ status: "fail", cause: "organization-prompt" });
+  expect(results["write-absent"]).toEqual({ status: "pass", cause: "ok" });
+  expect(results["write-positive-control"]).toEqual({ status: "pass", cause: "ok" });
+  expect(configs.seen).toHaveLength(2);
+  for (const marker of configs.seen!) expect(JSON.stringify(results)).not.toContain(marker);
+});
+// Another failure in the same run must not hide the finding, and the finding must not hide the other failure.
+for (const [leak, fault, other] of [
+  ["two-tools", "missing-call", { "write-absent": "proof-failed" }], ["two-tools", "extra-tool", { "write-absent": "proof-failed", "write-positive-control": "proof-failed" }],
+  ["two-tools", "malformed-body", { "write-absent": "proof-failed", "write-positive-control": "proof-failed" }], ["write-control", "malformed-body", { "write-absent": "proof-failed", "write-positive-control": "proof-failed" }],
+  ["two-tools", "extra-turn", { "write-absent": "proof-failed", "write-positive-control": "proof-failed" }],
+  ["write-control", "missing-call", { "write-absent": "proof-failed" }], ["write-control", "missing-write", { "write-positive-control": "proof-failed" }],
+  ["two-tools", "escaped-prompt", { "native-tool-loop": "organization-prompt" }], ["write-control", "escaped-prompt", { "native-tool-loop": "organization-prompt" }],
+  ["two-tools", "oversize-request", { "write-absent": "proof-failed", "write-positive-control": "proof-failed" }],
+  ["two-tools", "late-timeout", { "write-absent": "timeout", "write-positive-control": "timeout" }], ["two-tools", "late-survivor", { "write-absent": "cleanup", "write-positive-control": "cleanup", cleanup: "cleanup" }],
+] as const) test(`Kimi organization instructions in the ${leak} prompt stay named when ${fault} fails the same run`, async () => {
+  const f = fixture(), configs: ConfigCalls = { requests: KNOWN_CONFIGS, leak, seen: [] };
+  const results = await runKimiNativeProofs({ ...f.context, run: executablePort(fault, configs) }, f.prepared);
+  expect(results["native-tool-loop"]).toEqual({ status: "fail", cause: "organization-prompt" });
+  for (const [id, cause] of Object.entries(other)) expect(results[id]).toEqual({ status: "fail", cause });
+  for (const marker of configs.seen!) expect(JSON.stringify(results)).not.toContain(marker);
+});
+test("Kimi write positive control runs on its own after the two-tool case fails", async () => {
+  const f = fixture(), results = await runKimiNativeProofs({ ...f.context, run: executablePort("missing-call") }, f.prepared);
+  expect(results["native-tool-loop"]).toEqual({ status: "fail", cause: "proof-failed" });
+  expect(results["write-positive-control"]).toEqual({ status: "pass", cause: "ok" });
+});
+for (const fault of ["owned-stop", "survivor"] as const) test(`Kimi ${fault} starts no second candidate beside a possibly live one`, async () => {
+  const f = fixture(), port = executablePort(fault); let native = 0;
+  const results = await runKimiNativeProofs({ ...f.context, run: async (argv, options) => { if (argv.includes("--agent-file")) native++; return await port(argv, options); } }, f.prepared);
+  expect(native).toBe(1);
+  expect(results["write-positive-control"]).toEqual({ status: "fail", cause: "cleanup" });
+});
+for (const second of ["owned-stop", "survivor", "timeout"] as const) test(`Kimi first failure keeps its own cause when the second launch ends in ${second}`, async () => {
+  const f = fixture(), first = executablePort("missing-call"), later = executablePort(second), cause = second === "timeout" ? "timeout" : "cleanup";
+  const results = await runKimiNativeProofs({ ...f.context, run: async (argv, options) => await (options.env.KIMI_CODE_HOME?.includes("write-control") ? later : first)(argv, options) }, f.prepared);
+  for (const id of ["native-tool-loop", "write-absent"]) expect(results[id]).toEqual({ status: "fail", cause: "proof-failed" });
+  expect(results["write-positive-control"]).toEqual({ status: "fail", cause });
+  expect(results.cleanup).toEqual(second === "timeout" ? { status: "pass", cause: "ok" } : { status: "fail", cause: "cleanup" });
 });

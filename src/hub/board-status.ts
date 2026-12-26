@@ -141,6 +141,10 @@ export class BoardStatus {
     return this.store.db.query("INSERT OR IGNORE INTO roadmap_notices(marker,at) VALUES(?,?)").run(marker, Date.now()).changes > 0;
   }
 
+  hasAgentDriftNotice(marker: string): boolean {
+    return !!this.store.db.query("SELECT 1 FROM agent_drift_notices WHERE marker=?").get(marker);
+  }
+
   /** True when the (id, version, planner) marker was new and is now recorded; false when it was announced before. */
   recordAgentDriftNotice(marker: string): boolean {
     if (!/^[a-z][a-z0-9-]{0,31}:[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}@[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/.test(marker)) throw new Error("invalid agent drift marker");

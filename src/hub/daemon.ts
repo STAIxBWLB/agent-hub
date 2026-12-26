@@ -50,7 +50,8 @@ import { repoGitArgs, repoGitEnv } from "./snapshots.ts";
 import { createReviewMaterialReader, type ReviewReadRequest, type ReviewMaterialBatch } from "./review-material.ts";
 import { readSdlcPr } from "./sdlc.ts";
 import type { ActionMeta } from "@staix/agent-console/contract";
-import { isReviewObserverExcluded, reviewCaptureExcluded } from "./memory-policy.ts";
+import { reviewDecisionRefusal } from "./review-stop.ts";
+import { isReviewObserverExcluded, reviewCaptureExcluded, reviewDecisionInput } from "./memory-policy.ts";
 import { queueBackpressurePolicy } from "./queue-backpressure.ts";
 import { assertNativeProofPorts } from "../adapters/native-proof-ports.ts";
 import { externalInstanceCatalog } from "../adapters/external-metadata.ts";
@@ -266,6 +267,7 @@ import { effectiveMemorySyncIntervalMin, memorySyncView } from "./memory-sync-st
 
 import { CONFIG_FILES, DEFAULT_CONFIG as declarationDefaults, loadConfig as loadDeclarationConfig, mlxLaunchProblem, type HubConfig } from "./config.ts";
 import { DEFAULT_WIP_LIMIT } from "./planning.ts";
+import { attestedClaude } from "./control/conductor-session.ts";
 import { taskOpBody as runTaskOpBody } from "./control/hub-tools.ts";
 import { uiAction as runUiAction } from "./control/ui-actions.ts";
 import type { DaemonScope, ModelGrant, ImplementerFailureEntry, GuidanceProbeRequestContext, ReceiptSurface, RoadmapDrift, TitleResult, VisualFilePolicy } from "./control/scope.ts";
@@ -1852,13 +1854,14 @@ export async function startDaemon(opts: DaemonOptions) {
   bus.onAnswer = (peer, text, handed) => {
     const request = handed.find(e => e.kind === "invocation" && e.from === HUB && e.refs?.invocation === e.id);
     if (!request) return false;
+    if (stopping) return true; // swallow late invocation answers without consulting the ledger
     const row = invocations.get(request.id);
     if (!row || row.target !== peer) return true; // not ours to settle, and never a broadcast
     if (row.outcome !== "queued" && row.outcome !== "delivered") return true;
-    void settleAnswer(row, text);
+    invocationRuntime.trackAnswer(cancelled => settleAnswer(row, text, cancelled));
     return true;
   };
-  const settleAnswer = async (row: InvocationRow, text: string): Promise<void> => {
+  const settleAnswer = async (row: InvocationRow, text: string, cancelled: Promise<undefined>): Promise<void> => {
     let refused: string | undefined;
     const withhold = () => finishInvocation(row, refused === undefined ? "withheld" : "refused", refused === undefined ? {} : { reason: `${row.target} declined; the reason was withheld` });
     try {
@@ -1867,8 +1870,11 @@ export async function startDaemon(opts: DaemonOptions) {
       const privateNow = () => !!turns.get(row.target)?.private || contextPii(row.target) || (row.task !== null && (() => { const t = board.get(row.task!); return !!t && tasks.isPii(t); })());
       let clear = !privateNow() && boundedSafe(text); // boundedSafe is the PII-pattern, secret and private-path screen the bounded tools use
       if (clear && tasks.screenOn()) {
-        const verdict = await (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text.slice(0, 20_000)).catch(() => undefined);
-        clear = verdict?.label === "clear" && !privateNow() && boundedSafe(text); // unknown is PII; recheck current privacy after the await
+        const verdict = await Promise.race([
+          (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text.slice(0, 20_000)).catch(() => undefined),
+          cancelled,
+        ]);
+        clear = !stopping && verdict?.label === "clear" && !privateNow() && boundedSafe(text); // unknown is PII; recheck current privacy after the await
       }
       if (!clear) return void withhold();
       if (refused !== undefined) return void finishInvocation(row, "refused", { reason: `${row.target} declined: ${refused}` });
@@ -2005,6 +2011,12 @@ export async function startDaemon(opts: DaemonOptions) {
   const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: PI_ROUTE_SUCCESS_MS, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
   const routeAdmissionRegistry = createAdapterRouteAdmissionRegistry();
   const tasks: Tasks = new Tasks({
+    reviewSessionAttested: peer => {
+      const adapter = bus.peers.get(peer), session = adapter?.nativeSession;
+      return !!claudeLaunchProof.owner(peer)?.attached && probeSessionGeneration(adapter?.sessionGeneration)
+        && executionText(session, EXECUTION_REFERENCE_LIMITS.id)
+        && attestedClaude({ claudeLaunchProof }, peer, adapter, session) === session;
+    },
     ownerRouteReady: (task, peer) => routeAdmissionRegistry.ownerReady(definitionOf(peer)?.start.daemonPort, bus.peers.get(peer), task),
     taskTokens: () => Object.fromEntries(usageRollup.query({ by: "task" }).rows.flatMap(row => /^\d+$/.test(row.key) ? [[Number(row.key), row.counted.value]] : [])),
     ownerQuestionWait: (task, peer) => taskPortsRuntime.questionStore?.ownerWait(task, peer),
@@ -3700,7 +3712,9 @@ export async function startDaemon(opts: DaemonOptions) {
   const { handoffCatchUp, handoffStateByKey, handoffNotifyOrigin, handoffWatch } = handoffRuntime;
     const conductedMutations = new Set(["hub_task_propose", "hub_task_accept", "hub_task_decline", "hub_task_done", "hub_review", "hub_checkpoint", "hub_remember"]);
   const taskOp = async (...args: Parameters<typeof taskOpBody>): Promise<string> => {
-    const [by, op, input] = args;
+    const [by, op, input, inProcess] = args;
+    if (op === "hub_review_decide" && (inProcess || definitionOf(by)?.transport !== "claude-channel"))
+      throw reviewDecisionRefusal();
     if (readOnlyPeer(by) && !READ_ONLY_HUB_TOOLS.has(op)) throw op === "hub_visual" ? visualOperational("role") : new PreEffectToolRefusal("read-only instance cannot mutate hub state");
     const sourceCurrent = op === "hub_source_read" || op === "hub_evidence_read" ? sourceReadCurrent(by, args[3] ?? false, args[4] ?? false) : undefined;
     const nativeTurn = turns.get(by);
@@ -5112,6 +5126,7 @@ export async function startDaemon(opts: DaemonOptions) {
   };
   // #2004 part 1: AREV owns the review of a head. `done` files it, the next pass retries what could not run, and the record that lands is the verdict.
   const arevReviewer = opts.arevReview ? new ArevReviewer({
+    decisionAvailable: task => tasks.reviewDecisionAvailable(task),
     tasks: () => board.list("in_review"),
     get: id => board.get(id),
     root: task => executionRoot(task.owner ?? ""),
@@ -6197,6 +6212,9 @@ export async function startDaemon(opts: DaemonOptions) {
         relay: { url: modelRelay.url, token: modelRelay.token, models: modelRelay.models.map((id) => ({ id, contextWindow: id.startsWith("mlx/") ? Math.min(routing.pi.mlx_max_context_tokens, config.mlx.provider === "ollama" ? (config.mlx.contextWindow ?? 8192) : routing.pi.mlx_max_context_tokens) : routing.pi.dgx_max_context_tokens, maxTokens: id === "hub/auto" ? (config.mlx.enabled === false ? 8192 : Math.min(config.mlx.maxTokens ?? 2048, 8192)) : id.startsWith("mlx/") ? (config.mlx.maxTokens ?? 2048) : 8192 })) },
         tools: piTools,
         executeTool: async (name, raw, callId, sessionId, signal, context) => {
+          // Refuse before Pi hashes the arguments, records a receipt, or asks to display the command.
+          if (name === "hub_review_decide" || name === "bash" && reviewDecisionInput(name, JSON.stringify(raw ?? {})))
+            return "error: " + reviewDecisionRefusal().message;
           const reviewToolTurn = reviewObserverHeld(peer) || pi.budgetEnvelopes.some(isReviewObserverExcluded) || bus.lastDeliveredTo(peer).some(isReviewObserverExcluded);
           if (MEMORY_READ_TOOLS.has(name)) validateMemoryRead(name, raw as Record<string, unknown>);
           if (signal?.aborted) return "error: turn cancelled before tool effects";
@@ -7974,6 +7992,8 @@ export async function startDaemon(opts: DaemonOptions) {
 
 
   const stopRuntime = createDaemonStop({
+    completionStore, invocations, usageRollup,
+    proposalStore: supervisionRuntime.proposalStore, questionStore: taskPortsRuntime.questionStore,
     get arevReviewer() { return arevReviewer; },
     get arevTimer() { return arevTimer; },
     get board() { return board; },
@@ -8107,7 +8127,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // #1780 T1: the per-project MCP socket. A refusal (a group-accessible directory, a stale or live socket, a path too long) is logged with its fix and the hub runs without the endpoint.
   if (opts.mcpHome) {
     const started = await startMcpEndpoint({ home: opts.mcpHome, projectId, token, log, exclusiveOwner: opts.controlPort !== 0,
-      ...(opts.mcpServe ? { serve: openMcpSession, channelEvidence: opts.mcpChannelEvidence ?? (hello => claudeRelayParentEvidence(hello.pid, hello.ppid)) } : {}),
+      ...(opts.mcpServe ? { serve: openMcpSession, channelEvidence: opts.mcpChannelEvidence ?? (hello => claudeRelayParentEvidence(hello.pid, hello.ppid, undefined, log)) } : {}),
       accountLabel: (home, peer) => { const label = labelForHome(home, definitionOf(peer)?.budget?.account ?? declarations[peer]?.kind ?? peer, config.accounts); return label === DEFAULT_ACCOUNT_LABEL ? undefined : label; } });
     if (started.ok) mcpEndpoint = started.endpoint; else log(`mcp endpoint unavailable: ${started.refusal}`);
   }

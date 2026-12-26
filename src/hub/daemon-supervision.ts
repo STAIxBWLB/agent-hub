@@ -151,6 +151,7 @@ export function createDaemonSupervision(scope: DaemonSupervisionScope) {
   };
 
   return {
+    proposalStore,
     supervisionProposals,
     supervisionMode,
     editEvidence,
