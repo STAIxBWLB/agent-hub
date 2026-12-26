@@ -299,7 +299,7 @@ test("#2552 offline preview reports pinned and inherited routes in order, with n
   const pin = join(roots[0]!, ".agenthub/config.local.json");
   f.write(pin, { omniroute: { urls: f.first.urls }, pi: { dgx_fast: "user-override" } });
   const before = readFileSync(pin, "utf8");
-  const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", "--preview-managed-routes", ...roots], {
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", "--preview-managed-routes", ...roots, "--json"], {
     cwd: roots[0], stdout: "pipe", stderr: "pipe", env: { HOME: f.home, AGENTHUB_HOME: join(f.home, "hub"),
       AMEM_HOME: join(f.home, "mem"), PATH: "/usr/bin:/bin", AGENTHUB_DOT_SERVING: f.policy, DOT_AI_GATEWAY_ENDPOINT: process.env.DOT_AI_GATEWAY_ENDPOINT },
   });
@@ -413,3 +413,20 @@ test("#2552 a silent inventory change expires after five seconds and a revoked c
   await omni.chat(request);
   expect(f.sent.at(-1)?.model).toBe("green");
 }, 20_000);
+
+test("#2552 the default offline preview describes aliases and leaves inventory unchecked", async () => {
+  const f = fixture(), cwd = join(f.home, "preview");
+  mkdirSync(join(cwd, ".agenthub"), { recursive: true });
+  f.write(join(cwd, ".agenthub/config.json"), {});
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", "--preview-managed-routes", "."], {
+    cwd, stdout: "pipe", stderr: "pipe", env: { HOME: f.home, AGENTHUB_HOME: join(f.home, "hub"), AMEM_HOME: join(f.home, "mem"),
+      PATH: "/usr/bin:/bin", AGENTHUB_DOT_SERVING: f.policy, DOT_AI_GATEWAY_ENDPOINT: process.env.DOT_AI_GATEWAY_ENDPOINT },
+  });
+  const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(code, err).toBe(0);
+  expect(out).toContain("dgx/fast -> fast");
+  expect(out).toContain("inventory unchecked");
+  expect(out).toContain("coding -> blue (gpu-a, gpu-b)");
+  expect(out + err).not.toContain(f.home);
+  expect(f.attempted).toEqual([]);
+}, 30_000);

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { estimateStageInputTokens } from "../models/route/stage-input.ts";
 import { safeModelLabel } from "./usage.ts";
-import type { ServingRoute, ServingSelection } from "./serving-evidence.ts";
+import { ProfileLocality, type ServingRoute, type ServingSelection } from "./serving-evidence.ts";
 import { readServingEvidence, scopedKey, servingSource, type ServingSource } from "./serving-source.ts";
 
 const REFRESH_MS = 5000;
@@ -149,7 +149,7 @@ export class ManagedRoutes {
     }
     return {
       maxTokens, base: snapshot.base, model: route?.combo ?? alias, generation: snapshot.generation,
-      local: !!route && route.targets.every(target => target.locality === "local"),
+      declaredLocal: !!route && route.targets.every(target => target.locality === ProfileLocality.Local),
       authorize: (headers: Record<string, string>) => {
         this.assert(snapshot);
         try { headers.authorization = "Bearer " + scopedKey(snapshot.source); } catch { throw refused(); }

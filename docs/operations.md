@@ -3329,7 +3329,7 @@ your own serving scope. The second task below is an example.
    gateway. Managed requests ignore the legacy bearer key. Existing Access
    credentials remain limited to explicitly configured Access hosts.
 2. Set `AGENTHUB_DOT_SERVING` for a preview process and run
-   `ahub doctor --preview-managed-routes ./first './second project'`. The
+   `ahub doctor --preview-managed-routes ./first './second project' --json`. The
    JSON follows argument order with zero-based indices. It reads local
    config and offline dot reports only. `pending` means inventory still
    needs checking. A pin can follow models if every URL matches the grant

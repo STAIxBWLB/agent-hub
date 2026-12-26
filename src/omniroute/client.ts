@@ -1,3 +1,4 @@
+import { ProfileLocality } from "./serving-evidence.ts";
 import { ManagedRoutes } from "./managed-routes.ts";
 import { readGatewayEndpoint } from "./gateway-endpoint.ts";
 import { accessServiceHeaders, readSecretFile, type AccessServiceTokenConfig } from "./access.ts";
@@ -116,7 +117,7 @@ export class OmniRoute {
     if (this.managed) {
       try {
         const { base, routes } = await this.managed.refresh();
-        return !this.isAccessHost(base) && Object.values(routes).every(r => r.targets.every(t => t.locality === "local"));
+        return !this.isAccessHost(base) && Object.values(routes).every(r => r.targets.every(t => t.locality === ProfileLocality.Local));
       } catch { return false; }
     }
     const base = await this.base();
@@ -278,7 +279,7 @@ export class OmniRoute {
     const selected = await this.managed?.prepare(body.model, body);
     const base = selected?.base ?? await this.base();
     if (!base) throw gatewayUnavailable(this, "no model gateway is configured or reachable (omniroute.urls in .agenthub/config.json; see ahub doctor)");
-    if (opts.onCampusOnly && (this.isAccessHost(base) || selected?.local === false)) throw new Error("PII model calls require the confirmed campus gateway");
+    if (opts.onCampusOnly && (this.isAccessHost(base) || selected?.declaredLocal === false)) throw new Error("PII model calls require the confirmed campus gateway");
     opts.assertCurrent?.();
     if (opts.decisionChoice) {
       opts.decisionChoice.assertCurrent();

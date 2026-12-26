@@ -3,12 +3,14 @@ import { safeModelLabel } from "./usage.ts";
 
 type Row = Record<string, unknown>;
 export type ServingRoles = { coding: string; fast: string };
+/** Locality is a declaration in the dot profile schema, independent of hub peer names. */
+export enum ProfileLocality { Local = "local", Cloud = "cloud" }
 interface ServingTarget {
   profile: string;
   route: string;
   model: string;
   profileChecksum: string;
-  locality?: "local" | "cloud";
+  locality?: ProfileLocality;
   context?: number;
   output?: number;
   tools?: boolean;
@@ -125,7 +127,7 @@ function selectedTarget(selection: Row, input: ServingEvidence, references: Row[
   requireMatch(!bound.restricted);
   requireMatch([declared.tools, declared.streaming].every(v => v === undefined || typeof v === "boolean"));
   return { profile, model: model(p.model), route, profileChecksum: selection.profile_checksum,
-    ...(declared.locality === "local" || declared.locality === "cloud" ? { locality: declared.locality } : {}),
+    ...(declared.locality === ProfileLocality.Local || declared.locality === ProfileLocality.Cloud ? { locality: declared.locality } : {}),
     context: positiveLimit(variant.context_tokens), output: positiveLimit(declared.max_output_tokens),
     tools: declared.tools as boolean | undefined, streaming: declared.streaming as boolean | undefined };
 }
