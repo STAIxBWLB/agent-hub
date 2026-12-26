@@ -1,5 +1,5 @@
 // #2573: on a split home with an active placement, every change the full fence refuses is refused at once by the gated fence too,
-// except damage inside the placement publication archive and checkpoints, which the window bounds. The full fence is the oracle, file by file.
+// except damage inside a placement window a checkpoint has frozen, which the time limit bounds. The full fence is the oracle, file by file.
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,11 +8,9 @@ import { fileURLToPath } from "node:url";
 import { appendAlias, MemoryStore, memoryProjectKey, migrateShards, realPath, resolveShardProfile } from "@staix/agent-mem";
 import { AGENT_MEM_VERSION, FULL_FENCE_MAX_AGE_MS, MemoryProfileBinding } from "../src/hub/memory-profile.ts";
 
-/** What the stamp does not cover: the epoch's per-record, per-publication and per-revision files, and the checkpoint windows. */
-const ARCHIVE = /^(sync-placement-checkpoints\/|sync-placement\/epochs\/[a-f0-9]+\/(records-|publication-|writer-revision-))/;
 const passes = (fence: () => void): boolean => { try { fence(); return true; } catch { return false; } };
 
-test("the gated fence refuses at once whatever the full fence refuses, outside the placement archive", async () => {
+test("the gated fence refuses at once whatever the full fence refuses, outside frozen placement windows", async () => {
   const src = dirname(fileURLToPath(import.meta.resolve("@staix/agent-mem")));
   const { activatePublicPruneView } = await import(join(src, "memory/public-prune-activation.ts"));
   const { activateSyncPlacement } = await import(join(src, "memory/sync-placement-activation.ts"));
@@ -20,6 +18,7 @@ test("the gated fence refuses at once whatever the full fence refuses, outside t
   const { advancePublicPruneView } = await import(join(src, "memory/public-prune-advance.ts"));
   const { readPublicPruneViewForActivation } = await import(join(src, "memory/public-prune-view.ts"));
   const { preparePublicPruneInput, persistPublicPruneInput } = await import(join(src, "memory/public-prune-inputs.ts"));
+  const { confirmPlacementCheckpoint, previewPlacementCheckpoint } = await import(join(src, "memory/sync-placement-checkpoint-person.ts"));
   const { readSelector } = await import(join(src, "memory/generation.ts"));
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-fence-cutover-"))), memoryDir = join(root, "memory");
   const prior = process.env.AMEM_HOME;
@@ -34,7 +33,7 @@ test("the gated fence refuses at once whatever the full fence refuses, outside t
     const migration = { memoryDir, mode: "apply" as const, authorizedPerson: true, tty: true };
     await migrateShards(migration);
     await activatePublicPruneView(migration);
-    writeFileSync(join(memoryDir, "formats.json"), JSON.stringify([{ surface: "home", minReader: "0.22.0", since: "2026-11-06" }]), { mode: 0o600 });
+    writeFileSync(join(memoryDir, "formats.json"), JSON.stringify([{ surface: "home", minReader: "0.30.0", since: "2026-11-06" }]), { mode: 0o600 });
     const ownRoot = dirname(src);
     await activateSyncPlacement({ memoryDir, mode: "apply", ownRoot, writerRoots: [ownRoot], authorize: () => true });
     await applyRealmAdmission(memoryDir, project, { mode: "apply" });
@@ -51,14 +50,14 @@ test("the gated fence refuses at once whatever the full fence refuses, outside t
     };
     expect(primed().profile.placementHead).toBeString();
     /** Damages every file of the home, or those `only` picks, in turn: what the full fence refuses, and what the gated fence refuses late. */
-    const sweep = (only: (file: string) => boolean = () => true) => {
+    const sweep = (only: (file: string) => boolean = () => true, frozen?: RegExp) => {
       const files = readdirSync(memoryDir, { recursive: true, withFileTypes: true })
         .filter(entry => entry.isFile() && !/\.db(-|$)/.test(entry.name)).map(entry => relative(memoryDir, join(entry.parentPath, entry.name))).filter(only).sort();
       const refused: string[] = [], late: string[] = [];
       for (const file of files) for (const damage of ["rewrite", "remove"] as const) {
         const path = join(memoryDir, file), bytes = readFileSync(path);
         const gated = primed(), full = primed();
-        if (damage === "remove") rmSync(path); else writeFileSync(path, "{invalid");
+        if (damage === "remove") rmSync(path); else writeFileSync(path, "{invalid\n");
         try {
           if (passes(() => full.assertCurrentInFull())) continue;
           refused.push(`${damage} ${file}`);
@@ -68,7 +67,7 @@ test("the gated fence refuses at once whatever the full fence refuses, outside t
           expect(passes(() => gated.assertCurrent())).toBe(false);
         } finally { writeFileSync(path, bytes, { mode: 0o600 }); }
       }
-      return { refused, late: late.filter(change => !ARCHIVE.test(change.slice(change.indexOf(" ") + 1))) };
+      return { refused, late: late.filter(change => !frozen?.test(change.slice(change.indexOf(" ") + 1))) };
     };
 
     // A writer renewal stopped after it published its intent: the full fence reads the intent, so the gated one must too.
@@ -81,6 +80,23 @@ test("the gated fence refuses at once whatever the full fence refuses, outside t
     // Not vacuous: the oracle does refuse the selector, the shard selector and the active placement.
     for (const file of ["profile.json", "shards.json", "sync-placement/active.json", "placement-realm-extensions.jsonl"]) expect(active.refused).toContain(`rewrite ${file}`);
     expect(active.late).toEqual([]);
+
+    // An append that stopped while writing its intent: the full fence accepts the torn file and refuses a complete invalid one.
+    const epochDir = `sync-placement/epochs/${primed().profile.placementHead}`, intent = `${epochDir}/append-intent.json`;
+    writeFileSync(join(memoryDir, intent), "{", { mode: 0o600 });
+    expect(sweep(file => file === intent)).toEqual({ refused: [`rewrite ${intent}`], late: [] });
+    rmSync(join(memoryDir, intent));
+
+    // Two checkpoints move the live journal to the second window: the epoch's own files and the first window are frozen, everything else is live.
+    const writerRoots = [ownRoot, writer], frozen = new RegExp(`^(${epochDir}/(?!epoch\\.json|activation\\.json)|sync-placement-checkpoints/[a-f0-9]+/windows/00001/)`);
+    for (const window of [1, 2]) {
+      const plan = await previewPlacementCheckpoint(memoryDir, { writerRoots, ownRoot });
+      expect((await confirmPlacementCheckpoint(memoryDir, plan, { writerRoots, ownRoot })).window).toBe(window);
+    }
+    const live = `sync-placement-checkpoints/${primed().profile.placementHead}`;
+    const checkpointed = sweep(() => true, frozen);
+    for (const file of ["commits.jsonl", "windows/00002/checkpoint-manifest.json", "windows/00002/writer-revision-00001.json"]) expect(checkpointed.refused).toContain(`rewrite ${live}/${file}`);
+    expect(checkpointed.late).toEqual([]);
 
     // Public-prune maintenance after the activation: the full fence now also reads the activation's view and the changed realm's input chain.
     const initialView = primed().profile.pruneInputSetHash!;
@@ -102,4 +118,4 @@ test("the gated fence refuses at once whatever the full fence refuses, outside t
     if (prior === undefined) delete process.env.AMEM_HOME; else process.env.AMEM_HOME = prior;
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 60_000);

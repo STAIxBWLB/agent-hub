@@ -193,12 +193,18 @@ function statStamp(path: string, follow = false): string {
   return `${kind}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
+/** The sorted names in a directory; none when it is absent or no longer a directory, which its own stamp shows. */
+function entries(dir: string): string[] {
+  try { return readdirSync(dir).sort(); }
+  catch (error) { if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return []; throw error; }
+}
+
 /**
- * Every metadata object `assertCurrent()` resolves, in a fixed order: the selector pair and machine identity, the alias log,
- * the public-prune and placement markers with the realm admissions and writer revisions, this project's shard descriptor and generation files. A stamped directory covers a
- * child created, removed or renamed inside it; an append to the placement checkpoint journal changes no identity the version
- * reads, and the first operation after `FULL_FENCE_MAX_AGE_MS` sees it. States in which the fence reads more than these
- * objects are `stampCoversFence()`'s: no pass is reused there.
+ * Every metadata object `assertCurrent()` resolves, in a fixed order: the selector pair and machine identity, the alias log, the public-prune
+ * and placement markers with the realm admissions, the checkpoint log and every file of the live placement window (journal records, publications,
+ * writer revisions and an unfinished append), then this project's shard descriptor and generation files. A stamped directory covers a child
+ * created, removed or renamed inside it. A window a checkpoint has frozen is not stamped: the first operation after `FULL_FENCE_MAX_AGE_MS`
+ * sees damage there. States in which the fence reads more than these objects are `stampCoversFence()`'s: no pass is reused there.
  * ponytail: a stat tuple per call is the whole change signal. A filesystem with a coarser mtime tick could hide an in-place
  * rewrite of the same size within one tick; agent-mem's own placement-binding memo accepts the same ceiling (agent-mem 0.30.0,
  * `readActivePlacementBinding`). Upgrade to a kernel-sequenced revision if a target filesystem loses nanosecond stamps.
@@ -216,8 +222,11 @@ function fenceObjects(home: string, profile: BoundProfile, project: string | und
   }
   if (profile.placementHead !== undefined) {
     const epochs = join(home, "sync-placement", "epochs"), epoch = join(epochs, profile.placementHead);
-    paths.push(epochs, epoch, join(epoch, "epoch.json"), join(epoch, "activation.json"), join(epoch, "writer-revisions.jsonl"),
-      join(home, "placement-realm-extensions.jsonl"));
+    paths.push(epochs, join(epoch, "epoch.json"), join(epoch, "activation.json"), join(home, "placement-realm-extensions.jsonl"));
+    const checkpoints = join(home, "sync-placement-checkpoints"), checkpoint = join(checkpoints, profile.placementHead), windows = join(checkpoint, "windows");
+    const newest = entries(windows).at(-1);
+    paths.push(checkpoints);
+    for (const dir of [checkpoint, newest === undefined ? epoch : join(windows, newest)]) paths.push(dir, ...entries(dir).map(name => join(dir, name)));
   }
   if (profile.sharded === true && project !== undefined) {
     const projects = join(home, "projects"), descriptor = join(projects, shardKeyHash(project));
@@ -356,7 +365,7 @@ export function inspectProjectSelection(home: string, projectRoot: string): Memo
 
 /**
  * How long one passing full fence answers for `assertCurrent()` while the fence stamp stays the same (#2573). It bounds what the stamp does
- * not cover: a file of the placement publication archive or its checkpoints damaged in place (test/memory-fence-gate-cutover-2573.test.ts).
+ * not cover: a file damaged inside a placement window a checkpoint has frozen (test/memory-fence-gate-cutover-2573.test.ts).
  */
 export const FULL_FENCE_MAX_AGE_MS = 10_000;
 
@@ -516,8 +525,8 @@ export class MemoryProfileBinding {
     // #1747: status is read on every status answer, and the full fence re-resolves the profile through agent-mem (every shard placement through
     // canonicalJSON). Run it only when the cheap stamp moved since the last passing check. The stamp is taken first, so a change during the check
     // is seen by the next read.
-    // ponytail: a change the stamp does not cover (an append to an existing placement journal, see fenceObjects) shows in status only after the
-    // next full fence latches the binding; stamp that journal too if status alone must report it.
+    // ponytail: a change the stamp does not cover (damage in a frozen placement window, see fenceObjects) shows in status only after the
+    // next full fence latches the binding; stamp those windows too if status alone must report it.
     const stamp = this.fenceStamp();
     if (stamp === "unavailable" || stamp !== this.verifiedStamp) {
       try { this.assertCurrent(); this.verifiedStamp = stamp; } catch { /* Report the latched state without exposing metadata errors. */ }
