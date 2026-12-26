@@ -36,6 +36,21 @@ function trusted(file: string, kind: "command" | "data" | "directory", projects:
   return s;
 }
 
+// The launcher can be a cask link. Its intermediate links only locate the
+// program. Execute the validated, physical target, never the mutable launcher.
+function servingCommand(home: string, projects: ReturnType<typeof registeredProjects>) {
+  const named = join(home, ".local/bin/dot");
+  verify(isAbsolute(named) && !projectLocation(named, projects));
+  const entry = lstatSync(named);
+  if (entry.isSymbolicLink()) {
+    const parent = lstatSync(dirname(named));
+    verify(entry.uid === process.getuid?.() && parent.isDirectory() && parent.uid === entry.uid && !(parent.mode & 0o022));
+  }
+  const dot = realPath(named);
+  const command = identity(trusted(dot, "command", projects));
+  return { dot, command };
+}
+
 function readPrivate(file: string, projects: ReturnType<typeof registeredProjects>, expected?: string) {
   const before = trusted(file, "data", projects);
   verify(expected === undefined || identity(before) === expected);
@@ -81,7 +96,7 @@ function policyAt(file: string, projects: ReturnType<typeof registeredProjects>)
 export function servingSource(file: string, status: { source: string; urls: string[]; gateway?: string; warning?: string }): ServingSource {
   const home = process.env.HOME;
   verify(home && status.urls.length && !status.warning);
-  const dot = join(home, ".local/bin/dot"), dir = join(home, ".local/share/dotfiles/ai");
+  const dir = join(home, ".local/share/dotfiles/ai");
   const projects = registeredProjects();
   const policy = policyAt(file, projects);
   verify(status.urls.length <= 8);
@@ -90,14 +105,14 @@ export function servingSource(file: string, status: { source: string; urls: stri
   verify(grant && (status.source === "machine record" ? status.gateway === grant.gateway : ["env", "project"].includes(status.source)));
   const directory = identity(trusted(dir, "directory", projects));
   const keyIdentity = identity(trusted(grant.keyFile, "data", projects));
-  const command = identity(trusted(dot, "command", projects));
+  const { dot, command } = servingCommand(home, projects);
   const records = ["decisions.json", "adoptions.json", "model-profiles.json"].map(name => {
     const path = join(dir, name), s = lstatSync(path, { throwIfNoEntry: false });
     if (!s) return;
     verify(s.isFile() && s.nlink === 1 && s.uid === process.getuid?.() && !(s.mode & 0o077) && !projectLocation(path, projects));
     return identity(s);
   });
-  const stamp = JSON.stringify([policy, urls, status.source, home, command, directory, records, keyIdentity]);
+  const stamp = JSON.stringify([policy, urls, status.source, home, dot, command, directory, records, keyIdentity]);
   return { grant, urls, source: status.source, scope: policy.scope, roles: policy.roles, home, dot, stamp, command, keyIdentity };
 }
 
@@ -106,7 +121,8 @@ export async function readServingEvidence(source: ServingSource) {
   const { home, dot, scope, roles, grant } = source;
   const end = performance.now() + READ_TIMEOUT_MS;
   const read = async (...args: string[]) => {
-    verify(identity(trusted(dot, "command", registeredProjects())) === source.command);
+    const target = servingCommand(home, registeredProjects());
+    verify(target.dot === dot && target.command === source.command);
     const timeout = Math.floor(end - performance.now());
     verify(timeout > 0);
     const { stdout } = await run(dot, ["ai", ...args, "--json"], { cwd: home,

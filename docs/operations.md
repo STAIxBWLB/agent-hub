@@ -3362,6 +3362,24 @@ needs a matching adoption on the effective gateway and an ordered combo
 for each mapped task. A recommendation, a superseded profile or an
 observation alone cannot authorize dispatch.
 
+The installed `dot` command can be a symlink chain. The launch link and
+its immediate directory must belong to the user. That directory must
+deny group and other writes. An intermediate directory such as Homebrew's
+`bin` may be group-writable (0775). The reader executes the resolved path
+directly. It checks the named and resolved locations for project trees
+and requires a user-owned, executable regular file with one hard link.
+The target and its immediate directory must be user-owned and deny group
+and other writes. Retargeting the link or replacing the executable
+invalidates the selection. Grant and key files still reject symlinks.
+
+A campus-only call requires a confirmed campus endpoint and
+`declared.locality` set to `"local"` on the primary and every fallback
+profile for the role. The daemon-wide `onCampus()` check requires this
+for both managed roles. Profiles can omit locality, including with dot
+2.105.0. In that case the hub cannot confirm campus processing and
+blocks campus-only use. A model name or gateway address cannot supply
+a missing declaration.
+
 A changed source stamp invalidates eligibility on the next use. Other
 changes are rechecked on the first use after five seconds. Offline reads
 share a three-second deadline. Each authorized inventory request has a
@@ -3371,6 +3389,12 @@ same inputs. A stale view describes the last generation only. For
 check the adopted combo, target order, current profiles, key and listed
 models. Let a running request finish. If the authority for a tool turn
 changes, retry only after reviewing any completed effects.
+
+An inventory refresh preserves an active turn when the gateway lists
+unrelated models or changes listing order. Each selected combo and
+target must still be listed, as must any directly requested model the
+turn already used. If relay admission outlasts the five-second window,
+the relay waits for fresh evidence before attaching a credential.
 
 ## Live peer model overrides (#1317)
 

@@ -24,7 +24,7 @@ type ModelPayload = { messages: readonly unknown[]; tools?: readonly unknown[]; 
 type Inventory = (url: string, key: string) => Promise<unknown[]>;
 
 export class ManagedRoutes {
-  private readonly turn = new AsyncLocalStorage<ServingSnapshot>();
+  private readonly turn = new AsyncLocalStorage<{ admitted: ServingSnapshot; direct: Set<string> }>();
   private snapshot?: ServingSnapshot;
   private pending?: { stamp: string; promise: Promise<ServingSnapshot> };
   private failure?: { stamp: string; until: number };
@@ -39,9 +39,10 @@ export class ManagedRoutes {
   }
 
   /** A cached probe is usable only while the admitted input and inventory are current. */
-  probeGeneration(): number | undefined {
+  probeGeneration(alias?: string): number | undefined {
     const current = this.snapshot;
     if (!current || performance.now() - current.refreshed >= REFRESH_MS) return;
+    if (alias !== undefined && !Object.hasOwn(current.routes, alias) && !current.inventory.includes(alias)) return;
     try { this.assert(current); return current.generation; } catch { return; }
   }
 
@@ -66,9 +67,9 @@ export class ManagedRoutes {
   async refresh(): Promise<ServingSnapshot> {
     const pinned = this.turn.getStore();
     if (pinned) {
-      if (this.source().stamp !== pinned.source.stamp) throw refused();
+      if (this.source().stamp !== pinned.admitted.source.stamp) throw refused();
       const current = await this.turn.exit(() => this.refresh());
-      this.assert(pinned);
+      this.assert();
       return current;
     }
     let source: ServingSource;
@@ -88,8 +89,10 @@ export class ManagedRoutes {
       state: "pending", gateway: source.grant.gateway, routes: {}, observed: {} };
     const promise = this.load(source, serial).then(next => {
       if (this.serial !== serial || source.stamp !== this.source().stamp) throw refused();
+      // load() already checked membership of every selected combo and target.
+      // Other IDs and listing order carry no authority over those routes.
       const same = previous && previous.source.stamp === source.stamp && previous.receipt === next.receipt &&
-        previous.checksum === next.checksum && previous.base === next.base && JSON.stringify(previous.inventory) === JSON.stringify(next.inventory);
+        previous.checksum === next.checksum && previous.base === next.base;
       if (same) next.generation = previous.generation;
       this.snapshot = next;
       this.view = { ...this.view, generation: next.generation, state: "ready", routes: next.routes,
@@ -121,12 +124,18 @@ export class ManagedRoutes {
   }
 
   async withGeneration<T>(run: () => Promise<T>): Promise<T> {
-    return this.turn.run(await this.refresh(), run);
+    const admitted = await this.refresh();
+    return this.turn.run(this.turn.getStore() ?? { admitted, direct: new Set<string>() }, run);
   }
 
-  assert(snapshot = this.turn.getStore()) {
-    if (snapshot && (this.source().stamp !== snapshot.source.stamp || this.snapshot?.generation !== snapshot.generation ||
-        performance.now() - this.snapshot.refreshed >= REFRESH_MS)) throw refused();
+  assert(snapshot?: ServingSnapshot) {
+    const turn = snapshot ? undefined : this.turn.getStore();
+    const admitted = snapshot ?? turn?.admitted;
+    if (!admitted) return;
+    const current = this.snapshot;
+    if (!current || current.generation !== admitted.generation || this.source().stamp !== admitted.source.stamp ||
+        performance.now() - current.refreshed >= REFRESH_MS) throw refused();
+    if (turn) for (const id of turn.direct) if (!current.inventory.includes(id)) throw refused();
   }
 
   async prepare(alias: string, body: ModelPayload, generation?: number) {
@@ -150,8 +159,19 @@ export class ManagedRoutes {
     return {
       maxTokens, base: snapshot.base, model: route?.combo ?? alias, generation: snapshot.generation,
       declaredLocal: !!route && route.targets.every(target => target.locality === ProfileLocality.Local),
+      // Relay budget admission can outlast the inventory. Join a read already
+      // in progress, then check again synchronously at the credential boundary.
+      revalidate: async () => {
+        if (this.snapshot && performance.now() - this.snapshot.refreshed < REFRESH_MS) return;
+        if (this.source().stamp !== snapshot.source.stamp) throw refused();
+        await this.refresh();
+      },
       authorize: (headers: Record<string, string>) => {
         this.assert(snapshot);
+        if (!route) {
+          if (!this.snapshot?.inventory.includes(alias)) throw refused();
+          this.turn.getStore()?.direct.add(alias);
+        }
         try { headers.authorization = "Bearer " + scopedKey(snapshot.source); } catch { throw refused(); }
       },
       observe: (actual: unknown) => {

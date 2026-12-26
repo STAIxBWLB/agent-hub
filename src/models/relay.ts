@@ -522,8 +522,10 @@ export async function startModelRelay(options: ModelRelayOptions): Promise<Model
       if (deadline < REQUEST_DEADLINE_MS) budgetDeadline = timeout;
       if (firstByte) firstByteTimer = setTimeout(() => firstByte.abort(new Error(`moved attempt had no answer within ${firstByteMs} ms`)), firstByteMs);
       if (backend.kind === "dgx") {
-        if (managed) managed.authorize(headers);
-        else {
+        if (managed) {
+          await managed.revalidate();
+          managed.authorize(headers);
+        } else {
           const key = options.omni.apiKey();
           if (!key) throw new Error("DGX gateway key is unavailable");
           headers.authorization = `Bearer ${key}`;

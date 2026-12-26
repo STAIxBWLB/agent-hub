@@ -72,12 +72,20 @@ first-choice check. Verify inventory membership of the combo and each
 target before publication. Never derive a gateway or a physical variant
 from a shared model name.
 
+Resolve the installed command to a trusted physical file outside project
+trees. Bind its resolved name and file identity in the input stamp and
+check both before each offline invocation. Private data files remain
+link-free.
+
 The same input shares a pending read. On change, retire the old generation
 before loading a replacement. Only the newest matching read can publish.
-A successful snapshot expires for admission after five seconds. A fresh
-read with identical source, receipt, base and inventory preserves the
-generation. Scope Pi admission successes and gateway cooldowns to that
-generation. Keep local backend health independent. Every target must fit
+A successful snapshot expires for admission after five seconds. Delayed
+relay admissions join a pending refresh or start one before authorization.
+Preserve the generation when the source, receipt, decision, base and
+selected inventory membership still match. Ignore unrelated IDs and
+listing order. Recheck directly used IDs per turn, dispatch and probe.
+Scope Pi admission successes and gateway cooldowns to that generation.
+Keep local backend health independent. Every target must fit
 the effective context and declared output, tools, streaming and privacy
 constraints. Explicit IDs outside the managed roles still require inventory
 membership. No implicit downgrade to another provider is allowed.

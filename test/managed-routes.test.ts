@@ -503,7 +503,7 @@ test("#2552 withdrawing a directly used ID fences that turn and its cached probe
   const probe = relay.routeProbe("dgx/coding");
   await omni.withGeneration(async () => {
     await omni.chat({ ...request, model: "pinned" });
-    const generation = probe.generation!();
+    const generation = probe.generation?.()!;
     expect(generation).toBeDefined();
     f.inventory(["blue", "gpu-a", "gpu-b"]);
     await Bun.sleep(5200);
@@ -568,3 +568,24 @@ test("#2552 an undeclared fallback locality cannot authorize a campus-only reque
   await omni.chat(request);
   expect(f.sent).toHaveLength(1);
 });
+
+test("#2552 key replacement stops the old turn and a transient inventory failure can recover", async () => {
+  const f = fixture(), omni = new OmniRoute();
+  await omni.withGeneration(async () => {
+    await omni.chat(request);
+    writeFileSync(f.first.keyFile + ".next", "replaced-canary", { mode: 0o600 });
+    renameSync(f.first.keyFile + ".next", f.first.keyFile);
+    await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+    expect(f.attempted).toHaveLength(2);
+  });
+  await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+  expect(f.sent).toHaveLength(1);
+  writeFileSync(f.first.keyFile, "east-canary");
+  f.inventory([]);
+  await expect(omni.chat(request)).rejects.toThrow("managed gateway");
+  f.inventory(["blue", "gpu-a", "gpu-b"]);
+  await Bun.sleep(1100);
+  await omni.chat(request);
+  expect(f.sent.map(s => s.gateway)).toEqual(["east", "east"]);
+  expect(JSON.stringify(omni.managedStatus())).not.toContain("canary");
+}, 15_000);

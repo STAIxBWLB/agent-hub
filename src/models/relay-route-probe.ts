@@ -16,7 +16,7 @@ export function createRelayRouteProbe(
     let probed: number | undefined;
     if (model && managed) return {
       key: `dgx:${model}`,
-      generation: () => managed.probeGeneration(),
+      generation: () => managed.probeGeneration(model),
       probedGeneration: () => probed,
       probe: async () => {
         const admitted = await managed.refresh();
