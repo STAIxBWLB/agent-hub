@@ -46,6 +46,7 @@ test("an ordinary capture queue in the home keeps the reuse; an unfinished inten
   expect(resolve).toHaveBeenCalledTimes(1);
   for (const name of ["sync-placement-writer-renewal.json", `placement-realm-intent-${"a".repeat(64)}.json.pending-1`, ".placement-remote-adoption-1", "purge-intent.json"]) {
     const path = join(binding.home, name);
+    Bun.sleepSync(20);   // past the filesystem's timestamp tick, so the new name moves the directory's stamp
     writeFileSync(path, "{}");
     resolve.mockClear();
     // The library's own reaction to the file is not the subject here, only that no earlier pass answers.

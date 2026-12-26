@@ -226,8 +226,8 @@ const HOME_INTENT = /^(?:\.?placement-remote-adoption-|placement-realm-intent-|s
  * `FULL_FENCE_MAX_AGE_MS` sees a file rewritten there, if the full fence reads that file. The newest window is the live one wherever the full fence
  * reads the placement history, because agent-mem then refuses while a checkpoint is unfinished. A project included at the activation, with no
  * realm admitted since, still reads with a new window staged but not committed; its full fence reads no window, so none decides its verdict. States in which the fence reads more than these objects are `stampCoversFence()`'s: no pass is reused there.
- * ponytail: a stat tuple per call is the whole change signal. A filesystem with a coarser mtime tick could hide an in-place
- * rewrite of the same size within one tick; agent-mem's own placement-binding memo accepts the same ceiling (agent-mem 0.30.0,
+ * ponytail: a stat tuple per call is the whole change signal. A filesystem with a coarser mtime tick (a few ms on Linux) could
+ * hide an in-place rewrite of the same size, or a name added to a directory, in the tick of the last pass until the window ends; agent-mem's own placement-binding memo accepts the same ceiling (agent-mem 0.30.0,
  * `readActivePlacementBinding`). Upgrade to a kernel-sequenced revision if a target filesystem loses nanosecond stamps.
  */
 function fenceObjects(home: string, profile: BoundProfile, project: string | undefined, projectKey: string | undefined): string[] {
