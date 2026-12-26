@@ -29,6 +29,22 @@ export function createDaemonInvocation(scope: DaemonInvocationScope) {
   for (const line of scope.config.retired ?? []) scope.log(`config: ${line}`);
   const checksAllowed = Object.keys(checkCommands).length > 0;
   const checkTimeoutS = typeof scope.config.checks.timeout_s === "number" && scope.config.checks.timeout_s >= 1 ? Math.min(scope.config.checks.timeout_s, 3600) : 600;
+  // A screen may never return. Cancel only its wait and finish the fail-closed
+  // settlement before shutdown releases the ledger, bus and board.
+  const answers = new Map<Promise<void>, () => void>();
+  function trackAnswer(settle: (cancelled: Promise<undefined>) => Promise<void>): void {
+    const cancel = Promise.withResolvers<undefined>();
+    // Even the final attempt to withhold can fail if the ledger is unavailable.
+    const pending = settle(cancel.promise).catch(() => {
+      scope.log("Invocation settlement failed. Check the invocation history before retrying.");
+    });
+    answers.set(pending, () => cancel.resolve(undefined));
+    void pending.then(() => answers.delete(pending));
+  }
+  async function stopAnswers(): Promise<void> {
+    for (const cancel of answers.values()) cancel();
+    await Promise.allSettled(answers.keys());
+  }
   const runningChecks = new Set<() => void>();
   let checksClosed = false; // set on stop: a check still queued then must not start and outlive the hub
   const interrupted = { code: null, timedOut: false, interrupted: true, tail: "" };
@@ -61,6 +77,7 @@ export function createDaemonInvocation(scope: DaemonInvocationScope) {
   };
 
   return {
+    trackAnswer, stopAnswers,
     checkBindings,
     ensureSpec,
     get specState() { return specState; },

@@ -1851,13 +1851,14 @@ export async function startDaemon(opts: DaemonOptions) {
   bus.onAnswer = (peer, text, handed) => {
     const request = handed.find(e => e.kind === "invocation" && e.from === HUB && e.refs?.invocation === e.id);
     if (!request) return false;
+    if (stopping) return true; // swallow late invocation answers without consulting the ledger
     const row = invocations.get(request.id);
     if (!row || row.target !== peer) return true; // not ours to settle, and never a broadcast
     if (row.outcome !== "queued" && row.outcome !== "delivered") return true;
-    void settleAnswer(row, text);
+    invocationRuntime.trackAnswer(cancelled => settleAnswer(row, text, cancelled));
     return true;
   };
-  const settleAnswer = async (row: InvocationRow, text: string): Promise<void> => {
+  const settleAnswer = async (row: InvocationRow, text: string, cancelled: Promise<undefined>): Promise<void> => {
     let refused: string | undefined;
     const withhold = () => finishInvocation(row, refused === undefined ? "withheld" : "refused", refused === undefined ? {} : { reason: `${row.target} declined; the reason was withheld` });
     try {
@@ -1866,8 +1867,9 @@ export async function startDaemon(opts: DaemonOptions) {
       const privateNow = () => !!turns.get(row.target)?.private || contextPii(row.target) || (row.task !== null && (() => { const t = board.get(row.task!); return !!t && tasks.isPii(t); })());
       let clear = !privateNow() && boundedSafe(text); // boundedSafe is the PII-pattern, secret and private-path screen the bounded tools use
       if (clear && tasks.screenOn()) {
-        const verdict = await (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text.slice(0, 20_000)).catch(() => undefined);
-        clear = verdict?.label === "clear" && !privateNow() && boundedSafe(text); // unknown is PII; recheck current privacy after the await
+        const screen = (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text.slice(0, 20_000)).catch(() => undefined);
+        const verdict = await Promise.race([screen, cancelled]);
+        clear = !stopping && verdict?.label === "clear" && !privateNow() && boundedSafe(text); // unknown is PII; recheck current privacy after the await
       }
       if (!clear) return void withhold();
       if (refused !== undefined) return void finishInvocation(row, "refused", { reason: `${row.target} declined: ${refused}` });

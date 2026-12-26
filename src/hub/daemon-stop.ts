@@ -71,7 +71,7 @@ interface DaemonStopScope {
   readonly instanceId: string;
   readonly instructionReceipts: InstructionReceipts;
   readonly intervals: NodeJS.Timeout[];
-  readonly invocationRuntime: Pick<ReturnType<typeof import("./daemon-invocation.ts").createDaemonInvocation>, "checksClosed" | "specProbe">;
+  readonly invocationRuntime: Pick<ReturnType<typeof import("./daemon-invocation.ts").createDaemonInvocation>, "checksClosed" | "specProbe" | "stopAnswers">;
   readonly invocations: HubStore;
   readonly kimiUsage: KimiUsage;
   readonly log: (line: string) => void;
@@ -126,17 +126,28 @@ export function createDaemonStop(scope: DaemonStopScope) {
     shutdown = stopOnce().catch((error) => { shutdown = undefined; throw error; });
     return shutdown;
   }
+  function closeFailed(name: string, error: unknown): void {
+    // A native error message may include a path, SQL or private data.
+    const code = (error as { code?: unknown } | null)?.code;
+    const cause = typeof code === "string" && /^(SQLITE_(BUSY|LOCKED|IOERR|READONLY|FULL|CORRUPT|CANTOPEN|MISUSE)|EIO|EBUSY|EACCES|EPERM|ENOSPC)$/.test(code)
+      ? code : "unexpected close error";
+    scope.log(`${name} close failed during shutdown (${cause}). Check locks and permissions before restarting.`);
+  }
+  async function closeService(name: string, service: { close(): Promise<void> } | undefined): Promise<void> {
+    try { await service?.close(); } catch (error) { closeFailed(name, error); }
+  }
   function closeStores(...stores: (HubStore | undefined)[]): void {
     for (const store of stores) {
       if (!store) continue;
       try { store.close(); }
-      catch { scope.log(`${store.constructor.name} close failed during shutdown`); }
+      catch (error) { closeFailed(store.constructor.name, error); }
     }
   }
   async function stopOnce(): Promise<void> {
     scope.stopping = true; scope.boundedChecksRuntime.runnerClosed = true;
     // A failed bounded probe drain must return before teardown/finalization. The retained DB, owned fixture handles and retryable shutdown remain available.
     await scope.tasks.stopGuidanceProbes();
+    await scope.invocationRuntime.stopAnswers();
     scope.kimiUsage.stop();
     scope.controlWriteTelemetry?.stop();
     const roomsStopped = scope.roomCommands.stop().catch(() => { scope.log("room shutdown failed; inspect ahub room status after restart"); });
@@ -198,12 +209,10 @@ export function createDaemonStop(scope: DaemonStopScope) {
       // #2369: a stopped hub leaves no live inspection; a worker that outlives terminate is named here, never hidden.
       await specsStatusStopped.catch((error: Error) => scope.log(`specs status worker stop is unconfirmed: ${error.message}`));
       await scope.driftRuntime.mergeReadbackPass;
-      await Promise.all([...scope.modelRelays.values()].map(relay => relay.close()));
-      await scope.egress?.close();
-      await scope.webEgress?.close();
-      await Promise.all([...scope.piReceiptLedgers.values()].map(async ledger => {
-        try { await ledger.close(); } catch { scope.log("Pi receipt ledger close failed during shutdown"); }
-      }));
+      await Promise.all([...scope.modelRelays.values()].map(relay => closeService("Model relay", relay)));
+      await closeService("Egress proxy", scope.egress);
+      await closeService("Web egress proxy", scope.webEgress);
+      await Promise.all([...scope.piReceiptLedgers.values()].map(ledger => closeService("Pi receipt ledger", ledger)));
       scope.collectClaudeUsage();
       scope.quotaEvents.flush();
       for (const id of [...scope.researchPending.keys()]) scope.writeResearch(id); // the peers have stopped, so their turns have ended
@@ -211,9 +220,7 @@ export function createDaemonStop(scope: DaemonStopScope) {
       scope.syncStop.abort(); // a sync in flight kills its git step and ends before the store closes
       await scope.memoryStartup.syncRun?.catch(() => undefined);
       for (const peer of scope.recordFrames.keys()) scope.closeRecordFrame(peer); scope.recordInputs.clear(); scope.generatedRecordNotes.clear();
-      scope.memory.close();
-      scope.candidates?.close();
-      scope.memoryStore?.close();
+      closeStores(scope.memory, scope.candidates, scope.memoryStore);
       scope.modelPreviews.clear();
       closeStores(scope.modelOverrides, scope.visuals, scope.boardStartupRuntime.guidanceProbeStore,
         scope.instructionReceipts, scope.board, scope.turnLog);
