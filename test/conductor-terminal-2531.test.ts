@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { definitionOf } from "../src/adapters/registry.ts";
+import { assertConductorProject, conductorTerminals } from "../src/cli/conductor-recovery.ts";
+import { verifyRecoveryTarget } from "../src/cli/recovery-package.ts";
+import { recoveryAuthorityMessage } from "../src/hub/control/recovery-messages.ts";
 import { planFingerprint, type UpgradePlan } from "../src/cli/upgrade.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
@@ -55,7 +58,7 @@ function fixture(kind: "conductor" | "legacy" | "person" = "conductor") {
       ...captureRecoveryPolicy(project, actor, config, inputs) }, () => true);
     writeOperation(operationId, operation);
   }
-  const opts = { cwd: root, projectId, stateDir, config };
+  const opts = { cwd: root, projectId, stateDir, config, controlPort: 0, codexAppPort: 0, codexProxyPort: 0 };
   const startup = startupConfigSources({ opts, projectId, sourcePackageDigest: targetDigest, loadConfig });
   const owner = { id: actor, state: "idle" }, starts: unknown[] = [], registered: unknown[] = [];
   const scope = { ...startup, opts, config, projectId, instanceId, sourcePackageDigest: targetDigest, restored, policyRoles: config.roles,
@@ -74,7 +77,7 @@ function fixture(kind: "conductor" | "legacy" | "person" = "conductor") {
     const msg = { peer, operationId, launch, args: { model: "wire", sessionId: "wire", replaceSession: true } };
     (register ? terminalLaunchMessage : startMessage)(scope as unknown as DaemonScope, { c: { role }, msg, reply } as unknown as ControlMessage);
   });
-  return { call, starts, registered, launch, scope, owner, configFile,
+  return { call, starts, registered, launch, scope, owner, configFile, plan, terminal, actor, project, inputs,
     remove: () => unlinkSync(join(stateDir, `conductor-recovery.${operationId}.json`)) };
 }
 
@@ -110,4 +113,52 @@ test("#2531 a person’s restore keeps the existing console path", async () => {
   expect((await f.call(true)).ok).toBe(true);
   expect(f.starts).toEqual([{ model: "wire", sessionId: "wire", replaceSession: true }]);
   expect(f.registered).toHaveLength(1);
+});
+
+test("#2531 a legacy or expanded receipt cannot enter a project coordinator", () => {
+  const { plan, terminal, project, actor } = fixture();
+  const projects = plan.projects;
+  expect(() => assertConductorProject(plan, project.root)).not.toThrow();
+  for (const candidate of [{ ...plan, scope: undefined }, { ...plan, projects: [...projects, ...projects] }])
+    expect(() => assertConductorProject(candidate, project.root)).toThrow("[cause: project-scope]");
+  expect(() => conductorTerminals({ ...plan, scope: undefined }, actor)).toThrow("[cause: managed-terminal]");
+  for (const change of [{ projectRoot: "/" }, { sessionId: "other" }, { launch: { env: { PATH: "/tmp" } } }]) {
+    const row = { ...projects[0]!, terminals: [{ ...terminal, ...change }] };
+    expect(() => conductorTerminals({ ...plan, projects: [row] }, actor)).toThrow("[cause: terminal-inventory]");
+  }
+});
+
+test("#2531 the source issues only for the scoped managed session and records the conductor", async () => {
+  const { scope, project, actor, plan, inputs } = fixture("person");
+  const root = join(project.root, "runtime"), version = "1.2.3";
+  for (const dir of ["src/cli", "src/hub", "plugins/agent-hub/.claude-plugin", "templates", ".claude-plugin"])
+    mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@staix/agent-hub", version }));
+  writeFileSync(join(root, "src/cli/main.js"), 'throw Error("fixture must not run")');
+  writeFileSync(join(root, "plugins/agent-hub/.claude-plugin/plugin.json"), JSON.stringify({ version }));
+  const audits: unknown[] = [];
+  const issue = async (scoped: boolean, features: string[]) => {
+    writeFileSync(join(root, "src/hub/control-client.ts"), "export const DAEMON_FEATURES = " + JSON.stringify(features) + ";");
+    const digest = verifyRecoveryTarget("restart", root, version);
+    const { fingerprint: _, ...body } = plan;
+    const candidate = { ...body, scope: scoped ? plan.scope : undefined, version, sourceRoot: root, sourceDigest: digest };
+    const sourceInstanceId = scope.restored.sourceInstanceId;
+    const binding = { schema: 1, operationId: crypto.randomUUID(), peer: actor, kind: "restart", projectId: project.id,
+      projectRoot: project.root, stateDir: project.stateDir, sourceInstanceId, targetRoot: root, targetDigest: digest,
+      planFingerprint: planFingerprint(candidate), ...captureRecoveryPolicy(project, actor, scope.config, inputs) };
+    const source = { ...scope, instanceId: sourceInstanceId, sourcePackageDigest: digest, operationalCurrent: () => () => {},
+      recoveryActive: () => false, recoveryPeers: () => scope.restored.peers, taskAttribution: () => ({}),
+      event: (event: unknown) => audits.push(event) };
+    const msg = { op: "issue", binding, plan: { ...candidate, fingerprint: binding.planFingerprint } };
+    const result = await new Promise<any>(reply => recoveryAuthorityMessage(source as unknown as DaemonScope,
+      { c: { role: "tools", peer: actor }, msg, reply } as unknown as ControlMessage));
+    expect(existsSync(join(project.stateDir, "conductor-recovery." + binding.operationId + ".json"))).toBe(result.ok);
+    return result;
+  };
+  const features = ["conductor_recovery", "conductor_project_lifecycle"];
+  expect(await issue(false, features)).toMatchObject({ ok: false, recoveryCause: "managed-terminal" });
+  expect(await issue(true, ["conductor_recovery"])).toMatchObject({ ok: false, recoveryCause: "target-feature" });
+  expect(audits).toEqual([]);
+  expect(await issue(true, features)).toMatchObject({ ok: true });
+  expect(audits).toEqual([{ type: "agent_cli", peer: actor, command: "restart", refused: false }]);
 });

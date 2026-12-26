@@ -238,6 +238,7 @@ if (continuationPeer !== undefined) {
   try { operation = readOperation<RecoveryOperation>(continuationId); }
   catch { fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-read]"); }
   if (!operation || operation.id !== continuationId || typeof operation.sourceRoot !== "string") fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-id]");
+  (await import("./conductor-recovery.ts")).assertConductorProject(operation.plan, cwd);
   if (cmd === "recovery-run" && args.length === 1 && args[0] === continuationId) {
     await authorizeConductorOperation(operation, continuationPeer);
     if (realPath(operation.sourceRoot) !== realPath(resolve(import.meta.dir, "../.."))) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: source-root]");
@@ -931,7 +932,10 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   if (kind === "upgrade") warn("Kimi now defaults to its own TUI (pull-only) in projects without peers.kimi.start_mode; to keep ACP, run the next command", "ahub settings set peers.kimi.start_mode headless");
   if (interactive) return onTerminal((io) => planScreen(upgradeHost(kind, to ?? VERSION, recreate), io), display.options);
   const plan = await makeUpgradePlan(kind, to ?? VERSION, cwd, undefined, conductorPeer, recreate);
-  if (conductorPeer) await preflightConductorRecovery(plan, conductorPeer);
+  if (conductorPeer) {
+    (await import("./conductor-recovery.ts")).assertConductorProject(plan, cwd);
+    await preflightConductorRecovery(plan, conductorPeer);
+  }
   const jsonApply = display.json && yes && !dry;
   // #814: a person reading a pipe or a dry run gets the plan screen's rows, with every blocker, reconnect-only session and
   // fresh start in them. `--json` keeps the document and the stderr lines (#206) exactly as they were.
@@ -1259,7 +1263,7 @@ async function runConductorCommand(): Promise<void> {
   if (recoveryRunnerContinuation) return dispatchCommand(cmd);
   const operation=conductorOperation(cmd,args);
   if(operation) {
-    if (conductorPeer && (cmd === "restart" || cmd === "upgrade"))
+    if (conductorPeer && (cmd === "restart" || cmd === "upgrade" || cmd === "recovery"))
       (await import("./recovery-handover.ts")).assertRecoveryOrigin(cwd, invokedFrom);
     const unavailable=`conductor authorization unavailable; nothing was executed; ${OPERATIONAL_PERSON_GUIDANCE}`;
     // #2245: when the apply form has a preview the same caller may run, the refusal names it, so the agent is not left to guess.

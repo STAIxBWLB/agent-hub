@@ -589,7 +589,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const startupCleanup: (() => void | Promise<void>)[] = [];
   let ready = false;
   try {
-  const { startupLayers, recoveryConfiguration, recoveryRouting, recoverySources, recoveryDefaultRouting } = startupConfigSources({
+  const { startupLayers, recoveryConfiguration, recoveryRouting, recoverySources, recoveryDefaultRouting, conductorRestore } = startupConfigSources({
     opts, projectId, sourcePackageDigest, loadConfig,
   });
   const externalAdapterRefusals: import("../adapters/external-modules.ts").ExternalAdapterRefusalRecord[] = [];
@@ -4136,6 +4136,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get releasing() { return releasing; },
     get requestPermission() { return requestPermission; },
     get requestedPeerStops() { return requestedPeerStops; },
+    conductorRestore,
     get resetReviewObserverSessionIfChanged() { return resetReviewObserverSessionIfChanged; },
     get restored() { return restored; },
     get retainedExternalBinding() { return retainedExternalBinding; },

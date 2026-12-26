@@ -99,10 +99,14 @@ test("#2531 a conductor request from another root or a delegated run fails befor
   const { projectRoot: root, stateDir } = fixture();
   const { projectRoot: other } = fixture();
   const cli = join(import.meta.dir, "../src/cli/main.js");
-  for (const [flags, expected] of [
-    [["--project", other], "project-scope"], [["--live-test"], "caller-authority"],
+  for (const [flags, command, expected] of [
+    [["--project", other], ["restart", "--yes"], "project-scope"],
+    [["--project", other], ["upgrade", "--yes", "--to", "99.0.0"], "project-scope"],
+    [["--project", other], ["recovery", "resume"], "project-scope"],
+    [["--project", other], ["recovery", "abort"], "project-scope"],
+    [["--live-test"], ["restart", "--yes"], "caller-authority"],
   ] as const) {
-    const result = Bun.spawnSync([process.execPath, cli, ...flags, "restart", "--yes"], {
+    const result = Bun.spawnSync([process.execPath, cli, ...flags, ...command], {
       cwd: root, env: { PATH: process.env.PATH, HOME: root, AGENTHUB_HOME: stateDir,
         AGENTHUB_PROJECT_DIR: root, AGENTHUB_PEER_ID: "codex", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
     });
