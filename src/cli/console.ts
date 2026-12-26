@@ -284,6 +284,7 @@ export async function runConsole(options: ConsoleOptions): Promise<void> {
         ...(status.status.peerVersions?.[peer]?.ahub ? { ahub: status.status.peerVersions[peer].ahub } : {}),
         ...(status.status.peerVersions?.[peer]?.ahubTools ? { ahubTools: status.status.peerVersions[peer].ahubTools } : {}) }]));
       if (status.status && status.ok !== false) {
+        state.plannerPool = Array.isArray(status.status.planner?.peers) ? [...status.status.planner.peers] : undefined;
         state.taskWip = status.status.taskWip ?? {};
         state.attentionFacts = attentionFacts(status.status.attentionItems);
         // #1054: unread results (a run a person started that settled), ids and peers only. A result the person has not been told about gets one stream line with no text.

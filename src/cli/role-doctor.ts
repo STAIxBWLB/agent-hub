@@ -1,6 +1,19 @@
+import type { ConfigLayer, HubConfig } from "../hub/config.ts";
+import { readStartupInstanceConfig } from "../hub/instance-config.ts";
+import { rosterAllows } from "../hub/roster.ts";
+import { projectSettings } from "../hub/settings.ts";
+import { resolveSettledRoles } from "../hub/settled-roles.ts";
 import { roleEligibility } from "../adapters/role-eligibility.ts";
 import { conductorPeer } from "../hub/conductor.ts";
 import type { StartMode } from "../hub/start-mode.ts";
+
+/** Read the file candidate with the project catalog. This never consults a live peer for readiness. */
+export function fileRoleFacts(cwd: string, layers: readonly ConfigLayer[], config: HubConfig) {
+  const scope = readStartupInstanceConfig(cwd, layers);
+  const rostered = (peer: string) => rosterAllows(config.roster, peer, config.pi.enabled, scope.instances, scope.catalog, !!scope.adapter_modules?.length);
+  const eligible = projectSettings(scope.instances, scope.catalog).find(def => def.key === "planner")?.values ?? [];
+  return { ...resolveSettledRoles(config.roles, config.planner, rostered, peer => eligible.includes(peer)), rostered };
+}
 
 /**
  * #1408 R2: `ahub doctor`'s `roles` row. Pure: the caller passes what the loader settled (`roles`, after every ceiling), what the config declared before the ceilings, each peer's effective
@@ -28,6 +41,9 @@ export function rolesRow(input: RolesRowInput): RolesRow {
     const verdict = roleEligibility(ignored, "conductor", input.startMode(ignored));
     warnings.push(`conductor ${ignored} is ignored${verdict.reason ? `: ${verdict.reason}` : ""}${verdict.fix ? `; ${verdict.fix}` : ""}`);
   }
+  const off = holders(input.roles, "planner", peer => !input.rostered(peer));
+  if (off.length) warnings.push(`planner off roster: ${off.join(", ")}`);
+  if (conductor && !input.rostered(conductor)) warnings.push(`conductor off roster: ${conductor}`);
   if (!planners.length) warnings.push("no rostered planner is eligible (check the planner setting and the project roster)");
   // #2004: the reviewer role is audit-only, so no reviewer is required and a holder never needs hub_review: neither case warns.
   const text = `conductor ${conductor ?? "none (the person conducts from ahub console)"}; planner ${planners.join(", ") || "none"}; reviewer ${reviewers.join(", ") || "the person"}`;

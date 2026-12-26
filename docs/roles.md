@@ -1,5 +1,15 @@
 # Role catalog (#295)
 
+## Read the running roles (#2588)
+
+Use `ahub roles` to see the holders the hub has accepted. The planner pool includes disconnected holders and explicit pins outside the roster. A planner selected automatically is a runtime fallback. The planner on an existing task stays bound to that task.
+
+The static ceiling is kept for older readers. Eligibility uses the configured launch form and the project adapter definition, including the limits of a named instance. For example, a Claude TUI can conduct and a headless Jcode session cannot. A new launch setting can differ from the observed form until the peer restarts. Missing evidence reads as unknown. An idle peer can still be ineligible for a particular task. Use the route explanation for that decision.
+
+`ahub doctor` describes the file candidate. A running hub can retain its previous holders when it refuses a reload. Check `ahub settings reload` for the affected keys before confirming a change.
+
+## Authority and guidance
+
 - Flow roles remain conductor, planner, implementer, verifier and reviewer. Only the existing `roles` block controls their authority and routing. Catalog roles are bounded guidance selected through `catalog_roles`; they add no tool, capability, permission mode, sandbox reach or routing preference.
 - AREV review on submission (#2004 part 1, see [task board](design/task-board.md#arev-runs-the-review-2004-part-1)): when a task goes `in_review` at a full head, the hub runs `arev run` and applies the ledger verdict with `arev` as the reviewer. Since 0.58.0 routing assigns no peer reviewer (#2004 item 3a): a peer receives a review request only when the person or the conductor assigns it on the board. The `reviewer` role is audit-only (#2004 items 3-4): a holder verifies and settles `hub_audit_report` findings for a peer other than the finder, it is not offered review work and no holder is required. The person can record a verdict directly with `hub_review`; a configured conductor first assigns a reviewer with `hub_task_assign` (`role: reviewer`), and that task's current reviewer records the verdict. The conductor role alone does not authorize a verdict.
 - Reviewer completion (#784, this repository): after AREV approval or an authorized override verdict at the PR head, the authorized operator marks the draft ready and merges it only once exact-head CI is green, no review thread is unresolved and no change request is pending. The operator then removes the branch and worktree, or names the open gate. A release PR waits for the person's release consent. This is this repository's convention (its `AGENTS.md`, outside the managed block), not a shipped default: the AGENTS block template, the catalog roles and the flow role contracts are unchanged, so another project keeps merge with the person unless its own AGENTS.md delegates it.

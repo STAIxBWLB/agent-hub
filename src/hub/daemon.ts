@@ -4,7 +4,8 @@ import { createDaemonStatus } from "./daemon-status.ts";
 import { createDaemonCodexAppserver, createDaemonLocalWorker } from "./daemon-peer-start.ts";
 import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
 import { createDaemonDashboardSnapshot } from "./daemon-dashboard-snapshot.ts";
-import { createDaemonConfiguration } from "./daemon-configuration.ts";
+import { roleReadback } from "./role-visibility.ts";
+import { createDaemonConfiguration, declarationSource } from "./daemon-configuration.ts";
 import { createDaemonStop } from "./daemon-stop.ts";
 import { createDaemonPeerStart } from "./daemon-peer-start.ts";
 import { createDaemonOperationalView } from "./daemon-operational-view.ts";
@@ -647,19 +648,15 @@ export async function startDaemon(opts: DaemonOptions) {
   // #223 R2: a declared instance whose effective roles are exactly reviewer gets review requests and its own task notices only.
   const reviewOnlyPeer = (peer: string): boolean => Object.hasOwn(declarations, peer) && config.roles[peer]?.length === 1 && config.roles[peer]![0] === "reviewer";
   /** Display the same runtime form/role ceilings used by declarations; these fields grant no authority. */
-  function roleVisibility(peer: string): { form?: string; capableRoles: string[] } {
-    const definition = definitionOf(peer), declaration = declarations[peer];
-    if (!definition) return { capableRoles: [] };
-    const fixed = isFixedBuiltinDefinition(definition);
-    const candidates: readonly string[] = fixed ? definition.routing?.reviewOnly ? definition.roles : definition.instances?.roles ?? ["planner", "implementer", "verifier", "reviewer", "conductor"]
-      : declaration ? definition.headlessInstances?.roles ?? definition.roles : definition.roles;
-    const capableRoles = candidates.filter(role => (!definition.routing?.allowedRoles || definition.routing.allowedRoles.includes(role))
-      && (role !== "planner" || (fixed ? definition.projection?.plannerEligible === true : !declaration && definition.roles.includes(role)))
-      && (fixed || role !== "conductor"));
-    const owner = bus.peers.get(peer);
-    const form = !declaration ? owner && "form" in owner ? owner.form : startMode(peer) : definition.instances?.mode === "external"
-      ? (config.roles[peer] ?? []).some(role => role === "implementer" || role === "verifier") ? "terminal-implementer" : "channel" : "headless";
-    return { form, capableRoles: [...capableRoles] };
+  function roleVisibility(peer: string) {
+    const definition = definitionOf(peer), instance = declarations[peer], owner = bus.peers.get(peer);
+    const roles = config.roles[peer] ?? [];
+    const facts = roleReadback({ definition, instance, fixed: isFixedBuiltinDefinition(definition), catalog: adapterCatalog,
+      plannerEligible: plannerEligible.has(peer), mode: startModeOf(config.peers, peer, declarations, adapterCatalog),
+      roles, rostered: onRoster(peer), state: bus.stateOf(peer), observed: owner?.form, pullOnly: owner?.pullOnly });
+    const form = !instance && owner && "form" in owner ? owner.form : facts.nextForm ?? undefined;
+    return { ...facts, form, ...declarationSource(peer, definition?.kind, !!instance?.roles, !!opts.config, acceptedSources.layers,
+      retainedConfig, plannerSource === "setting" && roles.includes("planner")) };
   }
 
     const holderReasons = (view: Record<string, unknown>) => ({
@@ -5037,7 +5034,10 @@ export async function startDaemon(opts: DaemonOptions) {
       const row = editFactTask(id), evidence = row && editEvidence.snapshot(row.id, taskRevision({ history: row.history }).revision);
       return [id, evidence ? { unverified: evidence.unverified, unknownShell: evidence.unknownShell, cascading: evidence.cascading } : { state: "unknown" }];
     })) } : {}),
-    roleInfo: Object.fromEntries(peerIds.map(id => [id, { flowRoles: config.roles[id] ?? [], catalogRoles: roleState(id), ...roleVisibility(id), ...(config.roles[id]?.includes("planner") ? { planner: plannerSource } : {}) }])),
+    roleInfo: Object.fromEntries([...new Set([...peerIds, ...[...KNOWN_PEERS, ...OPTIONAL_PEERS].filter(onRoster), ...plannerPeers(),
+      ...Object.keys(config.roles).filter(id => config.roles[id]?.includes("conductor"))])].filter(id => !id.includes("@")).map(id =>
+      [id, { flowRoles: config.roles[id] ?? [], ...(peerIds.includes(id) ? { catalogRoles: roleState(id) } : {}),
+        ...roleVisibility(id), ...(config.roles[id]?.includes("planner") ? { planner: plannerSource } : {}) }])),
     planner: { peers: plannerPeers(), source: plannerSource },
     // #1411 T2: report configured review settings; roles output checks the hub version before naming the PR-review path.
     reviewFallback: { required: config.review.pool !== undefined, sameFamily: config.review.same_family ?? "fallback" },

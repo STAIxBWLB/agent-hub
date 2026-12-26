@@ -7,7 +7,7 @@ import { initNextSteps, initSettingRows } from "../src/cli/init.ts";
 import { HELP } from "../src/cli/help.ts";
 import { initQuestions, questionLine } from "../src/cli/init-prompt.ts";
 import { eligiblePeers, installedPeers, parseRoleFlag, planRoles, roleSummaryLines } from "../src/cli/init-roles.ts";
-import { parseInitSettings } from "../src/cli/init-settings.ts";
+import { parseInitSettings, planInitSettings } from "../src/cli/init-settings.ts";
 import { loadConductorPolicy } from "../src/hub/daemon.ts";
 import { rolesRow } from "../src/cli/role-doctor.ts";
 import { loadConfig } from "../src/hub/daemon.ts";
@@ -272,4 +272,38 @@ test("the same module judges the init choice and the loader: a conductor init ac
     expect(holders(settled(cwd), "conductor"), peer).toEqual([peer]);
   }
   for (const peer of ["kimi", "local", "qwen"]) expect(p.run(p.repo(`drops-${peer}`), ["init", "--conductor", peer]).exitCode, peer).toBe(1);
+});
+
+test("#2588 even a no-op must remove the effective local conductor before init can say none", () => {
+  const request = parseInitSettings(["--conductor", "none"]).request;
+  const shared = JSON.stringify({ roles: { claude: ["planner", "reviewer"] } });
+  const local = JSON.stringify({ roles: { claude: ["planner", "reviewer", "conductor"] } });
+  const texts = { "config.json": shared, "config.local.json": null, "sdlc.toml": null };
+  expect(planInitSettings(request, texts).next).toEqual({});
+  expect(() => planInitSettings(request, { ...texts, "config.local.json": local })).toThrow(/config.local.json.*conductor/);
+  const p = fixture(), cwd = p.repo("overridden");
+  mkdirSync(join(cwd, ".agenthub"));
+  writeFileSync(join(cwd, ".agenthub/config.json"), shared);
+  writeFileSync(join(cwd, ".agenthub/config.local.json"), local);
+  const result = p.run(cwd, ["init", "--conductor", "none"]);
+  expect(result.exitCode).not.toBe(0);
+  expect(out(result)).toContain("config.local.json");
+  expect(p.text(cwd, "config.json")).toBe(shared);
+  expect(p.text(cwd, "config.local.json")).toBe(local);
+  expect(existsSync(join(cwd, "AGENTS.md"))).toBe(false);
+  writeFileSync(join(cwd, ".agenthub/config.local.json"), "{}");
+  const control = p.run(cwd, ["init", "--conductor", "none"]);
+  expect(control.exitCode).toBe(0);
+  expect(out(control)).toContain("Effective file roles");
+  expect(holders(settled(cwd), "conductor")).toEqual([]);
+});
+
+test("#2588 merged validation includes local-only holders and refuses two conductors", () => {
+  const plan = (args: string[], roles: Record<string, string[]>) => planInitSettings(parseInitSettings(args).request, {
+    "config.json": JSON.stringify({ roles: { claude: ["planner"], codex: ["implementer"] } }),
+    "config.local.json": JSON.stringify({ roles }), "sdlc.toml": null,
+  });
+  expect(() => plan(["--conductor", "claude"], { codex: ["conductor"] })).toThrow(/config.local.json/);
+  expect(() => plan(["--planner", "claude"], { codex: ["planner"] })).toThrow(/config.local.json/);
+  expect(() => plan(["--reviewer", "person"], { codex: ["reviewer"] })).toThrow(/config.local.json/);
 });

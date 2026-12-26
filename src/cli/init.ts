@@ -20,7 +20,9 @@ import { requiredChecksFor } from "../hub/sdlc-merge.ts";
 import { githubOriginRepository } from "../hub/task-repository.ts";
 import { loadSdlc, sdlcConfig } from "../hub/sdlc.ts";
 import { VERSION } from "../version.ts";
-import { roleSummaryLines } from "./init-roles.ts";
+import { ROLE_KEYS, roleSummaryLines, validateRoleChoices } from "./init-roles.ts";
+import { fileRoleFacts } from "./role-doctor.ts";
+import { readInstanceConfigLayers } from "../hub/instance-config.ts";
 import { editJsonText, planInitSettings, TRACK_CONFIG, type InitSettingFile, type InitSettingRow, type InitSettingsRequest } from "./init-settings.ts";
 import { ACTION_POLICY_HOME_SCOPE_NOTICE, type MachineActionPolicyDefault } from "../hub/action-policy-defaults.ts";
 
@@ -470,22 +472,27 @@ function changes(cwd: string, requestedName?: string, shadow = false, releaseGua
       else changed.push({ ...actionPolicyChange, next, privateFile: true });
     }
   }
+  if (settings && ROLE_KEYS.some(key => Object.hasOwn(settings.values, key))) checkCandidate(cwd, changed, settings);
   return { writes: [...hooks, ...changed], settingRows };
 }
 /**
  * #1065: the files init is about to write for the settings flags are checked by the loaders the daemon uses, before anything is written. A refusal
  * names the loader's reason and writes nothing. Only the settings files are judged, so an unrelated project that already has a warning is not blocked.
  */
-function checkCandidate(cwd: string, plan: readonly PlannedWrite[]): void {
+function checkCandidate(cwd: string, plan: readonly PlannedWrite[], choices?: InitSettingsRequest): void {
   const at = (name: string) => plan.find(row => row.path === join(cwd, ".agenthub", name) && row.next !== undefined)?.next;
   const config = at("config.json"), local = at("config.local.json"), sdlc = at("sdlc.toml");
-  if (config === undefined && local === undefined && sdlc === undefined) return;
+  if (!choices && config === undefined && local === undefined && sdlc === undefined) return;
   const layer = (name: "config.json" | "config.local.json", text: string | undefined) => {
     const raw = text ?? (existsSync(join(cwd, ".agenthub", name)) ? readFileSync(join(cwd, ".agenthub", name), "utf8") : undefined);
     return raw === undefined ? [] : [{ name, raw: JSON.parse(raw) as Record<string, unknown> }];
   };
-  if (config !== undefined || local !== undefined) {
-    try { loadConfig(cwd, [...layer("config.json", config), ...layer("config.local.json", local)] as never); }
+  if (choices || config !== undefined || local !== undefined) {
+    try {
+      const layers = [...layer("config.json", config), ...layer("config.local.json", local)];
+      const candidate = loadConfig(cwd, layers);
+      if (choices) validateRoleChoices(choices.values, fileRoleFacts(cwd, layers, candidate).roles, "merged config.json and config.local.json");
+    }
     catch (error) { throw new Error(`the resulting .agenthub config does not pass the hub's config check: ${(error as Error).message}; fix that key in your editor, then run ahub init again; nothing was written`); }
   }
   if (sdlc !== undefined) {
@@ -656,7 +663,8 @@ export function initNextSteps(cwd: string, settings?: InitSettingsRequest): stri
     "- Start with ahub up or ahub claude; sessions started otherwise miss hub pushes.",
   );
   // #1408 T2: what each role choice means, for a choice that changed nothing too (AC5: `none` and `person` are described, not only accepted).
-  lines.push(...roleSummaryLines(settings?.values ?? {}));
+  const selected = roleSummaryLines(settings?.values ?? {});
+  if (selected.length) lines.push("Effective file roles (check ahub roles for the running hub):", ...selected);
   if (mode !== "off") lines.push(
     `- SDLC ${mode}. For spec acceptance or plan departure, decide in conversation with the configured conductor. ${PERSON_STEP_ROUTE}`,
     "- If needed, use ahub sdlc accept <task> --issue <n> or ahub sdlc accept-departure <task> <head> <reason...>.",
@@ -669,7 +677,7 @@ export function initNextSteps(cwd: string, settings?: InitSettingsRequest): stri
 /** Returns the paths it changed, applying the same plan as the preview. */
 export function init(cwd: string, profile?: string, shadow = false, releaseGuard = false, settings?: InitSettingsRequest): string[] {
   const plan = changes(cwd, profile, shadow, releaseGuard, settings).writes;
-  checkCandidate(cwd, plan);
+  if (!settings || !ROLE_KEYS.some(key => Object.hasOwn(settings.values, key))) checkCandidate(cwd, plan);
   // Recheck hook parents and rename identities before any project write.
   for (const change of plan.filter(change => change.executable || change.moveFrom)) {
     const parent = lstatSync(dirname(change.path), { throwIfNoEntry: false });
@@ -707,6 +715,10 @@ export function init(cwd: string, profile?: string, shadow = false, releaseGuard
     }
     else if (change.privateFile) { const tmp = `${change.path}.${process.pid}.tmp`; try { writeFileSync(tmp, change.next!, { mode: 0o600, flag: "wx" }); renameSync(tmp, change.path); } catch (error) { try { unlinkSync(tmp); } catch { /* nothing was written */ } throw error; } }
     else writeFileSync(change.path, change.next!);
+  }
+  if (settings && ROLE_KEYS.some(key => Object.hasOwn(settings.values, key))) {
+    const layers = readInstanceConfigLayers(cwd);
+    validateRoleChoices(settings.values, fileRoleFacts(cwd, layers, loadConfig(cwd, layers)).roles, "files after init");
   }
   return plan.map(change => change.path);
 }

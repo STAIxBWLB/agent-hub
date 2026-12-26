@@ -1997,7 +1997,14 @@ function projectionText(p, when) {
 }
 function appendRoleDetails(target, peer) {
   if (typeof peer.form === 'string') target.append(el('p', 'Form: ' + peer.form, 'meta'));
-  if (Array.isArray(peer.capableRoles)) target.append(el('p', 'Capable roles: ' + (peer.capableRoles.join(', ') || 'none'), 'meta'));
+  if (Array.isArray(peer.capableRoles)) target.append(el('p', 'Capable roles: ' + (peer.capableRoles.join(', ') || 'none') + ' (static ceiling)', 'meta'));
+  if (peer.capableRoles || peer.roleSource) {
+    target.append(el('p', 'Accepted roles: ' + (Array.isArray(peer.flowRoles) ? peer.flowRoles.join(', ') || 'none' : 'unknown') + ' | source ' + (peer.roleSource || 'unknown'), 'meta'));
+    target.append(el('p', 'Eligible roles: ' + (Array.isArray(peer.eligibleRoles) ? peer.eligibleRoles.join(', ') || 'none' : 'unknown'), 'meta'));
+    target.append(el('p', 'Observed ' + (peer.observedForm || 'unknown') + ' | next ' + (peer.nextForm || 'unknown') + ' | ' + (peer.readiness || 'unknown'), 'meta'));
+    if (peer.plannerLayer) target.append(el('p', 'Planner pin from ' + peer.plannerLayer, 'meta'));
+    if (peer.roleNotice) target.append(el('p', peer.roleNotice, 'meta'));
+  }
   if (typeof peer.ownerIsolation === 'boolean') target.append(el('p', 'Owner isolation: ' + (peer.ownerIsolation ? 'isolated' : 'not isolated: ' + (peer.ownerIsolationNote || 'execution root not verified')), 'meta'));
 }
 function modelUnavailableText() { return 'Runtime models unavailable: could not read a bounded model catalog; run ahub model list for the cause. For a known peer, use ahub model set <peer> <model> or ahub model clear <peer>; repair storage or reduce the retained peer catalog as indicated before listing again.'; }
@@ -2355,15 +2362,26 @@ function roadmapHistory(view) {
   section.append(rows);
   return section;
 }
+// Absent holders have no peer controls or owner/recipient options.
+function appendMissingHolders(target, missing) {
+  for (const [id, info] of missing) {
+    const row = el('div', undefined, 'row');
+    row.append(el('span', id, 'label'));
+    appendRoleDetails(row, info);
+    target.append(row);
+  }
+}
 function render(snapshot) {
   const modelUnavailable = renderModelAvailability(snapshot);
   renderNeedsAttention(snapshot);
   const peers = Object.fromEntries(Object.entries(snapshot.status.peers || {}).map(([id, peer]) => [id, {...peer, ...(snapshot.status.roleInfo || {})[id], ...(typeof snapshot.status.ownerIsolation?.[id] === 'boolean' ? {ownerIsolation:snapshot.status.ownerIsolation[id],ownerIsolationNote:snapshot.status.ownerIsolationNotes?.[id]} : {})}])), ids = Object.keys(peers), starts = Array.isArray(snapshot.starts) ? snapshot.starts : [];
+  const missing = Object.entries(snapshot.status.roleInfo || {}).filter(([id, info]) =>
+    !Object.hasOwn(peers, id) && info?.roleSource && info.flowRoles?.length);
   $('peer-count').textContent = ids.length + ' peers';
   syncStarts(snapshot);
-  update('peers', [peers, snapshot.runtimeModels, snapshot.status.runtimeModels, modelUnavailable, snapshot.settings?.sessionUntil, starts, starts.map(start => { const pending = pendingStarts.get(startKey(start.peer)); return pending ? [pending.phase, pending.retryAt || null] : null; })], (target) => {
+  update('peers', [peers, missing, snapshot.runtimeModels, snapshot.status.runtimeModels, modelUnavailable, snapshot.settings?.sessionUntil, starts, starts.map(start => { const pending = pendingStarts.get(startKey(start.peer)); return pending ? [pending.phase, pending.retryAt || null] : null; })], (target) => {
     peerRows.clear();
-    if (!ids.length) { empty(target, 'No peers connected. Start one below, or run ahub claude or ahub codex in a terminal.'); return renderStarts(target, starts); }
+    if (!ids.length && !missing.length) { empty(target, 'No peers connected. Start one below, or run ahub claude or ahub codex in a terminal.'); return renderStarts(target, starts); }
     const keyed = keyedStart('peers');
     for (const [id, peer] of Object.entries(peers)) {
       const row = keyed(id, JSON.stringify([peer, snapshot.runtimeModels, snapshot.status.runtimeModels, modelUnavailable, snapshot.settings?.sessionUntil, (snapshot.boardLegend || []).find(item => item.peer === id)?.activeTasks]), () => {
@@ -2408,7 +2426,7 @@ function render(snapshot) {
       });
       peerRows.set(id, row); target.append(row);
     }
-    keyed.end(); renderStarts(target, starts);
+    keyed.end(); appendMissingHolders(target, missing); renderStarts(target, starts);
   });
   renderOffice(snapshot);
   const assignable = ids.filter((id) => peers[id].state !== 'offline' && peers[id].attached !== false);
