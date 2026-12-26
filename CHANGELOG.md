@@ -4,9 +4,11 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- The Qwen capability check now loads skills, accepts the optional boolean `_meta.isSkill` and checks every denied startup call against the verified 0.29.8 profile (Refs #2466).
+- The hub answers requests between batches of interrupted memory repairs at startup. The first automatic sync waits for the recovery pass to finish (Refs #2584).
 
 - Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).
+
+- `ahub roles` shows accepted roles, eligibility for the next launch and current availability separately. The console previews the entire planner pool before replacement. Init checks local overrides even when the shared file needs no edit (Refs #2588).
 
 - Roadmap export can create ordinary files under a hidden-path rule. It distinguishes protected paths from unavailable or incomplete alias checks and refuses unsafe writes (Refs #2567).
 
@@ -20,12 +22,16 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
 
+- Opt in to following dot's adopted model combos and gateway changes while the hub runs. Preview project pins and selected profiles offline with `ahub doctor --preview-managed-routes` (Refs #2552).
+
 - The compiled Suite CLI recognizes Claude hooks installed by its verified npm setup. Doctor names missing, stale or duplicate instruction hooks and gives a repair command for the affected home (Refs #2566).
 
 - Stopping a daemon now closes its remaining database connections. Garbage collection can no longer invalidate a project move preview by checkpointing the stopped hub's database (Refs #2550).
 
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
 - Hub calls no longer stall behind repeated memory checks. On a memory home with an active sync placement each check took about 0.25 seconds and one `hub_task_done` could run dozens. An operation now re-checks the whole profile only when its metadata changed or the last full check is 10 seconds old; the daemon's sync pass still checks in full. A file rewritten inside a placement window that a checkpoint has frozen, where the full check reads it, is refused by the first memory operation after those 10 seconds, no longer by the very next one. A home whose public-prune view advanced after its placement activation still pays the full check on every operation (Refs #2573, #2287).
+
+- The Qwen capability check now loads skills, accepts the optional boolean `_meta.isSkill` and checks every denied startup call against the verified 0.29.8 profile (Refs #2466).
 
 - The Kimi reviewer compatibility proof answers the account configuration requests that Kimi Code 2.11.0 sends, and names an organization's instructions reaching the reviewer prompt as `organization-prompt`. 2.11.0 has no setting that stops them, so it stays refused for `kimi-review`. The reviewer's private config now sets `cloud_instructions = false` (Refs #2569).
 

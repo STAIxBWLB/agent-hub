@@ -4,7 +4,8 @@ import { createDaemonStatus } from "./daemon-status.ts";
 import { createDaemonCodexAppserver, createDaemonLocalWorker } from "./daemon-peer-start.ts";
 import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
 import { createDaemonDashboardSnapshot } from "./daemon-dashboard-snapshot.ts";
-import { createDaemonConfiguration } from "./daemon-configuration.ts";
+import { roleReadback } from "./role-visibility.ts";
+import { createDaemonConfiguration, declarationSource } from "./daemon-configuration.ts";
 import { createDaemonStop } from "./daemon-stop.ts";
 import { createDaemonPeerStart } from "./daemon-peer-start.ts";
 import { createDaemonOperationalView } from "./daemon-operational-view.ts";
@@ -33,6 +34,7 @@ import { createFrontendProxyState, createStartupSessionHello, openStartupJournal
 import { bindDaemonExternalStartup, bindDaemonPeerConfig, bindStartupPeerSettings, loadDaemonStartupConfig, startupConfigSources } from "./daemon-startup-config.ts";
 import { createStartupRoles } from "./daemon-startup-roles.ts";
 import { createDaemonStartupMemory } from "./daemon-startup-memory.ts";
+import { startupReconciliation } from "./reconcile-memory-batches.ts";
 import { createStartupResearch } from "./daemon-startup-research.ts";
 import { hostedControlWebSocket, type HostLaunchOptions } from "./host.ts";
 import { PiRestartLedger, piExitReason, piRestartableReason } from "./pi-exit-policy.ts";
@@ -650,19 +652,15 @@ export async function startDaemon(opts: DaemonOptions) {
   // #223 R2: a declared instance whose effective roles are exactly reviewer gets review requests and its own task notices only.
   const reviewOnlyPeer = (peer: string): boolean => Object.hasOwn(declarations, peer) && config.roles[peer]?.length === 1 && config.roles[peer]![0] === "reviewer";
   /** Display the same runtime form/role ceilings used by declarations; these fields grant no authority. */
-  function roleVisibility(peer: string): { form?: string; capableRoles: string[] } {
-    const definition = definitionOf(peer), declaration = declarations[peer];
-    if (!definition) return { capableRoles: [] };
-    const fixed = isFixedBuiltinDefinition(definition);
-    const candidates: readonly string[] = fixed ? definition.routing?.reviewOnly ? definition.roles : definition.instances?.roles ?? ["planner", "implementer", "verifier", "reviewer", "conductor"]
-      : declaration ? definition.headlessInstances?.roles ?? definition.roles : definition.roles;
-    const capableRoles = candidates.filter(role => (!definition.routing?.allowedRoles || definition.routing.allowedRoles.includes(role))
-      && (role !== "planner" || (fixed ? definition.projection?.plannerEligible === true : !declaration && definition.roles.includes(role)))
-      && (fixed || role !== "conductor"));
-    const owner = bus.peers.get(peer);
-    const form = !declaration ? owner && "form" in owner ? owner.form : startMode(peer) : definition.instances?.mode === "external"
-      ? (config.roles[peer] ?? []).some(role => role === "implementer" || role === "verifier") ? "terminal-implementer" : "channel" : "headless";
-    return { form, capableRoles: [...capableRoles] };
+  function roleVisibility(peer: string) {
+    const definition = definitionOf(peer), instance = declarations[peer], owner = bus.peers.get(peer);
+    const roles = config.roles[peer] ?? [];
+    const facts = roleReadback({ definition, instance, fixed: isFixedBuiltinDefinition(definition), catalog: adapterCatalog,
+      plannerEligible: plannerEligible.has(peer), mode: startModeOf(config.peers, peer, declarations, adapterCatalog),
+      roles, rostered: onRoster(peer), state: bus.stateOf(peer), observed: owner?.form, pullOnly: owner?.pullOnly });
+    const form = !instance && owner && "form" in owner ? owner.form : facts.nextForm ?? undefined;
+    return { ...facts, form, ...declarationSource(peer, definition?.kind, !!instance?.roles, !!opts.config, acceptedSources.layers,
+      retainedConfig, plannerSource === "setting" && roles.includes("planner")) };
   }
 
     const holderReasons = (view: Record<string, unknown>) => ({
@@ -1252,8 +1250,9 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   const {
     memoryProjectRaw, memoryProject, executionLineageProjectKey, executionLineageCursorKey,
-    memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, syncNow, clearMemorySyncTimers, rescheduleMemorySync,
+    memoryStore, memoryBinding, memoryUnavailable, syncStop, checkMemory, currentMemorySyncPolicy, clearMemorySyncTimers,
   } = memoryStartup;
+  const reconciliation = startupReconciliation(memoryStartup, log);
   const memoryProfileStatus = (person = false) => {
     const value = memoryBinding?.status(memoryStore) ?? ({
       state: config.memory.native ? "unavailable" : "disabled", home: memoryHome(), agentMemVersion: AGENT_MEM_VERSION,
@@ -1956,6 +1955,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const { firstRunnerProbe, runnerRefreshAbort, settleRunner, checkRunner, orphanSweep, firstSpecProbe, startupSpecPending } = boundedChecksRuntime;
   await Promise.race([firstRunnerProbe, new Promise<void>(resolve => { const timer = setTimeout(resolve, STARTUP_RUNNER_WAIT_MS); timer.unref?.(); void firstRunnerProbe.finally(() => clearTimeout(timer)); })]);
   const taskPortsRuntime = createDaemonTaskPorts({
+    omni,
     get accountMembers() { return accountMembers; },
     get accountOf() { return accountOf; },
     get budget() { return budget; },
@@ -5063,12 +5063,16 @@ export async function startDaemon(opts: DaemonOptions) {
       const row = editFactTask(id), evidence = row && editEvidence.snapshot(row.id, taskRevision({ history: row.history }).revision);
       return [id, evidence ? { unverified: evidence.unverified, unknownShell: evidence.unknownShell, cascading: evidence.cascading } : { state: "unknown" }];
     })) } : {}),
-    roleInfo: Object.fromEntries(peerIds.map(id => [id, { flowRoles: config.roles[id] ?? [], catalogRoles: roleState(id), ...roleVisibility(id), ...(config.roles[id]?.includes("planner") ? { planner: plannerSource } : {}) }])),
+    roleInfo: Object.fromEntries([...new Set([...peerIds, ...[...KNOWN_PEERS, ...OPTIONAL_PEERS].filter(onRoster), ...plannerPeers(),
+      ...Object.keys(config.roles).filter(id => config.roles[id]?.includes("conductor"))])].filter(id => !id.includes("@")).map(id =>
+      [id, { flowRoles: config.roles[id] ?? [], ...(peerIds.includes(id) ? { catalogRoles: roleState(id) } : {}),
+        ...roleVisibility(id), ...(config.roles[id]?.includes("planner") ? { planner: plannerSource } : {}) }])),
     planner: { peers: plannerPeers(), source: plannerSource },
     // #1411 T2: report configured review settings; roles output checks the hub version before naming the PR-review path.
     reviewFallback: { required: config.review.pool !== undefined, sameFamily: config.review.same_family ?? "fallback" },
     ...(pendingPermissionDefaults.size ? { permissionDefaults: [...pendingPermissionDefaults].map(([peer, source]) => ({ peer, mode: "never-ask", source })) } : {}),
     ...(modelRuntime.modelRelay ? { models: modelRuntime.modelRelay.status() } : {}),
+    ...(omni.managed ? { serving: omni.managedStatus() } : {}),
     ...(boundedChecksRuntime.orphanChecks && { isolatedChecks: { pending: checkPending.size, orphans: boundedChecksRuntime.orphanChecks, unknownReceipts: checkRunner.unknownReceipts ?? [], maintenanceUnavailable: checkRunner.maintenanceUnavailable === true } }),
     taskCapabilities: peerCapabilities(),
     tasks: board.counts(),
@@ -7098,7 +7102,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get reloadConfirmation() { return reloadConfirmation; },
     set reloadConfirmation(value: { token: string; fingerprint: string; revision: number; keys: string[]; } | undefined) { reloadConfirmation = value; },
     get repo() { return repo; },
-    get rescheduleMemorySync() { return rescheduleMemorySync; },
+    get rescheduleMemorySync() { return reconciliation.reschedule; },
     get rescheduleSchedules() { return rescheduleSchedules; },
     get rescheduleSweep() { return rescheduleSweep; },
     get resolvedProfile() { return resolvedProfile; },
@@ -8053,7 +8057,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get stopConfigWatch() { return stopConfigWatch; },
     get stopMergeReadbackSchedule() { return stopMergeReadbackSchedule; },
     get stopping() { return stopping; },
-    set stopping(value: boolean) { stopping = value; },
+    set stopping(value: boolean) { stopping = value; if (value) reconciliation.stop(); },
     get sweepTimer() { return sweepTimer; },
     get syncStop() { return syncStop; },
     get tasks() { return tasks; },
@@ -8171,9 +8175,7 @@ export async function startDaemon(opts: DaemonOptions) {
   }
   startupCleanup.push(stopConfigWatch);
   startupTimings.mark("post_ready_watch");
-  // #258: approvals whose settle entry a crash cut off are settled now (decisions, contracts and fails reach long-term).
-  try { const settled = tasks.reconcileMemory(); if (settled) log(`hub memory: settled ${settled} approved task${settled === 1 ? "" : "s"} a stop had left unsettled`); }
-  catch (e) { log(`hub memory reconciliation failed: ${(e as Error).message}`); }
+  const firstPage = reconciliation.start(tasks);
   startupTimings.mark("post_ready_reconcile");
   if (memoryStore) {
     // #258: which long-term tasks are open, and who holds them, after this machine's last sync.
@@ -8182,10 +8184,9 @@ export async function startDaemon(opts: DaemonOptions) {
     startupTimings.mark("post_ready_goals");
     renewAllLeases();
     const leases = setInterval(renewAllLeases, 10 * 60_000); leases.unref?.(); intervals.push(leases);
-    rescheduleMemorySync(true);
   }
   startupTimings.mark("post_ready_leases");
-  opts.memorySyncTrigger?.(syncNow);
+  opts.memorySyncTrigger?.(reconciliation.syncNow);
   if (crashed) {
     // This run owns the record now, so its clean stop removes it even if no peer attaches to rewrite it.
     try { if (readSessions(opts.stateDir)?.instanceId === crashed.instanceId) writeSessions(opts.stateDir, { ...crashed, instanceId, at: Date.now() }); } catch (error) { log(`session record not adopted: ${(error as Error).message}`); }
@@ -8218,7 +8219,9 @@ export async function startDaemon(opts: DaemonOptions) {
   // #515b: the loopback ports of the two egress proxies, for a host-only test that connects to the proxy this daemon actually started. Ports only: no list, no authority.
   startupTimings.mark("post_ready");
   log(startupTimings.finish());
-  return { bus, token, port: server.port as number, egressPorts: () => ({ bash: egress?.port, web: webEgress?.port }), bandEvaluations: () => bandEvaluations, sdlcFileReads: () => sdlcFileReads, stop, stopped: new Promise<void>((r) => (stopRuntime.onStop = r)) };
+  const daemon = { bus, token, port: server.port as number, egressPorts: () => ({ bash: egress?.port, web: webEgress?.port }), bandEvaluations: () => bandEvaluations, sdlcFileReads: () => sdlcFileReads, stop, stopped: new Promise<void>((r) => (stopRuntime.onStop = r)) };
+  if (memoryStore) await firstPage;
+  return daemon;
   } finally {
     if (!ready) for (const cleanup of startupCleanup.reverse()) { try { await cleanup(); } catch { /* preserve startup error */ } }
   }

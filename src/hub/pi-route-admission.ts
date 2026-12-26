@@ -44,6 +44,8 @@ function piConcreteRoutes(alias: string, models: readonly string[]): readonly Fi
 
 export interface RouteProbe {
   readonly key: string;
+  readonly generation?: () => number | undefined;
+  readonly probedGeneration?: () => number | undefined;
   /** True when no gateway is configured at all: the route is not probed and does not hold an offer. */
   readonly skip?: () => boolean;
   readonly probe: () => Promise<"ok" | "skip" | "failed">;
@@ -62,7 +64,7 @@ interface PiRouteAdmissionPorts {
  */
 export const PI_ROUTE_SUCCESS_MS = 4 * 60_000;
 
-type ProbeEntry = { pending: true } | { pending: false; ok: boolean; expires: number };
+type ProbeEntry = { pending: true } | { pending: false; ok: boolean; expires: number; generation?: number };
 
 /**
  * Verdicts are keyed by route and live in memory only. A route is ready only on a fresh success; none yet, a failure and an
@@ -77,7 +79,11 @@ export function createPiRouteAdmission(ports: PiRouteAdmissionPorts) {
       if (route.skip?.()) continue;
       const entry = entries.get(route.key);
       if (entry?.pending) { verified = false; continue; }
-      if (entry && entry.expires > ports.now()) { verified &&= entry.ok; continue; }
+      if (entry && entry.expires > ports.now() && (!route.generation ||
+          ((!entry.ok || entry.generation !== undefined) && entry.generation === route.generation()))) {
+        verified &&= entry.ok;
+        continue;
+      }
       verified = false;
       const pending: ProbeEntry = { pending: true };
       entries.set(route.key, pending);
@@ -86,7 +92,7 @@ export function createPiRouteAdmission(ports: PiRouteAdmissionPorts) {
         if (result === "skip") entries.delete(route.key);
         else {
           const ok = result === "ok";
-          entries.set(route.key, { pending: false, ok, expires: ports.now() + (ok ? ports.successMs : ports.retryMs) });
+          entries.set(route.key, { pending: false, ok, generation: route.probedGeneration?.(), expires: ports.now() + (ok ? ports.successMs : ports.retryMs) });
         }
         ports.onSettled?.(route.key, result);
       });

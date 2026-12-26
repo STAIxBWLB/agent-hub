@@ -1412,7 +1412,8 @@ paths a broader rule already ignores.
 
 `ahub roles [--json]` prints each rostered peer's flow roles as the running hub
 settled them (defaults, overrides and ceilings applied), the planner with how it
-was chosen, and a human-readable PR-review line. It names `PR review: AREV; no peer reviewer is assigned automatically` only when `reviewFallback` is present and the running hub reports version 0.58.0 or later. If `reviewFallback` is absent, it prints `unknown: this hub does not report it; upgrade the running hub`. If that field is present but the version is missing, unparsable or older than 0.58.0, it prints `unknown: upgrade the running hub to confirm PR-review routing`. The `--json` view is unchanged.
+was chosen, and a human-readable PR-review line. It names `PR review: AREV; no peer reviewer is assigned automatically` only when `reviewFallback` is present and the running hub reports version 0.58.0 or later. If `reviewFallback` is absent, it prints `unknown: this hub does not report it; upgrade the running hub`. If that field is present but the version is missing, unparsable or older than 0.58.0, it prints `unknown: upgrade the running hub to confirm PR-review routing`. The JSON rows add the declaration source, roster membership, observed and next forms, effective eligibility and current availability (#2588). The command includes disconnected roster members and keeps an off-roster planner pin visible. Older replies leave missing facts unknown.
+The console's peers panel previews the existing planner pool and its replacement before confirmation. A change to the pool or eligibility requires a new preview. The setting leaves task-specific planner bindings intact.
 A task worktree has no `.agenthub` of its own and no hub; this read-only command
 then reads the main worktree's hub, so an agent in a worktree gets the same
 answer as the project root (#1411 T2). `ahub doctor`'s
@@ -1477,6 +1478,10 @@ AREV still reviews submissions, and the person can override the verdict with
 hub_review. Moving the conductor writes both peers in one change, so the
 single-holder rule is not tripped. A `planner` setting, or a `config.local.json` `roles` entry for a peer
 the choice would change, would outrank the write, so init refuses it and names the key.
+Init also checks the merged role lists when the shared file already matches the request.
+For example, a local Claude conductor blocks `--conductor none` even when the shared list
+contains no conductor. After writing, init checks the files again. Use `ahub roles` to
+see whether the running hub has accepted the same choices.
 `--dry-run` shows each changed peer as a `roles.<peer>` row. The guided prompt asks the
 three after the agents question, offering only eligible peers with installed agents first
 (Enter keeps the shipped holders).
@@ -3334,6 +3339,98 @@ is processed separately. The command saves an adjacent
 Keep backups private and out of Git. To undo a removal, review subsequent
 edits before restoring the saved file. The command leaves shared config
 and the machine record alone.
+
+## Follow dot serving decisions (#2552)
+
+A machine can opt in to following adopted combos for the hub's `coding`
+and `fast` roles. With no `AGENTHUB_DOT_SERVING`, existing gateway and
+model behavior stays the same. The setting names one absolute JSON file
+outside project trees. It maps roles to decision tasks and authorizes a
+separate URL list and key file for each gateway. Choose task names from
+your own serving scope. The second task below is an example.
+
+```json
+{
+  "scope": "serving",
+  "roles": { "coding": "coding", "fast": "long-context" },
+  "gateways": [
+    { "gateway": "east", "urls": ["https://east.example/v1"], "keyFile": "/private/serving/east.key" },
+    { "gateway": "west", "urls": ["https://west.example/v1"], "keyFile": "/private/serving/west.key" }
+  ]
+}
+```
+
+1. Keep the grant and keys private (mode 0600, owner-controlled directory,
+   no symlinks or hard links). Use a unique canonical URL and key file per
+   gateway. Managed requests ignore the legacy bearer key. Existing Access
+   credentials remain limited to explicitly configured Access hosts.
+2. Set `AGENTHUB_DOT_SERVING` for a preview process and run
+   `ahub doctor --preview-managed-routes ./first './second project' --json`. The
+   JSON follows argument order with zero-based indices. It reads local
+   config and offline dot reports only. `pending` means inventory still
+   needs checking. A pin can follow models if every URL matches the grant
+   for one adopted gateway. An environment URL takes priority. To follow
+   the machine instead, clear the environment URL and use the person-only
+   pin backup and removal procedure above. Keep backups private.
+3. Pass the same setting to the daemon at launch. Once opted in, it reads
+   new selections on demand without restarting peers, rewriting projects
+   or rebinding Pi's relay. The stock Pi aliases `dgx/coding` and
+   `dgx/fast`, local fixed models and hub inference share those bindings.
+   Other explicit IDs stay direct and must be listed. Native accounts and
+   independent MLX models keep their own settings.
+4. Use `ahub status --json` for the running daemon's `serving` view.
+   `ahub models status --json` includes it in a managed environment.
+   `ahub doctor` also checks current gateway inventory. Compare the gateway,
+   source, pin, decision, refresh time and ordered profiles in `routes`
+   against `observed`, which only records a model actually reported by a
+   response. An empty observation is unknown. The launch preview leaves
+   deployment unresolved until runtime.
+5. To undo the opt-in, omit the variable at the next daemon launch and
+   restore any intentionally removed pin from its reviewed backup.
+   Removing a key or breaking a grant while running blocks new sends.
+
+The supported offline reader uses the owner-installed executable at
+`$HOME/.local/bin/dot` and its default private state under
+`$HOME/.local/share/dotfiles/ai`. It reads v1 decisions list/show,
+adoptions and model profiles show JSON (dot 2.104.0). No administrative
+API or model generation is needed for discovery. A current decision
+needs a matching adoption on the effective gateway and an ordered combo
+for each mapped task. A recommendation, a superseded profile or an
+observation alone cannot authorize dispatch.
+
+The installed `dot` command can be a symlink chain. The launch link and
+its immediate directory must belong to the user. That directory must
+deny group and other writes. An intermediate directory such as Homebrew's
+`bin` may be group-writable (0775). The reader executes the resolved path
+directly. It checks the named and resolved locations for project trees
+and requires a user-owned, executable regular file with one hard link.
+The target and its immediate directory must be user-owned and deny group
+and other writes. Retargeting the link or replacing the executable
+invalidates the selection. Grant and key files still reject symlinks.
+
+A campus-only call requires a confirmed campus endpoint and
+`declared.locality` set to `"local"` on the primary and every fallback
+profile for the role. The daemon-wide `onCampus()` check requires this
+for both managed roles. Profiles can omit locality, including with dot
+2.105.0. In that case the hub cannot confirm campus processing and
+blocks campus-only use. A model name or gateway address cannot supply
+a missing declaration.
+
+A changed source stamp invalidates eligibility on the next use. Other
+changes are rechecked on the first use after five seconds. Offline reads
+share a three-second deadline. Each authorized inventory request has a
+four-second timeout. Failed evidence reads back off one second for the
+same inputs. A stale view describes the last generation only. For
+`unavailable` check file ownership, access and pins. For `mismatched`
+check the adopted combo, target order, current profiles, key and listed
+models. Let a running request finish. If the authority for a tool turn
+changes, retry only after reviewing any completed effects.
+
+An inventory refresh preserves an active turn when the gateway lists
+unrelated models or changes listing order. Each selected combo and
+target must still be listed, as must any directly requested model the
+turn already used. If relay admission outlasts the five-second window,
+the relay waits for fresh evidence before attaching a credential.
 
 ## Live peer model overrides (#1317)
 

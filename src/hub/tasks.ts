@@ -89,6 +89,7 @@ import { correctionInput, resolveVisibleMemory } from "./memory-candidates.ts";
 import { MEMORY_REVIEW_SCHEDULE_ID, memoryReviewCandidate, memoryReviewTask } from "./memory-review.ts";
 import type { MemoryScreen } from "./read-tools.ts";
 import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
+import { memoryRepairs, reconcileMemoryBatches } from "./reconcile-memory-batches.ts";
 import { createMemorySyncPolicy } from "./memory-sync-policy.ts";
 import { profileClass, profileData, profileTaskLabel, projectProfile, type ProfileName, type ProfileSelection, type ProjectProfile } from "./profiles.ts";
 import { criteriaView, unmetCriteriaIds, workflowHash } from "./workflow.ts";
@@ -8889,27 +8890,17 @@ export class Tasks {
 
   /** Repair approved tasks whose notes were left unsettled by an interrupted write (#258, #1445). */
   reconcileMemory(): number {
-    const st = this.d.store;
-    if (!st) return 0;
     let n = 0;
-    let after: string | undefined;
-    do {
-      try { this.d.memoryCheck?.(); } catch { return n; }
-      let page: ReturnType<MemoryStore["unsettledTaskKeys"]> | undefined;
-      try { page = st.store.unsettledTaskKeys?.(st.project, { after }); }
-      catch { /* Use the point predicates for this startup if a readable index cannot refresh. */ }
-      if (!page) {
-        for (const task of this.d.board.list("approved")) if (this.reconcileMemoryTask(task, st.store)) n++;
-        return n;
-      }
-      for (const key of page.keys) {
-        const id = /#(\d+)@\d+$/.exec(key)?.[1];
-        const task = id === undefined ? undefined : this.d.board.get(Number(id));
-        if (task?.state === "approved" && this.memoryKey(task) === key && this.reconcileMemoryTask(task, st.store)) n++;
-      }
-      after = page.next;
-    } while (after !== undefined);
+    for (const settled of this.memoryRepairs()) if (settled) n++;
     return n;
+  }
+
+  reconcileMemoryInBatches({ signal, onBacklog }: { signal: AbortSignal; onBacklog?: () => void }): Promise<number> {
+    return reconcileMemoryBatches(this.memoryRepairs(onBacklog), signal);
+  }
+
+  private memoryRepairs(onBacklog?: () => void) {
+    return memoryRepairs(this.d, (task, store) => this.reconcileMemoryTask(task, store), onBacklog);
   }
 
   private reconcileMemoryTask(task: Task, store: MemoryStore): boolean {

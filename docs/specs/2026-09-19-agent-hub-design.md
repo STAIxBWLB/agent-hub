@@ -394,6 +394,14 @@ No binary, generated model-router config or model-router listener remains. The
 migration mapping is in the retirement amendment above; historical native binary
 observations remain in `docs/smoke.md`.
 
+Managed serving (#2552) is an opt-in L3 resolution step. The same ordered
+environment, project and machine endpoint selection applies. Before any
+managed inventory call, require a private grant and matching dot adoption
+for that gateway. Dispatch the validated combo under the stable role alias.
+The [generation rules](../design/model-routes.md#managed-serving-2552)
+keep the relay listening through changes and preserve independent providers,
+routing policy, limits and response identity.
+
 L3, OmniRoute (amended in M3): candidates from `omniroute.urls` (for the owner: the internal
 URL over VPN, then a public URL behind Cloudflare Access; the tool ships with none)
 are probed at the same time with `GET <base>/models`. The most preferred candidate that serves
@@ -4014,6 +4022,15 @@ and rebuilds; the dashboard's Memory section is read-only inside the existing CS
 (`memory.native`). Proposed defaults 1 to 5 of #258 are taken as confirmed by the request to implement it. Machine sync,
 long-term tasks with leases (decision 9's amendment), claude-mem import and model-suggested edges follow in later phases.
 
+After ready, startup recovery (#2584) yields before reading outstanding task keys and after four steps or 8 ms,
+whichever comes first. A step reads one page or processes one key. A synchronous store call can take longer.
+The in-process start call preserves immediate readback for one interrupted approval. When the first page
+indicates multiple keys or another page, the caller can return without waiting for the backlog.
+The hub checks the current task's approval, incarnation, privacy and settlement immediately before repair.
+Goal notices read the goal ledger and leases cover work in progress, so both can run while approved tasks
+are being repaired. Sync timers and the first sync wait until this pass ends. Shutdown cancels the remaining
+steps. Any outstanding keys are eligible again on the next start.
+
 
 ## Dashboard attention projection (#280, superseded by #391)
 
@@ -5700,6 +5717,7 @@ Headless and terminal forms of one kind coexist as separate ids. Neither reviews
 
 Additive optional fields, no `PROTOCOL` bump (daemon.md):
 
+- The read-only role projection (#2588) covers the roster and accepted planner and conductor holders independently of live attachments. `flowRoles` is the settled set. `roleSource` names the declaration layer, and `plannerLayer` identifies a pin. `eligibleRoles` applies the project definition, instance limits and `nextForm`. `observedForm` reports only the live adapter's evidence. Missing evidence is unknown. `readiness` describes attachment and roster state. `roleNotice` gives a bounded explanation without copying candidate values. These fields grant no rights. The console previews the full planner pool before replacing it. Init checks explicit choices before writing and after reading back the merged files, including no-op plans. The flags compare the built-in peers they govern. The summary lists other holders separately, including instances that inherit the selected roles. A refusal identifies the requested and effective peers and any automatic planner fallback.
 - Status `roleInfo[peer]` (`daemon.ts:2795`) gains `form` (`channel` | `headless` | `terminal-implementer` | builtin form) and `capableRoles`; `planner` (`daemon.ts:2796`) keeps `{ peers, source }`.
 - `ui_snapshot` task rows and `ahub task show` gain `planner` and `plannerReason`; owner and reviewer rows show the reason already recorded (`reviewerReason`, `sameFamilyFallback`, reservation, named).
 - Dashboard task detail (`src/ui/index.html`) and the console Tasks panel show planner, owner and reviewer with reasons.
