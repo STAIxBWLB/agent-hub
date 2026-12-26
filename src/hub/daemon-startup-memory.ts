@@ -77,6 +77,8 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
   // ponytail: operation-entry fencing is not atomic with an in-flight cross-process cutover.
   // Quiesce/close handles before migration; a public agent-mem pre-write hook is the upgrade path.
   const checkMemory = () => memoryBinding?.assertCurrent();
+  // #2573: a sync pass publishes what the placement journal says, so its two fences never reuse an earlier pass.
+  const checkMemoryInFull = () => memoryBinding?.assertCurrentInFull();
   let syncRun: Promise<void> | undefined;
   let memorySyncState = initialMemorySyncState();
   const intervalMs = () => effectiveMemorySyncIntervalMin(config.memory.sync_interval_min) * MIN_MS;
@@ -145,7 +147,7 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
     const run = async () => {
       try {
         memorySyncState = reduceMemorySync(memorySyncState, { type: "started", at: Date.now() }).state;
-        checkMemory();
+        checkMemoryInFull();
         // #2483: pin the screen identity before the policy is built, so a change between the two fails the first identity read.
         // A set `pii.paths` makes the verdict depend on filesystem state no identity covers: that pass keeps the plain screen.
         // The `pii.paths` check is made inside the identity read, so the decision and the identity use one read of the config.
@@ -172,14 +174,16 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
         const progress = memorySyncProgress(result);
         const structured = memorySyncStructuredFailure(result);
         const phase = structured?.phase;
+        // #2573: every returned result takes the closing full fence, whichever outcome is recorded below.
+        let bound = true;
+        try { checkMemoryInFull(); } catch { bound = false; }
         if (refused) {
           recordFailure({ ...writerFailure(refused), origin: "returned", phase, progress });
           return;
         }
         // After the transport returns, a lost binding must not discard its publication evidence.
         const bindingChanged = () => recordFailure({ cause: "binding", origin: "returned", phase, progress }, "binding changed");
-        if (scope.memorySyncPolicyVersion() !== policyVersion) return bindingChanged();
-        try { checkMemory(); } catch { return bindingChanged(); }
+        if (!bound || scope.memorySyncPolicyVersion() !== policyVersion) return bindingChanged();
         if (!r.ok && structured) {
           if (structured.cause === "stopped" && !progress?.mayHavePublished) {
             memorySyncState = reduceMemorySync(memorySyncState, { type: "quiet", at: Date.now(), state: "stopped" }, schedule()).state;

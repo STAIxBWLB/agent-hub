@@ -724,13 +724,13 @@ var init_compat = __esm(() => {
   COMPAT = {
     pi: {
       label: "Pi",
-      verified: ["1.4.0", "1.5.0", "1.5.2", "1.6.0", "1.6.1", "1.8.0", "1.9.0", "1.9.1", "1.10.0", "1.11.0"],
+      verified: ["1.4.0", "1.5.0", "1.5.2", "1.6.0", "1.6.1", "1.8.0", "1.9.0", "1.9.1", "1.10.0", "1.11.0", "1.12.0"],
       gate: "contract",
       probe: ["pi", "--version"],
       config: "pi.cmd",
       parse: (out) => plain(out.trim()),
-      trustNote: "The model-free extension load, RPC session identity and managed tool receipt path were checked on 1.4.0, 1.5.0, 1.5.2, 1.6.0, 1.6.1, 1.8.0, 1.9.0, 1.9.1, 1.10.0 and 1.11.0. Permissions remain host-owned; account-backed inference and another version's extension contract are unverified.",
-      receipt: "docs/verification/2026-12-22-compat-pi-1.11.0.md"
+      trustNote: "The model-free extension load, RPC session identity and managed tool receipt path were checked on 1.4.0, 1.5.0, 1.5.2, 1.6.0, 1.6.1, 1.8.0, 1.9.0, 1.9.1, 1.10.0, 1.11.0 and 1.12.0. Permissions remain host-owned; account-backed inference and another version's extension contract are unverified.",
+      receipt: "docs/verification/2026-12-26-compat-pi-1.12.0.md"
     },
     "claude-implementer": {
       label: "Claude headless implementer",
@@ -757,7 +757,7 @@ var init_compat = __esm(() => {
       gate: "isolation",
       probe: ["kimi", "--version"],
       parse: (out) => plain(out.trim()),
-      trustNote: "Every launch still builds the private config, exact two-tool agent file and task-bound MCP; the native tool allowlist behaviour of an untested version is not re-proven.",
+      trustNote: "Every launch still builds the private config, exact two-tool agent file and task-bound MCP; the native tool allowlist behaviour of an untested version is not re-proven. Measured on 2.11.0: the CLI puts the signed-in account's organization instructions into the reviewer's system prompt, and no setting was found that stops it; trusting that version accepts this (docs/verification/2026-12-26-kimi-2110-client-configs.md). Policy files that Kimi reads from a fixed operating system directory are a separate source the hub does not bind.",
       receipt: "docs/verification/2026-11-29-kimi-281-reviewer-compat.md"
     },
     "kimi-tui": {

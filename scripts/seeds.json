@@ -3378,6 +3378,14 @@
       "testName": "Kimi reviewer frontmatter permits exactly two MCP tools and no subagents"
     },
     {
+      "id": "kimi-review-organization-prompt",
+      "file": "scripts/compat-receipts/proofs/kimi.ts",
+      "search": "if (observed.organization) output[\"native-tool-loop\"]",
+      "replacement": "if (observed.organization && output[\"native-tool-loop\"]?.status === \"pass\") output[\"native-tool-loop\"]",
+      "testFile": "test/compat-receipt-kimi.test.ts",
+      "testName": "Kimi organization instructions in the two-tools prompt stay named when missing-call fails the same run"
+    },
+    {
       "id": "reviewer-task-mcp-tool-fence",
       "file": "src/adapters/reviewer-mcp.ts",
       "search": "if (name !== \"hub_review\" && name !== \"hub_task_show\") return error(\"tool unavailable\");",

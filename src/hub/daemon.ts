@@ -1851,13 +1851,14 @@ export async function startDaemon(opts: DaemonOptions) {
   bus.onAnswer = (peer, text, handed) => {
     const request = handed.find(e => e.kind === "invocation" && e.from === HUB && e.refs?.invocation === e.id);
     if (!request) return false;
+    if (stopping) return true; // swallow late invocation answers without consulting the ledger
     const row = invocations.get(request.id);
     if (!row || row.target !== peer) return true; // not ours to settle, and never a broadcast
     if (row.outcome !== "queued" && row.outcome !== "delivered") return true;
-    void settleAnswer(row, text);
+    invocationRuntime.trackAnswer(cancelled => settleAnswer(row, text, cancelled));
     return true;
   };
-  const settleAnswer = async (row: InvocationRow, text: string): Promise<void> => {
+  const settleAnswer = async (row: InvocationRow, text: string, cancelled: Promise<undefined>): Promise<void> => {
     let refused: string | undefined;
     const withhold = () => finishInvocation(row, refused === undefined ? "withheld" : "refused", refused === undefined ? {} : { reason: `${row.target} declined; the reason was withheld` });
     try {
@@ -1866,8 +1867,11 @@ export async function startDaemon(opts: DaemonOptions) {
       const privateNow = () => !!turns.get(row.target)?.private || contextPii(row.target) || (row.task !== null && (() => { const t = board.get(row.task!); return !!t && tasks.isPii(t); })());
       let clear = !privateNow() && boundedSafe(text); // boundedSafe is the PII-pattern, secret and private-path screen the bounded tools use
       if (clear && tasks.screenOn()) {
-        const verdict = await (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text.slice(0, 20_000)).catch(() => undefined);
-        clear = verdict?.label === "clear" && !privateNow() && boundedSafe(text); // unknown is PII; recheck current privacy after the await
+        const verdict = await Promise.race([
+          (opts.piiScreen ?? ((value: string) => screenPii(value, { ...(config.mlx.enabled === false ? {} : { device: () => ensureMlx(config.mlx) }), onCampus, omni, fixedModel: () => activeRouting().local.fixed_model })))(text.slice(0, 20_000)).catch(() => undefined),
+          cancelled,
+        ]);
+        clear = !stopping && verdict?.label === "clear" && !privateNow() && boundedSafe(text); // unknown is PII; recheck current privacy after the await
       }
       if (!clear) return void withhold();
       if (refused !== undefined) return void finishInvocation(row, "refused", { reason: `${row.target} declined: ${refused}` });
@@ -7961,6 +7965,8 @@ export async function startDaemon(opts: DaemonOptions) {
 
 
   const stopRuntime = createDaemonStop({
+    completionStore, invocations, usageRollup,
+    proposalStore: supervisionRuntime.proposalStore, questionStore: taskPortsRuntime.questionStore,
     get arevReviewer() { return arevReviewer; },
     get arevTimer() { return arevTimer; },
     get board() { return board; },
@@ -8094,7 +8100,7 @@ export async function startDaemon(opts: DaemonOptions) {
   // #1780 T1: the per-project MCP socket. A refusal (a group-accessible directory, a stale or live socket, a path too long) is logged with its fix and the hub runs without the endpoint.
   if (opts.mcpHome) {
     const started = await startMcpEndpoint({ home: opts.mcpHome, projectId, token, log, exclusiveOwner: opts.controlPort !== 0,
-      ...(opts.mcpServe ? { serve: openMcpSession, channelEvidence: opts.mcpChannelEvidence ?? (hello => claudeRelayParentEvidence(hello.pid, hello.ppid)) } : {}),
+      ...(opts.mcpServe ? { serve: openMcpSession, channelEvidence: opts.mcpChannelEvidence ?? (hello => claudeRelayParentEvidence(hello.pid, hello.ppid, undefined, log)) } : {}),
       accountLabel: (home, peer) => { const label = labelForHome(home, definitionOf(peer)?.budget?.account ?? declarations[peer]?.kind ?? peer, config.accounts); return label === DEFAULT_ACCOUNT_LABEL ? undefined : label; } });
     if (started.ok) mcpEndpoint = started.endpoint; else log(`mcp endpoint unavailable: ${started.refusal}`);
   }

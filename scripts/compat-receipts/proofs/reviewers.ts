@@ -158,8 +158,8 @@ async function kimi(context: ProofContext, result: ProofResults, trust: () => vo
     check(JSON.stringify(front.tools) === JSON.stringify(["mcp__agent-hub__hub_review", "mcp__agent-hub__hub_task_show"]) && JSON.stringify(front.subagents) === "[]");
     check([agent, join(tool, "config.toml"), join(tool, "mcp.json")].every(file => (lstatSync(file).mode & 0o777) === 0o600));
     check(boundedText(join(tool, "mcp.json"), context) === broker.config);
-    const preparedConfig = Bun.TOML.parse(boundedText(join(tool, "config.toml"), context)) as { providers?: object; hooks?: unknown; telemetry?: boolean };
-    check(Object.keys(preparedConfig.providers ?? {}).join() === "managed:kimi-code" && JSON.stringify(preparedConfig.hooks) === "[]" && preparedConfig.telemetry === false);
+    const preparedConfig = Bun.TOML.parse(boundedText(join(tool, "config.toml"), context)) as { providers?: object; hooks?: unknown; telemetry?: boolean; cloud_instructions?: boolean };
+    check(Object.keys(preparedConfig.providers ?? {}).join() === "managed:kimi-code" && JSON.stringify(preparedConfig.hooks) === "[]" && preparedConfig.telemetry === false && preparedConfig.cloud_instructions === false);
     check(readdirSync(skills).length === 0);
     mark(result, ["inventory"], "pass");
     phase = "environment-decoy";
@@ -222,9 +222,15 @@ async function reviewerProofs(context: ProofContext, nativeKimi?: KimiNativeProo
     writeTrust(context.id, context.version, false, trustFile);
   };
   try {
-    if (context.id === "codex-review") await codex(context, result, trust); else await kimi(context, result, trust, nativeKimi);
-    return result;
-  } finally { removeFixture(trustFile); }
+    try {
+      if (context.id === "codex-review") await codex(context, result, trust); else await kimi(context, result, trust, nativeKimi);
+      return result;
+    } finally { removeFixture(trustFile); }
+  } catch (error) {
+    // A cleanup error ends the proof but not what it already found.
+    const known = error instanceof ReceiptError ? error : new ReceiptError("proof-failed");
+    known.settled = result; throw known;
+  }
 }
 
 export async function runReviewerProofs(context: ProofContext, nativeKimi?: KimiNativeProof): Promise<ProofResults> {

@@ -54,6 +54,8 @@ const driftNoticeBody = (agent: DriftedAgent): string =>
 
 // used-by: test/agent-drift.test.ts
 export interface DriftDeps {
+  /** Read-only preflight. The atomic record below still decides whether to publish. */
+  recorded?(marker: string): boolean;
   /** True when the (id, version, planner) marker is new and now recorded (durable: `Board.recordAgentDriftNotice`). */
   record(marker: string): boolean;
   /** Undo a record whose notice could not be queued, so the next sweep tries again. */
@@ -73,9 +75,10 @@ export interface DriftDeps {
  */
 export function noticeDrift(drift: readonly DriftedAgent[], deps: DriftDeps): number {
   if (!drift.length) return 0;
-  const rostered = deps.planners().filter(peer => deps.isRostered(peer));
-  if (!rostered.length) return 0;
-  const planners = deps.reachable(rostered);
+  const pending = deps.planners().filter(peer =>
+    deps.isRostered(peer) && drift.some(agent => !deps.recorded?.(driftMarker(agent, peer))));
+  if (!pending.length) return 0;
+  const planners = deps.reachable(pending);
   let sent = 0;
   for (const agent of drift) for (const planner of planners) {
     const marker = driftMarker(agent, planner);

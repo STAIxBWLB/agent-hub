@@ -278,6 +278,11 @@ export class JournalStorage {
     ) as Record<string, unknown>[];
     return rows.map(parseDelivery);
   }
+  /** A completed delivery still identifies a known recipient. Payloads are irrelevant here. */
+  hasPeer(peer: string): boolean {
+    this.host.ensureOpen();
+    return !!this.db.query("SELECT 1 FROM deliveries WHERE project_id = ? AND peer = ? LIMIT 1").get(this.projectId, peer);
+  }
   /** #1096: the ids of every delivery an operator action (completed, retry, discard) already settled. One query, so a list of any length costs one read. */
   resolvedIds(): Set<string> {
     this.host.ensureOpen();
