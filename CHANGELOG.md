@@ -20,6 +20,10 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The CLI compatibility workflow can run one exact version without publishing. Daily receipts compare failed proof groups with the newest verified version and report the result in #888. The tracker also reports publication failures and restores its missing label (Refs #2466).
 
+- The agent CLI drift card sync reads the board again for each CLI, so a card a planner starts during an earlier withdrawal is not duplicated, and a failed sync logs one closed cause word with a next step instead of nothing (Refs #2466).
+
+- A started agent CLI drift card now always stays alone: an untouched card beside it, filed by an earlier or the same sweep, is withdrawn, and the card sync failure log names a storage or recovery hold before a refusal. A refusal that asks to inspect a merged pull request now points at `ahub board` instead of the nonexistent `ahub task list` (Refs #2466).
+
 - OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
 
 - Opt in to following dot's adopted model combos and gateway changes while the hub runs. Preview project pins and selected profiles offline with `ahub doctor --preview-managed-routes` (Refs #2552).
