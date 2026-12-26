@@ -1,16 +1,16 @@
 // #2573: on a split home with an active placement, every change the full fence refuses is refused at once by the gated fence too,
-// except damage inside a placement window a checkpoint has frozen, which the time limit bounds. The full fence is the oracle, file by file.
+// except a file rewritten inside a placement window a checkpoint has frozen, which the time limit bounds. The full fence is the oracle, file by file.
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendAlias, MemoryStore, memoryProjectKey, migrateShards, realPath, resolveShardProfile } from "@staix/agent-mem";
 import { AGENT_MEM_VERSION, FULL_FENCE_MAX_AGE_MS, MemoryProfileBinding } from "../src/hub/memory-profile.ts";
 
 const passes = (fence: () => void): boolean => { try { fence(); return true; } catch { return false; } };
 
-test("the gated fence refuses at once whatever the full fence refuses, outside frozen placement windows", async () => {
+test("the gated fence refuses at once whatever the full fence refuses, except a rewrite in a frozen placement window", async () => {
   const src = dirname(fileURLToPath(import.meta.resolve("@staix/agent-mem")));
   const { activatePublicPruneView } = await import(join(src, "memory/public-prune-activation.ts"));
   const { activateSyncPlacement } = await import(join(src, "memory/sync-placement-activation.ts"));
@@ -18,7 +18,7 @@ test("the gated fence refuses at once whatever the full fence refuses, outside f
   const { advancePublicPruneView } = await import(join(src, "memory/public-prune-advance.ts"));
   const { readPublicPruneViewForActivation } = await import(join(src, "memory/public-prune-view.ts"));
   const { preparePublicPruneInput, persistPublicPruneInput } = await import(join(src, "memory/public-prune-inputs.ts"));
-  const { confirmPlacementCheckpoint, previewPlacementCheckpoint } = await import(join(src, "memory/sync-placement-checkpoint-person.ts"));
+  const { abandonPlacementCheckpointPerson, confirmPlacementCheckpoint, previewPlacementCheckpoint } = await import(join(src, "memory/sync-placement-checkpoint-person.ts"));
   const { readSelector } = await import(join(src, "memory/generation.ts"));
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-fence-cutover-"))), memoryDir = join(root, "memory");
   const prior = process.env.AMEM_HOME;
@@ -67,7 +67,7 @@ test("the gated fence refuses at once whatever the full fence refuses, outside f
           expect(passes(() => gated.assertCurrent())).toBe(false);
         } finally { writeFileSync(path, bytes, { mode: 0o600 }); }
       }
-      return { refused, late: late.filter(change => !frozen?.test(change.slice(change.indexOf(" ") + 1))) };
+      return { refused, late: late.filter(change => !frozen?.test(change)) };
     };
 
     // A writer renewal stopped after it published its intent: the full fence reads the intent, so the gated one must too.
@@ -88,9 +88,15 @@ test("the gated fence refuses at once whatever the full fence refuses, outside f
     rmSync(join(memoryDir, intent));
 
     // Two checkpoints move the live journal to the second window: the epoch's own files and the first window are frozen, everything else is live.
-    const writerRoots = [ownRoot, writer], frozen = new RegExp(`^(${epochDir}/(?!epoch\\.json|activation\\.json)|sync-placement-checkpoints/[a-f0-9]+/windows/00001/)`);
+    const writerRoots = [ownRoot, writer], frozen = new RegExp(`^rewrite (${epochDir}/(?!epoch\\.json|activation\\.json)|sync-placement-checkpoints/[a-f0-9]+/windows/00001/)`);
     for (const window of [1, 2]) {
       const plan = await previewPlacementCheckpoint(memoryDir, { writerRoots, ownRoot });
+      // A checkpoint that stopped with its window staged but not committed is refused at once, whatever window is live.
+      const gated = primed(), stop = (phase: string) => { if (phase === "staged-fsync") throw new Error("stopped"); };
+      await expect(confirmPlacementCheckpoint(memoryDir, plan, { writerRoots, ownRoot, phase: stop })).rejects.toThrow("stopped");
+      expect(readdirSync(join(memoryDir, "sync-placement-checkpoints", basename(epochDir), "windows"))).toHaveLength(window);
+      expect(passes(() => gated.assertCurrent())).toBe(false);
+      await abandonPlacementCheckpointPerson(memoryDir);
       expect((await confirmPlacementCheckpoint(memoryDir, plan, { writerRoots, ownRoot })).window).toBe(window);
     }
     const live = `sync-placement-checkpoints/${primed().profile.placementHead}`;
