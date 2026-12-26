@@ -1263,6 +1263,8 @@ The bundled plugin resolves the project's state and uses the served socket after
 
 ## acon console plugin (#935, #1012)
 
+The console lists this plugin as **Hub**. Its registration id is `ahub`.
+
 `ahub setup` registers agent-hub as a plugin of the family console
 ([agent-console](https://github.com/STAIxBWLB/agent-console), `acon ui`). It writes
 `$AGENTHUB_HOME/console/plugins/ahub.json` (default `~/.agenthub/console/plugins/ahub.json`;
