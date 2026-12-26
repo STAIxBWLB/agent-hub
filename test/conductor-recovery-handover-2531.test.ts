@@ -166,3 +166,48 @@ for (const mode of ["admitted", "unsupported", "registry", "revoked", "changed"]
     if (root) expect(existsSync(root)).toBe(false);
   });
 }
+
+test("#2531 the conductor gets the same direct-instruction rule in its role, prompt and managed block", async () => {
+  const { CONDUCTOR_RECOVERY_INSTRUCTION, PERSON_COMMAND_INSTRUCTION } = await import("../src/hub/envelope.ts");
+  const { ROLE_TEXT } = await import("../src/hub/hub-tools.ts");
+  const block = await Bun.file(join(import.meta.dir, "../templates/AGENTS.block.md")).text();
+  for (const text of [block.replaceAll("`", ""), ROLE_TEXT.conductor!, PERSON_COMMAND_INSTRUCTION]) {
+    expect(text).toContain(CONDUCTOR_RECOVERY_INSTRUCTION);
+    expect(text).toContain("direct instruction in its own session from the person");
+    expect(text).toContain("exact upgrade version");
+  }
+});
+
+test("#2531 a matching compiled installation passes the tools identity only to a supported package", async () => {
+  const { VERSION } = await import("../src/version.ts");
+  const { projectRoot: store } = fixture();
+  const root = join(store, "pkgs/ahub", VERSION), pkg = "node_modules/@staix/agent-hub";
+  const executable = join(root, "compiled/ahub"), target = join(root, pkg);
+  mkdirSync(join(root, "compiled"), { recursive: true });
+  writeFileSync(executable, "fixture");
+  writeFileSync(join(root, ".suite.json"), JSON.stringify({ source: "@staix/agent-hub", version: VERSION,
+    binaries: { ahub: "compiled/ahub" }, resolved_versions: { [pkg]: VERSION } }));
+  for (const dir of ["src/hub", "src/cli", "plugins/agent-hub/.claude-plugin", "templates", ".claude-plugin"])
+    mkdirSync(join(target, dir), { recursive: true });
+  writeFileSync(join(target, "package.json"), JSON.stringify({ name: "@staix/agent-hub", version: VERSION }));
+  writeFileSync(join(target, "plugins/agent-hub/.claude-plugin/plugin.json"), JSON.stringify({ version: VERSION }));
+  writeFileSync(join(target, "src/cli/main.js"), 'console.log(JSON.stringify([process.argv.slice(2),process.env.AGENTHUB_PEER_ID,process.env.AGENTHUB_SUITE_COORDINATOR]))');
+  const module = join(import.meta.dir, "../src/cli/upgrade-coordinator.ts");
+  const script = 'import {delegateUpgrade} from ' + JSON.stringify(module) + '; process.exit(await delegateUpgrade('
+    + JSON.stringify(executable) + ',["restart","--yes"],process.cwd(),"codex"));';
+  for (const supported of [false, true]) {
+    const features = ["conductor_recovery"];
+    if (supported) features.push("conductor_project_lifecycle");
+    writeFileSync(join(target, "src/hub/control-client.ts"), "export const DAEMON_FEATURES = " + JSON.stringify(features) + ";");
+    const result = Bun.spawnSync([process.execPath, "--config=/dev/null", "--no-env-file", "-e", script],
+      { cwd: store, env: { HOME: store, AGENTHUB_HOME: store, AGENTHUB_PEER_ID: "codex", PATH: process.env.PATH } });
+    if (supported) {
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout.toString())).toEqual([["restart", "--yes"], "codex", "1"]);
+    } else {
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain("[cause: target-feature]");
+      expect(result.stdout.toString()).toBe("");
+    }
+  }
+});

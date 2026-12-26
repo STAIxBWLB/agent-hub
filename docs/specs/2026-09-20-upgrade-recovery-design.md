@@ -36,8 +36,8 @@ their matching CLI; the new coordinator never guesses a PID to terminate.
   `restart --dry-run` and `restart --dry-run --json`. A preview changes no
   recovery operation, lock, runtime or project state. The ordinary CLI audit
   record is still written. Registry reads may create SQLite sidecars.
-  Other agent forms, including conductor applies and mixed flags, receive
-  a quoted command for the person's terminal (Refs #2524).
+  The configured conductor can also request the scoped apply below.
+  Other agent forms receive the person's terminal guidance (Refs #2524).
 - `ahub recovery status|resume [<operation-id>]`: read redacted progress or resume
   the recorded operation after checking live ownership. Without an id every
   `recovery` command takes the operation that holds the machine's lock (#272).
@@ -49,9 +49,41 @@ refusal (Refs #2531). The daemon returns a code from `RECOVERY_CAUSES` in
 `src/hub/recovery-refusal.ts`. The tools client checks the code against
 its own list and uses `source-refused` for absent or unknown codes.
 No daemon error text, path or package details enter this diagnostic.
-This does not change admission, grant validity or recovery receipts.
+The receipt format stays unchanged.
 
-Upgrade uses all affected running registrations. Stopped projects stay stopped.
+### Project conductor recovery (#2531)
+
+One direct instruction in the conductor's own session names the operation and,
+for an upgrade, the exact version. History records the conductor. The hub can
+check the caller and the project but cannot verify what the person said.
+A delegated, live-test, remote or different-project caller cannot apply the plan.
+
+The compiled CLI delegates a package restart only to its verified same-version
+Suite coordinator. A newer release supplies its own verified coordinator.
+The source proves eligibility before handover and the receiving coordinator
+repeats admission. Both ends require `conductor_project_lifecycle`.
+The daemon retains shared issuance for legacy #900 operations. Those grants
+cover the old continuation only. They cannot authorize a compiled restart,
+a newer coordinator handover or a managed terminal restore.
+
+A plan that would close the conductor's terminal fails with `own-terminal`
+before any close. The ordinary busy checks, waits and session rules apply.
+The coordinator checks the grant before each create. The replacement retains
+the proof verified at startup. During `restored` it requires the current
+same-project grant, the initiating peer, the recorded session and the sealed
+roster for console `start` and `terminal_launch`. The snapshot and plan
+supply launch values. The pane receives no grant. Agent markers still cause
+refusal. An uncertain create stays pending without a duplicate. A mismatch
+or exited launcher uses the usual blockers and `recovery resume` or `abort`
+where allowed.
+
+The existing launch record is the only link between pane and process. As in a
+person's run, a same-user process with the control token can forge that record.
+This replaces the proposed stricter pane-to-process binding.
+
+### Shared upgrades
+
+An unscoped upgrade uses all affected running registrations. Stopped projects stay stopped.
 An incompatible or unavailable active registration blocks apply. No global
 installation, plugin changes, runtime shutdown or terminal mutation occurs in
 dry-run. No lifecycle mutation is retried solely because a subprocess exited.
