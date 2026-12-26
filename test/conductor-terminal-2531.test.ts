@@ -15,15 +15,15 @@ import { startMessage, terminalLaunchMessage } from "../src/hub/control/peer-mes
 import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 import { startupConfigSources } from "../src/hub/daemon-startup-config.ts";
 import { realPath } from "../src/hub/project.ts";
-import { issueConductorRecoveryAuthority } from "../src/hub/recovery-authority.ts";
+import { authorizeConductorRecovery, issueConductorRecoveryAuthority, retireConductorRecovery } from "../src/hub/recovery-authority.ts";
 import { captureRecoveryPolicy, readRecoveryPolicyInputs } from "../src/hub/recovery-policy.ts";
-import { writeOperation } from "../src/hub/recovery-store.ts";
+import { operationPath, writeOperation } from "../src/hub/recovery-store.ts";
 import { writeRestartSnapshot } from "../src/hub/restart.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const undo of cleanup.splice(0).reverse()) undo(); });
 
-function fixture(kind: "conductor" | "legacy" | "person" = "conductor") {
+function fixture(kind: "conductor" | "legacy" | "unlisted" | "person" = "conductor") {
   const root = realPath(mkdtempSync(join(tmpdir(), "terminal-recovery-"))), stateDir = join(root, ".agenthub/state");
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -49,9 +49,12 @@ function fixture(kind: "conductor" | "legacy" | "person" = "conductor") {
   const terminal = { peer, sessionId, projectRoot: root, handle: "old", worktreeId: "tree", incarnationId: "old-pane", launch: { env: { CODEX_HOME: join(root, "profile") } } };
   const body = { schema: 1, kind: "restart", sourceRoot: targetRoot, sourceDigest: targetDigest,
     ...(kind === "legacy" ? {} : { scope: { projectRoot: root } }),
-    projects: [{ project, source: { instanceId: sourceInstanceId, peers: [saved] }, terminals: kind === "legacy" ? [] : [terminal], blockers: [] }], blockers: [] } as unknown as Omit<UpgradePlan, "fingerprint">;
+    projects: [{ project, source: { instanceId: sourceInstanceId, peers: [saved] }, terminals: kind === "legacy" || kind === "unlisted" ? [] : [terminal], blockers: [] }], blockers: [] } as unknown as Omit<UpgradePlan, "fingerprint">;
   const plan = { ...body, fingerprint: planFingerprint(body) };
-  const operation = { id: operationId, schema: kind === "legacy" ? 1 : 3, plan, targetRoot, targetDigest, targetFeatures: DAEMON_FEATURES };
+  const operation = { id: operationId, schema: kind === "legacy" ? 1 : 3, plan, targetRoot, targetDigest, targetFeatures: DAEMON_FEATURES,
+    phase: "running", step: "restore:" + projectId,
+    delegatedAudits: [{ peer: actor, command: plan.kind, operationId, at: Date.now() }],
+    projects: [{ id: projectId, phase: "started", instanceId, terminals: { "restored:codex": { state: "pending" } } }] };
   if (kind !== "person") {
     issueConductorRecoveryAuthority(stateDir, { schema: 1, operationId, peer: actor, kind: "restart", projectId,
       projectRoot: root, stateDir, sourceInstanceId, targetRoot, targetDigest, planFingerprint: plan.fingerprint,
@@ -73,11 +76,12 @@ function fixture(kind: "conductor" | "legacy" | "person" = "conductor") {
   };
   const launch = { peer, projectRoot: root, stateDir, instanceId, launcherPid: 123, launcherSignature: "fixture",
     handle: "replacement", worktreeId: "tree", incarnationId: "new-pane", launchId: "new-launch", env: terminal.launch.env };
-  const call = (register: boolean, role = "console") => new Promise<any>(reply => {
-    const msg = { peer, operationId, launch, args: { model: "wire", sessionId: "wire", replaceSession: true } };
-    (register ? terminalLaunchMessage : startMessage)(scope as unknown as DaemonScope, { c: { role }, msg, reply } as unknown as ControlMessage);
+  const call = (register: boolean, role = "console", caller?: string, id: string | undefined = operationId) => new Promise<any>(reply => {
+    const msg = { peer, operationId: id || undefined, launch, args: { model: "wire", sessionId: "wire", replaceSession: true } };
+    (register ? terminalLaunchMessage : startMessage)(scope as unknown as DaemonScope, { c: { role, peer: caller }, msg, reply } as unknown as ControlMessage);
   });
-  return { call, starts, registered, launch, scope, owner, configFile, plan, terminal, actor, project, inputs,
+  return { call, starts, registered, launch, scope, owner, configFile, plan, terminal, actor, project, inputs, operation,
+    save: () => writeOperation(operationId, operation),
     remove: () => unlinkSync(join(stateDir, `conductor-recovery.${operationId}.json`)) };
 }
 
@@ -178,4 +182,91 @@ test("#2531 the source issues only for the scoped managed session and records th
   expect(audits).toEqual([]);
   expect(await issue(true, features)).toMatchObject({ ok: true });
   expect(audits).toEqual([{ type: "agent_cli", peer: actor, command: "restart", refused: false }]);
+});
+
+async function refusedAtBoth(f: ReturnType<typeof fixture>, cause: string) {
+  for (const register of [false, true]) expect(await f.call(register)).toMatchObject({ ok: false, recoveryCause: cause });
+  expect(f.starts).toEqual([]); expect(f.registered).toEqual([]);
+}
+
+test("#2531 the recorded initiator must match the sealed actor at each console effect", async () => {
+  const f = fixture();
+  f.operation.delegatedAudits[0]!.peer = "other";
+  f.save();
+  await refusedAtBoth(f, "caller-authority");
+});
+
+test("#2531 a console cannot present a different peer as the initiating conductor", async () => {
+  const f = fixture();
+  for (const register of [false, true]) expect((await f.call(register, "console", "other")).ok).toBe(false);
+  expect(f.starts).toEqual([]); expect(f.registered).toEqual([]);
+});
+
+test("#2531 a rostered peer without a scoped terminal is refused", async () => {
+  await refusedAtBoth(fixture("unlisted"), "restore-peer");
+});
+
+test("#2531 the operation and target must still be restoring on disk during both requests", async () => {
+  for (const field of ["phase", "step", "id", "target", "release", "project", "missing"] as const) {
+    const f = fixture(), op = f.operation, row = op.projects[0]!;
+    if (field === "phase") op.phase = "blocked";
+    if (field === "step") op.step = "release:" + row.id;
+    if (field === "id") op.id = crypto.randomUUID();
+    if (field === "target") row.instanceId = crypto.randomUUID();
+    if (field === "release") Object.assign(row, { releaseRequested: true });
+    if (field === "project") row.phase = "verified";
+    if (field === "missing") unlinkSync(operationPath(op.id));
+    else f.save();
+    await refusedAtBoth(f, field === "missing" ? "operation-read" : "restore-phase");
+  }
+});
+
+test("#2531 a changed terminal plan is refused under the original fingerprint", async () => {
+  const f = fixture();
+  f.terminal.sessionId = "another";
+  f.save();
+  await refusedAtBoth(f, "plan-fingerprint");
+});
+
+test("#2531 an operation that leaves restore between start and registration cannot register", async () => {
+  const f = fixture();
+  expect((await f.call(false)).ok).toBe(true);
+  f.operation.phase = "completed"; f.save();
+  expect(await f.call(true)).toMatchObject({ ok: false, recoveryCause: "restore-phase" });
+  expect(f.registered).toEqual([]);
+});
+
+test("#2531 a retired grant loses terminal authority at both handlers", async () => {
+  const f = fixture();
+  // The separate coordinator retires its own handle. The target still holds the original proof.
+  const binding = f.scope.conductorRestore!.proof!.binding;
+  retireConductorRecovery(authorizeConductorRecovery(f.project.stateDir, binding, () => true));
+  await refusedAtBoth(f, "grant-stale");
+});
+
+test("#2531 an unscoped legacy grant has no terminal roster", async () => {
+  const f = fixture("legacy");
+  expect(f.scope.conductorRestore!.terminals).toEqual([]);
+  await refusedAtBoth(f, "restore-peer");
+});
+
+test("#2531 a normal start without recovery still refuses a peer caller", async () => {
+  const f = fixture("person");
+  f.scope.recoveryActive = () => false;
+  for (const role of ["peer", "tools"]) {
+    for (const register of [false, true]) expect((await f.call(register, role, f.actor, "")).ok).toBe(false);
+  }
+  expect(f.starts).toEqual([]); expect(f.registered).toEqual([]);
+});
+
+test("#2531 recovery resume and abort refuse a named operation belonging to a different project", () => {
+  const f = fixture(), root = join(f.project.root, "other");
+  mkdirSync(root);
+  const env = { HOME: root, AGENTHUB_HOME: join(f.project.root, "home"), AGENTHUB_PROJECT_DIR: root,
+    PATH: process.env.PATH, AGENTHUB_PEER_ID: f.actor };
+  for (const action of ["resume", "abort"]) {
+    const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.js"), "recovery", action, f.operation.id], { cwd: root, env });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("[cause: project-scope]");
+  }
 });
