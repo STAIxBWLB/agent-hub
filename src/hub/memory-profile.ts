@@ -197,7 +197,8 @@ function statStamp(path: string, follow = false): string {
  * Every metadata object `assertCurrent()` resolves, in a fixed order: the selector pair and machine identity, the alias log,
  * the public-prune and placement markers with the realm admissions and writer revisions, this project's shard descriptor and generation files. A stamped directory covers a
  * child created, removed or renamed inside it; an append to the placement checkpoint journal changes no identity the version
- * reads, and the next full fence sees it, at most `FULL_FENCE_MAX_AGE_MS` later.
+ * reads, and the first operation after `FULL_FENCE_MAX_AGE_MS` sees it. States in which the fence reads more than these
+ * objects are `stampCoversFence()`'s: no pass is reused there.
  * ponytail: a stat tuple per call is the whole change signal. A filesystem with a coarser mtime tick could hide an in-place
  * rewrite of the same size within one tick; agent-mem's own placement-binding memo accepts the same ceiling (agent-mem 0.30.0,
  * `readActivePlacementBinding`). Upgrade to a kernel-sequenced revision if a target filesystem loses nanosecond stamps.
@@ -425,8 +426,9 @@ export class MemoryProfileBinding {
     if (this.latchCause) throw new Error(UNAVAILABLE);
     // Stamp and time are taken before the check, so a change during it is seen by the next fence.
     const stamp = this.stampOrUndefined(), at = this.clock();
+    const covered = stamp !== undefined && this.stampCoversFence();
     this.resolveCurrent();
-    this.passed = stamp === undefined ? undefined : { stamp, at };
+    this.passed = covered ? { stamp: stamp!, at } : undefined;
   }
 
   private resolveCurrent(): void {
@@ -481,6 +483,25 @@ export class MemoryProfileBinding {
   private readStamp(): string {
     const anchor = this.homeSignal();
     return [anchor, ...fenceObjects(this.home, this.profile, this.project, this.projectKey).map(path => statStamp(path))].join("|");
+  }
+
+  /**
+   * Whether the stamp covers what the full fence reads in the home's present state. In these states the fence reads files the stamp does not
+   * name, so a pass is never reused: a published intent of a realm admission or writer renewal, an alias log behind a link, and a public-prune
+   * view advanced past the activation's (the fence then also reads the activation's view and the input chains of the changed realms).
+   * Each state starts with a change the stamp sees, so asking once per full fence is enough.
+   * ponytail: a home whose prune view advanced pays the full fence on every operation, as before #2573. Upgrade to agent-mem's
+   * `profileRevision` (agent-mem#1220), which names its own read set, once a release exports it.
+   */
+  private stampCoversFence(): boolean {
+    try {
+      const home = this.home, { placementHead, pruneInputSetHash } = this.profile;
+      if (readdirSync(home).some(name => /intent|renewal|pending/.test(name))) return false;
+      if (this.projectKey !== undefined && lstatSync(aliasLogPath(home), { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+      if (placementHead === undefined || pruneInputSetHash === undefined) return true;
+      const activation: unknown = JSON.parse(readFileSync(join(home, "sync-placement", "epochs", placementHead, "activation.json"), "utf8"));
+      return (activation as { targetProfile?: { pruneInputSetHash?: unknown } } | null)?.targetProfile?.pruneInputSetHash === pruneInputSetHash;
+    } catch { return false; }
   }
 
   /** A stamp that cannot be read never matches a pass: the full fence then gives the verdict and its cause. */

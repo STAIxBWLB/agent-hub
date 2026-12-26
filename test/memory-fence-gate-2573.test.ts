@@ -1,14 +1,19 @@
 // #2573: a memory operation re-resolves the whole profile only when the fence stamp moved or the last full pass is old.
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as agentMem from "@staix/agent-mem";
-import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { aliasLogPath, appendAlias } from "@staix/agent-mem";
+import { Board } from "../src/hub/board.ts";
+import { createDaemonStartupMemory } from "../src/hub/daemon-startup-memory.ts";
+import { DEFAULT_CONFIG, quietSyncError } from "../src/hub/daemon.ts";
 import { FULL_FENCE_MAX_AGE_MS, MEMORY_PROFILE_UNAVAILABLE, MemoryProfileBinding, openProfileMemory } from "../src/hub/memory-profile.ts";
+import { memorySyncView } from "../src/hub/memory-sync-state.ts";
 import { realPath } from "../src/hub/project.ts";
+import { loadRouting } from "../src/hub/routing.ts";
 
-const cleanup: (() => unknown)[] = [];
+const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
 function bound() {
@@ -72,25 +77,49 @@ test("a change made while a full fence runs is seen by the next fence", () => {
   expect(() => binding.assertCurrent()).toThrow(MEMORY_PROFILE_UNAVAILABLE);
 });
 
-test("a sync pass fences in full at its entry and after its transport returns", async () => {
-  const root = realPath(mkdtempSync(join(tmpdir(), "ahub-fence-sync-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-  const cwd = join(root, "project"), stateDir = join(cwd, "state"); mkdirSync(stateDir, { recursive: true });
-  const prior = { AMEM_HOME: process.env.AMEM_HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME };
-  process.env.AMEM_HOME = join(root, "memory"); process.env.AGENTHUB_HOME = join(root, "hub");
-  cleanup.push(() => { for (const [key, value] of Object.entries(prior)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
-  const full = spyOn(MemoryProfileBinding.prototype, "assertCurrentInFull"); cleanup.push(() => full.mockRestore());
-  let syncNow: (() => Promise<void>) | undefined, atTransport = -1;
-  const daemon = await startDaemon({ cwd, stateDir, projectId: "p-fence", instanceId: "i-fence", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
-    memorySyncTrigger: run => { syncNow = run; },
-    memorySync: async () => { atTransport = full.mock.calls.length; return { ok: true, pushed: false, entries: 0 }; },
-    config: { ...DEFAULT_CONFIG, batch_ms: 0, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
-      memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: true, sync_interval_min: 10 } } });
-  cleanup.push(() => daemon.stop());
-  // Open the window first, so a gated fence would be answered without a full check.
-  (full.mock.contexts.at(-1) as MemoryProfileBinding).assertCurrentInFull();
-  full.mockClear();
-  await syncNow!();
-  expect(atTransport).toBe(1);
-  expect(full.mock.calls.length).toBe(2);
+test("an alias log behind a link is never answered from an earlier pass: the link's stamp does not see its target change", () => {
+  const { home, binding: { home: memoryDir }, causes } = bound(), project = "github.com/example/fence-gate";
+  const log = aliasLogPath(memoryDir), outside = join(home, "elsewhere.jsonl");
+  const remap = (alias: string) => { appendAlias(memoryDir, { alias, key: "github.com/example/target", actor: "person", machine: "fence-gate" }); return readFileSync(log, "utf8"); };
+  const before = remap("github.com/example/other"), after = remap(project);
+  writeFileSync(outside, before); rmSync(log); symlinkSync(outside, log);
+  const binding = new MemoryProfileBinding({ home, project, projectKey: project }, (_message, cause) => { causes.push(cause); }, undefined, () => 1_000);
+  binding.assertCurrent();
+  writeFileSync(outside, after);
+  expect(() => binding.assertCurrent()).toThrow(MEMORY_PROFILE_UNAVAILABLE);
+  expect(causes).toEqual(["alias-changed"]);
 });
+
+for (const outcome of ["success", "writer refusal", "policy change", "lost binding"] as const)
+  test(`a sync pass fences in full at its entry and after its transport returns: ${outcome}`, async () => {
+    const root = realPath(mkdtempSync(join(tmpdir(), "ahub-fence-sync-")));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const cwd = join(root, "project"), stateDir = join(cwd, "state"); mkdirSync(stateDir, { recursive: true });
+    const prior = { AMEM_HOME: process.env.AMEM_HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME };
+    process.env.AMEM_HOME = join(root, "memory"); process.env.AGENTHUB_HOME = join(root, "hub");
+    cleanup.push(() => { for (const [key, value] of Object.entries(prior)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+    const full = spyOn(MemoryProfileBinding.prototype, "assertCurrentInFull"); cleanup.push(() => full.mockRestore());
+    let atTransport = -1, policy = "before";
+    const board = new Board(join(stateDir, "hub.db")); cleanup.push(() => board.close());
+    const memory = createDaemonStartupMemory({
+      opts: { cwd, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, memorySync: async (_store, options) => {
+        atTransport = full.mock.calls.length;
+        if (outcome === "writer refusal") try { options!.placementAttestation!(); } catch { /* the transport returns a generic result */ }
+        if (outcome === "policy change") policy = "after";
+        if (outcome === "lost binding") writeFileSync(join(memory.memoryBinding!.home, "profile.json"), "{invalid");
+        return { ok: outcome !== "writer refusal", pushed: false, entries: 0 };
+      } },
+      board, config: { ...DEFAULT_CONFIG, memory: { ...DEFAULT_CONFIG.memory, native: true } },
+      startupCleanup: cleanup, activeRouting: () => loadRouting(cwd), stopping: false, controlWriteTelemetry: undefined,
+      memorySyncPolicyVersion: () => policy, memoryProblem: undefined, quietSyncError, log: () => {},
+    });
+    // Open the window first, so a gated fence would be answered without a full check.
+    memory.memoryBinding!.assertCurrentInFull();
+    full.mockClear();
+    await memory.syncNow();
+    expect(atTransport).toBe(1);
+    expect(full.mock.calls.length).toBe(2);
+    expect(memorySyncView(memory.memorySyncState, "enabled")).toMatchObject(
+      { success: { state: "ok" }, "writer refusal": { state: "failed", cause: "writer" }, "policy change": { state: "failed", cause: "binding" },
+        "lost binding": { state: "failed", cause: "binding" } }[outcome]);
+  });

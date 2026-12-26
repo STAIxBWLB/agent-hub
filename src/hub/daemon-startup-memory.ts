@@ -174,14 +174,16 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
         const progress = memorySyncProgress(result);
         const structured = memorySyncStructuredFailure(result);
         const phase = structured?.phase;
+        // #2573: every returned result takes the closing full fence, whichever outcome is recorded below.
+        let bound = true;
+        try { checkMemoryInFull(); } catch { bound = false; }
         if (refused) {
           recordFailure({ ...writerFailure(refused), origin: "returned", phase, progress });
           return;
         }
         // After the transport returns, a lost binding must not discard its publication evidence.
         const bindingChanged = () => recordFailure({ cause: "binding", origin: "returned", phase, progress }, "binding changed");
-        if (scope.memorySyncPolicyVersion() !== policyVersion) return bindingChanged();
-        try { checkMemoryInFull(); } catch { return bindingChanged(); }
+        if (!bound || scope.memorySyncPolicyVersion() !== policyVersion) return bindingChanged();
         if (!r.ok && structured) {
           if (structured.cause === "stopped" && !progress?.mayHavePublished) {
             memorySyncState = reduceMemorySync(memorySyncState, { type: "quiet", at: Date.now(), state: "stopped" }, schedule()).state;
