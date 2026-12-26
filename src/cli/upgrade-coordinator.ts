@@ -8,6 +8,7 @@ import { shellQuote } from "../primitives.ts";
 import { displayVersion, VERSION } from "../version.ts";
 import { verifyPackage } from "./recovery-package.ts";
 import { bunCommand, isCompiledCli } from "./self-command.ts";
+import { stableBunRuntime, stablePackageRoot } from "./install-paths.ts";
 
 const pkg = "node_modules/@staix/agent-hub";
 
@@ -42,9 +43,20 @@ export function npmSetup(daemonVersion?: unknown): string {
   return `bun x --package @staix/agent-hub@${target} ahub setup`;
 }
 
+/** Resolve the same npm entry and PATH spellings that delegated setup uses, without starting it. */
+export function setupInspection(daemonVersion?: unknown, executable = isCompiledCli ? process.execPath : undefined):
+  { repair: string; coordinator?: { root: string; runtime: string } } {
+  if (!executable) return { repair: "ahub setup" };
+  const bun = bunCommand();
+  const entry = bun && process.env.AGENTHUB_SUITE_COORDINATOR !== "1" && resolveCoordinator(executable);
+  if (!bun || !entry) return { repair: npmSetup(daemonVersion) };
+  return { repair: "ahub setup", coordinator: {
+    root: stablePackageRoot(dirname(dirname(dirname(entry)))), runtime: stableBunRuntime({ runtime: bun }),
+  } };
+}
+
 export function setupRepair(daemonVersion?: unknown, executable = isCompiledCli ? process.execPath : undefined): string {
-  if (executable && (!bunCommand() || process.env.AGENTHUB_SUITE_COORDINATOR === "1" || !resolveCoordinator(executable))) return npmSetup(daemonVersion);
-  return "ahub setup";
+  return setupInspection(daemonVersion, executable).repair;
 }
 
 export function packageRestart(projectRoot: string): boolean {

@@ -33,7 +33,7 @@ import { planInit, sharedConfigRow } from "../init.ts";
 import { HUB_SKILL_NAMES, hubSkillsPresent, parseList, type InstalledPlugin } from "../setup.ts";
 import { skillHostStates, skillRepairs, skillStateRow } from "../skills-install.ts";
 import { jcodeHomeSkillStates, jcodeSkillHomes } from "../../adapters/definitions/native-cli-jcode-home-init.ts";
-import { setupRepair } from "../upgrade-coordinator.ts";
+import { setupInspection } from "../upgrade-coordinator.ts";
 import { VERSION } from "../../version.ts";
 import { doctorPlugin, runtimeVersionWarnings } from "../runtime-version-warning.ts";
 import { inspectMlx } from "../../models/mlx.ts";
@@ -171,7 +171,7 @@ export async function run(context: CommandContext) {
       }
       const plugins = parseList<InstalledPlugin>(spawnSync(DOCTOR_PLUGIN_PROBE.command, [...DOCTOR_PLUGIN_PROBE.argv], { encoding: "utf8" }).stdout ?? "");
       const plugin = doctorPlugin(plugins, join(cliDir, "..", ".."), daemonVersion);
-      const repair = setupRepair(daemonVersion);
+      const { repair, coordinator } = setupInspection(daemonVersion);
       row(plugin.state === "current", DOCTOR_PLUGIN_PROBE.name, plugin.state === "missing" ? `missing: run ${repair}` : plugin.state === "current" ? `agent-hub@agent-hub ${plugin.version}` : `agent-hub@agent-hub is stale (${plugin.why}): run ${repair}`);
       // #1622: one row for the hub's own skills, in the Claude plugin and on every other installed host; a tree the hub will not touch is a warning.
       const skillsPresent = hubSkillsPresent(plugins);
@@ -191,11 +191,15 @@ export async function run(context: CommandContext) {
         const profiles = await autonomyHomeStatus(profileRegistry, homedir(), process.env, join(cliDir, "..", ".."), (argv, options) => {
           const result = spawnSync(argv[0]!, argv.slice(1), { encoding: "utf8", env: options.env, timeout: options.timeoutMs, maxBuffer: 1024 * 1024 });
           return { status: result.status ?? -1, stdout: result.stdout ?? "" };
-        });
+        }, { instruction: true, coordinator });
         for (const profile of profiles.homes) {
           const installed = profile.hook.state === "installed";
-          checks.push({ name: `Claude profile hook: ${profile.home.path}`, section: "Hub", level: installed ? "ok" : "warn",
-            detail: installed ? profile.hook.reason : `${profile.hook.reason.replace("run ahub setup", () => `run ${repair}`)} Run CLAUDE_CONFIG_DIR=${shellQuote(profile.home.path)} ${repair}.` });
+          const scoped = `CLAUDE_CONFIG_DIR=${shellQuote(profile.home.path)} ${repair}`;
+          const reason = profile.hook.reason.replace("run ahub setup", () => `run ${scoped}`);
+          // A legacy guard still counts as installed. Surface its instruction failure separately.
+          if (profile.hook.outdated && !installed) checks.push({ name: `Claude instruction hooks: ${profile.home.path}`, section: "Hub", level: "warn", detail: reason });
+          checks.push({ name: `Claude profile hook: ${profile.home.path}`, section: "Hub", level: installed || profile.hook.outdated ? "ok" : "warn",
+            detail: installed || reason.includes(scoped) ? reason : `${reason} Run ${scoped}.` });
         }
         if (!profiles.complete) checks.push({ name: "Claude profile discovery", section: "Hub", level: "unknown",
           detail: profiles.notices.join("; ") || "Claude profile discovery is incomplete; inspect the registered projects and selected homes before setup." });
