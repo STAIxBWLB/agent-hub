@@ -8895,12 +8895,12 @@ export class Tasks {
     return n;
   }
 
-  reconcileMemoryInBatches({ signal }: { signal: AbortSignal }): Promise<number> {
-    return reconcileMemoryBatches(this.memoryRepairs(), signal);
+  reconcileMemoryInBatches({ signal, onBacklog }: { signal: AbortSignal; onBacklog?: () => void }): Promise<number> {
+    return reconcileMemoryBatches(this.memoryRepairs(onBacklog), signal);
   }
 
-  private memoryRepairs() {
-    return memoryRepairs(this.d, (task, store) => this.reconcileMemoryTask(task, store));
+  private memoryRepairs(onBacklog?: () => void) {
+    return memoryRepairs(this.d, (task, store) => this.reconcileMemoryTask(task, store), onBacklog);
   }
 
   private reconcileMemoryTask(task: Task, store: MemoryStore): boolean {

@@ -4016,6 +4016,8 @@ long-term tasks with leases (decision 9's amendment), claude-mem import and mode
 
 After ready, startup recovery (#2584) yields before reading outstanding task keys and after four steps or 8 ms,
 whichever comes first. A step reads one page or processes one key. A synchronous store call can take longer.
+The in-process start call preserves immediate readback for one interrupted approval. When the first page
+indicates multiple keys or another page, the caller can return without waiting for the backlog.
 The hub checks the current task's approval, incarnation, privacy and settlement immediately before repair.
 Goal notices read the goal ledger and leases cover work in progress, so both can run while approved tasks
 are being repaired. Sync timers and the first sync wait until this pass ends. Shutdown cancels the remaining

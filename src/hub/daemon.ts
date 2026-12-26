@@ -8173,7 +8173,7 @@ export async function startDaemon(opts: DaemonOptions) {
   }
   startupCleanup.push(stopConfigWatch);
   startupTimings.mark("post_ready_watch");
-  reconciliation.start(tasks);
+  const firstPage = reconciliation.start(tasks);
   startupTimings.mark("post_ready_reconcile");
   if (memoryStore) {
     // #258: which long-term tasks are open, and who holds them, after this machine's last sync.
@@ -8217,7 +8217,9 @@ export async function startDaemon(opts: DaemonOptions) {
   // #515b: the loopback ports of the two egress proxies, for a host-only test that connects to the proxy this daemon actually started. Ports only: no list, no authority.
   startupTimings.mark("post_ready");
   log(startupTimings.finish());
-  return { bus, token, port: server.port as number, egressPorts: () => ({ bash: egress?.port, web: webEgress?.port }), bandEvaluations: () => bandEvaluations, sdlcFileReads: () => sdlcFileReads, stop, stopped: new Promise<void>((r) => (stopRuntime.onStop = r)) };
+  const daemon = { bus, token, port: server.port as number, egressPorts: () => ({ bash: egress?.port, web: webEgress?.port }), bandEvaluations: () => bandEvaluations, sdlcFileReads: () => sdlcFileReads, stop, stopped: new Promise<void>((r) => (stopRuntime.onStop = r)) };
+  if (memoryStore) await firstPage;
+  return daemon;
   } finally {
     if (!ready) for (const cleanup of startupCleanup.reverse()) { try { await cleanup(); } catch { /* preserve startup error */ } }
   }

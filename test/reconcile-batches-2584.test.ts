@@ -103,6 +103,7 @@ test("#2584 a slow startup pass answers hello and status, stops at shutdown and 
     return daemon;
   }
   const daemon = await start();
+  expect(seen.length).toBeLessThan(keys.length);
   await began;
   const client = await ControlClient.connect(stateDir, { role: "console" });
   try { expect(await client.request({ t: "status" })).toMatchObject({ t: "status" }); }

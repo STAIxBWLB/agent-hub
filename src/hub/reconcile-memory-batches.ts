@@ -9,6 +9,7 @@ const BATCH_MS = 8;
 export function* memoryRepairs(
   deps: Pick<TasksDeps, "store" | "board" | "memoryCheck">,
   repair: (task: Task, store: MemoryStore) => boolean,
+  onBacklog?: () => void,
 ): Generator<boolean> {
   const st = deps.store;
   if (!st) return;
@@ -19,6 +20,7 @@ export function* memoryRepairs(
     try { page = st.store.unsettledTaskKeys?.(st.project, { after }); }
     catch { /* Fall back to the point predicates if the index cannot refresh. */ }
     const keys = page?.keys ?? deps.board.list("approved").map(task => taskKey(st.project, task));
+    if (after === undefined && (keys.length > 1 || page?.next !== undefined)) onBacklog?.();
     yield false; // Count a slow lookup or empty page against this batch too.
     for (const key of keys) {
       const id = /#(\d+)@\d+$/.exec(key)?.[1];
@@ -57,14 +59,18 @@ export function startupReconciliation(
   let pending: Promise<void>;
   const message = (error: unknown) => error instanceof Error ? error.message : "unknown error";
   return {
-    start(tasks: { reconcileMemoryInBatches(opts: { signal: AbortSignal }): Promise<number> }) {
-      pending = tasks.reconcileMemoryInBatches({ signal }).then(settled => {
+    start(tasks: { reconcileMemoryInBatches(opts: { signal: AbortSignal; onBacklog: () => void }): Promise<number> }) {
+      // In-process callers can still observe one interrupted approval and its log on return (#352).
+      // Release them at discovery if there is more work. Sync always waits for the entire pass.
+      const backlog = Promise.withResolvers<void>();
+      pending = tasks.reconcileMemoryInBatches({ signal, onBacklog: backlog.resolve }).then(settled => {
         if (settled) log(`hub memory: settled ${settled} approved task${settled === 1 ? "" : "s"} a stop had left unsettled`);
       }).catch(error => log(`hub memory reconciliation failed: ${message(error)}`)).then(() => {
         if (signal.aborted) return;
         ready = true;
         memory.rescheduleMemorySync(true);
       }).catch(error => log(`hub memory sync scheduling failed: ${message(error)}`));
+      return Promise.race([pending, backlog.promise]);
     },
     stop() { controller.abort(); },
     reschedule(first: boolean) { if (ready && !signal.aborted) memory.rescheduleMemorySync(first); },
