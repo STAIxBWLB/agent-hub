@@ -2,14 +2,14 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendPacketEvent, gateReport, readLedger, buildPacket, packetSettings, recordReview, resolveFinding } from "@staix/agent-review/core";
+import { appendPacketEvent, gateReport, readLedger, buildPacket, packetSettings, resolveFinding } from "@staix/agent-review/core";
 import { arevGateCause, carriedBlockingIds } from "../src/hub/arev-carried.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { DEFAULT_TASK_SWEEP } from "../src/hub/task-sweep.ts";
-import { reviewGit } from "./helpers/review-fixture.ts";
+import { legacyReviewWriter, reviewGit } from "./helpers/review-fixture.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
@@ -45,7 +45,7 @@ function fixture(linked = false) {
     const packet = buildPacket(dir, { kind: "range", base, head: sha, pr: 7 });
     appendPacketEvent(dir, packet, packetSettings(dir, packet));
     const units = packet.packet.units.map(unit => unit.path);
-    recordReview(dir, {
+    legacyReviewWriter().recordReview(dir, {
       v: 1, packet: { id: packet.packet.id, subject: { head: sha, pr: 7 } },
       reviewer: { id: "kimi", modelFamily: "kimi", model: "test", started: "self", sameFamilyFallback: false, implementer: "codex" },
       coverage: { reviewed: units, skipped: [] }, findings,

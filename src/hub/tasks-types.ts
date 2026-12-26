@@ -176,6 +176,8 @@ export interface TasksDeps {
   candidateScreen?: MemoryScreen;
   /** Authenticated live turn context, not a model-supplied flag. */
   privateTurn?: (peer: PeerId) => boolean;
+  /** Live launcher proof for stop guidance. The decision call still binds its own socket. */
+  reviewSessionAttested?: (peer: PeerId) => boolean;
   /** Host-only observer provenance, separate from task/turn authority. Sample before any operation await. */
   observerExcludedTurn?: (peer: PeerId) => boolean;
   /** #223 R4: the hub's reading of a verdict's context (`fresh` only for a reviewer session started for this review). */
