@@ -248,3 +248,17 @@ test("#2466 T3 the failed publisher reports failure and adds only the missing tr
       "api repos/example/repo/git/ref/heads/main --jq .object.sha", "issue edit 888 --body-file report.md --add-label agent-compat"]);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }, 20_000);
+
+test("#2466 single selection withholds the watch token and disables control on the receipt step", () => {
+  const watch = workflow.jobs.watch!, harness = workflow.jobs.harness!;
+  const compare = watch.steps.find(step => step.run?.includes("scripts/agent-compat-watch.ts"));
+  const receipt = harness.steps.find(step => step.run?.includes("scripts/compat-receipt.ts"));
+  expect(watch.outputs?.single).toBe("${{ steps.selection.outputs.single }}");
+  expect(compare?.env).toEqual({
+    COMPAT_ID: "${{ inputs.id }}", COMPAT_VERSION: "${{ inputs.version }}",
+    GITHUB_TOKEN: "${{ steps.selection.outputs.single == 'false' && github.token || '' }}",
+  });
+  expect(receipt?.env?.COMPAT_CONTROL).toBe("${{ needs.watch.outputs.single == 'false' }}");
+  expect(receipt?.env?.COMPAT_ID).toBe("${{ matrix.id }}");
+  expect(receipt?.env?.COMPAT_VERSION).toBe("${{ matrix.version }}");
+});

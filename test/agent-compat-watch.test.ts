@@ -1,7 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as policy from "../src/adapters/compat.ts";
 import { COMPAT, type CompatId } from "../src/adapters/compat.ts";
 import { managed } from "../scripts/compat-publish-run.ts";
 import { harnessMatrix, latestVersion, runWatchCli, SOURCES, watch, type AheadCandidate } from "../scripts/agent-compat-watch.ts";
@@ -151,4 +152,16 @@ test("#2466 T3 dispatch refuses partial pairs and shell input before watching an
   expect(await dispatch("pi", "1.11.0")).toBe(0);
   expect(reads).toBe(0);
   expect(JSON.parse(readFileSync(file, "utf8")).matrix.include).toEqual([expect.objectContaining({ id: "pi", version: "1.11.0" })]);
+});
+
+test("#2466 single receipt checks the known id at selection and again at matrix construction", async () => {
+  const root = mkdtempSync(join(tmpdir(), "watch-policy-")); roots.push(root);
+  const known = spyOn(policy, "isCompatId");
+  try {
+    const file = join(root, "result");
+    const version = COMPAT.pi.verified.at(-1)!;
+    expect(await runWatchCli(["--output", file], async () => { throw Error("unexpected lookup"); }, { id: "pi", version })).toBe(0);
+    expect(known.mock.calls.filter(([id]) => id === "pi")).toHaveLength(2);
+    expect(JSON.parse(readFileSync(file, "utf8")).ahead).toEqual([{ id: "pi", version }]);
+  } finally { known.mockRestore(); }
 });

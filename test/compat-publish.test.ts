@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CompatPublishInputError, planCompatPublish, type CompatPublishInput, type CompatPullRequest, type PublishManifestEntry } from "../scripts/compat-publish.ts";
+import { CompatPublishInputError, dispatchCandidate, newestControl, planCompatPublish, type CompatPublishInput, type CompatPullRequest, type PublishManifestEntry } from "../scripts/compat-publish.ts";
 
 const integrity = `sha512-${Buffer.alloc(64).toString("base64")}`;
 function fixture(id = "pi", version = "1.10.0") {
@@ -180,4 +180,29 @@ test("#2466 T3 a control cannot authorize a failed proof or be attached to a pas
     const failed = { ...raw, eligible: true, outcome: "fail", legs: raw.legs.map(leg => ({ ...leg, status: "fail", cause: "proof-failed" })) };
     expect(planCompatPublish({ ...f.input, artifacts: [failed] }).actions).toEqual([expect.objectContaining({ kind: "update-drift", cause: "proof-failed", control })]);
   }
+});
+
+test("#2466 an unsuccessful installation or an unrelated leg failure cannot carry a control", () => {
+  const { input, summary } = fixture();
+  const failed = { ...summary, outcome: "fail", legs: summary.legs.map(leg => ({ ...leg, status: "fail", cause: "proof-failed" })) };
+  const noInstall = { ...failed, artifact: null, integrity: null, installation: { ...summary.installation, status: "fail", cause: "timeout" } };
+  const unrelated = { ...failed, legs: failed.legs.map(leg => ({ ...leg, cause: "cleanup" })) };
+  for (const row of [noInstall, unrelated]) {
+    const plan = (artifact: unknown) => planCompatPublish({ ...input, artifacts: [artifact] }).actions[0];
+    expect(plan(row)).not.toMatchObject({ cause: "malformed-artifact" });
+    expect(plan({ ...row, control: "both" })).toMatchObject({ kind: "update-drift", cause: "malformed-artifact" });
+  }
+});
+
+test("#2466 dispatch validates the id even if a manifest owns a malformed key or inherits a valid one", () => {
+  const entry = { runnerOS: ["linux"] };
+  expect(() => dispatchCandidate("pi;bad", "1.2.3", { "pi;bad": entry })).toThrow("manifest");
+  expect(() => dispatchCandidate("pi", "1.2.3", Object.create({ pi: entry }))).toThrow("manifest");
+  expect(() => dispatchCandidate("pi", "1.2.3", { pi: { runnerOS: ["windows"] } })).toThrow("supported runner");
+  expect(dispatchCandidate("pi", "1.2.3", { pi: entry })).toEqual({ id: "pi", version: "1.2.3" });
+});
+
+test("#2466 the control is the newest exact version regardless of list order", () => {
+  expect(newestControl(["1.9.0", "1.10.0", "1.10.0-rc.2", "1.8.0", "2.x"])).toBe("1.10.0");
+  expect(newestControl(["v1.2.3", "2.x"])).toBeUndefined();
 });
