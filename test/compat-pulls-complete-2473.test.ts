@@ -19,13 +19,15 @@ test("an id whose latest merged PR lies past many other bot PRs is still forward
   expect(state.open.map(row => [row.id, row.version, row.state])).toEqual([["pi", "1.0.150", "merged"], ["qwen", "3.0.0", "merged"]]);
 });
 
-test("63 and 64 unrelated merged PRs before the relevant one change nothing: the reader keeps every forwarded row", () => {
+test("63 and 64 other forwarded rows: the reader keeps all of them at the boundary and reports unknown one past it", () => {
   const manifest = { pi: {}, qwen: {} } as never;
-  for (const unrelated of [63, 64]) {
-    const rows = [...Array.from({ length: unrelated }, () => undefined), { number: 900, id: "qwen", version: "3.0.0", branch: "compat/qwen-3.0.0", state: "merged" }]
-      .filter(Boolean);
-    expect(readOpenPulls({ openPulls: rows }, manifest).map(row => row.number)).toEqual([900]);
-  }
+  const pi = (count: number) => Array.from({ length: count }, (_, i) => ({ number: 100 + i, id: "pi", version: `1.0.${i}`, branch: `compat/pi-1.0.${i}`, state: "open" }));
+  const qwen = { number: 900, id: "qwen", version: "3.0.0", branch: "compat/qwen-3.0.0", state: "merged" };
+  expect(readOpenPulls({ openPulls: [...pi(63), qwen] }, manifest)).toHaveLength(64);
+  expect(readOpenPulls({ openPulls: [...pi(63), qwen] }, manifest).at(-1)!.number).toBe(900);
+  expect(pullsUnknown({ openPulls: [...pi(63), qwen] })).toBe(false);
+  expect(pullsUnknown({ openPulls: [...pi(64), qwen] })).toBe(true);
+  expect(readOpenPulls({ openPulls: [...pi(64), qwen] }, manifest)).toEqual([]);
 });
 
 test("a history past the read bound is unknown: nothing is forwarded and preparation is told so", async () => {

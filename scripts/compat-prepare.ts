@@ -34,6 +34,8 @@ export interface PreparedCompatArtifact {
   bundles: { id: string; version: string; directory: string; descriptorSha256: string; descriptorSize: number; ids?: string[] }[];
   /** #2473 E1: the id to upstream map the plan grouped by, present only when grouping was on. The publisher recomputes the plan from it. */
   upstreams?: Record<string, string>;
+  /** #2473 E1: the watcher could not read the pull inventory in full, so nothing was planned against pull requests and no bundle was made. The publisher then withholds its pull-request writes and still updates the tracker. */
+  pullsUnknown?: true;
 }
 export class CompatPrepareError extends Error {
   readonly cause: "input" | "build" | "timeout" | "restore" | "output";
@@ -233,7 +235,7 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
   if (!canonical.rejectedBatch && JSON.stringify(plan) !== JSON.stringify(originalPlan)) throw new CompatPrepareError("input");
   const originals = new Map([SOURCE, ...ASSETS].map(file => [file, read(join(root, file), ASSET_CAP)]));
   const source = originals.get(SOURCE)!.bytes.toString("utf8"), result: PreparedCompatArtifact = { schemaVersion: 1, sourceBaseSha: input.sourceBaseSha,
-    dryRun: !!input.dryRun, watch: observed, ...canonical, plan, projections: plan.actions, bundles: [], ...(ports.upstreams ? { upstreams: ports.upstreams } : {}) };
+    dryRun: !!input.dryRun, watch: observed, ...canonical, plan, projections: plan.actions, bundles: [], ...(ports.upstreams ? { upstreams: ports.upstreams } : {}), ...(pullsUnknown(watchData) ? { pullsUnknown: true as const } : {}) };
   if (input.retry === true) reconcileRetry(result, source, manifest, ports, open);
   const parent = dirname(out); ownedDirectory(parent); mkdirSync(out, { mode: 0o700 });
   const home = mkdtempSync(join(tmpdir(), "ahub-compat-prepare-")), controller = new AbortController(), deadline = performance.now() + TOTAL_MS;

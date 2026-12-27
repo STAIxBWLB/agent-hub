@@ -1,0 +1,112 @@
+import { expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { publisherState } from "../scripts/agent-compat-watch.ts";
+import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
+import { runCompatPublisher } from "../scripts/compat-publish-run.ts";
+import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
+import { FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
+
+// #2473 E1: the REAL output of the preparer (watch.json in, index.json and bundles out) goes into the publisher against an in-memory GitHub. Nothing is hand-built.
+const IDS = ["pi", "qwen"], UP = { pi: "npm:@vendor/cli", qwen: "npm:@vendor/cli" }, NOTICE = "plugins/agent-hub/ROLE-NOTICE.md", DATE = "2026-11-07";
+const integrity = `sha512-${Buffer.alloc(64).toString("base64")}`;
+function world() {
+  const root = mkdtempSync(join(tmpdir(), "ahub-prep-pub-")); chmodSync(root, 0o700);
+  const api = new FakeGithub(), source = readFileSync(new URL("../src/adapters/compat.ts", import.meta.url), "utf8");
+  const entry: PublishManifestEntry = { receipt: "docs/verification/2026-11-07-fixture.md", runnerOS: ["macos"], nativePlatform: "macos-arm64", autoAdmit: true,
+    install: { method: "npm-exact" }, legs: [{ id: "identity", category: "macos-runner", runnerOS: ["macos"], requiredForAdmission: true }] };
+  const manifestText = JSON.stringify({ schemaVersion: 1, entries: { pi: entry, qwen: entry } });
+  const files: Record<string, string> = { [SOURCE]: source, [SERVER]: "// original bundle\n", [PLUGIN]: JSON.stringify({ name: "agent-hub", version: "0.34.1" }), [NOTICE]: "notice\n",
+    "package.json": JSON.stringify({ version: "0.34.1" }), "scripts/compat-receipts/manifest.json": manifestText };
+  api.addCommit(BASE, files); api.refs.set("main", BASE);
+  const put = (file: string, text: string) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text, { mode: 0o644 }); };
+  for (const [file, text] of Object.entries(files)) put(file, text);
+  put(".bun-version", "1.4.2\n");
+  const summary = (id: string, version: string, pass: boolean) => ({ schemaVersion: 1, id, version, procedureReceipt: entry.receipt, runnerOS: "macos", architecture: "arm64", generatedAt: `${DATE}T00:00:00.000Z`,
+    bounds: { totalMs: 100, legMs: 50, cleanupMs: 10, outputMs: 10 }, elapsedMs: 1, ownedStopConfirmed: true, processCleanup: "unproven", processCleanupReason: "",
+    containment: "disposable-runner-lifetime", autoAdmit: true, eligible: false, outcome: pass ? "pass" : "fail", artifact: { method: "npm-exact", integrity }, integrity,
+    installation: { status: "pass", cause: "ok", reason: "", nextStep: "" }, legs: [{ id: "identity", category: "macos-runner", requiredForAdmission: true, status: pass ? "pass" : "fail", cause: pass ? "ok" : "proof-failed", reason: "", nextStep: "" }] });
+  let round = 0;
+  /** Prepares like the workflow does: the watcher's state for the live PRs, written to watch.json, then the real preparer; returns the prepared directory. */
+  async function prepare(version: string, failing: string[] = [], extra: Record<string, unknown> = {}, useLiveState = true) {
+    round++; const dir = join(root, `round-${round}`), summaries = join(dir, "receipts"), out = join(dir, "prepared"), watchFile = join(dir, "watch.json");
+    mkdirSync(summaries, { recursive: true });
+    const ahead = IDS.map(id => ({ id, version }));
+    const state = useLiveState ? await publisherState(REPO, async (url: string) => ({ json: async () => /[?&]page=1\b/.test(url) ? api.pulls.filter(p => /state=open/.test(url) ? p.state === "open" : p.state !== "open") : [] })) : undefined;
+    writeFileSync(watchFile, JSON.stringify({ schemaVersion: 1, code: 3, report: "Published agent CLI versions ahead of their verified set (`src/adapters/compat.ts`).\n", ahead, verified: [], matrix: { include: [] },
+      ...(state?.open.length ? { openPulls: state.open } : {}), ...(state && !state.complete ? { openPullsUnknown: true } : {}), ...extra }));
+    for (const id of IDS) { const d = join(summaries, `compat-receipt-${id}-${version}`); mkdirSync(d); writeFileSync(join(d, "summary.json"), JSON.stringify(summary(id, version, !failing.includes(id)))); }
+    const build = async (_: CompatBuildContext) => { writeFileSync(join(root, SERVER), "// fake build\n"); writeFileSync(join(root, PLUGIN), JSON.stringify({ name: "agent-hub", version: "0.34.1" })); writeFileSync(join(root, NOTICE), "generated\n"); };
+    const prepared = await prepareCompatArtifacts({ root, out, watchFile, summariesDir: summaries, sourceBaseSha: BASE, date: DATE }, { head: () => BASE, build, upstreams: UP });
+    return { prepared, input: { preparedDir: out, repository: REPO, sourceBaseSha: BASE, dryRun: false } };
+  }
+  const open = () => api.pulls.filter(p => p.state === "open").map(p => p.head.ref);
+  return { api, prepare, open, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+test("a full group: the real preparer output publishes one PR for both ids", async () => {
+  const w = world(); try {
+    const p = await w.prepare("99.0.0");
+    expect(p.prepared.bundles.map(row => row.directory)).toEqual(["pi+qwen-99.0.0"]);
+    const result = await runCompatPublisher(p.input, w.api);
+    expect(result.pullRequests.map(row => row.id)).toEqual(["pi", "qwen"]);
+    expect(w.open()).toEqual(["compat/pi+qwen-99.0.0"]);
+  } finally { w.cleanup(); }
+});
+
+test("a reduced group: a live PR already covers pi, so preparation bundles qwen alone and the publisher uses it", async () => {
+  const w = world(); try {
+    await runCompatPublisher((await w.prepare("100.0.0", ["qwen"])).input, w.api);
+    expect(w.open()).toEqual(["compat/pi-100.0.0"]);
+    const p = await w.prepare("99.0.0");
+    expect(p.prepared.bundles.map(row => row.directory)).toEqual(["qwen-99.0.0"]);
+    const result = await runCompatPublisher(p.input, w.api);
+    expect(result.pullRequests.map(row => row.id)).toEqual(["qwen"]);
+    expect(result.refused).toBeUndefined();
+    expect(w.open().sort()).toEqual(["compat/pi-100.0.0", "compat/qwen-99.0.0"]);
+  } finally { w.cleanup(); }
+});
+
+test("an unknown pull inventory: no bundle is made, the PR writes are withheld with the reason, and the tracker is still updated", async () => {
+  const w = world(); try {
+    const p = await w.prepare("99.0.0", ["pi"], { openPullsUnknown: true }, false);
+    expect(p.prepared.bundles).toEqual([]); expect(p.prepared.pullsUnknown).toBe(true);
+    const result = await runCompatPublisher(p.input, w.api);
+    expect(result.withheld).toBe("pull-inventory-unknown");
+    expect(result.pullRequests).toEqual([]); expect(w.open()).toEqual([]);
+    expect(w.api.writes.some(row => /\/git\/|\/pulls/.test(row.route))).toBe(false);
+    expect(w.api.issues.map(issue => issue.body).join("\n")).toContain("pi");
+  } finally { w.cleanup(); }
+});
+
+test("a live plan that wants a member set preparation did not bundle refuses that one write with its reason and still updates the tracker", async () => {
+  const w = world(); try {
+    await runCompatPublisher((await w.prepare("100.0.0", ["qwen"])).input, w.api);
+    // Preparation did not see the live PR (it planned the full group); the live plan wants qwen alone.
+    const moved = await w.prepare("99.0.0", [], {}, false);
+    expect(moved.prepared.bundles.map(row => row.directory)).toEqual(["pi+qwen-99.0.0"]);
+    const live = await runCompatPublisher(moved.input, w.api);
+    expect(live.refused).toEqual([{ ids: ["qwen"], version: "99.0.0", refusal: "bundle-plan" }]);
+    expect(live.pullRequests).toEqual([]);
+    expect(w.open()).toEqual(["compat/pi-100.0.0"]);
+    expect(w.api.issues.length).toBeGreaterThan(0);
+  } finally { w.cleanup(); }
+});
+
+test("a health read that times out or reaches its page limit leaves the plan and the bundle unchanged", async () => {
+  const w = world(); try {
+    await runCompatPublisher((await w.prepare("100.0.0", ["qwen"])).input, w.api);
+    const pulls = w.api.pulls.map(p => structuredClone(p));
+    const fetchWith = (all: (page: number) => unknown) => async (url: string) => ({ json: async () => {
+      const page = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? 1);
+      if (/state=all/.test(url)) return all(page);
+      return page === 1 ? pulls.filter(p => /state=open/.test(url) ? p.state === "open" : p.state !== "open") : [];
+    } });
+    const timedOut = await publisherState(REPO, async (url: string) => { if (/state=all/.test(url)) throw new Error("timeout"); return fetchWith(() => [])(url); });
+    const limited = await publisherState(REPO, fetchWith(() => Array.from({ length: 100 }, (_, i) => ({ number: 5000 + i, user: { login: "someone" }, head: { ref: `feature/${i}` } }))));
+    const normal = await publisherState(REPO, fetchWith(() => pulls));
+    for (const state of [timedOut, limited]) { expect(state.health.unknown).toBe(true); expect(state.complete).toBe(true); expect(state.open).toEqual(normal.open); }
+    expect(normal.health.unknown).toBeUndefined();
+  } finally { w.cleanup(); }
+});

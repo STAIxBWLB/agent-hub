@@ -302,7 +302,9 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
     const same = touching.filter(p => p.version === old.version && releaseOf(p.members, p.version).some(key => oldKeys.includes(key)));
     const newer = touching.filter(p => compare(old.version, p.version) < 0 && p.members.some(id => oldMembers.includes(id)));
     const covered = new Set(newer.flatMap(p => p.members));
-    const replacements = same.length ? same : newer.length && oldMembers.every((id: string) => covered.has(id)) ? newer : [];
+    // A member already merged at a newer version is covered too: no planned PR carries it, and the old PR must still close once the rest is replaced.
+    const mergedNewer = (id: string) => input.existingPullRequests.some(pr => pr.state === "merged" && (pr.ids ?? [pr.id]).includes(id) && compare(pr.version, old.version) > 0);
+    const replacements = same.length ? same : newer.length && oldMembers.every((id: string) => covered.has(id) || mergedNewer(id)) ? newer : [];
     if (!replacements.length) continue;
     const last = Math.max(...replacements.map(p => p.at)), branches = [...new Set(replacements.map(p => p.branch))];
     const first = [...replacements].sort((a, b) => compare(a.version, b.version) || (a.branch < b.branch ? -1 : 1))[0]!;

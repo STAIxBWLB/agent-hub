@@ -4855,6 +4855,14 @@ updates append without force, and verification PRs are never auto-merged. A newe
 same-ID PR supersedes an older one only after the replacement and its check
 dispatch succeed.
 
+The watch job writes the open and newest merged bot PRs it read (`openPulls` in `watch.json`) so preparation plans against what publication will plan against. The
+pull inventory and the last-publish health are separate reads: an incomplete health
+read only shows as unknown health. If the inventory itself cannot be read in full,
+preparation records `pullsUnknown`, makes no bundle, and the publisher withholds every
+pull-request write with the reason `pull-inventory-unknown` while still updating #888.
+If the live plan wants a member set that was not bundled, that one write is refused
+with `bundle-plan` and the rest of the run, tracker included, still runs.
+
 If main advances before the first write, the workflow prepares a new bundle from
 the latest main and the same watch and receipt artifacts. It retries at most
 twice. Each retry validates the original batch before skipping exact versions

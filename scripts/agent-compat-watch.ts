@@ -79,20 +79,28 @@ function blockedOwner(repo: string, row: any): PublisherHealth["blocking"][numbe
   return { number, branch, id, version };
 }
 export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<PublisherHealth> {
-  return (await publisherState(repo, fetchImpl, token)).health;
+  return (await publisherState(repo, fetchImpl, token, false)).health;
 }
 /** #2473 E1: the health plus the open bot compat PRs by branch, so preparation can plan against them. Data only, never verified here: the publisher verifies ownership. */
-export async function publisherState(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<{ health: PublisherHealth; open: OpenCompatPull[]; complete: boolean }> {
+export async function publisherState(repo: string, fetchImpl: FetchLike = fetch, token?: string, inventory = true): Promise<{ health: PublisherHealth; open: OpenCompatPull[]; complete: boolean }> {
+  const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
+  // Two separate reads with separate outcomes. The health read (the newest bot PR, within 25 pages) only ever decides the report's health line. The planning inventory (the open list and the closed history to the publisher's bound) decides what preparation plans against.
+  // An unreadable or incomplete health read is reported as unknown health and never touches the plan or a bundle.
+  const read = (state: "open" | "closed" | "all", stop: (rows: any[]) => boolean, pages?: number) => pullPages(repo, state, fetchImpl, headers, stop, pages).catch(() => undefined);
+  const open = await read("open", () => false), recent = await read("all", rows => rows.some(isBotCompat));
+  const history = open && inventory ? await read("closed", () => false, HISTORY_PAGES) : undefined;
+  let health: PublisherHealth = { blocking: [], unknown: true };
+  if (open && recent) {
+    try {
+      const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
+      health = { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking: open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row) };
+    } catch { health = { blocking: [], unknown: true }; }
+  }
+  if (!open || !history) return { health, open: [], complete: false };
   try {
-    const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
-    const open = await pullPages(repo, "open", fetchImpl, headers, () => false), recent = await pullPages(repo, "all", fetchImpl, headers, rows => rows.some(isBotCompat));
-    if (!open || !recent) return { health: { blocking: [], unknown: true }, open: [], complete: false };
-    const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
-    const blocking = open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row);
-    // Preparation must plan against the rows publication plans against: the publisher's own decision (ownedBotPull) over the open list and the complete closed history, read to the publisher's bound.
-    // Only the highest merged version of each member matters to planning (already-published), so the merged rows are reduced to those; every open row is kept. Past a bound, or when the history cannot be read, the result is incomplete and nothing is prepared.
-    const history = await pullPages(repo, "closed", fetchImpl, headers, () => false, HISTORY_PAGES).catch(() => undefined);
-    const seen = new Set<number>(), owned = [...open, ...(history ?? [])].flatMap((row: any): OpenCompatPull[] => {
+    // Preparation plans against the rows publication plans against: the publisher's own decision (ownedBotPull) over the open list and the complete closed history.
+    // Only the highest merged version of each member matters to planning (already-published), so the merged rows are reduced to those; every open row is kept. Past a bound the inventory is incomplete.
+    const seen = new Set<number>(), owned = [...open, ...history].flatMap((row: any): OpenCompatPull[] => {
       const pull = ownedBotPull(row, repo, Object.keys(SOURCES));
       if (!pull || seen.has(pull.number)) return [];
       seen.add(pull.number); return [pull];
@@ -100,8 +108,8 @@ export async function publisherState(repo: string, fetchImpl: FetchLike = fetch,
     const newest = new Map<string, OpenCompatPull>();
     for (const pull of owned) if (pull.state === "merged") for (const id of pull.ids ?? [pull.id]) { const held = newest.get(id); if (!held || compare(pull.version, held.version) > 0) newest.set(id, pull); }
     const keep = new Set([...newest.values()].map(pull => pull.number)), openPulls = owned.filter(pull => pull.state !== "merged" || keep.has(pull.number));
-    return { health: { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking }, open: openPulls, complete: !!history && openPulls.length <= MAX_FORWARDED_PULLS };
-  } catch { return { health: { blocking: [], unknown: true }, open: [], complete: false }; }
+    return { health, open: openPulls, complete: openPulls.length <= MAX_FORWARDED_PULLS };
+  } catch { return { health, open: [], complete: false }; }
 }
 export function renderPublisherHealth(health: PublisherHealth): string[] {
   if (health.unknown) return ["", "Publisher health: unknown (the pull request list could not be read, or the newest bot compat PR is past the 2,500-PR list bound)."];
