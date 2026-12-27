@@ -311,7 +311,7 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
     // accounts for nothing: the old PR stays open and the smaller same-release PR is not opened either, so one release never has two open PRs (AC1).
     let replacements: typeof planned = [];
     if (same.length) {
-      const inSame = new Set(same.flatMap(p => p.members)), explicit = (id: string) => actions.some(a => a.kind === "update-drift" && a.id === id && !placeholders.has(id));
+      const inSame = new Set(same.flatMap(p => p.members)), explicit = (id: string) => actions.some(a => a.kind === "update-drift" && a.id === id && a.version === old.version && !placeholders.has(id));
       const missing = oldMembers.filter((id: string) => !inSame.has(id) && !covered.has(id) && !mergedNewer(id) && !explicit(id));
       if (missing.length) {
         held.push({ number: old.number, version: old.version, branch: old.branch, members: [...missing].sort() });

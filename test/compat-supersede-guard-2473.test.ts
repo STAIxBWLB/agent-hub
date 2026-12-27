@@ -146,3 +146,15 @@ test("control: a member that explicitly failed at the same release still lets th
     expect(result.pullRequests.map(row => row.id)).toEqual(["qwen"]);
   } finally { w.cleanup(); }
 });
+
+test("a cause row for a member at a different release does not account for it: the old group stays open and the member is held", async () => {
+  const w = world(); try {
+    const ids = ["qwen", "qwen-capabilities"], group = "compat/qwen+qwen-capabilities-99.0.0";
+    await publish(w, "99.0.0", ids);
+    const result = await publish(w, "99.0.0", ids, ["qwen-capabilities"], [], { "qwen-capabilities": "100.0.0" });
+    expect(w.api.pulls[0]!.state).toBe("open");
+    expect(w.open()).toEqual([group]);
+    expect(w.open()).not.toContain("compat/qwen-99.0.0");
+    expect(result.held?.map(row => row.members)).toEqual([["qwen-capabilities"]]);
+  } finally { w.cleanup(); }
+});

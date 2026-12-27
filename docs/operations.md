@@ -4866,7 +4866,7 @@ An old PR is closed only after every replacement PR was published in this run an
 just before the note and close: it must still be open, bot-owned, on its planned branch and at the head
 the run published. If not, the old PR stays open with no note and the run reports it (`kept`). A
 same-release PR replaces an old group only when every omitted member is accounted for in this run (in a
-same-release PR, an explicit cause row such as failed, not run or policy, already published or covered by a
+same-release PR, an explicit cause row at that release such as failed, not run or policy, already published or covered by a
 newer open PR, or carried by a newer PR the run really publishes). A member absent from the watch, or whose
 newer PR is blocked by a hand-edited head, is not accounted for: the old PR stays open, the smaller
 same-release PR is not opened either, and the run reports the held release and member (`held`).
