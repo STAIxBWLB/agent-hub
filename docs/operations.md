@@ -2655,7 +2655,8 @@ source-only version preflight and conductor recovery remain on the npm
 recovery path.
 
 When a conductor recovery proof fails, read the cause in brackets (Refs #2531).
-For `managed-terminal`, check the terminal inventory in the preview.
+For `own-terminal`, the plan would close the conductor's own session. Ask the person to run it.
+For `managed-terminal`, check whether a legacy shared operation includes a terminal.
 For `descriptor-feature` or `source-feature`, check the running daemon version.
 For `target-feature`, check the selected package. For `source-refused`, the
 source supplied no recognized code. Do not infer the failed check from that
@@ -2675,8 +2676,9 @@ A stopped project's selection changes only after confirmation and the
 project stays stopped. For a package runtime matching the CLI version,
 `ahub restart` uses the same coordinator from a person's terminal.
 From 0.72.0, an agent shell can run exactly `ahub restart --dry-run` or
-`ahub restart --dry-run --json` through it. For any other form the compiled CLI
-prints the command for the person to run.
+`ahub restart --dry-run --json` through it. A configured conductor with
+project recovery support can also apply the restart as described below.
+Other agent forms get the command for the person to run.
 A recorded executable still requires the digest check above. If Bun or
 the matching package is missing, install Bun and use the npm command
 printed by the CLI. A standalone download has no Suite coordinator.
@@ -8469,8 +8471,8 @@ The selected project's configured conductor may run the commands below through i
 | task unassign <id> [--role owner\|reviewer] [--revision N] | The actual conductor is recorded; no replacement is routed and no native work is stopped |
 | backlog plan\|pull\|pull-ready\|split\|return\|undo | Existing planning, pin, release, dependency and capacity gates, with the conductor as the recorded actor. `pin` and `person` stay the person's because the board refuses every agent write of them (#2252) |
 | guidance probe register/start/show/receipts/cancel | Bounded private probe declaration and read-only sealed-receipt export through Tasks (#1226). Live start is off by default. The hub process may select one exact content ID with `AGENTHUB_LIVE_GUIDANCE_PROBE_ID`. Only the configured conductor's authenticated native session can start it. Delegated `--live-test` is refused. |
-| restart --yes | Only with a source-issued continuation proof for this project's own operation |
-| upgrade --yes --to <exact-version> | Only with proof for this project's supported exact-version upgrade; newer coordinator handoff is person-only |
+| restart --yes | One instructed project restart with source proof. The compiled CLI requires the matching Suite npm runtime. |
+| upgrade --yes --to <exact-version> | One instructed project upgrade with source proof. A newer verified coordinator checks the same peer again. |
 | recovery resume\|abort [<op-id>] | Only the initiating conductor's own restart/authorized-upgrade operation; the person keeps the normal recovery path |
 | doctor --orphans --kill | Selected project's positively identified hub-owned process only; no cross-project registrations or unsigned process files. Prints the stopped pids for a person; `--json` prints the hub's reply |
 | logs / export | Bounded daemon projections, with unsupported/private records withheld; logs -f ends when authority ends |
@@ -8516,7 +8518,12 @@ Orphan cleanup requires a missing selected root, signed process identity and the
 
 ### Conductor-bound restart and recovery continuation (task 535, #900)
 
-The configured conductor may start a restart with `ahub restart --yes` or an
+Ask the configured conductor directly in its own session for one operation on
+this project. Name the exact version for an upgrade. A hub message, a file
+or a peer cannot supply that instruction. The hub cannot verify conversation
+text. History identifies the conductor as the actor (Refs #2531).
+
+The configured conductor may request a restart with `ahub restart --yes` or an
 upgrade with `ahub upgrade --yes --to <exact-version>` only after the source hub
 issues a bounded, fixed-shape private continuation record for that exact operation. The record is
 separate from public recovery JSON and its `delegatedAudits` history. A
@@ -8537,8 +8544,10 @@ target; restart has no package stage. The source issues the private HMAC record
 after the target bytes and feature floor are verified, before publishing the
 public operation receipt, taking the lock or applying runtime holds. A source
 preflight refusal prevents staging; an unsupported staged target or failed
-proof prevents the public operation and its holds. A target requiring handoff
-to a newer coordinator remains person-only. At every effect boundary, the host
+proof prevents the public operation and its holds. The compiled CLI uses the
+matching Suite package for a restart. A newer target repeats admission in
+its own verified coordinator. Both ends need `conductor_project_lifecycle`.
+At every effect boundary, the host
 rechecks the same peer's live conductor role and roster membership, project
 authority, read-only status and current non-PII/privacy policy. Offline
 continuation uses only bounded current actor/privacy checks; unrelated public
@@ -8556,9 +8565,14 @@ Protected or restart-bound source config/routing edits that have not been
 accepted remain person-only. The replacement validates the captured inputs
 before adapter imports and uses the sealed source fallback for startup routing.
 
-Captured TUI terminal restoration remains person-only: a delayed native
-launcher cannot re-prove the conductor at its eventual spawn. Headless
-restoration uses the target-owned snapshot through a tools connection.
+Review the managed terminals in the preview. The conductor cannot close its
+own terminal. Other terminals follow the same busy checks, waits and resume
+rules as a person's run. The new hub checks the grant again when the console
+launcher starts and registers. If the launcher retains agent markers, exits
+or cannot be matched, inspect the blocker in `ahub recovery status`. Use
+the offered resume or abort command. An uncertain create stays pending.
+Do not open a second pane. Headless restoration uses the target-owned snapshot
+through a tools connection.
 
 An unmanaged reconnect-only Claude channel may reattach itself without a native launch. The source keeps a SHA-256 fingerprint of its observed session identity separate from restoration metadata (the raw unmanaged session id is omitted from the plan) and verifies the exact peer, kind and attachment against the live channel. This exception requires no terminal or restoration arguments, no managed launch proof, and an absent or confirmed-ended launcher; unknown launcher evidence refuses. Other peer identities still compare exactly.
 

@@ -2,6 +2,8 @@
 import { JcodeOptionMismatch, JcodeTuiRefusal, isJcodePeer } from "../../adapters/jcode.ts";
 import { jcodeMcpReady } from "../../cli/jcode-mcp.ts";
 import { terminalLaunchCandidate } from "../../cli/terminal-recovery.ts";
+import { conductorTerminalRestore } from "./recovery-messages.ts";
+import { recoveryDenial, RecoveryAuthorityError } from "../recovery-refusal.ts";
 import { USER } from "../envelope.ts";
 import { valueAt } from "../settings.ts";
 import type { Sock } from "../daemon.ts";
@@ -54,6 +56,11 @@ export function terminalLaunchMessage(scope: DaemonScope, m: ControlMessage): vo
   if (scope.stopping || scope.recoveryActive() && !(scope.recoveryPhase === "restored" && msg.operationId === scope.recoveryOperationId)) return void reply({ ok: false, error: "recovery is holding terminal launches" });
   const row = terminalLaunchCandidate(msg.launch, scope.opts.cwd, scope.opts.stateDir, scope.instanceId);
   if (!row || !scope.membershipAllowed(row.peer) || !scope.definitionOf(row.peer)?.session.launchRecord || scope.recoveryActive() && !scope.recoveryPeerAllowed(row.peer)) return void reply({ ok: false, error: "terminal launch identity unavailable" });
+  try {
+    const restore = conductorTerminalRestore(scope, msg.operationId, row.peer, c.peer);
+    if (restore && (row.env.CODEX_HOME !== restore.env.CODEX_HOME || row.env.CLAUDE_CONFIG_DIR !== restore.env.CLAUDE_CONFIG_DIR))
+      throw new RecoveryAuthorityError("restore-binding");
+  } catch (error) { return void reply(recoveryDenial(error)); }
   try { scope.terminalLaunches.register(row); return void reply({ ok: true }); }
   catch { return void reply({ ok: false, error: "terminal launch could not be registered; managed recovery is unavailable" }); }
 }
@@ -101,8 +108,14 @@ export function startMessage(scope: DaemonScope, m: ControlMessage): void {
   if (c.role !== "console") return void reply({ t: "started", ok: false, error: "start is a console command; use hub_peer_start with the conductor role" });
   if (scope.recoveryActive() && !(scope.recoveryPhase === "restored" && msg.operationId === scope.recoveryOperationId)) return void reply({ t: "started", ok: false, error: scope.startHeldByRecovery(msg.peer) });
   if (scope.recoveryActive() && !scope.recoveryPeerAllowed(String(msg.peer))) return void reply({ t: "started", ok: false, error: "peer is not part of the recovery roster" });
-  scope.startPeer(String(msg.peer), msg.args ?? {}, msg.args?.replaceSession === true ? scope.piReplacementAuthority : undefined)
-    .catch((e: Error) => ({ ok: false, error: e.message }))
+  let start: ReturnType<typeof scope.startPeer>;
+  try {
+    const restore = conductorTerminalRestore(scope, msg.operationId, String(msg.peer), c.peer);
+    start = restore
+      ? scope.startPeer(String(msg.peer), restore.args, undefined, restore.current).catch(error => recoveryDenial(error, "restore-peer"))
+      : scope.startPeer(String(msg.peer), msg.args ?? {}, msg.args?.replaceSession === true ? scope.piReplacementAuthority : undefined);
+  } catch (error) { return void reply({ t: "started", ...recoveryDenial(error) }); }
+  start.catch((e: Error) => ({ ok: false, error: e.message }))
     .then((r) => {
       if (!r.ok) scope.log(`start ${msg.peer} failed: ${r.error}`);
       else if (msg.args?.mode === "tui") {
