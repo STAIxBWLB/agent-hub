@@ -5192,7 +5192,19 @@ Through 2026-12-26, the default accepted window is 16–17. Protocol 15 or older
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.72.x, N-1 is 0.71.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.73.x, N-1 is 0.72.0,
+the latest published patch of 0.72.x. 0.73.x declares `@staix/agent-mem`
+`>=0.68.2 <1.0.0` and `@staix/agent-review` `>=0.37.0 <1.0.0`. 0.72.x declares
+`>=0.67.0 <1.0.0` and `>=0.25.0 <1.0.0`, and its fixture pins agent-mem 0.67.0.
+Both use protocol 17 with descriptor floor 16. The board gains one table,
+`review_decisions`, which 0.72.0 does not read, and the Claude bridge gains one
+MCP tool, `hub_review_decide`. The new daemon lets the configured conductor
+restart or upgrade its own project's hub on the person's instruction. 0.72.0
+refuses both after a rollback, and it refuses every settings change and
+configuration reload while `jcode_home_auto` is set. See the
+[upgrade notes](quickstart.md#upgrading-to-0730).
+
+For 0.72.x, N-1 is 0.71.0,
 the latest published patch of 0.71.x. Both declare `@staix/agent-mem`
 `>=0.67.0 <1.0.0` and the fixture pins 0.67.0. Both use protocol 17 with
 descriptor floor 16, the same board schema and the same MCP tool names. The new
