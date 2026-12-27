@@ -14,6 +14,7 @@ import { type HubConfig } from "./config.ts";
 import type { DaemonOptions } from "./daemon.ts";
 
 interface DaemonDriftRuntimeScope {
+  readonly controlWriteTelemetry?: import("./control-write-trace.ts").ControlWriteTelemetry;
   readonly board: Board;
   readonly bus: Bus;
   readonly config: HubConfig;
@@ -45,13 +46,15 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
     return executable ? configuredCommands(scope.config)[id]?.[0] !== executable : hubPinnedVerified(id, scope.config);
   });
   // The tick offers pending notices when the planner enters the bus audience.
-  const offerAgentDrift = () => noticeDrift(currentAgentDrift(), {
+  const observe = <T>(work: () => T): T => scope.controlWriteTelemetry
+    ? scope.controlWriteTelemetry.observe("drift-tick", () => !scope.stopping, work) : work();
+  const offerAgentDrift = () => observe(() => noticeDrift(currentAgentDrift(), {
     recorded: marker => scope.board.hasAgentDriftNotice(marker),
     record: marker => scope.board.recordAgentDriftNotice(marker), forget: marker => scope.board.forgetAgentDriftNotice(marker),
     planners: scope.plannerPeers, isRostered: peer => scope.bus.isRostered(peer),
     reachable: planners => scope.bus.audience(newEnvelope(HUB, "", { to: planners, kind: "task" })),
     publish: env => scope.bus.publish(env),
-  });
+  }));
   const sweepAgentDrift = async () => {
     const probe = scope.opts.agentDrift;
     if (!probe || agentDriftRunning || scope.stopping || scope.recoveryActive()) return;
@@ -59,9 +62,13 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
     agentDriftOwed = false;
     const generation = commandGeneration;
     try {
-      const commands = configuredCommands(scope.config);
-      const pinned = new Set(Object.keys(commands).filter(isCompatId).filter(id => hubPinnedVerified(id, scope.config)));
-      const rows = await (probe === true ? agentVersionsAsync(commands) : probe());
+      // Observe the probe separately so its async wait never encloses the later notice or card work.
+      const { pinned, pending } = observe(() => {
+        const commands = configuredCommands(scope.config);
+        const pinned = new Set(Object.keys(commands).filter(isCompatId).filter(id => hubPinnedVerified(id, scope.config)));
+        return { pinned, pending: probe === true ? agentVersionsAsync(commands) : probe() };
+      });
+      const rows = await pending;
       if (scope.stopping || generation !== commandGeneration) return;
       agentDrift = driftedAgents(rows);
       probedPins.clear();
@@ -70,10 +77,11 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
       // #2466 T5: one backlog card per upstream CLI beside the notice, from the same current rows and only through Tasks. A failure leaves the notice and the next sweep tries again.
       const logSyncFailure = (error: unknown) => scope.log(driftSyncLogLine(driftSyncCause(error, scope.bus)));
       try {
-        const result = await scope.tasks.syncAgentDriftCards(currentAgentDrift(), scope.plannerPeers().some(peer => scope.bus.isRostered(peer)), unsettledClis(rows));
+        const result = await observe(() => scope.tasks.syncAgentDriftCards(currentAgentDrift(),
+          scope.plannerPeers().some(peer => scope.bus.isRostered(peer)), unsettledClis(rows)));
         if (result.failure !== undefined) logSyncFailure(result.failure);   // a failed withdrawal, after the other cards were tried
       } catch (error) { logSyncFailure(error); }
-      scope.writeStatus();
+      observe(() => scope.writeStatus());
     } catch { scope.log("agent CLI drift sweep failed; run ahub agents"); } finally { agentDriftRunning = false; }
   };
   const resweepAgentDrift = (changedKeys: readonly string[]) => {

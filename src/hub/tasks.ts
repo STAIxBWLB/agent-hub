@@ -89,7 +89,7 @@ import { correctionInput, resolveVisibleMemory } from "./memory-candidates.ts";
 import { MEMORY_REVIEW_SCHEDULE_ID, memoryReviewCandidate, memoryReviewTask } from "./memory-review.ts";
 import type { MemoryScreen } from "./read-tools.ts";
 import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
-import { memoryRepairs, reconcileMemoryBatches } from "./reconcile-memory-batches.ts";
+import { memoryRepairs, reconcileMemoryBatches, type RecoveryOptions } from "./reconcile-memory-batches.ts";
 import { createMemorySyncPolicy } from "./memory-sync-policy.ts";
 import { createMemorySettlement, SWEEP_MAX, type MemorySettlement, type SettlementSnapshot } from "./memory-settlement.ts";
 import { profileClass, profileData, profileTaskLabel, projectProfile, type ProfileName, type ProfileSelection, type ProjectProfile } from "./profiles.ts";
@@ -8937,8 +8937,8 @@ export class Tasks {
     return n;
   }
 
-  reconcileMemoryInBatches({ signal, onBacklog }: { signal: AbortSignal; onBacklog?: () => void }): Promise<number> {
-    return reconcileMemoryBatches(this.memoryRepairs(onBacklog), signal);
+  reconcileMemoryInBatches({ signal, onBacklog, observe }: RecoveryOptions): Promise<number> {
+    return reconcileMemoryBatches(this.memoryRepairs(onBacklog), signal, observe);
   }
 
   private memoryRepairs(onBacklog?: () => void): Generator<boolean> {

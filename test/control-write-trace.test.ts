@@ -411,3 +411,22 @@ describe("control write telemetry: async span accounting (#1545)", () => {
     } finally { telemetry.stop(); }
   });
 });
+
+for (const phase of ["drift-tick", "memory-sync", "startup-recovery"] as const) {
+  test("#2287 names a blocked " + phase + " outside a control request without exposing private work", () => {
+    for (const visible of [true, false]) {
+      let clock = 0;
+      const lines: string[] = [];
+      const telemetry = new ControlWriteTelemetry({ emit: line => lines.push(line), now: () => clock });
+      telemetry.sample();
+      const result = telemetry.observe(phase, () => visible, () => { clock += 550; return "private fixture"; });
+      telemetry.sample();
+      telemetry.stop();
+      expect(result).toBe("private fixture");
+      expect(lines.join("")).not.toContain(result);
+      const row = lines.map(record).find(item => item.type === "control_write_loop_delay");
+      expect(row?.spans).toEqual(visible ? [{ kind: "background", phase, durationMs: 550 }] : []);
+      expect(row?.attribution).toBe(visible ? "sync_overlap_observed" : "unknown");
+    }
+  });
+}
