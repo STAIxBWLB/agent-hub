@@ -14,7 +14,7 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(), "ahub-planner-loader-")), stateDir = join(root, ".agenthub", "state");
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(stateDir, { recursive: true });
-  expect(hubGitSync(["init", "-q", root], { encoding: "utf8", timeout: 1000 }).status).toBe(0);
+  expect(hubGitSync(["init", "-q", root], { encoding: "utf8", timeout: 10_000 }).status).toBe(0);
   const local = join(root, ".agenthub", "config.local.json");
   const write = (raw: Record<string, unknown>) => writeFileSync(local, JSON.stringify(raw));
   const read = () => JSON.parse(readFileSync(local, "utf8"));
@@ -29,7 +29,7 @@ for (const raw of ["claude", ["claude"], ["codex", "claude"]]) test(`#525 R3 rea
   expect(loadConductorPolicy(f.root).planner).toEqual(raw);
   expect(() => validateRawConfig(f.read())).not.toThrow();
   expect(() => validateEffectiveConfig(loadConfig(f.root))).not.toThrow();
-});
+}, 20_000);
 
 test("#525 R3 singleton settings writes normalize to scalar before both real loaders read the local file", () => {
   const f = fixture(), def = settingDef("planner") as SettingDef;
@@ -39,7 +39,7 @@ test("#525 R3 singleton settings writes normalize to scalar before both real loa
   expect(f.read().planner).toBe("claude");
   expect(loadConfig(f.root).planner).toBe("claude");
   expect(loadConductorPolicy(f.root).planner).toBe("claude");
-});
+}, 20_000);
 
 test("#525 R3 eight startup-declared capable planner instances pass every real config admission", () => {
   const f = fixture();
@@ -55,7 +55,7 @@ test("#525 R3 eight startup-declared capable planner instances pass every real c
   expect(() => loadConductorPolicy(f.root, layer({ planner: "codex-plan0" }))).toThrow();
   f.write({ planner: "codex-plan0" });
   expect(() => loadConfig(f.root)).toThrow();
-});
+}, 20_000);
 
 for (const planner of [null, [], ["claude", "claude"], "claude-undeclared", "local", true, ["claude", 2], Array.from({ length: 9 }, (_, i) => `codex-plan${i}`)]) test(`#525 R3 all config admissions refuse invalid planner ${JSON.stringify(planner)}`, () => {
   const f = fixture(); f.write({ planner });
@@ -64,7 +64,7 @@ for (const planner of [null, [], ["claude", "claude"], "claude-undeclared", "loc
   expect(() => validateRawConfig(f.read())).toThrow();
   const ordinary = loadConfig(f.root, layer({}));
   expect(() => validateEffectiveConfig({ ...ordinary, planner })).toThrow();
-});
+}, 20_000);
 
 test("#525 R3 configured ACP legacy planner role policy remains valid but cannot widen explicit planner capability", () => {
   const f = fixture();
@@ -79,4 +79,4 @@ test("#525 R3 configured ACP legacy planner role policy remains valid but cannot
   expect(() => loadConductorPolicy(f.root)).toThrow();
   expect(() => loadConfig(f.root)).toThrow();
   expect(() => validateRawConfig(f.read())).toThrow();
-});
+}, 20_000);

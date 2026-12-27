@@ -1,6 +1,6 @@
 import { recoveryRefusal } from "./recovery-refusal.ts";
 import { resolve } from "node:path";
-import { conductorRecoveryBinding } from "../cli/conductor-recovery.ts";
+import { conductorRecoveryBinding, conductorTerminals } from "../cli/conductor-recovery.ts";
 import type { ConfigSourceTexts } from "./config-reload.ts";
 import { authorizeConductorRecovery, assertConductorRecovery, RecoveryAuthorityError } from "./recovery-authority.ts";
 import { captureRecoveryPolicy, readRecoveryPolicyInputs } from "./recovery-policy.ts";
@@ -239,6 +239,7 @@ interface StartupConfigSourceScope {
 
 export function startupConfigSources({ opts, projectId, sourcePackageDigest, loadConfig }: StartupConfigSourceScope) {
   let startupLayers: ReturnType<typeof readInstanceConfigLayers>;
+  let conductorRestore: { operationId: string; proof?: ReturnType<typeof authorizeConductorRecovery>; terminals: ReturnType<typeof conductorTerminals> } | undefined;
   let recoveryConfiguration: HubConfig | undefined, recoveryRouting: Routing | undefined, recoverySources: ConfigSourceTexts | undefined, recoveryDefaultRouting: string | undefined;
   const recoveryInitiator = process.env.AGENTHUB_RECOVERY_CONDUCTOR;
   if (recoveryInitiator !== undefined) {
@@ -256,6 +257,8 @@ export function startupConfigSources({ opts, projectId, sourcePackageDigest, loa
       if (expected.sourceInstanceId !== snapshot.sourceInstanceId || expected.targetRoot !== resolve(import.meta.dir, "../..") || expected.targetDigest !== sourcePackageDigest) throw new RecoveryAuthorityError("startup-binding");
       const proof = authorizeConductorRecovery(opts.stateDir, expected, () => { const value = captureRecoveryPolicy({ root: opts.cwd, id: projectId, stateDir: opts.stateDir }, recoveryInitiator, candidate, inputs); return value.policyDigest === expected.policyDigest && value.boardDigest === expected.boardDigest; });
       assertConductorRecovery(proof);
+      // Keep the issuer and sealed roster across env cleanup. Never infer either from the launch request.
+      conductorRestore = { operationId, proof, terminals: conductorTerminals(operation.plan, recoveryInitiator) };
       startupLayers = inputs.layers; recoveryConfiguration = candidate; recoveryRouting = inputs.routing; recoverySources = inputs.texts; recoveryDefaultRouting = inputs.routingFallback;
     } catch (error) { throw recoveryRefusal(error, "target-startup"); }
     delete process.env.AGENTHUB_RECOVERY_CONDUCTOR;
@@ -265,5 +268,5 @@ export function startupConfigSources({ opts, projectId, sourcePackageDigest, loa
     try { startupLayers = readInstanceConfigLayers(opts.cwd); }
     catch (error) { if (!opts.config) throw error; startupLayers = []; }
   } // Explicit embeddings may ignore unreadable file config; no code is loaded from it.
-  return { startupLayers, recoveryConfiguration, recoveryRouting, recoverySources, recoveryDefaultRouting };
+  return { startupLayers, recoveryConfiguration, recoveryRouting, recoverySources, recoveryDefaultRouting, conductorRestore };
 }

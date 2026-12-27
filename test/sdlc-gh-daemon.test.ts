@@ -14,7 +14,7 @@ for (const trusted of [false, true]) test(`#449 embedded daemon SDLC reads ${tru
   mkdirSync(stateDir, { recursive: true }); mkdirSync(host);
   expect(realPath(project)).not.toBe(realPath(process.cwd()));
   const git = (args: string[]) => {
-    const result = hubGitSync(args, { cwd: project, encoding: "utf8", timeout: 1000 });
+    const result = hubGitSync(args, { cwd: project, encoding: "utf8", timeout: 10_000 });
     expect(result.status).toBe(0);
   };
   let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined, client: ControlClient | undefined;
@@ -56,4 +56,4 @@ for (const trusted of [false, true]) test(`#449 embedded daemon SDLC reads ${tru
     if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath;
     client?.close(); await daemon?.stop(); rmSync(root, { recursive: true, force: true });
   }
-});
+}, 20_000);

@@ -5,7 +5,7 @@ Code, Codex, Kimi Code, Pi and a hub-owned local worker (plus Qwen Code, Jcode a
 Antigravity if you want them) share a message bus, a task board and a memory, each
 connected through its own native interface.
 
-Status: 0.72.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
+Status: 0.73.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
 project. Site: [agent-hub.staix.net](https://agent-hub.staix.net).
 
 Inspect bounded task and attempt metadata with `ahub lineage show`; admit external
@@ -229,6 +229,8 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   in process (short- and long-term tiers, a typed graph,
   git sync between machines). Agents get
   it as a recall preface, as briefs on a task, and through bounded search tools.
+  Captured tool events expire after 14 days by default, and new captures can delete
+  them from disk ([retention windows](docs/memory.md#hub-memory-integration)).
   Managed headless peers can save compact `amem:` records from final answers; the
   hub follows amem's `records` policy and removes record lines from shared replies
   ([details](docs/memory.md#agent-authored-records-1320)). A scheduled memory review,

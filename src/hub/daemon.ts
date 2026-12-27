@@ -592,7 +592,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const startupCleanup: (() => void | Promise<void>)[] = [];
   let ready = false;
   try {
-  const { startupLayers, recoveryConfiguration, recoveryRouting, recoverySources, recoveryDefaultRouting } = startupConfigSources({
+  const { startupLayers, recoveryConfiguration, recoveryRouting, recoverySources, recoveryDefaultRouting, conductorRestore } = startupConfigSources({
     opts, projectId, sourcePackageDigest, loadConfig,
   });
   const externalAdapterRefusals: import("../adapters/external-modules.ts").ExternalAdapterRefusalRecord[] = [];
@@ -3982,7 +3982,10 @@ export async function startDaemon(opts: DaemonOptions) {
     get recordOwners() { return recordOwners; },
     get recoveryActive() { return recoveryActive; },
     get recoveryPhase() { return recoveryPhase; },
-    set recoveryPhase(value) { recoveryPhase = value; },
+    set recoveryPhase(value) {
+      if (conductorRestore && value !== "restored") delete conductorRestore.proof;
+      recoveryPhase = value;
+    },
     get refreshRunner() { return refreshRunner; },
     get releaseAuthorizations() { return releaseAuthorizations; },
     get reloadConfig() { return reloadConfig; },
@@ -4147,6 +4150,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get releasing() { return releasing; },
     get requestPermission() { return requestPermission; },
     get requestedPeerStops() { return requestedPeerStops; },
+    conductorRestore,
     get resetReviewObserverSessionIfChanged() { return resetReviewObserverSessionIfChanged; },
     get restored() { return restored; },
     get retainedExternalBinding() { return retainedExternalBinding; },

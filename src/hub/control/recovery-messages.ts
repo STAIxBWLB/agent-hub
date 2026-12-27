@@ -1,7 +1,9 @@
 // #1830 S2d: moved onMessage bodies and their private helpers. The daemon owns all state.
+import { attestedClaude } from "./conductor-session.ts";
 import { recoveryDenial, recoveryProof } from "../recovery-refusal.ts";
 import { isWsPeer } from "../../adapters/channel-peer.ts";
 import { exactVersion, recoveryTargetDigest, verifyRecoveryTarget } from "../../cli/recovery-package.ts";
+import { conductorTerminals } from "../../cli/conductor-recovery.ts";
 import { launcherOf } from "../../cli/terminal-recovery.ts";
 import { planFingerprint, registeredProjects } from "../../cli/upgrade.ts";
 import { sbplString } from "../../local/deny.ts";
@@ -23,13 +25,13 @@ import { proveReadOnlyShell } from "../read-only-shell-proof.ts";
 import { RecoveryAuthorityError, assertConductorRecovery, authorizeConductorRecovery, issueConductorRecoveryAuthority } from "../recovery-authority.ts";
 import { RecoveryDatabaseBusy, databaseBusySite, isDatabaseBusy } from "../recovery-error.ts";
 import { assertRecoveryConfiguration, assertRecoveryRouting, assertRecoverySourceInputs, captureRecoveryPolicy, readRecoveryPolicyInputs, readRecoveryTargetFeatures } from "../recovery-policy.ts";
-import { operationPath, recoveryLock } from "../recovery-store.ts";
+import { operationPath, readOperation, recoveryLock } from "../recovery-store.ts";
 import { proveTaskShell, readTaskShellBinding } from "../task-shell-proof.ts";
 import { taskShellSandboxRestrictions } from "../task-shell-sandbox.ts";
 import { recoveryError, recoveryOp, recoverySessionDigest } from "./recovery-operation.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { UpgradePlan } from "../../cli/upgrade.ts";
+import type { RecoveryOperation, UpgradePlan } from "../../cli/upgrade.ts";
 import type { HostShellWrapper } from "../claude-shell-wrapper.ts";
 import type { Sock } from "../daemon.ts";
 import type { ConductorRecoveryBinding } from "../recovery-authority.ts";
@@ -154,6 +156,75 @@ function currentRecoveryPolicy(scope: DaemonScope, peer: string) {
   return captureRecoveryPolicy({ root: scope.opts.cwd, id: scope.projectId, stateDir: scope.opts.stateDir }, peer, candidate, inputs);
 }
 
+/** The receipt can revoke a launch, never authorize one. Only the daemon calls its phase restored. */
+function currentTerminalOperation(bound: Readonly<ConductorRecoveryBinding>, instanceId: string, claude: boolean): void {
+  const op = recoveryProof("operation-read", () => readOperation<RecoveryOperation>(bound.operationId));
+  const project = Array.isArray(op?.projects) && op.projects.length === 1 ? op.projects[0] : undefined;
+  if (op?.id !== bound.operationId || op.phase !== "running" || op.schema !== 3
+    || !project || project.id !== bound.projectId || project.instanceId !== instanceId || project.releaseRequested
+    || project.phase !== (claude ? "peers-restored" : "started")
+    || op.step !== (claude ? "restore-claude:" : "restore:") + bound.projectId) throw new RecoveryAuthorityError("restore-phase");
+  const initiator = Array.isArray(op.delegatedAudits) && op.delegatedAudits[0];
+  if (!initiator || initiator.peer !== bound.peer || initiator.command !== bound.kind || initiator.operationId !== bound.operationId)
+    throw new RecoveryAuthorityError("caller-authority");
+  if (!op.plan || op.targetRoot !== bound.targetRoot || op.targetDigest !== bound.targetDigest
+    || op.disposition || op.audit?.length || op.freshOverride) throw new RecoveryAuthorityError("restore-binding");
+  const { fingerprint, ...body } = op.plan;
+  if (fingerprint !== bound.planFingerprint || recoveryProof("plan-fingerprint", () => planFingerprint(body)) !== fingerprint)
+    throw new RecoveryAuthorityError("plan-fingerprint");
+}
+
+/** A console launcher carries no conductor credential. Recheck the target's pinned grant instead. */
+export function conductorTerminalRestore(scope: DaemonScope, operationId: unknown, peer: string, caller?: string) {
+  const restore = scope.conductorRestore;
+  if (!restore || !scope.recoveryActive() && operationId !== restore.operationId) return;
+  const { proof, terminals } = restore;
+  if (!proof) throw new RecoveryAuthorityError("restore-phase");
+  const bound = proof.binding;
+  if (caller !== undefined && caller !== bound.peer) throw new RecoveryAuthorityError("caller-authority");
+  const terminal = terminals.find(row => row.peer === peer);
+  const saved = scope.restored?.peers.find(row => row.id === peer);
+  const definition = scope.definitionOf(peer);
+  if (!terminal || !saved || saved.state === "offline" || !definition?.session.launchRecord
+    || definition.session.restoreArgs && saved.launch?.mode !== "tui"
+    || peer === bound.peer || terminal.sessionId !== saved[definition.session.idField ?? "sessionId"])
+    throw new RecoveryAuthorityError("restore-peer");
+  const actor = scope.bus.peers.get(bound.peer), generation = actor?.sessionGeneration;
+  const claude = definition.transport === "claude-channel";
+  const current = () => {
+    if (restore.proof !== proof || scope.stopping || !scope.recoveryActive() || scope.recoveryPhase !== "restored"
+      || operationId !== bound.operationId || scope.recoveryOperationId !== operationId) throw new RecoveryAuthorityError("restore-phase");
+    if (scope.restored?.operationId !== operationId || scope.restored.sourceInstanceId !== bound.sourceInstanceId
+      || scope.instanceId === bound.sourceInstanceId || scope.sourcePackageDigest !== bound.targetDigest
+      || scope.projectId !== bound.projectId || scope.opts.cwd !== bound.projectRoot || scope.opts.stateDir !== bound.stateDir)
+      throw new RecoveryAuthorityError("restore-binding");
+    const definition = scope.definitionOf(bound.peer);
+    if (!actor || !definition || scope.bus.peers.get(bound.peer) !== actor || actor.sessionGeneration !== generation
+      || actor.state === "offline" || scope.readOnlyPeer(bound.peer) || !scope.membershipAllowed(bound.peer)
+      || scope.contextPii(bound.peer)) throw new RecoveryAuthorityError("caller-authority");
+    if (definition.transport === "claude-channel" || actor.acceptedSettlement === "explicit") {
+      const owner = scope.claudeLaunchProof.owner(bound.peer);
+      if (owner !== actor || !owner.attached) throw new RecoveryAuthorityError("caller-authority");
+    }
+    currentTerminalOperation(bound, scope.instanceId, claude);
+    const policy = currentRecoveryPolicy(scope, bound.peer);
+    if (policy.policyDigest !== bound.policyDigest) throw new RecoveryAuthorityError("policy-changed");
+    if (policy.boardDigest !== bound.boardDigest) throw new RecoveryAuthorityError("board-changed");
+    assertConductorRecovery(proof);
+  };
+  current();
+  return { current, env: terminal.launch.env, args: restoreArgs(saved, "tui", terminal.sessionId) };
+}
+
+function restoreArgs(saved: NonNullable<DaemonScope["restored"]>["peers"][number], mode: "tui" | "headless", sessionId?: string): Parameters<DaemonScope["startPeer"]>[1] {
+  const launch = saved.launch ?? {};
+  return { mode,
+    ...(typeof launch.model === "string" ? { model: launch.model } : {}), ...(typeof launch.route === "string" ? { route: launch.route } : {}),
+    ...(launch.backend === "auto" || launch.backend === "dgx" || launch.backend === "mlx" ? { backend: launch.backend } : {}),
+    ...(sessionId ? { sessionId } : {}), ...(typeof launch.sessionFile === "string" ? { sessionFile: launch.sessionFile } : {}),
+    ...(typeof launch.providerProfile === "string" ? { providerProfile: launch.providerProfile } : {}) };
+}
+
 export function requestCancelMessage(_scope: DaemonScope, m: ControlMessage): void {
   const { c, msg, reply } = m;
   if (!Number.isSafeInteger(msg.request) || msg.request < 1) return void reply({ t: "request_cancel", ok: false, error: "invalid request id" });
@@ -243,7 +314,7 @@ export function executionBudgetMessage(scope: DaemonScope, m: ControlMessage): v
 export function recoveryRestoreMessage(scope: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
   try {
-    const current = scope.admitOperational(sock, "recovery restore"); current();
+    const current = recoveryProof("audit", () => scope.admitOperational(sock, "recovery restore")); current();
     const raw = msg.authority as ConductorRecoveryBinding;
     if (!raw || raw.peer !== c.peer || raw.projectRoot !== scope.opts.cwd || raw.projectId !== scope.projectId || raw.stateDir !== scope.opts.stateDir
       || !scope.restored || scope.restored.operationId !== raw.operationId || scope.restored.sourceInstanceId !== raw.sourceInstanceId
@@ -254,12 +325,7 @@ export function recoveryRestoreMessage(scope: DaemonScope, m: ControlMessage): v
     const saved = scope.restored.peers.find(row => row.id === msg.peer);
     if (!saved || saved.state === "offline" || saved.launch?.mode === "tui" || scope.definitionOf(saved.id)?.transport === "claude-channel" || !scope.definitionOf(saved.id)?.session.restoreArgs) throw new RecoveryAuthorityError("restore-peer");
     // Host snapshot only. No argv, model, session or launch field supplied by the tools caller is used.
-    const launch = saved.launch ?? {};
-    const args: Parameters<typeof scope.startPeer>[1] = { mode: "headless",
-      ...(typeof launch.model === "string" ? { model: launch.model } : {}), ...(typeof launch.route === "string" ? { route: launch.route } : {}),
-      ...(launch.backend === "auto" || launch.backend === "dgx" || launch.backend === "mlx" ? { backend: launch.backend } : {}),
-      ...(saved.sessionId ? { sessionId: saved.sessionId } : {}), ...(typeof launch.sessionFile === "string" ? { sessionFile: launch.sessionFile } : {}),
-      ...(typeof launch.providerProfile === "string" ? { providerProfile: launch.providerProfile } : {}) };
+    const args = restoreArgs(saved, "headless", saved.sessionId);
     fence();
     void scope.startPeer(saved.id, args, undefined, fence).then(result => { try { fence(); reply(result); } catch (error) { reply(recoveryDenial(error)); } }, error => reply(recoveryDenial(error, "restore-peer")));
   } catch (error) { reply(recoveryDenial(error)); }
@@ -270,7 +336,16 @@ export function recoveryAuthorityMessage(ds: DaemonScope, m: ControlMessage): vo
   const { sock, c, msg, reply } = m;
   void (async () => { try {
     const settlingSource = msg.op === "verify" && ds.recoveryCommitted && msg.binding?.operationId === ds.recoveryOperationId && msg.binding?.sourceInstanceId === ds.instanceId;
-    const current = ds.operationalCurrent(sock, false, settlingSource); current();
+    const admitted = ds.operationalCurrent(sock, false, settlingSource);
+    const current = () => {
+      if (c.role === "tools" && c.peer && ds.contextPii(c.peer)) throw new RecoveryAuthorityError("actor-privacy");
+      admitted();
+      // Continuations use the sealed grant. An initial Claude request must still own the launching session.
+      if ((msg.op === "authorize" || msg.op === "issue") && ds.definitionOf(c.peer!)?.transport === "claude-channel"
+        && (!c.claudeSessionId || attestedClaude(ds, c.peer!, ds.bus.peers.get(c.peer!), c.claudeSessionId) !== c.claudeSessionId))
+        throw new RecoveryAuthorityError("attestation");
+    };
+    current();
     if (msg.op === "authorize" && ["restart", "upgrade"].includes(msg.command)) { currentRecoveryPolicy(ds, c.peer!); const inputs = readRecoveryPolicyInputs(ds.opts.cwd, ds.runningRoutingDefault); current(); return void reply({ ok: true, instanceId: ds.instanceId, ...(inputs.routingFallback === undefined ? {} : { routingDefault: inputs.routingFallback }) }); }
     if (!["issue", "verify"].includes(msg.op)) throw new RecoveryAuthorityError("request-kind");
     const raw = msg.binding as ConductorRecoveryBinding;
@@ -282,7 +357,7 @@ export function recoveryAuthorityMessage(ds: DaemonScope, m: ControlMessage): vo
       const plan = msg.plan as UpgradePlan;
       const { fingerprint, ...body } = plan ?? {} as UpgradePlan;
       if (!plan || !["restart", "upgrade"].includes(plan.kind)) throw new RecoveryAuthorityError("operation-plan");
-      if (plan.projects.some(row => row.terminals.length > 0)) throw new RecoveryAuthorityError("managed-terminal");
+      conductorTerminals(plan, raw.peer);
       if (planFingerprint(body) !== fingerprint || fingerprint !== raw.planFingerprint || plan.kind !== raw.kind) throw new RecoveryAuthorityError("plan-fingerprint");
       if (existsSync(operationPath(raw.operationId))) throw new RecoveryAuthorityError("operation-exists");
       if (raw.sourceInstanceId !== ds.instanceId) throw new RecoveryAuthorityError("source-instance");
@@ -294,7 +369,7 @@ export function recoveryAuthorityMessage(ds: DaemonScope, m: ControlMessage): vo
       if (plan.kind === "restart" && plan.projects.length !== 1) throw new RecoveryAuthorityError("project-scope");
       if (plan.kind === "upgrade") {
         // Scoped upgrades bind the source's one registered project; retained shared upgrades still cover every affected project.
-        const affected = registeredProjects().filter(project => {
+        const affected = recoveryProof("registry", () => registeredProjects()).filter(project => {
           if (scope !== undefined) return project.root === scope;
           const control = readControl(project.stateDir);
           return control ? processLiveness(control.pid, control.pidSignature) !== "gone" : project.pid !== null && processLiveness(project.pid, project.pidSignature) !== "gone";
@@ -337,7 +412,8 @@ export function recoveryAuthorityMessage(ds: DaemonScope, m: ControlMessage): vo
       if (JSON.stringify(ordered(selected.source.peers)) !== JSON.stringify(ordered(Object.values(ds.recoveryPeers())))) throw new RecoveryAuthorityError("peer-snapshot");
       recoveryProof("target-version", () => exactVersion(plan.version));
       if (recoveryProof("target-package", () => verifyRecoveryTarget(raw.kind, raw.targetRoot, plan.version)) !== raw.targetDigest) throw new RecoveryAuthorityError("target-digest");
-      readRecoveryTargetFeatures(raw.targetRoot);
+      const features = readRecoveryTargetFeatures(raw.targetRoot);
+      if (scope !== undefined && !features.includes("conductor_project_lifecycle")) throw new RecoveryAuthorityError("target-feature");
       if (raw.kind === "restart") {
         if (!ds.sourcePackageDigest || raw.targetDigest !== ds.sourcePackageDigest) throw new RecoveryAuthorityError("target-digest");
       } else {
@@ -348,9 +424,9 @@ export function recoveryAuthorityMessage(ds: DaemonScope, m: ControlMessage): vo
         const verified = recoveryProof("target-integrity", () => JSON.parse(readFileSync(join(scope === undefined ? staged : join(staged, "registry"), "verified.json"), "utf8")));
         if (verified.digest !== raw.targetDigest || verified.integrity !== plan.integrity) throw new RecoveryAuthorityError("target-integrity");
       }
-      if (!ds.sourcePackageDigest || plan.sourceDigest !== ds.sourcePackageDigest && (plan.kind !== "upgrade" || plan.sourceDigest !== raw.targetDigest)) throw new RecoveryAuthorityError("source-digest");
+      if (!ds.sourcePackageDigest || plan.sourceDigest !== ds.sourcePackageDigest && (scope === undefined || plan.kind !== "upgrade" || plan.sourceDigest !== raw.targetDigest)) throw new RecoveryAuthorityError("source-digest");
       current();
-      if (!ds.event({ type: "agent_cli", peer: c.peer!, command: raw.kind, refused: false, ...ds.taskAttribution(c.peer!) })) throw new RecoveryAuthorityError("audit");
+      if (!recoveryProof("audit", () => ds.event({ type: "agent_cli", peer: c.peer!, command: raw.kind, refused: false, ...ds.taskAttribution(c.peer!) }))) throw new RecoveryAuthorityError("audit");
       current();
       issueConductorRecoveryAuthority(ds.opts.stateDir, expected, fresh);
     } else {
@@ -371,7 +447,7 @@ export function recoveryMessage(scope: DaemonScope, m: ControlMessage): void {
   if (c.role !== "console") {
     try {
       if (!["inspect", "prepare", "commit", "abort", "release"].includes(msg.op)) throw new RecoveryAuthorityError("request-kind");
-      const current = msg.op === "inspect" ? scope.operationalCurrent(sock) : scope.admitOperational(sock, `recovery ${msg.op}`); current();
+      const current = msg.op === "inspect" ? scope.operationalCurrent(sock) : recoveryProof("audit", () => scope.admitOperational(sock, `recovery ${msg.op}`)); current();
       if (msg.op !== "inspect" || msg.operationId !== undefined) {
         const raw = msg.authority as ConductorRecoveryBinding;
         if (!raw || raw.peer !== c.peer || raw.operationId !== msg.operationId || raw.projectRoot !== scope.opts.cwd || raw.projectId !== scope.projectId || raw.stateDir !== scope.opts.stateDir) throw new RecoveryAuthorityError("binding");

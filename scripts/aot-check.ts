@@ -476,7 +476,12 @@ echo '${JSON.stringify({ version: VERSION, "dist.integrity": integrity })}'
     assert.equal(agentPlan.projects[0].source.instanceId, running.instanceId);
     assert.match(success("agent restart preview", call(["restart", "--dry-run"], agent)).out, /restart to/);
     assert.deepEqual(snapshot(), started);
-    assert.match(call(["restart", "--yes", "--json"], { AGENTHUB_PEER_ID: "claude" }).err, /conductor recovery needs the npm package proof/);
+    // #2531: the compiled CLI passes this to the npm coordinator, whose hub refuses a caller without an attested session.
+    const unproven = call(["restart", "--yes", "--json"], agent);
+    assert.notEqual(unproven.code, 0);
+    assert.match(unproven.err, /conductor recovery authority unavailable.*\[cause: attestation\]/);
+    assert.deepEqual(snapshot(), started);
+    assert.equal(status().instanceId, running.instanceId);
     assert.notEqual(call(["--live-test", ...preview]).code, 0);
     renameSync(receipt, receipt + ".missing");
     const missing = call(preview);

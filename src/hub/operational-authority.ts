@@ -70,6 +70,7 @@ function recoveryConductorAction(args: readonly string[]): "resume" | "abort" | 
   return action;
 }
 
+/** #2531 identifies an exact request. The CLI and daemon prove the project and caller separately. */
 function restartOrUpgrade(command: string, args: readonly string[]): "restart" | "upgrade" | undefined {
   const words = args.filter(arg => !operationalDisplayArgument(arg));
   if (words.includes("--dry-run")) return undefined;

@@ -150,8 +150,11 @@ async function compareControl(candidate: ReceiptSummary, failed: LegResult[], en
 async function attempt(input: { id: CompatId; version: string }, entry: ManifestEntry, limits: ReceiptLimits, ports: ReceiptPorts): Promise<ReceiptSummary> {
   const started = performance.now();
   let root: string;
-  try { root = realPath(mkdtempSync(join(tmpdir(), "ahub-compat-receipt-"))); }
-  catch { throw new ReceiptError("input"); }
+  try {
+    // Qwen skips sockets over 103 bytes. Keep its entire private run under one short parent, including cleanup.
+    const parent = input.id === "qwen-capabilities" ? "/tmp" : tmpdir();
+    root = realPath(mkdtempSync(join(parent, "ahub-compat-receipt-")));
+  } catch { throw new ReceiptError("input"); }
   const home = join(root, "home"), prefix = join(root, "prefix"), cwd = join(root, "project");
   let env: NodeJS.ProcessEnv;
   try {

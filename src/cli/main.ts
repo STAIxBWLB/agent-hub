@@ -238,6 +238,7 @@ if (continuationPeer !== undefined) {
   try { operation = readOperation<RecoveryOperation>(continuationId); }
   catch { fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-read]"); }
   if (!operation || operation.id !== continuationId || typeof operation.sourceRoot !== "string") fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-id]");
+  (await import("./conductor-recovery.ts")).assertConductorContinuation(operation, cwd);
   if (cmd === "recovery-run" && args.length === 1 && args[0] === continuationId) {
     await authorizeConductorOperation(operation, continuationPeer);
     if (realPath(operation.sourceRoot) !== realPath(resolve(import.meta.dir, "../.."))) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: source-root]");
@@ -265,11 +266,15 @@ function audit(outcome: "run" | "refused" | "invalid"): void {
   }
 }
 if (identity.role === "invalid") { audit("invalid"); fail(`${identity.reason}; use ahub console or a terminal with no agent markers`); }
+if (liveTest && caller.role === "tools" && commandAccess === "conductor" && (cmd === "restart" || cmd === "upgrade")) {
+  audit("refused");
+  fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: caller-authority]");
+}
 if (delegationRefused && cmd === "answer" && args.includes("--instructed")) { audit("refused"); fail(`${LIVE_TEST_PERSON_REFUSAL}; the person can answer with ahub console`); }
 if (delegationRefused) { audit("refused"); fail(LIVE_TEST_PERSON_REFUSAL); }
 const restartRoute = isCompiledCli && cmd === "restart"
-  ? (await import("./upgrade-coordinator.ts")).compiledRestartRoute(cwd, identity.role, liveTest, args) : undefined;
-if (restartRoute && restartRoute !== "delegate") {
+  ? (await import("./upgrade-coordinator.ts")).compiledRestartRoute(cwd, identity.role, liveTest, args, conductorPeer) : undefined;
+if (restartRoute && restartRoute !== "delegate" && restartRoute !== "prove") {
   audit("refused");
   fail(`ahub restart refused. ${restartRoute}`, true);
 }
@@ -304,7 +309,7 @@ if (delegatedPeer && !recoveryAudit && !noAuditConsumer) {
     }
     fail((error as Error).message);
   }
-} else if ((identity.role === "tools" || delegatedPeer) && !operationalAuditReady) audit("run");
+} else if ((identity.role === "tools" || delegatedPeer) && !operationalAuditReady && restartRoute !== "delegate") audit("run");
 function assertDelegatedAuditConsumer(): void {
   if (delegatedAuditHub && ((!delegatedConnectionTaken && !delegatedAuditHub.isOpen) || readControl(stateDir)?.instanceId !== delegatedAuditHub.instanceId)) {
     throw new Error("delegated audit consumer changed; refusing further actions; inspect the result before retrying");
@@ -870,6 +875,10 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   if (isCompiledCli) {
     if (kind === "restart" && liveTest) fail("compiled restart does not support live-test delegation; run ahub restart with the npm CLI");
     const { delegateUpgrade, packageRestart } = await import("./upgrade-coordinator.ts");
+    if (conductorPeer) {
+      const { handOverCompiled } = await import("./recovery-handover.ts");
+      process.exit(await handOverCompiled(cwd, stateDir, conductorPeer, kind, invokedFrom, restartRoute));
+    }
     if (kind === "upgrade" || (caller.role === "console" && packageRestart(cwd)) || (restartRoute === "delegate" && commandAccess === "allowed")) {
       try { process.exit(await delegateUpgrade(process.execPath, process.argv.slice(2), invokedFrom)); }
       catch (error) {
@@ -902,7 +911,8 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   // Before the value reaches a package spec or the registry: a range such as 0.13 would resolve to whatever matches.
   if (to !== undefined) { try { exactVersion(to); } catch (error) { fail((error as Error).message); } }
   // An older CLI must not coordinate a newer target (docs/operations.md): the target's own coordinator takes over.
-  if (conductorPeer && kind === "upgrade" && newerVersion(to!, VERSION)) fail("a supporting target coordinator is required; the person runs it in ahub console or a terminal");
+  if (conductorPeer && kind === "upgrade" && newerVersion(to!, VERSION))
+    process.exit(await (await import("./recovery-handover.ts")).handOverNewer(cwd, stateDir, conductorPeer, to!, args));
   if (kind === "upgrade" && newerVersion(to!, VERSION) && process.env.AGENTHUB_UPGRADE_HANDOVER !== "1") {
     const argv = ["x", "--package", `@staix/agent-hub@${to}`, "ahub", ...(allStopped ? [] : ["--project", cwd]), ...liveTestArgs, "upgrade", "--to", to!, ...rest, ...display.flags, ...(dry && !rest.includes("--dry-run") ? ["--dry-run"] : [])];
     console.error(`ahub: ${to} is newer than this CLI (${VERSION}), so its own coordinator runs the upgrade: bun ${argv.join(" ")}`);
@@ -924,7 +934,10 @@ async function upgrade(kind: "restart" | "upgrade"): Promise<void> {
   if (kind === "upgrade") warn("Kimi now defaults to its own TUI (pull-only) in projects without peers.kimi.start_mode; to keep ACP, run the next command", "ahub settings set peers.kimi.start_mode headless");
   if (interactive) return onTerminal((io) => planScreen(upgradeHost(kind, to ?? VERSION, recreate), io), display.options);
   const plan = await makeUpgradePlan(kind, to ?? VERSION, cwd, undefined, conductorPeer, recreate);
-  if (conductorPeer) await preflightConductorRecovery(plan, conductorPeer);
+  if (conductorPeer) {
+    (await import("./conductor-recovery.ts")).assertConductorProject(plan, cwd);
+    await preflightConductorRecovery(plan, conductorPeer);
+  }
   const jsonApply = display.json && yes && !dry;
   // #814: a person reading a pipe or a dry run gets the plan screen's rows, with every blocker, reconnect-only session and
   // fresh start in them. `--json` keeps the document and the stderr lines (#206) exactly as they were.
@@ -1252,6 +1265,8 @@ async function runConductorCommand(): Promise<void> {
   if (recoveryRunnerContinuation) return dispatchCommand(cmd);
   const operation=conductorOperation(cmd,args);
   if(operation) {
+    if (conductorPeer && (cmd === "restart" || cmd === "upgrade" || cmd === "recovery"))
+      (await import("./recovery-handover.ts")).assertRecoveryOrigin(cwd, invokedFrom);
     const unavailable=`conductor authorization unavailable; nothing was executed; ${OPERATIONAL_PERSON_GUIDANCE}`;
     // #2245: when the apply form has a preview the same caller may run, the refusal names it, so the agent is not left to guess.
     const preview=peerPreviewAlternative(cmd,args);

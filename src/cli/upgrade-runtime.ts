@@ -1220,6 +1220,7 @@ function recoveryRestore(c: RecoveryCtx): RecoveryDriver["restore"] {
             let restored: Awaited<ReturnType<typeof createTerminal>>;
             try {
               const captured = { ...binding, launch: { ...launch, command: capture.command }, launchMetadata: { ...launch, command: capture.command } };
+              await recoveryCurrent();
               restored = await createTerminal(captured, { ...terminalOptions(run), stateDir: planned.project.stateDir, instanceId: progress.instanceId, launchFailure: capture.read }, undefined, fresh());
             } finally { capture.dispose(); }
             const launchFailure = restored.blockers.find(item => item.code === "launch-failed")?.failure;

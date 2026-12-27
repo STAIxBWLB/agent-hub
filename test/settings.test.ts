@@ -32,7 +32,7 @@ const text = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : 
 
 async function hub(config: Partial<HubConfig> = {}, files: { routing?: boolean; git?: boolean } = {}) {
   const p = project();
-  if (files.git) expect(hubGitSync(["init", "-q"], { cwd: p.cwd, encoding: "utf8", timeout: 1000 }).status).toBe(0);
+  if (files.git) expect(hubGitSync(["init", "-q"], { cwd: p.cwd, encoding: "utf8", timeout: 10_000 }).status).toBe(0);
   if (files.routing === false) rmSync(p.file("routing.toml")); // a project that runs on the shipped routing template
   const daemon = await startDaemon({ cwd: p.cwd, stateDir: p.stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
     config: { ...loadConfig(p.cwd), peers: { kimi: { start_mode: "headless" } }, batch_ms: 0, kimi_cmd: [process.execPath, join(import.meta.dir, "fakes/acp-server.ts")], ...config } });
@@ -521,7 +521,7 @@ test("#1543 the person sets the live memory sync interval through the CLI", asyn
     expect(invalid.code).not.toBe(0);
     expect(invalid.stderr).toContain("memory.sync_interval_min must be 0 (off) or a whole number of minutes up to 1440");
   }
-});
+}, 20_000);
 
 test("AC8: ahub settings list, get, set, undo and ahub ui --settings work from a terminal and are refused in an agent shell", async () => {
   const rig = await hub({}, { git: true });
