@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- CI admission reads an in-progress run page again, at most twice with the existing backoff and inside the same deadline and request budget, when GitHub reports a total that differs from the rows it returned, instead of refusing the whole run. A page of 100 rows, or one that stays incomplete, still refuses, and the rows of an incomplete page are never used (Refs #2547).
 - The hub answers requests between batches of interrupted memory repairs at startup. The first automatic sync waits for the recovery pass to finish (Refs #2584).
 
 - Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).

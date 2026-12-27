@@ -77,6 +77,17 @@ export async function readFullGateAdmission(api, tree, { currentRunId, deadline 
     if (!value || !Array.isArray(value[key]) || value[key].length > 100 || !Number.isSafeInteger(value.total_count) || value.total_count < value[key].length) throw new MalformedGateProofError("gate page unavailable");
     return { rows: value[key], complete: value.total_count === value[key].length };
   };
+  // #2547: GitHub's list and its count are not updated together while a run starts or ends, so a 200 page can be incomplete for a moment. Read it again, at most twice with the
+  // #872 backoff, inside the same deadline and request budget. The rows of an incomplete page are never used. A page of 100 rows means more runs exist than it shows, so it refuses at once.
+  const readActivePage = async status => {
+    for (let attempt = 0; ; attempt++) {
+      const active = page(await read(`actions/workflows/check.yml/runs?status=${status}&per_page=100`), "workflow_runs");
+      if (active.complete) return active;
+      const backoff = RETRY_BACKOFF_MS[attempt];
+      if (active.rows.length >= 100 || backoff === undefined || !(now() + backoff < deadline)) throw new IncompleteActiveGateError("active inventory incomplete");
+      await sleep(backoff);
+    }
+  };
   const treeOf = async run => {
     if (typeof run.head_sha !== "string" || !run.head_sha) throw new MalformedGateProofError("run commit unavailable");
     if (!commits.has(run.head_sha)) {
@@ -117,9 +128,8 @@ export async function readFullGateAdmission(api, tree, { currentRunId, deadline 
     // A queued/waiting controller has started no job, so it cannot have admitted gate jobs and needs no API read.
     // Gate jobs queued for a runner after decision admission are under an in_progress workflow instead.
     for (const status of ["in_progress"]) {
-      const active = page(await read(`actions/workflows/check.yml/runs?status=${status}&per_page=100`), "workflow_runs");
+      const active = await readActivePage(status);
       complete &&= active.complete;
-      if (!active.complete) throw new IncompleteActiveGateError("active inventory incomplete");
       for (const run of active.rows) {
         if (!run) throw new MalformedGateProofError("run identity unavailable");
         if (sameRun(run.id, currentRunId) || visited.has(run.id)) continue;
