@@ -10,6 +10,7 @@ implements: []
 covers: [task-board]
 tags: [agent-hub, dogfood]
 paths:
+  - src/hub/ci-check-runs.ts
   - src/hub/review-decision.ts
   - src/hub/review-budget.ts
   - src/hub/tasks.ts

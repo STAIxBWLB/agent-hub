@@ -68,23 +68,41 @@ function maySupersede(shard: CheckRow, aggregate: CheckRow): boolean {
   return at === undefined || before === undefined || at >= before;
 }
 
-/** #2537: a rerun may expose only shards until the aggregate starts. Keep the
- * evidence in row order, and leave the original rows intact for retry selection. */
+/** A check or suite that has not finished: GitHub reports these statuses until it completes. One definition, so a new status cannot be counted in one place and missed in another. */
+export const UNFINISHED_CHECK_STATUSES: ReadonlySet<string> = new Set(["QUEUED", "IN_PROGRESS", "WAITING", "PENDING", "REQUESTED"]);
+export const isUnfinishedCheckStatus = (status: unknown): boolean => typeof status === "string" && UNFINISHED_CHECK_STATUSES.has(status);
+
+/** A finished shard holds an older pass only when it is certainly newer: a later run id, a later attempt of the same run, or (when ids are missing) a strictly later start. Unknown order never holds. */
+function certainlyNewer(shard: CheckRow, aggregate: CheckRow): boolean {
+  const workflow = workflowOf(shard), previous = workflowOf(aggregate);
+  if (workflow && previous && workflow !== previous) return false;
+  const run = shard.checkSuite?.workflowRun, base = aggregate.checkSuite?.workflowRun;
+  if (positiveId(run?.databaseId) && positiveId(base?.databaseId)) {
+    if (run.databaseId !== base.databaseId) return run.databaseId > base.databaseId;
+    return positiveId(run.runAttempt) && positiveId(base.runAttempt) && run.runAttempt > base.runAttempt;
+  }
+  const at = checkStartTime(shard.startedAt), before = checkStartTime(aggregate.startedAt);
+  return at !== undefined && before !== undefined && at > before;
+}
+
+/** #2537: a rerun may expose only shards until the aggregate starts. A newer shard, running or finished, keeps the older pass pending until a newer aggregate row exists (latestCheckRuns then
+ * drops the older one). A cancelled or skipped shard never produces an aggregate result, so it does not hold. Evidence stays in row order, and the original rows stay intact for retry selection. */
 export function effectiveCheckRuns<T>(rows: readonly T[]): T[] {
-  const active = new Map<string, CheckRow[]>();
+  const shards = new Map<string, CheckRow[]>();
   for (const row of rows) {
     const check = field(row);
-    if (check?.status !== "QUEUED" && check?.status !== "IN_PROGRESS") continue;
-    const name = shardAggregate(check.name);
-    if (!name) continue;
-    const group = active.get(name);
-    if (group) group.push(check); else active.set(name, [check]);
+    const name = shardAggregate(check?.name);
+    if (!name || !check) continue;
+    const finished = !isUnfinishedCheckStatus(check.status);
+    if (finished && (check.conclusion === "CANCELLED" || check.conclusion === "SKIPPED")) continue;
+    const group = shards.get(name);
+    if (group) group.push(check); else shards.set(name, [check]);
   }
   const latest = latestCheckRuns(rows);
-  if (!active.size) return latest;
+  if (!shards.size) return latest;
   return latest.map(row => {
     const check = field(row);
     if (check?.conclusion !== "SUCCESS" || typeof check.name !== "string") return row;
-    return active.get(check.name)?.some(shard => maySupersede(shard, check)) ? { ...row, status: "PENDING" } : row;
+    return shards.get(check.name)?.some(shard => isUnfinishedCheckStatus(shard.status) ? maySupersede(shard, check) : certainlyNewer(shard, check)) ? { ...row, status: "PENDING" } : row;
   });
 }
