@@ -4421,8 +4421,8 @@ export class Tasks {
         catch (error) {
           if (!(error instanceof PreEffectToolRefusal)) throw error;
           const hint = this.cancellationHint(task);
-          const next = plannerCancellationHint(task, hint && `. Check hub_task_show.${hint}`, proposer);
-          throw new PreEffectToolRefusal(error.message + next);
+          const next = plannerCancellationHint(task, hint && `.${hint}`, proposer);
+          throw new PreEffectToolRefusal(`${error.message}. Check hub_task_show${next}`);
         }
         // #812 AC5: back in proposed or backlog with no execution evidence (the `hub_backlog_return_untouched` test: no branch, commit, PR, local check, done, verdict or reopen), an accepted-then-declined task is cancellable; any such evidence keeps today's refusal.
         if (proposer !== by || !["backlog", "proposed"].includes(task.state) || taskHasWorkEvidence(task)) {
