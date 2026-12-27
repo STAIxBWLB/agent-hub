@@ -196,3 +196,32 @@ There is no evidence here that it followed the ignored build tree or used a shad
   delay and worker CPU separately. Leave the snapshot policy unchanged pending a field match.
 - Keep drift and recovery as controls. Repeat with unresolved work across multiple batches before
   estimating startup cost. The one discovery batch here cannot predict repair throughput.
+
+## Periodic sync with an active placement (#2585)
+
+In an isolated Linux run with Bun 1.5.0, the daemon answered a new control connection
+and its status request while a separate process still held the placement lock.
+With agent-mem 0.68.3 the same probe completed only after the sync had stopped waiting.
+
+| Action after the probe | 0.68.3 probe (ms) | 0.69.0 probe (ms) | 0.69.0 outcome |
+| --- | ---: | ---: | --- |
+| Keep the lock | 3,038 | 157 | One busy skip |
+| Release the lock | 3,033 | 154 | Same pass succeeded |
+| Stop the daemon | 3,039 | 154 | Wait interrupted before release |
+
+Run `env -u AGENTHUB_HOME bun test --timeout 120000 test/memory-sync-wait-2585.test.ts`
+at `c77d61d949e52b85edeeafac32738cb662717746` for the failing control, then on the
+updated branch with its own frozen install. Each row is one observation per version.
+The timer starts at the local Git remote visibility check. It includes a deliberate
+150 ms delay, the hello handshake and the status reply. The test checks ordering.
+It then reads `amem sync --status --json` in the disposable home to confirm that the
+0.69.0 transport still reports `lockWait`. This separate read is outside the probe time.
+A fourth test injects an uncertain publication and checks for one transport call.
+
+This fixture uses active placement. The earlier two-project replay uses a legacy
+store and a different lock. The 3,000 ms budget applies to pre-dispatch placement
+lock contention per publication. It does not bound the duration of the whole sync.
+The additional 2.5 to 3.5 seconds in the original observations remain **open under
+#2287**. The hub still times the whole pass. A separate lock-wait phase depends on
+the public observer requested in [agent-mem#1256](https://github.com/STAIxBWLB/agent-mem/issues/1256).
+A busy result alone gives no duration.

@@ -63,7 +63,7 @@ for (const action of ["busy", "release", "stop", "uncertain"]) {
           if (store.profile.home !== memoryDir || store.profile.publicationFormat !== "agent-mem.sync-placement/v1")
             throw new Error("expected the fixture's active placement");
           if (action === "uncertain") return { ok: false, entries: 1, pushed: false, failure: { cause: "unknown-outcome" },
-            placementPublication: { outcome: "unknown", withheld: 0, exported: 1 } };
+            placementPublication: { outcome: "unknown", withheld: 0, exported: 1, policyCeiling: "last-positive-check-before-in-flight-push" } };
           result = await syncMemory(store, { ...options, remote, visibility: async url => {
             if (url !== remote) throw new Error("unexpected remote");
             visible.resolve();
