@@ -47,7 +47,11 @@ function phase(draft: boolean) {
     status: "completed", conclusion: draft ? "failure" : "success", deferred: draft, historyComplete: true,
     createdAt: id * 100, completedAt: id * 100 + 10, jobsComplete: true,
     jobs: [...shards(6, i => `check (ubuntu-latest) shard ${i}/6`), ...shards(4, i => `seeded guards (${i}/4)`),
-      ...(draft ? [] : shards(5, i => `check (macos-latest) shard ${i}/5`))],
+      ...(draft ? [] : shards(5, i => `check (macos-latest) shard ${i}/5`)),
+      ...["decision", "check (ubuntu-latest)", "seeded guards", "check (macos-latest)"].map(name => ({
+        name, runId: id, attempt: 1, copied: false, ...(draft && name === "check (macos-latest)"
+          ? { conclusion: "failure", failedSteps: ["macOS shards deferred for a draft PR"] } : { conclusion: "success" }),
+      }))],
   };
 }
 
@@ -58,6 +62,35 @@ test("repeat and document observations are independent and overlap only once", (
   expect(replay(modify("a.ts"), draft, ready)).toMatchObject({ docs: "unmapped", phase: "candidate", overlap: "no" });
   expect(replay(add, undefined, ready)).toMatchObject({ docs: "candidate", phase: "unknown", overlap: "unknown" });
   expect(JSON.stringify(replay(add, draft, ready))).not.toContain(head);
+});
+
+test("a draft needs evidence that the macOS deferral was the only failure", () => {
+  const draft = phase(true), ready = phase(false);
+  const without = (name: string) => draft.jobs.filter(job => job.name !== name);
+  for (const name of ["check (ubuntu-latest)", "seeded guards", "check (macos-latest)", "decision"]) {
+    expect(comparePhases({ ...draft, jobs: without(name) }, ready), name).toBe("unknown");
+    for (const invalid of [{ conclusion: "failure", failedSteps: ["other"] }, { copied: true }, { attempt: 2 }, { runId: ready.id }]) {
+      const jobs = draft.jobs.map(job => job.name === name ? { ...job, ...invalid } : job);
+      expect(comparePhases({ ...draft, jobs }, ready), name).toBe("unknown");
+    }
+  }
+  expect(comparePhases({ ...draft, jobs: draft.jobs.filter(job => job.name.includes("/")) }, ready)).toBe("unknown");
+  for (const failedSteps of [undefined, [], ["macOS shards deferred for a draft PR", "other"]]) {
+    const jobs = draft.jobs.map(job => job.name === "check (macos-latest)" ? { ...job, failedSteps } : job);
+    expect(comparePhases({ ...draft, jobs }, ready)).toBe("unknown");
+  }
+  expect(comparePhases(draft, { ...ready, jobs: ready.jobs.filter(job => job.name !== "check (macos-latest) shard 5/5") })).toBe("unknown");
+  expect(comparePhases(draft, ready)).toBe("candidate");
+});
+
+test("a matching ready failure remains unresolved across attempts and a passing retry cannot qualify", () => {
+  const draft = phase(true), ready = phase(false);
+  for (const attempt of [1, 2]) {
+    const retried = { ...ready, attempt, latestAttempt: 2, jobs: ready.jobs.map(job => ({ ...job, attempt })) };
+    expect(comparePhases(draft, { ...retried, conclusion: "failure" })).toBe("unresolved");
+    expect(comparePhases(draft, retried)).toBe("unknown");
+    expect(comparePhases(draft, { ...retried, pr: 2, conclusion: "failure" })).toBe("different");
+  }
 });
 
 test("a SHA, an older attempt or incomplete identity cannot prove equivalent runs", () => {
@@ -116,7 +149,7 @@ test("local PR summary binds the checkout and unique merge base and never writes
     mkdirSync(join(cwd, "docs/plans"), { recursive: true });
     writeFileSync(join(cwd, plan), "fixture");
     git("add", plan);
-    git("commit", "-qm", "plan");
+    git("-c", "commit.gpgsign=false", "commit", "-qm", "plan");
     const doc = git("rev-parse", "HEAD"), tree = git("rev-parse", "HEAD^{tree}");
     const commit = (...parents: string[]) => git("commit-tree", tree, ...parents.flatMap(p => ["-p", p]), "-m", "fixture");
     const other = commit(initial);
@@ -124,25 +157,29 @@ test("local PR summary binds the checkout and unique merge base and never writes
     expect(JSON.parse(observe(other, doc))).toMatchObject({ docs: "candidate", phase: "unknown", stage: "draft", run: 123 });
     expect(observe(initial, other)).toContain('"docs":"unknown"');
     expect(observe("-h", doc)).toContain('"docs":"unknown"');
-    expect(observe(base, doc)).toContain('"docs":"unknown"');
+    expect(JSON.parse(observe(base, doc))).toMatchObject({ docs: "unknown", stage: "draft" });
     const left = commit(doc, other), right = commit(other, doc);
     git("checkout", "--detach", "-q", left);
     expect(observe(right, left)).toContain('"docs":"unknown"');
-    const offline = (tree: string) => {
-      const identity = { base: initial, seedBase: initial, head: doc, tree };
-      writeFileSync(event, JSON.stringify({ draft: { ...phase(true), ...identity }, ready: { ...phase(false), ...identity } }));
+    const offline = (tree: string, commit = doc, conclusion = "success") => {
+      const identity = { base: initial, seedBase: initial, head: commit, tree };
+      writeFileSync(event, JSON.stringify({ draft: { ...phase(true), ...identity }, ready: { ...phase(false), ...identity, conclusion } }));
       const child = spawnSync("node", [script, "--replay", event], { cwd, encoding: "utf8", env: { PATH: process.env.PATH } });
       expect(child.status).toBe(0);
       return JSON.parse(child.stdout);
     };
     expect(offline(tree)).toMatchObject({ docs: "candidate", phase: "candidate", overlap: "yes" });
     expect(offline(head)).toMatchObject({ docs: "unknown", phase: "unknown", overlap: "unknown" });
+    git("tag", "--no-sign", "-a", "annotated", "-m", "fixture", doc);
+    expect(offline(tree, git("rev-parse", "refs/tags/annotated"))).toMatchObject({ docs: "unknown", phase: "unknown", overlap: "unknown" });
+    expect(offline(tree, base, "cancelled")).toMatchObject({ docs: "unknown", phase: "cancelled", overlap: "unknown" });
     writeFileSync(event, "{");
     const broken = spawnSync("node", [script], { cwd, encoding: "utf8", env: {
       PATH: process.env.PATH, GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: cwd, GITHUB_OUTPUT: output,
     } });
     expect(broken.status).toBe(0);
-    expect(broken.stdout.trim()).toBe("CI scope summary unavailable");
+    expect(broken.stdout.trim()).toBe("CI scope summary unavailable. Could not append the summary. Check the runner's step-summary file permissions.");
+    expect(broken.stdout).not.toContain(cwd);
     expect(broken.stderr).toBe("");
     expect(readFileSync(output, "utf8")).toBe("gate");
   } finally {
