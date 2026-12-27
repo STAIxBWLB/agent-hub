@@ -1,5 +1,6 @@
+import { effectiveCheckRuns } from "./ci-check-runs.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
-import { latestCheckRuns, parsePrEvidence, type PrEvidence, type SdlcGh } from "./sdlc.ts";
+import { parsePrEvidence, type PrEvidence, type SdlcGh } from "./sdlc.ts";
 import { sanitize } from "./envelope.ts";
 import { GITHUB_PAGE_SIZE, GITHUB_READ_DEADLINE_MS } from "./github-import.ts";
 
@@ -56,7 +57,7 @@ const THREAD_QUERY = `query($owner:String!,$name:String!,$number:Int!) {
         contexts(first:100) {
           pageInfo { hasNextPage }
           nodes { ... on CheckRun {
-            name status conclusion startedAt checkSuite { workflowRun { workflow { resourcePath } } }
+            name status conclusion startedAt checkSuite { workflowRun { databaseId runAttempt workflow { resourcePath } } }
           } ... on StatusContext { context state } }
         }
       } } } }
@@ -136,7 +137,7 @@ export async function readTaskPullRequest(input: TaskPullRequestInput, run: Sdlc
   const rollup = commitNodes[0].commit.statusCheckRollup;
   const contexts = rollup?.contexts;
   const complete = rollup === null || Array.isArray(contexts.nodes) && contexts.nodes.length <= 100 && contexts.pageInfo?.hasNextPage === false;
-  const nodes = complete ? latestCheckRuns((contexts?.nodes ?? []).filter((node: any) => requiredChecks.includes(node?.name ?? node?.context))) : [];
+  const nodes = complete ? effectiveCheckRuns<any>(contexts?.nodes ?? []).filter(node => requiredChecks.includes(node?.name ?? node?.context)) : [];
   const evidence = parsePrEvidence({ headRefOid: commit, state: row.state, files: [], statusCheckRollup: nodes });
   const checks = requiredChecks.map(name => {
     const matching = evidence.checks.filter(check => check.name === name);
