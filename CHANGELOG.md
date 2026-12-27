@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - In intent mode, the configured conductor can record your review of another peer's task at the full commit you name. The task history identifies the conductor. A changed or unreadable PR head blocks the verdict (#2252).
+- CI now reports which documentation changes and repeated checks might qualify for a smaller run. This measurement leaves all required checks unchanged (#2624).
 
 ## 0.74.0
 

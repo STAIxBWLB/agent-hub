@@ -15,3 +15,28 @@ test("seeded CI checks the exact head with fetched history and an explicit event
   expect(run?.run).toContain('--base "$SEED_BASE_REF"');
   expect(run?.run).toContain("--shard");
 });
+
+test("#2624 scope reporting is a bounded PR-only last step with no authority or token", () => {
+  const text = readFileSync(new URL("../.github/workflows/check.yml", import.meta.url), "utf8");
+  const { jobs } = Bun.YAML.parse(text) as { jobs: Record<string, {
+    steps: { name?: string; run?: string; if?: string; "continue-on-error"?: boolean; "timeout-minutes"?: number }[];
+    outputs?: Record<string, string>; if?: string;
+  }> };
+  const decision = jobs.decision!;
+  expect(decision.steps.at(-2)?.name).toBe("Report stale documentation stamps");
+  expect(decision.steps.at(-1)).toEqual({
+    name: "Measure CI scope (shadow)", if: "github.event_name == 'pull_request'",
+    "continue-on-error": true, "timeout-minutes": 1, run: "node scripts/ci-scope.mjs",
+  });
+  expect(decision.outputs).toEqual({
+    run_gate: "${{ steps.reuse.outputs.run_gate }}", admission: "${{ steps.reuse.outputs.admission }}",
+    verified_run: "${{ steps.reuse.outputs.verified_run }}",
+  });
+  expect(text.match(/ci-scope/g)).toHaveLength(1);
+  for (const name of ["ubuntu-shard", "seeded-shard", "macos-shard"]) {
+    expect(jobs[name]!.if).toContain("needs.decision.outputs.run_gate == 'true'");
+    expect(jobs[name]!.if).not.toContain("scope");
+  }
+  expect(jobs["macos-shard"]!.if).toContain("github.event.pull_request.draft");
+  expect(jobs.macos!.steps.some(step => step.name === "macOS shards deferred for a draft PR")).toBe(true);
+});

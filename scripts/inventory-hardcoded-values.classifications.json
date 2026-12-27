@@ -372,6 +372,8 @@
   "scripts/ci-gates.mjs:page:inline:value[key].length > 100=100#0": "contract",
   "scripts/ci-gates.mjs:readActivePage:inline:active.rows.length >= 100=100#0": "contract",
   "scripts/ci-reuse.mjs:deadline:inline:deadline=60_000#0": "operational",
+  "scripts/ci-scope.mjs:limit:constant:limit=1024 * 1024#0": "safety floor",
+  "scripts/ci-scope.mjs:timeout:inline:timeout=1500#0": "operational",
   "scripts/cli-output-inventory.ts:<module>:inline:property.getText(main).slice=80#0": "contract",
   "scripts/cli-output-inventory.ts:columns:constant:columns=80#0": "contract",
   "scripts/cli-output-inventory.ts:controlPort:inline:controlPort=4600#0": "test seam",
