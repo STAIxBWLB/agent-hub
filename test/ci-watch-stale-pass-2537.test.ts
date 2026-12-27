@@ -52,6 +52,15 @@ test("a shard of another workflow, an older run, the same run, or a cancelled or
   expect(stateOf([old, row(job, 200, 1, "COMPLETED", later, "SKIPPED")])).toBe("COMPLETED");
 });
 
+test("a finished shard of a run that has its own aggregate never holds, so an older run rerun later is not held forever", () => {
+  // Run 200 finished with its shard and aggregate; run 100 is rerun as attempt 2 and its aggregate passes later, so it is the latest row by start time.
+  const second = row(ubuntu, 200, 1, "COMPLETED", later), shardOf200 = row(job, 200, 1, "COMPLETED", later);
+  const rerun = row(ubuntu, 100, 2, "COMPLETED", "2026-12-25T10:10:00Z");
+  expect(stateOf([second, shardOf200, rerun])).toBe("COMPLETED");
+  // Without the aggregate of run 200 in the rows, the same shard still holds the rerun's pass.
+  expect(stateOf([shardOf200, rerun])).toBe("PENDING");
+});
+
 test("without run ids a finished shard holds only when it started strictly later; unknown order never holds", () => {
   const bare = (name: string, status: string, startedAt: string | null, conclusion: string | null = status === "COMPLETED" ? "SUCCESS" : null) => row(name, null, null, status, startedAt, conclusion);
   const base = bare(ubuntu, "COMPLETED", earlier);

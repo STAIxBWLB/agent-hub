@@ -88,6 +88,14 @@ function certainlyNewer(shard: CheckRow, aggregate: CheckRow): boolean {
 /** #2537: a rerun may expose only shards until the aggregate starts. A newer shard, running or finished, keeps the older pass pending until a newer aggregate row exists (latestCheckRuns then
  * drops the older one). A cancelled or skipped shard never produces an aggregate result, so it does not hold. Evidence stays in row order, and the original rows stay intact for retry selection. */
 export function effectiveCheckRuns<T>(rows: readonly T[]): T[] {
+  // A finished shard is covered by its own run's aggregate: when the raw rows (not the latest-run selection) carry an aggregate row of that shard's own workflow, run and attempt, the shard has nothing left to wait for.
+  const ownAggregate = (shard: CheckRow, name: string): boolean => {
+    const run = shard.checkSuite?.workflowRun;
+    return positiveId(run?.databaseId) && positiveId(run?.runAttempt) && rows.some(row => {
+      const other = field(row), base = other?.checkSuite?.workflowRun;
+      return other?.name === name && positiveId(base?.databaseId) && base.databaseId === run.databaseId && base.runAttempt === run.runAttempt && workflowOf(other) === workflowOf(shard);
+    });
+  };
   const shards = new Map<string, CheckRow[]>();
   for (const row of rows) {
     const check = field(row);
@@ -103,6 +111,7 @@ export function effectiveCheckRuns<T>(rows: readonly T[]): T[] {
   return latest.map(row => {
     const check = field(row);
     if (check?.conclusion !== "SUCCESS" || typeof check.name !== "string") return row;
-    return shards.get(check.name)?.some(shard => isUnfinishedCheckStatus(shard.status) ? maySupersede(shard, check) : certainlyNewer(shard, check)) ? { ...row, status: "PENDING" } : row;
+    const name = check.name;
+    return shards.get(name)?.some(shard => isUnfinishedCheckStatus(shard.status) ? maySupersede(shard, check) : certainlyNewer(shard, check) && !ownAggregate(shard, name)) ? { ...row, status: "PENDING" } : row;
   });
 }

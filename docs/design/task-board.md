@@ -699,9 +699,10 @@ the latest ReadyForReview timestamp and unresolved thread flags. Missing,
 errored or paginated proof is pending. A successful aggregate stays pending
 while a newer run or attempt of the same workflow has an unfinished (queued,
 in progress, waiting, pending or requested) shard of that check, or a finished
-shard that is certainly newer, until the newer aggregate row exists (#2537). A
-cancelled or skipped shard never holds the pass, and neither does a shard of
-another workflow, an older run or the same run. The watcher, review admission,
+shard that is certainly newer and whose own run and attempt has no aggregate row
+yet, until the newer aggregate row exists (#2537). A cancelled or skipped shard
+never holds the pass, and neither does a shard of another workflow, an older run
+or the same run. The watcher, review admission,
 task PR view, merge adoption and both queue reads apply this rule before
 selecting required checks. If run and attempt numbers cannot establish order,
 the hub compares start times. For an unfinished shard, missing or tied times
