@@ -8966,12 +8966,21 @@ export class Tasks {
    * from its first request. A store that cannot be settled here leaves the record to the queue's own bounded attempts.
    */
   private repairMemory(task: Task): boolean {
+    const st = this.d.store;
+    if (!st) return false;
     const target = { id: task.id, key: this.memoryKey(task) };
-    const before = this.memorySettlement.snapshot().settled;
-    if (!this.memorySettlement.enqueue(target)) return false;
-    this.memorySettlement.drive(target.key);
-    // Counted only when the queue itself settled it: a failed or unresolved entry stays in the snapshot, not in the count.
-    return this.memorySettlement.snapshot().settled > before;
+    try { this.d.memoryCheck?.(); } catch { return false; }
+    if (this.memorySettlement.snapshot().entries.some(entry => entry.key === target.key && entry.state === "unresolved")) return false; // reported, never replayed
+    // The durable status decides, never settle's return value: a call that returned may still have left a partial write.
+    let threw = false;
+    try { st.store.settle(target.key, task.reviewer ?? task.owner ?? HUB); } catch { threw = true; }
+    let status: ReturnType<MemoryStore["settlementStatus"]> | undefined;
+    try { status = st.store.settlementStatus(target.key); } catch { status = undefined; }
+    if (!threw && status?.status === "complete") { this.memorySettlement.markSettled(); return true; }
+    // Only a status that shows nothing was written may go back to the queue's bounded attempts; anything else stays visible and is not replayed.
+    if (threw && status?.status === "none") this.memorySettlement.enqueue(target);
+    else this.memorySettlement.adopt(target);
+    return false;
   }
 
   /** Keys the store reports as attempted but unresolved: adopted as visible unresolved entries, never replayed. */
