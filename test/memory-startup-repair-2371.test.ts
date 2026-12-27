@@ -19,7 +19,7 @@ function stage(over: { throws?: boolean; status?: Status; settledRow?: boolean }
   const approved = board.update(task.id, "codex", "done", { state: "approved" });
   const key = taskKey(project, approved), calls = { settle: 0, outcome: 0 };
   const store = {
-    unsettledTaskKeys: () => ({ keys: [key] }), hasTask: () => true, settled: () => false,
+    unsettledTaskKeys: () => ({ keys: [key] }), hasTask: () => true, settled: () => over.settledRow === true && calls.settle > 0,
     settle: () => { calls.settle += 1; if (over.throws) throw new Error("settle failed"); return 1; },
     ...(over.status ? { settlementStatus: () => over.status } : {}),
     settleWithOutcome: () => { calls.outcome += 1; return { status: "complete" as const, promoted: 1 }; },
