@@ -93,3 +93,16 @@ test("a malformed group PR record is refused: unsorted ids, a wrong branch or an
   expect(bad({ ids: ["pi"], branch: "compat/pi-1.0.0" })).not.toThrow();
   expect(bad({})).not.toThrow();
 });
+
+test("two newer PRs of different versions jointly cover one old group PR: one supersede names both replacement branches, so neither close can run before both exist", () => {
+  const base = group(["pi", "qwen"], "98.0.0");
+  const input: CompatPublishInput = { ...base, upstreams: {}, candidates: [{ id: "pi", version: "100.0.0" }, { id: "qwen", version: "99.0.0" }],
+    artifacts: [summary("pi", "100.0.0", base.manifest.pi!), summary("qwen", "99.0.0", base.manifest.qwen!)],
+    existingPullRequests: [{ number: 9, id: "pi", ids: ["pi", "qwen"], version: "98.0.0", branch: "compat/pi+qwen-98.0.0", state: "open" } as CompatPullRequest] };
+  const closes = planCompatPublish(input).actions.filter(a => a.kind === "supersede-pr");
+  expect(closes).toHaveLength(1);
+  const close = closes[0]!;
+  if (close.kind !== "supersede-pr") throw Error("expected a supersede");
+  expect(close.number).toBe(9);
+  expect([...close.replacementBranches ?? []].sort()).toEqual(["compat/pi-100.0.0", "compat/qwen-99.0.0"]);
+});

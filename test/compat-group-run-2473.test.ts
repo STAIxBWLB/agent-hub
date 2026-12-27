@@ -188,6 +188,38 @@ test("an unbundled live action whose branch holds a foreign ref is refused with 
   } finally { f.cleanup(); }
 });
 
+// An old group PR (98.0.0) whose content no longer verifies, and a hand-edited open PR of pi at 99.0.0 that blocks the group replacement.
+async function blockedReplacement(f: ReturnType<typeof fixture>) {
+  const old = await runCompatPublisher(f.prepare("98.0.0").input, f.api);
+  const single = await runCompatPublisher(f.prepare("99.0.0", ["qwen"]).input, f.api);
+  const moved = f.api.token(); f.api.addCommit(moved, f.api.files(single.pullRequests[0]!.head), [single.pullRequests[0]!.head]);
+  f.api.refs.set("compat/pi-99.0.0", moved); f.api.pulls.find(row => row.head.ref === "compat/pi-99.0.0")!.head.sha = moved;
+  const head = old.pullRequests[0]!.head, row = f.api.commits.get(head)!, files = f.api.files(head);
+  f.api.addCommit(head, { ...files, "compat.ts": `${files["compat.ts"]}\n// tampered` }, row.parents);
+}
+
+test("an old PR that no longer verifies does not abort the run when its replacement is blocked: it stays open and the run reaches the tracker step", async () => {
+  const f = fixture(); try {
+    await blockedReplacement(f);
+    const before = open(f).map(row => row.head.ref).sort(), writes = f.api.writes.length;
+    const result = await runCompatPublisher(f.prepare("99.0.0").input, f.api);
+    expect(result.blocked?.map(row => row.refusal)).toEqual(["manual-head"]);
+    expect(open(f).map(row => row.head.ref).sort()).toEqual(before);
+    expect(result.pullRequests).toEqual([]);
+    expect(f.api.writes.slice(writes).every(row => /\/issues/.test(row.route))).toBe(true); // the run reached the tracker step and wrote nothing else
+  } finally { f.cleanup(); }
+});
+
+test("an old PR that no longer verifies still stops the run when its replacement can proceed", async () => {
+  const f = fixture(); try {
+    const old = await runCompatPublisher(f.prepare("98.0.0").input, f.api);
+    const head = old.pullRequests[0]!.head, row = f.api.commits.get(head)!, files = f.api.files(head);
+    f.api.addCommit(head, { ...files, "compat.ts": `${files["compat.ts"]}\n// tampered` }, row.parents);
+    await expect(runCompatPublisher(f.prepare("99.0.0").input, f.api)).rejects.toThrow();
+    expect(open(f).map(p => p.head.ref)).toEqual(["compat/pi+qwen-98.0.0"]);
+  } finally { f.cleanup(); }
+});
+
 test("pi's hand-edited open PR also blocks qwen at the same upstream release, and nothing opens a second PR for it (disjoint winners, edited head)", async () => {
   const f = fixture(); try {
     const first = await runCompatPublisher(f.prepare("99.0.0", ["qwen"]).input, f.api);

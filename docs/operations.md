@@ -4862,6 +4862,10 @@ preparation records `pullsUnknown`, makes no bundle, and the publisher withholds
 pull-request write with the reason `pull-inventory-unknown` while still updating #888.
 If the live plan wants a member set that was not bundled, that one write is refused
 with `bundle-plan` and the rest of the run, tracker included, still runs.
+A refused or blocked write never stops the run, and the old PR it would have replaced is
+not checked. The tracker is updated only when the run reaches that step: a write that can
+proceed and whose branch collides, or whose owned PR no longer verifies, still stops the run
+before #888 is touched, so the tracker can lag until that PR is fixed by hand.
 
 If main advances before the first write, the workflow prepares a new bundle from
 the latest main and the same watch and receipt artifacts. It retries at most

@@ -437,6 +437,8 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     work.push({ action, bundle: bundle!, ...(pull ? { pull } : {}), ...(reuse ? { reuse } : {}) });
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
+    // The apply loop skips a supersede whose replacement was refused, so its old PR is not touched: do not preflight it either.
+    if ((action.replacementBranches ?? [action.replacementBranch]).some(branch => blockedBranches.has(branch))) continue;
     const pull = pulls.find(p => p.number === action.number); if (!pull) fail("supersede-owner"); await verifyOwned(api, base, pull!);
   }
   const beforeIssue = await issue(api, base); if (beforeIssue) receiptBlocks(beforeIssue.body);
