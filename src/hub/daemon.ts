@@ -1,3 +1,4 @@
+import { publicSettlement } from "./memory-settlement.ts";
 import { peerSkillDirectory } from "../adapters/definitions/native-cli-skills.ts";
 import { abortSpecsStatusRequests } from "./control/dashboard-messages.ts";
 import { createDaemonStatus } from "./daemon-status.ts";
@@ -4236,7 +4237,11 @@ export async function startDaemon(opts: DaemonOptions) {
     get usageRollup() { return usageRollup; },
   };
   async function taskOpBody(by: PeerId, op: string, a: Record<string, any>, inProcess = false, piiTurn = false, toolSocket?: Sock, lineageTurns?: boolean): Promise<string> {
-    return runTaskOpBody(daemonScope, by, op, a, inProcess, piiTurn, toolSocket, lineageTurns);
+    // #2371: an approval's memory settlement must not start before its reply is written, so its timer stays held until
+    // the macrotask after this op resolves, which is after the caller's continuation has produced the reply.
+    const releaseSettlement = tasks.holdMemorySettlement();
+    try { return await runTaskOpBody(daemonScope, by, op, a, inProcess, piiTurn, toolSocket, lineageTurns); }
+    finally { setImmediate(releaseSettlement); }
   }
   function recoveryTaskPreface(peer: PeerId): void {
     if (recoveryPhase !== "restored") return;
@@ -5015,6 +5020,7 @@ export async function startDaemon(opts: DaemonOptions) {
     startModes: Object.fromEntries([...START_MODE_PEERS, ...configuredIds].map(peer => [peer, startModeOf(config.peers, peer, declarations, adapterCatalog)])),
     memoryProfile: memoryProfileStatus(includeAttentionItems),
     memoryRead: memory.readStatus(),
+    ...(() => { const view = publicSettlement(tasks.memorySettlementSnapshot()); return view.pending + view.failed + view.unresolved + view.dropped + view.settled ? { memorySettlement: view } : {}; })(),
     lifecycleStages: [...lifecycleConfig.stages],
     // ponytail: off keeps the #257 phase schema until RETIRED_WORKFLOW_FROM, when the alias and this flag go together.
     ...(lifecycleConfig.mode !== "off" ? { lifecycleCriteria: true } : {}),
