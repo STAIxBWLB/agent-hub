@@ -69,7 +69,7 @@ function maySupersede(shard: CheckRow, aggregate: CheckRow): boolean {
 }
 
 /** A check or suite that has not finished: GitHub reports these statuses until it completes. One definition, so a new status cannot be counted in one place and missed in another. */
-export const UNFINISHED_CHECK_STATUSES: ReadonlySet<string> = new Set(["QUEUED", "IN_PROGRESS", "WAITING", "PENDING", "REQUESTED"]);
+const UNFINISHED_CHECK_STATUSES: ReadonlySet<string> = new Set(["QUEUED", "IN_PROGRESS", "WAITING", "PENDING", "REQUESTED"]);
 export const isUnfinishedCheckStatus = (status: unknown): boolean => typeof status === "string" && UNFINISHED_CHECK_STATUSES.has(status);
 
 /** A finished shard holds an older pass only when it is certainly newer: a later run id, a later attempt of the same run, or (when ids are missing) a strictly later start. Unknown order never holds. */
