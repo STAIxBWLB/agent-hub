@@ -40,3 +40,25 @@ test("a history past the read bound is unknown: nothing is forwarded and prepara
   expect(pullsUnknown({ openPulls: Array.from({ length: 65 }, () => ({})) })).toBe(true);
   expect(pullsUnknown({ openPulls: [] })).toBe(false);
 });
+
+// The tracker states why a write did not happen; a clean run adds nothing.
+test("the tracker notes name a withheld inventory and each refused member set, and a clean run adds nothing", async () => {
+  const { publicationNotes } = await import("../scripts/compat-publish-run.ts");
+  expect(publicationNotes({})).toBe("");
+  expect(publicationNotes({ refused: [] })).toBe("");
+  expect(publicationNotes({ withheld: "pull-inventory-unknown" })).toBe("\nPull-request writes were withheld because the pull request inventory could not be read in full (pull-inventory-unknown); the rows below are still current.\n");
+  expect(publicationNotes({ refused: [{ ids: ["pi", "qwen"], version: "99.0.0", refusal: "bundle-plan" }, { ids: ["qwen"], version: "98.0.0", refusal: "bundle-plan" }] }))
+    .toBe("\nPull-request write refused for pi+qwen 99.0.0 (bundle-plan): the live state changed since preparation; the next run prepares it.\nPull-request write refused for qwen 98.0.0 (bundle-plan): the live state changed since preparation; the next run prepares it.\n");
+});
+
+test("the notes are appended to the report file, and a clean run leaves it byte-identical", async () => {
+  const { appendNotes, publicationNotes } = await import("../scripts/compat-publish-run.ts");
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "ahub-notes-")), file = join(dir, "report.md");
+  try {
+    writeFileSync(file, "report\n");
+    appendNotes(file, publicationNotes({})); expect(readFileSync(file, "utf8")).toBe("report\n");
+    appendNotes(file, publicationNotes({ withheld: "pull-inventory-unknown" }));
+    expect(readFileSync(file, "utf8")).toBe(`report\n${publicationNotes({ withheld: "pull-inventory-unknown" })}`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

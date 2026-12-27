@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
-import { runCompatPublisher } from "../scripts/compat-publish-run.ts";
+import { publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
 import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
@@ -51,6 +51,7 @@ test("a full group: the real preparer output publishes one PR for both ids", asy
     expect(p.prepared.bundles.map(row => row.directory)).toEqual(["pi+qwen-99.0.0"]);
     const result = await runCompatPublisher(p.input, w.api);
     expect(result.pullRequests.map(row => row.id)).toEqual(["pi", "qwen"]);
+    expect(publicationNotes(result)).toBe("");
     expect(w.open()).toEqual(["compat/pi+qwen-99.0.0"]);
   } finally { w.cleanup(); }
 });
@@ -77,6 +78,7 @@ test("an unknown pull inventory: no bundle is made, the PR writes are withheld w
     expect(result.pullRequests).toEqual([]); expect(w.open()).toEqual([]);
     expect(w.api.writes.some(row => /\/git\/|\/pulls/.test(row.route))).toBe(false);
     expect(w.api.issues.map(issue => issue.body).join("\n")).toContain("pi");
+    expect(publicationNotes(result)).toContain("pull-inventory-unknown");
   } finally { w.cleanup(); }
 });
 
@@ -89,6 +91,7 @@ test("a live plan that wants a member set preparation did not bundle refuses tha
     const live = await runCompatPublisher(moved.input, w.api);
     expect(live.refused).toEqual([{ ids: ["qwen"], version: "99.0.0", refusal: "bundle-plan" }]);
     expect(live.pullRequests).toEqual([]);
+    expect(publicationNotes(live)).toContain("refused for qwen 99.0.0 (bundle-plan)");
     expect(w.open()).toEqual(["compat/pi-100.0.0"]);
     expect(w.api.issues.length).toBeGreaterThan(0);
   } finally { w.cleanup(); }

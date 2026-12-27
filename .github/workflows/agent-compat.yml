@@ -244,7 +244,7 @@ jobs:
           COMPAT_DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry }}
         run: |
           args=(--prepared prepared --repo "$GITHUB_REPOSITORY" --source-base "$SOURCE_BASE_SHA")
-          if [ "$COMPAT_DRY" = true ]; then args+=(--dry-run); fi
+          if [ "$COMPAT_DRY" = true ]; then args+=(--dry-run); else args+=(--notes report.md); fi
           node --experimental-strip-types scripts/compat-publish-run.ts "${args[@]}"
       - name: Keep the agent-compat issue current
         id: tracker

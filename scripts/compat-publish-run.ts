@@ -526,6 +526,24 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   return result;
 }
 
+/** One line per withheld or refused write, for the tracker. A clean run returns the empty string, so its tracker body is unchanged. */
+export function publicationNotes(result: Pick<CompatPublisherResult, "withheld" | "refused">): string {
+  const lines = [
+    ...(result.withheld ? ["Pull-request writes were withheld because the pull request inventory could not be read in full (pull-inventory-unknown); the rows below are still current."] : []),
+    ...(result.refused ?? []).map(row => `Pull-request write refused for ${row.ids.join("+")} ${row.version} (${row.refusal}): the live state changed since preparation; the next run prepares it.`),
+  ];
+  return lines.length ? `\n${lines.join("\n")}\n` : "";
+}
+export function appendNotes(file: string, text: string): void {
+  if (!text) return;
+  const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = fstatSync(fd); if (!info.isFile() || info.nlink !== 1 || info.size > JSON_CAP) fail("notes");
+    const bytes = Buffer.from(text); let offset = 0;
+    while (offset < bytes.length) { const count = writeSync(fd, bytes, offset, bytes.length - offset); if (!count) fail("notes"); offset += count; }
+  } finally { closeSync(fd); }
+}
+
 /** Only the first-party gh executable is run; no repository or downloaded code executes here. */
 export function ghRestAPI(): GithubAPI {
   return { request(method, route, body) {
@@ -559,7 +577,7 @@ if (import.meta.main) {
       const key = args.shift()!;
       if (key === "--dry-run" && !dryRun) { dryRun = true; continue; }
       if (key === "--validate-only" && !validateOnly) { validateOnly = true; continue; }
-      if (!["--prepared", "--repo", "--source-base", "--retain-rows", "--verified-ids", "--candidate-ids"].includes(key) || fields[key] || !args.length) fail("arguments"); fields[key] = args.shift()!;
+      if (!["--prepared", "--repo", "--source-base", "--retain-rows", "--verified-ids", "--candidate-ids", "--notes"].includes(key) || fields[key] || !args.length) fail("arguments"); fields[key] = args.shift()!;
     }
     const repo = repository(fields["--repo"] ?? process.env.GITHUB_REPOSITORY ?? ""), api = ghRestAPI();
     if (fields["--retain-rows"]) {
@@ -584,8 +602,9 @@ if (import.meta.main) {
         } finally { closeSync(fd); }
       }
     } else {
-      if (!fields["--prepared"] || !fields["--source-base"] || fields["--verified-ids"] || fields["--candidate-ids"]) fail("arguments");
+      if (!fields["--prepared"] || !fields["--source-base"] || fields["--verified-ids"] || fields["--candidate-ids"] || fields["--notes"] && (dryRun || validateOnly)) fail("arguments");
       const result = await runCompatPublisher({ preparedDir: fields["--prepared"]!, repository: repo, sourceBaseSha: fields["--source-base"]!, dryRun, validateOnly }, api);
+      if (fields["--notes"]) appendNotes(resolve(fields["--notes"]), publicationNotes(result));
       if (process.env.COMPAT_REPREPARE === "true" && process.env.GITHUB_OUTPUT && !validateOnly) {
         appendFileSync(process.env.GITHUB_OUTPUT, "wrote=" + String(result.wrote) + "\n");
         if (result.pullRequests.length && process.env.GITHUB_STEP_SUMMARY)
