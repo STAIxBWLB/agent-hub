@@ -2,6 +2,7 @@
   "scripts/agent-compat-step.sh:shell:inline:head=1#0": "contract",
   "scripts/agent-compat-watch.ts:<anonymous>:inline:String(row.created_at ?? ).slice=10#0": "contract",
   "scripts/agent-compat-watch.ts:HEALTH_PAGES:constant:HEALTH_PAGES=25#0": "operational",
+  "scripts/agent-compat-watch.ts:HISTORY_BOT_PRS:constant:HISTORY_BOT_PRS=50#0": "operational",
   "scripts/agent-compat-watch.ts:harnessMatrix:inline:ahead.length > 8=8#0": "contract",
   "scripts/agent-compat-watch.ts:harnessMatrix:inline:row.version.length > 64=64#0": "safety floor",
   "scripts/agent-compat-watch.ts:latestVersion:inline:version.length <= 64=64#0": "safety floor",

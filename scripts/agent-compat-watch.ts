@@ -43,6 +43,8 @@ export interface PublisherHealth { lastPublish?: string; blocking: { number: num
 // report can say which version a blocked PR holds back instead of implying the whole publisher is stopped.
 const COMPAT_BRANCH = /^compat\/([a-z][a-z0-9-]{0,63})-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
 const HEALTH_PAGES = 25;
+// The recent closed history preparation reads: enough bot compat PRs to cover every id's latest merged version.
+const HISTORY_BOT_PRS = 50;
 // ponytail: the newest bot compat PR and the open list are found within 25 pages (2,500 pull requests, newest first).
 // Past that the report says unknown, never a partial read (#1968 advisory 3). Upgrade: filter by head branch prefix once
 // GitHub offers it on the list route.
@@ -88,7 +90,7 @@ export async function publisherState(repo: string, fetchImpl: FetchLike = fetch,
     const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
     const blocking = open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row);
     // Preparation must plan against the rows publication will plan against: the publisher's own decision (ownedBotPull) over the open list and a bounded recent history (merged ones count for already-published and newer-version drift).
-    const history = await pullPages(repo, "closed", fetchImpl, headers, rows => rows.filter(isBotCompat).length >= 50).catch(() => undefined);
+    const history = await pullPages(repo, "closed", fetchImpl, headers, rows => rows.filter(isBotCompat).length >= HISTORY_BOT_PRS).catch(() => undefined);
     const seen = new Set<number>(), openPulls = [...open, ...(history ?? [])].flatMap((row: any): OpenCompatPull[] => {
       const pull = ownedBotPull(row, repo, Object.keys(SOURCES));
       if (!pull || seen.has(pull.number)) return [];
