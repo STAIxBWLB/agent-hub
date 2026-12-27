@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The hub waits for a newer CI shard rerun before reporting a passing check or merge readiness, even when the previous aggregate is still green (Refs #2537).
+
 ## 0.73.0
 
 - Release N-1 for 0.73.x is published 0.72.0. 0.73.x declares agent-mem `>=0.68.2 <1.0.0` and agent-review `>=0.37.0 <1.0.0`; 0.72.0 declares `>=0.67.0 <1.0.0` and `>=0.25.0 <1.0.0`. Both use protocol 17 with descriptor floor 16. After a rollback, 0.72.0 does not read the `review_decisions` board table, refuses a conductor's restart or upgrade, and refuses settings changes and configuration reloads while `jcode_home_auto` is set. See the [upgrade notes](docs/quickstart.md#upgrading-to-0730) (Refs #2612).

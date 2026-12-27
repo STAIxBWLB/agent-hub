@@ -34,6 +34,11 @@ test("#2537: run and attempt take precedence over clocks, across the same workfl
   expect(await read(row(job, 51763847294, 2, "IN_PROGRESS", later, "other"))).toBe("passed");
   expect(await read({ ...shard, name: "check (macos-latest) shard 1/5" })).toBe("passed");
   expect(await read(shard)).toBe("pending");
+  expect(await read({ ...shard, startedAt: null, checkSuite: null })).toBe("pending");
+  expect(await read({ ...shard, startedAt: "2026-12-24T00:00:00Z" })).toBe("pending");
+  const second = row(ubuntu, 10, 2, "COMPLETED", earlier);
+  const old = row(job, 10, 1, "IN_PROGRESS", later);
+  expect((await pollCi(target, head, [ubuntu], graph([second, old]), true)).result).toBe("passed");
   expect(await read(row(job, 51758619210, 2, "QUEUED", null))).toBe("pending");
 });
 
