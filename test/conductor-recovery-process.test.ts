@@ -129,6 +129,8 @@ test("conductor CLI detached restart completes through a real target process wit
     while (!settled() && !expired()) await Bun.sleep(20);
     if (!terminal()) throw new Error(`${expired() ? "detached restart did not settle before the shared deadline" : "detached runner ended before a terminal receipt"}: ${receipt?.phase}/${receipt?.step}; steps: ${timeline()}`);
     if (Date.now() - startedAt > SLOW_RESTART_MS) console.warn(`slow detached restart (${Date.now() - startedAt}ms): ${timeline()}`);
+    // A receipt that ends blocked (or with an error) fails the assertion below: print the timeline first so that failure names the time spent in each step too (AC1).
+    if (receipt!.phase !== "completed" || receipt!.step !== "completed" || receipt!.error !== undefined) console.error(`detached restart ended ${receipt!.phase}/${receipt!.step} after ${Date.now() - startedAt}ms; steps: ${timeline()}`);
     expect({ phase: receipt!.phase, step: receipt!.step, error: receipt!.error }).toEqual({ phase: "completed", step: "completed", error: undefined });
     await sourceRelease;
     expect(receipt!.plan.kind).toBe("restart"); expect(receipt!.targetRoot).toBe(receipt!.sourceRoot);
