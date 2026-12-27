@@ -5,6 +5,7 @@
 // verdict). Model-free, no install, no account.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type CompatPolicy } from "../src/adapters/compat.ts";
+import { readLatestTable } from "../src/cli/agents-latest-table.ts";
 import { piInstallReport } from "../src/cli/agents.ts";
 import { CompatDispatchError, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
 import { ownership } from "./compat-publish-run.ts";
@@ -37,7 +38,9 @@ export const SOURCES: Record<CompatId, WatchSource> & Record<string, WatchSource
 const sourceLabel = (source: WatchSource): string =>
   source.kind === "npm" ? `npm ${source.pkg}` : source.kind === "github" ? `GitHub releases ${source.repo}` : "no public source";
 
-export type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ json: () => Promise<unknown> }>;
+export type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ json: () => Promise<unknown> } | Response>;
+
+const fetchPublic = (url: string, fetchImpl: FetchLike) => fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
 
 /** The latest published version a source offers, or undefined when it cannot be read (an unreadable source is unknown, never a crash). */
 export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = fetch): Promise<string | undefined> {
@@ -45,7 +48,7 @@ export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = 
     : source.kind === "github" ? `https://api.github.com/repos/${source.repo}/releases/latest` : undefined;
   if (!url) return undefined;
   try {
-    const body = (await (await fetchImpl(url, { signal: AbortSignal.timeout(15_000) })).json()) as { version?: unknown; tag_name?: unknown };
+    const body = (await (await fetchPublic(url, fetchImpl)).json()) as { version?: unknown; tag_name?: unknown };
     const raw = source.kind === "npm" ? body.version : body.tag_name;
     // A GitHub release tag carries a leading v (v0.99.1); the version policy stores plain semver.
     const version = typeof raw === "string" ? raw.replace(/^v/, "") : undefined;
@@ -163,6 +166,28 @@ export async function watchRows(fetchImpl: FetchLike = fetch): Promise<{ drift: 
   return { drift, notices, ahead, verified };
 }
 
+/** #2473 E4: compare exact verifications only. The tagged table is public data, never a candidate input. */
+async function pendingRelease(fetchImpl: FetchLike): Promise<string[]> {
+  const table = await readLatestTable(async url => {
+    const response = await fetchPublic(url, fetchImpl);
+    if (!("text" in response)) throw Error("release response unavailable");
+    return response;
+  }).catch(() => undefined);
+  if (!table || !Object.keys(table.entries).length) return ["", "Pending CLI verifications are unknown. Check the latest agent-hub release and its compatibility table."];
+
+  const rows: string[] = [];
+  for (const id of Object.keys(COMPAT) as CompatId[]) {
+    const policy: CompatPolicy = COMPAT[id];
+    if (policy.referenceOnly) continue;
+    const released = table.entries[id];
+    const pending = policy.verified.filter(version => !released || released.referenceOnly || !released.verified.includes(version));
+    if (pending.length) rows.push(`- \`${id}\` ${pending.join(", ")}`);
+  }
+  if (!rows.length) return ["", `No pending CLI verifications for agent-hub ${table.release}.`];
+  return ["", `Verified on main, missing from agent-hub ${table.release}`, "", ...rows, "",
+    "A patch release of agent-hub delivers these versions. A person must authorize the release."];
+}
+
 /**
  * The watcher's verdict, importable so tests inject a fake fetch. Exit 0 when every public source is verified (only
  * informational notices remain); exit 3 when any public source is ahead or unknown, with the drift header the step
@@ -170,7 +195,8 @@ export async function watchRows(fetchImpl: FetchLike = fetch): Promise<{ drift: 
  */
 export async function watch(fetchImpl: FetchLike = fetch, now = new Date(), health?: PublisherHealth): Promise<WatchVerdict> {
   const { drift, notices, ahead, verified } = await watchRows(fetchImpl);
-  const footer = [...(health ? renderPublisherHealth(health) : []), "", `Checked ${now.toISOString().slice(0, 10)} by .github/workflows/agent-compat.yml.`];
+  const pending = await pendingRelease(fetchImpl);
+  const footer = [...pending, ...(health ? renderPublisherHealth(health) : []), "", `Checked ${now.toISOString().slice(0, 10)} by .github/workflows/agent-compat.yml.`];
   if (!drift.length) {
     // All public sources verified: exit 0 even when an informational notice (agy) remains, so the workflow closes the drift issue.
     const report = ["Every watched agent CLI's latest published version is verified.", ...(notices.length ? ["", "Informational:", ...notices] : []), ...footer];
