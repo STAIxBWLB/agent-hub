@@ -8975,8 +8975,11 @@ export class Tasks {
     let threw = false;
     try { st.store.settle(target.key, task.reviewer ?? task.owner ?? HUB); } catch { threw = true; }
     let status: ReturnType<MemoryStore["settlementStatus"]> | undefined;
-    try { status = st.store.settlementStatus(target.key); } catch { status = undefined; }
-    if (!threw && status?.status === "complete") { this.memorySettlement.markSettled(); return true; }
+    const hasStatus = typeof st.store.settlementStatus === "function";
+    try { status = hasStatus ? st.store.settlementStatus(target.key) : undefined; } catch { status = undefined; }
+    // The settled() fallback is only for a store without a status method. A real store always decides by settlementStatus,
+    // because settled() only says a settle row exists and does not check receipts or promotions.
+    if (!threw && (hasStatus ? status?.status === "complete" : st.store.settled(target.key))) { this.memorySettlement.markSettled(); return true; }
     // Only a status that shows nothing was written may go back to the queue's bounded attempts; anything else stays visible and is not replayed.
     if (threw && status?.status === "none") this.memorySettlement.enqueue(target);
     else this.memorySettlement.adopt(target);
