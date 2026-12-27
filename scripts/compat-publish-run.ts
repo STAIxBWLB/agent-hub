@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compare, compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
-import { anyUnmet, blockSiblings, dryRunKept, firstUnmetCarrier, hasNormalCheckRun } from "./compat-publish-checks.ts";
+import { blockSiblings, dryRunKept, firstUnmetCarrier, firstUnmetRow, hasNormalCheckRun, withheldBranches } from "./compat-publish-checks.ts";
 import { prerequisitesOf, rowsWaitingOn, supersedeRows, type SupersedeRow } from "./compat-publish-order.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
@@ -461,9 +461,13 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   };
   const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
   const unmet = (row: Pick<SupersedeRow, "carriedBy">) => firstUnmetCarrier(row.carriedBy, carriedHead, unchanged, head => hasNormalCheckRun(r => api.request("GET", r), base, head));
-  if (input.dryRun) { kept.push(...await dryRunKept(plan.actions, unmet)); if (kept.length) result.kept = kept; }
   const olds = supersedeRows(plan.actions);
-  if (input.dryRun || input.validateOnly) { for (const w of work) if (w.collide && !await anyUnmet(rowsWaitingOn(olds, w.action.branch, w.action.version), unmet)) w.collide(); return result; }
+  if (input.dryRun || input.validateOnly) {
+    const withheld = await withheldBranches(work, (branch, version) => prerequisitesOf(olds, plan.actions, branch, version), (branch, version) => firstUnmetRow(rowsWaitingOn(olds, branch, version), unmet), compare);
+    for (const w of work) if (w.collide && !withheld.has(w.action.branch)) w.collide();
+    if (input.dryRun) { kept.push(...await dryRunKept(plan.actions, withheld, blockedBranches, unmet)); if (kept.length) result.kept = kept; }
+    return result;
+  }
   work.sort((x, y) => compare(y.action.version, x.action.version));
   const skippedChanged = new Set<string>(), lacks = new Map<string, string>();
   for (const { action, bundle, pull, reuse, collide } of work) {

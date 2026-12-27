@@ -12,7 +12,7 @@ export async function hasNormalCheckRun(read: (route: string) => Promise<unknown
       const value = obj(await read(`${base}/actions/runs/${id}/jobs?filter=latest&per_page=100`)), jobs = Array.isArray(value.jobs) ? value.jobs : [];
       if (!Number.isSafeInteger(value.total_count) || Number(value.total_count) > jobs.length) return false;
       // Only a decision job in a known state counts: finished with success or failure, or still waiting or running.
-      return jobs.some(job => { const row = obj(job); return row.name === "decision" && (row.status === "completed" ? row.conclusion === "success" || row.conclusion === "failure" : ["queued", "in_progress", "waiting", "pending", "requested"].includes(String(row.status))); });
+      return jobs.some(job => { const row = obj(job); return row.name === "decision" && ("conclusion" in row && (row.status === "completed" ? row.conclusion === "success" || row.conclusion === "failure" : row.conclusion === null && ["queued", "in_progress", "waiting", "pending", "requested"].includes(String(row.status)))); });
     } catch { return false; }
   };
   try {
@@ -30,10 +30,28 @@ export async function firstUnmetCarrier(carriedBy: Carried, headOf: (number: num
   return undefined;
 }
 
-/** A dry run reads the same carriers, so its plan matches what apply would keep. */
-export async function dryRunKept(actions: readonly { kind: string; number?: number; carriedBy?: Carried }[], unmet: (row: { carriedBy?: Carried }) => Promise<string | undefined>): Promise<{ number: number; replacement: string; reason: "replacement-changed" }[]> {
-  const rows: { number: number; replacement: string; reason: "replacement-changed" }[] = [];
-  for (const action of actions) if (action.kind === "supersede-pr" && action.carriedBy?.length) { const why = await unmet(action); if (why) { rows.push({ number: action.number!, replacement: why, reason: "replacement-changed" }); console.error(`compat publisher: dry run: PR #${action.number} would stay open: carrier ${why} has no normal check run`); } }
+type Kept = { number: number; replacement: string; reason: "replacement-changed" | "replacement-blocked" };
+/**
+ * The branches an apply would leave unwritten, decided before any ref is read: a newer prerequisite that is missing or itself withheld, or an unmet carrier
+ * (the value names the carrier). Newer versions settle first, as apply orders its writes.
+ */
+export async function withheldBranches(work: readonly { action: { branch: string; version: string } }[], newer: (branch: string, version: string) => string[], waiting: (branch: string, version: string) => Promise<string | undefined>, order: (a: string, b: string) => number): Promise<Map<string, string>> {
+  const inRun = new Set(work.map(row => row.action.branch)), out = new Map<string, string>();
+  for (const { action } of [...work].sort((x, y) => order(y.action.version, x.action.version))) {
+    const missing = newer(action.branch, action.version).find(branch => !inRun.has(branch) || out.has(branch)), carrier = missing ? undefined : await waiting(action.branch, action.version);
+    if (missing || carrier) out.set(action.branch, carrier ?? missing!);
+  }
+  return out;
+}
+
+/** A dry run keeps the same old PRs apply would keep, from the same calculation. */
+export async function dryRunKept(actions: readonly { kind: string; number?: number; carriedBy?: Carried; replacementBranch?: string; replacementBranches?: string[] }[], withheld: ReadonlyMap<string, string>, blocked: ReadonlySet<string>, unmet: (row: { carriedBy?: Carried }) => Promise<string | undefined>): Promise<Kept[]> {
+  const rows: Kept[] = [];
+  for (const action of actions) if (action.kind === "supersede-pr") {
+    const branches = action.replacementBranches ?? [action.replacementBranch!], blockedOne = branches.find(branch => blocked.has(branch)), held = branches.find(branch => withheld.has(branch)), why = blockedOne || held ? undefined : await unmet(action);
+    const row: Kept | undefined = blockedOne ? { number: action.number!, replacement: blockedOne, reason: "replacement-blocked" } : held ? { number: action.number!, replacement: withheld.get(held)!, reason: "replacement-changed" } : why ? { number: action.number!, replacement: why, reason: "replacement-changed" } : undefined;
+    if (row) { rows.push(row); console.error(`compat publisher: dry run: PR #${row.number} would stay open: ${row.replacement} is blocked, withheld or has no normal check run`); }
+  }
   return rows;
 }
 
@@ -48,8 +66,9 @@ export function blockSiblings(actions: readonly CompatPublishAction[], blocked: 
   }
 }
 
-/** True when any of the rows has a carrier that is gone, moved or without a normal check run. */
-export async function anyUnmet<T>(rows: readonly T[], unmet: (row: T) => Promise<string | undefined>): Promise<boolean> {
-  for (const row of rows) if (await unmet(row)) return true;
-  return false;
+
+/** The first carrier (a branch) left unmet by any of the rows, or undefined. */
+export async function firstUnmetRow<T>(rows: readonly T[], unmet: (row: T) => Promise<string | undefined>): Promise<string | undefined> {
+  for (const row of rows) { const why = await unmet(row); if (why) return why; }
+  return undefined;
 }
