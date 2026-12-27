@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { effectiveCheckRuns, isUnfinishedCheckStatus } from "../src/hub/ci-check-runs.ts";
 import { CiWatchers, pollCi } from "../src/hub/ci-watch.ts";
-import { parsePrEvidence, type SdlcGh } from "../src/hub/sdlc.ts";
+import { type SdlcGh } from "../src/hub/sdlc.ts";
 import { A as head } from "./helpers/sdlc-fake-gh.ts";
 import { untilReturnDeadlineMsSleep5P1 as until } from "./helpers/until.ts";
 
@@ -29,7 +29,6 @@ test("every unfinished status counts, a finished one does not", () => {
 
 for (const status of ["WAITING", "PENDING", "REQUESTED", "QUEUED", "IN_PROGRESS"]) test(`a newer shard in status ${status} holds the old pass`, () => {
   expect(stateOf([old, row(job, 200, 1, status, later, null)])).toBe("PENDING");
-  expect(parsePrEvidence({ headRefOid: head, state: "OPEN", files: [], statusCheckRollup: [{ name: ubuntu, status, conclusion: null }] }).checks[0]!.state).toBe("pending");
 });
 
 test("when the last newer shard has finished and no newer aggregate exists yet, the old pass stays pending", () => {

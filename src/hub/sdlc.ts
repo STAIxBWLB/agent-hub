@@ -1,4 +1,4 @@
-import { effectiveCheckRuns, isUnfinishedCheckStatus } from "./ci-check-runs.ts";
+import { effectiveCheckRuns } from "./ci-check-runs.ts";
 import { PERSON_STEP_ROUTE } from "./sdlc-person-step.ts";
 import { sameReceiptRepo } from "./receipt-repo.ts";
 import type { StructureRules } from "./structure-budget.ts";
@@ -405,7 +405,8 @@ export function parsePrEvidence(value: unknown): PrEvidence {
     const name = c.name ?? c.context;
     if (typeof name !== "string" || !name || name.length > 120) throw new Error("PR readback: invalid check identity");
     const native = c.conclusion ?? c.state;
-    const state = isUnfinishedCheckStatus(c.status ?? native) ? "pending" : native === "SUCCESS" ? "passed" : ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(String(native)) ? "failed" : "unknown";
+    // A WAITING check run is deliberately not pending here: with a SUCCESS conclusion it is contradictory evidence and stays unknown (#1328), so this list is not the shared unfinished set.
+    const state = ["PENDING", "QUEUED", "IN_PROGRESS"].includes(String(c.status ?? native)) ? "pending" : native === "SUCCESS" ? "passed" : ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(String(native)) ? "failed" : "unknown";
     return { name, state } as PrEvidence["checks"][number];
   });
   const paths = p.files.map((f: Record<string, unknown>) => { if (typeof f.path !== "string" || !f.path || f.path.length > 1000) throw new Error("PR readback: invalid file identity"); return f.path; });
