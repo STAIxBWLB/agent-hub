@@ -104,7 +104,16 @@ test("conductor CLI detached restart completes through a real target process wit
     const announced = JSON.parse(stdout!); operationId = announced.id; expect(operationId).toMatch(/^[a-f0-9-]{36}$/);
     let receipt: RecoveryOperation | undefined;
     const terminal = () => receipt !== undefined && (receipt.phase === "completed" || receipt.phase === "blocked");
-    const read = () => { receipt = readOperation<RecoveryOperation>(operationId!, home); return terminal(); };
+    // AC1: when each receipt step was first seen, in ms since the producer started. Printed on failure and when the restart passes slowly (#2623).
+    const startedAt = Date.now();
+    const stepTimes: Array<{ step: string; at: number }> = [];
+    const timeline = () => stepTimes.map((entry, i) => `${entry.step} +${entry.at}ms (${(stepTimes[i + 1]?.at ?? Date.now() - startedAt) - entry.at}ms)`).join(", ");
+    const read = () => {
+      receipt = readOperation<RecoveryOperation>(operationId!, home);
+      const label = receipt === undefined ? undefined : `${receipt.phase}/${receipt.step}`;
+      if (label !== undefined && stepTimes[stepTimes.length - 1]?.step !== label) stepTimes.push({ step: label, at: Date.now() - startedAt });
+      return terminal();
+    };
     const settled = () => {
       if (read()) return true;
       if (runner === undefined || processLiveness(runner.pid, runner.signature) !== "gone") return false;
@@ -113,7 +122,8 @@ test("conductor CLI detached restart completes through a real target process wit
       return true;
     };
     while (!settled() && !expired()) await Bun.sleep(20);
-    if (!terminal()) throw new Error(`${expired() ? "detached restart did not settle before the shared deadline" : "detached runner ended before a terminal receipt"}: ${receipt?.phase}/${receipt?.step}`);
+    if (!terminal()) throw new Error(`${expired() ? "detached restart did not settle before the shared deadline" : "detached runner ended before a terminal receipt"}: ${receipt?.phase}/${receipt?.step}; steps: ${timeline()}`);
+    if (Date.now() - startedAt > 10_000) console.warn(`slow detached restart (${Date.now() - startedAt}ms): ${timeline()}`);
     expect({ phase: receipt!.phase, step: receipt!.step, error: receipt!.error }).toEqual({ phase: "completed", step: "completed", error: undefined });
     await sourceRelease;
     expect(receipt!.plan.kind).toBe("restart"); expect(receipt!.targetRoot).toBe(receipt!.sourceRoot);
