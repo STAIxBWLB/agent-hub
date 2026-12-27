@@ -203,11 +203,11 @@ In an isolated Linux run with Bun 1.5.0, the daemon answered a new control conne
 and its status request while a separate process still held the placement lock.
 With agent-mem 0.68.3 the same probe completed only after the sync had stopped waiting.
 
-| Action after the probe | 0.68.3 probe (ms) | 0.69.0 probe (ms) | 0.69.0 outcome |
+| Action after the probe | 0.68.3 probe (ms) | 0.70.0 probe (ms) | 0.70.0 outcome |
 | --- | ---: | ---: | --- |
 | Keep the lock | 3,038 | 157 | One busy skip |
-| Release the lock | 3,033 | 154 | Same pass succeeded |
-| Stop the daemon | 3,039 | 154 | Wait interrupted before release |
+| Release the lock | 3,033 | 155 | Same pass succeeded |
+| Stop the daemon | 3,039 | 155 | Wait interrupted before release |
 
 Run `env -u AGENTHUB_HOME bun test --timeout 120000 test/memory-sync-wait-2585.test.ts`
 at `c77d61d949e52b85edeeafac32738cb662717746` for the failing control, then on the
@@ -215,7 +215,7 @@ updated branch with its own frozen install. Each row is one observation per vers
 The timer starts at the local Git remote visibility check. It includes a deliberate
 150 ms delay, the hello handshake and the status reply. The test checks ordering.
 It then reads `amem sync --status --json` in the disposable home to confirm that the
-0.69.0 transport still reports `lockWait`. This separate read is outside the probe time.
+0.70.0 transport still reports `lockWait`. This separate read is outside the probe time.
 A fourth test injects an uncertain publication and checks for one transport call.
 
 This fixture uses active placement. The earlier two-project replay uses a legacy
