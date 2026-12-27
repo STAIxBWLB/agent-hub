@@ -697,11 +697,16 @@ close or cancellation. Each poll is one bounded, metadata-only
 `gh api graphql` read. It reads check contexts, draft and conflict state,
 the latest ReadyForReview timestamp and unresolved thread flags. Missing,
 errored or paginated proof is pending. A successful aggregate stays pending
-while a newer run or attempt of the same workflow has a queued or running
-shard of that check (#2537). The watcher, review admission, task PR view,
-merge adoption and both queue reads apply this rule before selecting required
-checks. If run and attempt numbers cannot establish order, the hub compares
-start times. Missing or tied times cannot prove the aggregate is current.
+while a newer run or attempt of the same workflow has an unfinished (queued,
+in progress, waiting, pending or requested) shard of that check, or a finished
+shard that is certainly newer, until the newer aggregate row exists (#2537). A
+cancelled or skipped shard never holds the pass, and neither does a shard of
+another workflow, an older run or the same run. The watcher, review admission,
+task PR view, merge adoption and both queue reads apply this rule before
+selecting required checks. If run and attempt numbers cannot establish order,
+the hub compares start times. For an unfinished shard, missing or tied times
+cannot prove the aggregate is current. For a finished shard, only a strictly
+later start counts, so an unknown order never holds a pass forever.
 A macOS aggregate from a pre-ready workflow run cannot report a ready failure.
 Draft results go to the owner,
 in-review results to the owner and reviewer, and approved results to the
