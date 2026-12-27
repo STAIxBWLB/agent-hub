@@ -179,3 +179,40 @@ test("a newer PR whose checks were never dispatched does not carry an omitted me
     expect(w.api.comments).toHaveLength(1);
   } finally { w.cleanup(); }
 });
+
+// A workflow_dispatch run counts as a normal check run only when its own jobs show a decision job that was not skipped (prepare_bundle and timing_runs=20 skip it).
+const normal = [{ name: "decision", conclusion: "success" }], skipped = [{ name: "decision", conclusion: "skipped" }];
+const modes: [string, ({ name: string; conclusion: string | null }[] | "error")[], boolean][] = [
+  ["bundle-only run (decision skipped)", [skipped], false], ["timing-only run (decision skipped)", [skipped], false], ["run whose jobs are not listed yet", [[]], false],
+  ["unreadable jobs answer", ["error"], false], ["decision cancelled", [[{ name: "decision", conclusion: "cancelled" }]], false],
+  ["normal run", [normal], true], ["normal run still running", [[{ name: "decision", conclusion: null }]], true], ["mixed: bundle-only and normal", [skipped, normal], true], ["mixed: bundle-only and unreadable", [skipped, "error"], false],
+];
+for (const [name, jobs, closes] of modes) test("#2473 carrier check run: " + name + (closes ? " lets the old group close" : " keeps the old group open, un-noted"), async () => {
+  const w = world(); try {
+    const ids = ["qwen", "qwen-capabilities"], group = "compat/qwen+qwen-capabilities-99.0.0", newer = "compat/qwen-capabilities-100.0.0";
+    await publish(w, "99.0.0", ids);
+    w.api.dispatchFails = true;
+    await expect(publish(w, "100.0.0", ["qwen-capabilities"])).rejects.toThrow();
+    w.api.dispatchFails = false;
+    for (const row of jobs) w.api.runs.push({ head_sha: w.api.refs.get(newer)!, event: "workflow_dispatch", jobs: row });
+    const dry = await runCompatPublisher({ ...(await w.prepare("99.0.0", [], {}, true, ids)).input, dryRun: true }, w.api);
+    expect(dry.kept?.length ?? 0).toBe(closes ? 0 : 1);
+    if (!closes) expect(dry.kept![0]!.replacement).toBe(newer);
+    const result = await publish(w, "99.0.0", ids);
+    expect(w.api.pulls[0]!.state).toBe(closes ? "closed" : "open");
+    expect(w.api.comments).toHaveLength(closes ? 1 : 0);
+    if (!closes) { expect(w.open()).toContain(group); expect(result.kept?.[0]?.replacement).toBe(newer); }
+  } finally { w.cleanup(); }
+});
+
+test("#2473 a failed read of the carrying PR keeps the old group and the run goes on", async () => {
+  const w = world(); try {
+    const ids = ["qwen", "qwen-capabilities"], newer = "compat/qwen-capabilities-100.0.0";
+    await publish(w, "99.0.0", ids); await publish(w, "100.0.0", ["qwen-capabilities"]);
+    const number = w.api.pulls.find(p => p.head.ref === newer)!.number, send = w.api.request.bind(w.api);
+    w.api.request = async (m: "POST" | "GET" | "PATCH", r: string, v?: unknown) => { if (m === "GET" && r.endsWith("/pulls/" + number)) throw new GithubApiError(503); return send(m, r, v); };
+    const result = await publish(w, "99.0.0", ids);
+    expect(w.api.pulls[0]!.state).toBe("open"); expect(w.api.comments).toHaveLength(0);
+    expect(result.kept?.[0]?.replacement).toBe(newer);
+  } finally { w.cleanup(); }
+});

@@ -14,7 +14,7 @@ export class CompatFakeGithub implements GithubAPI {
   calls: { method: string; route: string; body: unknown }[] = [];
   blobs = new Map<string, Buffer>(); trees = new Map<string, Map<string, FakeLeaf>>(); commits = new Map<string, { tree: string; parents: string[] }>(); refs = new Map<string, string>();
   pulls: FakePull[] = []; issues: { number: number; title: string; body: string; state: string }[] = []; comments: { number: number; body: string }[] = [];
-  runs: { head_sha: string; event: string }[] = []; next = 100; dispatchFails = false; closeFails = false; closeThenFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
+  runs: { head_sha: string; event: string; jobs?: { name: string; conclusion: string | null }[] | "error" }[] = []; next = 100; dispatchFails = false; closeFails = false; closeThenFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
   token(): string { return createHash("sha1").update(String(this.next++)).digest("hex"); }
   store(value: string | Buffer): string { const bytes = Buffer.from(value); const sha = gitHash(bytes); this.blobs.set(sha, bytes); return sha; }
   addCommit(sha: string, files: Record<string, string>, parents: string[] = []): void {
@@ -36,7 +36,8 @@ export class CompatFakeGithub implements GithubAPI {
       if (url.startsWith("/pulls?") && this.pullPage) return this.pullPage(Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? 1));
       if (url.startsWith("/pulls?")) return this.pulls.map(p => structuredClone(p));
       if (url.startsWith("/issues?")) return this.issues.filter(i => i.state === "open").map(i => structuredClone(i));
-      if (url.startsWith("/actions/workflows/check.yml/runs?")) { const head = /[?&]head_sha=([^&]+)/.exec(url)?.[1], rows = this.runs.filter(row => row.head_sha === head); return { total_count: rows.length, workflow_runs: rows }; }
+      if (url.startsWith("/actions/workflows/check.yml/runs?")) { const head = /[?&]head_sha=([^&]+)/.exec(url)?.[1], rows = this.runs.map((row, index) => ({ id: index + 1, head_sha: row.head_sha, event: row.event })).filter(row => row.head_sha === head); return { total_count: rows.length, workflow_runs: rows }; }
+      if (/^\/actions\/runs\/\d+\/jobs\?/.test(url)) { const row = this.runs[Number(url.split("/")[3]) - 1]; if (!row || row.jobs === "error") throw new GithubApiError(503); const jobs = row.jobs ?? [{ name: "decision", conclusion: "success" }]; return { total_count: jobs.length, jobs }; }
       if (/^\/pulls\/\d+$/.test(url)) { const row = this.pulls.find(p => p.number === Number(url.split("/")[2])); if (!row) throw new GithubApiError(404); return structuredClone(row); }
       if (/^\/issues\/\d+\/comments\?/.test(url)) return this.comments.filter(row => row.number === Number(url.split("/")[2]));
       if (/^\/issues\/\d+$/.test(url)) { const row = this.issues.find(p => p.number === Number(url.split("/")[2])); if (!row) throw new GithubApiError(404); return structuredClone(row); }

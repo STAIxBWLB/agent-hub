@@ -458,24 +458,47 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   if (data.index.pullsUnknown) { result.withheld = "pull-inventory-unknown"; console.error("compat publisher: pull-request writes withheld (pull-inventory-unknown): the watcher could not read the pull requests in full; the tracker is still updated"); }
   if (plan.held?.length) { result.held = plan.held; for (const row of plan.held) console.error(`compat publisher: kept PR #${row.number} (${row.version}) open and opened no smaller same-release PR: ${row.members.join(", ")} has no replacement and no explicit cause in this run`); }
   if (notes.skipped.length) { result.skipped = notes.skipped; for (const row of notes.skipped) console.error(`compat publisher: skipped ${row.state} bot PR #${row.number} (${row.id} ${row.version}): its head was changed by hand`); }
-  if (input.dryRun || input.validateOnly) return result;
   const unchanged = async (number: number, branch: string, head: string) => {
-    const raw = object(await api.request("GET", `${base}/pulls/${number}`));
+    // A failed read of the PR cannot show it unchanged: the caller keeps the old group and the run goes on (independent writes and the tracker still run).
+    let raw: Record<string, unknown>;
+    try { raw = object(await api.request("GET", `${base}/pulls/${number}`)); } catch (error) { if (error instanceof MainMoved) throw error; return false; }
     let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
     return !!live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch;
   };
   const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
-  // A carrying PR needs a check run dispatched for its head: its marker predates the dispatch.
-  const dispatched = async (head: string) => api.request("GET", `${base}/actions/workflows/check.yml/runs?head_sha=${head}&event=workflow_dispatch`).then(value => Number(object(value).total_count) > 0, () => false);
+  // A carrying PR needs a normal check run for its head: its marker predates the dispatch. A workflow_dispatch run with prepare_bundle or timing_runs=20 skips the
+  // decision job and the normal checks, and the runs API returns no inputs, so a run counts only when its own jobs show a decision job that was not skipped or cancelled.
+  // Unreadable, unlisted or partial answers prove nothing: the carrier is unmet and the old group stays open.
+  const normalRun = async (id: number) => {
+    try {
+      const value = object(await api.request("GET", `${base}/actions/runs/${id}/jobs?filter=latest&per_page=100`)), jobs = Array.isArray(value.jobs) ? value.jobs : [];
+      if (!Number.isSafeInteger(value.total_count) || Number(value.total_count) > jobs.length) return false;
+      return jobs.some(job => { const row = object(job); return row.name === "decision" && row.conclusion !== "skipped" && row.conclusion !== "cancelled"; });
+    } catch { return false; }
+  };
+  const dispatched = async (head: string) => {
+    try {
+      const value = object(await api.request("GET", `${base}/actions/workflows/check.yml/runs?head_sha=${head}&event=workflow_dispatch&per_page=100`)), runs = Array.isArray(value.workflow_runs) ? value.workflow_runs : [];
+      if (!Number.isSafeInteger(value.total_count) || Number(value.total_count) > runs.length) return false;
+      for (const run of runs) { const id = object(run).id; if (Number.isSafeInteger(id) && await normalRun(id as number)) return true; }
+      return false;
+    } catch { return false; }
+  };
   const unmet = async (row: Pick<SupersedeRow, "carriedBy">) => { for (const c of row.carriedBy ?? []) { const head = carriedHead(c.number); if (!head || !await unchanged(c.number, c.branch, head) || !await dispatched(head)) return c.branch; } return undefined; };
+  // A dry run reads the same carriers, so its plan matches what apply would keep.
+  if (input.dryRun) {
+    for (const action of plan.actions) if (action.kind === "supersede-pr" && action.carriedBy?.length) { const why = await unmet(action); if (why) kept.push({ number: action.number, replacement: why, reason: "replacement-changed" }); }
+    if (kept.length) { result.kept = kept; for (const row of kept) console.error(`compat publisher: dry run: PR #${row.number} would stay open (${row.reason}): carrying PR ${row.replacement} has no normal check run or changed`); }
+  }
+  if (input.dryRun || input.validateOnly) return result;
   const olds = supersedeRows(plan.actions);
   work.sort((x, y) => compare(y.action.version, x.action.version));
-  const skippedChanged = new Set<string>();
+  const skippedChanged = new Set<string>(), carrierUnmet = new Map<string, string>();
   for (const { action, bundle, pull, reuse } of work) {
     let moved = false;
     // An unpublished or moved newer prerequisite leaves this PR unopened.
     for (const branch of prerequisitesOf(olds, plan.actions, action.branch, action.version)) { const mine = publishedPulls.get(branch); if (!mine || !await unchanged(mine.number, branch, mine.head)) moved = true; }
-    for (const row of rowsWaitingOn(olds, action.branch, action.version)) if (await unmet(row)) moved = true;
+    for (const row of rowsWaitingOn(olds, action.branch, action.version)) { const why = await unmet(row); if (why) { moved = true; carrierUnmet.set(action.branch, why); } }
     // ponytail: a later change cannot be prevented; ceiling one run with the smaller PR and old PR both open, upgrade path a conditional create.
     if (moved) { skippedChanged.add(action.branch); continue; }
     const prior = pull?.owner.head ?? reuse?.owner.head;
@@ -528,7 +551,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     if (blockedOne) { kept.push({ number: action.number, replacement: blockedOne, reason: "replacement-blocked" }); continue; } // its replacement was refused: keep the old PR open and let the drift rows reach the tracker
     // An unpublished replacement keeps the old PR open (kept); tracker rows are still written.
     const missing = replacements.find(branch => !publishedBranches.has(branch));
-    if (missing) { kept.push({ number: action.number, replacement: missing, reason: skippedChanged.has(missing) ? "replacement-changed" : "replacement-blocked" }); continue; }
+    if (missing) { kept.push({ number: action.number, replacement: carrierUnmet.get(missing) ?? missing, reason: skippedChanged.has(missing) ? "replacement-changed" : "replacement-blocked" }); continue; }
     // Re-read each replacement once, right before the note and the close: it must still be open, bot-owned, on its planned branch and at the head this run published.
     // ponytail: the window between this read and the close stays (GitHub has no compare-and-close); ceiling one stale close per run, upgrade path a close that names the expected head.
     let changed: string | undefined;
