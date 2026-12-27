@@ -681,9 +681,7 @@
         "src/ui/roadmap-model.ts",
         "src/cli/recovery-handover.ts",
         "src/hub/control/conductor-session.ts",
-        "src/hub/reconcile-memory-batches.ts",
-        "src/hub/ci-check-runs.ts",
-        "src/hub/memory-settlement.ts"
+        "src/hub/reconcile-memory-batches.ts"
       ]
     },
     "docs/agent-notes/local-worker.md": {
@@ -717,6 +715,8 @@
       "verifiedAgainst": "d597baaa22170067e0314b780d4d493920280be5",
       "paths": [
         "src/hub/tasks.ts",
+        "src/hub/ci-check-runs.ts",
+        "src/hub/memory-settlement.ts",
         "src/hub/board.ts",
         "src/hub/routing.ts",
         "src/hub/hub-tools.ts",
