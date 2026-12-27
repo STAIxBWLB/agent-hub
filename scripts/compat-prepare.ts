@@ -125,7 +125,7 @@ function canonicalEnvelopes(raw: unknown[], plan: CompatPublishPlan, candidates:
     const grouped = plan.actions.find(row => (row.kind === "create-group-pr" || row.kind === "update-group-pr") && row.ids.includes(candidate.id) && row.version === candidate.version);
     const action = grouped ?? plan.actions.find(row => row.id === candidate.id && row.version === candidate.version);
     if (!action || action.kind === "supersede-pr" || !object(value.installation)) return rejected();
-    const spec = manifest[candidate.id]!, projected = action.kind === "update-drift" ? undefined : action.kind === "create-group-pr" || action.kind === "update-group-pr" ? action.receipts.find(row => row.id === candidate.id) : action.receipt;
+    const spec = manifest[candidate.id]!, projected: PublishedReceipt | undefined = action.kind === "update-drift" ? undefined : "receipts" in action ? action.receipts.find(row => row.id === candidate.id) : action.receipt;
     const legs = projected?.legs ?? (action.kind === "update-drift" ? action.legs : []);
     if (!legs.length) return rejected();
     const policy = projected?.autoAdmit ?? autoAdmit(candidate.id, spec);
