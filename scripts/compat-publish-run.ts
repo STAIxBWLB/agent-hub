@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compare, compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
-import { blockSiblings, dryRunKept, firstUnmetCarrier, hasNormalCheckRun } from "./compat-publish-checks.ts";
+import { anyUnmet, blockSiblings, dryRunKept, firstUnmetCarrier, hasNormalCheckRun } from "./compat-publish-checks.ts";
 import { prerequisitesOf, rowsWaitingOn, supersedeRows, type SupersedeRow } from "./compat-publish-order.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
@@ -410,8 +410,8 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const plugin = object(parse(files["plugin.json"]!)); if (plugin.name !== "agent-hub" || plugin.version !== packageJson.version) fail("plugin-version");
   }
   const blocked: NonNullable<CompatPublisherResult["blocked"]> = [], refused: NonNullable<CompatPublisherResult["refused"]> = [];
-  const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>; bundle: Bundle; pull?: BotPull; reuse?: BotPull }[] = [];
-  const blockedBranches = new Set<string>(), collisions: [string, () => never][] = [];
+  const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>; bundle: Bundle; pull?: BotPull; reuse?: BotPull; collide?: () => never }[] = [];
+  const blockedBranches = new Set<string>();
   for (const action of plan.actions) {
     if (action.kind !== "create-pr" && action.kind !== "update-pr" && action.kind !== "create-group-pr" && action.kind !== "update-group-pr") continue;
     // #1966: an open bot PR with a foreign head blocks its own id and version; every other action still runs.
@@ -429,19 +429,19 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const pull = pulls.find(p => p.state === "open" && p.branch === action.branch), currentRef = await ref(api, base, action.branch);
     // #2473 E1: a branch left behind by a closed bot PR that is still its own unchanged head is reused; anything else on it is a collision.
     const reuse = currentRef && !pull && !rawCollisions.length ? pulls.find(p => p.state === "closed" && p.branch === action.branch && p.owner.head === currentRef) : undefined;
+    let collide: (() => never) | undefined;
     if (rawCollisions.length > 1 || rawCollisions.length && !pull || currentRef && !pull && !reuse || (action.kind === "update-pr" || action.kind === "update-group-pr") && pull?.number !== action.number) {
       // #1968 advisory 2: a settled bot PR whose head was changed by hand leaves its branch behind, and force:false means
       // that branch can never be re-used. Name the PR and the next step rather than a collision a person has to reconstruct.
       const stale = currentRef && !pull && !rawCollisions.length ? notes.skipped.find(row => notes.skippedBranch.get(row.number) === action.branch) : undefined;
-      // A sibling blocked by hand takes this action out of the run (below), so a refusal is raised only for an action that stays: it must not hide the blocked one's refusal and the tracker.
-      collisions.push([action.branch, () => stale ? fail("stale-bot-branch", `branch ${action.branch} still points at the ${stale.state} bot PR #${stale.number} whose head was changed by hand; delete the branch or inspect that PR by hand`) : fail("branch-collision")]); continue;
+      // The refusal is raised only if the action stays in the run: a blocked sibling or an unmet carrier takes it out, and must not hide that refusal or the tracker.
+      collide = () => stale ? fail("stale-bot-branch", `branch ${action.branch} still points at the ${stale.state} bot PR #${stale.number} whose head was changed by hand; delete the branch or inspect that PR by hand`) : fail("branch-collision");
     }
-    if (pull) await verifyOwned(api, base, pull);
-    if (reuse) await verifyOwned(api, base, reuse);
-    work.push({ action, bundle: bundle!, ...(pull ? { pull } : {}), ...(reuse ? { reuse } : {}) });
+    if (!collide && pull) await verifyOwned(api, base, pull);
+    if (!collide && reuse) await verifyOwned(api, base, reuse);
+    work.push({ action, bundle: bundle!, ...(pull ? { pull } : {}), ...(reuse ? { reuse } : {}), ...(collide ? { collide } : {}) });
   }
   blockSiblings(plan.actions, blockedBranches, work);
-  for (const [branch, refuse] of collisions) if (!blockedBranches.has(branch)) refuse();
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
     // The apply loop skips a supersede whose replacement was refused, so its old PR is not touched: do not preflight it either.
     if ((action.replacementBranches ?? [action.replacementBranch]).some(branch => blockedBranches.has(branch))) continue;
@@ -455,24 +455,25 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   if (plan.held?.length) { result.held = plan.held; for (const row of plan.held) console.error(`compat publisher: kept PR #${row.number} (${row.version}) open and opened no smaller same-release PR: ${row.members.join(", ")} has no replacement and no explicit cause in this run`); }
   if (notes.skipped.length) { result.skipped = notes.skipped; for (const row of notes.skipped) console.error(`compat publisher: skipped ${row.state} bot PR #${row.number} (${row.id} ${row.version}): its head was changed by hand`); }
   const unchanged = async (number: number, branch: string, head: string) => {
-    const raw = await api.request("GET", `${base}/pulls/${number}`).then(object, e => { if (e instanceof MainMoved) throw e; }); if (!raw) return false;
+    const raw = await api.request("GET", `${base}/pulls/${number}`).then(object).catch(e => { if (e instanceof MainMoved) throw e; }); if (!raw) return false;
     let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
     return !!live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch;
   };
   const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
   const unmet = (row: Pick<SupersedeRow, "carriedBy">) => firstUnmetCarrier(row.carriedBy, carriedHead, unchanged, head => hasNormalCheckRun(r => api.request("GET", r), base, head));
   if (input.dryRun) { kept.push(...await dryRunKept(plan.actions, unmet)); if (kept.length) result.kept = kept; }
-  if (input.dryRun || input.validateOnly) return result;
   const olds = supersedeRows(plan.actions);
+  if (input.dryRun || input.validateOnly) { for (const w of work) if (w.collide && !await anyUnmet(rowsWaitingOn(olds, w.action.branch, w.action.version), unmet)) w.collide(); return result; }
   work.sort((x, y) => compare(y.action.version, x.action.version));
   const skippedChanged = new Set<string>(), lacks = new Map<string, string>();
-  for (const { action, bundle, pull, reuse } of work) {
+  for (const { action, bundle, pull, reuse, collide } of work) {
     let moved = false;
     // An unpublished or moved newer prerequisite leaves this PR unopened.
     for (const branch of prerequisitesOf(olds, plan.actions, action.branch, action.version)) { const mine = publishedPulls.get(branch); if (!mine || !await unchanged(mine.number, branch, mine.head)) moved = true; }
     for (const row of rowsWaitingOn(olds, action.branch, action.version)) { const w = await unmet(row); if (w) { moved = true; lacks.set(action.branch, w); } }
     // ponytail: a later change cannot be prevented; ceiling one run with the smaller PR and old PR both open, upgrade path a conditional create.
     if (moved) { skippedChanged.add(action.branch); continue; }
+    collide?.();
     const prior = pull?.owner.head ?? reuse?.owner.head;
     await assertBase(); if (await ref(api, base, action.branch) !== prior) fail("branch-moved");
     if (pull) {

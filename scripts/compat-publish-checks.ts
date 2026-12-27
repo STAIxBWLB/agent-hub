@@ -11,7 +11,8 @@ export async function hasNormalCheckRun(read: (route: string) => Promise<unknown
     try {
       const value = obj(await read(`${base}/actions/runs/${id}/jobs?filter=latest&per_page=100`)), jobs = Array.isArray(value.jobs) ? value.jobs : [];
       if (!Number.isSafeInteger(value.total_count) || Number(value.total_count) > jobs.length) return false;
-      return jobs.some(job => { const row = obj(job); return row.name === "decision" && row.conclusion !== "skipped" && row.conclusion !== "cancelled"; });
+      // Only a decision job in a known state counts: finished with success or failure, or still waiting or running.
+      return jobs.some(job => { const row = obj(job); return row.name === "decision" && (row.status === "completed" ? row.conclusion === "success" || row.conclusion === "failure" : ["queued", "in_progress", "waiting", "pending", "requested"].includes(String(row.status))); });
     } catch { return false; }
   };
   try {
@@ -45,4 +46,10 @@ export function blockSiblings(actions: readonly CompatPublishAction[], blocked: 
       if (same) { blocked.add(branch); const at = work.findIndex(row => row.action === same); if (at >= 0) work.splice(at, 1); }
     }
   }
+}
+
+/** True when any of the rows has a carrier that is gone, moved or without a normal check run. */
+export async function anyUnmet<T>(rows: readonly T[], unmet: (row: T) => Promise<string | undefined>): Promise<boolean> {
+  for (const row of rows) if (await unmet(row)) return true;
+  return false;
 }

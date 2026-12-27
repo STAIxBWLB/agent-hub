@@ -181,11 +181,11 @@ test("a newer PR whose checks were never dispatched does not carry an omitted me
 });
 
 // A workflow_dispatch run counts as a normal check run only when its own jobs show a decision job that was not skipped (prepare_bundle and timing_runs=20 skip it).
-const normal = [{ name: "decision", conclusion: "success" }], skipped = [{ name: "decision", conclusion: "skipped" }];
-const modes: [string, ({ name: string; conclusion: string | null }[] | "error")[], boolean][] = [
+const normal = [{ name: "decision", status: "completed", conclusion: "success" }], skipped = [{ name: "decision", status: "completed", conclusion: "skipped" }];
+const modes: [string, ({ name: string; status?: string; conclusion: string | null }[] | "error")[], boolean][] = [
   ["bundle-only run (decision skipped)", [skipped], false], ["timing-only run (decision skipped)", [skipped], false], ["run whose jobs are not listed yet", [[]], false],
-  ["unreadable jobs answer", ["error"], false], ["decision cancelled", [[{ name: "decision", conclusion: "cancelled" }]], false],
-  ["normal run", [normal], true], ["normal run still running", [[{ name: "decision", conclusion: null }]], true], ["mixed: bundle-only and normal", [skipped, normal], true], ["mixed: bundle-only and unreadable", [skipped, "error"], false],
+  ["unreadable jobs answer", ["error"], false], ["decision cancelled", [[{ name: "decision", status: "completed", conclusion: "cancelled" }]], false],
+  ["normal run", [normal], true], ["normal run still running", [[{ name: "decision", status: "in_progress", conclusion: null }]], true], ["decision job with no state", [[{ name: "decision", conclusion: null }]], false], ["mixed: bundle-only and normal", [skipped, normal], true], ["mixed: bundle-only and unreadable", [skipped, "error"], false],
 ];
 for (const [name, jobs, closes] of modes) test("#2473 carrier check run: " + name + (closes ? " lets the old group close" : " keeps the old group open, un-noted"), async () => {
   const w = world(); try {
