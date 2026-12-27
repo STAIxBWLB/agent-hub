@@ -4777,7 +4777,6 @@ var init_test_integrity = __esm(() => {
   ];
   redFirstSchema = { type: "object", additionalProperties: false, required: ["red", "green"], properties: { red: legSchema("failed"), green: legSchema("passed") } };
 });
-
 // src/hub/sdlc-person-step.ts
 var PERSON_STEP_ROUTE = "The configured conductor may run this on your instruction in its session.";
 var init_sdlc_person_step = __esm(() => {

@@ -695,8 +695,14 @@ approval, with a deadline per phase, and stops on a different head, merge,
 close or cancellation. Each poll is one bounded, metadata-only
 `gh api graphql` read. It reads check contexts, draft and conflict state,
 the latest ReadyForReview timestamp and unresolved thread flags. Missing,
-errored or paginated proof is pending. A macOS aggregate from a pre-ready
-workflow run cannot report a ready failure. Draft results go to the owner,
+errored or paginated proof is pending. A successful aggregate stays pending
+while a newer run or attempt of the same workflow has a queued or running
+shard of that check (#2537). The watcher, review admission, task PR view,
+merge adoption and both queue reads apply this rule before selecting required
+checks. If run and attempt numbers cannot establish order, the hub compares
+start times. Missing or tied times cannot prove the aggregate is current.
+A macOS aggregate from a pre-ready workflow run cannot report a ready failure.
+Draft results go to the owner,
 in-review results to the owner and reviewer, and approved results to the
 reviewer and conductor. Merge readiness requires exact-head required checks
 and zero unresolved threads. Two consecutive conflicts notify the owner and conductor once per head.
