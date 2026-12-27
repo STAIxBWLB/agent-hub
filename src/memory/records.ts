@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
-import { CaptureStore, CAPTURE_MAX_EXCERPT, CAPTURE_MAX_PATHS, RECORD_INSTRUCTION, isDenied, looksSecret, parseRecordLines, type ParsedRecord } from "@staix/agent-mem";
+import { CAPTURE_MAX_EXCERPT, CAPTURE_MAX_PATHS, RECORD_INSTRUCTION, isDenied, looksSecret, parseRecordLines, type CaptureStore, type ParsedRecord } from "@staix/agent-mem";
+import { openCaptureStore } from "./capture-open.ts";
 
 // used-by: test/headless-records.test.ts
 export interface RecordCaptureCounts { accepted: number; dropped: number; bytes: number }
@@ -86,11 +87,11 @@ export class RecordCapture {
       if (!this.current(policy)) return empty;
       if (records.length) {
         const project = policy.project, peer = policy.peer, session = policy.session, turn = policy.turn, at = policy.at;
-        store = new CaptureStore({ project, cwd: policy.cwd, ...(policy.home === undefined ? { memoryDir: policy.memoryDir } : { home: policy.home }),
+        store = openCaptureStore({ project, cwd: policy.cwd, ...(policy.home === undefined ? { memoryDir: policy.memoryDir } : { home: policy.home }),
           screen: text => {
             try { return !this.current(policy) || looksSecret(text) || policy.publicText(text) !== true || !this.current(policy); }
             catch { return true; }
-          } });
+          } }).store;
         for (const record of records) {
           const index = parsed.records.indexOf(record);
           if (!this.current(policy)) break;

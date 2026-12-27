@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { controlWriteSpan } from "../hub/control-write-trace.ts";
 import { AGENT_MEM_VERSION } from "../hub/memory-profile.ts";
-import { CaptureStore, SearchIndex, captureShardDir, looksSecret, memoryBase, type CaptureOptions as StoreCaptureOptions, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
+import { captureSettings, openCaptureStore } from "./capture-open.ts";
+import { SearchIndex, looksSecret, type CaptureOptions as StoreCaptureOptions, type CaptureStore, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
 
 interface CaptureEvent {
   project: string; at?: string; agent: string; event: string; tool?: string; paths?: string[]; status?: string; excerpt: string;
@@ -40,24 +39,6 @@ function policyText(value: unknown): string {
 function toolJson(text: string | undefined): unknown {
   if (text === undefined) return undefined;
   try { return JSON.parse(text) as unknown; } catch { return undefined; }
-}
-
-/** The bound agent-mem puts on a config file. */
-const CONFIG_BYTES = 64 * 1024;
-/**
- * One JSON settings file as it is now, or null when there is none. agent-mem reads a limits file it cannot open or parse as "no settings",
- * which drops an offload hold and lets the next append delete rows, so here anything but absence or valid JSON throws and the capture is skipped (#2523).
- * The bytes count because a rewrite inside one clock tick can keep every stat field; ctime counts because access can be lost and restored between two reads.
- */
-function settingsFile(path: string): { state: string; value: unknown } | null {
-  if (!lstatSync(path, { throwIfNoEntry: false })) return null;
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-  try {
-    const stat = fstatSync(fd, { bigint: true });
-    if (!stat.isFile() || stat.size > BigInt(CONFIG_BYTES)) throw new Error("a capture settings file is not a bounded regular file");
-    const text = readFileSync(fd, "utf8");
-    return { state: [stat.dev, stat.ino, stat.ctimeNs, text].join(":"), value: JSON.parse(text) };
-  } finally { closeSync(fd); }
 }
 
 /** In-process amem host. No worker URL, HTTP, model, timer or resident helper. Errors are neutral and fail open. */
@@ -142,30 +123,14 @@ export class MemoryClient {
       return { status: "candidate", id: `candidate:${id}` };
     });
   }
-  /**
-   * An open store keeps the limits, offload hold and policy it read, and appends evict by them. The package does not export them all,
-   * so a change to any file that sets one reopens the store (#2523). It is used only when those files were the same before and after it opened.
-   */
-  private openCapture(options: Omit<StoreCaptureOptions, "project">, project: string, screen: (text: string) => boolean): CaptureStore {
-    const base = options.memoryDir ?? memoryBase(options.home);
-    const keyNow = () => {
-      // Read the identity here, never through machineId(): that writes, and only the store's constructor checks first that this version may.
-      const id = options.machine ?? (settingsFile(join(base, "machine.json"))?.value as { id?: unknown } | null | undefined)?.id;
-      const shard = typeof id === "string" && /^[0-9a-f]{16}$/.test(id) ? captureShardDir(base, project, id) : undefined;
-      return JSON.stringify([shard, options.capMb, options.retentionDays, ...["formats.json", "capture-config.json", "amem.config.json", "settings.json"].map(name => settingsFile(join(base, name))?.state),
-        ...(shard ? ["config.json", "capture-config.json"].map(name => settingsFile(join(shard, name))?.state) : [])]);
-    };
-    let key = keyNow();
-    if (this.captureStore && this.captureKey === key) return this.captureStore;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      this.releaseCapture();
-      this.captureStore = new CaptureStore({ ...options, project, screen });
-      const opened = keyNow();
-      if (opened === key) { this.captureKey = key; return this.captureStore; }
-      key = opened;
-    }
+  /** An open store keeps the settings it read, and the package does not export them all, so a change to any file that sets one reopens it (#2523). */
+  private openCapture(options: StoreCaptureOptions): CaptureStore {
+    const settings = captureSettings(options);
+    if (this.captureStore && this.captureKey === settings) return this.captureStore;
     this.releaseCapture();
-    throw new Error("the capture settings kept changing while the store opened");
+    const opened = openCaptureStore(options, settings);
+    this.captureKey = opened.settings;
+    return this.captureStore = opened.store;
   }
   async appendCapture(event: CaptureEvent): Promise<unknown> {
     return this.run(o => {
@@ -175,8 +140,7 @@ export class MemoryClient {
       const complete = policyText([data, toolJson(event.input), toolJson(event.output)]);
       if (!o.capture || !o.publicText(complete) || looksSecret(complete)) return undefined;
       o.check();
-      const options = o.capture();
-      const store = this.openCapture(options, o.project, text => looksSecret(text) || !o.publicText(text));
+      const store = this.openCapture({ ...o.capture(), project: o.project, screen: text => looksSecret(text) || !o.publicText(text) });
       const at = event.at ?? new Date().toISOString();
       // The receipt is stored in the clear and makes a repeat of the same call one row, so it holds only identity, never content (#2523).
       // Without a source or tool id nothing tells a repeat from a second event at the same clock tick: no receipt, and every row stays.
