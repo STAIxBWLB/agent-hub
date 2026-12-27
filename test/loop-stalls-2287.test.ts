@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { captureAnswer } from "../scripts/benchmarks/loop-stalls-capture.ts";
+import { captureAnswer, captureLabels } from "../scripts/benchmarks/loop-stalls-capture.ts";
 import { processTable } from "../src/hub/child-process.ts";
 import { spawnReplay, matchLoopEvents, selectCells, REPORT_SCHEMA, checkReport, countsForAc1, eventCoverage, lostStallCount, privacyFindings, replyProblem, windowRecord, type Interval, type StallEvent } from "../scripts/benchmarks/loop-stalls-2287.ts";
 
@@ -224,3 +224,21 @@ test("aborting replay waits for a TERM-resistant descendant after its leader exi
     await cleanup();
   }
 }, 20_000);
+
+test("#2287 the original baseline still selects exactly the legacy A and B cells", async () => {
+  const { BASELINE_SCHEMA } = await import("../scripts/benchmarks/loop-stalls-2287.ts");
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(tmpdir() + "/loop-baseline-");
+  const baselineFile = dir + "/baseline.json";
+  try {
+    const A = ["A-large", "A-small", "A-turn-end", "A-memory", ...captureLabels.map(label => "A-capture-" + label)];
+    const B = ["B-snapOn-targetEmpty", "B-snapOn-targetFull", "B-snapOff-targetEmpty", "B-snapOff-targetFull"];
+    const cells = [...A, ...B].flatMap(label => [false, true].map(counted => ({ label, counted, repeat: 1, ok: true })));
+    writeFileSync(baselineFile, JSON.stringify({ schema: BASELINE_SCHEMA, environment: { seed: 2287 }, repeat: 1, windowMs: 1000, cells }));
+    for (const which of ["A", "B"] as const) {
+      const selected = selectCells({ mode: "case", which, repeat: 1, windowMs: 1000, baselineFile });
+      expect(selected.map(cell => cell.label)).toEqual(which === "A" ? A : B);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
