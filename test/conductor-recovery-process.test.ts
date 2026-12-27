@@ -15,6 +15,9 @@ import { emulatedBoundedTools } from "./fakes/bounded-capabilities.ts";
 import { COMPAT } from "../src/adapters/compat.ts";
 import { untilExpectLabelAttempts300Sleep20P1 as until } from "./helpers/until.ts";
 
+// ponytail: slow-pass print threshold for the restart timeline, set from #2623 macOS measurements (whole restart 17.8 to 26.9 s, mean 21.1 s over 20 passes): above the usual pass, below the 45 s deadline.
+const SLOW_RESTART_MS = 25_000;
+
 /** Poll a named completion condition, never infer completion from elapsed sleep. */
 function freeWindow(): number {
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -74,6 +77,11 @@ test("conductor CLI detached restart completes through a real target process wit
     try { expect((await person.request({ t: "kill", instanceId: target.instanceId })).ok).toBe(true); } finally { person.close(); }
     await until(() => processLiveness(target!.pid, target!.signature) === "gone", "owned target process ended", 150);
   };
+  // AC1 (#2623): when each row was first seen, in ms since the shared deadline was set (the same clock the deadline uses), starting with a row at 0 so the durations add up to the elapsed time.
+  // The finally block prints the list when the body did not finish, so every failing run shows it: a producer that fails or is killed at the deadline, a dead runner, a blocked receipt, a later assertion.
+  let startedAt = Date.now(), bodyFinished = false;
+  const stepTimes: Array<{ step: string; at: number }> = [];
+  const timeline = () => stepTimes.map((entry, i) => `${entry.step} +${entry.at}ms (${(stepTimes[i + 1]?.at ?? Date.now() - startedAt) - entry.at}ms)`).join(", ");
   try {
     source = await startDaemon({ cwd: root, stateDir: project.stateDir, projectId: project.id, instanceId: sourceInstance,
       controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: loadConfig(root), snapshotClock: () => 0, configWatch: false,
@@ -92,9 +100,10 @@ test("conductor CLI detached restart completes through a real target process wit
     cli = producer;
     // #1577: the producer announces the operation and exits when it has spawned the detached runner; a real restart takes about 7 s idle and 15 to 20 s on a loaded CI runner (the flake ledger's failures came at
     // 24 to 25 s, the receipt still at an intermediate step), so the old fixed 10 s and 15 s budgets ended runs that were still progressing. The waits are on the conditions that settle the test: the producer exiting,
-    // then a terminal receipt, or the detached runner gone without one (a crashed runner can never finish: that fails at once and names the step). One shared 30 s deadline (body 30 s + post-receipt waits 2 x 6 s + cleanup waits 2 x 3 s + process stops stays under the 60 s test timeout, so the timeout never fires inside a spawnSync, tests.md) is a cleanup
+    // then a terminal receipt, or the detached runner gone without one (a crashed runner can never finish: that fails at once and names the step). One shared 45 s deadline (body 45 s + post-receipt waits 2 x 6 s + cleanup waits 2 x 3 s + process stops stays under the 90 s test timeout, so the timeout never fires inside a spawnSync, tests.md) is a cleanup
     // bound only, never a guess at restart time: when it passes the producer is killed and the test throws, so the finally block (runner and target cleanup) always runs instead of the test timeout abandoning it.
-    const deadline = Date.now() + 30_000;
+    startedAt = Date.now(); stepTimes.push({ step: "producer running", at: 0 });
+    const deadline = startedAt + 45_000;
     const expired = () => Date.now() >= deadline;
     const watchdog = setTimeout(() => producer.kill("SIGTERM"), Math.max(0, deadline - Date.now()));
     let code: number, stdout: string, stderr: string;
@@ -104,7 +113,13 @@ test("conductor CLI detached restart completes through a real target process wit
     const announced = JSON.parse(stdout!); operationId = announced.id; expect(operationId).toMatch(/^[a-f0-9-]{36}$/);
     let receipt: RecoveryOperation | undefined;
     const terminal = () => receipt !== undefined && (receipt.phase === "completed" || receipt.phase === "blocked");
-    const read = () => { receipt = readOperation<RecoveryOperation>(operationId!, home); return terminal(); };
+    stepTimes.push({ step: "producer exited", at: Date.now() - startedAt });
+    const read = () => {
+      receipt = readOperation<RecoveryOperation>(operationId!, home);
+      const label = receipt === undefined ? undefined : `${receipt.phase}/${receipt.step}`;
+      if (label !== undefined && stepTimes[stepTimes.length - 1]?.step !== label) stepTimes.push({ step: label, at: Date.now() - startedAt });
+      return terminal();
+    };
     const settled = () => {
       if (read()) return true;
       if (runner === undefined || processLiveness(runner.pid, runner.signature) !== "gone") return false;
@@ -114,6 +129,7 @@ test("conductor CLI detached restart completes through a real target process wit
     };
     while (!settled() && !expired()) await Bun.sleep(20);
     if (!terminal()) throw new Error(`${expired() ? "detached restart did not settle before the shared deadline" : "detached runner ended before a terminal receipt"}: ${receipt?.phase}/${receipt?.step}`);
+    if (Date.now() - startedAt > SLOW_RESTART_MS) console.warn(`slow detached restart (${Date.now() - startedAt}ms): ${timeline()}`);
     expect({ phase: receipt!.phase, step: receipt!.step, error: receipt!.error }).toEqual({ phase: "completed", step: "completed", error: undefined });
     await sourceRelease;
     expect(receipt!.plan.kind).toBe("restart"); expect(receipt!.targetRoot).toBe(receipt!.sourceRoot);
@@ -139,7 +155,9 @@ test("conductor CLI detached restart completes through a real target process wit
     expect(() => authorizeConductorRecovery(project.stateDir, privateGrant.binding, () => true)).toThrow("conductor recovery authority unavailable");
     expect(existsSync(unexpected)).toBe(false);
     await stopTarget();
+    bodyFinished = true;
   } finally {
+    if (!bodyFinished) console.error(`detached restart did not finish (${Date.now() - startedAt}ms since the deadline was set); steps: ${stepTimes.length ? timeline() : "producer not yet running"}`);
     const failures: unknown[] = [], safely = async (work: () => Promise<unknown>) => { try { await work(); } catch (error) { failures.push(error); } };
     await safely(async () => { if (cli && cli.exitCode === null) { cli.kill("SIGTERM"); await cli.exited; } });
     try { operationId ??= recoveryLock(home, root); } catch (error) { failures.push(error); }
@@ -152,4 +170,4 @@ test("conductor CLI detached restart completes through a real target process wit
     if (!failures.length) rmSync(temporary, { recursive: true, force: true });
     expect(failures.length, "owned restart processes could not all be confirmed stopped; fixture retained").toBe(0);
   }
-}, 60_000);
+}, 90_000);
