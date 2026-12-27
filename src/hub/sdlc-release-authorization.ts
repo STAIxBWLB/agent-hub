@@ -1,3 +1,4 @@
+import { PERSON_STEP_ROUTE } from "./sdlc-person-step.ts";
 import { releaseTrackedClean } from "./release-worktree.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { USER, type PeerId } from "./envelope.ts";
@@ -57,7 +58,7 @@ export class ReleaseAuthorizations {
   private current(): void { if (this.ports.current?.() === false) throw new ReleaseAuthorizationError("release authorization unavailable during lifecycle transition"); }
   /** #1120: a checker that is missing or failed is its own refusal; only evidence that is read and not fresh is "stale documentation". An injected reader keeps its undefined meaning (no evidence). */
   private actor(by: PeerId): void {
-    if (by !== USER && (typeof by !== "string" || !by.trim() || this.ports.conductor?.() !== by)) throw new ReleaseAuthorizationError("only the person or the configured conductor may authorize a release");
+    if (by !== USER && (typeof by !== "string" || !by.trim() || this.ports.conductor?.() !== by)) throw new ReleaseAuthorizationError(`only the person or the configured conductor may authorize a release. ${PERSON_STEP_ROUTE}`);
   }
   private git(): ReleaseGit {
     let remaining = 5000;

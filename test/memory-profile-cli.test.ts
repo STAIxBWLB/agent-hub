@@ -67,10 +67,10 @@ test("invalid selected profile refuses before a default CLI open can create lega
 });
 
 
-test("profile-check is person-only and decay JSON alone carries additive profile metadata", async () => {
-  expect(classifyPeerCommand("memory", ["profile-check"])).toBe("console");
-  expect(classifyPeerCommand("memory", ["profile-check", "--json"])).toBe("console");
-  expect(classifyPeerCommand("memory", ["--json", "profile-check"])).toBe("console");
+test("profile-check admits agent diagnosis and decay JSON alone carries additive profile metadata", async () => {
+  expect(classifyPeerCommand("memory", ["profile-check"])).toBe("allowed");
+  expect(classifyPeerCommand("memory", ["profile-check", "--json"])).toBe("allowed");
+  expect(classifyPeerCommand("memory", ["--json", "profile-check"])).toBe("allowed");
   const f = fixture();
   const result = JSON.parse(await memoryCommand(["decay", "--json"], f.cwd, { store: f.store, person: true }));
   expect(result.memoryProfile).toMatchObject({ profile: "shared-v1", state: "ready" });
@@ -169,3 +169,107 @@ test("standalone memory and goal refusals explain selector inspection and explic
     expect(message).not.toContain("restart the hub");
   }
 });
+
+test("#2532 agent checks only its own authenticated public profile, including turn and selector refusals", async () => {
+  const { Registry } = await import("../src/hub/registry.ts");
+  const { PROTOCOL } = await import("../src/hub/control-client.ts");
+  const { statusMessage } = await import("../src/hub/control/dashboard-messages.ts");
+  const home = temp(), root = temp(), otherRoot = temp(), registry = new Registry(join(home, "registry.db"));
+  const projects = [registry.register(root), registry.register(otherRoot)];
+  const other = projects[1]!;
+  const roles: string[] = [];
+  let foreign = 0, privateTurn = false, old = false;
+  let profile: unknown = { state: "ready", profile: "shared-v1", home: otherRoot, sync: { detail: other.id } };
+  for (const project of projects) {
+    const instanceId = "instance-" + project.id;
+    const pid = project === other ? 987654321 : process.pid;
+    registry.claim(project.id, instanceId, pid, "signature");
+    mkdirSync(project.stateDir, { recursive: true });
+    writeFileSync(join(project.root, ".agenthub/config.json"), "{}");
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+      fetch(request, server) {
+        if (project === other) foreign++;
+        if (!server.upgrade(request)) return new Response("no", { status: 400 });
+      },
+      websocket: { message(socket, data) {
+        const msg = JSON.parse(String(data));
+        const reply = (value: object) => socket.send(JSON.stringify({ ...value, rid: msg.rid }));
+        if (msg.t === "hello") {
+          roles.push(msg.role);
+          reply({ t: "welcome", projectId: project.id, instanceId, cwd: project.root });
+        } else if (msg.t === "status") {
+          if (old) return void reply({ t: "status", status: { memoryProfile: profile } });
+          statusMessage({ turns: new Map(), contextPii: () => privateTurn, config: {}, status: () => ({ memoryProfile: profile }) } as never,
+            { c: { role: "tools", peer: "codex" }, msg, reply } as never);
+        }
+      } },
+    });
+    closes.push(() => server.stop(true));
+    writeFileSync(join(project.stateDir, "status.json"), JSON.stringify({ controlPort: server.port, protocol: PROTOCOL,
+      projectId: project.id, instanceId, cwd: project.root, pid }));
+    writeFileSync(join(project.stateDir, "control-token"), "fixture-token");
+  }
+  registry.close();
+  const run = async (json = false, selector?: string, peer = "codex", cwd = root) => {
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"),
+      ...(selector ? ["--project", selector] : []), "memory", "profile-check", ...(json ? ["--json"] : [])],
+      { cwd, env: { PATH: process.env.PATH, HOME: home, AGENTHUB_HOME: home, AGENTHUB_PEER_ID: peer, AGENTHUB_PROJECT_DIR: root, NO_COLOR: "1" },
+        stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    for (const hidden of [otherRoot, other.id, "987654321", "daemons", "registryHome"]) expect(out + err).not.toContain(hidden);
+    expect(foreign).toBe(0);
+    return { code, out, err };
+  };
+  const text = await run();
+  expect(text.code, text.err).toBe(0);
+  expect(text.out).toContain("ready");
+  expect(text.out).toContain("not migration evidence");
+  expect(JSON.parse((await run(true)).out)).toMatchObject({ scope: "own-project", migrationEvidence: false, ready: true, state: "ready" });
+  profile = { state: "unavailable", latchCause: "metadata-read", error: otherRoot };
+  const lost = await run(true);
+  expect(lost.code).toBe(1);
+  expect(JSON.parse(lost.out)).toMatchObject({ ready: false, diagnosis: "metadata-read", nextStep: expect.any(String) });
+  old = true;
+  expect((await run()).code).toBe(1);
+  old = false; privateTurn = true;
+  expect((await run()).err).toContain("private");
+  expect(roles).toEqual(Array(5).fill("tools"));
+  for (const refused of [await run(false, other.id), await run(false, otherRoot), await run(false, undefined, "codex@remote"),
+    await run(false, undefined, "codex", otherRoot), await run(false, undefined, "codex", temp())]) {
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("ahub");
+  }
+  expect(roles).toHaveLength(5);
+}, 60000);
+
+test("#2532 the daemon checks the tools peer's private task before returning a profile", async () => {
+  const { DEFAULT_CONFIG, startDaemon } = await import("../src/hub/daemon.ts");
+  const { ControlClient } = await import("../src/hub/control-client.ts");
+  const { Board } = await import("../src/hub/board.ts");
+  const { checkOwnMemoryProfile } = await import("../src/hub/memory-profile-check.ts");
+  const cwd = temp(), home = temp(), stateDir = join(cwd, "state");
+  mkdirSync(stateDir);
+  const saved = { AMEM_HOME: process.env.AMEM_HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME };
+  process.env.AMEM_HOME = join(home, "memory");
+  process.env.AGENTHUB_HOME = home;
+  try {
+    const board = new Board(join(stateDir, "hub.db"));
+    try {
+      const task = board.propose("user", { title: "private fixture", class: "implement", signals: ["pii"] });
+      board.update(task.id, "worker", "accepted", { owner: "worker", state: "in_progress" });
+    } finally { board.close(); }
+    const daemon = await startDaemon({ cwd, stateDir, projectId: "p-scoped", instanceId: "i-scoped",
+      controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: { ...DEFAULT_CONFIG,
+        snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
+        memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: true, sync_interval_min: 0 } } });
+    try {
+      const check = (peer: string) => checkOwnMemoryProfile(() => ControlClient.connect(stateDir, { role: "tools", peer, projectRoot: cwd }));
+      expect(await check("claude")).toMatchObject({ state: "ready", scope: "own-project", ready: true });
+      await expect(check("worker")).rejects.toThrow("private");
+    } finally { await daemon.stop(); }
+  } finally {
+    for (const name of ["AMEM_HOME", "AGENTHUB_HOME"] as const) {
+      if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
+    }
+  }
+}, 30000);

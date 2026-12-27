@@ -90,14 +90,15 @@ export function runOwned(argv: string[], cwd: string, input: NodeJS.ProcessEnv, 
   if (!policy.startsWith("(version 1)")) throw new Error("task801 native Seatbelt policy is required");
   return owned(["/usr/bin/sandbox-exec", "-p", policy, ...argv], cwd, input);
 }
-export async function guardPolicy(policy: string, cwd: string, input: NodeJS.ProcessEnv): Promise<{ trueExit: 0; realHomeReadDenied: true; binaryWriteOpenDenied: true; network: "none" | "loopback-only" }> {
-  const truth = await runOwned(["/usr/bin/true"], cwd, input, policy);
+export async function guardPolicy(policy: string, cwd: string, input: NodeJS.ProcessEnv, run = runOwned): Promise<{ trueExit: 0; realHomeReadDenied: true; binaryWriteOpenDenied: true; network: "none" | "loopback-only" }> {
+  const truth = await run(["/usr/bin/true"], cwd, input, policy);
   if (truth.code !== 0) throw new Error("task801 Seatbelt profile is unavailable");
   const names = ["antigravity-cli/settings.json", "config/config.json", "config/mcp_config.json", "config/import_manifest.json", "settings.json"];
-  const protectedFile = names.map(name => join(REAL_HOME, ".gemini", name)).find(path => existsSync(path));
-  if (!protectedFile) throw new Error("task801 named real-home guard cannot be established");
-  const read = await runOwned(["/usr/bin/python3", "-c", "import os,sys; f=os.open(sys.argv[1],os.O_RDONLY); os.close(f)", protectedFile], cwd, input, policy);
-  const write = await runOwned(["/usr/bin/python3", "-c", "import os,sys; f=os.open(sys.argv[1],os.O_WRONLY); os.close(f)", AGY], cwd, input, policy);
+  // On a fresh account, opening the existing home directory must itself
+  // be denied. A missing settings file would only prove ENOENT.
+  const protectedFile = names.map(name => join(REAL_HOME, ".gemini", name)).find(path => existsSync(path)) ?? REAL_HOME;
+  const read = await run(["/usr/bin/python3", "-c", "import os,sys; f=os.open(sys.argv[1],os.O_RDONLY); os.close(f)", protectedFile], cwd, input, policy);
+  const write = await run(["/usr/bin/python3", "-c", "import os,sys; f=os.open(sys.argv[1],os.O_WRONLY); os.close(f)", AGY], cwd, input, policy);
   if (read.code === 0 || write.code === 0 || !read.stderr.includes("Operation not permitted") || !write.stderr.includes("Operation not permitted")) throw new Error("task801 real-home/binary guards were not established");
   return { trueExit: 0, realHomeReadDenied: true, binaryWriteOpenDenied: true, network: policy.includes("network-outbound") ? "loopback-only" : "none" };
 }

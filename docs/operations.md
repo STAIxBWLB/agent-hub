@@ -752,8 +752,8 @@ let an agent write, and every other key keeps both forms the person's. The table
 | `ahub models status [--json] [--color=...]` | Allowed | reads local model state; `setup\|start\|stop` stay Console |
 | `ahub recovery status [<op-id>] [--json]` | Allowed | reads a preflight operation; the bare interactive screen and `reattach` stay Console |
 | `ahub upgrade ... --dry-run` (no `--yes`) | Allowed | reviews the upgrade plan and applies nothing; apply is a separate person or conductor operation |
-| `ahub restart --dry-run [--json]` (no `--yes`) | Allowed | reviews the restart plan and applies nothing |
-| `ahub task cancel\|label\|role <id> ...` | Allowed | the daemon decides per task (#933): `label` and `role` only on a task the caller owns, `role` not while it is in review, and `cancel` by the `hub_task_cancel` rule (the planner's own unaccepted backlog or proposed work) |
+| `ahub restart --dry-run [--json]` (no `--yes`) | Allowed | reviews the restart plan and applies nothing; the compiled CLI accepts exactly these two forms for a matching npm runtime |
+| `ahub task cancel\|label\|role <id> ...` | Allowed | the daemon decides per task (#933): `label` and `role` only on a task the caller owns, `role` not while it is in review, and `cancel` by the `hub_task_cancel` rule (the configured conductor on eligible open tasks or the effective planner on its own untouched proposals) |
 | `ahub deliverables [--task <id>] [--approved] [--check] [--json]` | Allowed | only the rows `hub_task_show` would show the caller, through the same public screening (#933) |
 | `ahub room list [--json]`, `ahub room status [<name>] [--json]` | Allowed | room metadata only; every other `room` form, the inbox included, stays Console |
 | `ahub study show [<id> \| --after <id>] [--json] [--color=...]` | Allowed | the same read as `hub_study_show`: a private campaign, task or source shows ids, counts and states only; `study draft\|revise\|approve\|approve-protocol\|close` stay Console (#930) |
@@ -896,8 +896,9 @@ with `--version` (#847). Verified Pi versions are
 [1.8.0](verification/2026-12-06-compat-pi-1.8.0.md),
 [1.9.0](verification/2026-12-10-compat-pi-1.9.0.md),
 [1.9.1](verification/2026-12-10-compat-pi-1.9.1.md),
-[1.10.0](verification/2026-12-12-compat-pi-1.10.0.md) and
-[1.11.0](verification/2026-12-22-compat-pi-1.11.0.md).
+[1.10.0](verification/2026-12-12-compat-pi-1.10.0.md),
+[1.11.0](verification/2026-12-22-compat-pi-1.11.0.md) and
+[1.12.0](verification/2026-12-26-compat-pi-1.12.0.md).
 A different or unreadable version is refused before Pi starts unless the
 person trusts that exact version with `ahub agents trust pi <version>`.
 
@@ -1154,6 +1155,13 @@ you press Dismiss.
 
 ## Multiple projects and worktrees
 
+When `--project` selects another project, a daemon refusal printed through
+the CLI task operation handler includes the selected root on stderr. This
+covers `sdlc train cut` and `sdlc record`. The line also appears for tools
+sessions and for refusals without a command. A bare command in the error
+still uses the shell's working directory. Keep the same `--project` selector
+when following up. The caller's permissions do not change.
+
 Version 0.4.0 adds one independent hub per repository or Git worktree.
 Subdirectory commands resolve to that project; symlink aliases resolve to the same
 hub. Explicit selection works from any directory:
@@ -1255,6 +1263,8 @@ The bundled plugin resolves the project's state and uses the served socket after
 - A socket left by a hub that did not stop cleanly is replaced only by the hub that holds the project's control port, and only when nothing answers on it, it is your own socket and it is the same file at both looks (the log says `mcp endpoint replaced a stale socket`); otherwise delete the named file and restart.
 
 ## acon console plugin (#935, #1012)
+
+The console lists this plugin as **Hub**. Its registration id is `ahub`.
 
 `ahub setup` registers agent-hub as a plugin of the family console
 ([agent-console](https://github.com/STAIxBWLB/agent-console), `acon ui`). It writes
@@ -1402,7 +1412,8 @@ paths a broader rule already ignores.
 
 `ahub roles [--json]` prints each rostered peer's flow roles as the running hub
 settled them (defaults, overrides and ceilings applied), the planner with how it
-was chosen, and a human-readable PR-review line. It names `PR review: AREV; no peer reviewer is assigned automatically` only when `reviewFallback` is present and the running hub reports version 0.58.0 or later. If `reviewFallback` is absent, it prints `unknown: this hub does not report it; upgrade the running hub`. If that field is present but the version is missing, unparsable or older than 0.58.0, it prints `unknown: upgrade the running hub to confirm PR-review routing`. The `--json` view is unchanged.
+was chosen, and a human-readable PR-review line. It names `PR review: AREV; no peer reviewer is assigned automatically` only when `reviewFallback` is present and the running hub reports version 0.58.0 or later. If `reviewFallback` is absent, it prints `unknown: this hub does not report it; upgrade the running hub`. If that field is present but the version is missing, unparsable or older than 0.58.0, it prints `unknown: upgrade the running hub to confirm PR-review routing`. The JSON rows add the declaration source, roster membership, observed and next forms, effective eligibility and current availability (#2588). The command includes disconnected roster members and keeps an off-roster planner pin visible. Older replies leave missing facts unknown.
+The console's peers panel previews the existing planner pool and its replacement before confirmation. A change to the pool or eligibility requires a new preview. The setting leaves task-specific planner bindings intact.
 A task worktree has no `.agenthub` of its own and no hub; this read-only command
 then reads the main worktree's hub, so an agent in a worktree gets the same
 answer as the project root (#1411 T2). `ahub doctor`'s
@@ -1467,6 +1478,10 @@ AREV still reviews submissions, and the person can override the verdict with
 hub_review. Moving the conductor writes both peers in one change, so the
 single-holder rule is not tripped. A `planner` setting, or a `config.local.json` `roles` entry for a peer
 the choice would change, would outrank the write, so init refuses it and names the key.
+Init also checks the merged role lists when the shared file already matches the request.
+For example, a local Claude conductor blocks `--conductor none` even when the shared list
+contains no conductor. After writing, init checks the files again. Use `ahub roles` to
+see whether the running hub has accepted the same choices.
 `--dry-run` shows each changed peer as a `roles.<peer>` row. The guided prompt asks the
 three after the agents question, offering only eligible peers with installed agents first
 (Enter keeps the shipped holders).
@@ -1950,7 +1965,37 @@ still apply. An explicit reassignment or release takes effect immediately.
 A review stop takes priority. When AREV reports a stop or an outstanding
 latch, the hub records the round, task incarnation, PR and full head before
 asking the person to choose a redesign, narrower scope or split. The board
-hold survives a restart, generic assignment and reopening. The person's
+hold survives a restart, generic assignment and reopening.
+
+If Claude is the configured conductor, tell it your choice and reason in its own attested session.
+It can report one `redesign`, `narrow`, `split` or `continue` decision for a PR
+through `hub_review_decide`. This restarts stopped rounds and clears the matching
+board hold without reassigning work. To accept one finding or coverage skip
+on the latest review, name its id and reason and choose `accepted`.
+The attested Claude conductor shell can use `ahub task review-decide <id>` with a JSON
+object on stdin containing `choice`, `reason`, a separate short `quote`
+and, for acceptance, `finding`. Check the public reason in the reply.
+Prefer the tool to keep the quote out of shell history. Local agent-mem
+session capture can still retain it (see [security](security.md), #2465).
+Keep the quote out of the public reason unless it is just the choice word.
+The shell checks its session with the daemon before reading stdin.
+If the ledger succeeded but the board update failed, retry the original choice and reason.
+A newer decision on the same PR takes precedence and prevents that retry.
+A later settlement on any head of this PR prevents acceptance, even on a retry.
+An advance of the base alone preserves the receipt. If the head or review
+changed, read the current record and confirm the choice again. A decision on a refiled
+head can release the original board hold on that task and PR.
+An acceptance applies to the named record. A later reviewer must still
+account for a blocking finding before approving a new record.
+Narrowing still needs a spec edit and fresh review. No decision gives approval.
+
+If the current Claude session lacks launcher attestation, start a new session
+with `ahub claude` or use the terminal commands below. A plain plugin session
+and launches with `--continue`, `--fork-session` or `--from-pr` can lack that proof.
+All other conductors and in-process calls use the terminal route (#2579).
+Their stop notices give the terminal commands. For a finding or coverage skip,
+the person can run `arev resolve` with the id, `--as accepted` and a rationale.
+If no conductor is eligible or you prefer the terminal, the person's
 explicit `ahub task escalate` followed by the task number records the disposition.
 Filing a new head keeps the stop in place. After a new submission on the
 same task and PR, the person can still release the original stop. The
@@ -2412,6 +2457,8 @@ The declared `@staix/agent-mem` range (`>=0.67.0 <1.0.0` in `package.json`, reso
 
 The daemon checks its selector at hub operation entry and before candidate/counter writes. It does not hot-switch handles or provide an atomic fence against selection changes during an in-flight core call. Quiesce consumers and close their handles before migration or selection changes; reopen through the supported session-preserving lifecycle afterward. Candidate/counter storage remains `M/candidates.db`, independent of `G`; since agent-mem 0.7.0 `amem review` also lists and accepts candidates on a selected generation. Every running hub using this home needs an authenticated receipt: a matching ready binding, or a generation-capable unbound receipt (`disabled` when native memory is off, `unavailable` when opening failed) proving it holds no memory handle. An unbound daemon and zero running hubs are quiesced for memory; a stale bound handle, unreadable registry or unknown runtime is not ready. Existing JSON memory/goal results remain unchanged; the additive binding receipt belongs to daemon status, profile-check and the decay object. This source integration does not authorize installing a new runtime, migrating real memory, restarting sessions or claiming real-machine sync/capture receipts. Migration/deactivation and their limits belong to [agent-mem](https://github.com/STAIxBWLB/agent-mem); see [the hub profile contract](memory.md#selected-memory-profile).
 
+From a local agent shell, run `ahub memory profile-check [--json]` in the original project without a project selector. It uses the shell's tools identity and checks only that hub's public binding. The response includes the state, diagnosis and next step. A disabled, unavailable, stale or unknown binding exits 1. A hub that cannot confirm a public turn gives no readiness evidence. Remote peers and private turns cannot run this check. An agent's result never establishes migration readiness.
+
 Run `ahub memory profile-check [--json]` from the person's terminal for the read-only preflight. It identifies live registry owners by signed process identity and authenticated daemon replies, then reports their loaded memory package and bound home/profile. The receipt names the current `AGENTHUB_HOME` registry scope; zero results establish no live daemon in that inventory, not system-wide process absence. Inventory and check separate custom registries too when they share `AMEM_HOME`. A missing or unreadable runtime receipt never counts as a different home or permission to migrate.
 
 Before real migration, first upgrade every hub sharing the home to 0.12.30 or later. Obtain positive ready or unbound/quiesced receipts in every relevant registry; then quiesce consumers and close bound handles before changing the selector. A matching ready handle proves compatibility but is still an open handle. Verify synthetic cross-writes before the separately approved real migration, then reopen through the supported session-preserving lifecycle afterward. Merely installing this release does not authorize migration or provide live capture/device-sync evidence.
@@ -2607,12 +2654,19 @@ with a verified release after the reset to create a fresh selection. Managed ter
 source-only version preflight and conductor recovery remain on the npm
 recovery path.
 
+When a conductor recovery proof fails, read the cause in brackets (Refs #2531).
+For `managed-terminal`, check the terminal inventory in the preview.
+For `descriptor-feature` or `source-feature`, check the running daemon version.
+For `target-feature`, check the selected package. For `source-refused`, the
+source supplied no recognized code. Do not infer the failed check from that
+fallback. The person's recovery path still applies its usual checks.
+
 `asuite update ahub` updates the executable. The compiled 0.70.0 CLI refuses
 `ahub upgrade`: update it first, or run the versioned npm command in the
 project directory.
 
 ```sh
-bun x --package @staix/agent-hub@0.71.0 ahub upgrade --to 0.71.0
+bun x --package @staix/agent-hub@0.72.0 ahub upgrade --to 0.72.0
 ```
 
 From 0.71.0, the Suite executable runs `ahub upgrade`
@@ -2620,6 +2674,9 @@ through Bun and the matching npm package in its own version directory.
 A stopped project's selection changes only after confirmation and the
 project stays stopped. For a package runtime matching the CLI version,
 `ahub restart` uses the same coordinator from a person's terminal.
+From 0.72.0, an agent shell can run exactly `ahub restart --dry-run` or
+`ahub restart --dry-run --json` through it. For any other form the compiled CLI
+prints the command for the person to run.
 A recorded executable still requires the digest check above. If Bun or
 the matching package is missing, install Bun and use the npm command
 printed by the CLI. A standalone download has no Suite coordinator.
@@ -2653,8 +2710,8 @@ Use the program with the matching installed npm package through Bun's
 
 | Target | Archive example | Checksum example |
 | --- | --- | --- |
-| macOS arm64 | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.71.0-aarch64-apple-darwin.tar.gz.sha256` |
-| Linux x64 | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.71.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+| macOS arm64 | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
 
 The checksum file has one line containing the lowercase SHA-256 of the exact
 archive bytes, two spaces, the archive basename, and a final newline. Verify it
@@ -3092,7 +3149,14 @@ including entries from an older install whose script is now missing. Setup
 replaces the first managed entry in place and removes duplicate managed entries,
 preserving that entry's matcher/timeout metadata, unrelated hook commands and
 statusLine.
-Doctor reports missing managed script or runtime paths in every home it inspects.
+Doctor checks the managed PreToolUse command and the UserPromptSubmit and Stop
+instruction commands in every home it inspects. The compiled Suite CLI compares
+them with the npm commands produced by its verified setup coordinator. If the
+receipt, matching package or Bun runtime is unavailable, an npm hook cannot
+pass that check. The standalone executable still recognizes its native commands.
+Doctor names missing, stale or duplicate instruction events and retains the
+warning for an older profile hook without a shell guard. These rows describe
+configuration only. They cannot establish enforcement in a live session.
 Its read-only inventory also includes an existing default Claude home even when
 `CLAUDE_CONFIG_DIR` selected another home for setup; that inspection neither
 selects the default home for writes nor repairs it automatically. Run setup for
@@ -3247,6 +3311,126 @@ default governs the next attachment. Config file edits outside the authorized
 roster setting do not change running participation: they take effect at the next
 hub start. The tracked config can provide defaults and config.local.json can
 override them.
+
+## Machine gateway selection (#2396)
+
+OmniRoute uses the first available source in this order.
+
+1. `AGENTHUB_OMNIROUTE_URL` selects one URL for the process.
+2. A nonempty project `omniroute.urls` pins the candidate list.
+3. The machine's `dot.ai.gateway.endpoint/v1` record supplies the ordered list.
+   Set `DOT_AI_GATEWAY_ENDPOINT` to an absolute file path or use the default
+   `~/.local/share/dotfiles/ai/gateway/endpoint.json`.
+
+Run `ahub doctor` to see the source, the selected host or the reason a record
+was ignored. With no source, use `dot ai gateway use` to select a gateway.
+An unpinned client reads the file on each resolution. After a switch, the
+next resolution uses the new list without restarting the hub. An in-flight
+request can finish on its original gateway. A read failure logs once per
+outage and uses the last good list for that file in this process. Invalid
+contents or unsafe permissions discard that list.
+
+When a project pin overrides a valid record, doctor prints a command for
+the person. To remove local pins from two projects in one invocation, run
+`ahub doctor --remove-gateway-pin ./first './second project'`. Each directory
+is processed separately. The command saves an adjacent
+`.agenthub/config.local.json.bak-<timestamp>`, then atomically replaces
+`config.local.json` with only the `omniroute.urls` member removed.
+Keep backups private and out of Git. To undo a removal, review subsequent
+edits before restoring the saved file. The command leaves shared config
+and the machine record alone.
+
+## Follow dot serving decisions (#2552)
+
+A machine can opt in to following adopted combos for the hub's `coding`
+and `fast` roles. With no `AGENTHUB_DOT_SERVING`, existing gateway and
+model behavior stays the same. The setting names one absolute JSON file
+outside project trees. It maps roles to decision tasks and authorizes a
+separate URL list and key file for each gateway. Choose task names from
+your own serving scope. The second task below is an example.
+
+```json
+{
+  "scope": "serving",
+  "roles": { "coding": "coding", "fast": "long-context" },
+  "gateways": [
+    { "gateway": "east", "urls": ["https://east.example/v1"], "keyFile": "/private/serving/east.key" },
+    { "gateway": "west", "urls": ["https://west.example/v1"], "keyFile": "/private/serving/west.key" }
+  ]
+}
+```
+
+1. Keep the grant and keys private (mode 0600, owner-controlled directory,
+   no symlinks or hard links). Use a unique canonical URL and key file per
+   gateway. Managed requests ignore the legacy bearer key. Existing Access
+   credentials remain limited to explicitly configured Access hosts.
+2. Set `AGENTHUB_DOT_SERVING` for a preview process and run
+   `ahub doctor --preview-managed-routes ./first './second project' --json`. The
+   JSON follows argument order with zero-based indices. It reads local
+   config and offline dot reports only. `pending` means inventory still
+   needs checking. A pin can follow models if every URL matches the grant
+   for one adopted gateway. An environment URL takes priority. To follow
+   the machine instead, clear the environment URL and use the person-only
+   pin backup and removal procedure above. Keep backups private.
+3. Pass the same setting to the daemon at launch. Once opted in, it reads
+   new selections on demand without restarting peers, rewriting projects
+   or rebinding Pi's relay. The stock Pi aliases `dgx/coding` and
+   `dgx/fast`, local fixed models and hub inference share those bindings.
+   Other explicit IDs stay direct and must be listed. Native accounts and
+   independent MLX models keep their own settings.
+4. Use `ahub status --json` for the running daemon's `serving` view.
+   `ahub models status --json` includes it in a managed environment.
+   `ahub doctor` also checks current gateway inventory. Compare the gateway,
+   source, pin, decision, refresh time and ordered profiles in `routes`
+   against `observed`, which only records a model actually reported by a
+   response. An empty observation is unknown. The launch preview leaves
+   deployment unresolved until runtime.
+5. To undo the opt-in, omit the variable at the next daemon launch and
+   restore any intentionally removed pin from its reviewed backup.
+   Removing a key or breaking a grant while running blocks new sends.
+
+The supported offline reader uses the owner-installed executable at
+`$HOME/.local/bin/dot` and its default private state under
+`$HOME/.local/share/dotfiles/ai`. It reads v1 decisions list/show,
+adoptions and model profiles show JSON (dot 2.104.0). No administrative
+API or model generation is needed for discovery. A current decision
+needs a matching adoption on the effective gateway and an ordered combo
+for each mapped task. A recommendation, a superseded profile or an
+observation alone cannot authorize dispatch.
+
+The installed `dot` command can be a symlink chain. The launch link and
+its immediate directory must belong to the user. That directory must
+deny group and other writes. An intermediate directory such as Homebrew's
+`bin` may be group-writable (0775). The reader executes the resolved path
+directly. It checks the named and resolved locations for project trees
+and requires a user-owned, executable regular file with one hard link.
+The target and its immediate directory must be user-owned and deny group
+and other writes. Retargeting the link or replacing the executable
+invalidates the selection. Grant and key files still reject symlinks.
+
+A campus-only call requires a confirmed campus endpoint and
+`declared.locality` set to `"local"` on the primary and every fallback
+profile for the role. The daemon-wide `onCampus()` check requires this
+for both managed roles. Profiles can omit locality, including with dot
+2.105.0. In that case the hub cannot confirm campus processing and
+blocks campus-only use. A model name or gateway address cannot supply
+a missing declaration.
+
+A changed source stamp invalidates eligibility on the next use. Other
+changes are rechecked on the first use after five seconds. Offline reads
+share a three-second deadline. Each authorized inventory request has a
+four-second timeout. Failed evidence reads back off one second for the
+same inputs. A stale view describes the last generation only. For
+`unavailable` check file ownership, access and pins. For `mismatched`
+check the adopted combo, target order, current profiles, key and listed
+models. Let a running request finish. If the authority for a tool turn
+changes, retry only after reviewing any completed effects.
+
+An inventory refresh preserves an active turn when the gateway lists
+unrelated models or changes listing order. Each selected combo and
+target must still be listed, as must any directly requested model the
+turn already used. If relay admission outlasts the five-second window,
+the relay waits for fresh evidence before attaching a credential.
 
 ## Live peer model overrides (#1317)
 
@@ -4590,6 +4774,35 @@ JSON directly; matrix construction never parses report prose. At most sixteen ID
 publish scripts reads it) are considered, with two hosted jobs at once. An unspecified manifest OS stays
 not-run rather than receiving an invented native-platform proof.
 
+For one receipt, set both manual inputs, for example `id=pi` and
+`version=1.11.0`. The workflow checks the manifest id, supported runner and
+exact version before installation. A partial or invalid pair stops the run.
+This mode accepts a verified version, runs only that receipt and skips all
+preparation, publication and tracker jobs even with `dry: false`.
+Read the job summary for the receipt verdict (`pass`, `fail` or `not-run`).
+The job can succeed with any of these verdicts. Use only public values for the
+id and version. Actions can log the step environment before validation.
+
+In an ordinary run, a failed proof (including Kimi's `organization-prompt`)
+or timeout triggers one comparison of the failed groups with the newest
+verified version for that id. The comparison runs in a fresh home within the
+time left in the receipt deadline. Read the receipt or the #888 row for the
+result (#2466).
+
+- `candidate-only` means the failing legs passed on the verified version. Check for a CLI change.
+- `both` means a failing leg also failed on the verified version. Check the harness first.
+- `control-unavailable` means there was no usable comparison, including a timeout, a failed control install or an unconfirmed stop.
+
+Jcode 1.5.0 requires source review even when its telemetry check finds no
+unexpected files. That control reports `not-run` for telemetry. If telemetry
+alone failed on the candidate, the result is `control-unavailable` in this
+case. Complete the source review before relying on the telemetry evidence.
+
+The comparison never changes candidate eligibility. On a failed publication
+the tracker reports the failure from the validated watch report when the base
+check permits it. The job still fails. Updating an existing tracker also
+restores a missing `agent-compat` label without replacing other labels.
+
 The candidate matrix has only `contents: read`, no supplied secrets, checkout
 credentials disabled and a 20-minute job bound. It runs the disposable harness and
 uploads JSON/Markdown even for failed or not-run legs. A separate trusted read-only
@@ -4681,6 +4894,16 @@ receipts cannot qualify a candidate while required work is missing. Source/lifec
 semantic review is not a fetched-diff pass. Synthetic loopback fixture sentinels are
 not real provider API keys; parent account/model variables never reach a worker.
 
+For GitHub release installs (#2466), each metadata, archive or checksum download
+gets at most three attempts within the same installation deadline. Network errors
+and HTTP 5xx responses retry after 100 and 200 ms. A server's Retry-After takes
+precedence and must be an integer from 0 to 2 seconds. A rate limit (429 or a
+403 with Retry-After or zero remaining quota) retries only with that short wait.
+Other 4xx responses, missing assets, digest or checksum mismatches and extraction
+failures stop immediately. The install diagnostic distinguishes `network`,
+`http-4xx`, `http-5xx`, `rate-limit`, `missing-asset`, `digest-mismatch`,
+`checksum-mismatch` and `extraction`. No response text is included.
+
 Default execution deadlines are 15 minutes overall, 3 minutes for installation
 and 5 minutes per proof group (#2466), never more than the time left. An id with
 several proof groups (Claude's `write`, `bash`, `rewrite` and `wrapper`) runs each
@@ -4717,6 +4940,18 @@ writes are relative to that handle, so replacing an ancestor cannot redirect the
 receipt. The receipt excludes raw native stdout/stderr and private prefix paths.
 No PR is created by T1. The [T1b producer report](verification/2026-11-07-compat-receipt-producers-1248.md) maps the promoted Kimi and Qwen modules to their original receipts. Publisher integration is T2. The [Jcode reconstruction](verification/2026-11-07-jcode-receipt-reconstruction-1248.md) retains its failed native control legs and unverified Mac qualification.
 
+
+### Local account and desktop checks (#2473 E5)
+
+`bun scripts/compat-local.ts <id> <exact-version> --out <new-absolute-folder> [--yes]` runs the checks that need a person's account or desktop, one id and one exact version per run. Only `codex-review` (one model call) and the account-free `agy` controller are enabled for this workflow. The script refuses `kimi-tui`, `qwen-dual` and `orca-cli` pending #2521. Piped prompts cannot verify interactive completion or dual output. Installation and candidate execution require macOS sandbox-exec. The Codex installer and its descendants have a separate temporary home without access to the sign-in. The model check requires an exact OK assistant response in a completed JSON turn. The agy controller applies its own network-free sandbox and the check verifies its CLI results, including help, flags, subcommands and cleanup. `agy` signs in through the native Keychain and OAuth, which a private HOME does not move, so it has no signed-in check here. Its account-free check (no account, 0 model calls, not the signed-in TUI) runs through the repository's own controller: add `--agy <absolute path of a scratch copy of the binary> --agy-sha256 <its 64-digit sha256>` and run from a git checkout. The copy may not be a link or your installed agy, and nothing the controller prints is kept. `orca-cli` has no isolated check yet, so the script refuses it and says why: an isolated run (`orca serve` with ORCA_USER_DATA_PATH for a separate profile) is not proven, and Orca has no exact-version install recipe. That check is tracked in #2521; `ahub doctor` has its read-only shape check.
+
+It is off by default. The person turns it on with `{"compat_local": {"enabled": true}}` in the machine-local `.agenthub/config.local.json`; a committed config cannot (`compat_local.enabled` is machine-local), an agent shell is refused, and nothing schedules it. It never changes `scripts/compat-receipt.ts`, which still requires a disposable runner.
+
+The local check uses fixed verification budgets so receipts for two versions cover the same time window. Each Codex step gets 120 seconds, package installation gets 180 seconds, and the agy wrapper gets 300 seconds to let its controller finish cleanup. A timeout is a failed observation. A surviving process carrying the run directory or a missing final process inventory also prevents a passing Codex receipt. On a fresh account the agy sandbox verifies that opening the home directory itself is denied when no settings file exists.
+
+Without `--yes` it only prints what the run needs: the account, the number of model calls and where its own home is. The home is `~/.agenthub-compat-local/<id>` (or `AGENTHUB_LOCAL_CHECK_HOME`); it is never your own CLI home, and the script refuses a home that is or sits inside one. Sign in once under that home (run the CLI with `HOME` and its state variable, for example `CODEX_HOME`, pointed at it), run the check again with `--yes`, and delete the folder with `rm -r` to forget the sign-in. For Codex, put Node and npm on PATH. The sandbox admits the Node binary and npm package, including fnm installations. The exact version is installed into a temporary prefix. Keep the isolated home separate from all declared accounts. The script rejects overlap in either direction before preview.
+
+The local receipt `local-receipt.json` in the new `--out` folder holds the id, the version, each step's status, a closed cause and an exit code. It holds no output of the CLI, no account name and no path. It changes no `COMPAT` row and records no trust: it is local evidence the person may cite, nothing more. Exit codes: 0 passed, 1 failed, 2 refused, 3 not started.
 
 ## Upgrade and crash recovery
 
@@ -4931,14 +5166,22 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.71.0 | 2026-12-25 |
+| 17 | v0.26.0 | 2026-11-01 | v0.72.0 | 2026-12-26 |
 
-Through 2026-12-25, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-26, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.71.x, N-1 is 0.70.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.72.x, N-1 is 0.71.0,
+the latest published patch of 0.71.x. Both declare `@staix/agent-mem`
+`>=0.67.0 <1.0.0` and the fixture pins 0.67.0. Both use protocol 17 with
+descriptor floor 16, the same board schema and the same MCP tool names. The new
+daemon accepts a conductor's direct cancellation of another agent's open public
+task and an agent's profile check of its own hub. 0.71.0 refuses both after a
+rollback. See the [upgrade notes](quickstart.md#upgrading-to-0720).
+
+For 0.71.x, N-1 is 0.70.0,
 the latest published patch of 0.70.x. 0.71.x declares `@staix/agent-mem`
 `>=0.67.0 <1.0.0`. 0.70.x declares `>=0.54.0 <1.0.0` and its fixture pins
 0.54.0. Both use protocol 17 with descriptor floor 16, the same board schema and
@@ -6418,7 +6661,7 @@ The person can retain superseded work as closed history:
 ahub task cancel <id> --reason <text> [--superseded-by <ref>] [--revision N]
 ```
 
-The console also offers cancellation with the selected task's flow revision. Approved tasks cannot be cancelled. The planner's `hub_task_cancel` tool is limited to work it proposed that is in backlog or proposed with no execution evidence: never started, or accepted by an owner and then declined or returned untouched (no branch, commit, PR, local check, done, verdict or reopen, the same test as `hub_backlog_return_untouched`, #812). Work with any such evidence requires the person. Cancellation sends the former owner/reviewer a stop notice, releases overlap/reservation participation and keeps dependents blocked with a cancelled-dependency notice. It does not stop a native turn, delete a worktree or write an outcome memory note. Cancelled work is closed history, counted separately from approved work; it does not satisfy an approval dependency. A still-running private turn keeps its privacy fence after cancellation. Use the displayed revision to avoid acting on a task that changed while it was selected.
+The console also offers cancellation with the selected task's flow revision. Approved tasks cannot be cancelled. The planner's `hub_task_cancel` tool is limited to work it proposed that is in backlog or proposed with no execution evidence: never started, or accepted by an owner and then declined or returned untouched (no branch, commit, PR, local check, done, verdict or reopen, the same test as `hub_backlog_return_untouched`, #812). The configured local conductor on the roster may independently cancel an open public card from its own session (#2464). Check the actual card first. The conductor supplies the current flow revision with `--revision` or the tool's `revision` for started work or work with evidence. If the revision changed, inspect the card again. Private cards and cards that currently name the person as owner or reserved owner, or have `needsPerson` set, require the person to cancel. The conductor cannot independently remove or replace the person as owner or reserved owner. Earlier unassignments and reservations for agents do not block cancellation. Recovery and shutdown block cancellation. The reply identifies what remains in place, including any known worktree, PR, possible running turn and blocked public dependents. Cancellation sends the former owner/reviewer a stop notice, releases overlap/reservation participation and keeps dependents blocked with a cancelled-dependency notice. It does not stop a native turn, delete a worktree or write an outcome memory note. Cancelled work is closed history, counted separately from approved work; it does not satisfy an approval dependency. A still-running private turn keeps its privacy fence after cancellation. Use the displayed revision to avoid acting on a task that changed while it was selected.
 
 The daemon advertises `task_cancel`; a current CLI refuses cancellation against older daemons. Recovery retains verified target features beside its immutable root/digest, reuses them on resume and on each lease renewal before a terminal is closed, and checks only sources not yet past commit; a legacy receipt without that evidence needs a target probe only before commit. Upgrade/restart refuses a target without this feature while cancelled rows exist and names their ids. No cancelled row is rewritten as approved. An old binary launched by hand remains unsupported: it can count cancelled work as open or fail to move it. Use a compatible coordinator instead. Live task cancellation and sweep enablement are separate post-release operations.
 
@@ -7220,7 +7463,19 @@ ahub jcode to get its TUI back`.
 
 A busy jcode takes an `important` message into its running turn (#572): the hub sends it as a soft interrupt through jcode's own private server socket, which jcode injects at its next tool boundary, so the message no longer waits for the turn to end. The hub never cancels a turn to deliver. Headless Kimi and Qwen have no such path: an `important` message waits, and `ahub status` and the console show `important messages waiting on a busy ACP peer for N min` once it has waited past `budget.stale_min`, so you can decide to stop the peer.
 
-jcode has no switch to choose which MCP servers its `serve` and `acp` load, so the hub-owned jcode starts every server named in `<JCODE_HOME>/mcp.json` and the project's `.jcode/mcp.json`, `.mcp.json` and `.claude/mcp.json`, besides the hub's own (#572). `ahub doctor` lists their names in its `jcode MCP servers` row (names only, from those four files only). To keep a server out, remove it from those files, or point `jcode_home` at a separate home. `ahub init` does the second for you (#1627): when jcode is installed or rostered and `jcode_home` is still your own `~/.jcode`, it creates `<hub home>/jcode/<project id>` holding only the hub's MCP entry, the servers you listed in `jcode_mcp_allow` (copied from your `mcp.json`) and the hub skill trees, leaves `jcode_home` unchanged (a new home has no login, and switching would break a working jcode), and prints your steps: `JCODE_HOME=<home> jcode login`, then `ahub init` again, which sets `jcode_home` in `.agenthub/config.local.json` (never the tracked file) once the home holds a login. Provider and model defaults stay in your own `config.toml` and are not copied. It never reads or copies your login, sessions or history and never changes your own home. `ahub init --no-jcode-home` skips it, `--dry-run` lists what it would write, and a second run only reports drift. `ahub roster add <peer>` shows a preflight first (CLI version verdict, start mode and, for jcode, the home and the MCP servers that would load) and asks y/N; with no terminal it refuses unless `--yes` is given, which a configured conductor keeps using. Probe receipt: `docs/verification/2026-11-22-jcode-separate-home.md`. To accept servers on purpose (for example `amem`, `vmem` and `ares`), list their names in `jcode_mcp_allow` in `.agenthub/config.local.json` (machine-local, never read from the tracked config, never editable from settings; an instance's own `jcode_mcp_allow` or the inherited top-level list applies): the row then reads `ok` and names them as allowed by the person, any other extra server still fails and is named, and an unreadable file still fails. This changes only what `ahub doctor` accepts, not what jcode loads, and it matches by name only, so another server registered under an allowed name also passes (#1621).
+jcode has no switch to choose which MCP servers its `serve` and `acp` load, so the hub-owned jcode starts every server named in `<JCODE_HOME>/mcp.json` and the project's `.jcode/mcp.json`, `.mcp.json` and `.claude/mcp.json`, besides the hub's own (#572). `ahub doctor` lists their names in its `jcode MCP servers` row (names only, from those four files only). To keep a server out, remove it from those files, or point `jcode_home` at a separate home. The hub can prepare that home for you (#1627, #2293).
+
+`ahub init` prepares `<hub home>/jcode/<project id>` for installed or rostered Jcode. A daemon start, including the one after an upgrade, also prepares it for a rostered peer. The home gets the hub's MCP entry, the servers listed in `jcode_mcp_allow` from your own `mcp.json`, and hub skills. Only `default_provider` and `default_model` from the `[provider]` table seed a new config. Existing configs are preserved. Your original home, credentials, sessions and history stay in place.
+
+The login check runs from the project directory. It uses the launch provider or profile first, then `-p`, `--provider` or `--provider-profile` in `jcode_cmd`, then `default_provider` in the project home. With no selection or `auto`, any available login stored in that home qualifies. For example, `-p claude` needs Claude OAuth, while `claude-api` needs the Anthropic API login. For a custom profile or unknown name, choose a built-in provider in `jcode_cmd` without a profile or set `jcode_home` manually. A plain `config.toml` in the project home avoids reading a linked personal config.
+
+Run the separate login command printed by init or doctor (`JCODE_HOME='<hub home>' jcode login`, with the actual directory). Then run `ahub init` in the project to recheck the login. On the next daemon start, upgrade or init, the hub checks the selected provider with `jcode auth status --json`. Once Jcode reports its own login, the hub writes `jcode_home` to the untracked `.agenthub/config.local.json`. A headless launch waits for idle and no delivery in flight. Before stopping it, the hub rechecks the configured command and version, separate login and MCP files. A failed check leaves the working peer running on its previous home. A launch that served a TUI, including through `--print-command`, waits for the next owned start. Check `ahub status` and `ahub doctor` for the pending step. The new home starts a fresh session.
+
+If Jcode cannot start on the new home, the hub restores the previous home. If your local file changed or cannot be updated, the daemon restores the old selection in memory and preserves your edit. Check `jcode_home` before restarting. If it cannot confirm that the working process or a failed replacement has exited, Jcode stays stopped and messages stay queued. The hub keeps checking that process. After exit it starts the previous home and delivers the queue once if a switch was pending. An ordinary failed start leaves the peer stopped and messages queued until you start it again. The recovery command shown by doctor and status (`ahub jcode --mode headless` in the project) refuses to start another process while exit remains unconfirmed. After correcting the cause, run `ahub init` to retry the switch.
+
+Set `jcode_home_auto` to `false` in `.agenthub/config.local.json` to opt out. Applying this setting also cancels a pending move and restores the previous selection. An explicit other home and named instances keep their own settings. If the configured home is missing, restore it or correct `jcode_home` before running init again. `ahub init --no-jcode-home` skips this run only. A later daemon start may still prepare the home. Use the local setting above for a lasting opt-out. `--dry-run` previews changes without writing them. See the [separate login evidence](verification/2026-12-18-jcode-home.md).
+
+`ahub roster add <peer>` shows a preflight first (CLI version verdict, start mode and, for jcode, the home and the MCP servers that would load) and asks y/N; with no terminal it refuses unless `--yes` is given, which a configured conductor keeps using. Probe receipt: `docs/verification/2026-11-22-jcode-separate-home.md`. To accept servers on purpose (for example `amem`, `vmem` and `ares`), list their names in `jcode_mcp_allow` in `.agenthub/config.local.json` (machine-local, never read from the tracked config, never editable from settings; an instance's own `jcode_mcp_allow` or the inherited top-level list applies): the row then reads `ok` and names them as allowed by the person, any other extra server still fails and is named, and an unreadable file still fails. This changes only what `ahub doctor` accepts, not what jcode loads, and it matches by name only, so another server registered under an allowed name also passes (#1621).
 
 Isolation check (#2271): the `jcode MCP servers` row and the `ahub roster add` preflight read one source-aware inventory. Each extra server is listed with every source that defines it, named by category: `mcp.json (JCODE_HOME)`, `.jcode/mcp.json`, `.mcp.json` or `.claude/mcp.json`, never a path, command or value, and a name that is not plain text is shown as `<unsafe name>`. The row also says what a clean home would not remove: a server a project file defines stays after the switch, so remove it from the file named. An unreadable, linked or oversized file is reported and is never an all-clear. A name in `jcode_mcp_allow` is a diagnostic preference by name only: the server stays listed with its origin and jcode still starts it, so the allowance enforces nothing. A base peer and a named instance are each read against their own `jcode_home` and allowlist. The inventory itself only reads the four named files: it changes no file, trust, session or roster and starts no jcode. `ahub doctor` and the roster preflight also run the existing CLI version checks, which execute the configured jcode's version command, and doctor opens the registry as it always did; the inventory adds nothing to that. A file that defines both a `servers` and a `mcpServers` map is reported as unsafe, as the launch reader treats it. The `ahub init` preview shows what the target home keeps (an existing home's servers, or the allowlisted entries a new home would copy) beside the project-file extras a clean home would not remove.
 
@@ -7324,6 +7579,19 @@ A bundled adapter module is authorized by the person with `adapter_modules` (at 
 - Non-dev plans declare paths, section anchors, source ids and claims. Configure completion checks explicitly in machine-local config; selecting a profile never starts a check or study. Schema, examples and pending converter/policy slices: [profiles](profiles.md).
 
 # Private and read-only data paths (#259)
+
+For example, with `pii.paths = ["docs/**/.*"]`, a task reference to a missing
+`docs/fresh.md` could include a future hidden child. It stays private. The
+fixed outputs of `ahub roadmap export --write` can be created under that
+rule because the writer enforces regular files. A directory with the same
+name, a linked destination or an alias from a hidden name blocks publication.
+
+A protected result means a policy matched. For `discovery-unavailable`,
+check directory access and broken links. For `discovery-limit`, inspect the
+scope of the configured rules. A direct hidden match requires no walk.
+Proving absence of protected aliases can still require discovery, bounded
+by 4,096 entries and depth 32. Incomplete checks refuse export. Inspect both
+outputs before retrying a partial write.
 
 - Optional pii.paths forces matching declared refs/plans/section files to the on-prem flow before triage and memory, including when ordinary pattern routing is off. Optional data.readonly protects managed local/Pi writes and makes managed commands filesystem read-only.
 - Both lists are empty by default and apply at daemon start. Reads/stdout remain available; command-created files/caches are blocked in read-only mode. Exact path rules, alias handling and evidence: [data policy](data-policy.md).
@@ -8034,11 +8302,11 @@ From 0.12.37 reviews can rotate across fresh headless Claude and Codex reviewers
 
 A reviewer has a review scope (#852): `full` (reads the code, runs the affected tests, reads CI) or `code` (reads the code only). The fresh Codex and Kimi reviewers run in a sandbox that cannot run `bun test` or read CI, so they default to `code`; every other reviewer is `full`. A `code` reviewer's review request replaces the check and exact-head CI lines with one: its sandbox cannot run tests or read CI, review the code against the plan, and the merger gates on exact-head CI. Findings are only defects in the reviewed code, docs or tests; a missing check result, CI result, test run or PR/branch identity belongs in `unmet`, never in `findings`. A `code` reviewer's approval and verdicts record `reviewScope: "code"` in the task history. In advise and enforce, a code verdict must account for at least one reviewable path when its brief contains reviewable paths. Once admitted, a `changes_requested` verdict with at least one structured finding whose disposition is `open` counts as a rejection as usual; without one it is recorded as evidence-only, which does not count toward `rejections` or escalation, still returns the task to its owner, and sends the conductor one task notice with ids only. The review request therefore asks a `code` reviewer to report every code defect as a structured finding with an id. A person's verdict is never evidence-only. The scope is a fixed property of the definition. To change it for one instance, set `"review_scope": "full"` or `"code"` on that fresh-reviewer instance in the untracked `config.local.json` (a tracked declaration is ignored with a reason; the key is tier 3, so the dashboard and settings sessions cannot read or change it, and a hub daemon restart applies it). `ahub status` shows `review scope` on each reviewer row. A task approved by a `code` reviewer is merged only after exact-head CI is green and no review thread is unresolved, and the merge note names the CI run.
 
-Start them with `ahub claude --as claude-review`, `ahub codex --as codex-review` and `ahub kimi --as kimi-review`; stop with `ahub stop <id>`. For the Claude and Codex reviewers the command asks the running hub to start the reviewer and returns: nothing runs in that terminal, it takes no launch arguments, and `--print-command` or `--dry-run` prints a hub-start note instead of a launch (#720). Fresh Claude and Codex variants share the project checkout; the Kimi variant runs in a clean temporary working directory and reviews only the screened brief and host facts. All fresh variants refuse a custom worktree or permission mode. Codex and Kimi require `review_mode: "fresh"`; without it, an existing headless instance with the reviewer role keeps its native app-server/ACP behavior, worktree and permission options and does not join this pool. Claude retains its task 223 automatic headless-reviewer declaration. The agy reviewer slot remains automatically unavailable (`agy is an implementer peer (#485)`). A failed or unsupported fresh start never downgrades to a native continuing session. Ordinary implementer instances retain their own adapters. The default logical pool order is Claude, Codex, Kimi. Only configured kinds with at least one declared reviewer count as slots, including declared ones that are offline, paused, quota-limited or failing, so availability never renumbers them; configured kinds with no declaration are listed after the walk as `no declared reviewer`. `review.rerotate` defaults to false. Pool selection starts at PR number modulo the number of declared kind slots, or task id when there is no PR, then skips the implementer's family and unavailable candidates. Delta review prefers the preceding eligible independent family in a fresh child. A preceding same-family fallback does not outrank a newly available independent family. `ahub route explain` shows the same pure walk.
+Start them with `ahub claude --as claude-review`, `ahub codex --as codex-review` and `ahub kimi --as kimi-review`; stop with `ahub stop <id>`. For the Claude and Codex reviewers the command asks the running hub to start the reviewer and returns: nothing runs in that terminal, it takes no launch arguments, and `--print-command` or `--dry-run` prints a hub-start note instead of a launch (#720). Fresh Claude and Codex variants share the project checkout; the Kimi variant runs in a clean temporary working directory and gets only the screened brief and host facts from the hub. All fresh variants refuse a custom worktree or permission mode. Codex and Kimi require `review_mode: "fresh"`; without it, an existing headless instance with the reviewer role keeps its native app-server/ACP behavior, worktree and permission options and does not join this pool. Claude retains its task 223 automatic headless-reviewer declaration. The agy reviewer slot remains automatically unavailable (`agy is an implementer peer (#485)`). A failed or unsupported fresh start never downgrades to a native continuing session. Ordinary implementer instances retain their own adapters. The default logical pool order is Claude, Codex, Kimi. Only configured kinds with at least one declared reviewer count as slots, including declared ones that are offline, paused, quota-limited or failing, so availability never renumbers them; configured kinds with no declaration are listed after the walk as `no declared reviewer`. `review.rerotate` defaults to false. Pool selection starts at PR number modulo the number of declared kind slots, or task id when there is no PR, then skips the implementer's family and unavailable candidates. Delta review prefers the preceding eligible independent family in a fresh child. A preceding same-family fallback does not outrank a newly available independent family. `ahub route explain` shows the same pure walk.
 
 Codex requires a verified `codex-cli` (0.146.0, 0.163.0, 0.164.0, 0.166.0, 0.169.0 or 0.177.3) or one the person trusts on this machine, and a passing bounded runtime receipt before its model child starts. 0.146.0 and 0.163.0 passed the [2026-10-22 model-free production admission](verification/2026-10-22-codex-reviewer-isolation.md) and 0.164.0 the [2026-10-24 one](verification/2026-10-24-codex-0164-reviewer-isolation.md); 0.166.0 passed the [2026-10-31 model-free procedure](verification/2026-10-31-codex-0166-reviewer-isolation.md). Its [first authorized model review](verification/2026-10-31-codex-0166-reviewer-tool-call.md) missed a marker hidden by the fixture's accepted plan, so that admission was reverted. After a committed model-free envelope regression and a fixture correction, the separately authorized [2026-11-02 single model review](verification/2026-11-02-codex-0166-reviewer-tool-call.md) persisted one approved verdict with the required marker and exact head; 0.166.0 is now verified. 0.167.0 passed the [2026-11-06 model-free procedure](verification/2026-11-06-codex-0167-reviewer-isolation.md) with 0.166.0 as control. The separately authorized [single model-backed attempt](verification/2026-11-06-codex-0167-reviewer-tool-call.md) failed a harness readiness/readback check after startup and marker preconditions; a complete persisted verdict/head/marker result was not recorded, so the model/tool outcome is unknown and 0.167.0 remains unverified. No retry was made. It joins the verified set only after a separately authorized model-backed tool-call run succeeds; until then it is refused unless the person runs `ahub agents trust codex-review 0.167.0`, and every runtime proof still runs. 0.167.2 passed the [2026-11-13 model-free procedure](verification/2026-11-13-codex-01672-reviewer-isolation.md) with 0.166.0 and 0.167.0 as controls and stays out of the verified set on the same terms (`ahub agents trust codex-review 0.167.2`). 0.169.0 passed the [2026-11-14 model-free procedure](verification/2026-11-14-codex-0169-reviewer-isolation.md) with 0.166.0 and 0.167.2 as controls (six of the seven re-read source files changed and were re-read, and the app-server schema comparison found no removed type, property or enum value), and the separately authorized [single model-backed review](verification/2026-11-14-codex-0169-reviewer-tool-call.md) persisted one approved verdict with the required marker and exact head; 0.169.0 is verified. Four earlier starts of that harness were refused at the isolation proof before any model request, a fixture deny-list artifact that the receipt records. 0.177.3 passed the [2026-12-12 model-free procedure](verification/2026-12-12-codex-0177-reviewer-isolation.md) on a hosted runner, and its [single model-backed review](verification/2026-12-12-codex-0177-reviewer-tool-call.md) persisted one approved verdict with the required marker and exact head; 0.177.3 is verified. A refusal names the installed and verified versions. Either set `codex_bin` to a verified executable, or run `ahub agents trust codex-review <version>`: trust lifts only the version pin, and every proof below still runs before each child (#691). Each launch approves exactly `hub_review` and `hub_task_show` per tool (`approval_mode = "approve"`), never through a server-wide default: without it Codex 0.164.0 listed the tools but refused the call, so reviews ended with no verdict (#783). A model-free receipt proves the inventory, not that a verdict reaches the hub; a [model-backed 0.164.0 run](verification/2026-10-25-codex-0164-reviewer-tool-call.md) recorded one verdict through that path. The producer checks native binary/config stability, configured MCP inventory with only the two hub tools, effective Apps/plugins/hooks disablement, an explicit empty legacy `notify` command and a named filesystem profile. Apps needs separate feature readback because configured inventory omits runtime connectors. Web search is requested disabled; its effective turn mode is not read back and managed requirements can select Cached (see the verification ceiling). Each launch proves public-read, exact/glob/symlink private-denial, standard host credential denial and write-denial in temporary fixtures. Standard credential and configured tool-home/XDG subtrees are denied independently of project `local.deny`. Its sandboxed shell is filesystem read-only with private paths denied and network configured disabled; it is not Claude's Read/Grep/Glob-only tool whitelist. No credential home is copied.
 
-Kimi requires a compat-admitted Kimi Code on the hub's PATH (receipt-verified 2.2.0, 2.3.0, 2.3.1, 2.3.2, 2.4.1, 2.5.1, 2.7.2 and 2.8.1), signed in through its managed OAuth provider, and a passing runtime preparation before each child; an unverified/untrusted version or a failed preparation is unavailable with its reason. The [2.8.1 receipt](verification/2026-11-29-kimi-281-reviewer-compat.md) covers headless reviewer compatibility. Interactive [2.8.1 TUI completion](verification/2026-11-29-kimi-tui-281.md) remains unverified. The [2.3.0](verification/2026-10-22-kimi-qwen-compat.md), [2.3.1](verification/2026-10-25-kimi-231-reviewer-compat.md), [2.3.2](verification/2026-10-26-kimi-232-reviewer-compat.md), [2.4.1](verification/2026-10-31-kimi-241-reviewer-compat.md) and [2.5.1](verification/2026-11-06-kimi-251-reviewer-compat.md) receipts are model-free and do not verify real login/provider readiness. Each review runs a new `kimi -p` child without Seatbelt, in a private `KIMI_CODE_HOME` with managed-provider-only config, a clean temporary working directory and an empty skills directory. Its agent may call only `hub_review` and `hub_task_show`, through a task-bound loopback MCP session that never carries the hub's control token, and has no native read, file or shell tool: it reviews the screened brief and host facts only. Its `credentials/`, `oauth/` and `device_id` link to the person's native Kimi files, so it shares the native login, refresh lock and the Kimi account's budget; no token is copied. A stop revokes its verdict authority first, then waits briefly while an OAuth refresh holds the lock; a forced stop mid-refresh may require a native re-login. The Kimi backend records no measured token counts here, so its usage stays unknown; the 2.3.0 receipt makes no usage claim. This is a native tool-authority boundary, not filesystem or network isolation.
+Kimi requires a compat-admitted Kimi Code on the hub's PATH (receipt-verified 2.2.0, 2.3.0, 2.3.1, 2.3.2, 2.4.1, 2.5.1, 2.7.2 and 2.8.1), signed in through its managed OAuth provider, and a passing runtime preparation before each child; an unverified/untrusted version or a failed preparation is unavailable with its reason. The [2.8.1 receipt](verification/2026-11-29-kimi-281-reviewer-compat.md) covers headless reviewer compatibility. Interactive [2.8.1 TUI completion](verification/2026-11-29-kimi-tui-281.md) remains unverified. The [2.3.0](verification/2026-10-22-kimi-qwen-compat.md), [2.3.1](verification/2026-10-25-kimi-231-reviewer-compat.md), [2.3.2](verification/2026-10-26-kimi-232-reviewer-compat.md), [2.4.1](verification/2026-10-31-kimi-241-reviewer-compat.md) and [2.5.1](verification/2026-11-06-kimi-251-reviewer-compat.md) receipts are model-free and do not verify real login/provider readiness. Each review runs a new `kimi -p` child without Seatbelt, in a private `KIMI_CODE_HOME` with managed-provider-only config, a clean temporary working directory and an empty skills directory. Its agent may call only `hub_review` and `hub_task_show`, through a task-bound loopback MCP session that never carries the hub's control token, and has no native read, file or shell tool: the hub gives it the screened brief and host facts only. On a version trusted by hand Kimi can add text of its own: 2.11.0 puts an organization account's instructions into the system prompt ([measurement](verification/2026-12-26-kimi-2110-client-configs.md)). Its `credentials/`, `oauth/` and `device_id` link to the person's native Kimi files, so it shares the native login, refresh lock and the Kimi account's budget; no token is copied. A stop revokes its verdict authority first, then waits briefly while an OAuth refresh holds the lock; a forced stop mid-refresh may require a native re-login. The Kimi backend records no measured token counts here, so its usage stays unknown; the 2.3.0 receipt makes no usage claim. This is a native tool-authority boundary, not filesystem or network isolation.
 
 A dangling or unreadable standard/configured credential root makes the Codex reviewer unavailable with only its path class in the reason (for example `~/.docker` or `$DOCKER_CONFIG`, never an expanded path or contents); repair the root and start the reviewer again.
 
@@ -8148,7 +8416,7 @@ A leg only the person can run (live receipts, their accounts, machines or approv
 - it counts toward no planner's WIP;
 - a planner's `hub_backlog_split` of a marked card is refused (its children would be unmarked cards an agent could take); the person's own split marks every child person-run, so person-only work stays person-only until the person clears each mark;
 - an agent's `accept` and `acceptReviewed` of a marked card are refused, a queued offer for a card marked since is dropped at delivery, and `hub_task_assign` names no agent owner of a marked card (the conductor, a planner and the person alike: clear the mark first);
-- marking a card an agent already owns (an offer in its queue, or accepted work) is refused with the way out (the owner declines, or `ahub task cancel`), so a mark never leaves an agent on the card;
+- marking a card an agent already owns (an offer in its queue, or accepted work) is refused with the way out (the owner declines, or the conductor checks the card for direct cancellation when obsolete), so a mark never leaves an agent on the card;
 - `ahub backlog list` shows it as `<peer> (person)` and ends with `waiting on you: #N...`, and `ahub status` carries a `WAITING ON YOU  #N` line (ids only).
 
 An unmarked reserved card behaves exactly as before. The column is additive (`needs_person`, default 0): an older hub ignores it, and a card marked by this hub is then offered by the older one as an ordinary reserved card.
@@ -8240,7 +8508,7 @@ The selected project's configured conductor may run the commands below through i
    ahub guidance probe receipts --id "$probe_id" --json
    ```
 
-The exact settings keys are `task_sweep.enabled`, `task_sweep.auto_reassign`, `task_sweep.no_writes_turns`, `task_sweep.interval_s`, `task_sweep.unaccepted_min`, `task_sweep.idle_min`, `task_sweep.review_min`, `task_sweep.ready_min`, `task_sweep.ladder_min`, `snapshots.enabled`, `research.enabled`, `approvals.notify` and `tasks.escalate_after`. New keys receive no authority by prefix. Generic roster setting writes still use the dedicated roster lifecycle. Conductor setting records name the initiating peer, and conductor writes preserve the person's pending undo record. An intervening write can still invalidate that undo through the existing file-digest guard; preserving the record does not bypass that guard. Permission modes, roles, `models start|stop`, arbitrary configuration reload and undo remain person commands. `task cancel` remains a separate own-task `hub_task_cancel` permission, not a conductor operation.
+The exact settings keys are `task_sweep.enabled`, `task_sweep.auto_reassign`, `task_sweep.no_writes_turns`, `task_sweep.interval_s`, `task_sweep.unaccepted_min`, `task_sweep.idle_min`, `task_sweep.review_min`, `task_sweep.ready_min`, `task_sweep.ladder_min`, `snapshots.enabled`, `research.enabled`, `approvals.notify` and `tasks.escalate_after`. New keys receive no authority by prefix. Generic roster setting writes still use the dedicated roster lifecycle. Conductor setting records name the initiating peer, and conductor writes preserve the person's pending undo record. An intervening write can still invalidate that undo through the existing file-digest guard; preserving the record does not bypass that guard. Permission modes, roles, `models start|stop`, arbitrary configuration reload and undo remain person commands. The configured local conductor may directly cancel open public tasks under [the current ownership and person-run checks](design/task-board.md#direct-task-cancellation) (#2464). Private cards and cards that currently name the person as owner or reserved owner, or have `needsPerson` set, require the person to cancel. The conductor cannot independently remove or replace the person as owner or reserved owner.
 
 Log history is limited to the last 100 retained lines and export to the last 1000 retained events, each within a 128 KiB read. Truncation is explicit. An incomplete public projection reports one bounded reason on stderr, preserving export JSON on stdout. The complete privacy inventory has no 500-task cutoff and is cached until board or privacy/config revisions change, so log-follow does not rebuild it for every line. Export accepts closed metadata shapes; unknown fields and nested records are withheld rather than copied. Task titles, paths and private delivery bodies are not part of this projection. It does not change the person's ordinary logs/export output.
 
@@ -8294,7 +8562,7 @@ restoration uses the target-owned snapshot through a tools connection.
 
 An unmanaged reconnect-only Claude channel may reattach itself without a native launch. The source keeps a SHA-256 fingerprint of its observed session identity separate from restoration metadata (the raw unmanaged session id is omitted from the plan) and verifies the exact peer, kind and attachment against the live channel. This exception requires no terminal or restoration arguments, no managed launch proof, and an absent or confirmed-ended launcher; unknown launcher evidence refuses. Other peer identities still compare exactly.
 
-When the npm launcher starts the Claude plugin, the hub-owned Codex app-server or Jcode hub tools, the launcher checks the `asuite` executable on the inherited PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the launcher runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, it runs the bundled Bun relay. No Agent Suite installation is required. The compiled CLI registers its own hub tools using the executable and the single argument `mcp-server`, which enters its embedded relay directly. A Jcode project entry written before 0.62.0 names the bundle instead of the launcher and is stale: run `ahub jcode` once in that project (#2137).
+When the npm launcher starts the Claude plugin, the hub-owned Codex app-server or Jcode hub tools, the launcher checks the `asuite` executable on the inherited PATH with `asuite mcp-shim ahub --contract`. If it advertises [MCP relay contract v1](specs/relay-contract.md) within 500 ms, the launcher runs `asuite mcp-shim ahub` in the same process with the original stdio. If the check does not match, it runs the bundled Bun relay. No Agent Suite installation is required. Jcode, Kimi and agy select their MCP command from the running hub. A compiled daemon supplies its executable with the single argument `mcp-server`. Against a matching npm daemon, even a compiled CLI writes `bun run` with the daemon's own script (`relay-launcher.js` for current Jcode, `server.js` for Kimi and agy). Keep Bun on PATH and the daemon package installed, including agy's `src/cli/facts-hook.ts` (#2495, #2501). A Jcode project entry written before 0.62.0 names the bundle instead of the launcher and is stale: run `ahub jcode` once in that project (#2137).
 
 Claude channel push mode also requires the relay's direct parent process row to begin with the exact `claude --dangerously-load-development-channels <plugin-or-server-target>` argv prefix. The inherited `AGENTHUB_CHANNEL=1` marker alone is insufficient: Claude's `daemon run` and `bg-spare` children inherit it but do not load the development channel, and print forms ignore it. The hub observes the relay and parent for a served socket, while the fallback bridge observes its own parent. The bounded `ps -ww` read is display/attachment evidence, not authentication; unreadable, truncated, changed-parent or unrecognized rows attach tools-only and keep messages for `hub_inbox`. `ahub status` shows the attach mode and the closed evidence label.
 
@@ -8722,7 +8990,7 @@ ahub task handoff --project <root|id> [<class>] <title...> [--path <p>]... [--is
 - Presentation options such as `--json` and `--color=never` can appear at either end of the handoff arguments. The operation, target and all other operands must still match.
 - A missing conductor role at admission leaves the receipt unused. If the audit fails after consumption, use a new instruction after checking the list. A private or missing source task blocks instructed sync. The person can run `ahub task handoff --sync` in the origin terminal without disclosing the source to the agent.
 
-What the other project sees: an ownerless proposed task, made by its hub, whose detail ends with where it came from; `ahub board` and `ahub task show` there name the origin project and peer. Its own routing offers it as it would a local proposal. The requesting peer has no identity or authority there: it cannot accept, review, approve, assign or cancel. The receiving project's configured conductor can cancel such a task with `hub_task_cancel` (or `ahub task cancel` as the person), with a reason, while nobody has accepted it and it has no branch, commit, PR, check, done or verdict (#1175); the history records the conductor as the actor, and the origin hears `agent-hub task N cancelled` through the follow-back, never the reason. Any other peer keeps the planner's own-work rule.
+What the other project sees: an ownerless proposed task, made by its hub, whose detail ends with where it came from; `ahub board` and `ahub task show` there name the origin project and peer. Its own routing offers it as it would a local proposal. The requesting peer has no identity or authority there: it cannot accept, review, approve, assign or cancel. The receiving project's configured conductor may cancel eligible handoffs under the same revision rule as local work (#1175, #2464). In that case the history records the conductor as the actor, and the origin hears `agent-hub task N cancelled` through the follow-back, never the reason. Any other peer keeps the planner's own-work rule.
 
 What comes back: each change is recorded in `ahub board --handoffs`, and an agent that handed the task over also gets one `kind: task` message per change, `agent-hub task 123 accepted`, `in review`, `approved: PR #7 at <sha>`, `declined` or `cancelled` (a handoff you made from the terminal sends you no message: read the list). It carries an event name, a PR number and a full head, never the other project's text. If this project's hub was stopped meanwhile, it asks each running target hub where its open handoffs stand when it starts again; a target that is down then is asked at the next start. From #1203 T2 the origin also asks every 5 minutes, and at once when a target's hub restarts or moves, for every handoff that is not cancelled (an approved one for a week), in requests of 200, so a state change that missed the first notify arrives within one period; an event that arrives out of order is ignored by its sequence, and a reviewer's `changes requested` and a reopen are reported (`agent-hub task 123 changes requested`, `reopened`).
 

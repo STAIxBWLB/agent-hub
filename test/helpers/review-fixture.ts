@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { realPath } from "../../src/hub/project.ts";
 import type { Board } from "../../src/hub/board.ts";
 
 export function reviewScratch(cleanup: (() => void)[]): (prefix: string) => string {
@@ -74,4 +75,19 @@ export function inReview(board: Board, head: string, extra: Record<string, unkno
   board.update(t.id, "codex", "accepted", { state: "in_progress", owner: "codex" });
   board.update(t.id, "codex", "done", { state: "in_review", reviewer: "claude" }, "done");
   return t;
+}
+
+// Contract 4 refuses to create a historical approval that omitted a carried blocker.
+// Bind only the fixture writers to the previous release. Readers always use the installed core.
+export function legacyReviewWriter(): Pick<typeof import("@staix/agent-review/core"), "recordReview" | "resolveFinding"> {
+  const root = realPath(join(import.meta.dir, "../fixtures/release-n-1"));
+  try {
+    const hub = realPath(join(root, "node_modules/@staix/agent-hub"));
+    const entry = Bun.resolveSync("@staix/agent-review/core", hub);
+    if (entry.startsWith(join(root, "node_modules") + "/") && require(join(entry, "../../package.json")).version === "0.25.0")
+      return require(entry);
+  } catch (cause) {
+    throw new Error("Missing N-1 review writer. Run cd test/fixtures/release-n-1 && bun install --frozen-lockfile", { cause });
+  }
+  throw new Error("Expected agent-review 0.25.0 inside test/fixtures/release-n-1. Install its frozen lockfile.");
 }

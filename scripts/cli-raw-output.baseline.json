@@ -259,12 +259,6 @@
  },
  {
   "file": "src/cli/commands/init.ts",
-  "text": "console.log(`wrote ${homeInit.plan.home}; hub skills: ${installed.filter(entry => entry.action === \"install\" || entry.action === \"replace\").length} installed`);",
-  "count": 1,
-  "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"
- },
- {
-  "file": "src/cli/commands/init.ts",
   "text": "try { for (const line of await inheritMachineAutonomy(project, hubHome(), autonomyEnvironment(process.env, !!process.stdin.isTTY), registry)) console.log(terminalText(line)); }",
   "count": 1,
   "reason": "#1654 items 13, 21, 27: ad hoc human output or a daemon text passed through; moves onto Report or a data-returning daemon op per view"

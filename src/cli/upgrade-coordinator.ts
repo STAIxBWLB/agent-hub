@@ -4,9 +4,11 @@ import { basename, dirname, join, relative } from "node:path";
 import { realPath } from "../hub/project.ts";
 import { readProjectRuntime } from "../hub/project-runtime-state.ts";
 import { registeredProjects } from "../hub/registry.ts";
+import { shellQuote } from "../primitives.ts";
 import { displayVersion, VERSION } from "../version.ts";
 import { verifyPackage } from "./recovery-package.ts";
 import { bunCommand, isCompiledCli } from "./self-command.ts";
+import { stableBunRuntime, stablePackageRoot } from "./install-paths.ts";
 
 const pkg = "node_modules/@staix/agent-hub";
 
@@ -41,15 +43,39 @@ export function npmSetup(daemonVersion?: unknown): string {
   return `bun x --package @staix/agent-hub@${target} ahub setup`;
 }
 
+/** Resolve the same npm entry and PATH spellings that delegated setup uses, without starting it. */
+export function setupInspection(daemonVersion?: unknown, executable = isCompiledCli ? process.execPath : undefined):
+  { repair: string; coordinator?: { root: string; runtime: string } } {
+  if (!executable) return { repair: "ahub setup" };
+  const bun = bunCommand();
+  const entry = bun && process.env.AGENTHUB_SUITE_COORDINATOR !== "1" && resolveCoordinator(executable);
+  if (!bun || !entry) return { repair: npmSetup(daemonVersion) };
+  return { repair: "ahub setup", coordinator: {
+    root: stablePackageRoot(dirname(dirname(dirname(entry)))), runtime: stableBunRuntime({ runtime: bun }),
+  } };
+}
+
 export function setupRepair(daemonVersion?: unknown, executable = isCompiledCli ? process.execPath : undefined): string {
-  if (executable && (!bunCommand() || process.env.AGENTHUB_SUITE_COORDINATOR === "1" || !resolveCoordinator(executable))) return npmSetup(daemonVersion);
-  return "ahub setup";
+  return setupInspection(daemonVersion, executable).repair;
 }
 
 export function packageRestart(projectRoot: string): boolean {
   const project = registeredProjects().find(p => p.root === projectRoot);
   const runtime = project && readProjectRuntime(project);
   return !!runtime && !runtime.executable && runtime.version === VERSION;
+}
+
+// Only these exact previews may cross the agent boundary. All other package forms need a person.
+export function compiledRestartRoute(projectRoot: string, role: "tools" | "console", liveTest: boolean, args: readonly string[]): string | undefined {
+  if (role === "console" || liveTest) return;
+  try {
+    if (!packageRestart(projectRoot)) return;
+  } catch { return; } // Leave an unreadable record to the existing authority and runtime checks.
+  if (args[0] === "--dry-run" && (args.length === 1 || (args.length === 2 && args[1] === "--json"))) return "delegate";
+  const preview = args.includes("--dry-run") || (args.includes("--json") && !args.includes("--yes"));
+  const action = preview ? "preview a restart" : "restart";
+  const detail = !preview && args.includes("--yes") ? " A conductor recovery needs the npm package proof." : "";
+  return `An agent cannot ${action} through the compiled CLI for this npm runtime.${detail} Run in your own terminal outside the agent session:\ncd ${shellQuote(projectRoot)} && ahub restart${preview ? " --dry-run" : ""}`;
 }
 
 export async function delegateUpgrade(executable: string, argv: string[], invokedFrom: string): Promise<number> {

@@ -31,17 +31,20 @@ export function renderHeldHint(value: unknown, now = Date.now(), recipientRetry 
   const rows = held.rows.map(row => `${sanitize(row.id)}${Number.isSafeInteger(row.revision) && row.revision! >= 0 ? ` revision ${row.revision}` : ""}${row.state === "accepted" ? " accepted" : ""} from ${row.senders.map(sanitize).join(",")} kind ${row.kinds.join(",")} age ${Math.max(0, Math.floor((now - row.createdAt) / 1000))}s`);
   const acceptedRows = held.rows.filter(row => row.state === "accepted");
   const heldRows = held.rows.filter(row => row.state !== "accepted");
-  const resolvable = heldRows.some(row => Number.isSafeInteger(row.revision) && row.revision! >= 0);
+  const hasRevision = (row: HeldDeliveryHints["rows"][number]) => Number.isSafeInteger(row.revision) && row.revision! >= 0;
+  const resolvable = heldRows.some(hasRevision);
+  const missing = held.rows.some(row => !hasRevision(row))
+    ? "For any row with no usable revision, ask the person or conductor to inspect it with ahub queue show. Never guess a revision."
+    : "";
   const awaiting = acceptedRows.length > 0;
   const action = resolvable
-    ? `Use hub_delivery_resolve {delivery_id, revision, action, reason} to confirm completion or discard your own held row. ${recipientRetry ? "Use hub_delivery_retry only to request its one uncertain redelivery; check for earlier effects." : "Retry remains person-only for this delivery mode."}`
-    : `Ask the person to resolve these held deliveries because this hint has no usable revision. ${recipientRetry ? "A retry may be requested with hub_delivery_retry {delivery_id}; check for earlier effects." : "Retry remains person-only for this delivery mode."}`;
-  const acceptedMissingRevision = acceptedRows.some(row => !Number.isSafeInteger(row.revision) || row.revision! < 0);
-  const acceptedGuidance = awaiting
-    ? `Accepted rows are unconfirmed; do not retry or replay them. For an accepted row listed above, use hub_delivery_resolve {delivery_id: "<shown id>", revision: <shown revision>, action: "completed" or "discard", reason: "<your reason>"}. This records your disposition only, not native-read or task-approval proof.${acceptedMissingRevision ? " An accepted row without a usable revision must be resolved by the person." : ""}`
+    ? `For rows with a revision, use hub_delivery_resolve {delivery_id, revision, action, reason} to confirm completion or discard your own held row. ${recipientRetry ? "Use hub_delivery_retry only to request its one uncertain redelivery; check for earlier effects." : "Retry remains person-only for this delivery mode."}`
+    : "";
+  const acceptedGuidance = acceptedRows.some(hasRevision)
+    ? `For an accepted row with a revision, use hub_delivery_resolve {delivery_id: "<shown id>", revision: <shown revision>, action: "completed" or "discard", reason: "<your reason>"}. This records your disposition only, not native-read or task-approval proof.`
     : "";
   const status = `${awaiting ? "Unconfirmed" : "Held"} hub deliveries: ${held.count}${held.truncated ? " (metadata truncated)" : ""}`;
-  const guidance = [acceptedGuidance, ...(heldRows.length ? [action] : [])].filter(Boolean).join(" ");
+  const guidance = [awaiting && "Accepted rows are unconfirmed, so do not retry or replay them.", acceptedGuidance, action, missing].filter(Boolean).join(" ");
   const out = `${status}\n${rows.join("\n")}\n${guidance}`;
-  return Buffer.byteLength(out, "utf8") <= 4096 ? out : `Held hub deliveries: ${held.count} (metadata truncated; ask the person to inspect the queue).`;
+  return Buffer.byteLength(out, "utf8") <= 4096 ? out : `Held hub deliveries: ${held.count} (metadata truncated, ask the person or conductor to inspect the queue).`;
 }

@@ -1,3 +1,4 @@
+import { PERSON_STEP_ROUTE } from "./sdlc-person-step.ts";
 import { sameReceiptRepo } from "./receipt-repo.ts";
 import type { Task } from "./board.ts";
 import { HUB, USER } from "./envelope.ts";
@@ -81,7 +82,7 @@ export function releasedEntry({ history }: Pick<Task, "history">): boolean {
 export function buildEntryDiagnostic(task: Pick<Task, "id" | "sdlc">, planGap = task.sdlc?.planReview ? undefined : "plan not reviewed"): string | undefined {
   const hold = entryHold(task, !!planGap);
   if (hold?.code === "spec-unrecorded") return `spec issue not recorded (owner/planner: ${hold.command})`;
-  if (hold?.code === "spec-unaccepted") return `spec not accepted (person: ${hold.command})`;
+  if (hold?.code === "spec-unaccepted") return `spec not accepted (person: ${hold.command}). ${PERSON_STEP_ROUTE}`;
   if (planGap && !planGap.startsWith("plan not reviewed")) return `${planGap} (planner: hub_plan_review)`;
   return planGap ? `plan not reviewed (planner: hub_plan_review)${planGap === "plan not reviewed" ? "" : `; ${planGap}`}` : undefined;
 }

@@ -5,6 +5,59 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 
 - An approval no longer performs the task's memory settlement inline. It makes one board transition and queues the settlement, coalesced per project and task key, which runs after the response in at most three bounded attempts and reports `pending`, `settled`, `failed` or `unresolved`. The queue reads the store's own settlement outcome (`@staix/agent-mem` 0.65.0): a settle that provably wrote nothing is retried, one that may have written is `unresolved` unless the store's status says complete, and a project row without its user overlay is never counted settled. It is not replayed, and a replaced, un-approved or PII task is dropped; startup reconciliation still repairs a settlement an interrupted write cut off. A held store lock can still delay one attempt for its window, and the approval's own automatic note is still written inline. The settlement timer now waits for the approval reply, startup lists unresolved settlements without replaying them, and failed and unresolved entries are bounded (Refs #2371).
+- The hub answers requests between batches of interrupted memory repairs at startup. The first automatic sync waits for the recovery pass to finish (Refs #2584).
+
+- Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).
+
+- `ahub roles` shows accepted roles, eligibility for the next launch and current availability separately. The console previews the entire planner pool before replacement. Init checks local overrides even when the shared file needs no edit (Refs #2588).
+
+- Roadmap export can create ordinary files under a hidden-path rule. It distinguishes protected paths from unavailable or incomplete alias checks and refuses unsafe writes (Refs #2567).
+
+- Claude channel connections on busy Macs now check one process at a time to avoid slow multi-PID lookups. If the hub cannot verify the parent after a retry, it logs the reason and keeps the inbox available (Refs #2593).
+
+- The hub checks named recipients without reading the full delivery history. Once a planner has received a CLI drift notice, the hub skips the reachability check for that notice on later ticks (Refs #2583).
+
+- A configured Claude conductor can record the person's decision on one stopped review or one finding in its own attested session. Other conductors keep the terminal route. Update every agent-review reader to 0.37.0 or later before using this route (Refs #2465).
+
+- The CLI compatibility workflow can run one exact version without publishing. Daily receipts compare failed proof groups with the newest verified version and report the result in #888. The tracker also reports publication failures and restores its missing label (Refs #2466).
+
+- The agent CLI drift card sync reads the board again for each CLI, so a card a planner starts during an earlier withdrawal is not duplicated, and a failed sync logs one closed cause word with a next step instead of nothing (Refs #2466).
+
+- A started agent CLI drift card now always stays alone: an untouched card beside it, filed by an earlier or the same sweep, is withdrawn, and the card sync failure log names a storage or recovery hold before a refusal. A refusal that asks to inspect a merged pull request now points at `ahub board` instead of the nonexistent `ahub task list` (Refs #2466).
+
+- OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
+
+- Opt in to following dot's adopted model combos and gateway changes while the hub runs. Preview project pins and selected profiles offline with `ahub doctor --preview-managed-routes` (Refs #2552).
+
+- The compiled Suite CLI recognizes Claude hooks installed by its verified npm setup. Doctor names missing, stale or duplicate instruction hooks and gives a repair command for the affected home (Refs #2566).
+
+- Stopping a daemon now closes its remaining database connections. Garbage collection can no longer invalidate a project move preview by checkpointing the stopped hub's database (Refs #2550).
+
+- The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
+- Hub calls no longer stall behind repeated memory checks. On a memory home with an active sync placement each check took about 0.25 seconds and one `hub_task_done` could run dozens. An operation now re-checks the whole profile only when its metadata changed or the last full check is 10 seconds old; the daemon's sync pass still checks in full. A file rewritten inside a placement window that a checkpoint has frozen, where the full check reads it, is refused by the first memory operation after those 10 seconds, no longer by the very next one. A home whose public-prune view advanced after its placement activation still pays the full check on every operation (Refs #2573, #2287).
+
+- The Kimi reviewer compatibility proof answers the account configuration requests that Kimi Code 2.11.0 sends, and names an organization's instructions reaching the reviewer prompt as `organization-prompt`. 2.11.0 has no setting that stops them, so it stays refused for `kimi-review`. The reviewer's private config now sets `cloud_instructions = false` (Refs #2569).
+
+- Pi 1.12.0 is verified for the model-free extension load, RPC session identity and managed tool receipt path (Refs #888).
+
+## 0.72.0
+
+- Release N-1 for 0.72.x is published 0.71.0. Both declare agent-mem `>=0.67.0 <1.0.0`, agent-review `>=0.25.0 <1.0.0` and use protocol 17 with descriptor floor 16. The daemon feature list, the board schema and MCP tool names are unchanged, and no file or memory format floor moves. The 0.71.0 CLI refuses `ahub memory profile-check` from an agent shell, and a 0.71.0 daemon lets the configured conductor cancel another agent's task only on the person's exact command. 0.71.0 refuses to reload a config that contains `compat_local`. See the [upgrade notes](docs/quickstart.md#upgrading-to-0720) (Refs #2565).
+- Local agent shells can diagnose their own hub with `ahub memory profile-check`. Migration still requires the person's registry inventory (Refs #2532).
+- Conductor restart and upgrade refusals identify the failed recovery check without printing private paths or package errors (Refs #2531).
+- In lean advise mode, `ahub export --since 7d` reports query outcomes and why evidence was unavailable. Background quality computation now has 35 seconds. Other alean calls retain their 5-second limit (Refs #2543).
+- Memory checks recognize a missing symbol when alean includes optional suggestions or a call count. The hub validates and discards those hints (Refs #2542).
+- Guidance now explains how to decide SDLC steps in conversation, who readies and merges after AREV approval, and which delivery details peers can inspect (Refs #2366, #2402, #2292).
+- CLI task refusals name the selected project when `--project` targets a different project, so readers can scope follow-up commands correctly (Refs #2329).
+- The configured conductor can cancel open public tasks directly after checking the card. Started work and work with evidence require the current revision. The reply identifies what remains in place (Refs #2464).
+- Review briefs can use the PR base on the first submission that links the PR, so alean can report changed symbols and quality without another GitHub read (Refs #2545).
+- A compiled CLI can launch Kimi and agy with a matching npm daemon using the daemon's own MCP bundle. Missing Bun or package scripts are reported before project files change (Refs #2501).
+- A person can run an opt-in sandboxed macOS account check for `codex-review` and an account-free `agy` controller check, with `bun scripts/compat-local.ts`. It is off by default, turned on only by `compat_local.enabled` in the machine-local config, refused from an agent shell, uses its own home, says what it needs first and writes a local receipt without account data. It changes no compatibility row and trusts nothing (Refs #2473).
+- CLI compatibility checks retry transient GitHub release downloads within the install deadline and report the cause of failed installs. Missing assets and integrity failures stop immediately (Refs #2466).
+- When a running hub disables native memory, its log and status report the first binding failure without exposing paths or package errors (Refs #2523).
+- If the final process scan fails, the CLI compatibility check writes a failed receipt with process shutdown marked unconfirmed (Refs #2479).
+- In projects without a board, `ahub memory sync` resolves the board path once per declared pass instead of starting Git for every identity check. A board created at that path still stops the pass (Refs #2525).
+- The compiled CLI lets agents preview restarts of matching npm runtimes with `restart --dry-run` and optional trailing `--json`. For other forms it explains the caller restriction and gives the command to run in a separate terminal (Refs #2524).
 
 ## 0.71.0
 

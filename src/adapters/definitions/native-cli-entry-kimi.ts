@@ -1,4 +1,4 @@
-import { isCompiledCli } from "../../cli/self-command.ts";
+import { daemonMcpTarget } from "./native-cli-mcp-target.ts";
 import { retainedLaunchWarning } from "./native-cli-retained.ts";
 import { printLaunchCheck } from "../../cli/launch-check.ts";
 import { join, resolve } from "node:path";
@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { assessVersion, COMPAT } from "../compat.ts";
 import type { NativeCliEntryContext } from "./native-cli-entry-types.ts";
-import { bundleInStatus, mcpExecutableInStatus, rosterInStatus } from "../../hub/status-roster.ts";
+import { rosterInStatus } from "../../hub/status-roster.ts";
 import { cleanupKimiPlugin, ensureKimiPlugin, type KimiPluginOptions } from "../../cli/kimi-plugin.ts";
 
 export function kimiTuiVersionGate(stdout: string): { ok: true; message?: string } | { ok: false; message: string } {
@@ -74,9 +74,8 @@ export async function runKimiEntry(ctx: NativeCliEntryContext): Promise<void> {
       printLaunchCheck(snapshot, peer, ctx.definition, "tui");
       const owner = snapshot?.peers?.[peer];
       if (owner && !["offline"].includes(owner.state) && !owner.pullOnly) fail("Kimi is running headless; run ahub stop kimi before starting its TUI");
-      const executable = mcpExecutableInStatus(snapshot);
-      if (!executable && (isCompiledCli || snapshot?.mcpExecutable !== undefined))
-        fail("the running hub has no usable compiled MCP executable; restart it with the compiled ahub or launch Kimi with the npm entry");
+      const target = daemonMcpTarget(snapshot, "kimi");
+      const { executable } = target;
       const admission = await hub.request({ t: "start", peer, args: { mode: "tui" }, operationId: process.env.AGENTHUB_RECOVERY_OPERATION });
       if (!admission.ok) fail(admission.error);
       const runningCommand = admission.retainedLaunchConfig?.kimi_cmd;
@@ -97,8 +96,8 @@ export async function runKimiEntry(ctx: NativeCliEntryContext): Promise<void> {
         const gate = kimiTuiVersionGate(version.status === 0 ? version.stdout : "");
         if (version.status === 0 && version.stdout.trim() && gate.message) console.error(`${gate.message}. Completion receipts are off; the TUI launches as before.`);
         // The daemon's own bundles, so the MCP server and native hook match the hub they talk to (#502, #1282).
-        const serverBundle = bundleInStatus(snapshot) ?? resolve(cliDir, "../../plugins/agent-hub/server.js");
-        const written = configureKimiMcp(cwd, stateDir, serverBundle, "tui", executable);
+        const serverBundle = target.bundle ?? resolve(cliDir, "../../plugins/agent-hub/server.js");
+        const written = configureKimiMcp(cwd, stateDir, serverBundle, "tui", executable ?? null);
         if (written.tracked) console.error(".kimi-code/mcp.json is tracked; the agent-hub entry contains machine paths. Review this local change before committing it.");
         const nativeEnv: NodeJS.ProcessEnv = { ...nativeLaunchEnv("kimi", childEnv()), AGENTHUB_STATE_DIR: stateDir, AGENTHUB_PROJECT_DIR: cwd };
         if (!gate.ok) {

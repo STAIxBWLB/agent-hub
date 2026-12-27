@@ -34,8 +34,15 @@ export function decodeLeanLookup(
     || value.engine !== "native " + version || !query || !only(query, ["verb", "arg", "in"])
     || query.verb !== verb || query.arg !== lookup.name || query.in !== lookup.scope) throw Error();
   const skipped = leanSkipped(value.skipped);
-  if (result.code === 3 && value.status === "unknown" && value.reason === "symbol-not-found"
-    && only(value, [...keys, "reason"]) && !skipped) return;
+  if (result.code === 3 && value.status === "unknown" && value.reason === "symbol-not-found") {
+    // Only the suggestion search can be incomplete on a verified miss.
+    const { similar, similar_complete, calls_by_name } = value;
+    if (skipped || !only(value, [...keys, "reason", "similar", "similar_complete", "calls_by_name"])
+      || similar !== undefined && (!Array.isArray(similar) || similar.length > 5 || !similar.every(name => typeof name === "string" && name.length > 0))
+      || similar_complete !== undefined && typeof similar_complete !== "boolean"
+      || calls_by_name !== undefined && calls_by_name !== 0 && !positive(calls_by_name)) throw Error();
+    return;
+  }
   if (result.code !== 0 || value.status !== "known" || value.floor !== true
     || !only(value, [...keys, "symbols", "definitions", "defs", "floor", "omitted", "total", "has_more"])
     || !Array.isArray(value.definitions) || !value.definitions.length || value.definitions.length !== value.defs

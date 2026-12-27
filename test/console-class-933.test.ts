@@ -46,7 +46,7 @@ async function cli(root: string, args: string[], peer = "codex") {
   finally { clearTimeout(timer); rmSync(wrapper, { force: true }); }
 }
 
-test("#933 AC1: an agent cancels its own task as hub_task_cancel does; the daemon refuses another peer's task by role, not the CLI table", async () => {
+test("#933 AC1: an agent cancels its own task as hub_task_cancel does; the daemon checks the conductor role on another peer's task", async () => {
   const f = await fixture(); try {
     const own = f.board.propose("codex", { title: "obsolete backlog of codex", class: "plan", backlog: true });
     const theirs = f.board.propose("claude", { title: "backlog claude proposed", class: "plan", backlog: true });
@@ -61,15 +61,13 @@ test("#933 AC1: an agent cancels its own task as hub_task_cancel does; the daemo
     expect((await tools.request({ t: "task", op: "hub_task_cancel", args: { id: mcp.id, reason: "superseded by a newer plan" } })).ok).toBe(true);
     const viaTool = f.board.get(mcp.id)!;
     expect({ state: viaTool.state, event: viaTool.history.at(-1)!.event, by: viaTool.history.at(-1)!.by }).toEqual({ state: row.state, event: row.history.at(-1)!.event, by: row.history.at(-1)!.by });
-    // Another peer's task: the CLI lets it through and the daemon's Tasks.cancel refuses it, with the same words as the tool.
-    const refused = await cli(f.root, ["task", "cancel", String(theirs.id), "--reason", "not mine"]);
-    expect(refused.code).toBe(1); expect(refused.stderr).toContain("planner may cancel only its own");
-    expect(refused.stderr).not.toContain("inherited agent markers");
-    const toolRefusal = await tools.request({ t: "task", op: "hub_task_cancel", args: { id: theirs.id, reason: "not mine" } });
-    expect(toolRefusal.ok).toBe(false); expect(refused.stderr).toContain(String(toolRefusal.error));
-    // A peer without the planner role is refused too: the authority is the tool's, nothing more.
+    // #2464: a non-planner still cannot cancel, but the conductor can act across owners.
     const other = await cli(f.root, ["task", "cancel", String(theirs.id), "--reason", "mine"], "claude");
     expect(other.code).toBe(1); expect(f.board.get(theirs.id)!.state).toBe("backlog");
+    expect(other.stderr).toContain("configured conductor");
+    const direct = await cli(f.root, ["task", "cancel", String(theirs.id), "--reason", "duplicate"]);
+    expect(direct.code, direct.stderr).toBe(0);
+    expect(f.board.get(theirs.id)?.history.at(-1)).toMatchObject({ event: "cancelled", by: "codex" });
   } finally { await f.close(); }
 }, 30000);
 

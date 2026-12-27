@@ -54,6 +54,8 @@ The Claude instruction hook records only bounded pending evidence and grants no 
 
 Exact task claim verdicts admit only the no-manifest task id, slot and verdict form. The confirmed transcript supplies the operands. In a project with a configured conductor, the daemon consumes the exact receipt before task admission and runs the writer as that peer. A refusal after consumption needs a new instruction, even in intent mode. The host rechecks session, role, privacy, lease and target revision before the effect. The direct console and existing no-conductor paths retain their checks. Exact claims exclude file-backed evidence and model metadata.
 
+The task board also admits direct cancellation by its single rostered local conductor (#2464). Both the CLI and MCP go through `Tasks.cancel`. The daemon checks the actor before and after screening. This authority ends at the board and grants no control over the owner's process, checkout or pull request. See [task cancellation](task-board.md#direct-task-cancellation).
+
 The daemon handles an exact cross-owner cancellation or research label as the configured conductor (#2252). It checks the task incarnation, owner, revision and live instruction at the effect. Cancellation also rechecks holds and work evidence after the note screen. The label writer requires the registered project and current approval, and records the peer and instruction provenance at append. Neither command passes a grant to the client.
 
 Exact backlog creation and study approval screen the confirmed instruction and the command operands before any effect. Only text the person typed in the exact command is declassified; screening does not declassify agent-authored text. Study approval is limited to an existing public campaign and its screened, unchanged board content. Unknown or private screening results fail closed.
@@ -191,6 +193,23 @@ recovery transaction and bus recovery hold are clear.
 
 
 Peer selection, hub-owned model routing, and provider access are distinct layers. Task routing chooses a peer; the in-process route selects a model for hub-owned inference; OmniRoute owns provider keys, provider fallback, and usage. Native CLIs retain their own account and provider configuration; subscription OAuth credentials are not pooled through the gateway. Routing runs in process through the hub-owned route implementation. An opt-in `decision` route may consult the loopback agent-decide policy service; execution and provider access remain in the hub and OmniRoute, with the existing heuristic as the consumer fallback. This keeps worker-provider credentials and provider failover in one gateway; the optional policy consult does not proxy the worker's inference traffic ([#553](https://github.com/STAIxBWLB/agent-hub/issues/553)).
+
+OmniRoute resolves the process override (`AGENTHUB_OMNIROUTE_URL`) first,
+then a nonempty project `omniroute.urls`, then the ordered URLs from the
+trusted machine record (`dot.ai.gateway.endpoint/v1`, #2396). Without a pin,
+each resolution rereads the record. A read outage can reuse the last trusted
+list for that path in this process and logs once per outage. Invalid or
+untrusted records clear that fallback. Changing the source or ordered list
+starts a new selection generation. An older probe can finish for its caller
+but cannot replace the new cached endpoint. Credentials and Access host
+rules stay separate from the record.
+
+When a machine opts in to [managed serving](model-routes.md#managed-serving-2552),
+the daemon shares one OmniRoute generation across local turns, inference,
+task ports and Pi relays. The endpoint reader supplies the source and URLs.
+The private grant authorizes destinations, and current dot adoption evidence
+binds each managed alias to a gateway combo. A missing or stale binding blocks
+new effects. Only the response identifies the model that served a request.
 
 For the later host-route question slice, the same loopback service can suggest
 an alias/effort for an existing `plan_execute` phase or `advisor`/`escalation`

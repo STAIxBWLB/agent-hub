@@ -2,7 +2,7 @@ import { readControl } from "../hub/control-client.ts";
 import { readInstanceRoleConfig } from "../hub/instance-config.ts";
 import type { Registry } from "../hub/registry.ts";
 import { checkClaudeHome, discoverClaudeHomes, type ClaudeHomeProject, type ClaudeHomeProbe } from "./claude-homes.ts";
-import { checkClaudeProfileHook } from "./claude-profile-hook.ts";
+import { checkClaudeProfileHook, type ClaudeHookInspection } from "./claude-profile-hook.ts";
 
 export async function usedClaudeHomes(registry: Registry, home: string, env: NodeJS.ProcessEnv) {
   const projects: ClaudeHomeProject[] = [], notices: string[] = [], declared: { label: string; home: string }[] = [];
@@ -26,7 +26,7 @@ export async function usedClaudeHomes(registry: Registry, home: string, env: Nod
   const found = await discoverClaudeHomes({ home, env, projects, declared });
   return { ...found, complete: found.complete && !notices.length, notices: [...notices, ...found.notices] };
 }
-export async function autonomyHomeStatus(registry: Registry, home: string, env: NodeJS.ProcessEnv, packageRoot: string, probe: ClaudeHomeProbe) {
+export async function autonomyHomeStatus(registry: Registry, home: string, env: NodeJS.ProcessEnv, packageRoot: string, probe: ClaudeHomeProbe, inspection?: ClaudeHookInspection) {
   const found = await usedClaudeHomes(registry, home, env);
   // Doctor also inspects the existing default home; setup's selected write inventory stays unchanged.
   const defaults = await discoverClaudeHomes({ home, env: { ...env, CLAUDE_CONFIG_DIR: undefined } });
@@ -40,8 +40,8 @@ export async function autonomyHomeStatus(registry: Registry, home: string, env: 
   const homes = [];
   for (const selected of inspected.values()) {
     const remaining = Math.floor(deadline - performance.now());
-    if (remaining < 1) homes.push({ home: selected, plugin: { state: "unknown", reason: "The machine profile inventory time bound was reached." }, hook: checkClaudeProfileHook(selected) });
-    else homes.push(await checkClaudeHome(selected, packageRoot, env, probe, Math.min(remaining, 6000)));
+    if (remaining < 1) homes.push({ home: selected, plugin: { state: "unknown", reason: "The machine profile inventory time bound was reached." }, hook: checkClaudeProfileHook(selected, inspection) });
+    else homes.push(await checkClaudeHome(selected, packageRoot, env, probe, Math.min(remaining, 6000), false, inspection));
   }
   return { homes, notices, complete: found.complete && defaults.complete && performance.now() <= deadline };
 }

@@ -4,7 +4,7 @@ export const MAX_COMPAT_IDS = 16;
 export type PublishStatus = "pass" | "fail" | "not-run";
 export type PublishCause = "ok" | "proof-failed" | "timeout" | "cancelled" | "platform" | "model-required" | "tui-required"
   | "producer-not-committed" | "producer-not-importable" | "not-applicable" | "disposable-required" | "process-cleanup-unproven"
-  | "source-review-required" | "install-unavailable" | "integrity" | "input" | "cleanup";
+  | "source-review-required" | "install-unavailable" | "integrity" | "input" | "cleanup" | "organization-prompt";
 export interface PublishManifestEntry {
   receipt: string; runnerOS: readonly string[]; nativePlatform: string; autoAdmit: boolean;
   install: { method: string };
@@ -20,14 +20,14 @@ export interface PublishedReceipt extends PublishCandidate {
   artifact: { method: string; integrity: string } | null;
   installation: { status: PublishStatus; cause: PublishCause };
   ownedStopConfirmed: boolean; processCleanup: "proven" | "unproven"; containment: "disposable-runner-lifetime";
-  outcome: PublishStatus; autoAdmit: boolean; legs: PublishedLeg[];
+  control?: ControlOutcome; outcome: PublishStatus; autoAdmit: boolean; legs: PublishedLeg[];
 }
 export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "proof-failed" | "contract-drift" | "not-run" | "policy" | "newer-pr" | "already-published";
 export type CompatPublishAction =
   | (PublishCandidate & { kind: "create-pr"; branch: string; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "update-pr"; branch: string; number: number; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string })
-  | (PublishCandidate & { kind: "update-drift"; cause: PublishDriftCause; legs: PublishedLeg[]; processCleanup?: "proven" | "unproven"; ownedStopConfirmed?: boolean });
+  | (PublishCandidate & { kind: "update-drift"; control?: ControlOutcome; cause: PublishDriftCause; legs: PublishedLeg[]; processCleanup?: "proven" | "unproven"; ownedStopConfirmed?: boolean });
 export interface CompatPublishInput {
   manifest: Readonly<Record<string, PublishManifestEntry>>; candidates: readonly PublishCandidate[];
   artifacts: readonly unknown[]; existingPullRequests: readonly CompatPullRequest[]; dryRun: boolean;
@@ -36,7 +36,7 @@ export interface CompatPublishPlan { dryRun: boolean; actions: CompatPublishActi
 export class CompatPublishInputError extends Error { constructor() { super("compat publish input invalid; no actions planned"); this.name = "CompatPublishInputError"; } }
 
 const CAUSES = new Set<PublishCause>(["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed",
-  "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup"]);
+  "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup", "organization-prompt"]);
 const SOURCE_LEGS = new Set(["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"]);
 const CATEGORIES = new Set(["linux-ci", "macos-runner", "account-or-model", "tui-desktop"]);
 const ID = /^[a-z][a-z0-9-]{0,63}$/;
@@ -63,6 +63,36 @@ function compare(a: string, b: string): number {
   }
   return 0;
 }
+/** Refusals omit the supplied values. The Actions runner can still log the step environment. */
+export class CompatDispatchError extends Error {}
+
+export function dispatchCandidate(id: string, requested: string, entries: Record<string, { runnerOS: string[] }>): PublishCandidate | undefined {
+  if (!id && !requested) return;
+  if (!id || !requested) throw new CompatDispatchError("Dispatch refused for an incomplete pair. Next time supply both id and version or leave both blank.");
+  if (!ID.test(id) || !Object.hasOwn(entries, id)) throw new CompatDispatchError("Dispatch refused for an id not in the manifest. Next time choose an id from scripts/compat-receipts/manifest.json.");
+  if (!version(requested)) throw new CompatDispatchError("Dispatch refused because the version is not exact. Next time enter a version such as 1.2.3 without a prefix or range.");
+  if (!entries[id]?.runnerOS.some(os => os === "linux" || os === "macos")) throw new CompatDispatchError("Dispatch refused because the id has no supported runner. Next time choose an entry with a Linux or macOS runner.");
+  return { id, version: requested };
+}
+
+export function newestControl(verified: readonly string[]): string | undefined {
+  return verified.filter(version).sort(compare).at(-1);
+}
+
+export type ControlOutcome = "candidate-only" | "both" | "control-unavailable";
+export function isFailedProof(leg: Pick<PublishedLeg, "status" | "cause">): boolean {
+  return leg.status === "fail" && (leg.cause === "proof-failed" || leg.cause === "organization-prompt");
+}
+
+/** A timeout warrants a comparison, but a timeout on the control cannot establish a shared failure. */
+export function isControlFailure(leg: Pick<PublishedLeg, "status" | "cause">): boolean {
+  return isFailedProof(leg) || (leg.status === "fail" && leg.cause === "timeout");
+}
+
+export function isControl(value: unknown): value is ControlOutcome {
+  return value === "candidate-only" || value === "both" || value === "control-unavailable";
+}
+
 function record(value: unknown, allowed?: readonly string[]): Record<string, unknown> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Object.getOwnPropertySymbols(value).length) return;
   const fields = Object.getOwnPropertyDescriptors(value);
@@ -104,7 +134,7 @@ function blocked(leg: PublishManifestEntry["legs"][number], os: string, arch: st
 }
 function receipt(value: unknown, candidate: PublishCandidate, entry: PublishManifestEntry): PublishedReceipt | undefined {
   const row = record(value, ["schemaVersion", "id", "version", "runnerOS", "architecture", "procedureReceipt", "generatedAt", "bounds", "ownedStopConfirmed",
-    "processCleanup", "processCleanupReason", "containment", "installation", "artifact", "integrity", "autoAdmit", "eligible", "outcome", "elapsedMs", "legs", "survivorDetected"]);
+    "processCleanup", "processCleanupReason", "containment", "installation", "artifact", "integrity", "autoAdmit", "eligible", "outcome", "elapsedMs", "legs", "survivorDetected", "control"]);
   if (!row || row.schemaVersion !== 1 || row.id !== candidate.id || row.version !== candidate.version || row.procedureReceipt !== entry.receipt
     || !["linux", "macos"].includes(row.runnerOS as string) || !["arm64", "x64"].includes(row.architecture as string)
     || typeof row.ownedStopConfirmed !== "boolean" || !["proven", "unproven"].includes(row.processCleanup as string)
@@ -135,6 +165,7 @@ function receipt(value: unknown, candidate: PublishCandidate, entry: PublishMani
     if (refusal && (check.status !== "not-run" || check.cause !== refusal)) return;
     seen.add(spec.id); legs.push({ id: spec.id, category: spec.category, requiredForAdmission: spec.requiredForAdmission, ...check });
   }
+  if (row.control !== undefined && (!isControl(row.control) || installation.status !== "pass" || !legs.some(isControlFailure))) return;
   const required = legs.filter(leg => leg.requiredForAdmission);
   const expected = !row.ownedStopConfirmed || row.survivorDetected === true || installation.status === "fail" || required.some(leg => leg.status === "fail") ? "fail"
     : installation.status !== "pass" || required.some(leg => leg.status === "not-run") ? "not-run" : "pass";
@@ -144,7 +175,7 @@ function receipt(value: unknown, candidate: PublishCandidate, entry: PublishMani
   return { schemaVersion: 1, id: candidate.id, version: candidate.version, procedureReceipt: entry.receipt,
     runnerOS: row.runnerOS as string, architecture: row.architecture as string, artifact, installation,
     ownedStopConfirmed: row.ownedStopConfirmed, processCleanup: row.processCleanup as "proven" | "unproven", containment: "disposable-runner-lifetime",
-    outcome: expected, autoAdmit: autoAdmit(candidate.id, entry), legs };
+    ...(row.control ? { control: row.control } : {}), outcome: expected, autoAdmit: autoAdmit(candidate.id, entry), legs };
 }
 
 function unavailableRunnerCause(category: string): PublishCause {
@@ -185,6 +216,7 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
   const actions: CompatPublishAction[] = [];
   const drift = (candidate: PublishCandidate, cause: PublishDriftCause, summary?: PublishedReceipt) => {
     actions.push({ kind: "update-drift", id: candidate.id, version: candidate.version, cause, legs: summary?.legs ?? [],
+      ...(summary?.control ? { control: summary.control } : {}),
       ...(summary ? { processCleanup: summary.processCleanup, ownedStopConfirmed: summary.ownedStopConfirmed } : {}) });
   };
   for (const candidate of input.candidates) {

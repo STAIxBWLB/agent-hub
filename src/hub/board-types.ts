@@ -333,6 +333,7 @@ export interface HistoryEntry extends ReviewHistory {
   event: string; // proposed | assigned | accepted | declined | done | approved | changes_requested | escalated | reassigned
   note?: string;
   supersededBy?: string;
+  cancellationRevision?: number;
   /** The owner an event that set it left the task with (#67); absent in rows written before 0.11. */
   owner?: PeerId | null;
   /** Host-selected planner at this transition; absent in legacy history. */

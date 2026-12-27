@@ -82,7 +82,7 @@ export async function run(context: CommandContext) {
       }
     }
     if (conductorPeer) {
-      if (operation.id !== id) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal");
+      if (operation.id !== id) fail("conductor recovery authority unavailable; the person runs it in ahub console or a terminal [cause: operation-id]");
       await authorizeConductorOperation(operation, conductorPeer);
     }
     const runner = recoveryRunner(id);

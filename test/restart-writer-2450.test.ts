@@ -280,7 +280,7 @@ for (const [label, damage] of [["a file missing inside it", (capture: string) =>
   });
 }
 
-for (const place of ["outside home", "inside home"] as const) test(`a pruned capture whose restage fails for another reason never prints the original runtime path, ${place} (#2472)`, () => {
+for (const place of ["outside home", "inside home"] as const) test.skipIf(process.getuid?.() === 0)(`a pruned capture whose restage fails for another reason never prints the original runtime path, ${place} (#2472)`, () => {
   const { home, registry, restart } = restartFixture(true);
   let runtime = restart.sourceRoot;
   try {

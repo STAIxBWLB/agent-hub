@@ -386,20 +386,20 @@ test("#1175 AC2 and AC4: the receiving conductor cancels an unaccepted handoff w
   expect(body(await task(planner, "hub_task_handoffs")).handoffs).toMatchObject([{ remoteTask: sent.task, state: "cancelled" }]);
 }, 60_000);
 
-test("#1175 AC2: only the configured conductor, only for a handed-off task nobody has accepted; every other cancel keeps today's refusal", async () => {
+test("#1175 AC2: the conductor can cancel local and handed-off work, with a revision after acceptance", async () => {
   const { a, b } = await pair({ b: { roles: conductorRoles } });
   const planner = await a.connect({ role: "tools", peer: "claude" });
   for (const id of ["kimi", "codex", "claude"]) { const peer = new FixturePeer(id); b.daemon.bus.add(peer); await peer.start(); }
   const handed = body(await task(planner, "hub_task_handoff", { project: b.id, title: "Chore for B" }));
   const localId = proposed(await task(b.person, "hub_task_propose", { title: "A task proposed in B itself", class: "implement" }));
-  // a peer without the conductor role, and the conductor on a task B proposed itself, are refused as before
-  for (const [peer, id, rule] of [["codex", handed.task, /planning requires a person or configured planner role/], ["claude", handed.task, /planner may cancel only its own/], ["kimi", localId, /the conductor may cancel only a task another project handed off.*`ahub task cancel <id> --reason <text>`/]] as const) {
+  expect((await onBoard(b, "hub_task_cancel", { id: localId, reason: "obsolete" }, "kimi")).ok).toBe(true);
+  for (const [peer, id, rule] of [["codex", handed.task, /planning requires a person or configured planner role/], ["claude", handed.task, /planner may cancel only its own/]] as const) {
     const refused = await onBoard(b, "hub_task_cancel", { id, reason: "not mine" }, peer);
     expect(refused.ok, `${peer} #${id}`).toBe(false);
     expect(String(refused.error), `${peer} #${id}`).toMatch(rule);
   }
   expect(rowsOf(b).find(r => r.id === handed.task)!.state).not.toBe("cancelled");
-  // once an owner accepted it, the conductor's special path is gone
+  // Once accepted, cancellation requires the revision even for a handed-off task.
   expect((await task(b.person, "task_assign", { id: handed.task, peer: "codex", role: "owner" })).ok).toBe(true);
   const implementer = await b.connect({ role: "tools", peer: "codex" });
   expect((await task(implementer, "hub_task_accept", { id: handed.task })).ok).toBe(true);

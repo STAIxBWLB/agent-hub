@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { MemoryStore, memoryProjectKey } from "@staix/agent-mem";
 import { memoryStaleAnchorsCommand } from "../src/cli/memory.ts";
 import { CodeFacts } from "../src/hub/code-facts.ts";
-import { leanLookup } from "../src/hub/lean-memory-facts.ts";
+import { decodeLeanLookup, leanLookup } from "../src/hub/lean-memory-facts.ts";
 import { hubGitSync } from "../src/hub/git.ts";
 import { deriveMemoryCodeOverlay } from "../src/hub/memory-code-overlay.ts";
 import { resolveMemorySymbolNodes } from "../src/hub/memory-symbols.ts";
@@ -96,9 +96,34 @@ test("plain completion lookups check each file and reject an out-of-scope defini
   expect(calls().filter(args => args.includes("--in")).map(args => args[3])).toEqual(["a.ts", "b.ts"]);
 });
 
+const text = (value: unknown): value is string => typeof value === "string";
+const limits = { text, pathName: text, maxOutput: 256 * 1024, maxSymbols: 256 };
+
+for (const verb of ["callers", "callees"] as const) {
+  const lookup = leanLookup("missing", "a.ts", true, limits);
+  const skipped = { unsupported_language: 0, unsupported_kind: 0, size: 0, encoding: 0, python_indentation: 0 };
+  const miss = (fields: Record<string, unknown>) => decodeLeanLookup({ code: 3, out: JSON.stringify({
+    kind: "lean.facts", v: 1, root: "/fixture", head, engine: "native 0.8.0", query: { verb, arg: lookup.name, in: lookup.scope },
+    status: "unknown", reason: "symbol-not-found", skipped, ...fields,
+  }) }, lookup, verb, "/fixture", head, "0.8.0", limits);
+  const hints = { similar: ["a", "b", "c", "d", "e"], similar_complete: false, calls_by_name: Number.MAX_SAFE_INTEGER };
+
+  test(`#2542 ${verb} validates and discards optional miss hints`, () => {
+    for (const fields of [{}, { similar: [] }, { similar: ["a"] }, { similar_complete: true }, { calls_by_name: 0 }, hints]) {
+      expect(miss(fields)).toBeUndefined();
+    }
+  });
+
+  test(`#2542 ${verb} refuses malformed hints, extra keys and skipped input`, () => {
+    for (const fields of [
+      { similar: "a" }, { similar: [""] }, { similar: [null] }, { similar: [...hints.similar, "f"] },
+      { similar_complete: 0 }, { similar_complete: null }, { calls_by_name: -1 }, { calls_by_name: 1.5 },
+      { calls_by_name: "1" }, { calls_by_name: Number.MAX_SAFE_INTEGER + 1 }, { extra: true }, { skipped: { ...skipped, size: 1 } },
+    ]) expect(() => miss({ ...hints, ...fields })).toThrow();
+  });
+}
+
 test("raw Rust identifiers and JS private names keep their own delimiters", () => {
-  const text = (value: unknown): value is string => typeof value === "string";
-  const limits = { text, pathName: text, maxOutput: 256 * 1024, maxSymbols: 256 };
   for (const name of ["r#match", "#private"]) {
     expect(leanLookup(name, "a.ts", false, limits)).toMatchObject({ name, scope: "a.ts" });
   }

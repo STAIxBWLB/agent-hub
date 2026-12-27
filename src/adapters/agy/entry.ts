@@ -1,11 +1,11 @@
-import { isCompiledCli } from "../../cli/self-command.ts";
+import { daemonMcpTarget } from "../definitions/native-cli-mcp-target.ts";
 import { publicArg } from "../definitions/native-cli-preview-common.ts";
 import { assessVersion, COMPAT } from "../compat.ts";
 import { existsSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import type { NativeCliEntryContext } from "../definitions/native-cli-entry-types.ts";
-import { bundleInStatus, mcpExecutableInStatus, rosterInStatus } from "../../hub/status-roster.ts";
+import { rosterInStatus } from "../../hub/status-roster.ts";
 import { printLaunchCheck } from "../../cli/launch-check.ts";
 import { ensureAgyMcp, cleanupAgyMcp, type AgyMcpOptions } from "../../cli/agy-mcp.ts";
 import { peerChildEnv } from "../../hub/child-process.ts";
@@ -74,14 +74,13 @@ export async function runAgyEntry(ctx: NativeCliEntryContext): Promise<void> {
     const status = (await hub.request({ t: "status" })).status;
     if (rosterInStatus(status, "agy") !== true) fail("agy is off roster; add it with ahub roster add agy");
     printLaunchCheck(status, "agy", ctx.definition, "tui");
-    const executable = mcpExecutableInStatus(status);
-    if (!executable && (isCompiledCli || status?.mcpExecutable !== undefined))
-      fail("the running hub has no usable compiled MCP executable; restart it with the compiled ahub or launch agy with the npm entry");
+    const target = daemonMcpTarget(status, "agy");
+    const { executable } = target;
     const admitted = await hub.request({ t: "native_hook_launch", op: "begin", peer: "agy" });
     if (!admitted.ok || typeof admitted.launchId !== "string" || typeof admitted.instanceId !== "string") fail(admitted.error ?? "native hook launch was not admitted");
-    const serverJs = bundleInStatus(status) ?? resolve(cliDir, "../../plugins/agent-hub/server.js");
+    const serverJs = target.bundle ?? resolve(cliDir, "../../plugins/agent-hub/server.js");
     const bundledHook = resolve(dirname(serverJs), "../../src/cli/facts-hook.ts");
-    const hookScript = existsSync(bundledHook) ? bundledHook : resolve(cliDir, "facts-hook.ts");
+    const hookScript = target.hookScript ?? (existsSync(bundledHook) ? bundledHook : resolve(cliDir, "facts-hook.ts"));
     options = { projectRoot: cwd, stateDir, serverJs, hookScript, peer: "agy", launchId: admitted.launchId, instanceId: admitted.instanceId, ...(executable ? { executable } : {}) };
     const written = ensureAgyMcp(options);
     pluginWritten = written.changed;

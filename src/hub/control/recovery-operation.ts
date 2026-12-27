@@ -281,12 +281,12 @@ export async function recoveryOp(scope: DaemonScope, msg: any, checkCurrent: () 
         const { planFingerprint } = await import("../../cli/upgrade.ts");
         checkCurrent();
         if (scope.rosterChanging || scope.requestedPeerStops.size || scope.recoveryCommitted || scope.recoveryOperationId && scope.recoveryOperationId !== op)
-          throw new RecoveryAuthorityError();
+          throw new RecoveryAuthorityError("operation-conflict");
         const row = operation.plan.projects.find(item => item.project.id === scope.projectId);
         if (fingerprint !== approvedPrepare.planFingerprint || planFingerprint(body) !== fingerprint ||
           !row || JSON.stringify(row.keptRoster) !== JSON.stringify(msg.keptRoster) ||
           JSON.stringify(operation.plan.targetSessionContract) !== JSON.stringify(msg.targetSessionContract))
-          throw new RecoveryAuthorityError();
+          throw new RecoveryAuthorityError("prepare-plan");
       }
       const proposed = readKeptRoster(op, msg.keptRoster, msg.targetSessionContract, SESSION_CONTRACT, liveClaudeRecoverySession.bind(undefined, scope));
       if (scope.keptRoster?.operationId === op && (scope.keptRoster.sessions.size !== proposed.sessions.size ||

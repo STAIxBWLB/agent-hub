@@ -690,7 +690,7 @@ const capabilities = {
 
 const plugin: ConsolePlugin = {
   manifest: {
-    api: 1, tool: "ahub", version, title: "agent-hub", icon: "agents", pollMs: POLL_MS,
+    api: 1, tool: "ahub", version, title: "Hub", icon: "agents", pollMs: POLL_MS,
     panels: [...DASHBOARD_VIEWS.map((id, order) => ({ id, title: TITLES[id], order })), { id: "guidance", title: "Guidance", order: DASHBOARD_VIEWS.length }],
     capabilities,
   },

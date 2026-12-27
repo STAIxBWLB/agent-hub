@@ -424,7 +424,7 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
         || a.superseded_by !== undefined && (typeof a.superseded_by !== "string" || !a.superseded_by.trim() || a.superseded_by.length > 2000)
         || a.revision !== undefined && (!Number.isSafeInteger(a.revision) || a.revision < 0)) throw new PreEffectToolRefusal("invalid cancellation request");
       if (by !== USER && (piiTurn || scope.turns.get(by)?.private || scope.contextPii(by))) throw new PreEffectToolRefusal("cancellation unavailable during a PII turn");
-      return JSON.stringify(scope.tasks.publicView(await scope.tasks.cancel(a.id, by, { reason: a.reason, supersededBy: a.superseded_by, expectedFlowRevision: a.revision })));
+      return JSON.stringify(scope.tasks.cancellationView(await scope.tasks.cancel(a.id, by, { reason: a.reason, supersededBy: a.superseded_by, expectedFlowRevision: a.revision })));
     }
     case "hub_task_decline":
       return line(await scope.tasks.decline(by, a.id, a.reason, a.capacity, a.class, a.waits_for));

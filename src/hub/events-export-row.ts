@@ -8,6 +8,7 @@ import { MAX_SPECS, parseSpecTelemetry, type SpecTelemetry } from "./specs-telem
 
 /** Required event fields are checked for presence. Only the export fields below can leave the log. */
 const REQUIRED_FIELDS = {
+  lean_evidence: ["query", "state"],
   reviewer_accounting: ["peer", "attempt", "outcome"],
   // Presence only: actor, target and count remain local to the event log.
   person_op: ["op", "actor"],

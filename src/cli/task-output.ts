@@ -92,11 +92,33 @@ export function renderTaskShow(task: unknown, columns?: number, now = Date.now()
   return out.lines();
 }
 
+export function renderReviewDecision(receipt: any, columns?: number, _now?: number, ascii = false): Span[][] {
+  const out = new Report(columns, ascii).titled("ahub", "Review decision", `Task #${receipt.task}`);
+  const rows: Rows = [["PR", `${receipt.repo}#${receipt.pr}`], ["head", receipt.head],
+    ["recorded by", receipt.actor], ["person's decision", receipt.choice]];
+  if (receipt.finding) rows.push(["finding", receipt.finding]);
+  rows.push(["reason", receipt.reason]);
+  return out.kv(rows).note(receipt.next, "value").lines();
+}
+
 /** `ahub task cancel`: the cancelled task, with who superseded it and why. */
 export function renderTaskCancel(task: unknown, columns?: number, now = Date.now(), ascii = false): Span[][] {
   const t = task as any;
   const out = new Report(columns, ascii).titled("ahub", `Task #${t?.id ?? "?"} cancelled`);
   taskBlock(out, t, now, false);
+  const remaining = t?.remaining;
+  if (remaining) {
+    const rows: Rows = [];
+    if (remaining.branch) rows.push(["branch", remaining.branch]);
+    if (remaining.commit) rows.push(["commit", remaining.commit]);
+    if (remaining.pr) rows.push(["PR", "#" + remaining.pr]);
+    if (remaining.worktrees?.length) {
+      for (const tree of remaining.worktrees) rows.push(["worktree", `${tree.path} (${tree.branch})`]);
+    } else if (remaining.worktree) rows.push(["worktree", remaining.worktree]);
+    if (remaining.possibleRunningOwner) rows.push(["turn may still run", remaining.possibleRunningOwner]);
+    if (remaining.blocked?.length) rows.push(["still blocked", ids(remaining.blocked)]);
+    if (rows.length) out.section("Left in place").kv(rows);
+  }
   const c = t?.cancelled;
   if (c) out.section("Cancelled").kv([["reason", dash(c.reason)], ...(c.supersededBy ? [["superseded", String(c.supersededBy)] as [string, unknown]] : [])]);
   return out.lines();

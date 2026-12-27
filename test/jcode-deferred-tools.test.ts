@@ -111,14 +111,14 @@ test("the hub's own role contract path reaches a daemon-started Jcode with the g
 
 test("the rendered AGENTS blocks stay consistent and carry no copy of the guidance: one place, the session instruction", () => {
   const block = readFileSync(join(import.meta.dir, "../templates/AGENTS.block.md"), "utf8");
-  const jcodeLine = (text: string) => text.split("\n").filter(line => line.includes("Qwen and Jcode"));
-  expect(jcodeLine(block)).toHaveLength(1);
-  const needle = /deferred MCP|tool search|agent-hub-jcode/i;
+  const replyLine = (text: string) => text.split("\n").filter(line => line.includes("Follow session reply rules"));
+  expect(replyLine(block)).toHaveLength(1);
+  const needle = /deferred MCP|tool search|agent-hub-jcode|Qwen and Jcode|If agy lacks/i;
   expect(block).not.toMatch(needle);
   for (const name of ["general", "research", "writing"]) {
     const agents = `${block.trim()}\n\n${JSON.parse(readFileSync(join(import.meta.dir, `../templates/profiles/${name}.json`), "utf8")).agents as string}`; // #1399: rendered as init does
     expect(agents, name).not.toMatch(needle);
-    expect(jcodeLine(agents), name).toEqual(jcodeLine(block)); // the Jcode bullet is the same text in every template
+    expect(replyLine(agents), name).toEqual(replyLine(block)); // the generic reply bullet is the same text in every template
   }
   // the repository's own managed block is the template, so it holds no copy either
   expect(readFileSync(join(import.meta.dir, "../AGENTS.md"), "utf8")).not.toContain(JCODE_DEFERRED_TOOLS_INSTRUCTION);

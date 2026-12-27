@@ -126,7 +126,8 @@ export interface TasksDeps {
   /** Explicit acceptance/self-claim only; implicit done has no pre-work baseline. */
   ownerAccepted?: (task: Task) => void;
   /** #520: the review brief for a task's commit (git only, bounded); undefined when the task names no commit. */
-  prepareReviewBrief?: (task: Task) => Promise<void>;
+  // Only the initial submission counts a missing query. Completion and reviewer changes can prepare the same brief again.
+  prepareReviewBrief?: (task: Task & { submission?: "done" }) => Promise<void>;
   reviewBrief?: (task: Task, staged?: boolean) => ReviewBrief | { unavailable: string } | undefined;
   /** #1874 V4: records a head-bound verdict in the AREV ledger (the daemon wires `recordHubReview`); throws a message naming the cause and next step. */
   reviewLedger?: (task: Task, input: HubReviewRecord) => LedgerOutcome;
@@ -175,6 +176,8 @@ export interface TasksDeps {
   candidateScreen?: MemoryScreen;
   /** Authenticated live turn context, not a model-supplied flag. */
   privateTurn?: (peer: PeerId) => boolean;
+  /** Live launcher proof for stop guidance. The decision call still binds its own socket. */
+  reviewSessionAttested?: (peer: PeerId) => boolean;
   /** Host-only observer provenance, separate from task/turn authority. Sample before any operation await. */
   observerExcludedTurn?: (peer: PeerId) => boolean;
   /** #223 R4: the hub's reading of a verdict's context (`fresh` only for a reviewer session started for this review). */

@@ -257,3 +257,22 @@ test("#525-6 builtin form reports the active adapter port and keeps an explicit 
     expect((await f.status()).roleInfo.kimi).not.toHaveProperty("form");
   } finally { await f.close(); }
 }, 20_000);
+
+test("#2588 a pinned planner stays visible while disconnected and forms have separate evidence", async () => {
+  const f = await fixture();
+  try {
+    const before = await f.status();
+    const named = before.roleInfo["codex-plan"];
+    expect(named).toMatchObject({ roleSource: "instance", nextForm: "headless", observedForm: null, readiness: "disconnected", planner: "setting" });
+    expect(named.eligibleRoles).toContain("planner");
+    expect(named.eligibleRoles).not.toContain("conductor");
+    expect(before.roleInfo.claude.eligibleRoles).toContain("conductor");
+    const held = before.planner.peers;
+    const peer: PeerAdapter = { id: "codex", state: "idle", form: "headless", start: async () => {}, stop: async () => {}, deliver: async () => {} };
+    f.daemon.bus.add(peer);
+    const after = await f.status();
+    expect(after.roleInfo.codex).toMatchObject({ observedForm: "headless", nextForm: "tui", roleSource: "config.local.json" });
+    expect(after.planner.peers).toEqual(held);
+    expect(f.daemon.bus.stateOf("codex-plan")).toBe("offline");
+  } finally { await f.close(); }
+}, 20_000);

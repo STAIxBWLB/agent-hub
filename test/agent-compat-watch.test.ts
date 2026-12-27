@@ -1,7 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as policy from "../src/adapters/compat.ts";
 import { COMPAT, type CompatId } from "../src/adapters/compat.ts";
 import { managed } from "../scripts/compat-publish-run.ts";
 import { harnessMatrix, latestVersion, runWatchCli, SOURCES, watch, type AheadCandidate } from "../scripts/agent-compat-watch.ts";
@@ -139,4 +140,37 @@ test("#1968 advisory 4: a same-repo bot compat PR with a changed title or base s
   }
   // A person's PR and a fork head are neither class, and an intact bot PR blocks nothing.
   expect((await read([bot({ user: { login: "a-person", type: "User" }, title: "other" }), bot({ head: { ref: "compat/pi-1.6.1", sha: head, repo: { full_name: "x/fork" } }, title: "other" }), bot({})])).blocking).toEqual([]);
+});
+
+test("#2466 T3 dispatch refuses partial pairs and shell input before watching and selects one verified version", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dispatch-")); roots.push(root);
+  const file = join(root, "result");
+  let reads = 0;
+  const dispatch = (id: string, value: string) => runWatchCli(["--output", file, "--github-output", join(root, "output")], async () => { reads++; throw Error(); }, { id, version: value });
+  for (const [id, value] of [["missing", "1.0.0"], ["pi", ""], ["", "1.0.0"], ["pi;id", "1.0.0"], ["pi", "1.0.0$(id)"], ["pi", "1.2"], ["pi", "1.2.3-.."]] as const)
+    expect(await dispatch(id, value)).toBe(1);
+  expect(await dispatch("pi", "1.11.0")).toBe(0);
+  expect(reads).toBe(0);
+  expect(JSON.parse(readFileSync(file, "utf8")).matrix.include).toEqual([expect.objectContaining({ id: "pi", version: "1.11.0" })]);
+});
+
+test("#2466 single receipt checks the known id at selection and again at matrix construction", async () => {
+  const root = mkdtempSync(join(tmpdir(), "watch-policy-")); roots.push(root);
+  const known = spyOn(policy, "isCompatId");
+  try {
+    const file = join(root, "result");
+    const version = COMPAT.pi.verified.at(-1)!;
+    expect(await runWatchCli(["--output", file], async () => { throw Error("unexpected lookup"); }, { id: "pi", version })).toBe(0);
+    expect(known.mock.calls.filter(([id]) => id === "pi")).toHaveLength(2);
+    expect(JSON.parse(readFileSync(file, "utf8")).ahead).toEqual([{ id: "pi", version }]);
+  } finally { known.mockRestore(); }
+});
+
+test("#2466 the watch reports the dispatch refusal and next step without echoing input", async () => {
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const pair = { id: "pi", version: "PRIVATE_BAD_VERSION" };
+    expect(await runWatchCli([], async () => { throw Error("unexpected lookup"); }, pair)).toBe(1);
+    expect(error.mock.calls).toEqual([["Dispatch refused because the version is not exact. Next time enter a version such as 1.2.3 without a prefix or range."]]);
+  } finally { error.mockRestore(); }
 });

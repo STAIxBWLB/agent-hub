@@ -33,6 +33,7 @@ const hasActionPolicyDefaultFlag = (args: readonly string[]): boolean => args.so
 
 export function liveTestRefusal(command: string, args: readonly string[], context: { repairedFresh?: boolean } = {}): boolean {
   if (builtinCliPolicy(command)?.cli.personOnlyFlags?.some(flag => args.includes(flag))) return true;
+  if (command === "doctor" && args.includes("--remove-gateway-pin")) return true;
   if (command === "setup" && hasActionPolicyDefaultFlag(args)) return true;
   if (command === "roadmap" && ![undefined, "list", "show", "--json"].includes(args[0])) return true;
   if (command === "roadmap" && args[0] === "--json" && ![undefined, "list", "show"].includes(args[1])) return true;
@@ -109,7 +110,7 @@ export type PeerCommandAccess = "allowed" | "conductor" | "console";
 
 /** #1522: the `ahub memory` subcommands an agent shell runs (reads, and the changes amem records under the agent's own name). Anything else in the family stays the person's. */
 // used-by: test/memory-agent-shell.test.ts
-export const AGENT_MEMORY_SUBS: readonly string[] = ["list", "search", "show", "suggestions", "machine", "sync", "import", "dedupe", "promote", "demote", "forget", "supersede", "rebuild", "decay", "declined"];
+export const AGENT_MEMORY_SUBS: readonly string[] = ["profile-check", "list", "search", "show", "suggestions", "machine", "sync", "import", "dedupe", "promote", "demote", "forget", "supersede", "rebuild", "decay", "declined"];
 /** The ones that change memory and record an actor: `memoryCommand` runs these under the agent's attribution. Reads and the two review previews run unchanged. */
 export const AGENT_MEMORY_RECORDING_SUBS: readonly string[] = ["sync", "import", "dedupe", "promote", "demote", "forget", "supersede", "rebuild"];
 
@@ -301,9 +302,9 @@ export function classifyPeerCommand(command: string, args: readonly string[], ca
   if (command === "guidance") return ["create", "list", "show", "withdraw"].includes(args[0] ?? "") ? "allowed" : "console";
   if (command === "task") {
     if (args[0] === "handoff" && args.includes("--list")) return "allowed";
-    // #933: cancel, label and role act on the caller's own task only; the daemon refuses another peer's task by role (Tasks.cancel, task_catalog_role, task_label_check).
+    // Tasks.cancel checks conductor and planner authority (#2464). Label and role retain their own-task checks (#933).
     if (["propose", "show", "cancel", "label", "role"].includes(args[0] ?? "")) return "allowed";
-    if (["assign", "escalate"].includes(args[0] ?? "")) return "conductor";
+    if (["assign", "escalate", "review-decide"].includes(args[0] ?? "")) return "conductor";
     return "console";
   }
   // #933: an agent's deliverable list holds only the rows hub_task_show would show it, through the same public screening (#317).
@@ -316,7 +317,7 @@ export function classifyPeerCommand(command: string, args: readonly string[], ca
   // #247: reading the research measures and records is harmless (ids and counts only); #933 made backfill a conductor operation (above).
   if (command === "research") return args[0] === "backfill" ? "console" : "allowed";
   // #1522 (hub task 969): an agent shell runs the memory family as itself. The CLI wraps the writers in amem's agent attribution (`memoryCommand`), so the recorded and displayed actor is the agent, never the person.
-  // Left to the person: `graph` (its labels are unscreened note text), `confirm`/`reject` (judgments of suggested links), `profile-check` and every command outside `memory`; hub verdicts are not memory commands.
+  // Left to the person: `graph` (its labels are unscreened note text), `confirm`/`reject` (judgments of suggested links) and every command outside `memory`; hub verdicts are not memory commands.
   if (command === "memory") { const sub = args.find((arg) => arg !== "--json"); return sub === undefined || sub.startsWith("--") || AGENT_MEMORY_SUBS.includes(sub) ? "allowed" : "console"; }
   if (command === "goal") { const sub = args.find((arg) => arg !== "--json"); return sub === undefined || sub.startsWith("--") || ["list", "show"].includes(sub) ? "allowed" : "console"; }
   // #251: a run resets the bench project's tree and proposes work (#933: a conductor operation, above); reading results is harmless.
@@ -410,7 +411,7 @@ export function cliCommandLabel(command: string, args: readonly string[], catalo
   if (!(catalog?.definitionOf(command) ?? builtinCliPolicy(command)) && !["accounts", "launch-line", "upgrade", "restart", "recovery", "recovery-run", "help", "--help", "--version", "version", "completion", "projects", "ui", "manager", "setup", "init", "daemon", "host", "up", "console", "stop", "roles", "models", "say", "queue", "tail", "watch", "budget", "board", "task", "review", "remember", "ask", "route", "pause", "resume", "permit", "answer", "permission", "results", "settings", "roster", "status", "pet", "logs", "export", "report", "research", "memory", "goal", "bench", "sdlc", "role", "facts", "instruction-hook", "instructed", "check-path", "turns", "undo", "kill", "down", "reset", "doctor", "agents", "source", "releases", "broker", "schedule", "intake", "learn", "study"].includes(command)) return "unknown";
   if (["task", "queue", "budget", "route", "recovery", "models", "projects", "research", "memory", "goal", "bench", "agents", "roster", "settings"].includes(command)) {
     const sub = command === "bench" || command === "memory" || command === "goal" ? args.find((arg) => arg !== "--json") : args[0];
-    if (sub && ["propose", "show", "assign", "unassign", "escalate", "cancel", "claim", "label", "list", "add", "resolve", "resume", "set", "execution", "explain", "status", "abort", "dispose", "reattach", "setup", "start", "stop", "remove", "discard", "export", "backfill", "addons", "run", "report", "compare", "search", "graph", "promote", "demote", "forget", "supersede", "dedupe", "decay", "rebuild", "sync", "machine", "import", "suggestions", "confirm", "reject", "new", "link", "state", "done", "take", "trust"].includes(sub)) return `${command} ${sub}`;
+    if (sub && ["propose", "show", "assign", "unassign", "escalate", "review-decide", "cancel", "claim", "label", "list", "add", "resolve", "resume", "set", "execution", "explain", "status", "abort", "dispose", "reattach", "setup", "start", "stop", "remove", "discard", "export", "backfill", "addons", "run", "report", "compare", "search", "graph", "promote", "demote", "forget", "supersede", "dedupe", "decay", "rebuild", "sync", "machine", "import", "suggestions", "confirm", "reject", "new", "link", "state", "done", "take", "trust"].includes(sub)) return `${command} ${sub}`;
   }
   return (/^[a-z][a-z0-9-]*$/.test(command) && !/\s/.test(command)) || ["--help", "--version"].includes(command) ? command : "unknown";
 }

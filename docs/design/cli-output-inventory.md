@@ -31,7 +31,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | console | commands/console.ts | 79 | Daemon and runtime / open the human console (22) | Yes | --panels --color --no-pet | Repeated forms |
 | daemon | commands/daemon.ts | 74 | Daemon and runtime / internal: the detached hub process (34) | No | --unattended | Internal, Repeated forms |
 | deliverables | commands/deliverables.ts | 80 | Tasks and review / what each task delivered and a reviewer approved (48) | Yes | --task --approved --check --json --color | Repeated forms |
-| doctor | commands/doctor.ts | 79 | Daemon and runtime / check tools, daemon, plugin, models and memory (46) | Yes | --json --full --ascii --color --stale-anchors --orphans --kill | Repeated forms |
+| doctor | commands/doctor.ts | 79 | Daemon and runtime / check tools, daemon, plugin, models and memory (46) | Yes | --json --full --ascii --color --preview-managed-routes --remove-gateway-pin --stale-anchors --orphans --kill | Repeated forms |
 | down | commands/down.ts | 73 | Daemon and runtime / stop this project's hub (same as kill) (38) | Yes | - | Repeated forms |
 | export | commands/export.ts | 77 | History and reports / events as JSON lines (20) | Yes | --since --format --read-only --cursor --limit | Repeated forms |
 | facts | commands/facts.ts | 79 | Hooks / Claude hook for turn-free facts (31) | No | --hook | Internal, Repeated forms |
@@ -118,14 +118,14 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | setup | fail (17), printOutput (1), console.log (9) |
 | sdlc | printOutput (2), showToolText (3), fail (59), console.log (14), process.stdout.write (2), renderSdlcCosts (1), renderSdlcMetrics (1), renderSdlcMerge (1) |
 | down | Delegated / no direct output call |
-| doctor | fail (2), console.log (3), formatMemoryStaleAnchors (1), printOutput (2), renderOrphanCleanup (1), renderDoctor (1) |
+| doctor | fail (4), printOutput (3), console.log (3), formatMemoryStaleAnchors (1), renderOrphanCleanup (1), renderDoctor (1) |
 | recovery | fail (14), console.error (3), console.log (15), renderOperation (1), renderBlocked (1), renderRecoveryStatus (1), renderSummary (1) |
 | up | fail (1), console.error (2), process.stderr.write (1), console.log (2) |
 | backlog | showToolText (1), console.log (5), printOutput (1), renderBacklog (1), fail (7), renderBacklogResult (5) |
 | roadmap | fail (2), console.log (3), renderRoadmap (1) |
 | structure | fail (4), printOutput (1) |
 | study | fail (1), showToolText (6), renderStudyEvidence (2), renderSynthesisReadiness (1), renderExperiments (1), renderStudyShow (1), renderStudyList (1), renderStudyReceipt (1) |
-| task | showToolText (3), fail (16), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
+| task | showToolText (3), fail (18), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
 | permission | fail (2), console.log (3) |
 | autonomy | console.log (4), fail (1) |
 | settings | printOutput (1), fail (17), process.stdout.write (1), console.log (2) |
@@ -134,12 +134,12 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | results | fail (4), console.log (3), printOutput (3), renderAnswerReceipt (2), renderResults (1) |
 | pet | fail (4), console.log (2), renderPet (1), process.stdout.write (1) |
 | roles | fail (1), console.log (1), printOutput (1), renderRoles (1) |
-| status | console.log (3), printOutput (1), renderStatus (1), renderStatusDefault (1), renderPet (1) |
+| status | console.log (3), printOutput (2), renderStatus (1), renderStatusDefault (1), renderPet (1) |
 | launch-line | fail (8), console.log (1) |
 | logs | console.log (3), fail (1) |
 | export | fail (1), console.log (2) |
 | bench | console.log (7), formatBenchReport (2), formatRuns (2), fail (5), formatCompare (1), process.stdout.write (1) |
-| memory | fail (3), console.log (2), formatMemoryProfileCheck (1) |
+| memory | fail (4), console.log (2), formatMemoryProfileCheck (1) |
 | goal | fail (2), console.log (1) |
 | research | console.log (4), fail (3), process.stdout.write (1), formatAddons (1), formatResearch (1) |
 | report | fail (2), console.log (2), formatDogfood (1), printOutput (1), renderReport (1) |
@@ -163,7 +163,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | help | renderHelp (1), fail (1), console.log (1) |
 | projects | fail (4), console.log (2) |
 | manager | Delegated / no direct output call |
-| init | fail (6), formatActionPolicyInitPreview (2), console.log (12), console.error (1) |
+| init | fail (6), formatActionPolicyInitPreview (2), console.log (10), console.error (1) |
 | daemon | console.error (2) |
 | host | process.stderr.write (1) |
 | console | fail (2) |
@@ -226,7 +226,7 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 | bench | src/cli/commands/bench.ts:18 | stdout | 107 |
 | usage | src/cli/commands/usage.ts:30 | stderr | 121 |
 | projects | src/cli/commands/projects.ts:43 | stdout | 45 |
-| models | src/cli/commands/models.ts:27 | stdout | 11 |
+| models | src/cli/commands/models.ts:35 | stdout | 11 |
 | say | src/cli/commands/say.ts:17 | stdout | 46 |
 | deliverables | src/cli/commands/deliverables.ts:24 | stdout | 70 |
 | roster | src/cli/commands/roster.ts:36 | stdout | 19 |
@@ -265,7 +265,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/learn-output.ts:renderLearnChange | CLI | Direct | Report | 70 |
 | src/cli/output.ts:renderRuntimeModels | CLI | - | Inline / indirect | 0 |
 | src/cli/output.ts:renderRoster | CLI | - | Inline / indirect | 0 |
-| src/cli/output.ts:renderRoles | CLI | - | Inline / indirect | 72 |
+| src/cli/output.ts:renderRoles | CLI | - | Inline / indirect | 76 |
 | src/cli/output.ts:renderStatus | CLI | Direct | LayoutReport | 60 |
 | src/cli/output.ts:renderStatusDefault | CLI | Direct | LayoutReport, heading | 65 |
 | src/cli/output.ts:renderBacklog | CLI | - | table | 52 |
@@ -304,7 +304,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/sdlc-output.ts:renderSdlcSurvey | CLI | Direct | LayoutReport | 29 |
 | src/cli/sdlc-output.ts:renderSdlcQueue | CLI | Direct | LayoutReport, grid | 36 |
 | src/cli/sdlc-output.ts:renderSdlcAudit | CLI | Direct | LayoutReport | 50 |
-| src/cli/sdlc-output.ts:renderSdlcRelease | CLI | Direct | LayoutReport, grid, moment | 74 |
+| src/cli/sdlc-output.ts:renderSdlcRelease | CLI | Direct | LayoutReport, grid, moment | 78 |
 | src/cli/sdlc-output.ts:renderSdlcMetrics | CLI | Direct | LayoutReport, grid, moment | 80 |
 | src/cli/sdlc-output.ts:renderSdlcCosts | CLI | Direct | LayoutReport, grid | 39 |
 | src/cli/sdlc-output.ts:renderAuthorization | CLI | Direct | LayoutReport, moment | 46 |
@@ -329,6 +329,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/study-output.ts:renderSynthesisReadiness | CLI | Direct | Report | 78 |
 | src/cli/tail-render.ts:renderTailEvent | CLI | - | Inline / indirect | 17 |
 | src/cli/task-output.ts:renderTaskShow | CLI | Direct | Report | 60 |
+| src/cli/task-output.ts:renderReviewDecision | CLI | Direct | Report | Unmeasured |
 | src/cli/task-output.ts:renderTaskCancel | CLI | Direct | Report | 60 |
 | src/cli/task-output.ts:renderBacklogResult | CLI | Direct | Report, grid | 60 |
 | src/cli/task-output.ts:renderGroom | CLI | Direct | Report, grid | 50 |
@@ -359,7 +360,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/hub/delivery-hints.ts:renderHeldHint | Hub | - | Inline / indirect | 43 |
 | src/hub/delivery-public.ts:renderHeldInbox | Hub | - | Inline / indirect | 0 |
 | src/hub/dogfood.ts:formatDogfood | Hub | - | Inline / indirect | 43 |
-| src/hub/envelope.ts:renderDigest | Hub | - | Inline / indirect | 1483 |
+| src/hub/envelope.ts:renderDigest | Hub | - | Inline / indirect | 1790 |
 | src/hub/guidance-variants.ts:renderGuidanceVariantV1 | Hub | - | Inline / indirect | Guidance payload for agents |
 | src/hub/hub-check.ts:renderHubCheck | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/hub-check.ts:renderHubCheckUnavailable | Hub | - | Inline / indirect | Unmeasured |

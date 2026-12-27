@@ -132,12 +132,14 @@ export async function readReleaseReadiness(root: string, repo: string, liveIssue
   if (readers.reportPolicy) {
     try { releasePolicy = readers.reportPolicy(head, repo); } catch { releasePolicy = { versionSource: "unknown", docsSource: "unknown", authorization: "unavailable" }; }
     if (releasePolicy) {
+      // Standalone document evidence runs without the control and role modules.
+      const { PERSON_STEP_ROUTE } = await import("./sdlc-person-step.ts");
       report.releasePolicy = { versionSource: releasePolicy.versionSource, docsSource: releasePolicy.docsSource, authorization: releasePolicy.authorization };
       if (releasePolicy.versionSource === "package.json") {
         try { const r = git(["show",`${head}:package.json`]), pkg = JSON.parse(r.stdout); if (r.code === 0 && typeof pkg.version === "string" && VERSION.test(pkg.version)) report.version = pkg.version; else report.blockers.push("package version unknown"); } catch { report.blockers.push("package version unknown"); }
         if (releasePolicy.authorization === "unavailable") report.blockers.push("committed release policy unavailable; commit a valid release policy and authorize the candidate");
         else if (releasePolicy.authorization === "stale") report.blockers.push("release authorization source is stale; authorize the exact candidate version again");
-        else if (releasePolicy.authorization === "missing") report.blockers.push("release authorization not recorded for the committed package.json version; run ahub sdlc authorize-release <version>");
+        else if (releasePolicy.authorization === "missing") report.blockers.push(`release authorization not recorded for the committed package.json version. ${PERSON_STEP_ROUTE} If needed, run ahub sdlc authorize-release <version>`);
       } else if (releasePolicy.authorization === "matched" && typeof releasePolicy.version === "string" && VERSION.test(releasePolicy.version)) {
         report.version = releasePolicy.version;
       } else if (releasePolicy.authorization === "unavailable" || releasePolicy.versionSource === "unknown") {
@@ -147,7 +149,7 @@ export async function readReleaseReadiness(root: string, repo: string, liveIssue
           ? "release-notes source is stale; commit the configured notes file and authorize the exact version"
           : "release authorization source is stale; authorize the exact candidate version again");
       } else {
-        report.blockers.push(`release version undetermined from configured ${releasePolicy.versionSource} source; run ahub sdlc authorize-release <version>`);
+        report.blockers.push(`release version undetermined from configured ${releasePolicy.versionSource} source. ${PERSON_STEP_ROUTE} If needed, run ahub sdlc authorize-release <version>`);
       }
     } else {
       // The committed package.json/checker default keeps its existing report shape.

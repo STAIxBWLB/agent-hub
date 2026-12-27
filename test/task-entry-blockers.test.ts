@@ -32,7 +32,7 @@ test("issue identity is the first entry diagnostic and actual acceptance gate (#
 test("person spec acceptance is the next gate before a missing plan review (#1328)", async () => {
   const r = rig();
   r.board.update(r.task.id, "user", "lifecycle", { sdlc: { stage: "build", repo: "owner/repo", issue: 7 } });
-  const text = `spec not accepted (person: ahub sdlc accept ${r.task.id} --issue 7)`;
+  const text = `spec not accepted (person: ahub sdlc accept ${r.task.id} --issue 7). The configured conductor may run this on your instruction in its session.`;
   expect(buildEntryDiagnostic(r.current())).toBe(text);
   await expect(r.tasks.acceptReviewed("codex", r.task.id)).rejects.toThrow(text);
 });

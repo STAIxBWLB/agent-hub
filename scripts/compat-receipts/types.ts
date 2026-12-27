@@ -1,7 +1,7 @@
 import type { CompatId } from "../../src/adapters/compat.ts";
 
 export type LegStatus = "pass" | "fail" | "not-run";
-export const CAUSES = ["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed", "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup"] as const;
+export const CAUSES = ["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed", "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup", "organization-prompt"] as const;
 export type Cause = typeof CAUSES[number];
 export interface ManifestLeg { id: string; label: string; category: string; runnerOS: string[]; requiredForAdmission: boolean }
 export interface ManifestEntry {
@@ -39,7 +39,8 @@ export interface InstalledArtifact {
 }
 /** Closed codes for a failed leg (#2466). Nothing a candidate CLI printed is ever a code: an assertion is a leg id the manifest already names, and the rest are these lists. */
 export const DIAGNOSTIC_PHASES = ["install", "worker", "producer", "receipt", "assertion", "cleanup"] as const;
-export const DIAGNOSTIC_CLASSES = ["install-failed", "timeout", "aborted", "exit-nonzero", "output-malformed", "receipt-unreadable", "assertion-failed", "cleanup-unconfirmed", "proof-error"] as const;
+export const DIAGNOSTIC_CLASSES = ["install-failed", "timeout", "aborted", "exit-nonzero", "output-malformed", "receipt-unreadable", "assertion-failed", "cleanup-unconfirmed", "proof-error",
+  "http-4xx", "http-5xx", "rate-limit", "network", "missing-asset", "digest-mismatch", "checksum-mismatch", "extraction"] as const;
 export interface Diagnostic { phase: typeof DIAGNOSTIC_PHASES[number]; errorClass: typeof DIAGNOSTIC_CLASSES[number]; exitCode?: number; assertion?: string }
 /** The one reader of a diagnostic from untrusted JSON: exact keys, closed phase and class, an exit code in 0..255, an assertion that is a known leg id. Null means refuse. */
 export function parseDiagnostic(value: unknown, assertions: ReadonlySet<string>): Diagnostic | null {
@@ -59,6 +60,7 @@ export type ProofResults = Record<string, ProofResult>;
 export type ReceiptProofs = (context: ProofContext) => Promise<ProofResults>;
 export interface LegResult extends ProofResult { id: string; requiredForAdmission: boolean; reason: string; nextStep: string }
 export interface ReceiptSummary {
+  control?: import("../compat-publish.ts").ControlOutcome;
   schemaVersion: 1;
   id: CompatId;
   version: string;
@@ -101,5 +103,7 @@ export class ReceiptError extends Error {
   // Plain fields: agent-compat loads this module with Node, which strips types but refuses parameter properties.
   readonly causeCode: Cause;
   readonly diagnostic: Diagnostic | undefined;
+  /** What a proof had already reported when the error ended its group. Untrusted: the receipt host validates it and keeps only the failures (#2569). */
+  settled: unknown;
   constructor(causeCode: Cause, diagnostic?: Diagnostic) { super(causeCode); this.name = "ReceiptError"; this.causeCode = causeCode; this.diagnostic = diagnostic; }
 }

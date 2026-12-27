@@ -1,3 +1,4 @@
+import { recoveryRefusal } from "./recovery-refusal.ts";
 import { resolve } from "node:path";
 import { conductorRecoveryBinding } from "../cli/conductor-recovery.ts";
 import type { ConfigSourceTexts } from "./config-reload.ts";
@@ -244,19 +245,19 @@ export function startupConfigSources({ opts, projectId, sourcePackageDigest, loa
     // Before module imports or factories: the exact startup snapshot must match the source-issued policy.
     try {
       const operationId = process.env.AGENTHUB_RECOVERY_OPERATION;
-      if (!operationId) throw new RecoveryAuthorityError();
+      if (!operationId) throw new RecoveryAuthorityError("operation-id");
       const operation = readOperation<import("../cli/upgrade.ts").RecoveryOperation>(operationId);
-      if (!operation || operation.id !== operationId) throw new RecoveryAuthorityError();
+      if (!operation || operation.id !== operationId) throw new RecoveryAuthorityError("operation-id");
       const snapshot = readRestartSnapshot(opts.stateDir, { projectRoot: opts.cwd, projectId, operationId });
-      if (!snapshot) throw new RecoveryAuthorityError();
+      if (!snapshot) throw new RecoveryAuthorityError("checkpoint");
       const inputs = readRecoveryPolicyInputs(opts.cwd, operation.conductorRoutingDefaults?.[projectId]);
       const candidate = loadConfig(opts.cwd, inputs.layers, inputs.routing.retired ?? [], []);
       const expected = conductorRecoveryBinding(operation, { root: opts.cwd, id: projectId, stateDir: opts.stateDir }, recoveryInitiator, { config: candidate, inputs });
-      if (expected.sourceInstanceId !== snapshot.sourceInstanceId || expected.targetRoot !== resolve(import.meta.dir, "../..") || expected.targetDigest !== sourcePackageDigest) throw new RecoveryAuthorityError();
+      if (expected.sourceInstanceId !== snapshot.sourceInstanceId || expected.targetRoot !== resolve(import.meta.dir, "../..") || expected.targetDigest !== sourcePackageDigest) throw new RecoveryAuthorityError("startup-binding");
       const proof = authorizeConductorRecovery(opts.stateDir, expected, () => { const value = captureRecoveryPolicy({ root: opts.cwd, id: projectId, stateDir: opts.stateDir }, recoveryInitiator, candidate, inputs); return value.policyDigest === expected.policyDigest && value.boardDigest === expected.boardDigest; });
       assertConductorRecovery(proof);
       startupLayers = inputs.layers; recoveryConfiguration = candidate; recoveryRouting = inputs.routing; recoverySources = inputs.texts; recoveryDefaultRouting = inputs.routingFallback;
-    } catch { throw new RecoveryAuthorityError(); }
+    } catch (error) { throw recoveryRefusal(error, "target-startup"); }
     delete process.env.AGENTHUB_RECOVERY_CONDUCTOR;
     delete process.env.AGENTHUB_RECOVERY_CONTINUATION;
     if (process.env.AGENTHUB_PEER_ID === recoveryInitiator) delete process.env.AGENTHUB_PEER_ID;

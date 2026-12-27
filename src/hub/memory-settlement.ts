@@ -116,7 +116,12 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
       // so a bounded retry is safe, and `unresolved` means a row may have landed. Only a positive `complete` from the
       // store's own durable status turns an unresolved call into settled; a project row without its overlay never does.
       let outcome: TaskSettlementOutcome | undefined;
-      try { outcome = store.settleWithOutcome(entry.key, ports.actor(task)); } catch (failure) { error = (failure as Error | undefined)?.message ?? String(failure); }
+      try {
+        // agent-mem's contract says to feature-detect settleWithOutcome. A store without it only reports a count for
+        // `settle`, which returns without throwing exactly when the call finished, so that is a complete outcome.
+        if (typeof store.settleWithOutcome === "function") outcome = store.settleWithOutcome(entry.key, ports.actor(task));
+        else { const promoted = (store as unknown as { settle(key: string, actor: PeerId): number }).settle(entry.key, ports.actor(task)); outcome = { status: "complete", promoted }; }
+      } catch (failure) { error = (failure as Error | undefined)?.message ?? String(failure); }
       if (outcome?.status === "complete") { entries.delete(entry.key); settled += 1; return; }
       if (outcome?.status === "unresolved") {
         let status: ReturnType<SettlementStore["settlementStatus"]> | undefined;

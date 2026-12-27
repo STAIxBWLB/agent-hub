@@ -1,3 +1,4 @@
+import { observeLean, type LeanObserver } from "./lean-evidence.ts";
 import type { Task } from "./board.ts";
 import type { CodeFacts, CodeFactResult, CodeSymbol } from "./code-facts.ts";
 import type { ReviewBrief } from "./review-brief.ts";
@@ -8,6 +9,7 @@ type Observation = CodeFactResult<CodeSymbol[]>;
 type Packet = Pick<ReviewBrief, "head" | "mergeBase" | "withheld" | "ledgerSkipsPrivatePaths"> & { reviewable: { path: string }[] };
 const DELTA_LIMIT = 64;
 interface Host {
+  evidence?: LeanObserver;
   facts: Pick<CodeFacts, "leanIdentity" | "changedSymbolsLean"> & Partial<Pick<CodeFacts, "qualityDelta">>;
   observations: Map<string, Observation>;
   get: (id: number) => Task | undefined;
@@ -53,7 +55,11 @@ export class LeanReview {
     const range = deltaRangeKey(bound.provider, root, this.host.policy());
     this.submitted.set(task.id, { key, packet, range, acceptance });
     if (this.submitted.size > DELTA_LIMIT) this.submitted.delete(this.submitted.keys().next().value!);
-    if (this.ranges.has(range) || this.pending >= DELTA_LIMIT) return;
+    if (this.ranges.has(range)) return;
+    if (this.pending >= DELTA_LIMIT) {
+      observeLean(this.host.evidence, { type: "lean_evidence", task: task.id, query: "quality", state: "unknown", reason: "busy", ms: 0, bytes: 0 });
+      return;
+    }
     if (this.ranges.size >= DELTA_LIMIT) {
       const oldest = this.ranges.keys().next().value!;
       const answer = this.ranges.get(oldest)?.answer;
@@ -68,7 +74,10 @@ export class LeanReview {
         const now = this.subject(task, root, packet);
         if (now?.key !== key || !LeanReview.sameAcceptance(acceptance, now.acceptance) || !now.provider || deltaRangeKey(now.provider, root, this.host.policy()) !== range) return false;
         // During a background read the admitted done may have replaced the previous board head with the staged one.
-        return now.stored.refs.commit === packet.head ? this.subject(now.stored, root, packet)?.key === key
+        // A first PR link can be staged even when the commit was already on the board.
+        const pendingLink = task.sdlc?.pr && !stored.sdlc?.pr && !now.stored.sdlc?.pr
+          && (!now.stored.sdlc?.repo || now.stored.sdlc.repo === task.sdlc.repo) && now.acceptance === acceptance;
+        return now.stored.refs.commit === packet.head && !pendingLink ? this.subject(now.stored, root, packet)?.key === key
           : now.stored.updated === stored.updated && now.stored.history.length === stored.history.length && now.stored.refs.commit === stored.refs.commit;
       } catch { return false; }
     };
@@ -77,7 +86,7 @@ export class LeanReview {
     this.pending++;
     this.queue = this.queue.then(async () => {
       if (!current()) return;
-      const result = await this.host.facts.qualityDelta!(root, packet.mergeBase, packet.head, paths, { current, allowed: this.host.allowed });
+      const result = await this.host.facts.qualityDelta!(root, packet.mergeBase, packet.head, paths, { task: task.id, current, allowed: this.host.allowed });
       if (!result || !current()) return;
       slot.answer = sha256Hex(JSON.stringify([range, result.quality.state === "known" ? result.quality.engine : "unknown"]));
       this.reports.set(slot.answer, result);
@@ -100,10 +109,17 @@ export class LeanReview {
     return;
   }
 
-  async prepare(task: Task, root: string, brief: ReviewBrief): Promise<() => boolean> {
+  notStarted(task: Task): void {
+    if (task.signals.includes("pii") || task.signals.includes("pii_path")) return;
+    observeLean(this.host.evidence, { type: "lean_evidence", task: task.id, query: "symbols", state: "unknown", reason: "not_started" });
+  }
+
+  async prepare(task: Task, root: string, brief: ReviewBrief, submission = true): Promise<() => boolean> {
     try {
+      if (task.signals.includes("pii") || task.signals.includes("pii_path")) return () => false;
       const bound = this.subject(task, root, brief);
-      if (!bound) return () => false;
+      if (!bound) { if (submission) this.notStarted(task); return () => false; }
+      if (submission && !bound.provider) observeLean(this.host.evidence, { type: "lean_evidence", task: task.id, query: "symbols", state: "unknown", reason: "launcher", ms: 0, bytes: 0 });
       const { key, paths, stored, acceptance } = bound;
       let revoked = false;
       const current = () => {
@@ -114,8 +130,11 @@ export class LeanReview {
             && now.stored.state === stored.state && now.stored.refs.commit === stored.refs.commit) return true;
           // The admitted done this read was prepared for replaces the previous board head with the staged one (and writes its own history and state): that is the same subject, not a stale read.
           // The done may also be the task's first acceptance (an implicit accept), which adds its own history entry and state change even when the commit did not move.
+          // A first PR link can also be the only identity change. Require the full submitted key after the write.
+          const firstLink = !stored.sdlc?.pr && task.sdlc?.pr;
           if (now?.key === key && LeanReview.sameAcceptance(acceptance, now.acceptance) && now.stored.refs.commit === brief.head
-            && (stored.refs.commit !== brief.head || now.acceptance !== acceptance) && this.subject(now.stored, root, brief)?.key === key) return true;
+            && (stored.refs.commit !== brief.head || now.acceptance !== acceptance || firstLink)
+            && this.subject(now.stored, root, brief)?.key === key) return true;
         } catch { /* unavailable */ }
         revoked = true;
         this.host.observations.delete(key);
@@ -123,7 +142,7 @@ export class LeanReview {
       };
       if (bound.provider && !this.host.observations.has(key)) {
         const result = await this.host.facts.changedSymbolsLean(root, root, brief.mergeBase, brief.head, paths,
-          { current, allowed: this.host.allowed, binding: key });
+          { task: task.id, current, allowed: this.host.allowed, binding: key });
         if (current() && result.state === "known") this.host.observations.set(key, result);
       }
       try { if (current()) this.schedule(task, root, brief, bound); } catch { /* Optional delta evidence only. */ }

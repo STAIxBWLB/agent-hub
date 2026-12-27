@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ADAPTERS, definitionOf, SUPPORTED_PEERS } from "../src/adapters/registry.ts";
+import { roleReadback } from "../src/hub/role-visibility.ts";
+import { ADAPTERS, createProjectAdapterCatalog, definitionOf, SUPPORTED_PEERS } from "../src/adapters/registry.ts";
 import { applyRoleCeiling, roleEligibility } from "../src/adapters/role-eligibility.ts";
 import { loadConductorPolicy } from "../src/hub/daemon.ts";
 import { rolesRow } from "../src/cli/role-doctor.ts";
@@ -214,4 +215,23 @@ test("#1063: a conductor entry the adapter ceiling never allows (agy) does not c
   expect(policy.roles.agy).not.toContain("conductor");
   expect(policy.notices?.some(line => /roles\.agy: ignored roles outside the adapter ceiling/.test(line))).toBe(true);
   expect(freshRolesForTest(dir).agy).not.toContain("conductor");
+});
+
+test("#2588 the readback follows kind eligibility across forms and leaves unavailable definitions unknown", () => {
+  const catalog = createProjectAdapterCatalog();
+  const input = { catalog, fixed: true, plannerEligible: true, roles: [], state: "offline" as const, rostered: true };
+  for (const def of ADAPTERS) for (const mode of def.start.forms) {
+    const row = roleReadback({ ...input, definition: def, mode });
+    for (const role of ["planner", "reviewer", "conductor"] as const) {
+      const offered = !def.routing?.reviewOnly || def.roles.includes(role);
+      const allowed = !def.routing?.allowedRoles || def.routing.allowedRoles.includes(role);
+      expect(row.eligibleRoles?.includes(role), `${def.kind} ${mode} ${role}`).toBe(offered && allowed && roleEligibility(def.kind, role, mode, catalog).eligible);
+    }
+  }
+  const claude = roleReadback({ ...input, definition: definitionOf("claude"), mode: "tui" });
+  expect(claude.eligibleRoles).toContain("conductor");
+  const jcode = roleReadback({ ...input, definition: definitionOf("jcode"), mode: "headless", observed: "tui", state: "busy" });
+  expect(jcode.eligibleRoles).not.toContain("conductor");
+  expect(jcode).toMatchObject({ observedForm: "tui", nextForm: "headless", readiness: "busy" });
+  expect(roleReadback({ ...input, mode: "tui" })).toMatchObject({ nextForm: null, observedForm: null, eligibleRoles: null });
 });
