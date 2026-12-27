@@ -216,3 +216,15 @@ test("#2473 a failed read of the carrying PR keeps the old group and the run goe
     expect(result.kept?.[0]?.replacement).toBe(newer);
   } finally { w.cleanup(); }
 });
+
+test("#2473 a dry run with an unmet carrier writes nothing and lists the PR it would keep", async () => {
+  const w = world(); try {
+    const ids = ["qwen", "qwen-capabilities"], newer = "compat/qwen-capabilities-100.0.0";
+    await publish(w, "99.0.0", ids);
+    w.api.dispatchFails = true; await expect(publish(w, "100.0.0", ["qwen-capabilities"])).rejects.toThrow(); w.api.dispatchFails = false;
+    const before = JSON.stringify([w.api.pulls, w.api.comments, w.api.issues, [...w.api.refs]]);
+    const dry = await runCompatPublisher({ ...(await w.prepare("99.0.0", [], {}, true, ids)).input, dryRun: true }, w.api);
+    expect(dry.kept?.[0]?.replacement).toBe(newer);
+    expect(JSON.stringify([w.api.pulls, w.api.comments, w.api.issues, [...w.api.refs]])).toBe(before);
+  } finally { w.cleanup(); }
+});
