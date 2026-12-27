@@ -18,7 +18,7 @@ afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();
 });
 
-async function setup(turnMs?: number, condense?: (envs: Envelope[]) => Promise<Envelope[]>, extra: Partial<CodexOptions> = {}) {
+async function proxyOnly(turnMs?: number, condense?: (envs: Envelope[]) => Promise<Envelope[]>, extra: Partial<CodexOptions> = {}) {
   const fake = startFakeAppServer(turnMs);
   const bus = new Bus({ batchMs: 0, ...(condense ? { condense } : {}) });
   const said: Envelope[] = [];
@@ -27,7 +27,15 @@ async function setup(turnMs?: number, condense?: (envs: Envelope[]) => Promise<E
   bus.add(peer);
   await peer.start();
   cleanup.push(fake.stop, () => peer.stop());
+  return { bus, peer, said, fake };
+}
 
+async function setup(...args: Parameters<typeof proxyOnly>) {
+  const { bus, peer, said, fake } = await proxyOnly(...args);
+  return { bus, peer, said, fake, ...await connectFrontend(peer) };
+}
+
+async function connectFrontend(peer: CodexPeer) {
   // A minimal TUI: handshake, then start a thread through the proxy.
   const seen: any[] = [];
   const tui = new WebSocket(peer.proxyUrl);
@@ -35,8 +43,29 @@ async function setup(turnMs?: number, condense?: (envs: Envelope[]) => Promise<E
   await new Promise((r) => (tui.onopen = r));
   cleanup.push(() => tui.close());
   tui.send(JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "fake-tui" } } }));
-  return { bus, peer, said, tui, seen, fake };
+  return { tui, seen };
 }
+
+test("#2589 proxy and initialize refuse delivery, one client thread completes one turn", async () => {
+  const { peer, fake } = await proxyOnly();
+  const receipts: string[] = [];
+  peer.onDelivery = r => receipts.push(r.id + "/" + r.state);
+  const task = [newEnvelope("claude", "synthetic worker check")];
+  const turns = () => fake.requests.filter(r => r.method === "turn/start");
+  expect(peer.state).toBe("offline");
+  await expect(peer.deliver(task, "proxy")).rejects.toThrow("not injectable");
+  const { tui, seen } = await connectFrontend(peer);
+  await until(() => seen.some(m => m.id === 1));
+  expect(peer.state).toBe("offline");
+  await expect(peer.deliver(task, "init")).rejects.toThrow("not injectable");
+  expect(turns()).toHaveLength(0);
+  tui.send(JSON.stringify({ id: 2, method: "thread/start", params: {} }));
+  await until(() => peer.state === "idle");
+  await peer.deliver(task, "thread");
+  await until(() => receipts.includes("thread/completed"));
+  expect(receipts).toEqual(["proxy/failed_safe", "init/failed_safe", "thread/accepted", "thread/completed"]);
+  expect(turns()).toHaveLength(1);
+});
 
 test("offline until the TUI starts a thread, then idle", async () => {
   const { peer, tui, seen } = await setup();

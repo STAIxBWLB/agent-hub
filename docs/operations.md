@@ -1414,6 +1414,7 @@ paths a broader rule already ignores.
 settled them (defaults, overrides and ceilings applied), the planner with how it
 was chosen, and a human-readable PR-review line. It names `PR review: AREV; no peer reviewer is assigned automatically` only when `reviewFallback` is present and the running hub reports version 0.58.0 or later. If `reviewFallback` is absent, it prints `unknown: this hub does not report it; upgrade the running hub`. If that field is present but the version is missing, unparsable or older than 0.58.0, it prints `unknown: upgrade the running hub to confirm PR-review routing`. The JSON rows add the declaration source, roster membership, observed and next forms, effective eligibility and current availability (#2588). The command includes disconnected roster members and keeps an off-roster planner pin visible. Older replies leave missing facts unknown.
 The console's peers panel previews the existing planner pool and its replacement before confirmation. A change to the pool or eligibility requires a new preview. The setting leaves task-specific planner bindings intact.
+The optional [worker preview](roles.md#preview-a-workers-next-start-2589) explains the next frontend, observer pane and current push readiness. See [Compare worker starts](#compare-worker-starts-2589) before evaluating a different mode.
 A task worktree has no `.agenthub` of its own and no hub; this read-only command
 then reads the main worktree's hub, so an agent in a worktree gets the same
 answer as the project root (#1411 T2). `ahub doctor`'s
@@ -1697,6 +1698,17 @@ to look for a queued or needs_review delivery with
 `ahub task show <id>` if the journal itself is down) and then send the assignment again
 with `ahub task assign <id> <owner>`. Nothing resends automatically: a blind resend can
 duplicate a delivery that actually left.
+
+#### Compare worker starts (#2589)
+
+Use `ahub roles --json` to record the current and next forms, session owner, planner pool, holds and expected watch panes. Keep the conductor interactive. Leave a person-led project person-led. Respect explicit choices and keep the current mode when evidence is incomplete. The [fixture report](verification/2026-12-28-headless-workers-2589.md) covers model-free observations only.
+
+For a separately authorized trial in isolation, start with a Pi implementation or verification task. Use Kimi ACP only with compatible versions and a verified session. Record the change from pull-only to push delivery. Keep ordinary Codex with its frontend. Retain the Claude channel and separate implementer isolation. Keep Qwen ACP and local workers as configured. Evaluate Jcode separately because its ACP session can survive a closed TUI and its native permissions remain unmanaged.
+
+1. Compare four resident pairs per adapter, alternating AB and BA. A uses the interactive baseline. B changes only the selected worker to headless. Keep the same project snapshot, task, worktree isolation, helper policy, permissions, versions, model, effort, WIP and warm or cold condition within each pair. Record any transport difference. On-demand recovery is a separate experiment.
+2. Observe one minute idle and at most ten minutes active per run. Count process-tree physical footprint, CPU time, panes including observers, manual steps, time to first acceptance, completion time, retries, rework and failures. Record busy and offline intervals and time with a second planner available. Use synthetic task IDs and counters only. Never read personal transcripts.
+3. Report each pair and the median and range of paired differences. Keep timeouts and missing observations visible. Divide measured tokens and cost across all attempts by successful tasks, including failed attempts in the numerator. With no successful task, leave the rate undefined.
+4. Stop for an ownership conflict, lost or duplicate delivery, an approval discrepancy or an ambiguous effect. Preserve unresolved work for inspection. Restore the previous next-start choice and check the readback without interrupting a session. Keep current defaults unless correctness and independence hold and a measurable operator or resource improvement comes without a material latency or completion regression.
 
 #### Accepted channel delivery settlement (#1172)
 

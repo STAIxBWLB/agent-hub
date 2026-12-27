@@ -5,7 +5,7 @@ import { createDaemonStatus } from "./daemon-status.ts";
 import { createDaemonCodexAppserver, createDaemonLocalWorker } from "./daemon-peer-start.ts";
 import { dispatchAuthenticatedControl } from "./daemon-control-message.ts";
 import { createDaemonDashboardSnapshot } from "./daemon-dashboard-snapshot.ts";
-import { roleReadback } from "./role-visibility.ts";
+import { roleReadback, workerPreview } from "./role-visibility.ts";
 import { createDaemonConfiguration, declarationSource } from "./daemon-configuration.ts";
 import { createDaemonStop } from "./daemon-stop.ts";
 import { createDaemonPeerStart } from "./daemon-peer-start.ts";
@@ -653,14 +653,18 @@ export async function startDaemon(opts: DaemonOptions) {
   // #223 R2: a declared instance whose effective roles are exactly reviewer gets review requests and its own task notices only.
   const reviewOnlyPeer = (peer: string): boolean => Object.hasOwn(declarations, peer) && config.roles[peer]?.length === 1 && config.roles[peer]![0] === "reviewer";
   /** Display the same runtime form/role ceilings used by declarations; these fields grant no authority. */
-  function roleVisibility(peer: string) {
+  function roleVisibility(peer: string, refused: ReadonlySet<string>, queueHeld: boolean) {
     const definition = definitionOf(peer), instance = declarations[peer], owner = bus.peers.get(peer);
     const roles = config.roles[peer] ?? [];
     const facts = roleReadback({ definition, instance, fixed: isFixedBuiltinDefinition(definition), catalog: adapterCatalog,
       plannerEligible: plannerEligible.has(peer), mode: startModeOf(config.peers, peer, declarations, adapterCatalog),
       roles, rostered: onRoster(peer), state: bus.stateOf(peer), observed: owner?.form, pullOnly: owner?.pullOnly });
     const form = !instance && owner && "form" in owner ? owner.form : facts.nextForm ?? undefined;
-    return { ...facts, form, ...declarationSource(peer, definition?.kind, !!instance?.roles, !!opts.config, acceptedSources.layers,
+    const worker = workerPreview({ facts, definition, roles, instance: !!instance, owner, state: bus.stateOf(peer),
+      proxy: frontendProxyState(peer, owner),
+      explicit: config.peers[peer]?.start_mode !== undefined, refused, held: queueHeld || bus.isHeld(peer),
+      deliverable: bus.deliverable(peer), starting: starting.has(peer) });
+    return { ...facts, form, worker, ...declarationSource(peer, definition?.kind, !!instance?.roles, !!opts.config, acceptedSources.layers,
       retainedConfig, plannerSource === "setting" && roles.includes("planner")) };
   }
 
@@ -4998,6 +5002,9 @@ export async function startDaemon(opts: DaemonOptions) {
     const crashLines = crashView();
     const deliveryFailures = bus.failedDeliveryCounts();
     const toolsByPeer = toolsVersions();
+    const agentDrift = driftRuntime.currentAgentDrift();
+    const refused = new Set<string>(agentDrift.filter(row => row.state === "refused").map(row => row.id));
+    const summaries = new Map(peerIds.map(id => [id, bus.queueSummary(id)] as const));
     // #1385: separate metadata, like roleInfo (#295), so the legacy peer row keeps its shape.
     const peerVersions = Object.fromEntries(peerIds.map(id => [id, ahubStatus(bus.peers.get(id), toolsByPeer.get(id))] as const).filter(([, row]) => Object.keys(row).length));
     const view = {
@@ -5015,7 +5022,7 @@ export async function startDaemon(opts: DaemonOptions) {
     ...(isCompiledCli ? { mcpExecutable: process.execPath } : {}),
     pendingRestart: allPendingRestart(),
     retainedConfig,
-    ...(() => { const drift = driftRuntime.currentAgentDrift(); return drift.length ? { agentDrift: drift } : {}; })(),
+    ...(agentDrift.length ? { agentDrift } : {}),
     ...(scheduleEntries().length ? { schedules: scheduleViews(scheduleEntries(), schedulesStore.rows(), scheduleNow(), tasks.openScheduled(), tasks.schedulesHeld() || opts.schedulesHeld?.() === true) } : {}),
     ...(() => { const warning = mainCheckoutWarning(opts.cwd, tasks.publicMetadataText, checkoutBranch); return warning ? { mainCheckout: warning } : {}; })(),
     startModes: Object.fromEntries([...START_MODE_PEERS, ...configuredIds].map(peer => [peer, startModeOf(config.peers, peer, declarations, adapterCatalog)])),
@@ -5058,7 +5065,7 @@ export async function startDaemon(opts: DaemonOptions) {
     ...(consoleRuntime.dashboard ? { uiOrigin: consoleRuntime.dashboard.origin } : {}),
     codexProxyPort: opts.codexProxyPort,
     peers: Object.fromEntries(
-      peerIds.map((id) => { const p = bus.peers.get(id); const summary = bus.queueSummary(id); const pressure = queueBackpressure?.peers[id]; const oldestQueuedAt = pressure ? pressure.oldestQueuedAt : summary.oldestQueuedAt; const context = contexts.view(id, contextSession(id), !!p && ["idle", "busy", "paused"].includes(bus.stateOf(id))); const statusNotice = isFixedBuiltinDefinition(definitionOf(id)) ? p?.statusNotice : undefined; const reviewObserverHoldNote = reviewObserverSessionIdentityHoldNote(id); const detached = jcodeDetached.get(id); return [id, { state: bus.stateOf(id), ...(includeAttentionItems && isExternalInstance(id) && !externalRefusedRows.has(id) && retainedExternalBinding(id) ? { externalInstance: retainedExternalBinding(id) } : {}), ...(!membershipAllowed(id) ? { rostered: false, rosterNote: "off roster" } : {}), ...permissionStatus(id, p), ...(statusNotice ? { statusNotice } : {}), ...(detached ? { detached } : {}), ...(jcodeRefusedHello.has(id) && ownedLaunchServing(id) ? { refusedHello: jcodeRefusedHello.get(id) } : {}), ...(reviewObserverHoldNote ? { reviewObserverHoldNote } : {}), ...(context.source !== null || context.measuredAt !== null ? { context } : {}), queued: bus.queued(id), ...(p ? {} : { attached: false }), ...(includeAttentionItems && p?.standbySessions?.length ? { standbySessions: p.standbySessions } : {}), ...(includeAttentionItems && p?.ownerAttachment ? { ownerAttachment: p.ownerAttachment } : {}), ...(declarations[id] && config.roles[id]?.includes("implementer") && definitionOf(id)?.transport === "claude-channel" ? { ownerIsolation: ownerIsolation[id] === true, ...(ownerIsolation[id] !== true ? { ownerIsolationNote: "terminal execution root not verified; owner admission refused" } : {}) } : {}), ...presetStatusRow(id), ...(summary.needsReview ? { needsReview: summary.needsReview } : {}), ...(summary.liveAccepted ? { liveAccepted: summary.liveAccepted, settlementNote: "awaiting adapter completion (Claude: correlated reply or hub_delivery_done); task state is independent" } : {}), ...queueHoldStatus(id, summary.heldBy, summary.needsReview), ...(typeof oldestQueuedAt === "number" ? { oldestQueuedAt } : {}), ...(bus.queuedImportant(id) ? { queuedImportant: bus.queuedImportant(id) } : {}), ...importantWaitingStatus(id, p), ...pausedNote(id), ...(reviewerUnavailable.has(id) ? { reviewerUnavailable: reviewerUnavailable.get(id) } : {}), ...jcodeModelSource(id), ...(reviewOnlyPeer(id) ? { reviewScope: reviewScopeOf(id) } : {}), ...(isLocalPeer(p) && p.lastServedBy ? { servedBy: p.lastServedBy } : {}), ...(isWsPeer(p) ? { ...(p.claiming ? { claiming: true } : {}), ...(definitionOf(id)?.transport === "claude-channel" && p.attached ? { attachMode: p.attachMode, attachEvidence: p.attachEvidence } : {}) } : {}), ...(isWsPeer(p) && p.pullOnly ? { pullOnly: true, toolsOnly: definitionOf(id)?.attach?.pullOnlyNotice ?? "tools-only: messages wait for hub_inbox; for pushes restart Claude with ahub claude", lastInboxAt: p.lastInboxAt ?? null } : {}), ...(isPiPeer(p) ? { requestedModel: p.getRequestedModel(), backends: modelRelays.get(id)?.status().backends ?? [] } : {}) }]; }),
+      peerIds.map((id) => { const p = bus.peers.get(id); const summary = summaries.get(id)!; const pressure = queueBackpressure?.peers[id]; const oldestQueuedAt = pressure ? pressure.oldestQueuedAt : summary.oldestQueuedAt; const context = contexts.view(id, contextSession(id), !!p && ["idle", "busy", "paused"].includes(bus.stateOf(id))); const statusNotice = isFixedBuiltinDefinition(definitionOf(id)) ? p?.statusNotice : undefined; const reviewObserverHoldNote = reviewObserverSessionIdentityHoldNote(id); const detached = jcodeDetached.get(id); return [id, { state: bus.stateOf(id), ...(includeAttentionItems && isExternalInstance(id) && !externalRefusedRows.has(id) && retainedExternalBinding(id) ? { externalInstance: retainedExternalBinding(id) } : {}), ...(!membershipAllowed(id) ? { rostered: false, rosterNote: "off roster" } : {}), ...permissionStatus(id, p), ...(statusNotice ? { statusNotice } : {}), ...(detached ? { detached } : {}), ...(jcodeRefusedHello.has(id) && ownedLaunchServing(id) ? { refusedHello: jcodeRefusedHello.get(id) } : {}), ...(reviewObserverHoldNote ? { reviewObserverHoldNote } : {}), ...(context.source !== null || context.measuredAt !== null ? { context } : {}), queued: bus.queued(id), ...(p ? {} : { attached: false }), ...(includeAttentionItems && p?.standbySessions?.length ? { standbySessions: p.standbySessions } : {}), ...(includeAttentionItems && p?.ownerAttachment ? { ownerAttachment: p.ownerAttachment } : {}), ...(declarations[id] && config.roles[id]?.includes("implementer") && definitionOf(id)?.transport === "claude-channel" ? { ownerIsolation: ownerIsolation[id] === true, ...(ownerIsolation[id] !== true ? { ownerIsolationNote: "terminal execution root not verified; owner admission refused" } : {}) } : {}), ...presetStatusRow(id), ...(summary.needsReview ? { needsReview: summary.needsReview } : {}), ...(summary.liveAccepted ? { liveAccepted: summary.liveAccepted, settlementNote: "awaiting adapter completion (Claude: correlated reply or hub_delivery_done); task state is independent" } : {}), ...queueHoldStatus(id, summary.heldBy, summary.needsReview), ...(typeof oldestQueuedAt === "number" ? { oldestQueuedAt } : {}), ...(bus.queuedImportant(id) ? { queuedImportant: bus.queuedImportant(id) } : {}), ...importantWaitingStatus(id, p), ...pausedNote(id), ...(reviewerUnavailable.has(id) ? { reviewerUnavailable: reviewerUnavailable.get(id) } : {}), ...jcodeModelSource(id), ...(reviewOnlyPeer(id) ? { reviewScope: reviewScopeOf(id) } : {}), ...(isLocalPeer(p) && p.lastServedBy ? { servedBy: p.lastServedBy } : {}), ...(isWsPeer(p) ? { ...(p.claiming ? { claiming: true } : {}), ...(definitionOf(id)?.transport === "claude-channel" && p.attached ? { attachMode: p.attachMode, attachEvidence: p.attachEvidence } : {}) } : {}), ...(isWsPeer(p) && p.pullOnly ? { pullOnly: true, toolsOnly: definitionOf(id)?.attach?.pullOnlyNotice ?? "tools-only: messages wait for hub_inbox; for pushes restart Claude with ahub claude", lastInboxAt: p.lastInboxAt ?? null } : {}), ...(isPiPeer(p) ? { requestedModel: p.getRequestedModel(), backends: modelRelays.get(id)?.status().backends ?? [] } : {}) }]; }),
     ),
     peerVersions,
     taskWip: tasks.wipBreakdown(peerIds),
@@ -5077,7 +5084,7 @@ export async function startDaemon(opts: DaemonOptions) {
     roleInfo: Object.fromEntries([...new Set([...peerIds, ...[...KNOWN_PEERS, ...OPTIONAL_PEERS].filter(onRoster), ...plannerPeers(),
       ...Object.keys(config.roles).filter(id => config.roles[id]?.includes("conductor"))])].filter(id => !id.includes("@")).map(id =>
       [id, { flowRoles: config.roles[id] ?? [], ...(peerIds.includes(id) ? { catalogRoles: roleState(id) } : {}),
-        ...roleVisibility(id), ...(config.roles[id]?.includes("planner") ? { planner: plannerSource } : {}) }])),
+        ...roleVisibility(id, refused, !!summaries.get(id)?.heldBy), ...(config.roles[id]?.includes("planner") ? { planner: plannerSource } : {}) }])),
     planner: { peers: plannerPeers(), source: plannerSource },
     // #1411 T2: report configured review settings; roles output checks the hub version before naming the PR-review path.
     reviewFallback: { required: config.review.pool !== undefined, sameFamily: config.review.same_family ?? "fallback" },
