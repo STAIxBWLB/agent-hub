@@ -4,7 +4,7 @@ import { appendFileSync, closeSync, constants, fchmodSync, fstatSync, ftruncateS
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { autoAdmit, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
+import { autoAdmit, MAX_COMPAT_IDS, planCompatPublish, upstreamIdentities, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
 import { parseDiagnostic } from "./compat-receipts/types.ts";
 import { patchCompatSource, readCompatVerified, renderPublishedReceipt } from "./compat-publish-files.ts";
 
@@ -14,10 +14,15 @@ const SOURCE = "src/adapters/compat.ts";
 const ASSETS = ["plugins/agent-hub/server.js", "plugins/agent-hub/.claude-plugin/plugin.json", "plugins/agent-hub/ROLE-NOTICE.md"];
 export interface PrepareCompatInput { root?: string; watchFile: string; summariesDir: string; out: string; sourceBaseSha: string; date: string; dryRun?: boolean; retry?: boolean }
 export interface CompatBuildContext { root: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal: AbortSignal }
-export interface PrepareCompatPorts { build?(context: CompatBuildContext): Promise<void>; head?(): string; onVerified?(message: string): void }
+export interface PrepareCompatPorts { /** #2473 E1: id to upstream identity (see upstreamIdentities). Without it no ids are grouped. */ upstreams?: Record<string, string>; build?(context: CompatBuildContext): Promise<void>; head?(): string; onVerified?(message: string): void }
 export interface PreparedBundleDescriptor {
   schemaVersion: 1; id: string; version: string; sourceBaseSha: string; originalSourceSha256: string; receiptPath: string;
   files: Record<string, { sha256: string; size: number }>;
+}
+/** #2473 E1: a grouped PR's bundle. `receipts` lists every id with its receipt path (sorted by id); each receipt file is `receipt-<id>.md`. */
+export interface PreparedGroupDescriptor {
+  schemaVersion: 2; ids: string[]; version: string; sourceBaseSha: string; originalSourceSha256: string;
+  receipts: { id: string; receiptPath: string }[]; files: Record<string, { sha256: string; size: number }>;
 }
 export interface PreparedCompatArtifact {
   schemaVersion: 1; sourceBaseSha: string; dryRun: boolean;
@@ -25,7 +30,7 @@ export interface PreparedCompatArtifact {
   artifacts: unknown[]; rejectedBatch: boolean;
   plan: CompatPublishPlan;
   projections: CompatPublishPlan["actions"];
-  bundles: { id: string; version: string; directory: string; descriptorSha256: string; descriptorSize: number }[];
+  bundles: { id: string; version: string; directory: string; descriptorSha256: string; descriptorSize: number; ids?: string[] }[];
 }
 export class CompatPrepareError extends Error {
   readonly cause: "input" | "build" | "timeout" | "restore" | "output";
@@ -173,6 +178,7 @@ function write(file: string, bytes: Uint8Array | string): void { writeFileSync(f
 
 // Reconcile only the validated, canonical batch. Never rescue an invalid receipt by dropping its candidate.
 function reconcileRetry(result: PreparedCompatArtifact, source: string, manifest: Record<string, PublishManifestEntry>, ports: PrepareCompatPorts) {
+  const upstreams = ports.upstreams;
   if (result.rejectedBatch) return;
   const dropped = result.watch.candidates.filter(({ id, version }) =>
     !manifest[id]!.observe && readCompatVerified(source, id).includes(version));
@@ -181,7 +187,7 @@ function reconcileRetry(result: PreparedCompatArtifact, source: string, manifest
   result.watch.candidates = result.watch.candidates.filter(row => !ids.has(row.id));
   result.watch.verified.push(...ids);
   result.artifacts = result.artifacts.filter(row => !object(row) || !ids.has(String(row.id)));
-  result.plan = planCompatPublish({ manifest, candidates: result.watch.candidates, artifacts: result.artifacts, existingPullRequests: [], dryRun: result.dryRun });
+  result.plan = planCompatPublish({ manifest, candidates: result.watch.candidates, artifacts: result.artifacts, existingPullRequests: [], dryRun: result.dryRun, ...(upstreams ? { upstreams } : {}) });
   result.projections = result.plan.actions;
   const message = `Already verified on fresh main, skipped ${dropped.map(row => row.id + " " + row.version).join(", ")}.`;
   result.watch.report = message + "\n\nOriginal watch report before the retry\n\n" + result.watch.report;
@@ -198,7 +204,7 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
   const manifestData = json(join(root, "scripts/compat-receipts/manifest.json"));
   if (!object(manifestData) || !object(manifestData.entries)) throw new CompatPrepareError("input");
   const manifest = manifestData.entries as Record<string, PublishManifestEntry>, observed = watch(json(resolve(input.watchFile)), manifest);
-  const split = splitDiagnostics(summaries(resolve(input.summariesDir)), manifest), raw = split.values, planInput = { manifest, candidates: observed.candidates, existingPullRequests: [], dryRun: !!input.dryRun };
+  const split = splitDiagnostics(summaries(resolve(input.summariesDir)), manifest), raw = split.values, planInput = { manifest, candidates: observed.candidates, existingPullRequests: [], dryRun: !!input.dryRun, ...(ports.upstreams ? { upstreams: ports.upstreams } : {}) };
   const originalPlan = planCompatPublish({ ...planInput, artifacts: raw }), canonical = split.refused ? { artifacts: [], rejectedBatch: true } : canonicalEnvelopes(raw, originalPlan, observed.candidates, manifest);
   const plan = planCompatPublish({ ...planInput, artifacts: canonical.rejectedBatch ? [{}] : canonical.artifacts });
   if (!canonical.rejectedBatch && JSON.stringify(plan) !== JSON.stringify(originalPlan)) throw new CompatPrepareError("input");
@@ -213,11 +219,13 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
     LANG: "C", LC_ALL: "C", TZ: "UTC", TERM: "dumb", AHUB_BUILD_PINNED_BUN: "1" };
   try {
     for (const action of result.plan.actions) {
-      if (action.kind !== "create-pr" && action.kind !== "update-pr") continue;
-      if (readCompatVerified(source, action.id).includes(action.version)) throw new CompatPrepareError("input");
-      const receiptPath = `docs/verification/${input.date}-compat-${action.id}-${action.version}.md`;
-      const patched = patchCompatSource(source, action.id, action.version, receiptPath);
-      const directory = `${action.id}-${action.version}`, target = join(out, directory); mkdirSync(target, { mode: 0o700 });
+      if (action.kind !== "create-pr" && action.kind !== "update-pr" && action.kind !== "create-group-pr" && action.kind !== "update-group-pr") continue;
+      const grouped = "receipts" in action, ids = grouped ? [...action.ids] : [action.id];
+      const receipts: PublishedReceipt[] = grouped ? action.receipts : [action.receipt];
+      if (ids.some(id => readCompatVerified(source, id).includes(action.version))) throw new CompatPrepareError("input");
+      const paths = ids.map(id => `docs/verification/${input.date}-compat-${id}-${action.version}.md`);
+      const patched = ids.reduce((text, id, i) => patchCompatSource(text, id, action.version, paths[i]!), source);
+      const directory = `${ids.join("+")}-${action.version}`, target = join(out, directory); mkdirSync(target, { mode: 0o700 });
       try {
         restore(join(root, SOURCE), { ...originals.get(SOURCE)!, bytes: Buffer.from(patched) });
         const timeoutMs = Math.floor(deadline - performance.now());
@@ -225,14 +233,16 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
         await (ports.build ?? build)({ root, env, timeoutMs, signal: controller.signal });
         if (controller.signal.aborted || performance.now() >= deadline) throw new CompatPrepareError("timeout");
         if (read(join(root, SOURCE), ASSET_CAP).bytes.toString("utf8") !== patched) throw new CompatPrepareError("build");
-        const receipt: PublishedReceipt = action.receipt;
-        const contents = { "compat.ts": Buffer.from(patched), "receipt.md": Buffer.from(renderPublishedReceipt(receipt)),
-          "server.js": read(join(root, ASSETS[0]!), ASSET_CAP).bytes, "plugin.json": read(join(root, ASSETS[1]!), ASSET_CAP).bytes };
+        const contents: Record<string, Buffer> = { "compat.ts": Buffer.from(patched), "server.js": read(join(root, ASSETS[0]!), ASSET_CAP).bytes, "plugin.json": read(join(root, ASSETS[1]!), ASSET_CAP).bytes };
+        if (grouped) ids.forEach((id, i) => { contents[`receipt-${id}.md`] = Buffer.from(renderPublishedReceipt(receipts[i]!)); });
+        else contents["receipt.md"] = Buffer.from(renderPublishedReceipt(receipts[0]!));
         const files: PreparedBundleDescriptor["files"] = {};
         for (const [name, bytes] of Object.entries(contents)) { files[name] = { sha256: hash(bytes), size: bytes.length }; write(join(target, name), bytes); }
-        const descriptor: PreparedBundleDescriptor = { schemaVersion: 1, id: action.id, version: action.version, sourceBaseSha: input.sourceBaseSha, originalSourceSha256: hash(source), receiptPath, files };
+        const descriptor: PreparedBundleDescriptor | PreparedGroupDescriptor = grouped
+          ? { schemaVersion: 2, ids, version: action.version, sourceBaseSha: input.sourceBaseSha, originalSourceSha256: hash(source), receipts: ids.map((id, i) => ({ id, receiptPath: paths[i]! })), files }
+          : { schemaVersion: 1, id: action.id, version: action.version, sourceBaseSha: input.sourceBaseSha, originalSourceSha256: hash(source), receiptPath: paths[0]!, files };
         const encoded = `${JSON.stringify(descriptor, null, 2)}\n`; write(join(target, "descriptor.json"), encoded);
-        result.bundles.push({ id: action.id, version: action.version, directory, descriptorSha256: hash(encoded), descriptorSize: Buffer.byteLength(encoded) });
+        result.bundles.push({ id: ids[0]!, version: action.version, directory, descriptorSha256: hash(encoded), descriptorSize: Buffer.byteLength(encoded), ...(grouped ? { ids } : {}) });
       } finally {
         let failed = false;
         for (const [file, original] of originals) try { restore(join(root, file), original); } catch { failed = true; }
@@ -256,7 +266,9 @@ if (import.meta.main) {
       if (key === "--retry" && !retry) { retry = true; continue; }
       if (!["--watch", "--summaries", "--out", "--source-base", "--date"].includes(key) || fields[key] || !args.length) throw new CompatPrepareError("input"); fields[key] = args.shift()!; }
     if (["--watch", "--summaries", "--out", "--source-base", "--date"].some(key => !fields[key])) throw new CompatPrepareError("input");
+    const { SOURCES } = await import("./agent-compat-watch.ts");
     const result = await prepareCompatArtifacts({ watchFile: fields["--watch"]!, summariesDir: fields["--summaries"]!, out: fields["--out"]!, sourceBaseSha: fields["--source-base"]!, date: fields["--date"]!, dryRun, retry }, {
+      upstreams: upstreamIdentities(SOURCES),
       onVerified(message) { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n"); },
     });
     console.log(JSON.stringify({ schemaVersion: 1, bundles: result.bundles.length }));

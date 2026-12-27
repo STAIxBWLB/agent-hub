@@ -37,6 +37,15 @@ export interface CompatPublishInput {
   upstreams?: Readonly<Record<string, string>>;
 }
 export interface CompatPublishPlan { dryRun: boolean; actions: CompatPublishAction[] }
+/** #2473 E1: id to upstream identity, from the watcher's source table. A source of kind `none` has no identity and is never grouped. */
+export function upstreamIdentities(sources: Readonly<Record<string, { kind: string; pkg?: string; repo?: string }>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [id, source] of Object.entries(sources)) {
+    if (source.kind === "npm" && source.pkg) out[id] = `npm:${source.pkg}`;
+    else if (source.kind === "github" && source.repo) out[id] = `github:${source.repo}`;
+  }
+  return out;
+}
 /** #2473 E1: the one branch name of a PR. A single id keeps `compat/<id>-<version>`; a group joins its sorted ids with `+`. */
 export function compatBranch(ids: readonly string[], version: string): string { return `compat/${[...ids].sort().join("+")}-${version}`; }
 export class CompatPublishInputError extends Error { constructor() { super("compat publish input invalid; no actions planned"); this.name = "CompatPublishInputError"; } }
