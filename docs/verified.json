@@ -681,7 +681,9 @@
         "src/ui/roadmap-model.ts",
         "src/cli/recovery-handover.ts",
         "src/hub/control/conductor-session.ts",
-        "src/hub/reconcile-memory-batches.ts"
+        "src/hub/reconcile-memory-batches.ts",
+        "src/hub/ci-check-runs.ts",
+        "src/hub/memory-settlement.ts"
       ]
     },
     "docs/agent-notes/local-worker.md": {
