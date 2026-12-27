@@ -1,5 +1,5 @@
 // A fake ACP agent for the #1808 listing-shape producers. It is a plain Node script, never a real Kimi or Qwen. The kind is read from the arguments (`--acp` is Qwen, `acp` is Kimi)
-// and the behaviour from `fixture.json` beside this file: { version, fault }. It sends no model request, opens no socket except the one the `network` fault tries and the preload refuses.
+// and the behaviour from `fixture.json` beside this file: { version, fault }. All attempted connections must be refused synchronously by the preload.
 const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
@@ -16,6 +16,42 @@ if (!["survivor", "leader-exits", "term-slow", "leader-ignores-term"].includes(f
   process.exit(0);
 });
 const logPath = process.env.PROBE_NETWORK_LOG;
+if (qwen && !fault?.startsWith("log-") && fault !== "no-denials" &&
+    Object.keys(require.cache).some(file => path.basename(file) === "qwen-network.cjs")) {
+  const denied = call => {
+    try { call(); } catch (error) { if (error.message === "model-free receipt refuses network") return; throw error; }
+    throw Error("guard did not refuse");
+  };
+  // Public Qwen 0.29.8 inputs. A cancelled signal and an inert agent prevent I/O even if a hook is missing.
+  const catalog = "https://models.dev/api.json";
+  const stats = { hostname: "gb4w8c3ygj-default-sea.rum.aliyuncs.com", path: "/", method: "POST", headers: {},
+    agent: { addRequest() { throw Error("unexpected network access"); } } };
+  const get = url => denied(() => fetch(url, { headers: {}, signal: AbortSignal.abort() }));
+  for (let i = 0; i < (fault === "missing-post" ? 3 : 4); i++) {
+    const request = i === 0 && fault === "wrong-post" ? { ...stats, path: stats.path + "?CANARY" } : stats;
+    denied(() => require("node:https").request(request, () => {}));
+  }
+  const tmp = process.env.TMPDIR, dir = path.join(tmp, "qwen-socks"), name = process.pid + ".sock";
+  if (fault === "socket-link") fs.symlinkSync(tmp, dir);
+  else fs.mkdirSync(dir, { recursive: true });
+  const target = {
+    "socket-outside": path.join(__dirname, name),
+    "socket-prefix": path.join(tmp + "-other", "qwen-socks", name),
+    "socket-stem": path.join(tmp, "qwen-sock", name),
+    "socket-length": path.join(dir, "0" + name),
+    "socket-alphabet": path.join(dir, "x" + name.slice(1)),
+    "socket-other-pid": path.join(dir, (process.pid + 1) + ".sock"),
+    "socket-traversal": dir + "/../qwen-socks/" + name,
+    "socket-extension": path.join(dir, process.pid + ".socket"),
+  }[fault] ?? path.join(dir, name);
+  const connect = require("node:net").connect;
+  const probe = () => denied(() => connect(fault === "socket-tcp" ? { host: "127.0.0.1", port: 9 }
+    : fault === "socket-mixed" ? { path: target, port: 9 } : fault === "socket-string" ? target : { path: target }));
+  if (fault !== "missing-socket") probe();
+  if (fault === "extra-socket") probe();
+  get(catalog);
+  get(fault === "wrong-get" ? catalog + "?CANARY" : catalog);
+}
 if (fault === "log-junk") fs.writeFileSync(logPath, "something else\n");
 if (fault === "log-symlink") { const empty = logPath + ".target"; fs.writeFileSync(empty, ""); fs.symlinkSync(empty, logPath); }
 if (fault === "log-dir") fs.mkdirSync(logPath);
@@ -47,6 +83,12 @@ function commands() {
       { name: "batch", description: "Batch.", _meta: meta("bundled-skill") },
     ];
     if (fault !== "no-fixture-skill") list.push({ name: "probe-fixture", description: "Fixture.", _meta: meta("skill-dir-command") });
+    if (fault === "bare-hides-skills" && process.argv.includes("--bare")) return list.filter(entry => entry._meta.source === "builtin-command");
+    if (fault === "is-skill") for (const entry of list) entry._meta.isSkill = entry._meta.source !== "builtin-command";
+    if (fault === "is-skill-number") list[0]._meta.isSkill = 0;
+    if (fault === "is-skill-string") list[3]._meta.isSkill = "true";
+    if (fault === "is-skill-null") list[3]._meta.isSkill = null;
+    if (fault === "is-skill-extra") Object.assign(list[3]._meta, { isSkill: true, unexpected: true });
     if (fault === "unknown-source") list.push({ name: "mystery", description: "x", _meta: meta("plugin-command") });
     if (fault === "extra-field") list[0].extra = true;
     if (fault === "extra-meta") list[0]._meta.surprise = 1;
