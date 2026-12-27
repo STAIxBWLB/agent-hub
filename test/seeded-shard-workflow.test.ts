@@ -19,7 +19,8 @@ test("seeded CI checks the exact head with fetched history and an explicit event
 test("#2624 scope reporting is a bounded PR-only last step with no authority or token", () => {
   const text = readFileSync(new URL("../.github/workflows/check.yml", import.meta.url), "utf8");
   const { jobs } = Bun.YAML.parse(text) as { jobs: Record<string, {
-    steps: { name?: string; run?: string; if?: string }[]; outputs?: Record<string, string>; if?: string;
+    steps: { name?: string; run?: string; if?: string; "continue-on-error"?: boolean; "timeout-minutes"?: number }[];
+    outputs?: Record<string, string>; if?: string;
   }> };
   const decision = jobs.decision!;
   expect(decision.steps.at(-2)?.name).toBe("Report stale documentation stamps");
