@@ -295,7 +295,9 @@
         "src/hub/settings.ts",
         "scripts/check-roles.ts",
         "scripts/build.mjs",
-        "src/adapters/role-eligibility.ts"
+        "src/adapters/role-eligibility.ts",
+        "src/hub/role-visibility.ts",
+        "src/cli/role-readback.ts"
       ]
     },
     "docs/sdlc.md": {
@@ -676,7 +678,10 @@
         "src/hub/workflow.ts",
         "src/ui/needs.ts",
         "src/ui/plugin-results.ts",
-        "src/ui/roadmap-model.ts"
+        "src/ui/roadmap-model.ts",
+        "src/cli/recovery-handover.ts",
+        "src/hub/control/conductor-session.ts",
+        "src/hub/reconcile-memory-batches.ts"
       ]
     },
     "docs/agent-notes/local-worker.md": {
@@ -812,7 +817,9 @@
         "src/hub/task-list-page.ts",
         "src/hub/task-worktree.ts",
         "src/hub/test-integrity.ts",
-        "src/hub/execution-lineage*.ts"
+        "src/hub/execution-lineage*.ts",
+        "src/hub/review-decision.ts",
+        "src/hub/role-visibility.ts"
       ]
     },
     "docs/agent-notes/tests.md": {
