@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, setSystemTime, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CandidateStore, CaptureStore, MemoryStore } from "@staix/agent-mem";
@@ -151,4 +151,39 @@ test("#2523 a store that opened under another writer's lock is replaced once the
     expect(await r.capture("after the lock")).toHaveProperty("id");
     expect(r.rows().excerpts).toEqual(["after the lock", "while locked"]);
   } finally { writer.close(); r.end(); }
+});
+
+const hold = JSON.stringify({ offload_hold: true });
+for (const [name, lose] of [
+  ["is not a file", (file: string) => { rmSync(file); mkdirSync(file); }],
+  ["is cut off in the middle of a write", (file: string) => writeFileSync(file, hold.slice(0, -1))],
+  ["lost its read permission", (file: string) => chmodSync(file, 0)],
+] as const) test.skipIf(name.includes("permission") && process.getuid?.() === 0)(`#2523 a hold file that ${name} stops capture and deletes nothing`, async () => {
+  const r = rig(), file = join(r.base, "capture-config.json"), start = Date.now();
+  try {
+    writeFileSync(join(r.rows().dir, "config.json"), JSON.stringify({ retention_days: 45, tool_retention_days: 1 }));
+    writeFileSync(file, hold);
+    setSystemTime(start);
+    expect(await r.capture("pending")).toHaveProperty("id");
+    setSystemTime(start + 3 * DAY);
+    lose(file);
+    expect(await r.capture("without a readable hold")).toBeUndefined();
+    rmSync(file, { recursive: true });
+    writeFileSync(file, hold);
+    expect(await r.capture("held again")).toHaveProperty("id");
+    expect(r.rows().excerpts).toEqual(["held again", "pending"]);
+  } finally { r.end(); }
+});
+
+test("#2523 a refused home with a damaged machine identity sees no write attempt", async () => {
+  const r = rig();
+  try {
+    writeFileSync(join(r.base, "machine.json"), "{");
+    writeFileSync(join(r.base, "formats.json"), JSON.stringify([{ surface: "capture", minReader: "99.0.0", since: "2026-12-27" }]));
+    // A temporary file that was linked and removed again still moves the directory's time.
+    const old = new Date("2026-01-01T00:00:00Z");
+    utimesSync(r.base, old, old);
+    expect(await r.capture("refused")).toBeUndefined();
+    expect(statSync(r.base).mtimeMs).toBe(old.getTime());
+  } finally { r.end(); }
 });

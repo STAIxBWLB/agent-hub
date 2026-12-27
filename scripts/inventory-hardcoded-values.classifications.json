@@ -3637,6 +3637,7 @@
   "src/memory/brief.ts:screened:inline:screened=0#0": "operational",
   "src/memory/brief.ts:search:inline:query.slice=300#0": "safety floor",
   "src/memory/capture.ts:observe:inline:this.toolTimes.size > 1024=1024#0": "operational",
+  "src/memory/client.ts:CONFIG_BYTES:constant:CONFIG_BYTES=64 * 1024#0": "contract",
   "src/memory/client.ts:attempt:inline:attempt=0#0": "operational",
   "src/memory/client.ts:cap:inline:Math.max=0#0": "operational",
   "src/memory/client.ts:cap:inline:Math.min=30#0": "operational",

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { lstatSync, statSync, type BigIntStats } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { controlWriteSpan } from "../hub/control-write-trace.ts";
 import { AGENT_MEM_VERSION } from "../hub/memory-profile.ts";
-import { CaptureStore, SearchIndex, captureShardDir, looksSecret, machineId, memoryBase, type CaptureOptions as StoreCaptureOptions, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
+import { CaptureStore, SearchIndex, captureShardDir, looksSecret, memoryBase, type CaptureOptions as StoreCaptureOptions, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
 
 interface CaptureEvent {
   project: string; at?: string; agent: string; event: string; tool?: string; paths?: string[]; status?: string; excerpt: string;
@@ -42,12 +42,23 @@ function toolJson(text: string | undefined): unknown {
   try { return JSON.parse(text) as unknown; } catch { return undefined; }
 }
 
-/** The state of a file without reading it, so a FIFO or a huge file cannot stall the hub. A link counts as itself plus its target, so a dangling one is not an absent file. Any failure but absence throws. */
-const fileMark = (path: string): string | null => {
-  const mark = (stat?: BigIntStats) => stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":") : null;
-  const own = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  return own?.isSymbolicLink() ? `${mark(own)}>${mark(statSync(path, { bigint: true, throwIfNoEntry: false }))}` : mark(own);
-};
+/** The bound agent-mem puts on a config file. */
+const CONFIG_BYTES = 64 * 1024;
+/**
+ * One JSON settings file as it is now, or null when there is none. agent-mem reads a limits file it cannot open or parse as "no settings",
+ * which drops an offload hold and lets the next append delete rows, so here anything but absence or valid JSON throws and the capture is skipped (#2523).
+ * The bytes count because a rewrite inside one clock tick can keep every stat field; ctime counts because access can be lost and restored between two reads.
+ */
+function settingsFile(path: string): { state: string; value: unknown } | null {
+  if (!lstatSync(path, { throwIfNoEntry: false })) return null;
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || stat.size > BigInt(CONFIG_BYTES)) throw new Error("a capture settings file is not a bounded regular file");
+    const text = readFileSync(fd, "utf8");
+    return { state: [stat.dev, stat.ino, stat.ctimeNs, text].join(":"), value: JSON.parse(text) };
+  } finally { closeSync(fd); }
+}
 
 /** In-process amem host. No worker URL, HTTP, model, timer or resident helper. Errors are neutral and fail open. */
 export class MemoryClient {
@@ -138,11 +149,11 @@ export class MemoryClient {
   private openCapture(options: Omit<StoreCaptureOptions, "project">, project: string, screen: (text: string) => boolean): CaptureStore {
     const base = options.memoryDir ?? memoryBase(options.home);
     const keyNow = () => {
-      // machineId() creates a missing identity, and only the store's constructor checks first that this version may write here: leave a new home to it.
-      const machine = options.machine ?? (fileMark(join(base, "machine.json")) ? machineId(base).id : undefined);
-      const shard = machine && captureShardDir(base, project, machine);
-      return JSON.stringify([shard, options.capMb, options.retentionDays, ...["formats.json", "capture-config.json", "amem.config.json", "settings.json"].map(name => fileMark(join(base, name))),
-        ...(shard ? ["config.json", "capture-config.json"].map(name => fileMark(join(shard, name))) : [])]);
+      // Read the identity here, never through machineId(): that writes, and only the store's constructor checks first that this version may.
+      const id = options.machine ?? (settingsFile(join(base, "machine.json"))?.value as { id?: unknown } | null | undefined)?.id;
+      const shard = typeof id === "string" && /^[0-9a-f]{16}$/.test(id) ? captureShardDir(base, project, id) : undefined;
+      return JSON.stringify([shard, options.capMb, options.retentionDays, ...["formats.json", "capture-config.json", "amem.config.json", "settings.json"].map(name => settingsFile(join(base, name))?.state),
+        ...(shard ? ["config.json", "capture-config.json"].map(name => settingsFile(join(shard, name))?.state) : [])]);
     };
     let key = keyNow();
     if (this.captureStore && this.captureKey === key) return this.captureStore;
