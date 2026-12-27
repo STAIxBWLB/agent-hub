@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "documents": {
     "README.md": {
-      "verifiedAgainst": "d597baaa22170067e0314b780d4d493920280be5",
+      "verifiedAgainst": "1891b416317dcd23c4e1e6bdc38e694be84a5f0a",
       "paths": [
         "package.json",
         "src/",
@@ -11,14 +11,14 @@
       ]
     },
     "docs/security.md": {
-      "verifiedAgainst": "d597baaa22170067e0314b780d4d493920280be5",
+      "verifiedAgainst": "1891b416317dcd23c4e1e6bdc38e694be84a5f0a",
       "paths": [
         "src/",
         "templates/"
       ]
     },
     "docs/operations.md": {
-      "verifiedAgainst": "d4d2602948bd7bb92eca9c15c3145ed59e6c7aa6",
+      "verifiedAgainst": "1891b416317dcd23c4e1e6bdc38e694be84a5f0a",
       "paths": [
         "package.json",
         "src/",
@@ -49,7 +49,7 @@
       ]
     },
     "docs/quickstart.md": {
-      "verifiedAgainst": "d597baaa22170067e0314b780d4d493920280be5",
+      "verifiedAgainst": "1891b416317dcd23c4e1e6bdc38e694be84a5f0a",
       "paths": [
         "package.json",
         "src/",
@@ -301,7 +301,7 @@
       ]
     },
     "docs/sdlc.md": {
-      "verifiedAgainst": "d4d2602948bd7bb92eca9c15c3145ed59e6c7aa6",
+      "verifiedAgainst": "1891b416317dcd23c4e1e6bdc38e694be84a5f0a",
       "paths": [
         "src/hub/sdlc.ts",
         "src/hub/sdlc-merge.ts",
@@ -505,7 +505,7 @@
       ]
     },
     "docs/agent-notes/daemon.md": {
-      "verifiedAgainst": "d597baaa22170067e0314b780d4d493920280be5",
+      "verifiedAgainst": "1891b416317dcd23c4e1e6bdc38e694be84a5f0a",
       "paths": [
         "src/hub/daemon.ts",
         "src/hub/config.ts",
@@ -948,7 +948,7 @@
       ]
     },
     "docs/agent-notes/paths.md": {
-      "verifiedAgainst": "d4d2602948bd7bb92eca9c15c3145ed59e6c7aa6",
+      "verifiedAgainst": "1891b416317dcd23c4e1e6bdc38e694be84a5f0a",
       "paths": [
         "AGENTS.md",
         "docs/agent-notes/",
@@ -960,7 +960,7 @@
       ]
     },
     "docs/agent-notes/workflow.md": {
-      "verifiedAgainst": "d597baaa22170067e0314b780d4d493920280be5",
+      "verifiedAgainst": "1891b416317dcd23c4e1e6bdc38e694be84a5f0a",
       "paths": [
         "AGENTS.md",
         "scripts/release-prepare.ts",
