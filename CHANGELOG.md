@@ -8,6 +8,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - CI admission reads an in-progress run page again, at most twice with the existing backoff and inside the same deadline and request budget, when GitHub reports a total that differs from the rows it returned, instead of refusing the whole run. A page of 100 rows, or one that stays incomplete, still refuses, and the rows of an incomplete page are never used (Refs #2547).
 - The daily CLI compatibility report lists versions verified on main that still need a patch release. It reports an unknown result when the latest release table is unavailable (Refs #2473).
+- When a planner cannot cancel a task and no conductor can help, the refusal gives the person's exact command. Cancellation results no longer show the person as an agent whose turn might still be running (Refs #2546).
 - `ahub status` shows the deferred memory settlement queue (pending, failed and unresolved tasks), and the queue never settles a key the store already holds unresolved (Refs #2371).
 
 - During periodic placement sync, the hub can answer requests while waiting for local memory locks. Shutdown interrupts the wait. This requires agent-mem 0.69.0 or later (Refs #2585).

@@ -61,7 +61,7 @@ test("AC5: any execution evidence keeps today's refusal, for the planner, and le
     expect(taskHasWorkEvidence(t), label).toBe(true);
     const failure = await r.tasks.cancel(t.id, "claude", { reason: "obsolete" }).then(() => undefined, error => error as Error);
     expect(failure, label).toBeInstanceOf(PreEffectToolRefusal);
-    expect(failure!.message, label).toBe("planner may cancel only its own historically unaccepted backlog or proposed work");   // today's text
+    expect(failure!.message, label).toBe(`planner may cancel only its own historically unaccepted backlog or proposed work. The person can run ahub task cancel ${t.id} --reason <text>`);   // #2546 keeps the refusal and adds the command
     expect(r.board.get(t.id), label).toEqual(before);
   }
 });
@@ -152,7 +152,7 @@ test("end to end through the daemon: the planner shows a task it neither owns no
   expect(notMine.ok).toBe(false); expect(notMine.error).toContain("planner may cancel only its own");
 }, 30000);
 
-test("#1436 the planner's refusal to cancel a hub-created card names who can cancel it and the exact command; a card of its own is unchanged", async () => {
+test("#1436 the planner gets the person's command for hub and peer proposals and the extra explanation for a hub card", async () => {
   const r = rig();
   const card = r.board.propose("hub", { title: "Review policy amendment for recurring finding bugs:N1", class: "plan", backlog: true });
   const failure = await r.tasks.cancel(card.id, "claude", { reason: "false recurrence" }).then(() => undefined, error => error as Error);
@@ -160,8 +160,8 @@ test("#1436 the planner's refusal to cancel a hub-created card names who can can
   expect(failure!.message).toContain("planner may cancel only its own historically unaccepted backlog or proposed work");
   expect(failure!.message).toContain(`only the person can cancel it: ahub task cancel ${card.id} --reason <text>`);
   expect(r.board.get(card.id)!.state).toBe("backlog");
-  // A task another peer proposed keeps today's text exactly.
+  // Another peer's proposal gets the same command without the hub explanation.
   const other = r.board.propose("codex", { title: "someone else's card", class: "implement" });
   const refused = await r.tasks.cancel(other.id, "claude", { reason: "x" }).then(() => undefined, error => error as Error);
-  expect(refused!.message).toBe("planner may cancel only its own historically unaccepted backlog or proposed work");
+  expect(refused!.message).toBe(`planner may cancel only its own historically unaccepted backlog or proposed work. The person can run ahub task cancel ${other.id} --reason <text>`);
 });
