@@ -15,8 +15,8 @@ import { emulatedBoundedTools } from "./fakes/bounded-capabilities.ts";
 import { COMPAT } from "../src/adapters/compat.ts";
 import { untilExpectLabelAttempts300Sleep20P1 as until } from "./helpers/until.ts";
 
-// ponytail: slow-pass print threshold for the restart timeline, a placeholder below every macOS pass seen so far (17.0 to 25.1 s). Ceiling: prints on every macOS pass until set from the #2623 measurements.
-const SLOW_RESTART_MS = 10_000;
+// ponytail: slow-pass print threshold for the restart timeline, set from #2623 macOS measurements (whole restart 17.8 to 26.9 s, mean 21.1 s over 20 passes): above the usual pass, below the 45 s deadline.
+const SLOW_RESTART_MS = 25_000;
 
 /** Poll a named completion condition, never infer completion from elapsed sleep. */
 function freeWindow(): number {
@@ -95,10 +95,10 @@ test("conductor CLI detached restart completes through a real target process wit
     cli = producer;
     // #1577: the producer announces the operation and exits when it has spawned the detached runner; a real restart takes about 7 s idle and 15 to 20 s on a loaded CI runner (the flake ledger's failures came at
     // 24 to 25 s, the receipt still at an intermediate step), so the old fixed 10 s and 15 s budgets ended runs that were still progressing. The waits are on the conditions that settle the test: the producer exiting,
-    // then a terminal receipt, or the detached runner gone without one (a crashed runner can never finish: that fails at once and names the step). One shared 30 s deadline (body 30 s + post-receipt waits 2 x 6 s + cleanup waits 2 x 3 s + process stops stays under the 60 s test timeout, so the timeout never fires inside a spawnSync, tests.md) is a cleanup
+    // then a terminal receipt, or the detached runner gone without one (a crashed runner can never finish: that fails at once and names the step). One shared 45 s deadline (body 45 s + post-receipt waits 2 x 6 s + cleanup waits 2 x 3 s + process stops stays under the 90 s test timeout, so the timeout never fires inside a spawnSync, tests.md) is a cleanup
     // bound only, never a guess at restart time: when it passes the producer is killed and the test throws, so the finally block (runner and target cleanup) always runs instead of the test timeout abandoning it.
     const startedAt = Date.now();
-    const deadline = startedAt + 30_000;
+    const deadline = startedAt + 45_000;
     const expired = () => Date.now() >= deadline;
     const watchdog = setTimeout(() => producer.kill("SIGTERM"), Math.max(0, deadline - Date.now()));
     let code: number, stdout: string, stderr: string;
@@ -167,4 +167,4 @@ test("conductor CLI detached restart completes through a real target process wit
     if (!failures.length) rmSync(temporary, { recursive: true, force: true });
     expect(failures.length, "owned restart processes could not all be confirmed stopped; fixture retained").toBe(0);
   }
-}, 60_000);
+}, 90_000);
