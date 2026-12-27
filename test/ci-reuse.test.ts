@@ -564,3 +564,19 @@ test("#2547 AC4 a retry never passes the deadline: the refusal stands without an
   expect(reads()).toBe(1);
   expect(slept).toBe(0);
 });
+
+test("#2624 a scope summary cannot affect full, draft, reuse, duplicate or unknown admission", () => {
+  const shadow = { docs: "candidate", phase: "candidate", overlap: "yes" };
+  const proof = gateRun(1, "expected", "completed");
+  const draft = { ...proof, jobs: proof.jobs.filter(j => !j.name.includes("macos")) };
+  for (const summary of [undefined, { error: true }, shadow]) {
+    expect(admission([{ ...draft, summary }])).toEqual({ kind: "run" });
+    expect(admission([{ ...proof, summary }])).toMatchObject({ kind: "reuse" });
+    expect(admission([{ ...gateRun(1), summary }])).toMatchObject({ kind: "duplicate" });
+    expect(admission([{ summary }], false)).toMatchObject({ kind: "unknown" });
+    expect(admission([{ summary }])).toEqual({ kind: "run" });
+  }
+  for (const file of ["scripts/ci-gates.mjs", "scripts/ci-reuse.mjs", ".github/workflows/release.yml"]) {
+    expect(readFileSync(join(import.meta.dir, "..", file), "utf8")).not.toContain("ci-scope");
+  }
+});
