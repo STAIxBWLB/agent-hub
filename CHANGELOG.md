@@ -4,6 +4,9 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+## 0.73.0
+
+- Release N-1 for 0.73.x is published 0.72.0. 0.73.x declares agent-mem `>=0.68.2 <1.0.0` and agent-review `>=0.37.0 <1.0.0`; 0.72.0 declares `>=0.67.0 <1.0.0` and `>=0.25.0 <1.0.0`. Both use protocol 17 with descriptor floor 16. After a rollback, 0.72.0 does not read the `review_decisions` board table, refuses a conductor's restart or upgrade, and refuses settings changes and configuration reloads while `jcode_home_auto` is set. See the [upgrade notes](docs/quickstart.md#upgrading-to-0730) (Refs #2612).
 - Hub memory no longer turns off when a sync creates or extends its publication slot during the profile check. agent-hub now requires agent-mem 0.68.2 or later, which rechecks that read itself. The hub still disables memory on the first failed check and records its cause. Under the new release a repeat of one tool call is stored once, and events without a source or tool id are always all stored, even in the same millisecond. Capture appends now also delete tool events past the tool window (14 days by default) on shards that agent-mem 0.68.0 or later created, compacted or purged, and a running hub applies a changed window or offload hold at its next append. While a capture settings file cannot be used (unreadable, not valid JSON, over 64 KiB, or a link agent-mem does not follow), the hub skips captures and Records instead of appending without the limits it holds (Refs #2523).
 
 - The hub answers requests between batches of interrupted memory repairs at startup. The first automatic sync waits for the recovery pass to finish (Refs #2584).
