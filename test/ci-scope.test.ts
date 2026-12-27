@@ -18,6 +18,7 @@ test("only exact audited documents with retained consumers are candidates", () =
   expect(classifyDiff(add)).toEqual({ files: 1, docs: "candidate" });
   expect(classifyDiff(modify(plan)).docs).toBe("candidate");
   expect(classifyDiff(modify(plan), new Map()).docs).toBe("unmapped");
+  expect(classifyDiff(add, new Map([[plan, ["docs"]]])).docs).toBe("unmapped");
   for (const path of ["docs/events.md", "docs/roadmap.md", "docs/verified.json", "docs/verification/check.md",
     "README.md", "AGENTS.md", "scripts/seeds.json", "bun.lock", ".github/workflows/check.yml", "src/a.ts", plan + "\nother"]) {
     expect(classifyDiff(modify(path)).docs).toBe("unmapped");
@@ -29,7 +30,8 @@ test("both sides of moves, mode changes, symlinks, submodules and incomplete rec
   for (const diff of [remove, remove + add, add + remove, modify(plan).replace(" M", " R100") + "other\0",
     ...["100755", "120000", "160000"].map(mode => add.replace("100644", mode)),
     modify(plan).replace("100644", "100755"), "", add.slice(0, -1), add + ":", add + add, "bad\0" + plan + "\0",
-    add.replace("0".repeat(40), base), add.replace(" A", " M"), add.replace(head, "0".repeat(40))]) {
+    add.replace("0".repeat(40), base), add.replace(" A", " M"), add.replace(head, "0".repeat(40)),
+    modify(plan).replace(head, base), "a".repeat(1024 * 1024) + add]) {
     expect(classifyDiff(diff).docs).not.toBe("candidate");
   }
 });
@@ -45,7 +47,7 @@ function phase(draft: boolean) {
     status: "completed", conclusion: draft ? "failure" : "success", deferred: draft, historyComplete: true,
     createdAt: id * 100, completedAt: id * 100 + 10, jobsComplete: true,
     jobs: [...shards(6, i => `check (ubuntu-latest) shard ${i}/6`), ...shards(4, i => `seeded guards (${i}/4)`),
-      ...draft ? [] : shards(5, i => `check (macos-latest) shard ${i}/5`)],
+      ...(draft ? [] : shards(5, i => `check (macos-latest) shard ${i}/5`))],
   };
 }
 
@@ -79,6 +81,9 @@ test("a SHA, an older attempt or incomplete identity cannot prove equivalent run
   }
   expect(comparePhases(a, { ...b, conclusion: "cancelled" })).toBe("cancelled");
   expect(comparePhases(a, { ...b, conclusion: "failure" })).toBe("unresolved");
+  expect(comparePhases(a, { ...b, base: head, seedBase: head })).toBe("different");
+  expect(comparePhases(a, { ...b, repoId: 12 })).toBe("different");
+  expect(comparePhases(a, { ...b, pr: 2 })).toBe("different");
 });
 
 test("local PR summary binds the checkout and unique merge base and never writes gate outputs", () => {
@@ -92,7 +97,7 @@ test("local PR summary binds the checkout and unique merge base and never writes
     };
     const event = join(cwd, "event"), summary = join(cwd, "summary"), output = join(cwd, "output");
     const observe = (base: string, head: string) => {
-      writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }));
+      writeFileSync(event, JSON.stringify({ action: "opened", pull_request: { draft: true, base: { sha: base }, head: { sha: head } } }));
       writeFileSync(summary, "");
       writeFileSync(output, "gate");
       const child = spawnSync("node", [script], { cwd, encoding: "utf8", env: {
@@ -115,13 +120,31 @@ test("local PR summary binds the checkout and unique merge base and never writes
     const doc = git("rev-parse", "HEAD"), tree = git("rev-parse", "HEAD^{tree}");
     const commit = (...parents: string[]) => git("commit-tree", tree, ...parents.flatMap(p => ["-p", p]), "-m", "fixture");
     const other = commit(initial);
-    expect(observe(other, doc)).toContain('"docs":"candidate"'); // identical trees, different merge base
+    // A direct two-dot diff would miss this change between identical trees.
+    expect(JSON.parse(observe(other, doc))).toMatchObject({ docs: "candidate", phase: "unknown", stage: "draft", run: 123 });
     expect(observe(initial, other)).toContain('"docs":"unknown"');
     expect(observe("-h", doc)).toContain('"docs":"unknown"');
     expect(observe(base, doc)).toContain('"docs":"unknown"');
     const left = commit(doc, other), right = commit(other, doc);
     git("checkout", "--detach", "-q", left);
     expect(observe(right, left)).toContain('"docs":"unknown"');
+    const offline = (tree: string) => {
+      const identity = { base: initial, seedBase: initial, head: doc, tree };
+      writeFileSync(event, JSON.stringify({ draft: { ...phase(true), ...identity }, ready: { ...phase(false), ...identity } }));
+      const child = spawnSync("node", [script, "--replay", event], { cwd, encoding: "utf8", env: { PATH: process.env.PATH } });
+      expect(child.status).toBe(0);
+      return JSON.parse(child.stdout);
+    };
+    expect(offline(tree)).toMatchObject({ docs: "candidate", phase: "candidate", overlap: "yes" });
+    expect(offline(head)).toMatchObject({ docs: "unknown", phase: "unknown", overlap: "unknown" });
+    writeFileSync(event, "{");
+    const broken = spawnSync("node", [script], { cwd, encoding: "utf8", env: {
+      PATH: process.env.PATH, GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: cwd, GITHUB_OUTPUT: output,
+    } });
+    expect(broken.status).toBe(0);
+    expect(broken.stdout.trim()).toBe("CI scope summary unavailable");
+    expect(broken.stderr).toBe("");
+    expect(readFileSync(output, "utf8")).toBe("gate");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
