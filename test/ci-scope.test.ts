@@ -186,3 +186,83 @@ test("local PR summary binds the checkout and unique merge base and never writes
     rmSync(cwd, { recursive: true, force: true });
   }
 }, 20_000);
+
+// #1838: one case per guard that no earlier test pinned. Each was proved by removing the guard and watching its case fail.
+function scratch(body: (ctx: { cwd: string; git: (...args: string[]) => string; observe: (base: string, head: string, dir?: string) => { files: number; docs: string } }) => void) {
+  const cwd = mkdtempSync(join(tmpdir(), "scope-guard-"));
+  try {
+    gitProject(cwd);
+    const git = (...args: string[]) => {
+      const result = hubGitSync(["-C", cwd, "-c", "user.name=fixture", "-c", "user.email=fixture@localhost", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
+      if (result.status !== 0) throw Error(String(result.stderr));
+      return result.stdout.trim();
+    };
+    const observe = (base: string, head: string, dir = cwd) => {
+      const event = join(cwd, ".event"), summary = join(cwd, ".summary");
+      writeFileSync(event, JSON.stringify({ action: "opened", pull_request: { draft: true, base: { sha: base }, head: { sha: head } } }));
+      writeFileSync(summary, "");
+      const child = spawnSync("node", [script], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary } });
+      expect(child.status).toBe(0);
+      return JSON.parse(readFileSync(summary, "utf8"));
+    };
+    body({ cwd, git, observe });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+test("a move into the audited document is read without rename detection: both sides, never a candidate", () => scratch(({ cwd, git, observe }) => {
+  mkdirSync(join(cwd, "docs/plans"), { recursive: true });
+  writeFileSync(join(cwd, "docs/plans/other.md"), Array.from({ length: 40 }, (_, i) => "line " + i).join("\n") + "\n");
+  git("add", "docs/plans/other.md");
+  git("commit", "-qm", "other");
+  const before = git("rev-parse", "HEAD");
+  git("mv", "docs/plans/other.md", plan);
+  git("commit", "-qm", "move");
+  // With rename detection git prints one three-field record and the document reads unknown (0 files); without it the deletion and the addition are both seen.
+  expect(observe(before, git("rev-parse", "HEAD"))).toMatchObject({ files: 2, docs: "unsafe-change" });
+}), 20_000);
+
+test("a shallow checkout never gives a candidate even when both commits are present", () => scratch(({ cwd, git, observe }) => {
+  const initial = git("rev-parse", "HEAD");
+  mkdirSync(join(cwd, "docs/plans"), { recursive: true });
+  writeFileSync(join(cwd, plan), "fixture");
+  git("add", plan);
+  git("commit", "-qm", "plan");
+  const doc = git("rev-parse", "HEAD"), shallow = cwd + "-shallow";
+  try {
+    git("clone", "-q", "--depth", "2", "file://" + cwd, shallow);
+    expect(hubGitSync(["-C", shallow, "rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).stdout.trim()).toBe("true");
+    expect(observe(initial, doc)).toMatchObject({ files: 1, docs: "candidate" });
+    expect(observe(initial, doc, shallow)).toMatchObject({ files: 0, docs: "unknown" });
+  } finally {
+    rmSync(shallow, { recursive: true, force: true });
+  }
+}), 20_000);
+
+test("a history with two merge bases is refused although either base alone gives a candidate", () => scratch(({ cwd, git, observe }) => {
+  const initial = git("rev-parse", "HEAD"), emptyTree = git("rev-parse", initial + "^{tree}");
+  mkdirSync(join(cwd, "docs/plans"), { recursive: true });
+  writeFileSync(join(cwd, plan), "one");
+  git("add", plan);
+  git("commit", "-qm", "plan");
+  const doc = git("rev-parse", "HEAD"), docTree = git("rev-parse", "HEAD^{tree}");
+  const other = git("commit-tree", emptyTree, "-p", initial, "-m", "other");
+  writeFileSync(join(cwd, plan), "two");
+  git("add", plan);
+  const changed = git("write-tree");
+  // Criss-cross: each merge has both commits as parents, so doc and other are both best common ancestors.
+  const head = git("commit-tree", changed, "-p", doc, "-p", other, "-m", "head"), base = git("commit-tree", docTree, "-p", other, "-p", doc, "-m", "base");
+  expect(git("merge-base", "--all", base, head).split("\n").sort()).toEqual([doc, other].sort());
+  git("checkout", "--detach", "-q", head);
+  expect(observe(base, head)).toMatchObject({ files: 0, docs: "unknown" });
+}), 20_000);
+
+test("a record set over the size limit is unknown even when every record is valid and mapped", () => {
+  const retained = ["package", "docs", "guards"], paths = Array.from({ length: 4000 }, (_, i) => `docs/plans/${String(i).padStart(4, "0")}-${"x".repeat(250)}.md`);
+  const consumers = new Map(paths.map(path => [path, retained]));
+  const entries = paths.map(modify).join("");
+  expect(entries.length).toBeGreaterThan(1024 * 1024);
+  expect(classifyDiff(paths.slice(0, 10).map(modify).join(""), consumers)).toEqual({ files: 10, docs: "candidate" });
+  expect(classifyDiff(entries, consumers)).toEqual({ files: 0, docs: "unknown" });
+});
