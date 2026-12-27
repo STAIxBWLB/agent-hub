@@ -2,6 +2,7 @@ import { shellQuote } from "../../primitives.ts";
 import { taskClaimIdentity } from "../board-types.ts";
 import { conductorPeer, peerId } from "../conductor-peer.ts";
 import type { Sock } from "../daemon.ts";
+import { USER } from "../envelope.ts";
 import { instructedExecution, type InstructedExecution, type InstructedTaskOperation } from "../instructed-exact.ts";
 import { AssignmentUndeliveredError, EscalationAccountingError } from "../tasks.ts";
 import { appendInstructedLabel, canCancelInstructed } from "./instructed-task-change.ts";
@@ -21,19 +22,19 @@ export function taskInstructionOrigin(scope: DaemonScope) {
 /** A delegated task runs directly as the verified peer. It never enters the console child. */
 export async function executeInstructedTask(
   scope: DaemonScope, sock: Sock, peer: string, operation: InstructedTaskOperation, origin: ReturnType<typeof taskInstructionOrigin>,
-  receipt: string, guarded: () => void, receiptRefusal: string, typedExact: boolean,
+  receipt: string, guarded: () => void, receiptRefusal: string, singleUse: boolean,
 ) {
-  if (!typedExact && operation.op !== "assign") return;
+  if (!singleUse && operation.op !== "assign") return;
   const conductor = conductorPeer(scope.config.roles);
   // The verified person's existing assignment path uses the installed CLI in other sessions.
   if ((operation.op === "assign" || operation.op === "unassign") && conductor === origin.conductor && peer !== conductor) return;
   if (operation.op === "claim_verdict" && !origin.conductor && !conductor) return;
-  if (!typedExact && operation.op === "assign" && operation.role === "planner")
+  if (!singleUse && operation.op === "assign" && operation.role === "planner")
     throw new TaskInstructionRefusal("type an exact task assign command to name a planner");
-  // A confirmed exact command is single-use even in intent mode. Retire it before
+  // Exact commands and delegated review verdicts require an unused receipt. Retire it before
   // checking the target so a rejected decision cannot be retried against different work.
   const receipts = scope.instructionReceipts;
-  if (!(typedExact ? receipts.consumeExact(receipt, Date.now()) : receipts.consumeIntent(receipt, Date.now())))
+  if (!(singleUse ? receipts.consumeExact(receipt, Date.now()) : receipts.consumeIntent(receipt, Date.now())))
     return { ok: false, error: receiptRefusal };
   try {
     const output = await dispatch(scope, sock, peer, operation, origin, receipt, () => {
@@ -82,6 +83,9 @@ async function dispatch(
     if (!row || row.signals.includes("pii") || row.signals.includes("pii_path") || scope.tasks.isPii(row)
       || claim && (row.owner === peer || claim.slot > (row.plan?.claims?.length ?? 0))) throw changed();
     if ((operation.op === "cancel" || operation.op === "label") && (!row.owner || row.owner === peer || scope.bus.storageError)) throw changed();
+    if (operation.op === "review" && (row.state !== "in_review" || row.reviewer !== USER || !row.owner || row.owner === peer
+      || row.owner === USER || !operation.head || row.refs.commit !== operation.head || scope.bus.storageError))
+      throw new TaskInstructionRefusal("review requires another peer's task assigned to the person for review at its filed commit. Check ahub task show " + taskId);
     if (operation.op === "cancel" && !canCancelInstructed(scope, row, peer))
       throw new TaskInstructionRefusal("cancellation requires unheld work without execution evidence or a PR. Check ahub task show " + taskId + " and ahub budget");
     if (operation.op === "label" && (row.state !== "approved" || !scope.config.research.enabled))
@@ -90,7 +94,7 @@ async function dispatch(
   };
   const task = read(), revision = task.history.length, identity = claim && taskClaimIdentity(task, claim.slot);
   if ("expected" in operation && operation.expected !== undefined && operation.expected !== revision) throw changed();
-  const command = claim ? "task claim" : "task " + operation.op;
+  const command = operation.op === "review" ? "review" : claim ? "task claim" : "task " + operation.op;
   let admitted: () => void;
   try { admitted = scope.admitOperational(sock, command, receipt); }
   catch { throw new TaskInstructionRefusal("conductor authority or the audit log is unavailable. Check hub status and type a fresh instruction"); }
@@ -107,6 +111,10 @@ async function dispatch(
   };
   try {
     return await instructedExecution.run(binding, async () => {
+      if (operation.op === "review") {
+        await scope.tasks.review(peer, taskId, operation.verdict, undefined, undefined, operation.head);
+        return `task #${taskId}: ${operation.verdict} at ${operation.head} by ${peer} (instructed)`;
+      }
       if (operation.op === "claim_verdict") {
         const { slot, verdict } = operation;
         scope.tasks.recordClaimVerdict(peer, taskId, { slot, verdict });

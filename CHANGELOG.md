@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- In intent mode, the configured conductor can record your review of another peer's task at the full commit you name. The task history identifies the conductor. A changed or unreadable PR head blocks the verdict (#2252).
+
 ## 0.74.0
 
 - Release N-1 for 0.74.x is published 0.73.0. 0.74.x declares agent-mem `>=0.70.0 <1.0.0`; 0.73.0 declares `>=0.68.2 <1.0.0`. Both declare agent-review `>=0.37.0 <1.0.0` and use protocol 17 with descriptor floor 16. The board schema, configuration keys and MCP tool names are unchanged, and no file or memory format floor moves. `ahub status` and its JSON gain `memorySettlement`, which 0.73.0 does not report. After a rollback, 0.73.0 settles task memory before the approval reply again, and its placement sync can hold up requests while it waits for local locks. An agent-mem older than 0.70.0 on the same memory home still evicts captures while the home `settings.json` is refused. See the [upgrade notes](docs/quickstart.md#upgrading-to-0740) (Refs #2627).

@@ -11,10 +11,10 @@ export function taskChangeScreenRefusal(taskId: number | undefined): string {
   return "cancellation text did not clear privacy screening. Check ahub task show " + taskId + " and type a fresh instruction";
 }
 
-export function retireRefusedNativeOperation(scope: DaemonScope, operation: InstructedTaskOperation | undefined, receipt: string, typedExact: boolean): void {
+export function retireRefusedNativeOperation(scope: DaemonScope, operation: InstructedTaskOperation | undefined, receipt: string, singleUse: boolean): void {
   // A rejected change must not become actionable after a hold is lifted or private work changes.
   if (!operation) return;
   const receipts = scope.instructionReceipts;
-  const consumed = typedExact ? receipts.consumeExact(receipt, Date.now()) : receipts.consumeIntent(receipt, Date.now());
+  const consumed = singleUse ? receipts.consumeExact(receipt, Date.now()) : receipts.consumeIntent(receipt, Date.now());
   if (consumed) receipts.finishExact(receipt);
 }
