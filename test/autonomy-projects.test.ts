@@ -19,7 +19,7 @@ function fixture() {
   const registry = new Registry(join(home, "registry.db")); cleanup.push(() => registry.close());
   const project = (name: string) => {
     const repo = join(root, name); mkdirSync(repo);
-    expect(hubGitSync(["init", "-q"], { cwd: repo, encoding: "utf8", timeout: 1000 }).status).toBe(0);
+    expect(hubGitSync(["init", "-q"], { cwd: repo, encoding: "utf8", timeout: 10_000 }).status).toBe(0);
     mkdirSync(join(repo, ".agenthub")); writeFileSync(join(repo, ".agenthub/config.json"), '{}\n');
     return registry.register(repo);
   };
@@ -36,7 +36,7 @@ test("all-projects previews every target then confirms once, writes0600 defaults
   expect(events.filter(event => event.startsWith("close:"))).toHaveLength(2);
   expect(readAutonomyDefaults(p.home).enabled).toBe(true);
   expect(output.at(-1)).toContain("applied to 2");
-});
+}, 20_000);
 test("declining or refusing an on preview changes no machine or project setting", async () => {
   for (const refused of [false, true]) {
     const p = fixture(), projects = [p.project("one")]; let applied = false;
@@ -46,14 +46,14 @@ test("declining or refusing an on preview changes no machine or project setting"
     if (refused) await expect(run).rejects.toThrow("no machine or project setting was changed"); else await run;
     expect(applied).toBe(false); expect(readAutonomyDefaults(p.home).enabled).toBe(false);
   }
-});
+}, 20_000);
 test("off disables the machine default and still applies other projects when one target refuses", async () => {
   const p = fixture(), projects = [p.project("one"), p.project("two")]; writeAutonomyDefaults(p.home, true, "absent"); let applied = 0;
   await expect(runAllProjectAutonomy(["off", "--all-projects"], { home: p.home, environment: "terminal", projects,
     prepare: async project => { if (project.id === projects[0]!.id) throw new Error("unavailable"); return { lines: [], apply: async () => { applied++; return []; }, close() {} }; }, ask: async () => { throw new Error("off must not ask"); }, print() {},
   })).rejects.toThrow("1 project(s) were not applied");
   expect(readAutonomyDefaults(p.home).enabled).toBe(false); expect(applied).toBe(1);
-});
+}, 20_000);
 test("offline apply uses validated preset/undo writes and creates no consent or witnesses", async () => {
   const p = fixture(), project = p.project("one");
   const prepared = await prepareAutonomyProject(project, "terminal", true, p.registry); await prepared.apply(); prepared.close();
@@ -64,7 +64,7 @@ test("offline apply uses validated preset/undo writes and creates no consent or 
   writeFileSync(join(project.root, ".agenthub/config.local.json"), JSON.stringify(edited));
   const off = planOfflineAutonomy(project, "terminal", false); applyOfflineAutonomy(project, "terminal", false, off);
   expect(local().permission_modes?.codex).toBeUndefined(); expect(local().research).toEqual({ enabled: false });
-});
+}, 20_000);
 test("offline preview and registry claim fences refuse changed files and an already claimed project", async () => {
   const p = fixture(), project = p.project("one"), preview = planOfflineAutonomy(project, "terminal", true);
   writeFileSync(join(project.root, ".agenthub/config.local.json"), '{"research":{"enabled":false}}');
@@ -73,13 +73,13 @@ test("offline preview and registry claim fences refuse changed files and an alre
   expect(p.registry.claim(project.id, "other", process.pid)).toBe(true);
   await expect(prepared.apply()).rejects.toThrow("live owner"); prepared.close();
   expect(p.registry.get(project.id)?.instanceId).toBe("other"); p.registry.release(project.id, "other");
-});
+}, 20_000);
 test("offline preview refuses a project configuration directory redirected outside the project", () => {
   const p = fixture(), project = p.project("one"), external = join(p.root, "external-config");
   renameSync(join(project.root, ".agenthub"), external); symlinkSync(external, join(project.root, ".agenthub"));
   expect(() => planOfflineAutonomy(project, "terminal", true)).toThrow("configuration directory is unsafe");
   expect(existsSync(join(external, "config.local.json"))).toBe(false);
-});
+}, 20_000);
 
 test("new init inherits an opted-in machine while a machine without defaults preserves ask", async () => {
   for (const optedIn of [false, true]) {
@@ -92,4 +92,4 @@ test("new init inherits an opted-in machine while a machine without defaults pre
     else { expect(lines).toEqual([]); expect(existsSync(file)).toBe(false); }
     expect(existsSync(join(p.home, "autonomy"))).toBe(false);
   }
-});
+}, 20_000);

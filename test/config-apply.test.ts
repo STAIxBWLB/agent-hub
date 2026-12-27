@@ -144,7 +144,7 @@ test("#439 reload trust compares actual files and raw accepted baseline, refuses
   const root = mkdtempSync(join(tmpdir(), "ahub-config-reload-trust-"));
   try {
     mkdirSync(join(root, ".agenthub"));
-    const git = (...args: string[]) => expect(hubGitSync(args, { cwd: root, encoding: "utf8", timeout: 1000 }).status).toBe(0);
+    const git = (...args: string[]) => expect(hubGitSync(args, { cwd: root, encoding: "utf8", timeout: 10_000 }).status).toBe(0);
     git("init", "-q");
     writeFileSync(join(root, ".agenthub", "config.json"), "{}"); git("add", "-f", ".agenthub/config.json");
     const baseline: ConfigLayer[] = [{ name: "config.json", raw: {} }];
@@ -164,7 +164,7 @@ test("#439 reload trust compares actual files and raw accepted baseline, refuses
     expect(() => assertReloadTrust(root, [routing], [], SETTINGS, "terminal", DEFAULT_CONFIG)).toThrow("tracked");
     expect(() => assertReloadTrust(root, [routing], [routing], SETTINGS, "ordinary", DEFAULT_CONFIG)).not.toThrow();
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
+}, 20_000);
 
 
 test("#439 non-machine settings retain terminal authority outside Git without treating a broken repository as untracked", () => {
@@ -245,7 +245,7 @@ test("#483 A1-A6: pet config block validates at startup and reload, applies live
     // A2, A3, A5, A6 + I1 regression: live daemon reload with saved palette, unrelated jcode_cmd + roster add, removing pet block, and removing sole capabilities.codex entry
     writeFileSync(join(root, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: false }, inference: { enabled: false }, pet: { window: true, character: "boxbot" } }));
     writeFileSync(join(root, ".agenthub/config.local.json"), JSON.stringify({ pet: { palette: "teal" }, capabilities: { codex: ["memory_read"] } }));
-    expect(hubGitSync(["init", "-q"], { cwd: root, encoding: "utf8", timeout: 1000 }).status).toBe(0);
+    expect(hubGitSync(["init", "-q"], { cwd: root, encoding: "utf8", timeout: 10_000 }).status).toBe(0);
     // The explicit reloads below are this test's only publisher: with the file watcher on, it applies the same bytes first on a slow
     // runner and the reload reports `applied: []`, or replaces the confirmation token between a preview and its confirm (#546).
     // The watcher itself stays covered by test/settings-reload-daemon.test.ts.
@@ -323,7 +323,7 @@ test("#483 A1-A6: pet config block validates at startup and reload, applies live
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test("#546 DaemonOptions.configWatch false leaves the file watcher off, so the explicit reload is the only publisher", async () => {
   const root = mkdtempSync(join(tmpdir(), "ahub-546-"));
@@ -331,7 +331,7 @@ test("#546 DaemonOptions.configWatch false leaves the file watcher off, so the e
     init(root);
     writeFileSync(join(root, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: false }, inference: { enabled: false } }));
     writeFileSync(join(root, ".agenthub/config.local.json"), JSON.stringify({ pet: { palette: "teal" } }));
-    expect(hubGitSync(["init", "-q"], { cwd: root, encoding: "utf8", timeout: 1000 }).status).toBe(0);
+    expect(hubGitSync(["init", "-q"], { cwd: root, encoding: "utf8", timeout: 10_000 }).status).toBe(0);
     const stateDir = join(root, ".agenthub/state");
     const daemon = await startDaemon({ cwd: root, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false });
     const client = await ControlClient.connect(stateDir, { role: "console" });

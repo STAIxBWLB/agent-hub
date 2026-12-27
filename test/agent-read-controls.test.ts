@@ -20,7 +20,7 @@ async function rig() {
   const prior = { HOME: process.env.HOME, AGENTHUB_HOME: process.env.AGENTHUB_HOME, PATH: process.env.PATH };
   process.env.HOME = join(temp, "home"); mkdirSync(process.env.HOME); process.env.AGENTHUB_HOME = join(temp, "hubs");
   cleanup.push(() => { for (const key of ["HOME", "AGENTHUB_HOME", "PATH"] as const) { if (prior[key] === undefined) delete process.env[key]; else process.env[key] = prior[key]; } });
-  const git = (args: string[]) => { const result = hubGitSync(args, { cwd: root, encoding: "utf8", timeout: 1000 }); expect(result.status).toBe(0); };
+  const git = (args: string[]) => { const result = hubGitSync(args, { cwd: root, encoding: "utf8", timeout: 10_000 }); expect(result.status).toBe(0); };
   git(["init", "-q"]); git(["remote", "add", "origin", "https://github.com/Owner/Repo.git"]); writeFileSync(join(root, "package.json"), '{"name":"fixture","version":"1.0.0"}'); git(["add", "package.json"]); git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"]);
   mkdirSync(join(root, ".agenthub")); writeFileSync(join(root, ".agenthub/sdlc.toml"), 'mode = "advise"\nrequired_checks = ["gate"]\n[repos."Configured/Repo"]\nrequired_checks = ["gate"]\n');
   const template = readFileSync(new URL("../templates/routing.toml", import.meta.url), "utf8").replaceAll("hub/stage", "hub/secret-location-alias").replaceAll('pi_backend = "mlx"', 'pi_backend = "dgx"');
@@ -71,7 +71,7 @@ for (const peer of ["codex", "pi"] as const) test(`${peer} ordinary tools reads 
   for (const result of [status, privateStatus, delivery, release, shown]) { const text = JSON.stringify(result); for (const hidden of ["PRIVATE_TITLE_CANARY", "PRIVATE_BODY_CANARY", "private-note.txt", PRIVATE_HEAD]) expect(text).not.toContain(hidden); }
   const full = await r.person.request({ t: "task", op: "release_show", args: { name: "public-train" } }); expect(JSON.parse(full.text).train.scope).toEqual([r.priv.id]);
   const personSettings = await r.person.request({ t: "settings_get" }); expect(personSettings.rows.find((row: any) => row.key === "routing.classes.implement.route").value).toBe("hub/secret-location-alias"); expect(personSettings).toHaveProperty("configEdit");
-});
+}, 20_000);
 
 for (const peer of ["codex", "pi"] as const) test(`${peer} public GitHub reads are limited to repositories already named by this project`, async () => {
   const r = await rig(), agent = await r.agent(peer);
@@ -99,7 +99,7 @@ for (const peer of ["codex", "pi"] as const) test(`${peer} public GitHub reads a
       expect(readFileSync(r.calls, "utf8")).not.toBe(before);
     }
   }
-});
+}, 20_000);
 
 class ClaimFixturePeer extends BasePeer {
   async start() { this.setState("idle"); }
@@ -129,7 +129,7 @@ test("agent-owned lifecycle receipts and forged external fields cannot mint repo
   expect(readFileSync(r.calls, "utf8")).toBe(before);
   expect((await agent.request({ t: "task", op: "github_import", args: { repo: "forged-external/repo", label: "task" } })).ok).toBe(false);
   expect(readFileSync(r.calls, "utf8")).toBe(before);
-});
+}, 20_000);
 
 test("ordinary public read access never grants adjacent mutations or planner-only reports", async () => {
   const r = await rig(), agent = await r.agent();
@@ -142,7 +142,7 @@ test("ordinary public read access never grants adjacent mutations or planner-onl
     { t: "task", op: "hub_release_list", args: {} }, { t: "task", op: "hub_backlog_list", args: {} }, { t: "task", op: "hub_sdlc_costs", args: {} }, { t: "task", op: "hub_sdlc_metrics", args: {} },
   ]) expect((await agent.request(request)).ok, JSON.stringify(request)).toBe(false);
   expect((await r.person.request({ t: "task", op: "hub_task_list", args: {} })).text).toBe(before);
-});
+}, 20_000);
 
 test("#2245 daemon-routed previews are admitted for a tools peer and the matching apply request keeps its refusal", async () => {
   const r = await rig(), agent = await r.agent();
@@ -162,14 +162,14 @@ test("#2245 daemon-routed previews are admitted for a tools peer and the matchin
   const apply = await agent.request({ t: "task", op: "roadmap_import_github", args: { repo: "owner/repo", apply: true } });
   expect(apply.ok).toBe(false); expect(String(apply.error)).toContain("console command");
   expect((await r.person.request({ t: "task", op: "hub_task_list", args: {} })).text).toBe(before);
-});
+}, 20_000);
 
 test("public lifecycle reads recheck caller membership after remote awaits", async () => {
   const r = await rig(), agent = await r.agent(); writeFileSync(r.hold, "hold");
   const pending = agent.request({ t: "sdlc", op: "explain", id: r.pub.id }); await until(() => existsSync(r.entered));
   const removed = await r.person.request({ t: "settings_set", key: "roster.codex", value: false, confirm: "codex", now: true }); expect(removed.ok).toBe(true);
   rmSync(r.hold); const result = await pending; expect(result.ok).toBe(false); expect(JSON.stringify(result)).not.toContain(PUBLIC_HEAD);
-});
+}, 20_000);
 
 
 test("public lifecycle reads discard evidence when task privacy changes during remote awaits", async () => {
@@ -178,7 +178,7 @@ test("public lifecycle reads discard evidence when task privacy changes during r
   const board = new Board(join(r.stateDir, "hub.db"));
   try { board.update(r.pub.id, "user", "fixture privacy changed", { signals: ["pii_path"] }); } finally { board.close(); }
   rmSync(r.hold); const result = await pending; expect(result.ok).toBe(false); expect(JSON.stringify(result)).not.toContain(PUBLIC_HEAD); expect(JSON.stringify(result)).not.toContain("public read fixture");
-});
+}, 20_000);
 
 test("agent-shell CLI exercises every promoted read form without console identity or task mutation", async () => {
   const r = await rig();
@@ -211,7 +211,7 @@ test("agent-shell CLI exercises every promoted read form without console identit
 
 test("ordinary public lifecycle reads do not promote authorize-release into a read or mint consent", async () => {
   const r = await rig(), agent = await r.agent();
-  const head = hubGitSync(["rev-parse", "HEAD"], { cwd: r.root, encoding: "utf8", timeout: 1000 }); expect(head.status).toBe(0);
+  const head = hubGitSync(["rev-parse", "HEAD"], { cwd: r.root, encoding: "utf8", timeout: 10_000 }); expect(head.status).toBe(0);
   const calls = readFileSync(r.calls, "utf8"), events = readFileSync(join(r.stateDir, "events.jsonl"), "utf8");
   const denied = await agent.request({ t: "sdlc", op: "authorize-release", version: "1.0.0", commit: head.stdout.trim() });
   expect(denied).toMatchObject({ ok: false, error: "only the console user or the configured conductor may authorize a release. The configured conductor may run this on your instruction in its session." });

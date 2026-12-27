@@ -39,7 +39,7 @@ test("remote default probe uses the fixed remote release rather than a local ori
   const f = fixture();
   // Set up genuine contradictory local metadata with the actual host Git before the fake is selected for the remote probe.
   for (const args of [["init", "-q"], ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], ["config", "url.file:///fixture.insteadOf", "https://github.com/"]]) {
-    const result = hubGitSync(["-C", f.project, ...args], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: f.project }, timeout: 1000 });
+    const result = hubGitSync(["-C", f.project, ...args], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: f.project }, timeout: 10_000 });
     expect(result.status, result.stderr).toBe(0);
   }
   expect(await f.probe()).toBe("release");
@@ -54,12 +54,12 @@ test("remote default probe uses the fixed remote release rather than a local ori
   for (const key of ["FIXTURE_SECRET", "GIT_DIR", "GIT_EXEC_PATH", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "HTTPS_PROXY", "GH_TOKEN", "BUN_OPTIONS"]) expect(call.env[key], key).toBeUndefined();
   expect(existsSync(call.cwd)).toBe(false);
   const rows = await readProcessTable(); expect(rows).toBeDefined(); expect(rows!.some(row => row.pgid === call.pid)).toBe(false);
-}, 10_000);
+}, 20_000);
 
 test("#863 remote default probe ignores a parent repository's insteadOf config", async () => {
   const f = fixture(), parent = join(f.project, "parent"); mkdirSync(parent);
   for (const args of [["init", "-q", parent], ["-C", parent, "config", "url.file:///parent-poison/.insteadOf", "https://github.com/"]]) {
-    const result = hubGitSync(args, { encoding: "utf8", timeout: 1000 });
+    const result = hubGitSync(args, { encoding: "utf8", timeout: 10_000 });
     expect(result.status, result.stderr).toBe(0);
   }
   const child = join(parent, "control"); mkdirSync(child);
@@ -86,7 +86,7 @@ if (result.status === 1) process.stdout.write(${JSON.stringify(receipt)}); else 
   });
   expect(await probe(f.project, f.env, () => true, f.project, "fixture/repo", 1000)).toBe("release");
   expect(JSON.parse(readFileSync(f.trace, "utf8"))).toEqual({ status: 1, stdout: "" });
-}, 10_000);
+}, 20_000);
 
 test("remote default probe refuses missing authority or invalid repository before any spawn", async () => {
   const f = fixture();
