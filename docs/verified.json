@@ -185,7 +185,7 @@
       ]
     },
     "docs/dogfood.md": {
-      "verifiedAgainst": "1610aa8f7685bf98c79d94a8deaed5520ddc4bac",
+      "verifiedAgainst": "aeb1333f9f96eaf3028612f9cb12c97987a6cf06",
       "paths": [
         "src/hub/dogfood.ts",
         "src/hub/dogfood-read.ts",
@@ -946,7 +946,7 @@
       ]
     },
     "docs/agent-notes/paths.md": {
-      "verifiedAgainst": "1610aa8f7685bf98c79d94a8deaed5520ddc4bac",
+      "verifiedAgainst": "aeb1333f9f96eaf3028612f9cb12c97987a6cf06",
       "paths": [
         "AGENTS.md",
         "docs/agent-notes/",
