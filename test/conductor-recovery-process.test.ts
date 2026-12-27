@@ -94,7 +94,8 @@ test("conductor CLI detached restart completes through a real target process wit
     // 24 to 25 s, the receipt still at an intermediate step), so the old fixed 10 s and 15 s budgets ended runs that were still progressing. The waits are on the conditions that settle the test: the producer exiting,
     // then a terminal receipt, or the detached runner gone without one (a crashed runner can never finish: that fails at once and names the step). One shared 30 s deadline (body 30 s + post-receipt waits 2 x 6 s + cleanup waits 2 x 3 s + process stops stays under the 60 s test timeout, so the timeout never fires inside a spawnSync, tests.md) is a cleanup
     // bound only, never a guess at restart time: when it passes the producer is killed and the test throws, so the finally block (runner and target cleanup) always runs instead of the test timeout abandoning it.
-    const deadline = Date.now() + 30_000;
+    const startedAt = Date.now();
+    const deadline = startedAt + 30_000;
     const expired = () => Date.now() >= deadline;
     const watchdog = setTimeout(() => producer.kill("SIGTERM"), Math.max(0, deadline - Date.now()));
     let code: number, stdout: string, stderr: string;
@@ -104,9 +105,9 @@ test("conductor CLI detached restart completes through a real target process wit
     const announced = JSON.parse(stdout!); operationId = announced.id; expect(operationId).toMatch(/^[a-f0-9-]{36}$/);
     let receipt: RecoveryOperation | undefined;
     const terminal = () => receipt !== undefined && (receipt.phase === "completed" || receipt.phase === "blocked");
-    // AC1: when each receipt step was first seen, in ms since the producer started. Printed on failure and when the restart passes slowly (#2623).
-    const startedAt = Date.now();
-    const stepTimes: Array<{ step: string; at: number }> = [];
+    // AC1 (#2623): when each row was first seen, in ms since the shared deadline was set (the same clock the deadline uses), so the rows add up to the time it sees.
+    // Printed on failure and when the restart passes slower than SLOW_RESTART_MS.
+    const stepTimes: Array<{ step: string; at: number }> = [{ step: "producer exited", at: Date.now() - startedAt }];
     const timeline = () => stepTimes.map((entry, i) => `${entry.step} +${entry.at}ms (${(stepTimes[i + 1]?.at ?? Date.now() - startedAt) - entry.at}ms)`).join(", ");
     const read = () => {
       receipt = readOperation<RecoveryOperation>(operationId!, home);
@@ -121,9 +122,10 @@ test("conductor CLI detached restart completes through a real target process wit
       read();
       return true;
     };
+    stepTimes.push({ step: "first receipt read", at: Date.now() - startedAt });
     while (!settled() && !expired()) await Bun.sleep(20);
     if (!terminal()) throw new Error(`${expired() ? "detached restart did not settle before the shared deadline" : "detached runner ended before a terminal receipt"}: ${receipt?.phase}/${receipt?.step}; steps: ${timeline()}`);
-    if (Date.now() - startedAt > 10_000) console.warn(`slow detached restart (${Date.now() - startedAt}ms): ${timeline()}`);
+    if (Date.now() - startedAt > SLOW_RESTART_MS) console.warn(`slow detached restart (${Date.now() - startedAt}ms): ${timeline()}`);
     expect({ phase: receipt!.phase, step: receipt!.step, error: receipt!.error }).toEqual({ phase: "completed", step: "completed", error: undefined });
     await sourceRelease;
     expect(receipt!.plan.kind).toBe("restart"); expect(receipt!.targetRoot).toBe(receipt!.sourceRoot);
