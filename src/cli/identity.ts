@@ -193,7 +193,7 @@ const peerPreviewForms: Readonly<Record<string, Readonly<Record<string, PeerPrev
   // init.ts: `--dry-run` never prompts and plans a new or an existing project; the setting flags are the usage's own list.
   init: { "": { valueFlags: ["--profile", "--agents", "--sdlc", "--required-checks", "--coordination", "--spec-review", "--conductor", "--planner", "--reviewer", "--autonomy"],
     displayFlags: ["--dry-run", "--json", "--no-jcode-home", "--shadow", "--release-guard", "--memory", "--no-memory", "--research", "--no-research",
-      "--snapshots", "--no-snapshots", "--pi", "--no-pi", "--specs", "--no-specs", "--track-config", "--no-track-config"], required: ["--dry-run"] } },
+      "--snapshots", "--no-snapshots", "--pi", "--no-pi", "--specs", "--no-specs", "--alean", "--no-alean", "--arev", "--no-arev", "--track-config", "--no-track-config"], required: ["--dry-run"] } },
   // settings.ts sends only settings_preview; the daemon checks the key's class and previews the same lines a set would print.
   // `--json` is not in that subcommand's own flags (settings.ts allowed.set), so it is not accepted here either.
   settings: {

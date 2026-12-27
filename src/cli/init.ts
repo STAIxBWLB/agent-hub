@@ -14,7 +14,8 @@ import { realPath } from "../hub/project.ts";
 import { hubGitArgv, hubGitEnv, hubGitSync } from "../hub/git.ts";
 import { KIMI_MCP_FILE } from "./kimi-mcp.ts";
 import { AGY_PLUGIN_FILES } from "./agy-mcp.ts";
-import { DEFAULT_CONFIG, loadConfig } from "../hub/config.ts";
+import { DEFAULT_CONFIG, loadConfig, parseToolGuidance } from "../hub/config.ts";
+import { GUIDE_TOOLS } from "../hub/config-apply.ts";
 import { ALL_MACHINE_LOCAL, configRefusal, configRepositoryPresent } from "../hub/config-trust.ts";
 import { requiredChecksFor } from "../hub/sdlc-merge.ts";
 import { githubOriginRepository } from "../hub/task-repository.ts";
@@ -210,28 +211,53 @@ function releaseBlock(existing: string): string {
   if (start >= 0 || existing.includes(RELEASE_END)) throw new Error("release guard instruction markers are incomplete");
   return `${existing.trimEnd()}\n\n${block}\n`;
 }
-const SPECS_BEGIN = "<!-- AGENT_HUB_SPECS:BEGIN (managed by `ahub init`, edits inside are overwritten; `ahub init --no-specs` removes it) -->";
-const SPECS_END = "<!-- AGENT_HUB_SPECS:END -->";
+/** Check the original ranges before refreshing any block can hide a nested or half-present tool marker. */
+function checkToolMarkers(text: string) {
+  if (!GUIDE_TOOLS.some(tool => text.includes(`<!-- AGENT_HUB_${tool.toUpperCase()}:`))) return;
+  const seen = new Set<string>();
+  let open: string | undefined;
+  const refuse = (name: string) => { throw new Error(`invalid or overlapping ${name} markers in AGENTS.md, nothing was written. Repair the markers and run ahub init again.`); };
+  for (const match of text.matchAll(/<!-- (AGENT_HUB(?:_SPECS|_RELEASE_GUARD|_ALEAN|_AREV)?):(BEGIN|END)/g)) {
+    const name = match[1]!;
+    if (match[2] === "BEGIN") {
+      if (open || seen.has(name)) refuse(name);
+      open = name;
+      seen.add(name);
+    } else {
+      if (open !== name || !text.startsWith(`<!-- ${name}:END -->`, match.index)) refuse(name);
+      open = undefined;
+    }
+  }
+  if (open) refuse(open);
+}
 /**
  * #1064 T3: the design-specs instruction block, placed the way the release guard's is. On: insert it (at the end of the file) or replace it in place. Off: drop it and the blank
  * lines around it, and nothing else. Text outside the markers is never touched, and incomplete markers are refused (nothing is guessed about where a half block ends).
  */
 // used-by: test/repository-specs-block.test.ts
 export function specsBlock(existing: string, enabled: boolean): string {
-  const start = existing.indexOf("<!-- AGENT_HUB_SPECS:BEGIN"), end = existing.indexOf(SPECS_END, Math.max(start, 0));
-  if (start >= 0 !== end > start || start < 0 && existing.includes(SPECS_END)) throw new Error("the AGENT_HUB_SPECS markers in AGENTS.md are incomplete; fix or remove the half block in your editor, then run ahub init again; nothing was written");
+  return toolBlock(existing, "specs", enabled);
+}
+function toolBlock(existing: string, tool: typeof GUIDE_TOOLS[number] | "specs", enabled: boolean): string {
+  const name = `AGENT_HUB_${tool.toUpperCase()}`, closing = `<!-- ${name}:END -->`;
+  const start = existing.indexOf(`<!-- ${name}:BEGIN`), end = existing.indexOf(closing, Math.max(start, 0));
+  if (start >= 0 !== end > start || start < 0 && existing.includes(closing)) throw new Error(`the ${name} markers in AGENTS.md are incomplete; fix or remove the half block in your editor, then run ahub init again; nothing was written`);
   if (!enabled) {
     if (start < 0) return existing;
     // Take out the block, the line break that ends its closing marker and one separating blank line, and nothing else: whitespace belonging to the text around it
     // (an indented code block right after the block, trailing spaces, the end of the file) is left byte for byte. With nothing before the block, the blank lines after it go instead.
-    let before = existing.slice(0, start), after = existing.slice(end + SPECS_END.length);
+    let before = existing.slice(0, start), after = existing.slice(end + closing.length);
+    // A guide appended to an unterminated line also has no final LF. Both separating LFs belong to it.
+    if (tool !== "specs" && !after && before.endsWith("\n\n")) return before.replace(/\n\n$/, "");
     if (before === "") after = after.replace(/^(?:[ \t]*\r?\n)+/, "");
     else { after = after.replace(/^\r?\n/, ""); if (/\r?\n\r?\n$/.test(before)) before = before.replace(/\r?\n$/, ""); }
     const rest = before + after;
     return rest.trim() === "" ? "" : rest;
   }
-  const block = `${SPECS_BEGIN}\n${readFileSync(join(TEMPLATES, "specs.block.md"), "utf8").trim()}\n${SPECS_END}`;
-  if (start >= 0) return existing.slice(0, start) + block + existing.slice(end + SPECS_END.length);
+  const opening = `<!-- ${name}:BEGIN (managed by \`ahub init\`, edits inside are overwritten; \`ahub init --no-${tool}\` removes it) -->`;
+  const block = `${opening}\n${readFileSync(join(TEMPLATES, `${tool}.block.md`), "utf8").trim()}\n${closing}`;
+  if (start >= 0) return existing.slice(0, start) + block + existing.slice(end + closing.length);
+  if (tool !== "specs") return existing.endsWith("\n") ? `${existing}\n${block}\n` : `${existing}\n\n${block}`;
   return `${existing.trimEnd()}${existing.trim() ? "\n\n" : ""}${block}\n`;
 }
 /** Whether the specs feature is on for what init is about to leave behind: the flag when given, else the project's own layers (config.local.json over config.json), else the shipped default (on). */
@@ -305,6 +331,7 @@ function selection(cwd: string, requested: string | undefined): { profile?: Prof
 function changes(cwd: string, requestedName?: string, shadow = false, releaseGuard = false, settings?: InitSettingsRequest): { writes: PlannedWrite[]; settingRows: InitSettingRow[]; roles?: Record<string, string[]> } {
   const { profile: requested, pack } = selection(cwd, requestedName);
   const originalAgents = existsSync(join(cwd, "AGENTS.md")) ? readFileSync(join(cwd, "AGENTS.md"), "utf8") : "";
+  checkToolMarkers(originalAgents);
   const guarded = releaseGuard || originalAgents.includes("<!-- AGENT_HUB_RELEASE_GUARD:BEGIN");
   const hooks = guarded ? releaseHookPlan(cwd) : [];
   const repository = shadow ? repoOf(cwd) : undefined;
@@ -320,12 +347,14 @@ function changes(cwd: string, requestedName?: string, shadow = false, releaseGua
   const configPath = join(cwd, ".agenthub", "config.json");
   const existingProfile = existsSync(configPath) ? profileName(JSON.parse(readFileSync(configPath, "utf8")).profile) : undefined;
   let overrides: unknown, activeProfile = existingProfile;
+  let tools = DEFAULT_CONFIG.tools;
   for (const name of ["config.json", "config.local.json"]) {
     const path = join(cwd, ".agenthub", name);
     if (existsSync(path)) {
       let layer: Record<string, unknown>;
       try { layer = JSON.parse(readFileSync(path, "utf8")); } catch { throw new Error(`.agenthub/${name} is not valid JSON; fix it in your editor, then run ahub init again; nothing was written`); }
       if (layer.profile !== undefined) activeProfile = profileName(layer.profile);
+      tools = parseToolGuidance(layer.tools, tools);
       resolveProfile(activeProfile, layer.profile_overrides);
       overrides = mergeProfileOverrides(overrides, layer.profile_overrides);
     }
@@ -362,12 +391,16 @@ function changes(cwd: string, requestedName?: string, shadow = false, releaseGua
     write(configPath, JSON.stringify({ ...current, profile_overrides: overrides }, null, 2) + "\n", packReason(pack, "add to the project's profile_overrides"));
   }
   const agents = join(cwd, "AGENTS.md");
-  const existing = existsSync(agents) ? readFileSync(agents, "utf8") : "";
+  const existing = originalAgents;
   // #1399: one source for the block. A shipped profile's `agents` is only its addition, appended to the template; a project's own `profile_overrides.agents` still replaces the whole block.
   const shipped = readFileSync(join(TEMPLATES, "AGENTS.block.md"), "utf8");
   const template = rolesTracked(cwd, existing, settings) ? shipped : shipped.replace(ROLES_TRACKED, ROLES_UNTRACKED);
   const hubBlock = upsertBlock(existing, overrides && Object.hasOwn(overrides as object, "agents") ? profile.agents : profile.agents ? `${template.trim()}\n\n${profile.agents}` : template);
-  const instructions = specsBlock(hubBlock, specsEnabled(cwd, settings)); // #1064 T3: a project that turned specs off keeps no block
+  let instructions = specsBlock(hubBlock, specsEnabled(cwd, settings)); // #1064 T3: a project that turned specs off keeps no block
+  for (const tool of GUIDE_TOOLS) {
+    const asked = settings?.values[`tools.${tool}.enabled`];
+    instructions = toolBlock(instructions, tool, typeof asked === "boolean" ? asked : tools[tool].enabled);
+  }
   write(agents, guarded ? releaseBlock(instructions) : instructions, "refresh hub instructions; preserve surrounding text", existing.includes("<!-- AGENT_HUB:BEGIN") ? "replace" : "insert");
   const claude = join(cwd, "CLAUDE.md");
   const own = lstatSync(claude, { throwIfNoEntry: false });

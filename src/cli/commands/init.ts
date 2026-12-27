@@ -13,6 +13,7 @@ import { actionPolicyInitPreview, actionPolicyPreviewNeeded, autonomyInheritance
 import { discoverInitChecks, withInitChecks } from "../init-required-checks.ts";
 import { INIT_USAGE, parseInitSettings } from "../init-settings.ts";
 import { installedPeers } from "../init-roles.ts";
+import { GUIDE_TOOLS } from "../../hub/config-apply.ts";
 import { promptGate, runInitPrompt, settingLines, shadowOffered, type InitAnswers } from "../init-prompt.ts";
 import { loadPacks } from "../../hub/packs.ts";
 import { provisionJcodeHome, homeNotice, stageJcodeHome } from "../../adapters/definitions/jcode-provision.ts";
@@ -74,7 +75,7 @@ export async function run(context: CommandContext) {
     let result: Awaited<ReturnType<typeof runInitPrompt>>;
     try {
       result = await runInitPrompt({ ask, print: line => console.log(terminalText(line)) },
-        { ...(machine.startAgents ? { machineAgents: machine.startAgents } : {}), machineResearch: initResearchDefault(cwd, initMachine?.researchEnabled), installedPeers: installedPeers(), packs: [...loadPacks(cwd).packs.keys()], discoverChecks: async () => (await discoverInitChecks(cwd)).names, shadowAvailable: shadowOffered(repoOf(cwd)) }, preview);
+        { ...(machine.startAgents ? { machineAgents: machine.startAgents } : {}), machineResearch: initResearchDefault(cwd, initMachine?.researchEnabled), installedPeers: installedPeers(), installedTools: GUIDE_TOOLS.filter(tool => Bun.which(tool)), packs: [...loadPacks(cwd).packs.keys()], discoverChecks: async () => (await discoverInitChecks(cwd)).names, shadowAvailable: shadowOffered(repoOf(cwd)) }, preview);
     }
     finally { rl.close(); }
     if (!result.ok) { if (result.reason === "refused") console.error(errorLines(`init: ${result.message}`, undefined, !!process.stderr.isTTY, asciiMarkers(process.env, process.argv.includes("--ascii"))).join("\n")); else warn(`init: ${result.reason === "interrupted" ? `interrupted: ${result.message}` : result.message}`); process.exitCode = result.reason === "refused" ? 1 : 0; return; }
@@ -86,6 +87,10 @@ export async function run(context: CommandContext) {
     catch (error) { return fail(`${error instanceof Error ? error.message : String(error)}; see ahub help init`); }
   }
   try { request = await withInitChecks(cwd, request); } catch (error) { return fail((error as Error).message); }
+  for (const tool of GUIDE_TOOLS) {
+    if (request.values[`tools.${tool}.enabled`] === true && !Bun.which(tool))
+      warn(`${tool} was not found on this machine. To install it, run asuite install ${tool}.`);
+  }
   // `--autonomy off` skips the machine inheritance on a new project; `inherit` is today's behaviour. Neither changes an existing project.
   const inheritAutonomy = newProject && request.autonomy !== "off";
   if (!newProject && request.autonomy !== undefined) warn("--autonomy applies to a new project only: this project already exists, so its autonomy settings are unchanged");

@@ -64,7 +64,7 @@ const ALL = initQuestions({ shadowAvailable: false }).filter(q => q.id !== "sdlc
 
 test("the questions follow the spec's table, one per setting with its default in brackets, and every settings row is asked (#1065 AC4)", () => {
   const questions = initQuestions({ packs: [], shadowAvailable: true });
-  expect(questions.map(q => q.id)).toEqual(["profile", "start.agents", "roles.conductor", "roles.planner", "roles.reviewer", "track-config", "specs.enabled", "specs.review", "sdlc.mode", "sdlc.required_checks", "coordination", "memory.enabled", "research.enabled", "snapshots.enabled", "pi.enabled", "autonomy", "release-guard", "shadow"]);
+  expect(questions.map(q => q.id)).toEqual(["profile", "start.agents", "roles.conductor", "roles.planner", "roles.reviewer", "track-config", "specs.enabled", "specs.review", "sdlc.mode", "sdlc.required_checks", "coordination", "memory.enabled", "research.enabled", "snapshots.enabled", "pi.enabled", "tools.alean.enabled", "tools.arev.enabled", "autonomy", "release-guard", "shadow"]);
   // every row of the settings table is a question, so a row added later cannot go unasked
   for (const row of INIT_SETTINGS) expect(questions.map(q => q.id), row.id).toContain(row.id);
   const line = (id: string) => questionLine(questions.find(q => q.id === id)!);
@@ -72,6 +72,8 @@ test("the questions follow the spec's table, one per setting with its default in
   expect(line("specs.review")).toBe("Spec review mode (off|report|require) [report]: ");
   expect(line("memory.enabled")).toBe("Shared memory (on|off) [on]: ");
   expect(line("pi.enabled")).toContain("[off]");
+  const tools = initQuestions({ installedTools: ["arev"] }).filter(q => q.id.startsWith("tools."));
+  expect(tools.map(questionLine)).toEqual(["Use alean for code facts (not found) (on|off) [off]: ", "Use arev for review (found) (on|off) [off]: "]);
   expect(line("sdlc.mode")).toBe("SDLC mode (off|advise|enforce) [off]: ");
   expect(line("track-config")).toBe("Commit the shared hub config (config.json, routing.toml, sdlc.toml) to git (on|off) [as .gitignore has it]: "); // #1411: Enter keeps what git says
   expect(line("profile")).toBe("Profile (dev|research|writing|general) [dev]: ");
@@ -93,7 +95,7 @@ test("Enter keeps every default: the request is empty and the plan is shown befo
 });
 
 test("each answer becomes the value the equivalent flag sets, including a repeated default (an explicit choice, as a flag is) (#1065 AC4)", async () => {
-  const s = scripted(["research", "codex,claude", "", "", "", "on", "off", "require", "enforce", "unit", "turn-free", "off", "on", "off", "on", "off", "yes", "y"]);
+  const s = scripted(["research", "codex,claude", "", "", "", "on", "off", "require", "enforce", "unit", "turn-free", "off", "on", "off", "on", "", "", "off", "yes", "y"]);
   const result = await runInitPrompt(s.ports, { shadowAvailable: false, packs: [] }, () => []);
   expect(result.ok).toBe(true);
   if (!result.ok) return;
@@ -102,12 +104,12 @@ test("each answer becomes the value the equivalent flag sets, including a repeat
   expect(result.answers.request.autonomy).toBe("off");
   expect(result.answers.releaseGuard).toBe(true);
   // typing the default is an explicit choice: the key is written, exactly as `--coordination advisory` writes it
-  const again = await runInitPrompt(scripted(["", "", "", "", "", "", "", "", "", "advisory", ...blank(6), "y"]).ports, { shadowAvailable: false }, () => []);
+  const again = await runInitPrompt(scripted(["", "", "", "", "", "", "", "", "", "advisory", ...blank(ALL - 10), "y"]).ports, { shadowAvailable: false }, () => []);
   expect(again.ok && again.answers.request.values).toEqual({ coordination: "advisory" });
 });
 
 test("unknown input asks again and never guesses; three bad answers refuse the prompt and write nothing (#1065 AC4)", async () => {
-  const s = scripted(["dev", "claude", "", "", "", "", "maybe", "on", ...blank(9), "y"]);
+  const s = scripted(["dev", "claude", "", "", "", "", "maybe", "on", ...blank(ALL - 7), "y"]);
   const result = await runInitPrompt(s.ports, { shadowAvailable: false }, () => []);
   expect(result.ok).toBe(true);
   expect(s.printed.join("\n")).toContain("answer on or off; asking again");
@@ -152,14 +154,16 @@ test("the real ahub init under a pty: Enter on every question produces the same 
 
 test("the real ahub init under a pty: answering each question writes the files the equivalent flags write (#1065 AC4)", async () => {
   const p = fixture(), guided = p.repo("guided"), flagged = p.repo("flagged");
-  const answers = ["", "claude", "", "", "", "", "off", "", "advise", "", "turn-free", "off", "on", "", "on", "off", "", "y"];
+  const answers = ["", "claude", "", "", "", "", "off", "", "advise", "", "turn-free", "off", "on", "", "on", "yes", "on", "off", "", "y"];
   const done = await p.session(guided, ["init"], answers);
   expect(done.code, done.text).toBe(0);
-  const flags = ["init", "--agents", "claude", "--no-specs", "--sdlc", "advise", "--coordination", "turn-free", "--no-memory", "--research", "--pi", "--autonomy", "off"];
+  const flags = ["init", "--agents", "claude", "--no-specs", "--sdlc", "advise", "--coordination", "turn-free", "--no-memory", "--research", "--pi", "--alean", "--arev", "--autonomy", "off"];
   expect(p.run(flagged, flags).exitCode).toBe(0);
   expect(tree(guided)).toEqual(tree(flagged));
   expect(readFileSync(join(guided, "AGENTS.md"), "utf8")).toEqual(readFileSync(join(flagged, "AGENTS.md"), "utf8"));
   expect(done.text).toContain("specs.enabled");
+  const plan = done.text.slice(done.text.indexOf("This will be written:"), done.text.indexOf("Write this?"));
+  for (const tool of ["alean", "arev"]) expect(plan).toContain(`tools.${tool}.enabled: (not set) -> true`);
 }, 60_000);
 
 test("the real ahub init under a pty: yes to the release guard and a chosen profile reach the written files, as --release-guard and --profile do (#1065 AC4)", async () => {
@@ -287,7 +291,7 @@ test("each default the prompt shows is the value an init with no flag really lea
   const config = loadConfig(plain), sdlc = loadSdlc(plain);
   const inEffect: Record<string, unknown> = {
     "specs.enabled": config.specs.enabled, "specs.review": config.specs.review, "coordination": config.coordination, "sdlc.mode": sdlc.mode,
-    "memory.enabled": config.memory.enabled, "research.enabled": config.research.enabled, "snapshots.enabled": config.snapshots.enabled, "pi.enabled": config.pi.enabled,
+    "memory.enabled": config.memory.enabled, "research.enabled": config.research.enabled, "snapshots.enabled": config.snapshots.enabled, "pi.enabled": config.pi.enabled, "tools.alean.enabled": config.tools.alean.enabled, "tools.arev.enabled": config.tools.arev.enabled,
   };
   const shown = (id: string) => { const v = inEffect[id]; return typeof v === "boolean" ? (v ? "on" : "off") : String(v); };
   for (const id of Object.keys(inEffect)) {

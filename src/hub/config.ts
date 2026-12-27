@@ -30,7 +30,7 @@ import { roadmapConfig, type RoadmapConfig } from "./roadmap.ts";
 import { mcpAllowNames } from "./instances.ts";
 import { configTracked, stripUntrusted } from "./config-trust.ts";
 import { instructedMode } from "./instructed-exact.ts";
-import { validateOperationalConfig, validatePetConfig } from "./config-apply.ts";
+import { validateOperationalConfig, validatePetConfig, validateToolGuidance, type GUIDE_TOOLS } from "./config-apply.ts";
 import { type MlxOptions } from "../models/mlx.ts";
 import { DEFAULT_NETWORK_ALLOW } from "../local/proxy.ts";
 import { DEFAULT_REVIEW_GATE, DEFAULT_REVIEW_MAX_MINUTES, DEFAULT_REVIEW_UNKNOWN_QUOTA, type ReviewGate, type ReviewUnknownQuota } from "./review-budget.ts";
@@ -103,6 +103,7 @@ export interface HubConfig {
   corpus: { paths: string[] };
   roadmap?: RoadmapConfig;
   specs: SpecsConfig;
+  tools: Record<typeof GUIDE_TOOLS[number], { enabled: boolean }>;
   catalog_roles?: Record<string, string[]>;
   conductor: { feed: "own" | "all" | "off"; approval_wait_s: number };
   /** #1221 T2: what the supervision queue may do. `off` evaluates nothing, `shadow` stores bounded proposals with no inbox row or notice, `advisory` may also show a pending one in the console inbox. Machine-local and off by default. */
@@ -218,6 +219,7 @@ export const DEFAULT_CONFIG: HubConfig = {
   corpus: { paths: [] },
   roadmap: roadmapConfig(undefined),
   specs: { ...DEFAULT_SPECS_CONFIG, roots: [] },
+  tools: { alean: { enabled: false }, arev: { enabled: false } },
   checks: { timeout_s: 600 },
   // Off here like approvals.notify, so tests (whose cwd is this repository) write no objects; a project's config turns it on.
   snapshots: { enabled: false, keep: 20 },
@@ -331,6 +333,14 @@ const questionsConfig = (value: unknown): HubConfig["questions"] => {
   if (raw.wait_ms && typeof raw.wait_ms === "object" && !Array.isArray(raw.wait_ms)) for (const [kind, ms] of Object.entries(raw.wait_ms as Record<string, unknown>)) if (/^[a-z][a-z0-9-]{0,31}$/.test(kind) && typeof ms === "number" && Number.isSafeInteger(ms) && ms >= 1000 && ms <= 600_000) wait[kind] = ms;
   return { ttl_s: ttl, wait_ms: wait };
 };
+/** The shared template omits both opt-ins. A local choice overrides only that tool. */
+export function parseToolGuidance(raw: unknown, prior = DEFAULT_CONFIG.tools): HubConfig["tools"] {
+  if (raw === undefined) return prior;
+  validateToolGuidance(raw, "tools");
+  const layer = raw as Partial<HubConfig["tools"]>;
+  return { alean: { ...prior.alean, ...layer.alean }, arev: { ...prior.arev, ...layer.arev } };
+}
+
 export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routingRetired: readonly string[] = retiredRoutingSettings(cwd), externalDefinitions?: readonly import("../adapters/registry-types.ts").AdapterDefinition[], defaultRoles = DEFAULT_ROLES): HubConfig {
   const captured = layers ?? readInstanceConfigLayers(cwd);
   const defaults = () => routingRetired.length ? { ...DEFAULT_CONFIG, retired: [...routingRetired] } : DEFAULT_CONFIG;
@@ -347,6 +357,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
   const inertModuleRoster = !!instanceConfig.adapter_modules?.length;
   const appliedPermissionSources: NonNullable<HubConfig["permission_default_sources"]> = {};
   let retiredPetWindow = false;
+  let tools = DEFAULT_CONFIG.tools;
   const files = CONFIG_FILES.flatMap((name) => {
     let file: Record<string, any>; // parsed JSON, checked field by field below
     if (!captured.some(layer => layer.name === name)) return [];
@@ -368,6 +379,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     corpusConfig(file.corpus);
     roadmapConfig(file.roadmap);
     if (file.specs !== undefined) parseSpecsConfig(file.specs);
+    tools = parseToolGuidance(file.tools, tools);
     queueBackpressurePolicy(file.tasks?.queue_backpressure);
     validateOperationalConfig(file);
     if (file.upgrade !== undefined) bridgeWindowSettings(file.upgrade);
@@ -512,6 +524,7 @@ export function loadConfig(cwd: string, layers?: readonly ConfigLayer[], routing
     corpus: corpusConfig(file.corpus),
     roadmap: roadmapConfig(file.roadmap),
     specs: parseSpecsConfig(file.specs),
+    tools,
     checks: { ...DEFAULT_CONFIG.checks, ...file.checks, runner: file.checks?.runner === "remote" ? "remote" : file.checks?.runner === "container" ? "container" : undefined,
       ...(file.checks?.remote !== undefined || file.checks?.runner === "remote" ? { remote: remoteRunnerConfig(file.checks?.remote) } : {}) },
     snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: true, ...file.snapshots },

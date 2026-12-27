@@ -337,6 +337,15 @@ peer. Peer ids claimed over the control WS must not be `user` or a hub-managed a
   block of `AGENTS.md` (`ahub init` writes no `CLAUDE.md`: one hides `AGENTS.md` from
   Claude Code); `roles` in `.agenthub/config.json` is the source. Codex `developerInstructions`
   injection is dropped for the same reason as `dynamicTools`.
+- Optional CLI guidance (Refs #2540). The guided `ahub init` prompt asks separately
+  about alean and arev, reports local availability and previews choices before
+  confirmation. The shared keys `tools.alean.enabled` and `tools.arev.enabled`
+  default to false by omission. `--alean` and `--arev` write their own key and
+  manage the `AGENT_HUB_ALEAN` and `AGENT_HUB_AREV` ranges in `AGENTS.md`.
+  `--no-alean` and `--no-arev` remove the corresponding range. A refresh keeps
+  the saved choices and surrounding text. Incomplete ranges refuse the whole
+  plan before writes. Missing binaries are advisory. The switches install no
+  software, register no MCP server and leave task review policy unchanged.
 - PII (amended in M4): a task matching `signals.pii_patterns` is owned by `local` or by
   nobody; its envelopes are `private` (console tail and `hub.log` print a stub), lists show
   `[pii]` to everyone but `local` inside a PII turn; `ahub task show` is the one place
