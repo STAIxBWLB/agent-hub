@@ -16,17 +16,21 @@ if (!["survivor", "leader-exits", "term-slow", "leader-ignores-term"].includes(f
   process.exit(0);
 });
 const logPath = process.env.PROBE_NETWORK_LOG;
-if (qwen && !fault?.startsWith("log-") && fault !== "no-denials") {
-  // Replay the six closed web codes, never address a vendor. Exercise the real preload for IPC and substitutions.
+if (qwen && !fault?.startsWith("log-") && fault !== "no-denials" &&
+    Object.keys(require.cache).some(file => path.basename(file) === "qwen-network.cjs")) {
   const denied = call => {
     try { call(); } catch (error) { if (error.message === "model-free receipt refuses network") return; throw error; }
     throw Error("guard did not refuse");
   };
-  const get = "blocked network attempt: startup-get\n", post = "blocked network attempt: startup-post\n";
-  const replaced = fault === "wrong-post" || fault === "wrong-get";
-  fs.appendFileSync(logPath, post.repeat(replaced || fault === "missing-post" ? 3 : 4));
-  if (fault === "wrong-post") denied(() => require("node:https").request({ hostname: "fixture.invalid", path: "/CANARY", method: "POST", agent: false, headers: {} }, () => {}));
-  if (fault === "wrong-get") fs.appendFileSync(logPath, get);
+  // Public Qwen 0.29.8 inputs. A cancelled signal and an inert agent prevent I/O even if a hook is missing.
+  const catalog = "https://models.dev/api.json";
+  const stats = { hostname: "gb4w8c3ygj-default-sea.rum.aliyuncs.com", path: "/", method: "POST", headers: {},
+    agent: { addRequest() { throw Error("unexpected network access"); } } };
+  const get = url => denied(() => fetch(url, { headers: {}, signal: AbortSignal.abort() }));
+  for (let i = 0; i < (fault === "missing-post" ? 3 : 4); i++) {
+    const request = i === 0 && fault === "wrong-post" ? { ...stats, path: stats.path + "?CANARY" } : stats;
+    denied(() => require("node:https").request(request, () => {}));
+  }
   const tmp = process.env.TMPDIR, dir = path.join(tmp, "qwen-socks"), name = process.pid + ".sock";
   if (fault === "socket-link") fs.symlinkSync(tmp, dir);
   else fs.mkdirSync(dir, { recursive: true });
@@ -45,7 +49,8 @@ if (qwen && !fault?.startsWith("log-") && fault !== "no-denials") {
     : fault === "socket-mixed" ? { path: target, port: 9 } : fault === "socket-string" ? target : { path: target }));
   if (fault !== "missing-socket") probe();
   if (fault === "extra-socket") probe();
-  fs.appendFileSync(logPath, get.repeat(2));
+  get(catalog);
+  get(fault === "wrong-get" ? catalog + "?CANARY" : catalog);
 }
 if (fault === "log-junk") fs.writeFileSync(logPath, "something else\n");
 if (fault === "log-symlink") { const empty = logPath + ".target"; fs.writeFileSync(empty, ""); fs.symlinkSync(empty, logPath); }

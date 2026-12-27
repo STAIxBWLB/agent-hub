@@ -4898,11 +4898,12 @@ complete URL for fetch and the hostname and request path for POST, including
 any query. It writes only closed denial codes. Missing, extra and unknown calls
 fail the check even when the total is seven.
 
-The fixture sets `XDG_RUNTIME_DIR` to its private `TMPDIR` so Qwen chooses a
-fixed socket directory. Its socket candidate must fit Qwen's 103-byte limit.
-Use a short temporary root on the disposable runner. A fallback outside that
-directory fails the proof. The separate Qwen permission check still requires
-an empty network log.
+For `qwen-capabilities`, the producer creates a private run directory under
+`/tmp` on the disposable runner. This keeps the full socket name within
+Qwen's 103-byte limit even when macOS supplies a long temporary directory.
+The fixture sets `XDG_RUNTIME_DIR` to its private `TMPDIR` inside that run.
+A socket outside the expected directory fails the proof. The separate Qwen
+permission check still requires an empty network log.
 
 Every manifest leg appears as pass, fail or not-run with a cause and next step.
 Missing producers are not inferred from configuration or other host tests. Partial
