@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- A passed CI aggregate stays pending while any newer run's shard exists, running or finished, until the newer aggregate row exists, so `ci_completed passed` and merge-ready are no longer sent from an older pass in the gap (Refs #2537). A cancelled or skipped shard never holds, and an unknown order never holds a finished shard (a running shard with an unknown order still holds). WAITING, PENDING and REQUESTED now count as unfinished throughout the CI watcher, through one shared helper; the PR readback keeps its own list because WAITING with a SUCCESS conclusion stays unknown there.
+
 - CI admission reads an in-progress run page again, at most twice with the existing backoff and inside the same deadline and request budget, when GitHub reports a total that differs from the rows it returned, instead of refusing the whole run. A page of 100 rows, or one that stays incomplete, still refuses, and the rows of an incomplete page are never used (Refs #2547).
 - The daily CLI compatibility report lists versions verified on main that still need a patch release. It reports an unknown result when the latest release table is unavailable (Refs #2473).
 - `ahub status` shows the deferred memory settlement queue (pending, failed and unresolved tasks), and the queue never settles a key the store already holds unresolved (Refs #2371).

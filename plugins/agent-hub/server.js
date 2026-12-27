@@ -4777,6 +4777,13 @@ var init_test_integrity = __esm(() => {
   ];
   redFirstSchema = { type: "object", additionalProperties: false, required: ["red", "green"], properties: { red: legSchema("failed"), green: legSchema("passed") } };
 });
+
+// src/hub/ci-check-runs.ts
+var UNFINISHED_CHECK_STATUSES;
+var init_ci_check_runs = __esm(() => {
+  UNFINISHED_CHECK_STATUSES = new Set(["QUEUED", "IN_PROGRESS", "WAITING", "PENDING", "REQUESTED"]);
+});
+
 // src/hub/sdlc-person-step.ts
 var PERSON_STEP_ROUTE = "The configured conductor may run this on your instruction in its session.";
 var init_sdlc_person_step = __esm(() => {
@@ -5123,6 +5130,7 @@ var init_sdlc_branch_ci = __esm(() => {
 // src/hub/sdlc.ts
 var SDLC_STAGES, PLAYBOOK_STAGES, BASES2, STAGE_GATES, GATES, SPEC_STATE_TEXT;
 var init_sdlc = __esm(() => {
+  init_ci_check_runs();
   init_sdlc_person_step();
   init_test_integrity();
   init_plan_conformance();
@@ -5136,6 +5144,7 @@ var init_sdlc = __esm(() => {
   init_child_process();
   init_host_executable();
   init_sdlc_branch_ci();
+  init_ci_check_runs();
   SDLC_STAGES = ["spec", "plan", "implement", "review", "verify", "merge", "release"];
   PLAYBOOK_STAGES = ["intent", "spec", "plan", "build", "test", "review", "merge", "release", "maintain"];
   BASES2 = [...new Set([...SDLC_STAGES, ...PLAYBOOK_STAGES])];
