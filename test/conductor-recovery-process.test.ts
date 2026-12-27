@@ -77,6 +77,11 @@ test("conductor CLI detached restart completes through a real target process wit
     try { expect((await person.request({ t: "kill", instanceId: target.instanceId })).ok).toBe(true); } finally { person.close(); }
     await until(() => processLiveness(target!.pid, target!.signature) === "gone", "owned target process ended", 150);
   };
+  // AC1 (#2623): when each row was first seen, in ms since the shared deadline was set (the same clock the deadline uses), starting with a row at 0 so the durations add up to the elapsed time.
+  // The finally block prints the list when the body did not finish, so every failing run shows it: a producer that fails or is killed at the deadline, a dead runner, a blocked receipt, a later assertion.
+  let startedAt = Date.now(), bodyFinished = false;
+  const stepTimes: Array<{ step: string; at: number }> = [];
+  const timeline = () => stepTimes.map((entry, i) => `${entry.step} +${entry.at}ms (${(stepTimes[i + 1]?.at ?? Date.now() - startedAt) - entry.at}ms)`).join(", ");
   try {
     source = await startDaemon({ cwd: root, stateDir: project.stateDir, projectId: project.id, instanceId: sourceInstance,
       controlPort: 0, codexAppPort: 0, codexProxyPort: 0, config: loadConfig(root), snapshotClock: () => 0, configWatch: false,
@@ -97,7 +102,7 @@ test("conductor CLI detached restart completes through a real target process wit
     // 24 to 25 s, the receipt still at an intermediate step), so the old fixed 10 s and 15 s budgets ended runs that were still progressing. The waits are on the conditions that settle the test: the producer exiting,
     // then a terminal receipt, or the detached runner gone without one (a crashed runner can never finish: that fails at once and names the step). One shared 45 s deadline (body 45 s + post-receipt waits 2 x 6 s + cleanup waits 2 x 3 s + process stops stays under the 90 s test timeout, so the timeout never fires inside a spawnSync, tests.md) is a cleanup
     // bound only, never a guess at restart time: when it passes the producer is killed and the test throws, so the finally block (runner and target cleanup) always runs instead of the test timeout abandoning it.
-    const startedAt = Date.now();
+    startedAt = Date.now(); stepTimes.push({ step: "producer running", at: 0 });
     const deadline = startedAt + 45_000;
     const expired = () => Date.now() >= deadline;
     const watchdog = setTimeout(() => producer.kill("SIGTERM"), Math.max(0, deadline - Date.now()));
@@ -108,10 +113,7 @@ test("conductor CLI detached restart completes through a real target process wit
     const announced = JSON.parse(stdout!); operationId = announced.id; expect(operationId).toMatch(/^[a-f0-9-]{36}$/);
     let receipt: RecoveryOperation | undefined;
     const terminal = () => receipt !== undefined && (receipt.phase === "completed" || receipt.phase === "blocked");
-    // AC1 (#2623): when each row was first seen, in ms since the shared deadline was set (the same clock the deadline uses), so the rows add up to the time it sees.
-    // Printed on failure and when the restart passes slower than SLOW_RESTART_MS.
-    const stepTimes: Array<{ step: string; at: number }> = [{ step: "producer exited", at: Date.now() - startedAt }];
-    const timeline = () => stepTimes.map((entry, i) => `${entry.step} +${entry.at}ms (${(stepTimes[i + 1]?.at ?? Date.now() - startedAt) - entry.at}ms)`).join(", ");
+    stepTimes.push({ step: "producer exited", at: Date.now() - startedAt });
     const read = () => {
       receipt = readOperation<RecoveryOperation>(operationId!, home);
       const label = receipt === undefined ? undefined : `${receipt.phase}/${receipt.step}`;
@@ -125,12 +127,9 @@ test("conductor CLI detached restart completes through a real target process wit
       read();
       return true;
     };
-    stepTimes.push({ step: "first receipt read", at: Date.now() - startedAt });
     while (!settled() && !expired()) await Bun.sleep(20);
-    if (!terminal()) throw new Error(`${expired() ? "detached restart did not settle before the shared deadline" : "detached runner ended before a terminal receipt"}: ${receipt?.phase}/${receipt?.step}; steps: ${timeline()}`);
+    if (!terminal()) throw new Error(`${expired() ? "detached restart did not settle before the shared deadline" : "detached runner ended before a terminal receipt"}: ${receipt?.phase}/${receipt?.step}`);
     if (Date.now() - startedAt > SLOW_RESTART_MS) console.warn(`slow detached restart (${Date.now() - startedAt}ms): ${timeline()}`);
-    // A receipt that ends blocked (or with an error) fails the assertion below: print the timeline first so that failure names the time spent in each step too (AC1).
-    if (receipt!.phase !== "completed" || receipt!.step !== "completed" || receipt!.error !== undefined) console.error(`detached restart ended ${receipt!.phase}/${receipt!.step} after ${Date.now() - startedAt}ms; steps: ${timeline()}`);
     expect({ phase: receipt!.phase, step: receipt!.step, error: receipt!.error }).toEqual({ phase: "completed", step: "completed", error: undefined });
     await sourceRelease;
     expect(receipt!.plan.kind).toBe("restart"); expect(receipt!.targetRoot).toBe(receipt!.sourceRoot);
@@ -156,7 +155,9 @@ test("conductor CLI detached restart completes through a real target process wit
     expect(() => authorizeConductorRecovery(project.stateDir, privateGrant.binding, () => true)).toThrow("conductor recovery authority unavailable");
     expect(existsSync(unexpected)).toBe(false);
     await stopTarget();
+    bodyFinished = true;
   } finally {
+    if (!bodyFinished) console.error(`detached restart did not finish (${Date.now() - startedAt}ms since the deadline was set); steps: ${stepTimes.length ? timeline() : "producer not yet running"}`);
     const failures: unknown[] = [], safely = async (work: () => Promise<unknown>) => { try { await work(); } catch (error) { failures.push(error); } };
     await safely(async () => { if (cli && cli.exitCode === null) { cli.kill("SIGTERM"); await cli.exited; } });
     try { operationId ??= recoveryLock(home, root); } catch (error) { failures.push(error); }
