@@ -1,3 +1,4 @@
+import type { CompatPublishAction } from "./compat-publish.ts";
 // #2473 E1: does a head carry a normal check run? Split from compat-publish-run.ts to keep that file inside its size budget.
 const obj = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
@@ -33,4 +34,15 @@ export async function dryRunKept(actions: readonly { kind: string; number?: numb
   const rows: { number: number; replacement: string; reason: "replacement-changed" }[] = [];
   for (const action of actions) if (action.kind === "supersede-pr" && action.carriedBy?.length) { const why = await unmet(action); if (why) { rows.push({ number: action.number!, replacement: why, reason: "replacement-changed" }); console.error(`compat publisher: dry run: PR #${action.number} would stay open: carrier ${why} has no normal check run`); } }
   return rows;
+}
+
+const publishes = (row: CompatPublishAction) => row.kind === "create-pr" || row.kind === "update-pr" || row.kind === "create-group-pr" || row.kind === "update-group-pr";
+/** #2473 E1: when one replacement of an old PR is blocked, its same-release replacements are not opened either: the old PR stays and one release never has two open PRs. */
+export function blockSiblings(actions: readonly CompatPublishAction[], blocked: Set<string>, work: { action: unknown }[]): void {
+  for (const action of actions) if (action.kind === "supersede-pr" && (action.replacementBranches ?? [action.replacementBranch]).some(branch => blocked.has(branch))) {
+    for (const branch of action.replacementBranches ?? [action.replacementBranch]) {
+      const same = actions.find(row => publishes(row) && "branch" in row && row.branch === branch && row.version === action.version);
+      if (same) { blocked.add(branch); const at = work.findIndex(row => row.action === same); if (at >= 0) work.splice(at, 1); }
+    }
+  }
 }

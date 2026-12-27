@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compare, compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
-import { dryRunKept, firstUnmetCarrier, hasNormalCheckRun } from "./compat-publish-checks.ts";
+import { blockSiblings, dryRunKept, firstUnmetCarrier, hasNormalCheckRun } from "./compat-publish-checks.ts";
 import { prerequisitesOf, rowsWaitingOn, supersedeRows, type SupersedeRow } from "./compat-publish-order.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
@@ -411,7 +411,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   }
   const blocked: NonNullable<CompatPublisherResult["blocked"]> = [], refused: NonNullable<CompatPublisherResult["refused"]> = [];
   const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>; bundle: Bundle; pull?: BotPull; reuse?: BotPull }[] = [];
-  const blockedBranches = new Set<string>();
+  const blockedBranches = new Set<string>(), collisions: [string, () => never][] = [];
   for (const action of plan.actions) {
     if (action.kind !== "create-pr" && action.kind !== "update-pr" && action.kind !== "create-group-pr" && action.kind !== "update-group-pr") continue;
     // #1966: an open bot PR with a foreign head blocks its own id and version; every other action still runs.
@@ -433,20 +433,15 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
       // #1968 advisory 2: a settled bot PR whose head was changed by hand leaves its branch behind, and force:false means
       // that branch can never be re-used. Name the PR and the next step rather than a collision a person has to reconstruct.
       const stale = currentRef && !pull && !rawCollisions.length ? notes.skipped.find(row => notes.skippedBranch.get(row.number) === action.branch) : undefined;
-      if (stale) fail("stale-bot-branch", `branch ${action.branch} still points at the ${stale.state} bot PR #${stale.number} whose head was changed by hand; delete the branch or inspect that PR by hand`);
-      fail("branch-collision");
+      // A sibling blocked by hand takes this action out of the run (below), so a refusal is raised only for an action that stays: it must not hide the blocked one's refusal and the tracker.
+      collisions.push([action.branch, () => stale ? fail("stale-bot-branch", `branch ${action.branch} still points at the ${stale.state} bot PR #${stale.number} whose head was changed by hand; delete the branch or inspect that PR by hand`) : fail("branch-collision")]); continue;
     }
     if (pull) await verifyOwned(api, base, pull);
     if (reuse) await verifyOwned(api, base, reuse);
     work.push({ action, bundle: bundle!, ...(pull ? { pull } : {}), ...(reuse ? { reuse } : {}) });
   }
-  // #2473 E1: when one replacement of an old PR is blocked, its same-release replacements are not opened either: the old PR stays and one release never has two open PRs.
-  for (const action of plan.actions) if (action.kind === "supersede-pr" && (action.replacementBranches ?? [action.replacementBranch]).some(branch => blockedBranches.has(branch))) {
-    for (const branch of action.replacementBranches ?? [action.replacementBranch]) {
-      const same = plan.actions.find(row => (row.kind === "create-pr" || row.kind === "update-pr" || row.kind === "create-group-pr" || row.kind === "update-group-pr") && row.branch === branch && row.version === action.version);
-      if (same) { blockedBranches.add(branch); const at = work.findIndex(row => row.action === same); if (at >= 0) work.splice(at, 1); }
-    }
-  }
+  blockSiblings(plan.actions, blockedBranches, work);
+  for (const [branch, refuse] of collisions) if (!blockedBranches.has(branch)) refuse();
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
     // The apply loop skips a supersede whose replacement was refused, so its old PR is not touched: do not preflight it either.
     if ((action.replacementBranches ?? [action.replacementBranch]).some(branch => blockedBranches.has(branch))) continue;

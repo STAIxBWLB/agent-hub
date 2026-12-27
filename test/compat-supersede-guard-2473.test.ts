@@ -228,3 +228,22 @@ test("#2473 a dry run with an unmet carrier writes nothing and lists the PR it w
     expect(JSON.stringify([w.api.pulls, w.api.comments, w.api.issues, [...w.api.refs]])).toBe(before);
   } finally { w.cleanup(); }
 });
+
+test("#2473 a leftover ref of the smaller same-release branch does not hide the blocked newer member's refusal or stop the tracker", async () => {
+  const w = world(); try {
+    const ids = ["qwen", "qwen-capabilities"], group = "compat/qwen+qwen-capabilities-99.0.0";
+    await publish(w, "99.0.0", ids);
+    await publish(w, "100.0.0", ["qwen-capabilities"]);
+    edit(w, "compat/qwen-capabilities-100.0.0");
+    w.api.refs.set("compat/qwen-99.0.0", w.api.refs.get("main")!);
+    const result = await publish(w, "99.0.0", ids, [], [], { "qwen-capabilities": "100.0.0" });
+    expect(result.blocked?.map(row => row.refusal)).toEqual(["manual-head"]);
+    expect(w.open()).toContain(group); expect(w.open()).not.toContain("compat/qwen-99.0.0");
+    expect(w.api.comments).toHaveLength(0);
+  } finally { w.cleanup(); }
+  const alone = world(); try {
+    // A leftover ref on a branch that stays in the run is still refused.
+    alone.api.refs.set("compat/qwen-99.0.0", alone.api.refs.get("main")!);
+    await expect(publish(alone, "99.0.0", ["qwen"])).rejects.toThrow();
+  } finally { alone.cleanup(); }
+});
