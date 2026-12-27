@@ -27,7 +27,7 @@ export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "pro
 export type CompatPublishAction =
   | (PublishCandidate & { kind: "create-pr"; branch: string; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "update-pr"; branch: string; number: number; receipt: PublishedReceipt })
-  | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string; /** Set only when the old PR is replaced by more than one PR (split versions or member sets): every one must be published first. */ replacementBranches?: string[] })
+  | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string; /** Set only when the old PR is replaced by more than one PR (split versions or member sets): every one must be published first. */ replacementBranches?: string[]; /** Open newer PRs that carry omitted members (an explicit newer-pr cause): re-read, like a replacement, right before the note and the close. */ carriedBy?: { number: number; branch: string }[] })
   | (PublishCandidate & { kind: "create-group-pr" | "update-group-pr"; ids: string[]; upstream: string; branch: string; number?: number; receipts: PublishedReceipt[]; unlisted: { id: string; cause: PublishDriftCause }[] })
   | (PublishCandidate & { kind: "update-drift"; control?: ControlOutcome; cause: PublishDriftCause; legs: PublishedLeg[]; processCleanup?: "proven" | "unproven"; ownedStopConfirmed?: boolean });
 export interface CompatPublishInput {
@@ -298,23 +298,27 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
   const releaseOf = (members: readonly string[], v: string) => members.map(id => upstreamOf(id) ? `${upstreamOf(id)}\0${v}` : `${id}\0${v}`);
   const supersedes = new Map<number, CompatPublishAction[]>(), held: HeldRelease[] = [];
   const openPrs = input.existingPullRequests.filter(pr => pr.state === "open").sort((a, b) => a.number - b.number);
+  // Holds settle first: removing a planned PR can take the replacement away from an earlier old PR, so the pass repeats until no new hold appears and supersedes are rebuilt from the PRs still planned.
+  for (let again = true; again;) {
+  again = false; supersedes.clear();
   for (const old of openPrs) {
+    if (held.some(row => row.number === old.number)) continue;
     const oldMembers: readonly string[] = old.ids ?? [old.id], oldKeys = releaseOf(oldMembers, old.version);
     const touching = planned.filter(p => p.branch !== old.branch);
     const same = touching.filter(p => p.version === old.version && releaseOf(p.members, p.version).some(key => oldKeys.includes(key)));
     const newer = touching.filter(p => compare(old.version, p.version) < 0 && p.members.some(id => oldMembers.includes(id)));
     const covered = new Set(newer.flatMap(p => p.members));
     // A member already merged at a newer version is covered too: no planned PR carries it, and the old PR must still close once the rest is replaced.
-    const mergedNewer = (id: string) => input.existingPullRequests.some(pr => pr.state === "merged" && (pr.ids ?? [pr.id]).includes(id) && compare(pr.version, old.version) > 0);
+    const mergedNewer = (id: string) => input.existingPullRequests.some(pr => pr.state === "merged" && (pr.ids ?? [pr.id]).includes(id) && compare(pr.version, old.version) >= 0);
     // #2473 E1: a same-release PR replaces an old group only when every omitted member is accounted for by this run: it is in a same-release PR, it has an explicit
     // cause row (failed, not run, policy, already published or covered by a newer open PR), or a newer PR planned in this run carries it. An absent candidate (lookup unknown)
     // accounts for nothing: the old PR stays open and the smaller same-release PR is not opened either, so one release never has two open PRs (AC1).
-    let replacements: typeof planned = [];
+    let replacements: typeof planned = [], carriedBy: { number: number; branch: string }[] = [];
     if (same.length) {
       const inSame = new Set(same.flatMap(p => p.members)), explicit = (id: string) => actions.some(a => a.kind === "update-drift" && a.id === id && a.version === old.version && !placeholders.has(id));
       const missing = oldMembers.filter((id: string) => !inSame.has(id) && !covered.has(id) && !mergedNewer(id) && !explicit(id));
       if (missing.length) {
-        held.push({ number: old.number, version: old.version, branch: old.branch, members: [...missing].sort() });
+        held.push({ number: old.number, version: old.version, branch: old.branch, members: [...missing].sort() }); again = true;
         // The held members keep a tracker row that carries their own measured legs (the preparer reads it back), under the cause not-run; the held note says why no PR opened.
         for (const p of same) {
           expanded.delete(p.at); planned.splice(planned.indexOf(p), 1);
@@ -327,12 +331,17 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
         continue;
       }
       replacements = [...same, ...newer.filter(p => p.members.some(id => oldMembers.includes(id) && !inSame.has(id) && !explicit(id)))];
+      const carriers = new Map<number, string>();
+      for (const id of oldMembers) if (!inSame.has(id) && !covered.has(id) && !mergedNewer(id) && actions.some(a => a.kind === "update-drift" && a.id === id && a.cause === "newer-pr" && !placeholders.has(id)))
+        for (const pr of input.existingPullRequests) if (pr.state === "open" && pr.number !== old.number && (pr.ids ?? [pr.id]).includes(id) && compare(pr.version, old.version) > 0) carriers.set(pr.number, pr.branch);
+      carriedBy = [...carriers].map(([number, branch]) => ({ number, branch })).sort((a, b) => a.number - b.number);
     } else if (newer.length && oldMembers.every((id: string) => covered.has(id) || mergedNewer(id))) replacements = newer;
     if (!replacements.length) continue;
     const last = Math.max(...replacements.map(p => p.at)), branches = [...new Set(replacements.map(p => p.branch))];
     const first = [...replacements].sort((a, b) => compare(a.version, b.version) || (a.branch < b.branch ? -1 : 1))[0]!;
     supersedes.set(last, [...(supersedes.get(last) ?? []), { kind: "supersede-pr", id: old.id, version: old.version, branch: old.branch, number: old.number,
-      replacementVersion: first.version, replacementBranch: first.branch, ...(branches.length > 1 ? { replacementBranches: branches } : {}) }]);
+      replacementVersion: first.version, replacementBranch: first.branch, ...(branches.length > 1 ? { replacementBranches: branches } : {}), ...(carriedBy.length ? { carriedBy } : {}) }]);
+  }
   }
   const finalActions: CompatPublishAction[] = [];
   actions.forEach((action, index) => { if (dropped.has(index)) return; finalActions.push(expanded.get(index) ?? action); finalActions.push(...supersedes.get(index) ?? []); });

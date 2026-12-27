@@ -4870,6 +4870,13 @@ same-release PR, an explicit cause row at that release such as failed, not run o
 newer open PR, or carried by a newer PR the run really publishes). A member absent from the watch, or whose
 newer PR is blocked by a hand-edited head, is not accounted for: the old PR stays open, the smaller
 same-release PR is not opened either, and the run reports the held release and member (`held`).
+Holds settle before supersedes: removing a planned PR can take the replacement from another old PR, so the
+planner repeats the hold pass until no new hold appears and only then builds supersedes from the PRs still
+planned. A member merged at the same release counts as covered. Newer-version replacements publish first and are
+re-read before the smaller same-release PR opens, and an open newer PR that carries an omitted member is re-read
+right before the note and close like a planned replacement. If any of them moved, the old PR stays open with no
+note and the run reports it (`kept`), and the tracker rows are still written. A replacement that changes after
+that last read cannot be prevented, so one run can leave the smaller PR and the old PR both open.
 A refused or blocked write never stops the run, and the old PR it would have replaced is
 not checked. The tracker is updated only when the run reaches that step: a write that can
 proceed and whose branch collides, or whose owned PR no longer verifies, still stops the run

@@ -458,7 +458,28 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   if (plan.held?.length) { result.held = plan.held; for (const row of plan.held) console.error(`compat publisher: kept PR #${row.number} (${row.version}) open and opened no smaller same-release PR: ${row.members.join(", ")} has no replacement and no explicit cause in this run`); }
   if (notes.skipped.length) { result.skipped = notes.skipped; for (const row of notes.skipped) console.error(`compat publisher: skipped ${row.state} bot PR #${row.number} (${row.id} ${row.version}): its head was changed by hand`); }
   if (input.dryRun || input.validateOnly) return result;
+  // A replacement must still be open, bot-owned, on its branch and at the expected head: re-read right before it is relied on.
+  const unchanged = async (number: number, branch: string, head: string) => {
+    const raw = object(await api.request("GET", `${base}/pulls/${number}`));
+    // A head changed by hand makes botPull refuse the row: for this recheck that is the same answer as a replacement that moved.
+    let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
+    return !!live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch;
+  };
+  const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
+  // Newer-version replacements publish first: a same-release PR with fewer members opens only after they were re-read, so one that moved leaves the old PR and no duplicate.
+  const supersedeRows = plan.actions.filter((row): row is Extract<CompatPublishAction, { kind: "supersede-pr" }> => row.kind === "supersede-pr");
+  const newerFirst = new Set(supersedeRows.flatMap(row => (row.replacementBranches ?? [row.replacementBranch]).filter(branch => plan.actions.some(a => "branch" in a && a.branch === branch && a.kind !== "supersede-pr" && a.version !== row.version))));
+  work.sort((x, y) => Number(newerFirst.has(y.action.branch)) - Number(newerFirst.has(x.action.branch)));
+  const skippedChanged = new Set<string>();
   for (const { action, bundle, pull, reuse } of work) {
+    const waits = supersedeRows.filter(row => row.version === action.version && (row.replacementBranches ?? [row.replacementBranch]).includes(action.branch) && ((row.replacementBranches?.length ?? 1) > 1 || row.carriedBy?.length));
+    let moved = false;
+    for (const row of waits) {
+      for (const branch of (row.replacementBranches ?? [row.replacementBranch]).filter(b => b !== action.branch && publishedPulls.has(b))) { const mine = publishedPulls.get(branch)!; if (!await unchanged(mine.number, branch, mine.head)) moved = true; }
+      for (const carrier of row.carriedBy ?? []) { const head = carriedHead(carrier.number); if (!head || !await unchanged(carrier.number, carrier.branch, head)) moved = true; }
+    }
+    // ponytail: a replacement that changes after this read and before the supersede re-read cannot be prevented (no compare-and-open); ceiling one run where a smaller same-release PR and the old PR are both open, upgrade path a conditional create on the expected head.
+    if (moved) { skippedChanged.add(action.branch); continue; }
     const prior = pull?.owner.head ?? reuse?.owner.head;
     await assertBase(); if (await ref(api, base, action.branch) !== prior) fail("branch-moved");
     if (pull) {
@@ -507,16 +528,15 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const replacements = action.replacementBranches ?? [action.replacementBranch];
     const blockedOne = replacements.find(branch => blockedBranches.has(branch));
     if (blockedOne) { kept.push({ number: action.number, replacement: blockedOne, reason: "replacement-blocked" }); continue; } // its replacement was refused: keep the old PR open and let the drift rows reach the tracker
-    if (!replacements.every(branch => publishedBranches.has(branch))) fail("replacement-not-ready");
+    // A replacement that was not published (skipped because a newer one moved, or never reached) keeps the old PR open: the tracker rows below are still written.
+    const missing = replacements.find(branch => !publishedBranches.has(branch));
+    if (missing) { kept.push({ number: action.number, replacement: missing, reason: skippedChanged.has(missing) ? "replacement-changed" : "replacement-blocked" }); continue; }
     // Re-read each replacement once, right before the note and the close: it must still be open, bot-owned, on its planned branch and at the head this run published.
     // ponytail: the window between this read and the close stays (GitHub has no compare-and-close); ceiling one stale close per run, upgrade path a close that names the expected head.
     let changed: string | undefined;
-    for (const branch of replacements) {
-      const mine = publishedPulls.get(branch)!, raw = object(await api.request("GET", `${base}/pulls/${mine.number}`));
-      // A head changed by hand makes botPull refuse the row: for this recheck that is the same answer as a replacement that moved.
-      let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
-      if (!live || live.state !== "open" || live.branch !== branch || live.owner.head !== mine.head || object(raw.head).sha !== mine.head || object(raw.head).ref !== branch) { changed = branch; break; }
-    }
+    for (const branch of replacements) { const mine = publishedPulls.get(branch)!; if (!await unchanged(mine.number, branch, mine.head)) { changed = branch; break; } }
+    // A newer PR that already existed and carries an omitted member is bound the same way, at the head this run read before it wrote anything.
+    for (const carrier of changed ? [] : action.carriedBy ?? []) { const head = carriedHead(carrier.number); if (!head || !await unchanged(carrier.number, carrier.branch, head)) { changed = carrier.branch; break; } }
     if (changed) { kept.push({ number: action.number, replacement: changed, reason: "replacement-changed" }); continue; }
     const current = botPull(await api.request("GET", `${base}/pulls/${action.number}`), input.repository, manifest);
     if (!current || current.state !== "open") fail("supersede-owner"); await verifyOwned(api, base, current!); await assertBase();
