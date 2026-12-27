@@ -14,7 +14,7 @@ export class CompatFakeGithub implements GithubAPI {
   calls: { method: string; route: string; body: unknown }[] = [];
   blobs = new Map<string, Buffer>(); trees = new Map<string, Map<string, FakeLeaf>>(); commits = new Map<string, { tree: string; parents: string[] }>(); refs = new Map<string, string>();
   pulls: FakePull[] = []; issues: { number: number; title: string; body: string; state: string }[] = []; comments: { number: number; body: string }[] = [];
-  next = 100; dispatchFails = false; closeFails = false; closeThenFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
+  runs: { head_sha: string; event: string }[] = []; next = 100; dispatchFails = false; closeFails = false; closeThenFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
   token(): string { return createHash("sha1").update(String(this.next++)).digest("hex"); }
   store(value: string | Buffer): string { const bytes = Buffer.from(value); const sha = gitHash(bytes); this.blobs.set(sha, bytes); return sha; }
   addCommit(sha: string, files: Record<string, string>, parents: string[] = []): void {
@@ -36,6 +36,7 @@ export class CompatFakeGithub implements GithubAPI {
       if (url.startsWith("/pulls?") && this.pullPage) return this.pullPage(Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? 1));
       if (url.startsWith("/pulls?")) return this.pulls.map(p => structuredClone(p));
       if (url.startsWith("/issues?")) return this.issues.filter(i => i.state === "open").map(i => structuredClone(i));
+      if (url.startsWith("/actions/workflows/check.yml/runs?")) { const head = /[?&]head_sha=([^&]+)/.exec(url)?.[1], rows = this.runs.filter(row => row.head_sha === head); return { total_count: rows.length, workflow_runs: rows }; }
       if (/^\/pulls\/\d+$/.test(url)) { const row = this.pulls.find(p => p.number === Number(url.split("/")[2])); if (!row) throw new GithubApiError(404); return structuredClone(row); }
       if (/^\/issues\/\d+\/comments\?/.test(url)) return this.comments.filter(row => row.number === Number(url.split("/")[2]));
       if (/^\/issues\/\d+$/.test(url)) { const row = this.issues.find(p => p.number === Number(url.split("/")[2])); if (!row) throw new GithubApiError(404); return structuredClone(row); }
@@ -63,7 +64,7 @@ export class CompatFakeGithub implements GithubAPI {
         if (body.state === "closed" && this.closeThenFails) throw new GithubApiError(502); // the write landed, the reply did not
         return structuredClone(pull);
       }
-      if (method === "POST" && url === "/actions/workflows/check.yml/dispatches") { if (this.dispatchFails) throw new GithubApiError(403); return; }
+      if (method === "POST" && url === "/actions/workflows/check.yml/dispatches") { if (this.dispatchFails) throw new GithubApiError(403); this.runs.push({ head_sha: this.refs.get(body.ref)!, event: "workflow_dispatch" }); return {}; }
       if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url)) { this.comments.push({ number: Number(url.split("/")[2]), body: String(body.body) }); return {}; }
       if (method === "PATCH" && /^\/issues\/\d+$/.test(url)) { const row = this.issues.find(p => p.number === Number(url.split("/")[2]))!; Object.assign(row, body); return structuredClone(row); }
       if (method === "POST" && url === "/issues") { const issue = { number: this.next++, title: body.title, body: body.body, state: "open" }; this.issues.push(issue); return structuredClone(issue); }

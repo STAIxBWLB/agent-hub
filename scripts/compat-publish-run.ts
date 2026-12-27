@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compare, compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
-import { prerequisitesOf, rowsWaitingOn, supersedeRows } from "./compat-publish-order.ts";
+import { prerequisitesOf, rowsWaitingOn, supersedeRows, type SupersedeRow } from "./compat-publish-order.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
 import type { PreparedCompatArtifact, PreparedBundleDescriptor, PreparedGroupDescriptor } from "./compat-prepare.ts";
@@ -461,21 +461,22 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   if (input.dryRun || input.validateOnly) return result;
   const unchanged = async (number: number, branch: string, head: string) => {
     const raw = object(await api.request("GET", `${base}/pulls/${number}`));
-    // A head changed by hand makes botPull refuse the row: the same answer as a moved replacement.
     let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
     return !!live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch;
   };
   const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
+  // A carrying PR needs a check run dispatched for its head: its marker predates the dispatch.
+  const dispatched = async (head: string) => api.request("GET", `${base}/actions/workflows/check.yml/runs?head_sha=${head}&event=workflow_dispatch`).then(value => Number(object(value).total_count) > 0, () => false);
+  const unmet = async (row: Pick<SupersedeRow, "carriedBy">) => { for (const c of row.carriedBy ?? []) { const head = carriedHead(c.number); if (!head || !await unchanged(c.number, c.branch, head) || !await dispatched(head)) return c.branch; } return undefined; };
   const olds = supersedeRows(plan.actions);
   work.sort((x, y) => compare(y.action.version, x.action.version));
   const skippedChanged = new Set<string>();
   for (const { action, bundle, pull, reuse } of work) {
     let moved = false;
-    // A newer prerequisite that was not published or moved leaves this PR unopened, and so on for its dependents.
+    // An unpublished or moved newer prerequisite leaves this PR unopened.
     for (const branch of prerequisitesOf(olds, plan.actions, action.branch, action.version)) { const mine = publishedPulls.get(branch); if (!mine || !await unchanged(mine.number, branch, mine.head)) moved = true; }
-    for (const row of rowsWaitingOn(olds, action.branch, action.version))
-      for (const carrier of row.carriedBy ?? []) { const head = carriedHead(carrier.number); if (!head || !await unchanged(carrier.number, carrier.branch, head)) moved = true; }
-    // ponytail: a change after this read cannot be prevented (no compare-and-open); ceiling one run with the smaller PR and the old PR both open, upgrade path a conditional create on the head.
+    for (const row of rowsWaitingOn(olds, action.branch, action.version)) if (await unmet(row)) moved = true;
+    // ponytail: a later change cannot be prevented; ceiling one run with the smaller PR and old PR both open, upgrade path a conditional create.
     if (moved) { skippedChanged.add(action.branch); continue; }
     const prior = pull?.owner.head ?? reuse?.owner.head;
     await assertBase(); if (await ref(api, base, action.branch) !== prior) fail("branch-moved");
@@ -525,7 +526,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const replacements = action.replacementBranches ?? [action.replacementBranch];
     const blockedOne = replacements.find(branch => blockedBranches.has(branch));
     if (blockedOne) { kept.push({ number: action.number, replacement: blockedOne, reason: "replacement-blocked" }); continue; } // its replacement was refused: keep the old PR open and let the drift rows reach the tracker
-    // An unpublished replacement keeps the old PR open (kept); the tracker rows below are still written.
+    // An unpublished replacement keeps the old PR open (kept); tracker rows are still written.
     const missing = replacements.find(branch => !publishedBranches.has(branch));
     if (missing) { kept.push({ number: action.number, replacement: missing, reason: skippedChanged.has(missing) ? "replacement-changed" : "replacement-blocked" }); continue; }
     // Re-read each replacement once, right before the note and the close: it must still be open, bot-owned, on its planned branch and at the head this run published.
@@ -533,7 +534,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     let changed: string | undefined;
     for (const branch of replacements) { const mine = publishedPulls.get(branch)!; if (!await unchanged(mine.number, branch, mine.head)) { changed = branch; break; } }
     // An open newer PR that carries an omitted member is bound the same way, at the head read before this run wrote anything.
-    for (const carrier of changed ? [] : action.carriedBy ?? []) { const head = carriedHead(carrier.number); if (!head || !await unchanged(carrier.number, carrier.branch, head)) { changed = carrier.branch; break; } }
+    changed ??= await unmet(action);
     if (changed) { kept.push({ number: action.number, replacement: changed, reason: "replacement-changed" }); continue; }
     const current = botPull(await api.request("GET", `${base}/pulls/${action.number}`), input.repository, manifest);
     if (!current || current.state !== "open") fail("supersede-owner"); await verifyOwned(api, base, current!); await assertBase();

@@ -4874,7 +4874,7 @@ Holds settle before supersedes: removing a planned PR can take the replacement f
 planner repeats the hold pass until no new hold appears and only then builds supersedes from the PRs still
 planned. A member merged at the same release counts as covered. Newer-version replacements publish first and are
 re-read before the smaller same-release PR opens, and an open newer PR that carries an omitted member is re-read
-right before the note and close like a planned replacement. If any of them moved, the old PR stays open with no
+right before the note and close like a planned replacement, and counts only when a check run was dispatched for its exact head (its ownership marker is written before the dispatch, so the marker alone is not evidence); if that cannot be confirmed the old PR stays and nothing is written for it. If any of them moved, the old PR stays open with no
 note and the run reports it (`kept`), and the tracker rows are still written. A replacement that changes after
 that last read cannot be prevented, so one run can leave the smaller PR and the old PR both open.
 Writes run newest version first, and a PR waits for every newer replacement of the same old PRs: one that was never

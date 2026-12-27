@@ -158,3 +158,24 @@ test("a cause row for a member at a different release does not account for it: t
     expect(result.held?.map(row => row.members)).toEqual([["qwen-capabilities"]]);
   } finally { w.cleanup(); }
 });
+
+test("a newer PR whose checks were never dispatched does not carry an omitted member: the old group stays open without notes until a dispatch succeeded", async () => {
+  const w = world(); try {
+    const ids = ["qwen", "qwen-capabilities"], group = "compat/qwen+qwen-capabilities-99.0.0", newer = "compat/qwen-capabilities-100.0.0";
+    await publish(w, "99.0.0", ids);
+    w.api.dispatchFails = true;
+    await expect(publish(w, "100.0.0", ["qwen-capabilities"])).rejects.toThrow();
+    w.api.dispatchFails = false;
+    expect(w.open()).toEqual([group, newer]);
+    const held = await publish(w, "99.0.0", ids);
+    expect(w.open()).toEqual([group, newer]);
+    expect(w.api.comments).toHaveLength(0);
+    expect(w.api.pulls[0]!.state).toBe("open");
+    expect(publicationNotes(held)).toContain("kept open");
+    await w.api.request("POST", `/repos/${REPO}/actions/workflows/check.yml/dispatches`, { ref: newer });
+    await publish(w, "99.0.0", ids);
+    expect(w.api.pulls[0]!.state).toBe("closed");
+    expect(w.open().sort()).toEqual(["compat/qwen-99.0.0", newer].sort());
+    expect(w.api.comments).toHaveLength(1);
+  } finally { w.cleanup(); }
+});
