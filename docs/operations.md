@@ -4841,6 +4841,15 @@ It executes first-party Node code and `gh` REST calls, with no package install,
 build or candidate execution. All required legs must pass and trusted `autoAdmit`
 must allow the ID; artifact `eligible` alone is not evidence. It changes only the
 exact COMPAT row, its receipt and prepared plugin assets on `compat/<id>-<version>`.
+Ids that share an upstream package or repository and a version (`SOURCES` in
+`scripts/agent-compat-watch.ts`) and all qualify share one branch
+`compat/<id1>+<id2>-<version>` (ids sorted), one commit and one PR. It changes one
+COMPAT row and adds one receipt per qualifying id. An id that failed or did not run
+keeps its row and is listed in the PR body and in #888 with its cause. The group PR
+carries a v2 ownership marker with every id, receipt path and digest; v1 markers
+and single-id branches are still read, verified and superseded. Planned PRs never
+share an upstream release, so the #1808 rule holds on the plan, and `autoAdmit`
+stays pinned per id (#2473 E1).
 Existing bot branches are checked for manual drift; unknown collisions refuse,
 updates append without force, and verification PRs are never auto-merged. A newer
 same-ID PR supersedes an older one only after the replacement and its check
