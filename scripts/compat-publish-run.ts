@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
+import { compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
 import type { PreparedCompatArtifact, PreparedBundleDescriptor, PreparedGroupDescriptor } from "./compat-prepare.ts";
@@ -11,7 +11,9 @@ export interface GithubAPI { request(method: "GET" | "POST" | "PATCH", route: st
 export interface CompatPublisherInput { preparedDir: string; repository: string; sourceBaseSha: string; dryRun: boolean; validateOnly?: boolean }
 export interface CompatPublisherResult { wrote?: boolean; dryRun: boolean; sourceBaseSha: string; actions: CompatPublishPlan["actions"]; pullRequests: { number: number; head: string; id: string; version: string }[]; skipped?: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked?: { number: number; id: string; version: string; heldBy?: { id: string; version: string }; refusal: "manual-head" }[];
   /** #2473 E1: one write refused with its reason while every other action and the tracker update still run: the live plan wants a member set preparation did not bundle. */ refused?: { ids: string[]; version: string; refusal: "bundle-plan" }[];
-  /** The prepared inventory was unknown, so every pull-request write was withheld; the tracker is still updated. */ withheld?: "pull-inventory-unknown" }
+  /** The prepared inventory was unknown, so every pull-request write was withheld; the tracker is still updated. */ withheld?: "pull-inventory-unknown";
+  /** An old group PR kept open because a member has no replacement and no explicit cause; the smaller same-release PR was not opened either. */ held?: HeldRelease[];
+  /** An old PR left open and un-noted because a replacement PR was no longer open, bot-owned, on its branch and at the head this run published, or was itself blocked. */ kept?: { number: number; replacement: string; reason: "replacement-changed" | "replacement-blocked" }[] }
 export class GithubApiError extends Error { readonly status: number; constructor(status: number) { super("GitHub request failed; inspect the workflow request status"); this.status = status; } }
 // #1968 advisory 1: a refusal may name the half state it left behind, so a person can see that the retry is safe. The
 // detail is rendered only when it is built from the characters a validated branch name, PR number or fixed phrase uses;
@@ -356,7 +358,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const data = load(input), base = `/repos/${repository(input.repository)}`;
   const repo = object(await api.request("GET", base));
   if (repo.full_name !== input.repository || repo.default_branch !== "main") fail("default-branch");
-  const published: number[] = [], publishedBranches = new Set<string>();
+  const published: number[] = [], publishedBranches = new Set<string>(), publishedPulls = new Map<string, { number: number; head: string }>(), kept: NonNullable<CompatPublisherResult["kept"]> = [];
   let wrote = false;
   const assertBase = async () => {
     if (!input.dryRun && await ref(api, base, "main") !== input.sourceBaseSha) throw new MainMoved(wrote, published);
@@ -436,6 +438,13 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     if (reuse) await verifyOwned(api, base, reuse);
     work.push({ action, bundle: bundle!, ...(pull ? { pull } : {}), ...(reuse ? { reuse } : {}) });
   }
+  // #2473 E1: when one replacement of an old PR is blocked, its same-release replacements are not opened either: the old PR stays and one release never has two open PRs.
+  for (const action of plan.actions) if (action.kind === "supersede-pr" && (action.replacementBranches ?? [action.replacementBranch]).some(branch => blockedBranches.has(branch))) {
+    for (const branch of action.replacementBranches ?? [action.replacementBranch]) {
+      const same = plan.actions.find(row => (row.kind === "create-pr" || row.kind === "update-pr" || row.kind === "create-group-pr" || row.kind === "update-group-pr") && row.branch === branch && row.version === action.version);
+      if (same) { blockedBranches.add(branch); const at = work.findIndex(row => row.action === same); if (at >= 0) work.splice(at, 1); }
+    }
+  }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
     // The apply loop skips a supersede whose replacement was refused, so its old PR is not touched: do not preflight it either.
     if ((action.replacementBranches ?? [action.replacementBranch]).some(branch => blockedBranches.has(branch))) continue;
@@ -446,6 +455,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   if (blocked.length) { result.blocked = blocked; for (const row of blocked) console.error(`compat publisher: ${row.id} ${row.version} not published, refused (${row.refusal}): open bot PR #${row.number}${row.heldBy ? ` (${row.heldBy.id} ${row.heldBy.version})` : ""} has a head changed by hand; inspect the bot branch`); }
   if (refused.length) { result.refused = refused; for (const row of refused) console.error(`compat publisher: ${row.ids.join("+")} ${row.version} not published, refused (${row.refusal}): the live state wants a member set preparation did not bundle; the next run prepares it`); }
   if (data.index.pullsUnknown) { result.withheld = "pull-inventory-unknown"; console.error("compat publisher: pull-request writes withheld (pull-inventory-unknown): the watcher could not read the pull requests in full; the tracker is still updated"); }
+  if (plan.held?.length) { result.held = plan.held; for (const row of plan.held) console.error(`compat publisher: kept PR #${row.number} (${row.version}) open and opened no smaller same-release PR: ${row.members.join(", ")} has no replacement and no explicit cause in this run`); }
   if (notes.skipped.length) { result.skipped = notes.skipped; for (const row of notes.skipped) console.error(`compat publisher: skipped ${row.state} bot PR #${row.number} (${row.id} ${row.version}): its head was changed by hand`); }
   if (input.dryRun || input.validateOnly) return result;
   for (const { action, bundle, pull, reuse } of work) {
@@ -490,13 +500,24 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     if (!Number.isSafeInteger(pr.number) || Number(pr.number) <= 0) fail("pull-response");
     published.push(pr.number as number);
     await write("POST", `${base}/actions/workflows/check.yml/dispatches`, { ref: action.branch });
-    publishedBranches.add(action.branch);
+    publishedBranches.add(action.branch); publishedPulls.set(action.branch, { number: pr.number as number, head });
     for (const id of members) result.pullRequests.push({ id, version: action.version, number: pr.number as number, head });
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
     const replacements = action.replacementBranches ?? [action.replacementBranch];
-    if (replacements.some(branch => blockedBranches.has(branch))) continue; // its replacement was refused: keep the old PR open and let the drift rows reach the tracker
+    const blockedOne = replacements.find(branch => blockedBranches.has(branch));
+    if (blockedOne) { kept.push({ number: action.number, replacement: blockedOne, reason: "replacement-blocked" }); continue; } // its replacement was refused: keep the old PR open and let the drift rows reach the tracker
     if (!replacements.every(branch => publishedBranches.has(branch))) fail("replacement-not-ready");
+    // Re-read each replacement once, right before the note and the close: it must still be open, bot-owned, on its planned branch and at the head this run published.
+    // ponytail: the window between this read and the close stays (GitHub has no compare-and-close); ceiling one stale close per run, upgrade path a close that names the expected head.
+    let changed: string | undefined;
+    for (const branch of replacements) {
+      const mine = publishedPulls.get(branch)!, raw = object(await api.request("GET", `${base}/pulls/${mine.number}`));
+      // A head changed by hand makes botPull refuse the row: for this recheck that is the same answer as a replacement that moved.
+      let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
+      if (!live || live.state !== "open" || live.branch !== branch || live.owner.head !== mine.head || object(raw.head).sha !== mine.head || object(raw.head).ref !== branch) { changed = branch; break; }
+    }
+    if (changed) { kept.push({ number: action.number, replacement: changed, reason: "replacement-changed" }); continue; }
     const current = botPull(await api.request("GET", `${base}/pulls/${action.number}`), input.repository, manifest);
     if (!current || current.state !== "open") fail("supersede-owner"); await verifyOwned(api, base, current!); await assertBase();
     // #1968 advisory 1: the note and the close are two writes, so a close refused after the note is retried without a
@@ -517,6 +538,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
         ? `PR #${action.number} carries the supersede note; close unconfirmed: state could not be re-read (${why}); rerun the publisher to close it`
         : `PR #${action.number} carries the supersede note and is still open (${why}); rerun the publisher to close it`); }
   }
+  if (kept.length) { result.kept = kept; for (const row of kept) console.error(`compat publisher: kept PR #${row.number} open with no note (${row.reason}): replacement ${row.replacement} is blocked or changed since this run published it`); }
   const changes = new Map<string, string | undefined>(verified.map(id => [id, undefined]));
   for (const action of plan.actions) if (action.kind === "update-drift") changes.set(action.id, driftBlock(action));
   for (const pull of result.pullRequests) changes.set(pull.id, undefined);
@@ -532,10 +554,12 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
 }
 
 /** One line per withheld or refused write, for the tracker. A clean run returns the empty string, so its tracker body is unchanged. */
-export function publicationNotes(result: Pick<CompatPublisherResult, "withheld" | "refused">): string {
+export function publicationNotes(result: Pick<CompatPublisherResult, "withheld" | "refused" | "held" | "kept">): string {
   const lines = [
     ...(result.withheld ? ["Pull-request writes were withheld because the pull request inventory could not be read in full (pull-inventory-unknown); any rows below are the last available evidence, so check the pull inventory before rerunning."] : []),
     ...(result.refused ?? []).map(row => `Pull-request write refused for ${row.ids.join("+")} ${row.version} (${row.refusal}): the live state changed since preparation; the next run prepares it.`),
+    ...(result.held ?? []).map(row => `Old PR #${row.number} (${row.version}) kept open and no smaller same-release PR opened: ${row.members.join(", ")} has no replacement and no explicit cause in this run (candidate row absent).`),
+    ...(result.kept ?? []).map(row => `Old PR #${row.number} kept open, no note added (${row.reason}): replacement ${row.replacement} is blocked or no longer the PR this run published.`),
   ];
   return lines.length ? `\n${lines.join("\n")}\n` : "";
 }

@@ -1,0 +1,148 @@
+import { expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { publisherState } from "../scripts/agent-compat-watch.ts";
+import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
+import { GithubApiError, publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
+import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
+import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
+
+// #2473 E1 (#1832): an old PR is replaced only by replacements this run really published and still sees, and only when every omitted member is accounted for.
+// The REAL output of the preparer (watch.json in, index.json and bundles out) goes into the publisher against an in-memory GitHub. Nothing is hand-built.
+import {readCompatVerified} from "../scripts/compat-publish-files.ts";
+import {upstreamIdentities} from "../scripts/compat-publish.ts";
+import {SOURCES} from "../scripts/compat-sources.ts";
+const IDS=["qwen","qwen-capabilities","qwen-dual"], UP=upstreamIdentities(SOURCES), NOTICE = "plugins/agent-hub/ROLE-NOTICE.md", DATE = "2026-11-07";
+const integrity = `sha512-${Buffer.alloc(64).toString("base64")}`;
+function world(deny: string[] = []) {
+  const root = mkdtempSync(join(tmpdir(), "ahub-prep-pub-")); chmodSync(root, 0o700);
+  const api = new FakeGithub(), source = readFileSync(new URL("../src/adapters/compat.ts", import.meta.url), "utf8");
+  const entry: PublishManifestEntry = { receipt: "docs/verification/2026-11-07-fixture.md", runnerOS: ["macos"], nativePlatform: "macos-arm64", autoAdmit: true,
+    install: { method: "npm-exact" }, legs: [{ id: "identity", category: "macos-runner", runnerOS: ["macos"], requiredForAdmission: true }] };
+  const manifestText = JSON.stringify({ schemaVersion: 1, entries: Object.fromEntries([...IDS,"pi"].map(id=>[id,{...entry,autoAdmit:!deny.includes(id)}])) });
+  const files: Record<string, string> = { [SOURCE]: source, [SERVER]: "// original bundle\n", [PLUGIN]: JSON.stringify({ name: "agent-hub", version: "0.34.1" }), [NOTICE]: "notice\n",
+    "package.json": JSON.stringify({ version: "0.34.1" }), "scripts/compat-receipts/manifest.json": manifestText };
+  api.addCommit(BASE, files); api.refs.set("main", BASE);
+  const put = (file: string, text: string) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text, { mode: 0o644 }); };
+  for (const [file, text] of Object.entries(files)) put(file, text);
+  put(".bun-version", "1.4.2\n");
+  const summary = (id: string, version: string, pass: boolean) => ({ schemaVersion: 1, id, version, procedureReceipt: entry.receipt, runnerOS: "macos", architecture: "arm64", generatedAt: `${DATE}T00:00:00.000Z`,
+    bounds: { totalMs: 100, legMs: 50, cleanupMs: 10, outputMs: 10 }, elapsedMs: 1, ownedStopConfirmed: true, processCleanup: "unproven", processCleanupReason: "",
+    containment: "disposable-runner-lifetime", autoAdmit: true, eligible: false, outcome: pass ? "pass" : "fail", artifact: { method: "npm-exact", integrity }, integrity,
+    installation: { status: "pass", cause: "ok", reason: "", nextStep: "" }, legs: [{ id: "identity", category: "macos-runner", requiredForAdmission: true, status: pass ? "pass" : "fail", cause: pass ? "ok" : "proof-failed", reason: "", nextStep: "" }] });
+  let round = 0;
+  /** Prepares like the workflow does: the watcher's state for the live PRs, written to watch.json, then the real preparer; returns the prepared directory. */
+  async function prepare(version: string, failing: string[] = [], extra: Record<string, unknown> = {}, useLiveState = true, pick=IDS, missing: string[]=[], versions: Record<string,string>={}) {
+    round++; const dir = join(root, `round-${round}`), summaries = join(dir, "receipts"), out = join(dir, "prepared"), watchFile = join(dir, "watch.json");
+    mkdirSync(summaries, { recursive: true });
+    const ahead = pick.map(id => ({ id, version:versions[id] ?? version }));
+    const state = useLiveState ? await publisherState(REPO, async (url: string) => ({ json: async () => /[?&]page=1\b/.test(url) ? api.pulls.filter(p => /state=open/.test(url) ? p.state === "open" : /state=all/.test(url) ? true : p.state !== "open") : [] })) : undefined;
+    writeFileSync(watchFile, JSON.stringify({ schemaVersion: 1, code: 3, report: "Published agent CLI versions ahead of their verified set (`src/adapters/compat.ts`).\n", ahead, verified: [], matrix: { include: [] },
+      ...(state?.open.length ? { openPulls: state.open } : {}), ...(state && !state.complete ? { openPullsUnknown: true } : {}), ...extra }));
+    for (const {id,version} of ahead) { if (missing.includes(id)) continue; const d = join(summaries, `compat-receipt-${id}-${version}`); mkdirSync(d); writeFileSync(join(d, "summary.json"), JSON.stringify(summary(id, version, !failing.includes(id)))); }
+    const build = async (_: CompatBuildContext) => { writeFileSync(join(root, SERVER), "// fake build\n"); writeFileSync(join(root, PLUGIN), JSON.stringify({ name: "agent-hub", version: "0.34.1" })); writeFileSync(join(root, NOTICE), "generated\n"); };
+    const prepared = await prepareCompatArtifacts({ root, out, watchFile, summariesDir: summaries, sourceBaseSha: BASE, date: DATE }, { head: () => BASE, build, upstreams: UP });
+    return { prepared, input: { preparedDir: out, repository: REPO, sourceBaseSha: BASE, dryRun: false } };
+  }
+  const open = () => api.pulls.filter(p => p.state === "open").map(p => p.head.ref);
+  return { api, prepare, open, source, manifestText, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+
+type W=ReturnType<typeof world>;
+const manifestPath="scripts/compat-receipts/manifest.json";
+const oldBranch="compat/qwen-98.0.0", pairBranch="compat/qwen+qwen-capabilities-99.0.0", groupBranch="compat/"+IDS.join("+")+"-99.0.0";
+async function publish(w:W,vs="99.0.0",ids=IDS,fail:string[]=[],missing:string[]=[],vers={}) {
+  return runCompatPublisher((await w.prepare(vs,fail,{},true,ids,missing,vers)).input,w.api);
+}
+async function legacy(w:W) {
+  await publish(w,"98.0.0",["qwen"]);
+  expect(w.open()).toEqual([oldBranch]);
+  expect(w.api.pulls[0]!.body).toContain("agent-compat-publisher:v1");
+}
+function edit(w:W,ref:string) {
+  const pr=w.api.pulls.find(p=>p.head.ref===ref && p.state==="open")!;
+  const moved=w.api.token();
+  w.api.addCommit(moved,{...w.api.files(pr.head.sha), [SOURCE]:w.source},[pr.head.sha]);
+  w.api.refs.set(ref,moved); pr.head.sha=moved;
+}
+function check(w:W,ref:string,winners:string[]) {
+  const p=w.api.pulls.filter(row=>row.state==="open" && row.head.ref===ref);
+  expect(p.length).toBe(1);
+  const files=w.api.files(p[0]!.head.sha);
+  expect(files[manifestPath]).toBe(w.manifestText);
+  expect(Object.keys(files).filter(k=>k.startsWith("docs/verification/")).sort()).toEqual(winners.map(id=>"docs/verification/2026-11-07-compat-"+id+"-99.0.0.md").sort());
+  for (const id of [...IDS,"pi"]) {
+    const versions=readCompatVerified(w.source,id);
+    expect(readCompatVerified(files[SOURCE]!,id)).toEqual(winners.includes(id)?[...versions,"99.0.0"]:versions);
+  }
+}
+
+test("a replacement closed after its dispatch keeps the old PR open with no note, reports it and still updates the tracker", async () => {
+  const w = world(); try {
+    await legacy(w);
+    const send = w.api.request.bind(w.api);
+    w.api.request = async (m, r, b) => { const reply = await send(m, r, b); if (m === "POST" && r.endsWith("/dispatches")) w.api.pulls.find(p => p.head.ref === pairBranch)!.state = "closed"; return reply; };
+    const result = await publish(w, "99.0.0", IDS, ["qwen-dual"]);
+    expect(w.api.pulls.find(p => p.head.ref === oldBranch)!.state).toBe("open");
+    expect(w.api.comments).toHaveLength(0);
+    expect(result.kept).toEqual([{ number: w.api.pulls[0]!.number, replacement: pairBranch, reason: "replacement-changed" }]);
+    expect(publicationNotes(result)).toContain("kept open, no note added (replacement-changed)");
+    expect(w.api.issues.map(issue => issue.body).join("\n")).toContain("qwen-dual");
+  } finally { w.cleanup(); }
+});
+
+test("a replacement whose head changed after its dispatch keeps the old PR open with no note and still updates the tracker", async () => {
+  const w = world(); try {
+    await legacy(w);
+    const send = w.api.request.bind(w.api);
+    w.api.request = async (m, r, b) => { const reply = await send(m, r, b); if (m === "POST" && r.endsWith("/dispatches")) edit(w, pairBranch); return reply; };
+    const result = await publish(w, "99.0.0", IDS, ["qwen-dual"]);
+    expect(w.api.pulls.find(p => p.head.ref === oldBranch)!.state).toBe("open");
+    expect(w.api.comments).toHaveLength(0);
+    expect(result.kept?.map(row => row.reason)).toEqual(["replacement-changed"]);
+    expect(w.api.issues.map(issue => issue.body).join("\n")).toContain("qwen-dual");
+  } finally { w.cleanup(); }
+});
+
+test("a member absent from the next watch keeps the old group open and opens no smaller same-release PR", async () => {
+  const w = world(); try {
+    await publish(w, "99.0.0", ["qwen", "qwen-capabilities"]);
+    const group = "compat/qwen+qwen-capabilities-99.0.0", writes = w.api.writes.length;
+    const result = await publish(w, "99.0.0", ["qwen"]);
+    expect(w.open()).toEqual([group]);
+    expect(w.api.comments).toHaveLength(0);
+    expect(result.held).toEqual([{ number: w.api.pulls[0]!.number, version: "99.0.0", branch: group, members: ["qwen-capabilities"] }]);
+    expect(result.pullRequests).toEqual([]);
+    expect(w.api.writes.slice(writes).every(row => /\/issues/.test(row.route))).toBe(true);
+    expect(publicationNotes(result)).toContain("qwen-capabilities has no replacement");
+  } finally { w.cleanup(); }
+});
+
+test("a member whose newer PR is blocked by a manual head keeps the old group open and opens no smaller same-release PR", async () => {
+  const w = world(); try {
+    const ids = ["qwen", "qwen-capabilities"], group = "compat/qwen+qwen-capabilities-99.0.0";
+    await publish(w, "99.0.0", ids);
+    await publish(w, "100.0.0", ["qwen-capabilities"]);
+    edit(w, "compat/qwen-capabilities-100.0.0");
+    const result = await publish(w, "99.0.0", ids, [], [], { "qwen-capabilities": "100.0.0" });
+    expect(result.blocked?.map(row => row.refusal)).toEqual(["manual-head"]);
+    expect(w.open()).toContain(group);
+    expect(w.open()).not.toContain("compat/qwen-99.0.0");
+    expect(w.api.comments).toHaveLength(0);
+    expect(result.pullRequests).toEqual([]);
+  } finally { w.cleanup(); }
+});
+
+test("control: a member that explicitly failed at the same release still lets the smaller PR replace the old group", async () => {
+  const w = world(); try {
+    const ids = ["qwen", "qwen-capabilities"];
+    await publish(w, "99.0.0", ids);
+    const result = await publish(w, "99.0.0", ids, ["qwen-capabilities"]);
+    expect(result.held).toBeUndefined();
+    expect(w.api.pulls[0]!.state).toBe("closed");
+    expect(w.open()).toEqual(["compat/qwen-99.0.0"]);
+    expect(result.pullRequests.map(row => row.id)).toEqual(["qwen"]);
+  } finally { w.cleanup(); }
+});

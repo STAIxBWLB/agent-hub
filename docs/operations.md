@@ -4862,6 +4862,14 @@ preparation records `pullsUnknown`, makes no bundle, and the publisher withholds
 pull-request write with the reason `pull-inventory-unknown` while still updating #888.
 If the live plan wants a member set that was not bundled, that one write is refused
 with `bundle-plan` and the rest of the run, tracker included, still runs.
+An old PR is closed only after every replacement PR was published in this run and is re-read once
+just before the note and close: it must still be open, bot-owned, on its planned branch and at the head
+the run published. If not, the old PR stays open with no note and the run reports it (`kept`). A
+same-release PR replaces an old group only when every omitted member is accounted for in this run (in a
+same-release PR, an explicit cause row such as failed, not run or policy, already published or covered by a
+newer open PR, or carried by a newer PR the run really publishes). A member absent from the watch, or whose
+newer PR is blocked by a hand-edited head, is not accounted for: the old PR stays open, the smaller
+same-release PR is not opened either, and the run reports the held release and member (`held`).
 A refused or blocked write never stops the run, and the old PR it would have replaced is
 not checked. The tracker is updated only when the run reaches that step: a write that can
 proceed and whose branch collides, or whose owned PR no longer verifies, still stops the run

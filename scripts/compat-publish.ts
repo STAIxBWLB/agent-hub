@@ -36,7 +36,9 @@ export interface CompatPublishInput {
   /** #2473 E1: id to upstream identity (an npm package or GitHub repository). An id without one is never grouped. Ids of one upstream and version that all qualify share one PR. */
   upstreams?: Readonly<Record<string, string>>;
 }
-export interface CompatPublishPlan { dryRun: boolean; actions: CompatPublishAction[] }
+/** An old open group PR kept open, and the same-release PR that would have replaced it left unopened: these members have no replacement and no explicit cause in this run. */
+export interface HeldRelease { number: number; version: string; branch: string; members: string[] }
+export interface CompatPublishPlan { dryRun: boolean; actions: CompatPublishAction[]; held?: HeldRelease[] }
 /** #2473 E1: id to upstream identity, from the watcher's source table. A source of kind `none` has no identity and is never grouped. */
 export function upstreamIdentities(sources: Readonly<Record<string, { kind: string; pkg?: string; repo?: string }>>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -294,7 +296,7 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
   // One close per old open PR across the whole plan. Same release: replaced as a whole by the one PR planned for it, whatever its member set.
   // Newer release: closed only when the PRs planned for newer versions together cover every member of the old PR.
   const releaseOf = (members: readonly string[], v: string) => members.map(id => upstreamOf(id) ? `${upstreamOf(id)}\0${v}` : `${id}\0${v}`);
-  const supersedes = new Map<number, CompatPublishAction[]>();
+  const supersedes = new Map<number, CompatPublishAction[]>(), held: HeldRelease[] = [];
   const openPrs = input.existingPullRequests.filter(pr => pr.state === "open").sort((a, b) => a.number - b.number);
   for (const old of openPrs) {
     const oldMembers: readonly string[] = old.ids ?? [old.id], oldKeys = releaseOf(oldMembers, old.version);
@@ -304,7 +306,28 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
     const covered = new Set(newer.flatMap(p => p.members));
     // A member already merged at a newer version is covered too: no planned PR carries it, and the old PR must still close once the rest is replaced.
     const mergedNewer = (id: string) => input.existingPullRequests.some(pr => pr.state === "merged" && (pr.ids ?? [pr.id]).includes(id) && compare(pr.version, old.version) > 0);
-    const replacements = same.length ? same : newer.length && oldMembers.every((id: string) => covered.has(id) || mergedNewer(id)) ? newer : [];
+    // #2473 E1: a same-release PR replaces an old group only when every omitted member is accounted for by this run: it is in a same-release PR, it has an explicit
+    // cause row (failed, not run, policy, already published or covered by a newer open PR), or a newer PR planned in this run carries it. An absent candidate (lookup unknown)
+    // accounts for nothing: the old PR stays open and the smaller same-release PR is not opened either, so one release never has two open PRs (AC1).
+    let replacements: typeof planned = [];
+    if (same.length) {
+      const inSame = new Set(same.flatMap(p => p.members)), explicit = (id: string) => actions.some(a => a.kind === "update-drift" && a.id === id && !placeholders.has(id));
+      const missing = oldMembers.filter((id: string) => !inSame.has(id) && !covered.has(id) && !mergedNewer(id) && !explicit(id));
+      if (missing.length) {
+        held.push({ number: old.number, version: old.version, branch: old.branch, members: [...missing].sort() });
+        // The held members keep a tracker row that carries their own measured legs (the preparer reads it back), under the cause not-run; the held note says why no PR opened.
+        for (const p of same) {
+          expanded.delete(p.at); planned.splice(planned.indexOf(p), 1);
+          for (const id of p.members) {
+            const row = ready.get(id)!, index = placeholders.get(id)!; dropped.delete(index);
+            actions[index] = { kind: "update-drift", id, version: row.candidate.version, cause: "not-run", legs: row.summary.legs, ...(row.summary.control ? { control: row.summary.control } : {}),
+              processCleanup: row.summary.processCleanup, ownedStopConfirmed: row.summary.ownedStopConfirmed };
+          }
+        }
+        continue;
+      }
+      replacements = [...same, ...newer.filter(p => p.members.some(id => oldMembers.includes(id) && !inSame.has(id) && !explicit(id)))];
+    } else if (newer.length && oldMembers.every((id: string) => covered.has(id) || mergedNewer(id))) replacements = newer;
     if (!replacements.length) continue;
     const last = Math.max(...replacements.map(p => p.at)), branches = [...new Set(replacements.map(p => p.branch))];
     const first = [...replacements].sort((a, b) => compare(a.version, b.version) || (a.branch < b.branch ? -1 : 1))[0]!;
@@ -314,5 +337,5 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
   const finalActions: CompatPublishAction[] = [];
   actions.forEach((action, index) => { if (dropped.has(index)) return; finalActions.push(expanded.get(index) ?? action); finalActions.push(...supersedes.get(index) ?? []); });
   actions.length = 0; actions.push(...finalActions);
-  return { dryRun: input.dryRun, actions };
+  return { dryRun: input.dryRun, actions, ...(held.length ? { held } : {}) };
 }
