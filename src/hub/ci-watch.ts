@@ -1,3 +1,4 @@
+import { checkStartTime, effectiveCheckRuns, shardAggregate } from "./ci-check-runs.ts";
 import { latestCheckRuns, requiredCheckNames, parsePrEvidence, type SdlcGh } from "./sdlc.ts";
 
 /** #1801: a single bounded snapshot per PR head and poll; each task phase gets its own deadline. */
@@ -71,7 +72,7 @@ function readyAggregatePending(check: Record<string, unknown>, readyAt: number |
 
 function evaluateCi(body: { headRefOid: string; state: string; isDraft?: boolean; statusCheckRollup: Record<string, unknown>[] }, names: readonly string[], draftOnly: boolean, readyAt?: number): CiSnapshot {
   const draft = body.isDraft === true, allRows = body.statusCheckRollup;
-  const rollup = latestCheckRuns(allRows).map(check => {
+  const rollup = effectiveCheckRuns(allRows).map(check => {
     const native = String(check?.conclusion ?? check?.state ?? "");
     return native === "CANCELLED" || draft && DEFERRED_ON_DRAFT.includes(String(check?.name ?? check?.context)) && native !== "SUCCESS"
       || !draft && readyAggregatePending(check, readyAt) || awaitingDeferredReplacement(check, allRows) ? { ...check, status: "PENDING" } : check;
@@ -122,13 +123,6 @@ type ShardCheck = { name?: unknown; status?: unknown; conclusion?: unknown; star
   checkSuite?: { status?: unknown; matchingPullRequests?: { nodes?: { number?: unknown }[]; pageInfo?: { hasNextPage?: unknown } };
     workflowRun?: { databaseId?: unknown; runAttempt?: unknown; event?: unknown; createdAt?: unknown; workflow?: { resourcePath?: unknown } } } };
 
-function shardAggregate(name: unknown): string | undefined {
-  if (typeof name !== "string") return undefined;
-  const shard = /^(check \(ubuntu-latest\)|check \(macos-latest\)) shard ([1-9]\d*)\/([1-9]\d*)$/.exec(name)
-    ?? /^(seeded guards) \(([1-9]\d*)\/([1-9]\d*)\)$/.exec(name);
-  return shard && Number(shard[2]) <= Number(shard[3]) ? shard[1] : undefined;
-}
-
 const failedCheck = (row: ShardCheck) => row.status === "COMPLETED"
   && ["FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED"].includes(String(row.conclusion));
 
@@ -141,13 +135,6 @@ function matchingRetryRun(watch: CiWatch, row: ShardCheck, readyAt?: number) {
   const runCreatedAt = typeof workflow.createdAt === "string" ? Date.parse(workflow.createdAt) : NaN;
   if (readyAt !== undefined && (!Number.isFinite(runCreatedAt) || runCreatedAt <= readyAt)) return;
   return workflow;
-}
-
-function checkStartTime(value: unknown): number | undefined {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) return;
-  const timestamp = Date.parse(value);
-  return Number.isSafeInteger(timestamp) && timestamp > 0 && new Date(timestamp).toISOString().slice(0, 19) === value.slice(0, 19)
-    ? timestamp : undefined;
 }
 
 function retryCandidate(watch: CiWatch, row: ShardCheck, readyAt?: number): CiShardRetry | undefined {
