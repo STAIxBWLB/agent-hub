@@ -266,3 +266,12 @@ test("a record set over the size limit is unknown even when every record is vali
   expect(classifyDiff(paths.slice(0, 10).map(modify).join(""), consumers)).toEqual({ files: 10, docs: "candidate" });
   expect(classifyDiff(entries, consumers)).toEqual({ files: 0, docs: "unknown" });
 });
+
+test("a run whose attempt is above the latest attempt is unknown, not unresolved or a candidate", () => {
+  const draft = phase(true), ready = phase(false);
+  // Every job row sits at attempt 2 and the run says latest 1: only the attempt <= latestAttempt rule rejects it, the first-attempt rule is satisfied.
+  const odd = { ...ready, attempt: 2, latestAttempt: 1, jobs: ready.jobs.map(job => ({ ...job, attempt: 2 })) };
+  expect(comparePhases(draft, odd)).toBe("unknown");
+  expect(comparePhases(draft, { ...odd, conclusion: "failure" })).toBe("unknown");
+  expect(comparePhases({ ...draft, attempt: 2, latestAttempt: 1, jobs: draft.jobs.map(job => ({ ...job, attempt: 2 })) }, ready)).toBe("unknown");
+});
