@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
+import { compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type PublishManifestEntry } from "./compat-publish.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
-import type { PreparedCompatArtifact, PreparedBundleDescriptor } from "./compat-prepare.ts";
+import type { PreparedCompatArtifact, PreparedBundleDescriptor, PreparedGroupDescriptor } from "./compat-prepare.ts";
 
 export interface GithubAPI { request(method: "GET" | "POST" | "PATCH", route: string, body?: unknown): Promise<unknown> }
 export interface CompatPublisherInput { preparedDir: string; repository: string; sourceBaseSha: string; dryRun: boolean; validateOnly?: boolean }
@@ -83,39 +83,58 @@ function read(file: string, cap: number): Buffer {
   } finally { closeSync(fd); }
 }
 function parse(bytes: Buffer): unknown { try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { return fail("json"); } }
-interface Bundle { descriptor: PreparedBundleDescriptor; files: Record<string, Buffer> }
+interface Bundle { descriptor: PreparedBundleDescriptor | PreparedGroupDescriptor; files: Record<string, Buffer> }
+const groupNames = (ids: readonly string[]): string[] => ["compat.ts", "server.js", "plugin.json", ...ids.map(id => `receipt-${id}.md`)];
 function load(input: CompatPublisherInput): { index: PreparedCompatArtifact; bundles: Map<string, Bundle> } {
   sha(input.sourceBaseSha); repository(input.repository);
   if (typeof input.dryRun !== "boolean" || input.validateOnly !== undefined && typeof input.validateOnly !== "boolean") fail("input");
   const root = resolve(input.preparedDir); directory(root);
   const index = object(parse(read(join(root, "index.json"), JSON_CAP)));
-  exact(index, ["schemaVersion", "sourceBaseSha", "dryRun", "watch", "artifacts", "rejectedBatch", "plan", "projections", "bundles"]);
+  exact(index, ["schemaVersion", "sourceBaseSha", "dryRun", "watch", "artifacts", "rejectedBatch", "plan", "projections", "bundles", ...(Object.hasOwn(index, "upstreams") ? ["upstreams"] : [])]);
   if (index.schemaVersion !== 1 || index.sourceBaseSha !== input.sourceBaseSha || typeof index.dryRun !== "boolean" || !Array.isArray(index.artifacts)
     || typeof index.rejectedBatch !== "boolean" || !Array.isArray(index.bundles) || index.bundles.length > MAX_COMPAT_IDS) fail("index");
+  if (Object.hasOwn(index, "upstreams")) {
+    const map = object(index.upstreams);
+    for (const [id, value] of Object.entries(map)) if (!ID.test(id) || typeof value !== "string" || !/^(npm|github):[A-Za-z0-9@/._-]{1,200}$/.test(value)) fail("index");
+    if (Object.keys(map).length > 256) fail("index");
+  }
   const watch = object(index.watch); exact(watch, ["code", "report", "candidates", "verified"]);
   if (watch.code !== 0 && watch.code !== 3 || !Array.isArray(watch.candidates) || !Array.isArray(watch.verified)) fail("watch");
   const report = string(watch.report);
   if (/[<>]|```|[\p{Cc}\p{Cf}]/u.test(report.replaceAll("\n", ""))) fail("watch-report");
   const bundles = new Map<string, Bundle>(); let total = 0;
   for (const raw of array(index.bundles, MAX_COMPAT_IDS, "index")) {
-    const row = object(raw); exact(row, ["id", "version", "directory", "descriptorSha256", "descriptorSize"]); identity(row.id, row.version);
-    const key = `${row.id}-${row.version}`;
+    const row = object(raw), grouped = Object.hasOwn(row, "ids");
+    exact(row, ["id", "version", "directory", "descriptorSha256", "descriptorSize", ...(grouped ? ["ids"] : [])]); identity(row.id, row.version);
+    const ids = grouped ? array(row.ids, MAX_COMPAT_IDS, "bundle").map(value => { identity(value, row.version); return value as string; }) : [row.id as string];
+    if (grouped && (ids.length < 2 || ids[0] !== row.id || ids.some((id, i) => i > 0 && ids[i - 1]! >= id))) fail("bundle");
+    const key = `${ids.join("+")}-${row.version}`;
     if (row.directory !== key || bundles.has(key)) fail("bundle");
     const target = join(root, key); directory(target);
-    if (readdirSync(target).sort().join("|") !== [...NAMES, "descriptor.json"].sort().join("|")) fail("bundle-files");
+    const names: readonly string[] = grouped ? groupNames(ids) : NAMES;
+    if (readdirSync(target).sort().join("|") !== [...names, "descriptor.json"].sort().join("|")) fail("bundle-files");
     const bytes = read(join(target, "descriptor.json"), JSON_CAP);
     if (bytes.length !== row.descriptorSize || digest(bytes) !== row.descriptorSha256) fail("descriptor-hash");
-    const desc = object(parse(bytes)); exact(desc, ["schemaVersion", "id", "version", "sourceBaseSha", "originalSourceSha256", "receiptPath", "files"]);
-    if (desc.schemaVersion !== 1 || desc.id !== row.id || desc.version !== row.version || desc.sourceBaseSha !== input.sourceBaseSha || !HASH.test(string(desc.originalSourceSha256, 64))) fail("descriptor");
-    receiptPath(desc.receiptPath, row.id as string, row.version as string);
-    const metadata = object(desc.files); exact(metadata, NAMES); const files: Record<string, Buffer> = {};
-    for (const name of NAMES) {
+    const desc = object(parse(bytes));
+    if (grouped) {
+      exact(desc, ["schemaVersion", "ids", "version", "sourceBaseSha", "originalSourceSha256", "receipts", "files"]);
+      if (desc.schemaVersion !== 2 || JSON.stringify(desc.ids) !== JSON.stringify(ids) || desc.version !== row.version || desc.sourceBaseSha !== input.sourceBaseSha || !HASH.test(string(desc.originalSourceSha256, 64))) fail("descriptor");
+      const list = array(desc.receipts, MAX_COMPAT_IDS, "descriptor");
+      if (list.length !== ids.length) fail("descriptor");
+      list.forEach((value, i) => { const item = object(value); exact(item, ["id", "receiptPath"]); if (item.id !== ids[i]) fail("descriptor"); receiptPath(item.receiptPath, ids[i]!, row.version as string); });
+    } else {
+      exact(desc, ["schemaVersion", "id", "version", "sourceBaseSha", "originalSourceSha256", "receiptPath", "files"]);
+      if (desc.schemaVersion !== 1 || desc.id !== row.id || desc.version !== row.version || desc.sourceBaseSha !== input.sourceBaseSha || !HASH.test(string(desc.originalSourceSha256, 64))) fail("descriptor");
+      receiptPath(desc.receiptPath, row.id as string, row.version as string);
+    }
+    const metadata = object(desc.files); exact(metadata, names); const files: Record<string, Buffer> = {};
+    for (const name of names) {
       const expected = object(metadata[name]); exact(expected, ["sha256", "size"]);
       const content = read(join(target, name), ASSET_CAP); total += content.length;
       if (total > TOTAL_CAP || content.length !== expected.size || digest(content) !== expected.sha256) fail("bundle-hash");
       files[name] = content;
     }
-    bundles.set(key, { descriptor: desc as unknown as PreparedBundleDescriptor, files });
+    bundles.set(key, { descriptor: desc as unknown as PreparedBundleDescriptor | PreparedGroupDescriptor, files });
   }
   if (readdirSync(root).sort().join("|") !== ["index.json", ...bundles.keys()].sort().join("|")) fail("artifact-files");
   return { index: index as unknown as PreparedCompatArtifact, bundles };
@@ -175,18 +194,60 @@ export function ownership(body: string, id: string, version: string): { owner: O
   if (body.slice(start, end) !== managed(owner)) fail("bot-marker");
   return { owner, prefix: body.slice(0, start), suffix: body.slice(end) };
 }
-interface BotPull extends CompatPullRequest { owner: Ownership; prefix: string; suffix: string }
+/** #2473 E1: the v2 marker of a grouped PR. Every id with its receipt path and digest, sorted by id, and the ids the group lists as not included. */
+export interface GroupOwnership { ids: string[]; version: string; sourceBaseSha: string; head: string; tree: string;
+  receipts: { id: string; receiptPath: string; receiptSha256: string }[]; unlisted: { id: string; cause: string }[] }
+const META2 = "<!-- agent-compat-publisher:v2 ";
+const UNLISTED_CAUSES = new Set(["missing-artifact", "malformed-artifact", "proof-failed", "contract-drift", "not-run", "policy", "newer-pr", "already-published"]);
+function groupTitle(ids: readonly string[], version: string): string { return ids.length > 1 ? `chore(compat): verify ${ids.join("+")} ${version}` : title(ids[0]!, version); }
+export function managedGroup(owner: GroupOwnership): string {
+  const rows = owner.receipts.map(row => `- ${row.id}: \`${row.receiptPath}\``).join("\n");
+  const not = owner.unlisted.length ? `\n\nNot included, each row unchanged:\n${owner.unlisted.map(row => `- ${row.id}: ${row.cause}`).join("\n")}` : "";
+  return `${BEGIN}\nRefs #888 and #1248.\n\nModel-free compatibility receipts for ${owner.ids.join(", ")} ${owner.version}, one upstream release.\nReceipts:\n${rows}${not}\n\nSource base: \`${owner.sourceBaseSha}\`.\nHead: \`${owner.head}\`.\n\nReview and exact-head checks are required; this PR is never auto-merged.\n\n${META2}${JSON.stringify(owner)} -->\n${END}`;
+}
+export function ownershipGroup(body: string, ids: readonly string[], version: string): { owner: GroupOwnership; prefix: string; suffix: string } {
+  if (body.split(BEGIN).length !== 2 || body.split(END).length !== 2 || body.split(META2).length !== 2) return fail("bot-marker");
+  const start = body.indexOf(BEGIN), end = body.indexOf(END) + END.length, marker = body.indexOf(META2), finish = body.indexOf(" -->", marker);
+  let value: unknown; try { value = JSON.parse(body.slice(marker + META2.length, finish)); } catch { return fail("bot-marker"); }
+  const row = object(value); exact(row, ["ids", "version", "sourceBaseSha", "head", "tree", "receipts", "unlisted"]);
+  if (JSON.stringify(row.ids) !== JSON.stringify(ids) || row.version !== version) fail("bot-marker");
+  sha(row.sourceBaseSha); sha(row.head); sha(row.tree);
+  const receipts = array(row.receipts, MAX_COMPAT_IDS, "bot-marker");
+  if (receipts.length !== ids.length) fail("bot-marker");
+  receipts.forEach((value, i) => { const item = object(value); exact(item, ["id", "receiptPath", "receiptSha256"]); if (item.id !== ids[i] || !HASH.test(string(item.receiptSha256, 64))) fail("bot-marker"); receiptPath(item.receiptPath, ids[i]!, version); });
+  const seen = new Set<string>();
+  for (const value of array(row.unlisted, MAX_COMPAT_IDS, "bot-marker")) { const item = object(value); exact(item, ["id", "cause"]); identity(item.id, version); if (ids.includes(item.id as string) || seen.has(item.id as string) || !UNLISTED_CAUSES.has(string(item.cause, 40))) fail("bot-marker"); seen.add(item.id as string); }
+  const owner = row as unknown as GroupOwnership;
+  if (body.slice(start, end) !== managedGroup(owner)) fail("bot-marker");
+  return { owner, prefix: body.slice(0, start), suffix: body.slice(end) };
+}
+const managedAny = (owner: Ownership | GroupOwnership): string => "ids" in owner ? managedGroup(owner) : managed(owner);
+/** Longest id first at each step, as the single-id reader did; a group is two or more ids joined by `+`. */
+function parseBranch(branch: string, ids: readonly string[]): { ids: string[]; version: string } | undefined {
+  const order = [...ids].sort((a, b) => b.length - a.length);
+  const walk = (text: string, acc: string[]): { ids: string[]; version: string } | undefined => {
+    for (const id of order) {
+      if (!text.startsWith(id)) continue;
+      const after = text.slice(id.length);
+      if (after.startsWith("+")) { const found = walk(after.slice(1), [...acc, id]); if (found) return found; }
+      else if (after.startsWith("-")) return { ids: [...acc, id], version: after.slice(1) };
+    }
+  };
+  return walk(branch.slice("compat/".length), []);
+}
+interface BotPull extends CompatPullRequest { owner: Ownership | GroupOwnership; prefix: string; suffix: string }
 /** Bot PRs the publisher leaves alone: a merged or closed one whose head was changed by hand is only reported (#1966), an open one with a foreign head blocks its own branch. */
 interface BotPullNotes { skipped: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked: Map<string, { number: number; id: string; version: string }> }
 function botPull(value: unknown, repo: string, manifest: Record<string, PublishManifestEntry>, notes?: BotPullNotes): BotPull | undefined {
   const row = object(value), head = object(row.head), user = object(row.user), branch = string(head.ref, 200);
   if (!branch.startsWith("compat/")) return;
-  const id = Object.keys(manifest).sort((a, b) => b.length - a.length).find(key => branch.startsWith(`compat/${key}-`));
-  if (!id) return;
-  const version = branch.slice(`compat/${id}-`.length); identity(id, version);
+  const parsed = parseBranch(branch, Object.keys(manifest));
+  if (!parsed) return;
+  const { ids, version } = parsed, id = ids[0]!; for (const member of ids) identity(member, version);
   if (user.login !== BOT || user.type !== "Bot" || object(head.repo).full_name !== repo) return;
-  if (row.title !== title(id, version) || object(row.base).ref !== "main" || !Number.isSafeInteger(row.number) || Number(row.number) <= 0) fail("bot-provenance");
-  const marker = ownership(string(row.body ?? ""), id, version);
+  if (ids.length > 1 && (ids.some((member, i) => i > 0 && ids[i - 1]! >= member) || branch !== compatBranch(ids, version))) fail("bot-provenance");
+  if (row.title !== groupTitle(ids, version) || object(row.base).ref !== "main" || !Number.isSafeInteger(row.number) || Number(row.number) <= 0) fail("bot-provenance");
+  const marker = ids.length > 1 ? ownershipGroup(string(row.body ?? ""), ids, version) : ownership(string(row.body ?? ""), id, version);
   const state = row.merged_at ? "merged" : row.state === "open" ? "open" : row.state === "closed" ? "closed" : fail("pull-state");
   if (head.sha !== marker.owner.head) {
     // #1966: only an open PR whose head is foreign blocks, and only the id and version it carries. A settled one is history.
@@ -194,19 +255,26 @@ function botPull(value: unknown, repo: string, manifest: Record<string, PublishM
     if (state === "open") notes.blocked.set(branch, { number: row.number as number, id, version }); else notes.skipped.push({ number: row.number as number, id, version, state });
     return;
   }
-  return { id, version, number: row.number as number, branch, state, ...marker };
+  return { id, version, number: row.number as number, branch, state, ...(ids.length > 1 ? { ids } : {}), ...marker };
 }
 async function verifyOwned(api: GithubAPI, base: string, pull: BotPull): Promise<void> {
   if (await ref(api, base, pull.branch) !== pull.owner.head) fail("manual-head");
   const before = await snapshot(api, base, pull.owner.sourceBaseSha), after = await snapshot(api, base, pull.owner.head);
   if (after.tree !== pull.owner.tree) fail("manual-tree");
-  const allowed = new Set([SOURCE, SERVER, PLUGIN, pull.owner.receiptPath]);
+  const owner = pull.owner, paths = "ids" in owner ? owner.receipts.map(row => row.receiptPath) : [owner.receiptPath];
+  const allowed = new Set([SOURCE, SERVER, PLUGIN, ...paths]);
   for (const key of new Set([...before.leaves.keys(), ...after.leaves.keys()])) {
     if (JSON.stringify(before.leaves.get(key)) !== JSON.stringify(after.leaves.get(key)) && !allowed.has(key)) fail("manual-files");
   }
   const original = (await blob(api, base, before, SOURCE)).toString("utf8"), current = (await blob(api, base, after, SOURCE)).toString("utf8");
-  if (current !== patchCompatSource(original, pull.id, pull.version, pull.owner.receiptPath)
-    || digest(await blob(api, base, after, pull.owner.receiptPath)) !== pull.owner.receiptSha256) fail("manual-source");
+  if ("ids" in owner) {
+    const expected = owner.receipts.reduce((text, row) => patchCompatSource(text, row.id, pull.version, row.receiptPath), original);
+    if (current !== expected) fail("manual-source");
+    for (const row of owner.receipts) if (digest(await blob(api, base, after, row.receiptPath)) !== row.receiptSha256) fail("manual-source");
+    return;
+  }
+  if (current !== patchCompatSource(original, pull.id, pull.version, owner.receiptPath)
+    || digest(await blob(api, base, after, owner.receiptPath)) !== owner.receiptSha256) fail("manual-source");
 }
 type Drift = Extract<CompatPublishAction, { kind: "update-drift" }>;
 const ROW_START = "<!-- agent-compat-receipt:start ", ROW_END = "<!-- agent-compat-receipt:end -->";
@@ -274,7 +342,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const data = load(input), base = `/repos/${repository(input.repository)}`;
   const repo = object(await api.request("GET", base));
   if (repo.full_name !== input.repository || repo.default_branch !== "main") fail("default-branch");
-  const published: number[] = [];
+  const published: number[] = [], publishedBranches = new Set<string>();
   let wrote = false;
   const assertBase = async () => {
     if (!input.dryRun && await ref(api, base, "main") !== input.sourceBaseSha) throw new MainMoved(wrote, published);
@@ -296,31 +364,37 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const manifest = object(manifestValue.entries) as unknown as Record<string, PublishManifestEntry>;
   // ponytail: reads every PR (100 pages, 10,000 PRs) on each publish and fails closed past it; upgrade: list only bot-authored compat branches (head prefix or a search query) instead of all PRs.
   const rows = await inventory(api, `${base}/pulls?state=all`, PULL_PAGES), notes: BotPullNotes = { skipped: [], blocked: new Map() }, pulls = rows.map(row => botPull(row, input.repository, manifest, notes)).filter((p): p is BotPull => !!p);
-  const args = { manifest, candidates: data.index.watch.candidates, artifacts: data.index.rejectedBatch ? [{}] : data.index.artifacts, dryRun: input.dryRun };
+  const args = { manifest, candidates: data.index.watch.candidates, artifacts: data.index.rejectedBatch ? [{}] : data.index.artifacts, dryRun: input.dryRun, ...(data.index.upstreams ? { upstreams: data.index.upstreams } : {}) };
   const baseline = planCompatPublish({ ...args, existingPullRequests: [] }), plan = planCompatPublish({ ...args, existingPullRequests: pulls });
   const verified = confirmedVerified(object(data.index.watch).verified, Object.keys(manifest), data.index.watch.candidates.map(row => row.id));
-  const baselinePrs = baseline.actions.filter(action => action.kind === "create-pr" || action.kind === "update-pr");
+  const baselinePrs = baseline.actions.filter(action => action.kind === "create-pr" || action.kind === "update-pr" || action.kind === "create-group-pr" || action.kind === "update-group-pr") as Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>[];
   if (baselinePrs.length !== data.bundles.size) fail("bundle-plan");
   const packageJson = object(parse(await blob(api, base, main, "package.json")));
   identity("package", packageJson.version);
   // Validate every prepared candidate, even if a live newer PR will suppress publication.
   for (const action of baselinePrs) {
-    const bundle = data.bundles.get(`${action.id}-${action.version}`); if (!bundle) fail("bundle-plan");
+    const members = "ids" in action ? action.ids : [action.id];
+    const bundle = data.bundles.get(`${members.join("+")}-${action.version}`); if (!bundle) fail("bundle-plan");
     const descriptor = bundle!.descriptor, files = bundle!.files;
-    if (descriptor.originalSourceSha256 !== digest(sourceBytes) || files["compat.ts"]!.toString("utf8") !== patchCompatSource(source, action.id, action.version, descriptor.receiptPath)
+    if (descriptor.originalSourceSha256 !== digest(sourceBytes)) fail("source-patch");
+    if ("ids" in action) {
+      const group = descriptor as PreparedGroupDescriptor;
+      const expected = group.receipts.reduce((text, row) => patchCompatSource(text, row.id, action.version, row.receiptPath), source);
+      if (files["compat.ts"]!.toString("utf8") !== expected || action.receipts.some(receipt => files[`receipt-${receipt.id}.md`]!.toString("utf8") !== renderPublishedReceipt(receipt))) fail("source-patch");
+    } else if (files["compat.ts"]!.toString("utf8") !== patchCompatSource(source, action.id, action.version, (descriptor as PreparedBundleDescriptor).receiptPath)
       || files["receipt.md"]!.toString("utf8") !== renderPublishedReceipt(action.receipt)) fail("source-patch");
     const plugin = object(parse(files["plugin.json"]!)); if (plugin.name !== "agent-hub" || plugin.version !== packageJson.version) fail("plugin-version");
   }
   const blocked: { number: number; id: string; version: string; refusal: "manual-head" }[] = [];
-  const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" }>; bundle: Bundle; pull?: BotPull }[] = [];
+  const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>; bundle: Bundle; pull?: BotPull }[] = [];
   for (const action of plan.actions) {
-    if (action.kind !== "create-pr" && action.kind !== "update-pr") continue;
+    if (action.kind !== "create-pr" && action.kind !== "update-pr" && action.kind !== "create-group-pr" && action.kind !== "update-group-pr") continue;
     // #1966: an open bot PR with a foreign head blocks its own id and version; every other action still runs.
     const blockedBy = notes.blocked.get(action.branch);
     if (blockedBy) { blocked.push({ ...blockedBy, refusal: "manual-head" }); continue; }
     const rawCollisions = rows.filter(value => { const row = object(value); return row.state === "open" && object(row.head).ref === action.branch; });
     const pull = pulls.find(p => p.state === "open" && p.branch === action.branch), currentRef = await ref(api, base, action.branch);
-    if (rawCollisions.length > 1 || rawCollisions.length && !pull || currentRef && !pull || action.kind === "update-pr" && pull?.number !== action.number) {
+    if (rawCollisions.length > 1 || rawCollisions.length && !pull || currentRef && !pull || (action.kind === "update-pr" || action.kind === "update-group-pr") && pull?.number !== action.number) {
       // #1968 advisory 2: a settled bot PR whose head was changed by hand leaves its branch behind, and force:false means
       // that branch can never be re-used. Name the PR and the next step rather than a collision a person has to reconstruct.
       const stale = currentRef && !pull && !rawCollisions.length ? notes.skipped.find(row => `compat/${row.id}-${row.version}` === action.branch) : undefined;
@@ -328,7 +402,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
       fail("branch-collision");
     }
     if (pull) await verifyOwned(api, base, pull);
-    work.push({ action, bundle: data.bundles.get(`${action.id}-${action.version}`)!, ...(pull ? { pull } : {}) });
+    work.push({ action, bundle: data.bundles.get(`${("ids" in action ? action.ids : [action.id]).join("+")}-${action.version}`)!, ...(pull ? { pull } : {}) });
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
     const pull = pulls.find(p => p.number === action.number); if (!pull) fail("supersede-owner"); await verifyOwned(api, base, pull!);
@@ -344,36 +418,46 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
       const live = botPull(await api.request("GET", `${base}/pulls/${pull.number}`), input.repository, manifest);
       if (!live || live.state !== "open" || live.owner.head !== pull.owner.head || live.prefix !== pull.prefix || live.suffix !== pull.suffix) fail("pull-moved");
     }
+    const members = "ids" in action ? action.ids : [action.id];
     const entries: { path: string; mode: string; type: "blob"; sha: string | null }[] = [];
-    for (const [name, file] of [["compat.ts", SOURCE], ["receipt.md", bundle.descriptor.receiptPath], ["server.js", SERVER], ["plugin.json", PLUGIN]] as const) {
+    const parts: [string, string][] = [["compat.ts", SOURCE], ["server.js", SERVER], ["plugin.json", PLUGIN]];
+    if ("ids" in action) (bundle.descriptor as PreparedGroupDescriptor).receipts.forEach(row => parts.push([`receipt-${row.id}.md`, row.receiptPath]));
+    else parts.push(["receipt.md", (bundle.descriptor as PreparedBundleDescriptor).receiptPath]);
+    for (const [name, file] of parts) {
       const value = object(await write("POST", `${base}/git/blobs`, { content: bundle.files[name]!.toString("base64"), encoding: "base64" }));
       entries.push({ path: file, mode: main.leaves.get(file)?.mode ?? "100644", type: "blob", sha: sha(value.sha) });
     }
     // The fresh-main tree omits an old unmerged receipt. A receipt already on main remains main-owned.
     const tree = sha(object(await write("POST", `${base}/git/trees`, { base_tree: main.tree, tree: entries })).sha);
     const parents = [...new Set([...(pull ? [pull.owner.head] : []), input.sourceBaseSha])];
-    const head = sha(object(await write("POST", `${base}/git/commits`, { message: `chore(compat): verify ${action.id} ${action.version}\n\nRefs #888 and #1248.`, tree, parents })).sha);
+    const name = groupTitle(members, action.version).replace(/^chore\(compat\): verify /, "");
+    const head = sha(object(await write("POST", `${base}/git/commits`, { message: `chore(compat): verify ${name}\n\nRefs #888 and #1248.`, tree, parents })).sha);
     await assertBase(); if (await ref(api, base, action.branch) !== pull?.owner.head) fail("branch-moved");
     // force:false prevents history loss. GitHub's Git Data API is not an expected-old-SHA CAS.
     if (pull) await write("PATCH", `${base}/git/refs/heads/${action.branch}`, { sha: head, force: false });
     else await write("POST", `${base}/git/refs`, { ref: `refs/heads/${action.branch}`, sha: head });
-    const owner: Ownership = { id: action.id, version: action.version, sourceBaseSha: input.sourceBaseSha, head, tree,
-      receiptPath: bundle.descriptor.receiptPath, receiptSha256: digest(bundle.files["receipt.md"]!) };
-    const body = `${pull?.prefix ?? ""}${managed(owner)}${pull?.suffix ?? ""}`;
+    const owner: Ownership | GroupOwnership = "ids" in action
+      ? { ids: [...action.ids], version: action.version, sourceBaseSha: input.sourceBaseSha, head, tree,
+        receipts: (bundle.descriptor as PreparedGroupDescriptor).receipts.map(row => ({ id: row.id, receiptPath: row.receiptPath, receiptSha256: digest(bundle.files[`receipt-${row.id}.md`]!) })),
+        unlisted: action.unlisted.map(row => ({ id: row.id, cause: row.cause })) }
+      : { id: action.id, version: action.version, sourceBaseSha: input.sourceBaseSha, head, tree,
+        receiptPath: (bundle.descriptor as PreparedBundleDescriptor).receiptPath, receiptSha256: digest(bundle.files["receipt.md"]!) };
+    const body = `${pull?.prefix ?? ""}${managedAny(owner)}${pull?.suffix ?? ""}`;
     await assertBase();
     if (pull) {
       const current = object(await api.request("GET", `${base}/pulls/${pull.number}`));
-      if (current.state !== "open" || current.title !== title(action.id, action.version) || object(current.user).login !== BOT
-        || current.body !== `${pull.prefix}${managed(pull.owner)}${pull.suffix}` || object(current.head).sha !== head) fail("pull-moved");
+      if (current.state !== "open" || current.title !== groupTitle(members, action.version) || object(current.user).login !== BOT
+        || current.body !== `${pull.prefix}${managedAny(pull.owner)}${pull.suffix}` || object(current.head).sha !== head) fail("pull-moved");
     }
-    const pr = object(await write(pull ? "PATCH" : "POST", pull ? `${base}/pulls/${pull.number}` : `${base}/pulls`, { title: title(action.id, action.version), body, ...(pull ? {} : { head: action.branch, base: "main" }) }));
+    const pr = object(await write(pull ? "PATCH" : "POST", pull ? `${base}/pulls/${pull.number}` : `${base}/pulls`, { title: groupTitle(members, action.version), body, ...(pull ? {} : { head: action.branch, base: "main" }) }));
     if (!Number.isSafeInteger(pr.number) || Number(pr.number) <= 0) fail("pull-response");
     published.push(pr.number as number);
     await write("POST", `${base}/actions/workflows/check.yml/dispatches`, { ref: action.branch });
-    result.pullRequests.push({ id: action.id, version: action.version, number: pr.number as number, head });
+    publishedBranches.add(action.branch);
+    for (const id of members) result.pullRequests.push({ id, version: action.version, number: pr.number as number, head });
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
-    if (!result.pullRequests.some(p => p.id === action.id && p.version === action.replacementVersion)) fail("replacement-not-ready");
+    if (!publishedBranches.has(action.replacementBranch)) fail("replacement-not-ready");
     const current = botPull(await api.request("GET", `${base}/pulls/${action.number}`), input.repository, manifest);
     if (!current || current.state !== "open") fail("supersede-owner"); await verifyOwned(api, base, current!); await assertBase();
     // #1968 advisory 1: the note and the close are two writes, so a close refused after the note is retried without a

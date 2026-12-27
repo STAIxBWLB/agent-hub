@@ -31,6 +31,8 @@ export interface PreparedCompatArtifact {
   plan: CompatPublishPlan;
   projections: CompatPublishPlan["actions"];
   bundles: { id: string; version: string; directory: string; descriptorSha256: string; descriptorSize: number; ids?: string[] }[];
+  /** #2473 E1: the id to upstream map the plan grouped by, present only when grouping was on. The publisher recomputes the plan from it. */
+  upstreams?: Record<string, string>;
 }
 export class CompatPrepareError extends Error {
   readonly cause: "input" | "build" | "timeout" | "restore" | "output";
@@ -210,7 +212,7 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
   if (!canonical.rejectedBatch && JSON.stringify(plan) !== JSON.stringify(originalPlan)) throw new CompatPrepareError("input");
   const originals = new Map([SOURCE, ...ASSETS].map(file => [file, read(join(root, file), ASSET_CAP)]));
   const source = originals.get(SOURCE)!.bytes.toString("utf8"), result: PreparedCompatArtifact = { schemaVersion: 1, sourceBaseSha: input.sourceBaseSha,
-    dryRun: !!input.dryRun, watch: observed, ...canonical, plan, projections: plan.actions, bundles: [] };
+    dryRun: !!input.dryRun, watch: observed, ...canonical, plan, projections: plan.actions, bundles: [], ...(ports.upstreams ? { upstreams: ports.upstreams } : {}) };
   if (input.retry === true) reconcileRetry(result, source, manifest, ports);
   const parent = dirname(out); ownedDirectory(parent); mkdirSync(out, { mode: 0o700 });
   const home = mkdtempSync(join(tmpdir(), "ahub-compat-prepare-")), controller = new AbortController(), deadline = performance.now() + TOTAL_MS;
