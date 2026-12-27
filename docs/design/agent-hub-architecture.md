@@ -22,6 +22,7 @@ paths:
   - src/omniroute/client.ts
   - src/models/route/runtime.ts
   - src/memory/client.ts
+  - src/memory/capture-open.ts
   - src/local/sandbox.ts
 covers: [architecture]
 tags: [agent-hub, dogfood]
