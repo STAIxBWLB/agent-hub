@@ -112,7 +112,7 @@ import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import { captureSessionKey, candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
 import { driftCardOf, driftCardUntouched, driftCards, type DriftedAgent } from "./agent-drift.ts";
-import { cancellationRemainder, personCancellation, requireCancellationRevision, requirePersonOwnerDecision } from "./tasks-cancel.ts";
+import { cancellationRemainder, personCancellation, plannerCancellationHint, requireCancellationRevision, requirePersonOwnerDecision } from "./tasks-cancel.ts";
 import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
@@ -4416,16 +4416,17 @@ export class Tasks {
         else if (!auditTask || !["backlog", "proposed", "in_progress"].includes(task.state) || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal(`the hub may cancel only a pending security audit without a ledger or work evidence; inspect task ${task.id} with ahub task show ${task.id}`);
       }
       else if (by !== USER) {
+        const proposer = task.history.find(h => h.event === "proposed" || h.event === "backlogged")?.by;
         try { this.planningAuthority(by, task); }
         catch (error) {
+          if (!(error instanceof PreEffectToolRefusal)) throw error;
           const hint = this.cancellationHint(task);
-          if (hint && error instanceof PreEffectToolRefusal) throw new PreEffectToolRefusal(`${error.message}. Check hub_task_show.${hint}`);
-          throw error;
+          const next = plannerCancellationHint(task, hint && `.${hint}`, proposer);
+          throw new PreEffectToolRefusal(`${error.message}. Check hub_task_show${next}`);
         }
-        const proposer = task.history.find(h => h.event === "proposed" || h.event === "backlogged")?.by;
         // #812 AC5: back in proposed or backlog with no execution evidence (the `hub_backlog_return_untouched` test: no branch, commit, PR, local check, done, verdict or reopen), an accepted-then-declined task is cancellable; any such evidence keeps today's refusal.
         if (proposer !== by || !["backlog", "proposed"].includes(task.state) || taskHasWorkEvidence(task)) {
-          const next = this.cancellationHint(task) || (proposer === HUB ? `; task #${task.id} was created by the hub, so only the person can cancel it: ahub task cancel ${task.id} --reason <text> (a recurring-finding card that matched unrelated findings is a false recurrence)` : "");
+          const next = plannerCancellationHint(task, this.cancellationHint(task), proposer);
           throw new PreEffectToolRefusal(`planner may cancel only its own historically unaccepted backlog or proposed work${next}`);
         }
       }

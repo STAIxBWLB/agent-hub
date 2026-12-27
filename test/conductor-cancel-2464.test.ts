@@ -217,3 +217,55 @@ test("#2464 AC6b reviewer changes leave the person's ownership intact", async ()
   await tasks.unassign(id, "user");
   expect(board.get(id)?.owner).toBeNull();
 });
+
+test("#2546 planner refusal chooses a rostered conductor or the person's command without changing the card", async () => {
+  const { tasks, roles, board, state } = fixture();
+  roles.codex.push("planner");
+  const other = board.propose("kimi", { title: "other", class: "implement" });
+  const mine = board.propose("codex", { title: "mine", class: "implement" });
+  const started = board.update(mine.id, "kimi", "accepted", { owner: "kimi", state: "in_progress" });
+  for (const task of [other, started]) {
+    for (const roster of [true, false]) {
+      state.roster = roster;
+      const refusal = await tasks.cancel(task.id, "codex", { reason: "obsolete" }).then(() => undefined, (error: Error) => error.message);
+      if (roster) {
+        expect(refusal).toContain(`Ask the configured conductor claude to inspect task #${task.id}`);
+        expect(refusal).not.toContain("ahub task cancel");
+      } else {
+        expect(refusal).toBe(`planner may cancel only its own historically unaccepted backlog or proposed work. The person can run ahub task cancel ${task.id} --reason <text>`);
+      }
+      expect(board.get(task.id)).toEqual(task);
+    }
+  }
+});
+
+test("#2546 private planner refusals reveal only the id even with a conductor on the roster", async () => {
+  const { tasks, board, roles } = fixture();
+  roles.codex.push("planner");
+  const task = board.propose("kimi", { title: "private title", detail: "private detail", class: "implement", signals: ["pii"] });
+  const refusal = await tasks.cancel(task.id, "codex", { reason: "obsolete" }).then(() => undefined, (error: Error) => error.message);
+  expect(refusal).toBe(`planner may cancel only its own historically unaccepted backlog or proposed work. The person can run ahub task cancel ${task.id} --reason <text>`);
+  expect(board.get(task.id)).toEqual(task);
+});
+
+test("#2546 a planning authority refusal still gives the next step for an unrostered conductor", async () => {
+  const { tasks, board, state } = fixture();
+  state.roster = false;
+  const task = board.propose("kimi", { title: "unassigned", class: "implement" });
+  const refusal = await tasks.cancel(task.id, "codex", { reason: "obsolete" }).then(() => undefined, (error: Error) => error.message);
+  expect(refusal).toContain("planning requires a person or configured planner role");
+  expect(refusal).toContain(`The person can run ahub task cancel ${task.id} --reason <text>`);
+  expect(board.get(task.id)).toEqual(task);
+});
+
+test("#2546 only an agent owner can have a running turn after cancellation by the person", async () => {
+  const { tasks, board } = fixture();
+  for (const owner of ["user", "codex"]) {
+    const { id } = board.propose("user", { title: "assigned", class: "implement" });
+    board.update(id, "user", "assigned", { owner });
+    const result = await tasks.cancel(id, "user", { reason: "obsolete" });
+    const { remaining } = tasks.cancellationView(result);
+    if (owner === "user") expect(remaining).not.toHaveProperty("possibleRunningOwner");
+    else expect(remaining).toHaveProperty("possibleRunningOwner", owner);
+  }
+});

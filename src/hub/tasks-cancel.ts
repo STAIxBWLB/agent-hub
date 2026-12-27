@@ -10,6 +10,14 @@ export function personCancellation(task: Pick<Task, "owner" | "reserved" | "need
   if (task.needsPerson) return "person-run";
 }
 
+/** A refusal can name the person's command using just the task id, even on private work. */
+export function plannerCancellationHint(task: Task, hint: string, proposer?: PeerId): string {
+  if (hint) return hint;
+  const command = `ahub task cancel ${task.id} --reason <text>`;
+  if (proposer === HUB) return `; task #${task.id} was created by the hub, so only the person can cancel it: ${command} (a recurring-finding card that matched unrelated findings is a false recurrence)`;
+  return `. The person can run ${command}`;
+}
+
 /** D3a: do not let an agent remove the person's assignment to make a card cancellable. */
 export function requirePersonOwnerDecision(task: Task, by: PeerId, patch: Partial<Pick<Task, "owner" | "reserved">>): void {
   if (by === USER || by === HUB) return;
@@ -53,7 +61,7 @@ export function cancellationRemainder(task: Task, deps: TasksDeps, privateTask: 
     ...(task.sdlc?.pr ? { pr: task.sdlc.pr } : {}),
     ...(tree ? { worktree: tree.path } : {}),
     ...(worktrees.length > 1 ? { worktrees } : {}),
-    ...(task.owner ? { possibleRunningOwner: task.owner } : {}),
+    ...(task.owner && task.owner !== USER ? { possibleRunningOwner: task.owner } : {}),
     blocked,
   };
 }
