@@ -517,3 +517,50 @@ test("CLI HTTP failures retain their status: 503 proof failure refuses fresh adm
     expect(readFileSync(output, "utf8")).toBe("run_gate=false\nverified_run=\nadmission=unknown\n");
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 20_000);
+
+// #2547: an in-progress page whose total_count differs from its rows is read again, never used while incomplete.
+function inProgressApi(pages: ({ total_count: number; workflow_runs: unknown[] })[]) {
+  const calls: string[] = [];
+  let index = 0;
+  const api = async (path: string) => {
+    calls.push(path);
+    if (path.includes("status=success")) return { total_count: 0, workflow_runs: [] };
+    if (path.includes("status=in_progress")) return pages[Math.min(index++, pages.length - 1)];
+    throw new Error("unexpected read " + path);
+  };
+  return { api, calls, reads: () => calls.filter(path => path.includes("status=in_progress")).length };
+}
+
+test("#2547 AC1 an incomplete in-progress page followed by a complete one gives the decision of the complete one", async () => {
+  const { api, reads } = inProgressApi([{ total_count: 1, workflow_runs: [] }, { total_count: 0, workflow_runs: [] }]);
+  const slept: number[] = [];
+  expect(await gates.readFullGateAdmission(api, "expected", { sleep: async (ms: number) => { slept.push(ms); } })).toEqual({ kind: "run" });
+  expect(reads()).toBe(2);
+  expect(slept).toEqual([500]);
+});
+
+test("#2547 AC2 a page that stays incomplete refuses after two retries and AC5 never uses its rows", async () => {
+  const { api, reads } = inProgressApi([{ total_count: 3, workflow_runs: [{ id: 7, head_sha: "x", status: "in_progress" }] }]);
+  const slept: number[] = [];
+  expect(await gates.readFullGateAdmission(api, "expected", { sleep: async (ms: number) => { slept.push(ms); } }))
+    .toEqual({ kind: "unknown", reason: "GitHub full-gate evidence unavailable or incomplete (active inventory incomplete)" });
+  expect(reads()).toBe(3);
+  expect(slept).toEqual([500, 1000]);
+});
+
+test("#2547 AC3 a page of 100 rows with a higher total refuses without a retry", async () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, head_sha: "x", status: "in_progress" }));
+  const { api, reads } = inProgressApi([{ total_count: 101, workflow_runs: rows }]);
+  expect(await gates.readFullGateAdmission(api, "expected", { sleep: async () => { throw new Error("must not sleep"); } }))
+    .toEqual({ kind: "unknown", reason: "GitHub full-gate evidence unavailable or incomplete (active inventory incomplete)" });
+  expect(reads()).toBe(1);
+});
+
+test("#2547 AC4 a retry never passes the deadline: the refusal stands without another read", async () => {
+  const { api, reads } = inProgressApi([{ total_count: 1, workflow_runs: [] }, { total_count: 0, workflow_runs: [] }]);
+  let slept = 0;
+  expect(await gates.readFullGateAdmission(api, "expected", { deadline: 1_000, now: () => 800, sleep: async () => { slept++; } }))
+    .toEqual({ kind: "unknown", reason: "GitHub full-gate evidence unavailable or incomplete (active inventory incomplete)" });
+  expect(reads()).toBe(1);
+  expect(slept).toBe(0);
+});
