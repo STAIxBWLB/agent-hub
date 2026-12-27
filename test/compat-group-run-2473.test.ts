@@ -175,6 +175,19 @@ test("a stale preparation whose live plan drops a member has no exact bundle: th
   } finally { f.cleanup(); }
 });
 
+test("an unbundled live action whose branch holds a foreign ref is refused with its reason, not aborted by the branch checks", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("100.0.0", ["qwen"]).input, f.api);
+    const writes = f.api.writes.length, p = f.prepare("99.0.0");
+    // The live plan wants qwen alone, which preparation did not bundle; a stranger's ref already sits on that branch.
+    f.api.refs.set("compat/qwen-99.0.0", f.api.refs.get("main")!);
+    const applied = await runCompatPublisher(p.input, f.api);
+    expect(applied.refused).toEqual([{ ids: ["qwen"], version: "99.0.0", refusal: "bundle-plan" }]);
+    expect(applied.pullRequests).toEqual([]);
+    expect(f.api.writes.slice(writes).every(row => /\/issues/.test(row.route))).toBe(true);
+  } finally { f.cleanup(); }
+});
+
 test("pi's hand-edited open PR also blocks qwen at the same upstream release, and nothing opens a second PR for it (disjoint winners, edited head)", async () => {
   const f = fixture(); try {
     const first = await runCompatPublisher(f.prepare("99.0.0", ["qwen"]).input, f.api);

@@ -416,6 +416,11 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const blockedBy = notes.blocked.get(action.branch) ?? [...notes.blocked.values()].find(row => row.version === action.version
       && row.ids.some(id => actionMembers.includes(id) || data.index.upstreams?.[id] !== undefined && actionMembers.some(member => data.index.upstreams?.[member] === data.index.upstreams?.[id])));
     if (blockedBy) { blocked.push({ number: blockedBy.number, id: action.id, version: action.version, ...(blockedBy.id !== action.id || blockedBy.version !== action.version ? { heldBy: { id: blockedBy.id, version: blockedBy.version } } : {}), refusal: "manual-head" }); blockedBranches.add(action.branch); continue; }
+    // Every live action is bound to the exact files prepared for its member set before anything is written or a dry run succeeds,
+    // and before the branch is inspected: an action with no bundle never writes, so a collision or a foreign head on its branch cannot abort the run.
+    // The live state may have moved since preparation: that one write is refused with its reason and the rest, tracker included, still runs.
+    const bundle = data.bundles.get(`${actionMembers.join("+")}-${action.version}`);
+    if (!bundle || ("ids" in action) !== (bundle.descriptor.schemaVersion === 2)) { refused.push({ ids: [...actionMembers], version: action.version, refusal: "bundle-plan" }); blockedBranches.add(action.branch); continue; }
     const rawCollisions = rows.filter(value => { const row = object(value); return row.state === "open" && object(row.head).ref === action.branch; });
     const pull = pulls.find(p => p.state === "open" && p.branch === action.branch), currentRef = await ref(api, base, action.branch);
     // #2473 E1: a branch left behind by a closed bot PR that is still its own unchanged head is reused; anything else on it is a collision.
@@ -429,10 +434,6 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     }
     if (pull) await verifyOwned(api, base, pull);
     if (reuse) await verifyOwned(api, base, reuse);
-    // Every live action is bound to the exact files prepared for its member set before anything is written or a dry run succeeds.
-    // The live state may have moved since preparation: that one write is refused with its reason and the rest, tracker included, still runs.
-    const bundle = data.bundles.get(`${actionMembers.join("+")}-${action.version}`);
-    if (!bundle || ("ids" in action) !== (bundle.descriptor.schemaVersion === 2)) { refused.push({ ids: [...actionMembers], version: action.version, refusal: "bundle-plan" }); blockedBranches.add(action.branch); continue; }
     work.push({ action, bundle: bundle!, ...(pull ? { pull } : {}), ...(reuse ? { reuse } : {}) });
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
