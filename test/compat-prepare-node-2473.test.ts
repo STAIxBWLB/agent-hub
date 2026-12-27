@@ -10,7 +10,7 @@ test("the prepare CLI under Node reads the upstream map and reaches its own inpu
   try {
     writeFileSync(join(dir, "watch.json"), "{}");
     const run = spawnSync("node", ["--experimental-strip-types", "scripts/compat-prepare.ts", "--watch", join(dir, "watch.json"), "--summaries", join(dir, "none"), "--out", join(dir, "out"),
-      "--source-base", "a".repeat(40), "--date", "2026-11-07"], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, NODE_NO_WARNINGS: "1" } });
+      "--source-base", "a".repeat(40), "--date", "2026-11-07"], { cwd: join(import.meta.dir, ".."), encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, NODE_NO_WARNINGS: "1" } });
     expect(run.stderr).toContain("compat preparation input");
     expect(run.stderr).not.toMatch(/ERR_|SyntaxError|parameter propert|Cannot find module/i);
     expect(run.status).toBe(1);

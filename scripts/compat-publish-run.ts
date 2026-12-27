@@ -376,7 +376,8 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const manifestValue = object(parse(await blob(api, base, main, "scripts/compat-receipts/manifest.json")));
   const manifest = object(manifestValue.entries) as unknown as Record<string, PublishManifestEntry>;
   // ponytail: reads every PR (100 pages, 10,000 PRs) on each publish and fails closed past it; upgrade: list only bot-authored compat branches (head prefix or a search query) instead of all PRs.
-  const rows = await inventory(api, `${base}/pulls?state=all`, PULL_PAGES), notes: BotPullNotes = { skipped: [], skippedBranch: new Map(), blocked: new Map() }, pulls = rows.map(row => botPull(row, input.repository, manifest, notes)).filter((p): p is BotPull => !!p);
+  // An unknown pull inventory (recorded by preparation) means the list is not read at all: it may be past the bound or unavailable, and only the drift rows and the tracker are written on this path.
+  const rows = data.index.pullsUnknown ? [] : await inventory(api, `${base}/pulls?state=all`, PULL_PAGES), notes: BotPullNotes = { skipped: [], skippedBranch: new Map(), blocked: new Map() }, pulls = rows.map(row => botPull(row, input.repository, manifest, notes)).filter((p): p is BotPull => !!p);
   const args = { manifest, candidates: data.index.watch.candidates, artifacts: data.index.rejectedBatch ? [{}] : data.index.artifacts, dryRun: input.dryRun, ...(data.index.upstreams ? { upstreams: data.index.upstreams } : {}) };
   const live = planCompatPublish({ ...args, existingPullRequests: pulls });
   // An unknown pull inventory (recorded by preparation) withholds only the pull-request writes: no bundle was made, and the drift rows and the tracker are still written.
@@ -529,7 +530,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
 /** One line per withheld or refused write, for the tracker. A clean run returns the empty string, so its tracker body is unchanged. */
 export function publicationNotes(result: Pick<CompatPublisherResult, "withheld" | "refused">): string {
   const lines = [
-    ...(result.withheld ? ["Pull-request writes were withheld because the pull request inventory could not be read in full (pull-inventory-unknown); the rows below are still current."] : []),
+    ...(result.withheld ? ["Pull-request writes were withheld because the pull request inventory could not be read in full (pull-inventory-unknown); any rows below are the last available evidence, so check the pull inventory before rerunning."] : []),
     ...(result.refused ?? []).map(row => `Pull-request write refused for ${row.ids.join("+")} ${row.version} (${row.refusal}): the live state changed since preparation; the next run prepares it.`),
   ];
   return lines.length ? `\n${lines.join("\n")}\n` : "";
@@ -570,15 +571,22 @@ export function ghRestAPI(): GithubAPI {
     });
   } };
 }
+const VALUE_FLAGS = ["--prepared", "--repo", "--source-base", "--retain-rows", "--verified-ids", "--candidate-ids", "--notes"];
+/** Every value-taking flag needs a value that is not itself an option, so `--notes --dry-run` can never swallow the flag that keeps a run from writing. Refused before any GitHub request. */
+export function parsePublisherArguments(argv: readonly string[]): { fields: Record<string, string>; dryRun: boolean; validateOnly: boolean } {
+  const args = [...argv], fields: Record<string, string> = {}; let dryRun = false, validateOnly = false;
+  while (args.length) {
+    const key = args.shift()!;
+    if (key === "--dry-run" && !dryRun) { dryRun = true; continue; }
+    if (key === "--validate-only" && !validateOnly) { validateOnly = true; continue; }
+    if (!VALUE_FLAGS.includes(key) || fields[key] || !args.length || !args[0] || args[0].startsWith("--")) fail("arguments"); fields[key] = args.shift()!;
+  }
+  if (fields["--notes"] && (fields["--retain-rows"] || dryRun || validateOnly)) fail("arguments");
+  return { fields, dryRun, validateOnly };
+}
 if (import.meta.main) {
   try {
-    const args = process.argv.slice(2), fields: Record<string, string> = {}; let dryRun = false, validateOnly = false;
-    while (args.length) {
-      const key = args.shift()!;
-      if (key === "--dry-run" && !dryRun) { dryRun = true; continue; }
-      if (key === "--validate-only" && !validateOnly) { validateOnly = true; continue; }
-      if (!["--prepared", "--repo", "--source-base", "--retain-rows", "--verified-ids", "--candidate-ids", "--notes"].includes(key) || fields[key] || !args.length) fail("arguments"); fields[key] = args.shift()!;
-    }
+    const { fields, dryRun, validateOnly } = parsePublisherArguments(process.argv.slice(2));
     const repo = repository(fields["--repo"] ?? process.env.GITHUB_REPOSITORY ?? ""), api = ghRestAPI();
     if (fields["--retain-rows"]) {
       if (fields["--prepared"] || fields["--source-base"] || validateOnly) fail("arguments");
@@ -602,7 +610,7 @@ if (import.meta.main) {
         } finally { closeSync(fd); }
       }
     } else {
-      if (!fields["--prepared"] || !fields["--source-base"] || fields["--verified-ids"] || fields["--candidate-ids"] || fields["--notes"] && (dryRun || validateOnly)) fail("arguments");
+      if (!fields["--prepared"] || !fields["--source-base"] || fields["--verified-ids"] || fields["--candidate-ids"]) fail("arguments");
       const result = await runCompatPublisher({ preparedDir: fields["--prepared"]!, repository: repo, sourceBaseSha: fields["--source-base"]!, dryRun, validateOnly }, api);
       if (fields["--notes"]) appendNotes(resolve(fields["--notes"]), publicationNotes(result));
       if (process.env.COMPAT_REPREPARE === "true" && process.env.GITHUB_OUTPUT && !validateOnly) {

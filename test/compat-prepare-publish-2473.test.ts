@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
-import { publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
+import { GithubApiError, publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
 import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
@@ -69,12 +69,18 @@ test("a reduced group: a live PR already covers pi, so preparation bundles qwen 
   } finally { w.cleanup(); }
 });
 
-test("an unknown pull inventory: no bundle is made, the PR writes are withheld with the reason, and the tracker is still updated", async () => {
+test("an unknown pull inventory never reads the PR list: validate-only and apply both pass, no ref or PR is written, the drift rows and the reason reach the tracker", async () => {
   const w = world(); try {
     const p = await w.prepare("99.0.0", ["pi"], { openPullsUnknown: true }, false);
     expect(p.prepared.bundles).toEqual([]); expect(p.prepared.pullsUnknown).toBe(true);
+    // The pull list is unavailable (past its bound or failing) while every other read works.
+    let listReads = 0;
+    w.api.pullPage = () => { listReads++; throw new GithubApiError(503); };
+    const validated = await runCompatPublisher({ ...p.input, validateOnly: true }, w.api);
+    expect(validated.withheld).toBe("pull-inventory-unknown");
     const result = await runCompatPublisher(p.input, w.api);
     expect(result.withheld).toBe("pull-inventory-unknown");
+    expect(listReads).toBe(0);
     expect(result.pullRequests).toEqual([]); expect(w.open()).toEqual([]);
     expect(w.api.writes.some(row => /\/git\/|\/pulls/.test(row.route))).toBe(false);
     expect(w.api.issues.map(issue => issue.body).join("\n")).toContain("pi");

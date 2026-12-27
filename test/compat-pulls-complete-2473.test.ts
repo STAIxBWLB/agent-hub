@@ -46,7 +46,7 @@ test("the tracker notes name a withheld inventory and each refused member set, a
   const { publicationNotes } = await import("../scripts/compat-publish-run.ts");
   expect(publicationNotes({})).toBe("");
   expect(publicationNotes({ refused: [] })).toBe("");
-  expect(publicationNotes({ withheld: "pull-inventory-unknown" })).toBe("\nPull-request writes were withheld because the pull request inventory could not be read in full (pull-inventory-unknown); the rows below are still current.\n");
+  expect(publicationNotes({ withheld: "pull-inventory-unknown" })).toBe("\nPull-request writes were withheld because the pull request inventory could not be read in full (pull-inventory-unknown); any rows below are the last available evidence, so check the pull inventory before rerunning.\n");
   expect(publicationNotes({ refused: [{ ids: ["pi", "qwen"], version: "99.0.0", refusal: "bundle-plan" }, { ids: ["qwen"], version: "98.0.0", refusal: "bundle-plan" }] }))
     .toBe("\nPull-request write refused for pi+qwen 99.0.0 (bundle-plan): the live state changed since preparation; the next run prepares it.\nPull-request write refused for qwen 98.0.0 (bundle-plan): the live state changed since preparation; the next run prepares it.\n");
 });
@@ -61,4 +61,21 @@ test("the notes are appended to the report file, and a clean run leaves it byte-
     appendNotes(file, publicationNotes({ withheld: "pull-inventory-unknown" }));
     expect(readFileSync(file, "utf8")).toBe(`report\n${publicationNotes({ withheld: "pull-inventory-unknown" })}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// A value-taking flag never swallows the next flag, so `--notes --dry-run` cannot turn a dry run into a writing one.
+test("the publisher's arguments refuse a missing, empty or option-shaped value and --notes with --retain-rows, dry or validate-only runs, before any request", async () => {
+  const { parsePublisherArguments } = await import("../scripts/compat-publish-run.ts");
+  const base = ["--prepared", "p", "--source-base", "a".repeat(40)];
+  expect(() => parsePublisherArguments([...base, "--notes", "--dry-run"])).toThrow("arguments");
+  expect(() => parsePublisherArguments([...base, "--notes", "--validate-only"])).toThrow("arguments");
+  expect(() => parsePublisherArguments([...base, "--notes"])).toThrow("arguments");
+  expect(() => parsePublisherArguments([...base, "--notes", ""])).toThrow("arguments");
+  expect(() => parsePublisherArguments(["--prepared", "--dry-run", "--source-base", "x"])).toThrow("arguments");
+  expect(() => parsePublisherArguments(["--retain-rows", "r.md", "--notes", "n.md"])).toThrow("arguments");
+  expect(() => parsePublisherArguments([...base, "--notes", "n.md", "--dry-run"])).toThrow("arguments");
+  expect(() => parsePublisherArguments([...base, "--notes", "n.md", "--validate-only"])).toThrow("arguments");
+  const ok = parsePublisherArguments([...base, "--notes", "n.md"]);
+  expect(ok).toEqual({ fields: { "--prepared": "p", "--source-base": "a".repeat(40), "--notes": "n.md" }, dryRun: false, validateOnly: false });
+  expect(parsePublisherArguments([...base, "--dry-run"]).dryRun).toBe(true);
 });

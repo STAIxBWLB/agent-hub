@@ -290,7 +290,7 @@ if (import.meta.main) {
     const args = process.argv.slice(2), fields: Record<string, string> = {}; let dryRun = false, retry = false;
     while (args.length) { const key = args.shift()!; if (key === "--dry-run" && !dryRun) { dryRun = true; continue; }
       if (key === "--retry" && !retry) { retry = true; continue; }
-      if (!["--watch", "--summaries", "--out", "--source-base", "--date"].includes(key) || fields[key] || !args.length) throw new CompatPrepareError("input"); fields[key] = args.shift()!; }
+      if (!["--watch", "--summaries", "--out", "--source-base", "--date"].includes(key) || fields[key] || !args.length || !args[0] || args[0].startsWith("--")) throw new CompatPrepareError("input"); fields[key] = args.shift()!; }
     if (["--watch", "--summaries", "--out", "--source-base", "--date"].some(key => !fields[key])) throw new CompatPrepareError("input");
     const result = await prepareCompatArtifacts({ watchFile: fields["--watch"]!, summariesDir: fields["--summaries"]!, out: fields["--out"]!, sourceBaseSha: fields["--source-base"]!, date: fields["--date"]!, dryRun, retry }, {
       upstreams: upstreamIdentities(SOURCES),

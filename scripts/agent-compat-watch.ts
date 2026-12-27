@@ -225,7 +225,7 @@ export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch, 
     for (let index = 0; index < args.length; index++) {
       const arg = args[index]!;
       if (arg === "--json") { json = true; continue; }
-      if (!["--report", "--output", "--github-output"].includes(arg) || options[arg] !== undefined || !args[index + 1]) throw Error("arguments");
+      if (!["--report", "--output", "--github-output"].includes(arg) || options[arg] !== undefined || !args[index + 1] || args[index + 1]!.startsWith("--")) throw Error("arguments");
       options[arg] = args[++index]!;
     }
     const manifest = JSON.parse(readFileSync(new URL("./compat-receipts/manifest.json", import.meta.url), "utf8"));
