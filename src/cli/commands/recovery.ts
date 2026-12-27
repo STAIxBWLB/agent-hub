@@ -1,4 +1,4 @@
-import { authorizeConductorOperation, retireConductorOperation } from "../conductor-recovery.ts";
+import { assertConductorContinuation, authorizeConductorOperation, retireConductorOperation } from "../conductor-recovery.ts";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -73,6 +73,7 @@ export async function run(context: CommandContext) {
       if (delegatedFresh !== undefined) { audit("refused"); fail(LIVE_TEST_PERSON_REFUSAL); }
       throw error;
     }
+    if (conductorPeer) assertConductorContinuation(operation, cwd);
     if (action !== "status" && isCompiledCli && !operation.plan.sourceExecutable)
       fail("this recovery requires its retained npm package coordinator; run ahub recovery resume with the matching npm CLI");
     if (delegatedFresh !== undefined) {

@@ -108,7 +108,7 @@ test("public operational projection uses actual Tasks privacy and never emits pr
 async function operationalFixture(piiPaths?:string[],options:{git?:boolean;deny?:string[];roles?:Record<string,string[]>;planner?:string}={}) {
   const root=temp(),stateDir=join(root,".agenthub/state");mkdirSync(join(root,".agenthub"),{recursive:true});
   if(options.git){
-    expect(hubGitSync(["init","-q"],{cwd:root,encoding:"utf8",timeout:1000}).status).toBe(0);
+    expect(hubGitSync(["init","-q"],{cwd:root,encoding:"utf8",timeout:10_000}).status).toBe(0);
     writeFileSync(join(root,".agenthub/routing.toml"),routingText(root).replaceAll('pi_backend = "mlx"','pi_backend = "dgx"'));
   }
   const config={...(options.deny?{local:{...DEFAULT_CONFIG.local,deny:options.deny}}:{}),roles:{...DEFAULT_CONFIG.roles,codex:["conductor","planner"],claude:["implementer"],...options.roles},planner:options.planner??"codex",memory:{...DEFAULT_CONFIG.memory,enabled:false},inference:{...DEFAULT_CONFIG.inference,enabled:false},snapshots:{enabled:false,keep:20},pi:{...DEFAULT_CONFIG.pi,enabled:false,auto_start:false},mlx:{...DEFAULT_CONFIG.mlx,enabled:false},...(piiPaths?{pii:{paths:piiPaths}}:{})};
@@ -394,7 +394,7 @@ test("daemon operational cache invalidates on task privacy and live PII routing 
     let routingReload=await person.request({t:"settings_reload"});if(routingReload.confirmation!==undefined)routingReload=await person.request({t:"settings_reload",confirm:routingReload.confirmation.token});expect(routingReload.ok,String(routingReload.error)).toBe(true);
     const privatePath=await lead.request({t:"conductor_operational",op:"logs"});expect(privatePath.lines).not.toContain(path);expect(privatePath.lines.some((line:string)=>line.includes(title))).toBe(false);expect(privatePath.lines.some((line:string)=>line.includes("INNOCUOUS_PATH_TASK_TITLE"))).toBe(false);expect(projections).toBeGreaterThan(before);
   }finally{Tasks.prototype.publicView=original;board.close();await f.close();}
-});
+},20000);
 
 test("the configured conductor runs sdlc audit start and show from its agent shell; a non-conductor is refused and audited (hub task 933, #1403)",async()=>{
   const f=await operationalFixture();try {

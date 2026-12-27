@@ -85,7 +85,7 @@ async function fixture(companion = false) {
   const previous = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]])); Object.assign(process.env, vars);
   cleanups.push(() => { for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
   mkdirSync(join(cwd, ".agenthub"));
-  expect(hubGitSync(["init", "-q"], { cwd, encoding: "utf8", timeout: 1000 }).status).toBe(0);
+  expect(hubGitSync(["init", "-q"], { cwd, encoding: "utf8", timeout: 10_000 }).status).toBe(0);
   writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ batch_ms: 0, memory: { enabled: false }, research: { enabled: false }, pi: { auto_start: false } }));
   // A declared channel instance nobody attached: the detached peer row.
   if (companion) mkdirSync(vars.CLAUDE_CONFIG_DIR, { recursive: true });

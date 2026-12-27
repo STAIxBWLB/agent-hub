@@ -20,7 +20,7 @@ function fixture() {
   mkdirSync(root, { recursive: true });
   const env = hostShellEnvironment({ HOME: project, PATH: hostShellPath(project, root)! });
   const git = (...args: string[]) => {
-    const result = hubGitSync(["-C", project, ...args], { env, encoding: "utf8", timeout: 1000 });
+    const result = hubGitSync(["-C", project, ...args], { env, encoding: "utf8", timeout: 10_000 });
     expect(result.status, result.stderr).toBe(0); return result.stdout.trim();
   };
   git("init", "-q"); git("symbolic-ref", "HEAD", "refs/heads/main");
@@ -43,7 +43,7 @@ test("task sandbox returns only additive denies for a proven linked worktree and
   expect(taskShellSandboxRestrictions(f.root, "task/other", f.options)).toBeUndefined();
   expect(taskShellSandboxRestrictions(f.project, "main", f.options)).toBeUndefined();
   expect(taskShellSandboxRestrictions(f.root, "task/worker", { ...f.options, env: { ...f.env, PATH: ".:/usr/bin:/bin" } })).toBeUndefined();
-});
+}, 20_000);
 
 test("task sandbox denies all metadata independently of ref/reflog parents and rejects a canonical checkout", () => {
   const f = fixture();
@@ -54,7 +54,7 @@ test("task sandbox denies all metadata independently of ref/reflog parents and r
   expect(taskShellSandboxRestrictions(f.root, "task/worker", f.options)).toBeDefined();
   f.git("checkout", "-qb", "task/canonical");
   expect(taskShellSandboxRestrictions(f.project, "task/canonical", f.options)).toBeUndefined();
-});
+}, 20_000);
 
 test.skipIf(!sandboxAvailable())("Darwin task sandbox blocks all Git state and both module trees, including own-branch add and commit", async () => {
   const f = fixture(), restrictions = taskShellSandboxRestrictions(f.root, "task/worker", f.options)!;

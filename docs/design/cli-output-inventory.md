@@ -220,7 +220,7 @@ Interpolated and daemon-supplied strings require runtime fixtures. They are coun
 | ui | src/cli/commands/ui.ts:23 | stdout | 57 |
 | ui | src/cli/commands/ui.ts:46 | stdout | 76 |
 | recovery | src/cli/commands/recovery.ts:64 | stdout | 29 |
-| recovery | src/cli/commands/recovery.ts:99 | stdout | 60 |
+| recovery | src/cli/commands/recovery.ts:100 | stdout | 60 |
 | roadmap | src/cli/commands/roadmap.ts:17 | stdout | 46 |
 | autonomy | src/cli/commands/autonomy.ts:66 | stdout | 75 |
 | bench | src/cli/commands/bench.ts:18 | stdout | 107 |
@@ -265,7 +265,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/cli/learn-output.ts:renderLearnChange | CLI | Direct | Report | 70 |
 | src/cli/output.ts:renderRuntimeModels | CLI | - | Inline / indirect | 0 |
 | src/cli/output.ts:renderRoster | CLI | - | Inline / indirect | 0 |
-| src/cli/output.ts:renderRoles | CLI | - | Inline / indirect | 72 |
+| src/cli/output.ts:renderRoles | CLI | - | Inline / indirect | 76 |
 | src/cli/output.ts:renderStatus | CLI | Direct | LayoutReport | 60 |
 | src/cli/output.ts:renderStatusDefault | CLI | Direct | LayoutReport, heading | 65 |
 | src/cli/output.ts:renderBacklog | CLI | - | table | 52 |
@@ -360,7 +360,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/hub/delivery-hints.ts:renderHeldHint | Hub | - | Inline / indirect | 43 |
 | src/hub/delivery-public.ts:renderHeldInbox | Hub | - | Inline / indirect | 0 |
 | src/hub/dogfood.ts:formatDogfood | Hub | - | Inline / indirect | 43 |
-| src/hub/envelope.ts:renderDigest | Hub | - | Inline / indirect | 1790 |
+| src/hub/envelope.ts:renderDigest | Hub | - | Inline / indirect | 2002 |
 | src/hub/guidance-variants.ts:renderGuidanceVariantV1 | Hub | - | Inline / indirect | Guidance payload for agents |
 | src/hub/hub-check.ts:renderHubCheck | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/hub-check.ts:renderHubCheckUnavailable | Hub | - | Inline / indirect | Unmeasured |

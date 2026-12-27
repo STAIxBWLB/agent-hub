@@ -10,6 +10,10 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).
 
+- `ahub roles` shows accepted roles, eligibility for the next launch and current availability separately. The console previews the entire planner pool before replacement. Init checks local overrides even when the shared file needs no edit (Refs #2588).
+
+- On a direct instruction, the conductor can restart its project through the compiled CLI's matching npm runtime or hand an upgrade to the verified target version. Recovery can resume managed terminals and refuses before closing the conductor's own terminal (Refs #2531).
+
 - Roadmap export can create ordinary files under a hidden-path rule. It distinguishes protected paths from unavailable or incomplete alias checks and refuses unsafe writes (Refs #2567).
 
 - Claude channel connections on busy Macs now check one process at a time to avoid slow multi-PID lookups. If the hub cannot verify the parent after a retry, it logs the reason and keeps the inbox available (Refs #2593).
@@ -19,6 +23,10 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - A configured Claude conductor can record the person's decision on one stopped review or one finding in its own attested session. Other conductors keep the terminal route. Update every agent-review reader to 0.37.0 or later before using this route (Refs #2465).
 
 - The CLI compatibility workflow can run one exact version without publishing. Daily receipts compare failed proof groups with the newest verified version and report the result in #888. The tracker also reports publication failures and restores its missing label (Refs #2466).
+
+- The agent CLI drift card sync reads the board again for each CLI, so a card a planner starts during an earlier withdrawal is not duplicated, and a failed sync logs one closed cause word with a next step instead of nothing (Refs #2466).
+
+- A started agent CLI drift card now always stays alone: an untouched card beside it, filed by an earlier or the same sweep, is withdrawn, and the card sync failure log names a storage or recovery hold before a refusal. A refusal that asks to inspect a merged pull request now points at `ahub board` instead of the nonexistent `ahub task list` (Refs #2466).
 
 - OmniRoute follows the machine gateway on the next resolution unless an environment or project setting takes precedence. `ahub doctor` shows the source and offers a backup-preserving command to remove local pins (Refs #2396).
 

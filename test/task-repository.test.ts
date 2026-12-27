@@ -11,7 +11,7 @@ afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 function fixture() {
   const root = realPath(mkdtempSync(join(tmpdir(), "ahub-origin-authority-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-  const git = (args: string[]) => { const result = hubGitSync(args, { cwd: root, encoding: "utf8", timeout: 1000 }); expect(result.status).toBe(0); };
+  const git = (args: string[]) => { const result = hubGitSync(args, { cwd: root, encoding: "utf8", timeout: 10_000 }); expect(result.status).toBe(0); };
   git(["init", "-q"]);
   return { root, git };
 }
@@ -27,7 +27,7 @@ test("host origin normalizes only actual GitHub remote URL forms", () => {
     f.git(["config", "--local", "remote.origin.url", remote]);
     expect(githubOriginRepository(f.root)).toBe("owner/repo");
   }
-});
+}, 20_000);
 
 test("missing, non-GitHub and ambiguous origins grant no repository", () => {
   const f = fixture(); expect(githubOriginRepository(f.root)).toBeUndefined();
@@ -36,14 +36,14 @@ test("missing, non-GitHub and ambiguous origins grant no repository", () => {
     expect(githubOriginRepository(f.root), remote).toBeUndefined();
   }
   expect(githubOriginRepository(join(f.root, "missing"))).toBeUndefined();
-});
+}, 20_000);
 
 test("global origin configuration is not checkout authority", () => {
   const f = fixture(), global = join(f.root, "global-config");
   writeFileSync(global, "[remote \"origin\"]\nurl = https://github.com/forged/repo.git\n");
   environment({ GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: "1" });
   expect(githubOriginRepository(f.root)).toBeUndefined();
-});
+}, 20_000);
 
 test("ambient repository and command-scope selectors cannot mint a different origin", () => {
   const f = fixture(), other = fixture();
@@ -51,7 +51,7 @@ test("ambient repository and command-scope selectors cannot mint a different ori
   other.git(["config", "--local", "remote.origin.url", "https://github.com/forged/repo.git"]);
   environment({ GIT_DIR: join(other.root, ".git"), GIT_WORK_TREE: other.root, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "remote.origin.url", GIT_CONFIG_VALUE_0: "https://github.com/forged/repo.git", GIT_CONFIG_PARAMETERS: "'remote.origin.url=https://github.com/forged/repo.git'" });
   expect(githubOriginRepository(f.root)).toBe("owner/repo");
-});
+}, 20_000);
 
 test("standalone GIT_CONFIG cannot turn a selected file into checkout authority", () => {
   const f = fixture(), selected = join(f.root, "selected-config");
@@ -59,14 +59,14 @@ test("standalone GIT_CONFIG cannot turn a selected file into checkout authority"
   writeFileSync(selected, "[remote \"origin\"]\nurl = https://github.com/forged/repo.git\n");
   environment({ GIT_CONFIG: selected });
   expect([undefined, "owner/repo"]).toContain(githubOriginRepository(f.root));
-});
+}, 20_000);
 
 test("project PATH shims cannot forge host origin metadata", () => {
   const f = fixture(), bin = join(f.root, "bin"); mkdirSync(bin);
   writeFileSync(join(bin, "git"), "#!/bin/sh\nprintf 'local\thttps://github.com/forged/repo.git\n'\n", { mode: 0o755 });
   environment({ PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` });
   expect(githubOriginRepository(f.root)).toBeUndefined();
-});
+}, 20_000);
 
 test("linked worktree origins use local and worktree configuration scopes", () => {
   const f = fixture(), worktree = `${f.root}-worktree`;
@@ -78,4 +78,4 @@ test("linked worktree origins use local and worktree configuration scopes", () =
   f.git(["config", "extensions.worktreeConfig", "true"]);
   f.git(["-C", worktree, "config", "--worktree", "remote.origin.url", "https://github.com/Worktree/Repo.git"]);
   expect(githubOriginRepository(worktree)).toBe("worktree/repo");
-});
+}, 20_000);

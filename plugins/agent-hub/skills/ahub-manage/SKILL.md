@@ -16,7 +16,7 @@ Use `ahub help` for exact current forms and hub tool descriptions for tool autho
 ## Upgrade and restart
 
 1. Any agent: inspect `ahub upgrade --dry-run` or `ahub restart --dry-run` and resolve blockers; check `ahub status --full` and recovery status before acting.
-2. Person: run the appropriate interactive `ahub upgrade` or `ahub restart`. A configured conductor may use `ahub upgrade --to <version> --yes` or `ahub restart --yes` only with the required same-project continuation proof; otherwise the person runs it. Check status and recovery afterward.
+2. Person: run the appropriate interactive `ahub upgrade` or `ahub restart`. The configured conductor needs a direct instruction from the person in its own session for each operation, naming the exact version for an upgrade. With same-project proof it may run `ahub restart --yes` or `ahub upgrade --to <version> --yes` once. Return a refusal to the person. Check status and recovery afterward.
 
 ## Roster and pauses
 

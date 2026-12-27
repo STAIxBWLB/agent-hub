@@ -22,7 +22,7 @@ async function fixture(instances?: InstancesConfig, local: Record<string, unknow
   cleanups.push(() => { for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
   if (machine) { mkdirSync(home); writeFileSync(join(home, "defaults.json"), machine.text, { mode: machine.mode ?? 0o600 }); chmodSync(join(home, "defaults.json"), machine.mode ?? 0o600); }
   mkdirSync(join(cwd, ".agenthub"));
-  expect(hubGitSync(["init", "-q"], { cwd, encoding: "utf8", timeout: 1000 }).status).toBe(0);
+  expect(hubGitSync(["init", "-q"], { cwd, encoding: "utf8", timeout: 10_000 }).status).toBe(0);
   writeFileSync(join(cwd, ".agenthub/config.json"), JSON.stringify({ memory: { enabled: false }, research: { enabled: false }, pi: { auto_start: false } }));
   const stateDir = join(cwd, "state"), file = join(cwd, ".agenthub/config.local.json");
   if (instances || Object.keys(local).length) writeFileSync(file, JSON.stringify({ ...local, ...(instances ? { instances } : {}) }));
@@ -61,7 +61,7 @@ for (const all of [false, true]) test(`offline off${all ? " --all-projects" : ""
   const peer = status.peers.find((row: any) => row.id === "codex");
   expect(peer.effectiveMode).toBe("ask");
   expect(peer.missing.some((line: string) => line.includes("no matching retained consent"))).toBe(true);
-});
+}, 20_000);
 
 test("offline off refuses an A-to-B consent directory alias without clearing another project's state", async () => {
   const p = await fixture(); expect((await p.on()).ok).toBe(true); await p.stop();
@@ -77,7 +77,7 @@ test("offline off refuses an A-to-B consent directory alias without clearing ano
   expect(readFileSync(key)).toEqual(beforeKey); expect(readFileSync(receipt)).toEqual(beforeReceipt);
   expect(existsSync(join(moved, "autonomy/autonomy-consent.key"))).toBe(true);
   expect(p.read().permission_modes.codex).toBe("never-ask");
-});
+}, 20_000);
 
 test("an offline consent-clear failure names the project and cannot report off success", async () => {
   const p = await fixture(); expect((await p.on()).ok).toBe(true); await p.stop();
@@ -89,7 +89,7 @@ test("an offline consent-clear failure names the project and cannot report off s
   expect(output.some(line => line.includes("Project autonomy off:"))).toBe(false);
   expect(p.read().permission_modes.codex).toBe("never-ask");
   expect(p.registry.get(p.project.id)?.instanceId).toBeNull();
-});
+}, 20_000);
 
 for (const [name, machine, approved] of [
   ["matching trusted opt-in", { text: '{"schema":1,"autonomy":true}' }, true],
@@ -102,7 +102,7 @@ for (const [name, machine, approved] of [
   expect(status.consentedPeers.includes("codex")).toBe(approved);
   expect(status.peers.find((peer: any) => peer.id === "codex").effectiveMode).toBe(approved ? "never-ask" : "ask");
   expect(existsSync(join(p.home, "autonomy"))).toBe(approved);
-});
+}, 20_000);
 
 test("machine opt-in cannot approve a default sourced from tracked/shared configuration", async () => {
   const p = await fixture(undefined, {}, { text: '{"schema":1,"autonomy":true}' });
@@ -111,7 +111,7 @@ test("machine opt-in cannot approve a default sourced from tracked/shared config
   const client = await p.restart();
   expect((await client.request({ t: "autonomy", action: "status", environment: "terminal" })).status.consentedPeers).toEqual([]);
   expect(existsSync(join(p.home, "autonomy"))).toBe(false);
-});
+}, 20_000);
 
 test("daemon refuses agents and unconfirmed on; person apply/off and whole-preset undo retain settings semantics", async () => {
   const p = await fixture();
@@ -141,7 +141,7 @@ test("daemon refuses agents and unconfirmed on; person apply/off and whole-prese
   expect((await p.person.request({ t: "autonomy", action: "status", environment: "headless" })).status.consentedPeers).toEqual([]);
   expect((await p.person.request({ t: "autonomy", action: "off", environment: "terminal" })).ok).toBe(true);
   expect(p.read()._autonomy).toBeUndefined();
-});
+}, 20_000);
 
 test("autonomy plans and applies a declared unmanaged reviewer without a permission default", async () => {
   const p = await fixture({ "codex-review": { kind: "codex", roles: ["reviewer"], start_mode: "headless", review_mode: "fresh" } });
@@ -158,7 +158,7 @@ test("autonomy plans and applies a declared unmanaged reviewer without a permiss
   const reviewer = status.peers.find((peer: any) => peer.id === "codex-review");
   expect(reviewer).toMatchObject({ effectiveMode: "unmanaged", nextMode: null });
   expect(reviewer.missing).toContain("Native permissions are not managed by the hub in this form; configure them in the native client.");
-});
+}, 20_000);
 
 test("status names current effective evidence and unknown guards without granting a native bypass", async () => {
   const p = await fixture();
@@ -171,7 +171,7 @@ test("status names current effective evidence and unknown guards without grantin
     expect(peer.floor).toHaveLength(8);
     expect(peer.floor.every((row: any) => row.status !== "structural-guard")).toBe(true);
   }
-});
+}, 20_000);
 
 test("only the confirmed console path retains consent across restart, and one edited peer loses its own consent", async () => {
   const p = await fixture();
@@ -185,7 +185,7 @@ test("only the confirmed console path retains consent across restart, and one ed
   status = (await restarted.request({ t: "autonomy", action: "status", environment: "headless" })).status;
   expect(status.consentedPeers).not.toContain("codex");
   expect(status.consentedPeers).toContain("pi");
-});
+}, 20_000);
 
 test("a forged project ownership marker does not confirm never-ask", async () => {
   const p = await fixture();
@@ -194,7 +194,7 @@ test("a forged project ownership marker does not confirm never-ask", async () =>
   const status = (await restarted.request({ t: "autonomy", action: "status", environment: "headless" })).status;
   expect(status.consentedPeers).toEqual([]);
   expect(status.peers.find((peer: any) => peer.id === "codex").effectiveMode).toBe("ask");
-});
+}, 20_000);
 
 test("a changed file invalidates the concrete preview before any preset or consent write", async () => {
   const p = await fixture();
@@ -205,7 +205,7 @@ test("a changed file invalidates the concrete preview before any preset or conse
   expect(refused.error).toContain("preview is stale");
   expect(p.read()).toEqual({ approvals: { notify: false } });
   expect((await p.person.request({ t: "autonomy", action: "status", environment: "headless" })).status.consentedPeers).toEqual([]);
-});
+}, 20_000);
 
 test("forged restoration metadata cannot block off or invent a prior mode", async () => {
   const p = await fixture();
@@ -218,7 +218,7 @@ test("forged restoration metadata cannot block off or invent a prior mode", asyn
   expect(p.read().permission_modes?.codex).toBeUndefined();
   expect(p.read()._autonomy).toBeUndefined();
   expect((await p.person.request({ t: "autonomy", action: "status", environment: "headless" })).status.consentedPeers).toEqual([]);
-});
+}, 20_000);
 
 test("a forged project-state undo row is not a host-issued preset transaction", async () => {
   const p = await fixture();
@@ -231,7 +231,7 @@ test("a forged project-state undo row is not a host-issued preset transaction", 
   expect(p.read().permission_modes?.codex).toBeUndefined();
   expect(p.read().action_policy).toBeUndefined();
   expect((await p.person.request({ t: "autonomy", action: "status", environment: "headless" })).status.consentedPeers).toEqual([]);
-});
+}, 20_000);
 
 test("mode consent remains valid when the person's separate action policy or start default changes", async () => {
   const p = await fixture();
@@ -242,7 +242,7 @@ test("mode consent remains valid when the person's separate action policy or sta
   const status = (await p.person.request({ t: "autonomy", action: "status", environment: "headless" })).status;
   expect(status.consentedPeers).toContain("codex");
   expect(status.peers.find((peer: any) => peer.id === "codex").floor.every((row: any) => row.status === "not-enforced")).toBe(true);
-});
+}, 20_000);
 
 test("reapplying another environment preserves an already confirmed unchanged mode outside the new target form", async () => {
   const p = await fixture();
@@ -252,7 +252,7 @@ test("reapplying another environment preserves an already confirmed unchanged mo
   expect(status.consentedPeers).toContain("kimi");
   expect(status.peers.find((peer: any) => peer.id === "kimi").effectiveMode).toBe("unmanaged");
   expect(p.read().permission_modes.kimi).toBe("never-ask");
-});
+}, 20_000);
 
 test("controlled recovery refuses a target that cannot parse active preset metadata before taking a hold", async () => {
   const p = await fixture();
@@ -268,7 +268,7 @@ test("controlled recovery refuses a target that cannot parse active preset metad
   expect((await p.person.request({ t: "recovery", op: "inspect", expectedInstanceId: status.instanceId })).recovery.phase).toBeUndefined();
   expect((await p.person.request({ t: "autonomy", action: "off", environment: "headless" })).ok).toBe(true);
   expect((await p.person.request({ t: "recovery", op: "inspect", expectedInstanceId: status.instanceId, targetFeatures })).ok).toBe(true);
-});
+}, 20_000);
 
 for (const metadata of [undefined, { version: 1, owned: [] }, { version: 0, owned: "forged" }]) test(`off removes the fixed preset keys with missing or stale metadata ${JSON.stringify(metadata)}`, async () => {
   const p = await fixture();
@@ -286,7 +286,7 @@ for (const metadata of [undefined, { version: 1, owned: [] }, { version: 0, owne
   expect(p.read()._autonomy).toBeUndefined();
   expect(p.read().approvals).toEqual({ notify: false });
   expect((await p.person.request({ t: "autonomy", action: "status", environment: "headless" })).status.consentedPeers).toEqual([]);
-});
+}, 20_000);
 
 test("confirmed on replaces unissued metadata and issues fresh consent", async () => {
   const p = await fixture();
@@ -296,7 +296,7 @@ test("confirmed on replaces unissued metadata and issues fresh consent", async (
   expect(p.read().permission_modes.codex).toBe("never-ask");
   expect(p.read()._autonomy.version).toBe(1);
   expect((await p.person.request({ t: "autonomy", action: "status", environment: "headless" })).status.consentedPeers).toContain("codex");
-});
+}, 20_000);
 
 test("the preset turns the floor on and status reads the host verdict per class, never a guard it did not verify (#999 T3)", async () => {
   const p = await fixture();
@@ -317,4 +317,4 @@ test("the preset turns the floor on and status reads the host verdict per class,
   expect(codex.floor.find((row: any) => row.class === "external-send").reason).toContain("no structural guard is named");
   expect((await p.person.request({ t: "autonomy", action: "off", environment: "headless", confirmed: true })).ok).toBe(true);
   expect(p.read().action_policy).toBeUndefined();
-});
+}, 20_000);

@@ -11,6 +11,7 @@ import { processLiveness } from "../pi/process-signature.ts";
 import { packageDigest, recoveryTargetDigest } from "./recovery-package.ts";
 import type { Project } from "../hub/registry.ts";
 import { planFingerprint, recoveryScope, registeredProjects, type RecoveryOperation, type UpgradePlan } from "./upgrade.ts";
+import type { TerminalBinding } from "./terminal-recovery.ts";
 import { realPath } from "../hub/project.ts";
 
 function unavailable(cause: RecoveryAuthorityCause): never { throw new RecoveryAuthorityError(cause); }
@@ -22,14 +23,52 @@ function validateConductorOperation(op: RecoveryOperation): void {
       || op.plan.projects.length > 128 || new Set(op.plan.projects.map(row => row.project.id)).size !== op.plan.projects.length) unavailable("operation-plan");
   } catch (error) { throw recoveryRefusal(error, "operation-plan"); }
 }
+export function assertConductorProject(plan: UpgradePlan, root: string): void {
+  if (recoveryProof("project-scope", () => recoveryScope(plan)) !== root) unavailable("project-scope");
+}
+
+/** Retained #900 operations have no scope. Both entry points still verify every project's grant. */
+export function assertConductorContinuation(operation: RecoveryOperation, root: string): void {
+  if (operation.schema === 1 && operation.plan && operation.plan.scope === undefined) return;
+  assertConductorProject(operation.plan, root);
+}
+
+/** The same plan is checked before preflight, by the issuer and when reading its sealed continuation. */
+export function conductorTerminals(plan: Pick<UpgradePlan, "projects" | "scope" | "sourceExecutable">, actor: string): readonly TerminalBinding[] {
+  if (!Array.isArray(plan.projects) || !plan.projects.length) unavailable("project-scope");
+  for (const row of plan.projects) {
+    if (!Array.isArray(row.terminals)) unavailable("terminal-inventory");
+    if (row.terminals.some(item => (item as { peer?: unknown } | null)?.peer === actor)) unavailable("own-terminal");
+  }
+  // A compiled caller can only delegate to the matching npm coordinator. No executable bootstrap.
+  if (plan.sourceExecutable) unavailable("source-root");
+  if (!plan.projects.some(row => row.terminals.length)) return [];
+  const root = recoveryProof("project-scope", () => recoveryScope(plan));
+  if (!root) unavailable("managed-terminal");
+  const row = plan.projects[0]!, terminals = row.terminals as TerminalBinding[];
+  const seen = new Set<string>();
+  for (const terminal of terminals) {
+    const peer = row.source.peers.find(candidate => candidate.id === terminal?.peer);
+    const env = terminal?.launch?.env;
+    if (!peer || peer.state === "offline" || terminal.projectRoot !== root || seen.has(peer.id)
+      || !terminal.sessionId || terminal.sessionId !== (peer.threadId ?? peer.sessionId)
+      || !env || typeof env !== "object" || Array.isArray(env)
+      || Object.entries(env).some(([key, value]) => !["CODEX_HOME", "CLAUDE_CONFIG_DIR"].includes(key) || typeof value !== "string"))
+      unavailable("terminal-inventory");
+    seen.add(peer.id);
+  }
+  return terminals;
+}
+
 export function conductorRecoveryBinding(op: RecoveryOperation, project: Pick<Project, "root" | "id" | "stateDir">, peer: string,
   captured?: { config: HubConfig; inputs: RecoveryPolicyInputs }): ConductorRecoveryBinding {
   validateConductorOperation(op);
   const planned = op.plan.projects.find(row => row.project.id === project.id);
   if (!planned?.source.instanceId) unavailable("source-instance");
-  if (op.plan.projects.some(row => row.terminals.length > 0)) unavailable("managed-terminal");
+  conductorTerminals(op.plan, peer);
+  if (op.plan.scope && (op.schema !== 3 || op.plan.scope.projectRoot !== project.root)) unavailable("project-scope");
   if (!op.targetRoot || !op.targetDigest) unavailable("target-package");
-  if (!op.targetFeatures?.includes("conductor_recovery")) unavailable("target-feature");
+  if (!op.targetFeatures?.includes("conductor_recovery") || op.plan.scope && !op.targetFeatures.includes("conductor_project_lifecycle")) unavailable("target-feature");
   if (op.disposition || op.audit?.length || op.freshOverride) unavailable("operation-override");
   const inputs = captured?.inputs ?? readRecoveryPolicyInputs(project.root, op.conductorRoutingDefaults?.[project.id]);
   const candidate = captured?.config ?? recoveryProof("policy-read", () => loadConfig(project.root, inputs.layers, inputs.routing.retired ?? [], []));
@@ -40,11 +79,15 @@ export function conductorRecoveryBinding(op: RecoveryOperation, project: Pick<Pr
 export async function conductorRecoveryRequest(project: Project, peer: string, message: Record<string, unknown>): Promise<any> {
   let client: ControlClient | undefined;
   try {
+    const issuing = message.op === "authorize" || message.op === "issue";
     const descriptor = readControl(project.stateDir);
     if (!descriptor?.instanceId) unavailable("source-descriptor");
     if (!descriptor.features?.includes("conductor_recovery")) unavailable("descriptor-feature");
-    client = await ControlClient.connect(project.stateDir, { role: "tools", peer, projectId: project.id, projectRoot: project.root, instanceId: descriptor.instanceId });
+    if (issuing && !descriptor.features.includes("conductor_project_lifecycle")) unavailable("descriptor-feature");
+    client = await ControlClient.connect(project.stateDir, { role: "tools", peer, projectId: project.id, projectRoot: project.root, instanceId: descriptor.instanceId,
+      ...(issuing && process.env.CLAUDECODE === "1" && process.env.CLAUDE_CODE_SESSION_ID ? { claudeSessionId: process.env.CLAUDE_CODE_SESSION_ID } : {}) });
     if (!client.features.includes("conductor_recovery")) unavailable("source-feature");
+    if (issuing && !client.features.includes("conductor_project_lifecycle")) unavailable("source-feature");
     const result = await client.request(message, 30_000);
     if (result.ok !== true) unavailable(recoveryCause(result.recoveryCause, "source-refused"));
     return result;
@@ -52,13 +95,10 @@ export async function conductorRecoveryRequest(project: Project, peer: string, m
   finally { client?.close(); }
 }
 /** No hold, lock, staging or package effect precedes proof in every affected project. */
-export async function preflightConductorRecovery(plan: Pick<UpgradePlan, "projects" | "kind">, peer: string): Promise<Record<string, string>> {
+export async function preflightConductorRecovery(plan: Pick<UpgradePlan, "projects" | "kind" | "scope">, peer: string): Promise<Record<string, string>> {
   const defaults: Record<string, string> = {};
-  if (!Array.isArray(plan.projects) || !plan.projects.length) unavailable("project-scope");
-  for (const row of plan.projects) {
-    if (!Array.isArray(row.terminals)) unavailable("terminal-inventory");
-    if (row.terminals.length > 0) unavailable("managed-terminal");
-  }
+  conductorTerminals(plan, peer);
+  if (plan.scope !== undefined) recoveryProof("project-scope", () => recoveryScope(plan));
   for (const row of plan.projects) {
     const result = await conductorRecoveryRequest(row.project, peer, { t: "recovery_authority", op: "authorize", command: plan.kind });
     if (row.source.instanceId && result.instanceId !== row.source.instanceId) unavailable("source-instance");
@@ -140,7 +180,7 @@ export async function authorizeConductorLaunch(op: RecoveryOperation, peer: stri
   if ((command === "up" || command === "daemon") && args.length === 0) {
     const descriptor = readControl(planned.project.stateDir);
     if (descriptor && processLiveness(descriptor.pid, descriptor.pidSignature) !== "gone") unavailable("source-running");
-    const claim = registeredProjects().find(row => row.id === planned.project.id);
+    const claim = recoveryProof("registry", () => registeredProjects()).find(row => row.id === planned.project.id);
     if (!claim || claim.root !== root || claim.stateDir !== planned.project.stateDir
       || claim.pid !== null && processLiveness(claim.pid, claim.pidSignature) !== "gone"
       || claim.pid === null && claim.instanceId !== null) unavailable("source-claim");

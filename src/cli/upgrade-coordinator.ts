@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
+import { RecoveryAuthorityError } from "../hub/recovery-refusal.ts";
+import { conductorOperation } from "../hub/operational-authority.ts";
 import { realPath } from "../hub/project.ts";
 import { readProjectRuntime } from "../hub/project-runtime-state.ts";
 import { registeredProjects } from "../hub/registry.ts";
@@ -65,25 +67,38 @@ export function packageRestart(projectRoot: string): boolean {
   return !!runtime && !runtime.executable && runtime.version === VERSION;
 }
 
-// Only these exact previews may cross the agent boundary. All other package forms need a person.
-export function compiledRestartRoute(projectRoot: string, role: "tools" | "console", liveTest: boolean, args: readonly string[]): string | undefined {
+// "prove" only routes an exact apply to the existing conductor gate. It grants no authority.
+export function compiledRestartRoute(projectRoot: string, role: "tools" | "console", liveTest: boolean, args: readonly string[], conductorPeer?: string): string | undefined {
   if (role === "console" || liveTest) return;
   try {
     if (!packageRestart(projectRoot)) return;
   } catch { return; } // Leave an unreadable record to the existing authority and runtime checks.
   if (args[0] === "--dry-run" && (args.length === 1 || (args.length === 2 && args[1] === "--json"))) return "delegate";
+  if (conductorPeer && conductorOperation("restart", args) === "restart") return "prove";
   const preview = args.includes("--dry-run") || (args.includes("--json") && !args.includes("--yes"));
   const action = preview ? "preview a restart" : "restart";
   const detail = !preview && args.includes("--yes") ? " A conductor recovery needs the npm package proof." : "";
   return `An agent cannot ${action} through the compiled CLI for this npm runtime.${detail} Run in your own terminal outside the agent session:\ncd ${shellQuote(projectRoot)} && ahub restart${preview ? " --dry-run" : ""}`;
 }
 
-export async function delegateUpgrade(executable: string, argv: string[], invokedFrom: string): Promise<number> {
+export async function requireLifecycleTarget(root: string): Promise<void> {
+  // Version warnings and help also read this module. Load the adapter registry only for a handover.
+  const { readRecoveryTargetFeatures } = await import("../hub/recovery-policy.ts");
+  if (!readRecoveryTargetFeatures(root).includes("conductor_project_lifecycle")) throw new RecoveryAuthorityError("target-feature");
+}
+
+export async function delegateUpgrade(executable: string, argv: string[], invokedFrom: string, conductorPeer?: string): Promise<number> {
   const bun = bunCommand();
   if (!bun) throw new Error("Bun is missing from PATH; install Bun");
   if (process.env.AGENTHUB_SUITE_COORDINATOR === "1") throw new Error("refusing repeated compiled CLI delegation");
   const entry = resolveCoordinator(executable);
   if (!entry) throw new Error("this compiled CLI has no trusted matching Suite npm coordinator");
+  if (conductorPeer) await requireLifecycleTarget(dirname(dirname(dirname(entry))));
+  return runCoordinator(bun, entry, argv, invokedFrom, "AGENTHUB_SUITE_COORDINATOR");
+}
+
+export async function runCoordinator(bun: string, entry: string, argv: readonly string[], invokedFrom: string,
+  marker: "AGENTHUB_SUITE_COORDINATOR" | "AGENTHUB_UPGRADE_HANDOVER"): Promise<number> {
   // The foreground child receives terminal SIGINT too. Keep waiting until it returns the terminal.
   const wait = () => {};
   process.on("SIGINT", wait);
@@ -92,7 +107,7 @@ export async function delegateUpgrade(executable: string, argv: string[], invoke
       // main has already entered the selected root. Resolve raw selectors from the original
       // directory and prevent its Bun preloads and dotenv from running before the verified entry.
       const child = spawn(bun, ["--config=/dev/null", "--no-env-file", entry, ...argv], {
-        cwd: invokedFrom, stdio: "inherit", env: { ...process.env, AGENTHUB_SUITE_COORDINATOR: "1" },
+        cwd: invokedFrom, stdio: "inherit", env: { ...process.env, [marker]: "1" },
       });
       child.once("error", reject);
       child.once("close", status => resolve(status ?? 1));

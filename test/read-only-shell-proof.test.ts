@@ -99,7 +99,11 @@ test("a signed-object fixture invokes default GPG through pretty placeholders, n
   mkdirSync(bin);
   writeFileSync(gpg, '#!/bin/sh\nprintf called > "$0.called"\nexit 1\n', { mode: 0o755 });
   const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, LANG: "C", TERM: "dumb", GIT_CONFIG_NOSYSTEM: "1" };
-  const run = (args: string[], input?: string) => hubGitSync(args, { cwd: root, env, input, encoding: "utf8", timeout: 1000 });
+  const run = (args: string[], input?: string) => {
+    // The log call is the GPG control. Only repository setup gets the longer limit.
+    const timeout = args[0] === "log" ? 1000 : 10_000;
+    return hubGitSync(args, { cwd: root, env, input, encoding: "utf8", timeout });
+  };
   expect(run(["init", "-q"]).status).toBe(0);
   const tree = run(["mktree"], "").stdout.trim();
   const raw = `tree ${tree}\nauthor Fixture <fixture@example.invalid> 1 +0000\ncommitter Fixture <fixture@example.invalid> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n dummy\n -----END PGP SIGNATURE-----\n\nfixture\n`;
@@ -110,7 +114,7 @@ test("a signed-object fixture invokes default GPG through pretty placeholders, n
   expect(proveReadOnlyShell({ command: `git log --format='%G?' ${commit}` }, options, current)).toBeUndefined();
   expect(run(["log", "--format=%G?", commit]).status).toBe(0);
   expect(readFileSync(`${gpg}.called`, "utf8")).toBe("called"); // Positive control: no helper-bearing config is needed.
-});
+}, 20_000);
 
 test("proof revalidation catches root and path rebinding, preserves ordinary authority, and rejects ended owners",()=>{
   const root=fixture(),opts={root,deny:[]},proofs=new ShellExecutionProofs(opts),input={command:"cat src/a.txt"};

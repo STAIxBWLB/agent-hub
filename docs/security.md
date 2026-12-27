@@ -593,8 +593,13 @@ preflighted before staging. An upgrade then stages and verifies its exact
 target; restart has no package stage. The source issues the HMAC record after
 target bytes and feature support are verified, before the public operation
 receipt, lock or runtime holds. A source preflight refusal prevents staging; a
-target mismatch or failed proof prevents the public operation and its holds. A
-target requiring a newer-coordinator handoff is person-only.
+target mismatch or failed proof prevents the public operation and its holds. A newer
+release supplies its own verified coordinator, which repeats admission as
+the same peer. Both ends require `conductor_project_lifecycle` for #2531.
+For a compiled restart the verified Suite coordinator and recorded npm
+runtime must match the CLI version. The daemon still issues shared #900
+grants for legacy continuations. Those grants confer none of the new compiled
+restart, newer handover or managed terminal restore authority.
 
 Recovery cannot apply an unpublished protected configuration or routing edit.
 The source compares the fresh candidate and raw source inputs with its accepted
@@ -611,8 +616,20 @@ continuation.
 
 Target compatibility labels are read from the sealed target bytes; a tools request or public receipt cannot waive a target feature floor. Computed or unreadable feature metadata remains person-only.
 
-Captured TUI terminal restoration remains person-only: a delayed native
-launcher cannot re-prove the conductor at its eventual spawn. Headless
+For each operation the person must instruct the conductor directly in its own
+session and name the version for an upgrade. The hub records the conductor as
+actor and cannot verify the conversation. A plan that would close the
+conductor's terminal fails before any close. Other managed terminals use
+the same creation and matching as a person's run. The coordinator rechecks
+the grant before creation. The new daemon retains the verified initiator
+and checks the current grant, policy, board, connected actor and sealed
+session before accepting console `start` or `terminal_launch` during
+`restored`. The operation id carries no permission. The pane receives
+no grant. Agent markers remain subject to the normal CLI refusal.
+
+The launch record is the only link between pane and process. A same-user
+process with the control token can forge that record, just as in a person's
+run. This replaces the proposed stricter pane-to-process binding. Headless
 restoration uses the target-owned snapshot through a tools connection.
 
 An unmanaged reconnect-only Claude channel may reattach itself without a native launch. The source keeps a SHA-256 fingerprint of its observed session identity separate from restoration metadata (the raw unmanaged session id is omitted from the plan) and verifies the exact peer, kind and attachment against the live channel. This exception requires no terminal or restoration arguments, no managed launch proof, and an absent or confirmed-ended launcher; unknown launcher evidence refuses. Other peer identities still compare exactly.

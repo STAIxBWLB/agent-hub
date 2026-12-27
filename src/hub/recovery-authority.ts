@@ -79,10 +79,21 @@ function encodeRecord(key: Buffer, value: Omit<PrivateRecord, "seal">): Buffer {
 function checkRecord(stateDir: string, expected: Readonly<ConductorRecoveryBinding>): { key: FileRead; record: FileRead; value: PrivateRecord } {
   const key = readPrivate(keyPath(stateDir), 32, 32), record = readPrivate(recordPath(stateDir, expected.operationId), MAX_RECORD);
   const row = object(JSON.parse(record.bytes.toString("utf8")), ["binding", "retired", "seal"]), bound = binding(row.binding);
-  if (typeof row.retired !== "boolean" || typeof row.seal !== "string" || !HASH.test(row.seal) || JSON.stringify(bound) !== JSON.stringify(expected)) refuse("binding");
+  if (typeof row.retired !== "boolean" || typeof row.seal !== "string" || !HASH.test(row.seal)) refuse("binding");
   const computed = seal(key.bytes, { binding: bound, retired: row.retired });
   if (!timingSafeEqual(Buffer.from(row.seal, "hex"), Buffer.from(computed, "hex"))) refuse("grant-seal");
+  // Only a valid sealed record for this operation can diagnose a subsequent policy change.
+  if (KEYS.some(field => field !== "policyDigest" && field !== "boardDigest" && bound[field] !== expected[field])) refuse("binding");
+  if (bound.policyDigest !== expected.policyDigest) refuse("policy-changed");
+  if (bound.boardDigest !== expected.boardDigest) refuse("board-changed");
   return { key, record, value: { binding: bound, retired: row.retired, seal: row.seal } };
+}
+function requiredRecord(stateDir: string, expected: Readonly<ConductorRecoveryBinding>) {
+  try { return checkRecord(stateDir, expected); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") refuse("grant-missing");
+    throw error;
+  }
 }
 function fresh(current: Current, value: Readonly<ConductorRecoveryBinding>): void { if (current(value) !== true) refuse("grant-stale"); }
 function stillPrivate(file: string, stamp: string): void { if (identity(lstatSync(file)) !== stamp || realPath(file) !== file) refuse("private-file-changed"); }
@@ -117,7 +128,7 @@ export function issueConductorRecoveryAuthority(stateDir: string, input: Conduct
 export function authorizeConductorRecovery(stateDir: string, expected: ConductorRecoveryBinding, current: Current): VerifiedRecoveryAuthority {
   return guarded(() => {
     const value = binding(expected), pin = directory(stateDir); if (value.stateDir !== stateDir) refuse("state-directory");
-    const proof = checkRecord(stateDir, value); if (proof.value.retired) refuse("grant-retired"); fresh(current, value);
+    const proof = requiredRecord(stateDir, value); if (proof.value.retired) refuse("grant-retired"); fresh(current, value);
     stillPrivate(keyPath(stateDir), proof.key.identity); stillPrivate(recordPath(stateDir, value.operationId), proof.record.identity); if (directory(stateDir) !== pin) refuse("directory-changed");
     const authority = Object.freeze({ binding: value });
     grants.set(authority, { stateDir, directory: pin, key: proof.key.identity, record: proof.record.identity, current });
@@ -129,7 +140,7 @@ export function assertConductorRecovery(authority: VerifiedRecoveryAuthority): v
   return guarded(() => {
     const grant = grants.get(authority); if (!grant) refuse("grant-missing");
     if (directory(grant.stateDir) !== grant.directory) refuse("directory-changed");
-    const proof = checkRecord(grant.stateDir, authority.binding);
+    const proof = requiredRecord(grant.stateDir, authority.binding);
     if (proof.value.retired || proof.key.identity !== grant.key || proof.record.identity !== grant.record) refuse("grant-stale");
     fresh(grant.current, authority.binding);
     stillPrivate(keyPath(grant.stateDir), grant.key); stillPrivate(recordPath(grant.stateDir, authority.binding.operationId), grant.record); if (directory(grant.stateDir) !== grant.directory) refuse("directory-changed");
