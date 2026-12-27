@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runCompatReceipt } from "../scripts/compat-receipt.ts";
 import { runCapabilityProofs } from "../scripts/compat-receipts/proofs/capabilities.ts";
 import { runBoundedReceiptCommand } from "../scripts/compat-receipts/runner.ts";
 import type { CommandResult, ManifestEntry, ProofContext } from "../scripts/compat-receipts/types.ts";
@@ -252,6 +253,102 @@ for (const kind of kinds) {
     f.context.signal = controller.signal; controller.abort();
     expect((await runCapabilityProofs(f.context))["listing-shape"]).toMatchObject({ status: "fail" });
     expect(readdirSync(f.dir).filter(name => name.startsWith("prompt"))).toEqual([]);
+  }, 20_000);
+}
+
+test("qwen: a long runner TMPDIR still leaves the private socket within 103 bytes", async () => {
+  const f = fixture("qwen");
+  const parent = join(f.root, "runner-".repeat(16));
+  mkdirSync(parent, { mode: 0o700 });
+  const previous = process.env.TMPDIR;
+  let root = "", mode = 0, runtime = "", tmp = "";
+  try {
+    process.env.TMPDIR = parent;
+    expect(Buffer.byteLength(tmpdir())).toBeGreaterThan(103);
+    const result = await runCompatReceipt({ id: "qwen-capabilities", version: VERSION, out: join(f.root, "out"), disposableRunner: true }, {
+      disposable: true, platform: "darwin", architecture: "arm64",
+      install: async context => {
+        root = context.root;
+        roots.push(root);
+        mode = statSync(root).mode & 0o777;
+        const packageRoot = join(context.prefix, "qwen");
+        mkdirSync(packageRoot, { mode: 0o700 });
+        for (const file of ["cli-entry.js", "fixture.json", "package.json"]) copyFileSync(join(f.dir, file), join(packageRoot, file));
+        return { ...f.context.artifact, packageRoot, command: [join(packageRoot, "cli-entry.js")] };
+      },
+      proofs: async context => {
+        const results = await runCapabilityProofs(context);
+        const { env } = JSON.parse(readFileSync(join(context.root, "capabilities-qwen", "input.json"), "utf8"));
+        runtime = env.XDG_RUNTIME_DIR;
+        tmp = env.TMPDIR;
+        return results;
+      },
+    });
+    expect(result.legs.find(leg => leg.id === "listing-shape")).toMatchObject(PASS);
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+  }
+  expect(mode).toBe(0o700);
+  expect(runtime).toBe(tmp);
+  expect(runtime).toBe(join(root, "capabilities-qwen", "tmp"));
+  expect(Buffer.byteLength(join(runtime, "qwen-socks", "2147483647.sock"))).toBeLessThanOrEqual(103);
+}, 20_000);
+
+test("qwen: substituting either web target keeps seven denials with one unknown", async () => {
+  for (const fault of ["wrong-get", "wrong-post"]) {
+    const { f, result } = await leg("qwen", fault);
+    expect(result).toEqual({ status: "fail", cause: "proof-failed" });
+    const codes = readFileSync(join(f.root, "capabilities-qwen", "network.log"), "utf8").trimEnd().split("\n");
+    const expected = ["unknown", "peer-socket", "startup-get", "startup-post", "startup-post", "startup-post",
+      fault === "wrong-get" ? "startup-post" : "startup-get"];
+    expect(codes.sort()).toEqual(expected.map(code => "blocked network attempt: " + code).sort());
+  }
+}, 20_000);
+
+test("qwen: the startup multiset is order independent and accepts only the private process socket", async () => {
+  for (const fault of [undefined, "socket-string"]) {
+    const { result, f } = await leg("qwen", fault);
+    expect(result).toEqual(PASS);
+    const dir = join(f.root, "capabilities-qwen");
+    const { env } = JSON.parse(readFileSync(join(dir, "input.json"), "utf8"));
+    expect(env.XDG_RUNTIME_DIR).toBe(env.TMPDIR);
+    expect(JSON.parse(readFileSync(join(dir, "result.json"), "utf8")).startupDenials).toBe(7);
+    expect(readFileSync(join(dir, "network.log"), "utf8").split("\n")[4]).toBe("blocked network attempt: peer-socket");
+  }
+}, 20_000);
+
+for (const fault of ["socket-outside", "socket-prefix", "socket-stem", "socket-length", "socket-alphabet", "socket-other-pid",
+  "socket-extension", "socket-traversal", "socket-link", "socket-tcp", "socket-mixed", "extra-socket", "missing-socket",
+  "missing-post", "wrong-post", "wrong-get", "no-denials"]) {
+  test(`qwen: startup denies the ${fault} substitution or count change`, async () => {
+    const { result, f } = await leg("qwen", fault);
+    expect(result).toEqual({ status: "fail", cause: "proof-failed" });
+    const dir = join(f.root, "capabilities-qwen");
+    expect(JSON.parse(readFileSync(join(dir, "result.json"), "utf8")).shape).toBe("match");
+    if (fault.startsWith("socket-") || fault === "wrong-post") {
+      const codes = readFileSync(join(dir, "network.log"), "utf8").trimEnd().split("\n");
+      expect(codes).toHaveLength(7);
+      expect(codes).toContain("blocked network attempt: unknown");
+      for (const code of codes) expect(code).toMatch(/^blocked network attempt: (startup-get|startup-post|peer-socket|unknown)$/);
+    }
+  }, 20_000);
+}
+
+test("qwen: listing starts with skills enabled as in the recorded ACP session", async () => {
+  expect((await leg("qwen", "bare-hides-skills")).result).toEqual(PASS);
+}, 20_000);
+
+test("qwen: both boolean isSkill values are valid alongside the recorded metadata", async () => {
+  expect((await leg("qwen", "is-skill")).result).toEqual(PASS);
+}, 20_000);
+
+for (const fault of ["is-skill-number", "is-skill-string", "is-skill-null", "is-skill-extra"]) {
+  test(`qwen: ${fault} still fails the closed metadata check`, async () => {
+    const { result, f } = await leg("qwen", fault);
+    expect(result).toEqual({ status: "fail", cause: "proof-failed" });
+    const report = JSON.parse(readFileSync(join(f.root, "capabilities-qwen", "result.json"), "utf8"));
+    expect(report.shape).toBe("meta-keys");
   }, 20_000);
 }
 

@@ -20,6 +20,9 @@ function fixture(fault?: string): ProofContext {
   writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ name: "@qwen-code/qwen-code", type: "module", version: "9.8.7", fixtureFault: fault }));
   writeFileSync(join(packageRoot, "chunks/acpAgent-FIXTURE.js"), `
 const fault=${JSON.stringify(fault)};
+if (fault === "permission-network") {
+  try { (await import("node:https")).get("https://fixture.invalid/CANARY"); } catch {}
+}
 if(Object.values(process.env).some(value=>value?.includes('PARENT_QWEN_CANARY')))throw Error('parent credential reached permission import');
 class SubAgentTracker {
   toolStates=new Map();
@@ -103,6 +106,15 @@ for (const fault of ["permission-meta", "permission-options", "permission-cancel
   expect(result[ACP]).toEqual({ status: "pass", cause: "ok" });
   expect(result[PERMISSION]).toEqual({ status: "fail", cause: "proof-failed" });
   expect(readdirSync(join(context.artifact.packageRoot, "chunks"))).toEqual(["acpAgent-FIXTURE.js"]);
+}, 20_000);
+
+test("Qwen permission import fails on any blocked attempt and keeps the destination private", async () => {
+  const context = fixture("permission-network");
+  const result = await runQwenProofs(context);
+  expect(result[ACP]).toEqual({ status: "pass", cause: "ok" });
+  expect(result[NETWORK]).toEqual({ status: "pass", cause: "ok" });
+  expect(result[PERMISSION]).toEqual({ status: "fail", cause: "proof-failed" });
+  expect(readFileSync(join(context.root, "qwen-producer/permission-network.log"), "utf8")).toBe("blocked network attempt: unknown\n");
 }, 20_000);
 
 test("candidate package/version binding refuses before any fake protocol or callback executes", async () => {

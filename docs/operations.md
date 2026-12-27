@@ -2453,7 +2453,7 @@ ahub memory forget 1a2b3c4d              # also promote, demote, supersede, rebu
 
 A scheduled memory review is off by default. `memory.review` in `.agenthub/config.local.json` (it needs both `max_tokens_run` and `max_tokens_week`) files one `review`-class card per period over the notes whose code anchors no longer resolve, and `ahub memory review on|off|status` is the person's switch. While a turn works that card, the hub refuses tool calls outside the review's scope and stops the review at either token cap ([scheduled review](memory.md#scheduled-review-and-its-switch-1329-part-1)).
 
-The declared `@staix/agent-mem` range (`>=0.67.0 <1.0.0` in `package.json`, resolved to 0.67.0 by `bun.lock`) resolves `AMEM_HOME`, then `$AGENTHUB_HOME/memory`, then `~/.agenthub/memory`. A plain release inside that range opens memory without a hub release when its host API range intersects the supported `[1, 1]`; an out-of-range, unattested, prerelease or host-API-incompatible package refuses to open it. A new minor can raise the store format floor: an older hub or amem cannot read a store a newer one wrote, so roll back the hub together with the store. An absent `M/profile.json` selects shared v1; an explicit generation selects `M/generations/G` with the package's readonly legacy bridge. All daemon memory consumers and the hub memory/goal CLI use that selected profile. Invalid metadata or a missing selected generation makes native memory unavailable while the bus and board continue; there is no fallback to legacy writes. Inspect the daemon's memory binding/availability before interpreting missing memory as an empty store.
+The declared `@staix/agent-mem` range (`>=0.68.2 <1.0.0` in `package.json`, resolved to 0.68.3 by `bun.lock`) resolves `AMEM_HOME`, then the `home` key in the default home's `amem.config.json`, then the default home itself (`$AGENTHUB_HOME/memory`, or `~/.agenthub/memory` when that variable is unset). `amem status` shows the selected home and its source. A plain release inside that range opens memory without a hub release when its host API range intersects the supported `[1, 1]`; an out-of-range, unattested, prerelease or host-API-incompatible package refuses to open it. A new minor can raise the store format floor: an older hub or amem cannot read a store a newer one wrote, so roll back the hub together with the store. An absent `M/profile.json` selects shared v1; an explicit generation selects `M/generations/G` with the package's readonly legacy bridge. All daemon memory consumers and the hub memory/goal CLI use that selected profile. Invalid metadata or a missing selected generation makes native memory unavailable while the bus and board continue; there is no fallback to legacy writes. Inspect the daemon's memory binding/availability before interpreting missing memory as an empty store.
 
 The daemon checks its selector at hub operation entry and before candidate/counter writes. It does not hot-switch handles or provide an atomic fence against selection changes during an in-flight core call. Quiesce consumers and close their handles before migration or selection changes; reopen through the supported session-preserving lifecycle afterward. Candidate/counter storage remains `M/candidates.db`, independent of `G`; since agent-mem 0.7.0 `amem review` also lists and accepts candidates on a selected generation. Every running hub using this home needs an authenticated receipt: a matching ready binding, or a generation-capable unbound receipt (`disabled` when native memory is off, `unavailable` when opening failed) proving it holds no memory handle. An unbound daemon and zero running hubs are quiesced for memory; a stale bound handle, unreadable registry or unknown runtime is not ready. Existing JSON memory/goal results remain unchanged; the additive binding receipt belongs to daemon status, profile-check and the decay object. This source integration does not authorize installing a new runtime, migrating real memory, restarting sessions or claiming real-machine sync/capture receipts. Migration/deactivation and their limits belong to [agent-mem](https://github.com/STAIxBWLB/agent-mem); see [the hub profile contract](memory.md#selected-memory-profile).
 
@@ -2655,7 +2655,8 @@ source-only version preflight and conductor recovery remain on the npm
 recovery path.
 
 When a conductor recovery proof fails, read the cause in brackets (Refs #2531).
-For `managed-terminal`, check the terminal inventory in the preview.
+For `own-terminal`, the plan would close the conductor's own session. Ask the person to run it.
+For `managed-terminal`, check whether a legacy shared operation includes a terminal.
 For `descriptor-feature` or `source-feature`, check the running daemon version.
 For `target-feature`, check the selected package. For `source-refused`, the
 source supplied no recognized code. Do not infer the failed check from that
@@ -2666,7 +2667,7 @@ fallback. The person's recovery path still applies its usual checks.
 project directory.
 
 ```sh
-bun x --package @staix/agent-hub@0.72.0 ahub upgrade --to 0.72.0
+bun x --package @staix/agent-hub@0.73.0 ahub upgrade --to 0.73.0
 ```
 
 From 0.71.0, the Suite executable runs `ahub upgrade`
@@ -2675,8 +2676,9 @@ A stopped project's selection changes only after confirmation and the
 project stays stopped. For a package runtime matching the CLI version,
 `ahub restart` uses the same coordinator from a person's terminal.
 From 0.72.0, an agent shell can run exactly `ahub restart --dry-run` or
-`ahub restart --dry-run --json` through it. For any other form the compiled CLI
-prints the command for the person to run.
+`ahub restart --dry-run --json` through it. A configured conductor with
+project recovery support can also apply the restart as described below.
+Other agent forms get the command for the person to run.
 A recorded executable still requires the digest check above. If Bun or
 the matching package is missing, install Bun and use the npm command
 printed by the CLI. A standalone download has no Suite coordinator.
@@ -2710,8 +2712,8 @@ Use the program with the matching installed npm package through Bun's
 
 | Target | Archive example | Checksum example |
 | --- | --- | --- |
-| macOS arm64 | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.72.0-aarch64-apple-darwin.tar.gz.sha256` |
-| Linux x64 | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.72.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+| macOS arm64 | `ahub-check-path-v0.73.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.73.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.73.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.73.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
 
 The checksum file has one line containing the lowercase SHA-256 of the exact
 archive bytes, two spaces, the archive basename, and a final newline. Verify it
@@ -4888,6 +4890,23 @@ used as an execution-time proof.
 | Jcode | Reconstructed isolated serve/ACP/MCP, fixed-stream steering, telemetry and owned-group checks | Human source comparison; native macOS qualification remains unverified. The 0.99.1 Linux control is not qualified: telemetry identity and strict persisted-context binding fail; see the [reconstruction receipt](verification/2026-11-07-jcode-receipt-reconstruction-1248.md) |
 | agy and qwen-dual | Policy and unavailable/manual-leg reporting | No public agy installer; account/model/TUI or unspecified-platform legs |
 
+The `qwen-capabilities` listing check uses the [C0 ACP session](verification/2026-10-30-445-capability-probes.md)
+with skills enabled. Bare mode hides both the bundled skills and the fixture skill.
+The check accepts an optional boolean `_meta.isSkill` on each command and rejects
+other new keys. Every attempted connection is blocked. The 0.29.8 control
+produced exactly two fetch GETs and four HTTPS POSTs to the recorded destinations,
+and one local socket probe for the process's own PID. The guard compares the
+complete URL for fetch and the hostname and request path for POST, including
+any query. It writes only closed denial codes. Missing, extra and unknown calls
+fail the check even when the total is seven.
+
+For `qwen-capabilities`, the producer creates a private run directory under
+`/tmp` on the disposable runner. This keeps the full socket name within
+Qwen's 103-byte limit even when macOS supplies a long temporary directory.
+The fixture sets `XDG_RUNTIME_DIR` to its private `TMPDIR` inside that run.
+A socket outside the expected directory fails the proof. The separate Qwen
+permission check still requires an empty network log.
+
 Every manifest leg appears as pass, fail or not-run with a cause and next step.
 Missing producers are not inferred from configuration or other host tests. Partial
 receipts cannot qualify a candidate while required work is missing. Source/lifecycle
@@ -5166,14 +5185,26 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.72.0 | 2026-12-26 |
+| 17 | v0.26.0 | 2026-11-01 | v0.73.0 | 2026-12-27 |
 
-Through 2026-12-26, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-27, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.72.x, N-1 is 0.71.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.73.x, N-1 is 0.72.0,
+the latest published patch of 0.72.x. 0.73.x declares `@staix/agent-mem`
+`>=0.68.2 <1.0.0` and `@staix/agent-review` `>=0.37.0 <1.0.0`. 0.72.x declares
+`>=0.67.0 <1.0.0` and `>=0.25.0 <1.0.0`, and its fixture pins agent-mem 0.67.0.
+Both use protocol 17 with descriptor floor 16. The board gains one table,
+`review_decisions`, which 0.72.0 does not read, and the Claude bridge gains one
+MCP tool, `hub_review_decide`. The new daemon lets the configured conductor
+restart or upgrade its own project's hub on the person's instruction. 0.72.0
+refuses both after a rollback, and it refuses every settings change and
+configuration reload while `jcode_home_auto` is set. See the
+[upgrade notes](quickstart.md#upgrading-to-0730).
+
+For 0.72.x, N-1 is 0.71.0,
 the latest published patch of 0.71.x. Both declare `@staix/agent-mem`
 `>=0.67.0 <1.0.0` and the fixture pins 0.67.0. Both use protocol 17 with
 descriptor floor 16, the same board schema and the same MCP tool names. The new
@@ -8404,7 +8435,7 @@ Native launcher connections retry transport timeouts/unclean closes with bounded
 
 ## amem runtime (agent-mem#13 P4)
 
-The hub accepts @staix/agent-mem <!-- facts:agent-mem-pin -->>=0.67.0 <1.0.0<!-- /facts:agent-mem-pin --> (a range `bun.lock` resolves; a newer plain release in it with a supported host API needs no hub release) for recall, curated evidence and local deterministic capture. No runtime call reaches a claude-mem worker; `memory.worker_url` is ignored. The person's `ahub memory import claude-mem` remains explicit and off by default. Existing profile, alias, PII and private-turn fences still apply. `ask --remember` and context checkpoints propose machine-local candidates, never automatic curated evidence. See [memory integration](memory.md#in-process-recall-and-capture-agent-mem13-p4) for changed behavior and bounded-view ceilings.
+The hub accepts @staix/agent-mem <!-- facts:agent-mem-pin -->>=0.68.2 <1.0.0<!-- /facts:agent-mem-pin --> (a range `bun.lock` resolves; a newer plain release in it with a supported host API needs no hub release) for recall, curated evidence and local deterministic capture. No runtime call reaches a claude-mem worker; `memory.worker_url` is ignored. The person's `ahub memory import claude-mem` remains explicit and off by default. Existing profile, alias, PII and private-turn fences still apply. `ask --remember` and context checkpoints propose machine-local candidates, never automatic curated evidence. See [memory integration](memory.md#in-process-recall-and-capture-agent-mem13-p4) for changed behavior and bounded-view ceilings.
 
 ## Person-run backlog legs (#1176)
 
@@ -8469,8 +8500,8 @@ The selected project's configured conductor may run the commands below through i
 | task unassign <id> [--role owner\|reviewer] [--revision N] | The actual conductor is recorded; no replacement is routed and no native work is stopped |
 | backlog plan\|pull\|pull-ready\|split\|return\|undo | Existing planning, pin, release, dependency and capacity gates, with the conductor as the recorded actor. `pin` and `person` stay the person's because the board refuses every agent write of them (#2252) |
 | guidance probe register/start/show/receipts/cancel | Bounded private probe declaration and read-only sealed-receipt export through Tasks (#1226). Live start is off by default. The hub process may select one exact content ID with `AGENTHUB_LIVE_GUIDANCE_PROBE_ID`. Only the configured conductor's authenticated native session can start it. Delegated `--live-test` is refused. |
-| restart --yes | Only with a source-issued continuation proof for this project's own operation |
-| upgrade --yes --to <exact-version> | Only with proof for this project's supported exact-version upgrade; newer coordinator handoff is person-only |
+| restart --yes | One instructed project restart with source proof. The compiled CLI requires the matching Suite npm runtime. |
+| upgrade --yes --to <exact-version> | One instructed project upgrade with source proof. A newer verified coordinator checks the same peer again. |
 | recovery resume\|abort [<op-id>] | Only the initiating conductor's own restart/authorized-upgrade operation; the person keeps the normal recovery path |
 | doctor --orphans --kill | Selected project's positively identified hub-owned process only; no cross-project registrations or unsigned process files. Prints the stopped pids for a person; `--json` prints the hub's reply |
 | logs / export | Bounded daemon projections, with unsupported/private records withheld; logs -f ends when authority ends |
@@ -8516,7 +8547,12 @@ Orphan cleanup requires a missing selected root, signed process identity and the
 
 ### Conductor-bound restart and recovery continuation (task 535, #900)
 
-The configured conductor may start a restart with `ahub restart --yes` or an
+Ask the configured conductor directly in its own session for one operation on
+this project. Name the exact version for an upgrade. A hub message, a file
+or a peer cannot supply that instruction. The hub cannot verify conversation
+text. History identifies the conductor as the actor (Refs #2531).
+
+The configured conductor may request a restart with `ahub restart --yes` or an
 upgrade with `ahub upgrade --yes --to <exact-version>` only after the source hub
 issues a bounded, fixed-shape private continuation record for that exact operation. The record is
 separate from public recovery JSON and its `delegatedAudits` history. A
@@ -8537,8 +8573,10 @@ target; restart has no package stage. The source issues the private HMAC record
 after the target bytes and feature floor are verified, before publishing the
 public operation receipt, taking the lock or applying runtime holds. A source
 preflight refusal prevents staging; an unsupported staged target or failed
-proof prevents the public operation and its holds. A target requiring handoff
-to a newer coordinator remains person-only. At every effect boundary, the host
+proof prevents the public operation and its holds. The compiled CLI uses the
+matching Suite package for a restart. A newer target repeats admission in
+its own verified coordinator. Both ends need `conductor_project_lifecycle`.
+At every effect boundary, the host
 rechecks the same peer's live conductor role and roster membership, project
 authority, read-only status and current non-PII/privacy policy. Offline
 continuation uses only bounded current actor/privacy checks; unrelated public
@@ -8556,9 +8594,14 @@ Protected or restart-bound source config/routing edits that have not been
 accepted remain person-only. The replacement validates the captured inputs
 before adapter imports and uses the sealed source fallback for startup routing.
 
-Captured TUI terminal restoration remains person-only: a delayed native
-launcher cannot re-prove the conductor at its eventual spawn. Headless
-restoration uses the target-owned snapshot through a tools connection.
+Review the managed terminals in the preview. The conductor cannot close its
+own terminal. Other terminals follow the same busy checks, waits and resume
+rules as a person's run. The new hub checks the grant again when the console
+launcher starts and registers. If the launcher retains agent markers, exits
+or cannot be matched, inspect the blocker in `ahub recovery status`. Use
+the offered resume or abort command. An uncertain create stays pending.
+Do not open a second pane. Headless restoration uses the target-owned snapshot
+through a tools connection.
 
 An unmanaged reconnect-only Claude channel may reattach itself without a native launch. The source keeps a SHA-256 fingerprint of its observed session identity separate from restoration metadata (the raw unmanaged session id is omitted from the plan) and verifies the exact peer, kind and attachment against the live channel. This exception requires no terminal or restoration arguments, no managed launch proof, and an absent or confirmed-ended launcher; unknown launcher evidence refuses. Other peer identities still compare exactly.
 
@@ -9126,7 +9169,7 @@ For policy-declined rows, a person or an agent shell runs `ahub memory declined 
 
 The hub projects verified withheld/exported counts when a trusted SDK sync returns a successful placement result. Tests cover the projection with an injected result and an isolated multi-batch placement home. Agent-mem requires a fresh `placementAttestation` even for an already active v3 store; since 0.35.0 the daemon builds one with the package's own `createPlacementAttestation` on every sync pass and supplies no writer facts of its own, so no attestation is fabricated. A refused attestation is the closed cause `writer` in status, the dashboard and the log: its category, its cause class (`missing`, `changed`, `unavailable`) and the next step. For `host package, missing`, the running hub root is not an admitted writer. Check the project's `runtime.json` for the exact root. Use `ahub upgrade --to <version>` in that project to select a registry release. The capture at `releases/<version>/source-<digest>` needs a matching digest in `releases/<version>/registry/verified.json`. Restarting an unpublished build cannot supply that receipt. For other writer attestation refusals, repair the amem install and its host pin, then have a person run `amem migrate --sync-placement --dry-run`. An in-place agent-mem patch upgrade inside the declared range turns the writer proof to `changed` the same way, because placement records each writer's installed version and file hash, and the dry run only previews the renewal. Activation remains a person-run action. A nonzero withheld count in a successful result is not a transport failure and does not mean those rows were deleted, rewritten or published. Inspect the IDs and rules before deliberately changing any source or approved policy; a forget operation does not remove its original text from physical history.
 
-A legacy store without active per-row placement still blocks a sync containing declined rows. Status names inactive placement and the person-only `amem migrate --sync-placement --dry-run` preview, which requires every local writer installation through repeatable `--writer-root` flags. It keeps `ahub memory declined` as the safe inspection step. The native CLI supports activation from 0.22.0; the declared core floor is 0.67.0. See the [activation preview and prerequisites](memory.md#automatic-sync-health-1173) before any separately authorized apply. Preview writes nothing, and activation does not migrate layouts, change policy or automatically raise a format floor. The hub does not invoke it or fabricate its proof.
+A legacy store without active per-row placement still blocks a sync containing declined rows. Status names inactive placement and the person-only `amem migrate --sync-placement --dry-run` preview, which requires every local writer installation through repeatable `--writer-root` flags. It keeps `ahub memory declined` as the safe inspection step. The native CLI supports activation from 0.22.0; the declared core floor is 0.68.2. See the [activation preview and prerequisites](memory.md#automatic-sync-health-1173) before any separately authorized apply. Preview writes nothing, and activation does not migrate layouts, change policy or automatically raise a format floor. The hub does not invoke it or fabricate its proof.
 
 The bounded diagnostic addresses #1173 AC4; AC5 has result projection and the host attestation. Whether an activated store syncs on a person's machine is not established by the isolated fixtures.
 

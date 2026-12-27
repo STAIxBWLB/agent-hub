@@ -7,11 +7,19 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - `ahub status` shows the deferred memory settlement queue (pending, failed and unresolved tasks), and the queue never settles a key the store already holds unresolved (Refs #2371).
 
 - An approval no longer performs the task's memory settlement inline. It makes one board transition and queues the settlement, coalesced per project and task key, which runs after the response in at most three bounded attempts and reports `pending`, `settled`, `failed` or `unresolved`. The queue reads the store's own settlement outcome (`@staix/agent-mem` 0.65.0): a settle that provably wrote nothing is retried, one that may have written is `unresolved` unless the store's status says complete, and a project row without its user overlay is never counted settled. It is not replayed, and a replaced, un-approved or PII task is dropped; startup reconciliation still repairs a settlement an interrupted write cut off. A held store lock can still delay one attempt for its window, and the approval's own automatic note is still written inline. The settlement timer now waits for the approval reply, startup lists unresolved settlements without replaying them, and failed and unresolved entries are bounded (Refs #2371).
+
+## 0.73.0
+
+- Release N-1 for 0.73.x is published 0.72.0. 0.73.x declares agent-mem `>=0.68.2 <1.0.0` and agent-review `>=0.37.0 <1.0.0`; 0.72.0 declares `>=0.67.0 <1.0.0` and `>=0.25.0 <1.0.0`. Both use protocol 17 with descriptor floor 16. After a rollback, 0.72.0 does not read the `review_decisions` board table, refuses a conductor's restart or upgrade, and refuses settings changes and configuration reloads while `jcode_home_auto` is set. See the [upgrade notes](docs/quickstart.md#upgrading-to-0730) (Refs #2612).
+- Hub memory no longer turns off when a sync creates or extends its publication slot during the profile check. agent-hub now requires agent-mem 0.68.2 or later, which rechecks that read itself. The hub still disables memory on the first failed check and records its cause. Under the new release a repeat of one tool call is stored once, and events without a source or tool id are always all stored, even in the same millisecond. Capture appends now also delete tool events past the tool window (14 days by default) on shards that agent-mem 0.68.0 or later created, compacted or purged, and a running hub applies a changed window or offload hold at its next append. While a capture settings file cannot be used (unreadable, not valid JSON, over 64 KiB, or a link agent-mem does not follow), the hub skips captures and Records instead of appending without the limits it holds (Refs #2523).
+
 - The hub answers requests between batches of interrupted memory repairs at startup. The first automatic sync waits for the recovery pass to finish (Refs #2584).
 
 - Jcode can switch to its project home after a separate login on the next daemon start, upgrade or init. The check follows the launch provider. Custom profiles keep their current home, and opting out cancels a pending move. A launch that served a terminal waits for the next owned start (Refs #2293).
 
 - `ahub roles` shows accepted roles, eligibility for the next launch and current availability separately. The console previews the entire planner pool before replacement. Init checks local overrides even when the shared file needs no edit (Refs #2588).
+
+- On a direct instruction, the conductor can restart its project through the compiled CLI's matching npm runtime or hand an upgrade to the verified target version. Recovery can resume managed terminals and refuses before closing the conductor's own terminal (Refs #2531).
 
 - Roadmap export can create ordinary files under a hidden-path rule. It distinguishes protected paths from unavailable or incomplete alias checks and refuses unsafe writes (Refs #2567).
 
@@ -37,6 +45,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The agent console lists this plugin as Hub instead of agent-hub. Its tool id, `ahub`, and links are unchanged (Refs #2571).
 - Hub calls no longer stall behind repeated memory checks. On a memory home with an active sync placement each check took about 0.25 seconds and one `hub_task_done` could run dozens. An operation now re-checks the whole profile only when its metadata changed or the last full check is 10 seconds old; the daemon's sync pass still checks in full. A file rewritten inside a placement window that a checkpoint has frozen, where the full check reads it, is refused by the first memory operation after those 10 seconds, no longer by the very next one. A home whose public-prune view advanced after its placement activation still pays the full check on every operation (Refs #2573, #2287).
+
+- The Qwen capability check now loads skills, accepts the optional boolean `_meta.isSkill` and checks every denied startup call against the verified 0.29.8 profile (Refs #2466).
 
 - The Kimi reviewer compatibility proof answers the account configuration requests that Kimi Code 2.11.0 sends, and names an organization's instructions reaching the reviewer prompt as `organization-prompt`. 2.11.0 has no setting that stops them, so it stays refused for `kimi-review`. The reviewer's private config now sets `cloud_instructions = false` (Refs #2569).
 

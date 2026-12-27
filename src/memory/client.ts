@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { controlWriteSpan } from "../hub/control-write-trace.ts";
 import { AGENT_MEM_VERSION } from "../hub/memory-profile.ts";
-import { CaptureStore, SearchIndex, looksSecret, memoryBase, readCaptureConfig, type CaptureOptions as StoreCaptureOptions, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
+import { captureSettings, openCaptureStore } from "./capture-open.ts";
+import { SearchIndex, looksSecret, type CaptureOptions as StoreCaptureOptions, type CaptureStore, type MemoryStore, type CandidateStore, type View } from "@staix/agent-mem";
 
 interface CaptureEvent {
   project: string; at?: string; agent: string; event: string; tool?: string; paths?: string[]; status?: string; excerpt: string;
@@ -122,6 +123,15 @@ export class MemoryClient {
       return { status: "candidate", id: `candidate:${id}` };
     });
   }
+  /** An open store keeps the settings it read, and the package does not export them all, so a change to any file that sets one reopens it (#2523). */
+  private openCapture(options: StoreCaptureOptions): CaptureStore {
+    const settings = captureSettings(options);
+    if (this.captureStore && this.captureKey === settings) return this.captureStore;
+    this.releaseCapture();
+    const opened = openCaptureStore(options, settings);
+    this.captureKey = opened.settings;
+    return this.captureStore = opened.store;
+  }
   async appendCapture(event: CaptureEvent): Promise<unknown> {
     return this.run(o => {
       // Inspect persisted/user data, not host locators such as cwd (the parent of every private path).
@@ -130,22 +140,16 @@ export class MemoryClient {
       const complete = policyText([data, toolJson(event.input), toolJson(event.output)]);
       if (!o.capture || !o.publicText(complete) || looksSecret(complete)) return undefined;
       o.check();
-      const options = o.capture();
-      const config = this.captureStore ? readCaptureConfig(this.captureStore.dir, options.memoryDir ?? memoryBase(options.home)) : undefined;
-      const key = JSON.stringify([o.project, options.home, options.memoryDir, options.capMb ?? config?.capMb, options.retentionDays ?? config?.retentionDays]);
-      if (this.captureKey !== key) {
-        this.releaseCapture();
-        this.captureStore = new CaptureStore({ ...options, project: o.project, screen: text => looksSecret(text) || !o.publicText(text) });
-        const limits = this.captureStore.stats();
-        this.captureKey = JSON.stringify([o.project, options.home, options.memoryDir, limits.capMb, limits.retentionDays]);
-      }
-      const store = this.captureStore!;
-      {
-        const at = event.at ?? new Date().toISOString();
-        const receipt = createHash("sha256").update(JSON.stringify([o.project,event.sessionId,event.sourceId,event.toolUseId,event.event,at])).digest("hex");
-        o.check();
-        return store.append({ project: o.project, at, agent: event.agent, event: event.event, ...(event.tool ? { tool: event.tool } : {}), paths: event.paths ?? [], ...(event.status ? { status: event.status } : {}), excerpt: event.excerpt }, { receipt });
-      }
+      const store = this.openCapture({ ...o.capture(), project: o.project, screen: text => looksSecret(text) || !o.publicText(text) });
+      const at = event.at ?? new Date().toISOString();
+      // The receipt is stored in the clear and makes a repeat of the same call one row, so it holds only identity, never content (#2523).
+      // Without a source or tool id nothing tells a repeat from a second event at the same clock tick: no receipt, and every row stays.
+      const receipt = event.sourceId || event.toolUseId ? createHash("sha256").update(JSON.stringify([o.project,event.sessionId,event.sourceId,event.toolUseId,event.event,at])).digest("hex") : undefined;
+      o.check();
+      const result = store.append({ project: o.project, at, agent: event.agent, event: event.event, ...(event.tool ? { tool: event.tool } : {}), paths: event.paths ?? [], ...(event.status ? { status: event.status } : {}), excerpt: event.excerpt }, receipt ? { receipt } : {});
+      // A store that opened under another writer's lock only spools, for good: the next capture opens a new one, which also replays the spool.
+      if ("spooled" in result) this.releaseCapture();
+      return result;
     });
   }
   async health(): Promise<{ ok: boolean; version?: string }> {

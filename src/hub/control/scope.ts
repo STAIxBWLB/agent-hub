@@ -389,6 +389,7 @@ export interface DaemonScope {
   readonly requestedPeerStops: Set<string>;
   readonly resetReviewObserverSessionIfChanged: (peer: PeerId) => void;
   readonly restored: RestartSnapshot | undefined;
+  readonly conductorRestore?: ReturnType<typeof import("../daemon-startup-config.ts").startupConfigSources>["conductorRestore"];
   readonly retainedExternalBinding: (peer: string, fresh?: boolean) => ExternalInstanceBinding | undefined;
   readonly reviewObserverStableSessionHash: (peer: PeerId) => string | undefined;
   readonly reviewerJournalComplete: boolean;

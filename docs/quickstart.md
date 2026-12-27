@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.72.0
+bun add -g github:STAIxBWLB/agent-hub#v0.73.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -109,6 +109,20 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.73.0
+
+Run `ahub upgrade --to 0.73.0` in the project and verify the running version with `ahub status --json`. On a Suite installation, run `asuite update ahub` first. This release needs agent-mem 0.68.2 or later (0.72.0 accepted 0.67.0). No configuration change is needed. The [changelog](../CHANGELOG.md#0730) lists every change.
+
+These apply on upgrade without new use. First, hub memory no longer turns off when a sync creates or extends its publication slot during the profile check (#2523). The required agent-mem also deletes tool events past the tool window (14 days by default) as it appends, on shards that 0.68.0 or later created, compacted or purged. To keep them longer, set `capture.tool_retention_days` before you upgrade ([capture windows](memory.md)). If 0.72.0 had already disabled memory, the restart in this upgrade opens it again. Second, OmniRoute follows the machine gateway unless an environment or project setting takes precedence; `ahub doctor` shows the source (#2396). Third, once Jcode reports a separate login in its project home, the next daemon start, upgrade or init moves it there. Set `jcode_home_auto` to `false` in `.agenthub/config.local.json` to opt out (#2293). Fourth, the hub stores no captures or Records while one of agent-mem's capture settings files is unreadable, is invalid JSON or is over 64 KiB, and it starts again once the file is repaired (#2523). One case is not caught: if the home `settings.json` is readable JSON with an invalid key, value or shape, agent-mem ignores the whole file and applies its defaults, including the 14-day tool window. Run `amem config show` after each edit: it exits with an error if the file is invalid ([agent-mem#1249](https://github.com/STAIxBWLB/agent-mem/issues/1249)).
+
+Three features need a step from you. After this upgrade, tell the configured conductor in its own session to restart this project's hub, or to upgrade it to a named version, and it runs the command itself (#2531). Both versions must support this, so run this upgrade from 0.72.0 yourself. Before a Claude conductor records your review decisions, update every agent-review reader to 0.37.0 or later (#2465). Following dot's adopted model combos stays off until you opt in; preview it with `ahub doctor --preview-managed-routes` (#2552).
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin. Without a Suite installation, run `bun add -g @staix/agent-hub@0.73.0`. Then run `ahub setup` yourself in both cases. `ahub doctor` warns while either is older than a running daemon.
+
+The hub block in `AGENTS.md` has new wording. After `ahub version` prints 0.73.0, run `ahub init` once per project to refresh it, and commit the change through that project's own review (#2531). An older CLI writes its own older block.
+
+Rolling back to 0.72.0 keeps the board readable: this release adds one table, `review_decisions`, which 0.72.0 does not read, and does not change the hub protocol. If you set `jcode_home_auto`, remove it from `.agenthub/config.local.json` first: 0.72.0 starts with the key but refuses every settings change and configuration reload as an unknown key.
 
 ## Upgrading to 0.72.0
 
@@ -836,7 +850,7 @@ Recovery uses the existing evidence boundaries:
 { "omniroute": { "urls": ["http://your-gateway:20128/v1"], "api_key_file": "/path/to/key" } }
 ```
 
-or set `OMNIROUTE_API_KEY`. The `.agenthub/routing.toml` that `ahub init` writes asks the gateway for the model aliases `fast` and `coding` (the in-process `hub/stage` route, with `[local] fixed_model` as its fallback); serve those aliases or name yours there, and `ahub doctor` lists any alias the gateway does not serve. Then `ahub local`. It works only inside the project, asks before it writes or runs anything (`ahub permit <id> allow`) unless you chose a permission mode for it (`ahub permission`), and everything it executes is sandboxed. Keep `ahub console` open while it works: a request nobody answers expires, and after two in a row its turn ends.
+or set `OMNIROUTE_API_KEY`. Without an environment or project gateway setting the hub follows this machine's gateway endpoint file ([operations](operations.md)), and `ahub doctor` shows which source it uses. The `.agenthub/routing.toml` that `ahub init` writes asks the gateway for the model aliases `fast` and `coding` (the in-process `hub/stage` route, with `[local] fixed_model` as its fallback); serve those aliases or name yours there, and `ahub doctor` lists any alias the gateway does not serve. Then `ahub local`. It works only inside the project, asks before it writes or runs anything (`ahub permit <id> allow`) unless you chose a permission mode for it (`ahub permission`), and everything it executes is sandboxed. Keep `ahub console` open while it works: a request nobody answers expires, and after two in a row its turn ends.
 
 ## Commands of a working day
 
@@ -866,7 +880,7 @@ More: `ahub help`. How it is built and why: [`docs/specs/2026-09-19-agent-hub-de
 
 ## Shared memory
 
-The hub accepts the first-party `@staix/agent-mem` <!-- facts:agent-mem-pin -->>=0.67.0 <1.0.0<!-- /facts:agent-mem-pin --> core as a range below the next major: a plain release inside it with a supported host API needs no hub release, and the lockfile resolves one release. That includes deterministic capture; no claude-mem worker is needed. Existing shared-v1 memory remains the default; upgrading does not migrate it. Managed agents use screened `hub_memory_search`, `hub_memory_show` and `hub_memory_graph` tools, or propose a correction with `hub_memory_correct`; only a person accepts candidates through the supported `amem review` path. Since agent-mem 0.7.0, `amem review` also accepts candidates on a selected generation.
+The hub accepts the first-party `@staix/agent-mem` <!-- facts:agent-mem-pin -->>=0.68.2 <1.0.0<!-- /facts:agent-mem-pin --> core as a range below the next major: a plain release inside it with a supported host API needs no hub release, and the lockfile resolves one release. That includes deterministic capture; no claude-mem worker is needed. Existing shared-v1 memory remains the default; upgrading does not migrate it. Managed agents use screened `hub_memory_search`, `hub_memory_show` and `hub_memory_graph` tools, or propose a correction with `hub_memory_correct`; only a person accepts candidates through the supported `amem review` path. Since agent-mem 0.7.0, `amem review` also accepts candidates on a selected generation.
 
 Before any real generation migration, upgrade every hub sharing that memory home to 0.12.30 or later and check its authenticated binding with `ahub memory profile-check` in each custom registry. Ready bindings prove compatibility, not an atomic live cutover: quiesce consumers and close their handles before migrating, then reopen through the supported session-preserving lifecycle. Invalid or changed profiles disable native memory without falling back to legacy writes; the bus and board continue. See [memory operations](operations.md#hub-memory) for the remaining rollout gates.
 
