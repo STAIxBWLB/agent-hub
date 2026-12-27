@@ -56,6 +56,8 @@ export interface StatusOutput {
   pendingTaskOffers?: readonly { task: number; peer: string }[];
   isolatedChecks?: { pending?: number; orphans?: string[]; unknownReceipts?: readonly string[]; maintenanceUnavailable?: boolean };
   memoryRead?: { truncated: boolean; scanned: number; limit: number };
+  /** #2371: the deferred settlement queue: counts, and the task numbers still pending, failed or unresolved. Absent from an older hub. */
+  memorySettlement?: { pending: number; settled: number; failed: number; unresolved: number; dropped: number; tasks: readonly { task: number; state: string; attempts: number }[] };
   memoryProfile?: { profile?: string; generation?: string; state?: string; agentMemVersion?: string; skippedRows?: number; error?: string; sync?: { state: "disabled" | "unavailable" | "notrun" | "not-configured" | "stopped" | "ok" | "failed" | "unknown"; at?: number; cause?: string; declinedCount?: number; declinedIdsKnown?: false; withheldCount?: number; exportedCount?: number; placementActive?: false; writerCategory?: string; writerCauseClass?: string; nextStep?: string } };
   /** #784 AC3: `active`, `reviewWait` and `reserved` add up to `wip`; absent from an older hub. */
   taskWip?: Record<string, { wip: number; wipLimit: number; active?: number; reviewWait?: number; reserved?: number }>;
@@ -66,6 +68,10 @@ export interface StatusOutput {
 /** `peers`: one note per peer that shows no number, and why (no quota, nothing read yet); absent from an older hub. */
 interface BudgetOutput { budget: Record<string, any>; gate?: number; review?: { gate: ReviewGate; unknown_quota: ReviewUnknownQuota; rule: string }; peers?: { peer: string; kind?: string; note: string }[] }
 interface RosterRow { peer: string; on: boolean; startMode: string; state: string; queued: number; tasks: number }
+function settlementLine(view: NonNullable<StatusOutput["memorySettlement"]>): string {
+  const open = view.tasks.filter(row => row.state !== "settled").map(row => `#${row.task} ${row.state}`).join(", ");
+  return `${view.pending} pending, ${view.failed} failed, ${view.unresolved} unresolved, ${view.settled} settled${open ? `: ${open}` : ""}${view.unresolved ? "; an unresolved settlement is never replayed" : ""}`;
+}
 export function renderRuntimeModels(models: readonly RuntimeModelStatus[], columns?: number): Span[][] {
   const out = rows(["PEER", "EFFECTIVE MODEL", "SOURCE", "STATE"], models.map(row => [span(row.peer, "info", true), span(row.effectiveModel ?? "not reported"), span(row.source), span(row.pendingNextTurn ? "pending next turn" : "current")]), columns);
   for (const row of models) {
@@ -354,6 +360,7 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
     const sync = memory.sync;
     out.push(...detail("memory sync", memorySyncLine(sync ?? { state: "unknown" }), columns, sync?.state === "failed" ? "attention" : undefined));
   }
+  if (data.memorySettlement && (data.memorySettlement.pending || data.memorySettlement.failed || data.memorySettlement.unresolved)) out.push(...detail("memory settlement", settlementLine(data.memorySettlement), columns, data.memorySettlement.failed || data.memorySettlement.unresolved ? "attention" : undefined));
   if (data.memoryRead?.truncated) out.push(...detail("memory view", `truncated: newest ${data.memoryRead.limit} project candidates considered`, columns, "attention"));
   if (data.planner) out.push(...detail("planner", `${data.planner.peers?.join(", ") || "nobody"} (${data.planner.source ?? "unknown"})${data.planner.source === "automatic" || data.planner.source === "none" ? "; pin it with ahub settings set planner <peer>" : ""}`, columns, data.planner.source === "none" ? "attention" : undefined));
   for (const [id, isolated] of Object.entries(data.ownerIsolation ?? {})) {
@@ -489,6 +496,7 @@ export function statusAttention(data: StatusOutput, now = Date.now()): Attention
   for (const offer of data.pendingTaskOffers ?? []) add("warn", `task #${offer.task} is waiting for ${offer.peer}`, `ahub task show ${offer.task}`);
   if (data.memoryProfile?.state === "unavailable") add("warn", `memory unavailable${data.memoryProfile.error ? `: ${data.memoryProfile.error}` : ""}`, "ahub doctor");
   if (data.memoryProfile?.sync?.state === "failed") add("warn", `memory sync failed: ${memorySyncLine(data.memoryProfile.sync)}`, "ahub doctor");
+  if (data.memorySettlement?.unresolved) add("warn", `memory settlement unresolved for ${data.memorySettlement.unresolved} task${data.memorySettlement.unresolved === 1 ? "" : "s"}: ${settlementLine(data.memorySettlement)}`, "ahub status");
   if (data.memoryRead?.truncated) add("warn", `memory view truncated: newest ${data.memoryRead.limit} project candidates considered`);
   if (data.planner?.source === "none") add("warn", "no planner is configured", "ahub roles");
   for (const [id, isolated] of Object.entries(data.ownerIsolation ?? {})) { const text = ownerIsolationText(isolated, data.ownerIsolationNotes?.[id]); if (text && !isolated) add("warn", `${id} owner isolation: ${text}`); }

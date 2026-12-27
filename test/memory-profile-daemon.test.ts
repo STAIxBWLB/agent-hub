@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +10,7 @@ import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon, type DaemonOptions, type HubConfig } from "../src/hub/daemon.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { MemoryTelemetry } from "../src/hub/memory-candidates.ts";
+import { untilExpectDeadlineTimeoutSleep10AsyncP1 as until } from "./helpers/until.ts";
 
 // Real daemon/control transports and the installed package, with synthetic homes only.
 // The package CLI's explicit person/TTY context is a fixture seam, not native terminal evidence.
@@ -372,3 +374,30 @@ test("scheduled memory sync checks the selected profile before invoking the sync
   expect(await h.status()).toMatchObject({ state: "unavailable" });
   expect((await h.task("hub_task_list", {})).ok).toBe(true);
 });
+
+test("a held store lock leaves a late client and the approval answering, and settlement lands once it clears", async () => {
+  const f = fixture(), h = await hub(f);
+  const reader = new MemoryStore(); cleanup.push(() => reader.close());
+  const text = "synthetic decision settles with the approval";
+  const row = () => reader.list({ project: f.project }).find(note => note.text === text);
+  expect((await h.task("hub_task_propose", { title: "synthetic approval under a held store lock", class: "plan", owner: "worker" })).ok).toBe(true);
+  expect((await h.task("hub_remember", { text, kind: "decision", task: 1 })).ok).toBe(true);
+  expect(row()?.tier).toBe("short");
+  // The store's own mutation lock: a second connection holding it is what a settle waits out for its 3 s window.
+  const lock = new Database(join(reader.dir, "mutation-lock.db"), { create: true });
+  cleanup.push(() => lock.close());
+  lock.run("PRAGMA busy_timeout = 0");
+  lock.run("BEGIN IMMEDIATE");
+  try {
+    // This console attaches only now, so its hello handshake and its status read are both answered with the lock held.
+    const late = await ControlClient.connect(f.stateDir, { role: "console" });
+    cleanup.push(() => late.close());
+    expect(await late.request({ t: "status" })).toMatchObject({ t: "status", status: { memoryProfile: { state: "ready" } } });
+    // The approval is one board transition and returns with the lock still held: the settlement is recorded, not written.
+    expect(String((await h.task("hub_task_done", { id: 1, summary: "synthetic work complete" })).text)).toContain("approved");
+    expect(row()?.tier).toBe("short");
+  } finally { lock.run("ROLLBACK"); }
+  await until(() => row()?.tier === "long", "the decision note settles once the lock clears", 15000);
+  // Settled once: one visible row, the promoted copy, and no second source left behind for a later reconciliation.
+  expect(reader.list({ project: f.project }).filter(note => note.text === text)).toHaveLength(1);
+}, 20000);
