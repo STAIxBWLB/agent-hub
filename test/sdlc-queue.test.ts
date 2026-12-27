@@ -1,3 +1,4 @@
+import { fakeGhWith, pr } from "./helpers/sdlc-fake-gh.ts";
 import { expect, test } from "bun:test";
 import { readMergeQueue, type DeliveryTask } from "../src/hub/sdlc-queue.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
@@ -296,4 +297,32 @@ test("S2 R2 a rename never makes an independent covered PR unordered",async()=>{
  expect(view.order).toEqual([1,2]);expect(view.unordered??[]).toEqual([]);expect(view.complete).toBe(true);
  expect(view.rows[0]?.ready).toBe(false);expect(view.rows[1]?.ready).toBe(true);
  expect(view.rows[0]?.blockers).toContain("plan conformance unknown");
+});
+
+test("#2537: the queue sees a pending aggregate on both reads and refuses a change on reread", async () => {
+  const name = "check (ubuntu-latest)", workflowName = "check";
+  const aggregate = { name, workflowName, status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-12-25T09:50:00Z" };
+  const shard = { name: name + " shard 6/6", workflowName, status: "IN_PROGRESS", startedAt: "2026-12-25T09:56:00Z" };
+  const settings = sdlcConfig({ mode: "enforce", required_checks: [name] });
+  const read = async (olderFirst: boolean) => {
+    const checks = [aggregate, olderFirst ? { ...shard, startedAt: "2026-12-25T09:45:00Z" } : shard];
+    const world = pr({ checks, review: "APPROVED" });
+    const github = fakeGhWith([], { 1: world }, { onCall(args) {
+      if (args.some(arg => arg.includes("queue_p1:"))) {
+        world.checks = [aggregate, shard].map(({ workflowName, ...row }, index) => ({
+          ...row, checkSuite: { workflowRun: { databaseId: 100 + index, runAttempt: 1, workflow: { resourcePath: workflowName } } },
+        }));
+      }
+    } });
+    const report = await readMergeQueue("owner/repo", settings, [task(1, 1)], github.run);
+    return { report, query: github.calls.flat().find(arg => arg.includes("queue_p1:")) };
+  };
+  const { report, query } = await read(false);
+  expect(report.complete).toBe(true);
+  expect(report.rows[0]?.ready).toBe(false);
+  expect(report.rows[0]?.blockers.join(" ")).toContain("pending");
+  expect(query).toMatch(/workflowRun\s*\{[^}]*databaseId[^}]*runAttempt/);
+  const changed = (await read(true)).report;
+  expect(changed.complete).toBe(false);
+  expect(changed.order).toEqual([]);
 });
