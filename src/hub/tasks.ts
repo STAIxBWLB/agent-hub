@@ -7813,7 +7813,7 @@ export class Tasks {
     if (directed && (directed.board !== this.d.board || directed.taskId !== id || instruction?.peer !== by || by === USER
       || directed.verdict !== verdict || !directed.head || directed.head !== head
       || [note, unmet, coverage, findings, securityPass, hostAuthority].some(value => value !== undefined)))
-      throw new PreEffectToolRefusal("review does not match the instruction");
+      throw new PreEffectToolRefusal(`review does not match the instruction. Check ahub task show ${directed.taskId} and request a fresh instruction`);
     let findingGuard: ((task: Task) => void) | undefined;
     // #520: what the coverage was checked against, pinned through every await: the commit and the lifecycle receipt (the
     // inherited reviewedHead lives there).
@@ -7844,7 +7844,7 @@ export class Tasks {
         requireLocalTaskPeer(by);
         if (!instruction?.active || conductorPeer(this.d.roles) !== by || !t.owner || t.owner === by || t.owner === USER
           || t.reviewer !== USER || this.isPii(t) || t.state !== "in_review" || t.history.length !== directed.revision || t.refs.commit !== directed.head)
-          throw new PreEffectToolRefusal("the instructed review is no longer current");
+          throw new PreEffectToolRefusal(`the instructed review is no longer current. Check ahub task show ${t.id} before requesting a new verdict`);
         instruction.current();
       } else if (!arevVerdict) this.mine(t, by, "reviewer", true);
       else if (this.isPii(t) || this.reviewHead(t) !== arevVerdict.head) throw new PreEffectToolRefusal(`Review head or privacy changed. Check hub_task_show {id: ${t.id}} before retrying.`);
