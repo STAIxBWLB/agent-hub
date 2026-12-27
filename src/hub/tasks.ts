@@ -91,7 +91,7 @@ import type { MemoryScreen } from "./read-tools.ts";
 import { withoutPii, mentionsPrivatePath } from "./memory-policy.ts";
 import { memoryRepairs, reconcileMemoryBatches } from "./reconcile-memory-batches.ts";
 import { createMemorySyncPolicy } from "./memory-sync-policy.ts";
-import { createMemorySettlement, type MemorySettlement, type SettlementSnapshot } from "./memory-settlement.ts";
+import { createMemorySettlement, SWEEP_MAX, type MemorySettlement, type SettlementSnapshot } from "./memory-settlement.ts";
 import { profileClass, profileData, profileTaskLabel, projectProfile, type ProfileName, type ProfileSelection, type ProjectProfile } from "./profiles.ts";
 import { criteriaView, unmetCriteriaIds, workflowHash } from "./workflow.ts";
 import { candidateCard, CHECKLIST_MAX_LINES, checklistLineMarker, criterionKey, groupUnmetCriteria, LEARNING_DEFAULTS, overridesDiff, parseCandidateCard, parseRemovalCard, removalCard, removalKey, selectGroups, type CriterionGroup } from "./learning.ts";
@@ -8957,6 +8957,8 @@ export class Tasks {
       this.d.memoryCheck?.();
       const key = this.memoryKey(task);
       if (this.unresolvedAtStart?.has(key)) return false; // unresolved evidence is reported, never replayed
+      // A key past the sweep bound is not in that set: its durable status decides before anything is settled.
+      if (typeof store.settlementStatus === "function" && store.settlementStatus(key).status === "unresolved") { this.memorySettlement.adopt({ id: task.id, key }); return false; }
       return store.hasTask(key) && !store.settled(key, { includeLegacy: true }) && this.repairMemory(task);
     } catch { return false; /* Tried again at the next start. */ }
   }
@@ -8986,22 +8988,28 @@ export class Tasks {
     return false;
   }
 
-  /** Keys the store reports as attempted but unresolved: adopted as visible unresolved entries, never replayed. */
+  /**
+   * Keys the store reports as attempted but unresolved: adopted as visible unresolved entries, never replayed. The sweep
+   * is bounded at SWEEP_MAX keys and pages. Past the bound the set is only a shortcut: reconcileMemoryTask checks the
+   * durable status of every key it is about to settle, so a key the sweep did not reach is still never replayed.
+   */
   private adoptUnresolved(st: NonNullable<Tasks["d"]["store"]>): Set<string> | undefined {
     const keys = new Set<string>();
     if (typeof st.store.unresolvedSettlementKeys !== "function") return undefined;
     try {
       let after: string | undefined;
-      do {
+      for (let pages = 0; pages < SWEEP_MAX; pages++) {
         const page = st.store.unresolvedSettlementKeys(st.project, { after });
         for (const key of page.keys) {
+          if (keys.size >= SWEEP_MAX) return keys;
           keys.add(key);
           const id = /#(\d+)@\d+$/.exec(key)?.[1];
           const task = id === undefined ? undefined : this.d.board.get(Number(id));
           if (task?.state === "approved" && this.memoryKey(task) === key && !this.isPii(task)) this.memorySettlement.adopt({ id: task.id, key });
         }
         after = page.next;
-      } while (after !== undefined);
+        if (after === undefined) break;
+      }
     } catch { return undefined; /* Without a complete sweep the point predicates still never replay a key this run holds unresolved. */ }
     return keys;
   }

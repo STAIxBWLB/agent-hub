@@ -26,6 +26,8 @@ const QUIET_MS = 250;
  * Failed and unresolved entries are bounded at TERMINAL_MAX so a store that keeps failing cannot grow the map.
  */
 const TERMINAL_MAX = 64;
+/** The startup sweep of unresolved keys reads at most this many (TERMINAL_MAX squared), however long the store's list is. */
+export const SWEEP_MAX = TERMINAL_MAX * TERMINAL_MAX;
 
 // used-by: test/memory-profile-settle.test.ts
 export type SettlementStore = Pick<MemoryStore, "settleWithOutcome" | "settlementStatus">;
