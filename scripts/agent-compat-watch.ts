@@ -8,7 +8,7 @@ import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type Compat
 import { readLatestTable } from "../src/cli/agents-latest-table.ts";
 import { piInstallReport } from "../src/cli/agents.ts";
 import { CompatDispatchError, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
-import { ownership } from "./compat-publish-run.ts";
+import { groupTitle, ownership, ownershipGroup, parseBranch } from "./compat-publish-run.ts";
 
 export type { WatchSource } from "./compat-sources.ts";
 import { SOURCES as SOURCE_TABLE, type WatchSource } from "./compat-sources.ts";
@@ -60,18 +60,20 @@ async function pullPages(repo: string, state: "open" | "all", fetchImpl: FetchLi
 const isBotCompat = (row: any): boolean => row?.user?.login === "github-actions[bot]" && typeof row?.head?.ref === "string" && row.head.ref.startsWith("compat/");
 /** #1968 advisory 4: the publisher blocks only a bot compat PR it owns — same repository, the exact title its branch names, based on main, and a v1 marker whose head no longer matches. A fork head, a person's branch or another title is not that class. */
 function blockedOwner(repo: string, row: any): PublisherHealth["blocking"][number] | undefined {
-  const branch = String(row?.head?.ref ?? ""), match = COMPAT_BRANCH.exec(branch);
+  const branch = String(row?.head?.ref ?? "");
+  // #2473 E1: a group branch (`compat/a+b-1.2.3`) and a one-id group PR (a v2 marker on the single-id branch) are the publisher's own too; the same parser reads them.
+  const parsed = branch.startsWith("compat/") ? parseBranch(branch, Object.keys(SOURCES)) : undefined, match = parsed && COMPAT_BRANCH.test(`compat/${parsed.ids[0]}-${parsed.version}`) ? parsed : undefined;
   if (!match || !isBotCompat(row) || row.user?.type !== "Bot" || row.head?.repo?.full_name !== repo) return;
-  const number = Number(row.number);
+  const number = Number(row.number), id = match.ids[0]!, version = match.version;
   if (!Number.isSafeInteger(number) || number <= 0) return;
   // botPull fails the whole run with bot-provenance for a same-repo bot compat PR whose title or base is not the publisher's own, before it looks at the head: that stops every id and version.
   // ponytail: only open rows are read here; a settled one with a changed title stops the publisher too and shows only as the red job. Upgrade: read the publisher's own pull inventory.
-  if (row.title !== `chore(compat): verify ${match[1]} ${match[2]}` || row?.base?.ref !== "main") return { number, branch, id: match[1]!, version: match[2]!, wide: "bot-provenance" };
-  // The publisher's own parser decides: a body that fails ownership() throws bot-marker before planning and stops every candidate.
-  let head: string;
-  try { head = ownership(String(row.body ?? ""), match[1]!, match[2]!).owner.head; } catch { return { number, branch, id: match[1]!, version: match[2]!, wide: "bot-marker" }; }
+  if (row.title !== groupTitle(match.ids, version) || row?.base?.ref !== "main") return { number, branch, id, version, wide: "bot-provenance" };
+  // The publisher's own parser decides: a body that fails its ownership parser throws bot-marker before planning and stops every candidate.
+  let head: string; const body = String(row.body ?? "");
+  try { head = (match.ids.length > 1 || body.includes("<!-- agent-compat-publisher:v2 ") ? ownershipGroup(body, match.ids, version) : ownership(body, id, version)).owner.head; } catch { return { number, branch, id, version, wide: "bot-marker" }; }
   if (head === row.head.sha) return;
-  return { number, branch, id: match[1]!, version: match[2]! };
+  return { number, branch, id, version };
 }
 export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<PublisherHealth> {
   try {

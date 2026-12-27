@@ -199,7 +199,7 @@ export interface GroupOwnership { ids: string[]; version: string; sourceBaseSha:
   receipts: { id: string; receiptPath: string; receiptSha256: string }[]; unlisted: { id: string; cause: string }[] }
 const META2 = "<!-- agent-compat-publisher:v2 ";
 const UNLISTED_CAUSES = new Set(["missing-artifact", "malformed-artifact", "proof-failed", "contract-drift", "not-run", "policy", "newer-pr", "already-published"]);
-function groupTitle(ids: readonly string[], version: string): string { return ids.length > 1 ? `chore(compat): verify ${ids.join("+")} ${version}` : title(ids[0]!, version); }
+export function groupTitle(ids: readonly string[], version: string): string { return ids.length > 1 ? `chore(compat): verify ${ids.join("+")} ${version}` : title(ids[0]!, version); }
 export function managedGroup(owner: GroupOwnership): string {
   const rows = owner.receipts.map(row => `- ${row.id}: \`${row.receiptPath}\``).join("\n");
   const not = owner.unlisted.length ? `\n\nNot included, each row unchanged:\n${owner.unlisted.map(row => `- ${row.id}: ${row.cause}`).join("\n")}` : "";
@@ -223,7 +223,7 @@ export function ownershipGroup(body: string, ids: readonly string[], version: st
 }
 const managedAny = (owner: Ownership | GroupOwnership): string => "ids" in owner ? managedGroup(owner) : managed(owner);
 /** Longest id first at each step, as the single-id reader did; a group is two or more ids joined by `+`. */
-function parseBranch(branch: string, ids: readonly string[]): { ids: string[]; version: string } | undefined {
+export function parseBranch(branch: string, ids: readonly string[]): { ids: string[]; version: string } | undefined {
   const order = [...ids].sort((a, b) => b.length - a.length);
   const walk = (text: string, acc: string[]): { ids: string[]; version: string } | undefined => {
     for (const id of order) {
