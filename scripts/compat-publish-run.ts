@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
-import { newerBranches, replacementsOf, rowsWaitingOn, supersedeRows } from "./compat-publish-order.ts";
+import { compare, compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
+import { prerequisitesOf, rowsWaitingOn, supersedeRows } from "./compat-publish-order.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
 import type { PreparedCompatArtifact, PreparedBundleDescriptor, PreparedGroupDescriptor } from "./compat-prepare.ts";
@@ -466,16 +466,15 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     return !!live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch;
   };
   const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
-  // Newer-version replacements publish first and are re-read before a smaller same-release PR opens.
-  const olds = supersedeRows(plan.actions), newerFirst = newerBranches(olds, plan.actions);
-  work.sort((x, y) => Number(newerFirst.has(y.action.branch)) - Number(newerFirst.has(x.action.branch)));
+  const olds = supersedeRows(plan.actions);
+  work.sort((x, y) => compare(y.action.version, x.action.version));
   const skippedChanged = new Set<string>();
   for (const { action, bundle, pull, reuse } of work) {
     let moved = false;
-    for (const row of rowsWaitingOn(olds, action.branch, action.version)) {
-      for (const branch of replacementsOf(row).filter(b => b !== action.branch && publishedPulls.has(b))) { const mine = publishedPulls.get(branch)!; if (!await unchanged(mine.number, branch, mine.head)) moved = true; }
+    // A newer prerequisite that was not published or moved leaves this PR unopened, and so on for its dependents.
+    for (const branch of prerequisitesOf(olds, plan.actions, action.branch, action.version)) { const mine = publishedPulls.get(branch); if (!mine || !await unchanged(mine.number, branch, mine.head)) moved = true; }
+    for (const row of rowsWaitingOn(olds, action.branch, action.version))
       for (const carrier of row.carriedBy ?? []) { const head = carriedHead(carrier.number); if (!head || !await unchanged(carrier.number, carrier.branch, head)) moved = true; }
-    }
     // ponytail: a change after this read cannot be prevented (no compare-and-open); ceiling one run with the smaller PR and the old PR both open, upgrade path a conditional create on the head.
     if (moved) { skippedChanged.add(action.branch); continue; }
     const prior = pull?.owner.head ?? reuse?.owner.head;

@@ -4877,6 +4877,8 @@ re-read before the smaller same-release PR opens, and an open newer PR that carr
 right before the note and close like a planned replacement. If any of them moved, the old PR stays open with no
 note and the run reports it (`kept`), and the tracker rows are still written. A replacement that changes after
 that last read cannot be prevented, so one run can leave the smaller PR and the old PR both open.
+Writes run newest version first, and a PR waits for every newer replacement of the same old PRs: one that was never
+published (blocked, skipped, closed) or that moved leaves the PR unopened, and so on for whatever waits on it.
 A refused or blocked write never stops the run, and the old PR it would have replaced is
 not checked. The tracker is updated only when the run reaches that step: a write that can
 proceed and whose branch collides, or whose owned PR no longer verifies, still stops the run
