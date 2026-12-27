@@ -174,6 +174,7 @@
   "scripts/benchmarks/loop-stalls-background.ts:processCpuShare:inline:replay.round=4#0": "test seam",
   "scripts/benchmarks/loop-stalls-background.ts:runBackgroundCells:inline:a.counts[drift-tick] < 3=3#0": "test seam",
   "scripts/benchmarks/loop-stalls-background.ts:runBackgroundCells:inline:a.counts[memory-sync] < 2=2#0": "test seam",
+  "scripts/benchmarks/loop-stalls-background.ts:runBackgroundCells:inline:audienceReads < 2=2#0": "test seam",
   "scripts/benchmarks/loop-stalls-background.ts:runBackgroundCells:inline:held=0#0": "test seam",
   "scripts/benchmarks/loop-stalls-background.ts:sync_interval_min:inline:sync_interval_min=0#0": "test seam",
   "scripts/benchmarks/loop-stalls-background.ts:sync_interval_min:inline:sync_interval_min=1#0": "test seam",

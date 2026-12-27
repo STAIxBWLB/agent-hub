@@ -31,7 +31,7 @@ export function* memoryRepairs(
   } while (after !== undefined);
 }
 
-export type BatchObserver = (work: () => boolean) => boolean;
+type BatchObserver = (work: () => boolean) => boolean;
 export interface RecoveryOptions { signal: AbortSignal; onBacklog?: () => void; observe?: BatchObserver }
 
 /** Yield before discovery and between batches. A synchronous store call may itself exceed the budget. */
