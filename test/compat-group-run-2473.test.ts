@@ -110,7 +110,7 @@ function fixture() {
     writeFileSync(join(directory, "index.json"), JSON.stringify(index), { mode: 0o600 });
     return { input: { preparedDir: directory, repository: REPO, sourceBaseSha: BASE, dryRun: false }, plan };
   }
-  return { api, source, prepare, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { api, source, prepare, manifest, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("two ids of one release publish one branch, one commit and one PR with a row change and a receipt per id (AC1)", async () => {
@@ -274,5 +274,36 @@ test("a stale group branch left by a hand-edited closed PR names the group branc
     const moved = f.api.token(); f.api.addCommit(moved, f.api.files(first.pullRequests[0]!.head), [first.pullRequests[0]!.head]);
     f.api.refs.set("compat/pi+qwen-99.0.0", moved); f.api.pulls[0]!.state = "closed"; f.api.pulls[0]!.head.sha = moved;
     await expect(runCompatPublisher(f.prepare("99.0.0").input, f.api)).rejects.toThrow("branch compat/pi+qwen-99.0.0 still points at the closed bot PR");
+  } finally { f.cleanup(); }
+});
+
+// The rows preparation plans against are what the watcher forwards (the publisher's own decision over the list), read the way preparation reads them.
+async function watched(f: ReturnType<typeof fixture>): Promise<CompatPullRequest[]> {
+  const { publisherState } = await import("../scripts/agent-compat-watch.ts"), { readOpenPulls } = await import("../scripts/compat-prepare.ts");
+  const state = await publisherState(REPO, async (url: string) => ({ json: async () => /[?&]page=1\b/.test(url) ? f.api.pulls.filter(p => /state=open/.test(url) ? p.state === "open" : p.state !== "open") : [] }));
+  return readOpenPulls({ openPulls: state.open }, f.manifest);
+}
+
+test("a merged newer PR of one member: preparation sees it merged, so the remaining member's bundle exists and publishes alone", async () => {
+  const f = fixture(); try {
+    const first = await runCompatPublisher(f.prepare("100.0.0", ["pi"]).input, f.api);
+    Object.assign(f.api.pulls[0]!, { state: "closed", merged_at: "2026-12-01T00:00:00Z" });
+    expect((await watched(f)).map(row => [row.branch, row.state])).toEqual([["compat/qwen-100.0.0", "merged"]]);
+    const result = await runCompatPublisher(f.prepare("99.0.0", [], await watched(f)).input, f.api);
+    expect(first.pullRequests.map(row => row.id)).toEqual(["qwen"]);
+    expect(result.pullRequests.map(row => row.id)).toEqual(["pi"]);
+    expect(open(f).map(p => p.head.ref)).toEqual(["compat/pi-99.0.0"]);
+  } finally { f.cleanup(); }
+});
+
+test("a newer open PR whose head was changed by hand is not forwarded, so preparation and publication both still want the older release for its members", async () => {
+  const f = fixture(); try {
+    const first = await runCompatPublisher(f.prepare("100.0.0", ["pi"]).input, f.api);
+    const moved = f.api.token(); f.api.addCommit(moved, f.api.files(first.pullRequests[0]!.head), [first.pullRequests[0]!.head]);
+    f.api.refs.set("compat/qwen-100.0.0", moved); f.api.pulls[0]!.head.sha = moved;
+    expect(await watched(f)).toEqual([]);
+    const result = await runCompatPublisher(f.prepare("99.0.0", [], await watched(f)).input, f.api);
+    expect(result.pullRequests.map(row => row.id)).toEqual(["pi", "qwen"]);
+    expect(open(f).map(p => p.head.ref).sort()).toEqual(["compat/pi+qwen-99.0.0", "compat/qwen-100.0.0"]);
   } finally { f.cleanup(); }
 });

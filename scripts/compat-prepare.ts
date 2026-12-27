@@ -84,7 +84,7 @@ function watch(value: unknown, manifest: Record<string, PublishManifestEntry>): 
   return { code: value.code, report, candidates: candidates.map(row => ({ id: row.id, version: row.version })), verified };
 }
 /** #2473 E1: the open bot compat PRs the watcher read (data only, unverified: the publisher verifies ownership). A malformed row is dropped, never a reason to stop preparation. */
-function openPulls(value: unknown, manifest: Record<string, PublishManifestEntry>): CompatPullRequest[] {
+export function readOpenPulls(value: unknown, manifest: Record<string, PublishManifestEntry>): CompatPullRequest[] {
   if (!object(value) || !Array.isArray(value.openPulls)) return [];
   const rows: CompatPullRequest[] = [], seen = new Set<string>();
   for (const row of value.openPulls.slice(0, MAX_FILES)) {
@@ -92,9 +92,11 @@ function openPulls(value: unknown, manifest: Record<string, PublishManifestEntry
     const ids = Array.isArray(row.ids) ? row.ids : undefined;
     const members = ids ?? [row.id];
     if (members.length > MAX_COMPAT_IDS || members.some((id, i) => typeof id !== "string" || !Object.hasOwn(manifest, id) || i > 0 && String(members[i - 1]) >= id) || members[0] !== row.id
-      || row.branch !== compatBranch(members as string[], row.version) || seen.has(row.branch)) continue;
-    seen.add(row.branch);
-    rows.push({ number: Number(row.number), id: row.id, version: row.version, state: "open", branch: row.branch, ...(ids ? { ids: ids as string[] } : {}) });
+      || row.branch !== compatBranch(members as string[], row.version) || (row.state !== undefined && row.state !== "open" && row.state !== "merged")) continue;
+    const state = row.state === "merged" ? "merged" : "open", key = `${state}:${row.branch}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ number: Number(row.number), id: row.id, version: row.version, state, branch: row.branch, ...(ids ? { ids: ids as string[] } : {}) });
   }
   try { planCompatPublish({ manifest, candidates: [], artifacts: [], existingPullRequests: rows, dryRun: false }); } catch { return []; }
   return rows;
@@ -222,7 +224,7 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
   if ((ports.head ?? (() => sourceHead(root)))() !== input.sourceBaseSha || lstatSync(out, { throwIfNoEntry: false })) throw new CompatPrepareError("input");
   const manifestData = json(join(root, "scripts/compat-receipts/manifest.json"));
   if (!object(manifestData) || !object(manifestData.entries)) throw new CompatPrepareError("input");
-  const manifest = manifestData.entries as Record<string, PublishManifestEntry>, watchData = json(resolve(input.watchFile)), observed = watch(watchData, manifest), open = openPulls(watchData, manifest);
+  const manifest = manifestData.entries as Record<string, PublishManifestEntry>, watchData = json(resolve(input.watchFile)), observed = watch(watchData, manifest), open = readOpenPulls(watchData, manifest);
   const split = splitDiagnostics(summaries(resolve(input.summariesDir)), manifest), raw = split.values, planInput = { manifest, candidates: observed.candidates, existingPullRequests: open, dryRun: !!input.dryRun, ...(ports.upstreams ? { upstreams: ports.upstreams } : {}) };
   const originalPlan = planCompatPublish({ ...planInput, artifacts: raw }), canonical = split.refused ? { artifacts: [], rejectedBatch: true } : canonicalEnvelopes(raw, originalPlan, observed.candidates, manifest);
   const plan = planCompatPublish({ ...planInput, artifacts: canonical.rejectedBatch ? [{}] : canonical.artifacts });

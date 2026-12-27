@@ -8,7 +8,7 @@ import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type Compat
 import { readLatestTable } from "../src/cli/agents-latest-table.ts";
 import { piInstallReport } from "../src/cli/agents.ts";
 import { CompatDispatchError, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
-import { groupTitle, ownership, ownershipGroup, parseBranch } from "./compat-publish-run.ts";
+import { groupTitle, ownedBotPull, ownership, ownershipGroup, parseBranch } from "./compat-publish-run.ts";
 
 export type { WatchSource } from "./compat-sources.ts";
 import { SOURCES as SOURCE_TABLE, type WatchSource } from "./compat-sources.ts";
@@ -37,7 +37,7 @@ export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = 
 }
 
 /** #1966: what the daily report says about the publisher itself, so a refusal that blocks it for days is visible in the report, not only in a red job. */
-export interface OpenCompatPull { number: number; branch: string; id: string; ids?: string[]; version: string }
+export interface OpenCompatPull { number: number; branch: string; id: string; ids?: string[]; version: string; state?: "open" | "merged" }
 export interface PublisherHealth { lastPublish?: string; blocking: { number: number; branch: string; id: string; version: string; wide?: "bot-provenance" | "bot-marker" }[]; unknown?: true }
 // #1968 advisory 4: the publisher names a bot branch `compat/<id>-<version>` and titles its PR from the same pair, so the
 // report can say which version a blocked PR holds back instead of implying the whole publisher is stopped.
@@ -46,7 +46,7 @@ const HEALTH_PAGES = 25;
 // ponytail: the newest bot compat PR and the open list are found within 25 pages (2,500 pull requests, newest first).
 // Past that the report says unknown, never a partial read (#1968 advisory 3). Upgrade: filter by head branch prefix once
 // GitHub offers it on the list route.
-async function pullPages(repo: string, state: "open" | "all", fetchImpl: FetchLike, headers: Record<string, string>, stop: (rows: any[]) => boolean): Promise<any[] | undefined> {
+async function pullPages(repo: string, state: "open" | "closed" | "all", fetchImpl: FetchLike, headers: Record<string, string>, stop: (rows: any[]) => boolean): Promise<any[] | undefined> {
   const all: any[] = [];
   for (let page = 1; page <= HEALTH_PAGES; page++) {
     const rows = await (await fetchImpl(`https://api.github.com/repos/${repo}/pulls?state=${state}&sort=created&direction=desc&per_page=100&page=${page}`, { signal: AbortSignal.timeout(15_000), headers })).json();
@@ -87,11 +87,12 @@ export async function publisherState(repo: string, fetchImpl: FetchLike = fetch,
     if (!open || !recent) return { health: { blocking: [], unknown: true }, open: [] };
     const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
     const blocking = open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row);
-    const openPulls = open.flatMap((row: any): OpenCompatPull[] => {
-      const branch = String(row?.head?.ref ?? ""), parsed = branch.startsWith("compat/") ? parseBranch(branch, Object.keys(SOURCES)) : undefined, number = Number(row?.number);
-      if (!parsed || !isBotCompat(row) || row.user?.type !== "Bot" || row.head?.repo?.full_name !== repo || !Number.isSafeInteger(number) || number <= 0) return [];
-      const grouped = parsed.ids.length > 1 || String(row.body ?? "").includes("<!-- agent-compat-publisher:v2 ");
-      return [{ number, branch, id: parsed.ids[0]!, ...(grouped ? { ids: parsed.ids } : {}), version: parsed.version }];
+    // Preparation must plan against the rows publication will plan against: the publisher's own decision (ownedBotPull) over the open list and a bounded recent history (merged ones count for already-published and newer-version drift).
+    const history = await pullPages(repo, "closed", fetchImpl, headers, rows => rows.filter(isBotCompat).length >= 50).catch(() => undefined);
+    const seen = new Set<number>(), openPulls = [...open, ...(history ?? [])].flatMap((row: any): OpenCompatPull[] => {
+      const pull = ownedBotPull(row, repo, Object.keys(SOURCES));
+      if (!pull || seen.has(pull.number)) return [];
+      seen.add(pull.number); return [pull];
     });
     return { health: { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking }, open: openPulls };
   } catch { return { health: { blocking: [], unknown: true }, open: [] }; }

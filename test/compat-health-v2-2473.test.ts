@@ -41,10 +41,10 @@ test("a healthy v1 single-id PR, refreshed by the publisher, still raises no ala
 test("the publisher state lists open bot compat PRs by branch for preparation: single, v2 one-id and group", async () => {
   const { publisherState } = await import("../scripts/agent-compat-watch.ts");
   const rows = [botPr(1, ["pi"], "1.6.1", head, managedGroup(owner(["pi"], "1.6.1"))), botPr(2, ["pi", "qwen"], "1.6.2", head, managedGroup(owner(["pi", "qwen"], "1.6.2"))),
-    botPr(3, ["jcode"], "0.9.0", head, "legacy v1 body")];
+    botPr(3, ["jcode"], "0.9.0", head, managed({ id: "jcode", version: "0.9.0", sourceBaseSha: base, head, tree, receiptPath: "docs/verification/2026-12-06-compat-jcode-0.9.0.md", receiptSha256: sha256 }))];
   const state = await publisherState("o/r", async (url: string) => ({ json: async () => url.includes("state=open") ? rows : [] }));
   expect(state.open).toEqual([
-    { number: 1, branch: "compat/pi-1.6.1", id: "pi", ids: ["pi"], version: "1.6.1" },
-    { number: 2, branch: "compat/pi+qwen-1.6.2", id: "pi", ids: ["pi", "qwen"], version: "1.6.2" },
-    { number: 3, branch: "compat/jcode-0.9.0", id: "jcode", version: "0.9.0" }]);
+    { number: 1, branch: "compat/pi-1.6.1", id: "pi", ids: ["pi"], version: "1.6.1", state: "open" },
+    { number: 2, branch: "compat/pi+qwen-1.6.2", id: "pi", ids: ["pi", "qwen"], version: "1.6.2", state: "open" },
+    { number: 3, branch: "compat/jcode-0.9.0", id: "jcode", version: "0.9.0", state: "open" }]);
 });

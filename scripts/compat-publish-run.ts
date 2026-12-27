@@ -258,6 +258,14 @@ function botPull(value: unknown, repo: string, manifest: Record<string, PublishM
   }
   return { id, version, number: row.number as number, branch, state, ...(ids.length > 1 || v2 ? { ids } : {}), ...marker };
 }
+/** #2473 E1: the decision publication makes about one pull-request row, shared with the watcher so preparation plans against what planning will see. Only an open or merged bot PR whose head is still the publisher's own is returned: a row with a hand-changed head, a closed one, a foreign one or one that would stop the run is not, exactly as in {@link botPull}. */
+export function ownedBotPull(row: unknown, repo: string, ids: readonly string[]): { number: number; branch: string; id: string; ids?: string[]; version: string; state: "open" | "merged" } | undefined {
+  try {
+    const pull = botPull(row, repo, Object.fromEntries(ids.map(id => [id, undefined])) as unknown as Record<string, PublishManifestEntry>, { skipped: [], skippedBranch: new Map(), blocked: new Map() });
+    if (!pull || pull.state === "closed") return;
+    return { number: pull.number, branch: pull.branch, id: pull.id, ...(pull.ids ? { ids: [...pull.ids] } : {}), version: pull.version, state: pull.state };
+  } catch { return; }
+}
 async function verifyOwned(api: GithubAPI, base: string, pull: BotPull): Promise<void> {
   if (await ref(api, base, pull.branch) !== pull.owner.head) fail("manual-head");
   const before = await snapshot(api, base, pull.owner.sourceBaseSha), after = await snapshot(api, base, pull.owner.head);
