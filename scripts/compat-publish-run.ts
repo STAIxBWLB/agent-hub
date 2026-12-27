@@ -242,12 +242,13 @@ interface BotPull extends CompatPullRequest { owner: Ownership | GroupOwnership;
 /** Bot PRs the publisher leaves alone: a merged or closed one whose head was changed by hand is only reported (#1966), an open one with a foreign head blocks its own branch. */
 interface BotPullNotes { skipped: { number: number; id: string; version: string; state: "merged" | "closed" }[]; /** Original branch per skipped PR number, kept apart from the reported record. */ skippedBranch: Map<number, string>; blocked: Map<string, { number: number; id: string; version: string; ids: string[] }> }
 function botPull(value: unknown, repo: string, manifest: Record<string, PublishManifestEntry>, notes?: BotPullNotes): BotPull | undefined {
-  const row = object(value), head = object(row.head), user = object(row.user), branch = string(head.ref, 200);
+  const row = object(value), head = object(row.head), user = object(row.user);
+  // A foreign author or repository is not the publisher's class whatever its branch is called (a contributor's `compat/pi+qwen-experiment` parses as a group, and a 201-byte ref must not abort the run), so it is dropped before the bot ref length and naming contract are enforced.
+  if (user.login !== BOT || user.type !== "Bot" || object(head.repo).full_name !== repo) return;
+  const branch = string(head.ref, 200);
   if (!branch.startsWith("compat/")) return;
   const parsed = parseBranch(branch, Object.keys(manifest));
   if (!parsed) return;
-  // A foreign author or repository is not the publisher's class whatever its branch is called (a contributor's `compat/pi+qwen-experiment` parses as a group), so it is dropped before the bot naming contract is enforced.
-  if (user.login !== BOT || user.type !== "Bot" || object(head.repo).full_name !== repo) return;
   const { ids, version } = parsed, id = ids[0]!; for (const member of ids) identity(member, version);
   const body = string(row.body ?? ""), v2 = body.includes(META2);
   if ((ids.length > 1 || v2) && (ids.some((member, i) => i > 0 && ids[i - 1]! >= member) || branch !== compatBranch(ids, version))) fail("bot-provenance");

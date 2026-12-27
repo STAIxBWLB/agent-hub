@@ -216,7 +216,7 @@ test("a stale group branch left by a hand-edited closed PR names the group branc
 // The rows preparation plans against are what the watcher forwards (the publisher's own decision over the list), read the way preparation reads them.
 async function watched(f: ReturnType<typeof fixture>): Promise<CompatPullRequest[]> {
   const { publisherState } = await import("../scripts/agent-compat-watch.ts"), { readOpenPulls } = await import("../scripts/compat-prepare.ts");
-  const state = await publisherState(REPO, async (url: string) => ({ json: async () => /[?&]page=1\b/.test(url) ? f.api.pulls.filter(p => /state=open/.test(url) ? p.state === "open" : p.state !== "open") : [] }));
+  const state = await publisherState(REPO, async (url: string) => ({ json: async () => /[?&]page=1\b/.test(url) ? f.api.pulls.filter(p => /state=open/.test(url) ? p.state === "open" : /state=all/.test(url) ? true : p.state !== "open") : [] }));
   return readOpenPulls({ openPulls: state.open }, f.manifest);
 }
 
@@ -263,5 +263,15 @@ test("a member already merged at a newer version counts as covered, so the old g
     Object.assign(f.api.pulls.find(p => p.head.ref === "compat/qwen-99.0.0")!, { state: "closed", merged_at: "2026-12-01T00:00:00Z" });
     await runCompatPublisher(f.prepare("99.0.0", [], await watched(f)).input, f.api);
     expect(open(f).map(p => p.head.ref)).toEqual(["compat/pi-99.0.0"]);
+  } finally { f.cleanup(); }
+});
+
+test("a contributor's 201-byte compat ref does not abort the run: the author is checked before the bot ref length", async () => {
+  const f = fixture(); try {
+    f.api.pulls.push({ number: 9, title: "x", body: "", state: "open", merged_at: null, user: { login: "someone", type: "User" },
+      head: { ref: `compat/${"a".repeat(194)}`, sha: "f".repeat(40), repo: { full_name: REPO } }, base: { ref: "main" } });
+    expect(f.api.pulls[0]!.head.ref.length).toBe(201);
+    const result = await runCompatPublisher(f.prepare().input, f.api);
+    expect(result.pullRequests.map(row => row.id)).toEqual(["pi", "qwen"]);
   } finally { f.cleanup(); }
 });

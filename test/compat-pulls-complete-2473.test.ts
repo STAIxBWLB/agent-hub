@@ -9,7 +9,7 @@ const merged = (number: number, id: string, version: string) => ({ number, state
   user: { login: "github-actions[bot]", type: "Bot" }, head: { ref: `compat/${id}-${version}`, sha: "a".repeat(40), repo: { full_name: "o/r" } }, base: { ref: "main" },
   body: managed({ id, version, sourceBaseSha: base, head: "a".repeat(40), tree, receiptPath: `docs/verification/2026-12-06-compat-${id}-${version}.md`, receiptSha256: sha256 }) });
 const pages = (closed: unknown[]) => async (url: string) => ({ json: async () => { const page = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? 1);
-  return /state=closed/.test(url) ? closed.slice((page - 1) * 100, page * 100) : []; } });
+  return /state=all/.test(url) ? closed.slice((page - 1) * 100, page * 100) : []; } });
 
 test("an id whose latest merged PR lies past many other bot PRs is still forwarded, and only each member's newest merged PR is", async () => {
   const rows: unknown[] = Array.from({ length: 150 }, (_, i) => merged(1000 - i, "pi", `1.0.${150 - i}`));
@@ -32,7 +32,7 @@ test("63 and 64 other forwarded rows: the reader keeps all of them at the bounda
 
 test("a history past the read bound is unknown: nothing is forwarded and preparation is told so", async () => {
   const page = Array.from({ length: 100 }, (_, i) => merged(2000 + i, "pi", `2.0.${i}`));
-  const state = await publisherState("o/r", async (url: string) => ({ json: async () => /state=closed/.test(url) ? page : [] }));
+  const state = await publisherState("o/r", async (url: string) => ({ json: async () => /state=all/.test(url) ? page : [] }));
   expect(state.complete).toBe(false);
   expect(state.open).toEqual([]);
   expect(pullsUnknown({ openPullsUnknown: true, openPulls: [{ number: 1 }] })).toBe(true);
@@ -78,4 +78,16 @@ test("the publisher's arguments refuse a missing, empty or option-shaped value a
   const ok = parsePublisherArguments([...base, "--notes", "n.md"]);
   expect(ok).toEqual({ fields: { "--prepared": "p", "--source-base": "a".repeat(40), "--notes": "n.md" }, dryRun: false, validateOnly: false });
   expect(parsePublisherArguments([...base, "--dry-run"]).dryRun).toBe(true);
+});
+
+// The watcher's inventory is the publisher's own query, so both sides agree on where the ceiling is: 10,000 PRs in all (open and closed together).
+test("1 open + 9,998 closed PRs is complete; 1 open + 9,999 closed is not", async () => {
+  const bots = (count: number) => Array.from({ length: count }, (_, i) => ({ number: 100 + i, user: { login: "someone" }, head: { ref: `feature/${i}` } }));
+  const withTotal = (total: number) => async (url: string) => ({ json: async () => {
+    const page = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? 1), start = (page - 1) * 100;
+    return /state=all/.test(url) ? bots(total).slice(start, start + 100) : [];
+  } });
+  expect((await publisherState("o/r", withTotal(9_999))).complete).toBe(true);
+  const past = await publisherState("o/r", withTotal(10_000));
+  expect(past.complete).toBe(false); expect(past.open).toEqual([]);
 });

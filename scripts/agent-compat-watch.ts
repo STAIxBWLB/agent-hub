@@ -87,8 +87,9 @@ export async function publisherState(repo: string, fetchImpl: FetchLike = fetch,
   // Two separate reads with separate outcomes. The health read (the newest bot PR, within 25 pages) only ever decides the report's health line. The planning inventory (the open list and the closed history to the publisher's bound) decides what preparation plans against.
   // An unreadable or incomplete health read is reported as unknown health and never touches the plan or a bundle.
   const read = (state: "open" | "closed" | "all", stop: (rows: any[]) => boolean, pages?: number) => pullPages(repo, state, fetchImpl, headers, stop, pages).catch(() => undefined);
+  // The planning inventory is the publisher's own query (state=all to the same 100-page bound), so the two sides cannot disagree about whether the list can be read in full. The open list (25 pages) and the recent list serve only the health line.
   const open = await read("open", () => false), recent = await read("all", rows => rows.some(isBotCompat));
-  const history = open && inventory ? await read("closed", () => false, HISTORY_PAGES) : undefined;
+  const history = inventory ? await read("all", () => false, HISTORY_PAGES) : undefined;
   let health: PublisherHealth = { blocking: [], unknown: true };
   if (open && recent) {
     try {
@@ -96,11 +97,11 @@ export async function publisherState(repo: string, fetchImpl: FetchLike = fetch,
       health = { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking: open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row) };
     } catch { health = { blocking: [], unknown: true }; }
   }
-  if (!open || !history) return { health, open: [], complete: false };
+  if (!history) return { health, open: [], complete: false };
   try {
-    // Preparation plans against the rows publication plans against: the publisher's own decision (ownedBotPull) over the open list and the complete closed history.
+    // Preparation plans against the rows publication plans against: the publisher's own decision (ownedBotPull) over the publisher's own state=all list.
     // Only the highest merged version of each member matters to planning (already-published), so the merged rows are reduced to those; every open row is kept. Past a bound the inventory is incomplete.
-    const seen = new Set<number>(), owned = [...open, ...history].flatMap((row: any): OpenCompatPull[] => {
+    const seen = new Set<number>(), owned = history.flatMap((row: any): OpenCompatPull[] => {
       const pull = ownedBotPull(row, repo, Object.keys(SOURCES));
       if (!pull || seen.has(pull.number)) return [];
       seen.add(pull.number); return [pull];

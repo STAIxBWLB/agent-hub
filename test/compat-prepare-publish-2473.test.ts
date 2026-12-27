@@ -33,7 +33,7 @@ function world() {
     round++; const dir = join(root, `round-${round}`), summaries = join(dir, "receipts"), out = join(dir, "prepared"), watchFile = join(dir, "watch.json");
     mkdirSync(summaries, { recursive: true });
     const ahead = IDS.map(id => ({ id, version }));
-    const state = useLiveState ? await publisherState(REPO, async (url: string) => ({ json: async () => /[?&]page=1\b/.test(url) ? api.pulls.filter(p => /state=open/.test(url) ? p.state === "open" : p.state !== "open") : [] })) : undefined;
+    const state = useLiveState ? await publisherState(REPO, async (url: string) => ({ json: async () => /[?&]page=1\b/.test(url) ? api.pulls.filter(p => /state=open/.test(url) ? p.state === "open" : /state=all/.test(url) ? true : p.state !== "open") : [] })) : undefined;
     writeFileSync(watchFile, JSON.stringify({ schemaVersion: 1, code: 3, report: "Published agent CLI versions ahead of their verified set (`src/adapters/compat.ts`).\n", ahead, verified: [], matrix: { include: [] },
       ...(state?.open.length ? { openPulls: state.open } : {}), ...(state && !state.complete ? { openPullsUnknown: true } : {}), ...extra }));
     for (const id of IDS) { const d = join(summaries, `compat-receipt-${id}-${version}`); mkdirSync(d); writeFileSync(join(d, "summary.json"), JSON.stringify(summary(id, version, !failing.includes(id)))); }
@@ -103,19 +103,26 @@ test("a live plan that wants a member set preparation did not bundle refuses tha
   } finally { w.cleanup(); }
 });
 
-test("a health read that times out or reaches its page limit leaves the plan and the bundle unchanged", async () => {
+test("a health read that times out or reaches its page limit leaves the plan and the bundle unchanged, since the inventory is its own read", async () => {
   const w = world(); try {
     await runCompatPublisher((await w.prepare("100.0.0", ["qwen"])).input, w.api);
     const pulls = w.api.pulls.map(p => structuredClone(p));
-    const fetchWith = (all: (page: number) => unknown) => async (url: string) => ({ json: async () => {
+    const noise = (n: number) => Array.from({ length: n }, (_, i) => ({ number: 5000 + i, user: { login: "someone" }, head: { ref: `feature/${i}` } }));
+    // state=all serves both the health read (stops at a bot PR, 25 pages at most) and the inventory (to the end). Page 1 of the inventory carries the real rows after 2,600 other PRs.
+    const all = (page: number) => page <= 26 ? noise(100) : page === 27 ? pulls : [];
+    const fetchWith = (allPage: (page: number) => unknown) => async (url: string) => ({ json: async () => {
       const page = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? 1);
-      if (/state=all/.test(url)) return all(page);
+      if (/state=all/.test(url)) return allPage(page);
       return page === 1 ? pulls.filter(p => /state=open/.test(url) ? p.state === "open" : p.state !== "open") : [];
     } });
-    const timedOut = await publisherState(REPO, async (url: string) => { if (/state=all/.test(url)) throw new Error("timeout"); return fetchWith(() => [])(url); });
-    const limited = await publisherState(REPO, fetchWith(() => Array.from({ length: 100 }, (_, i) => ({ number: 5000 + i, user: { login: "someone" }, head: { ref: `feature/${i}` } }))));
-    const normal = await publisherState(REPO, fetchWith(() => pulls));
-    for (const state of [timedOut, limited]) { expect(state.health.unknown).toBe(true); expect(state.complete).toBe(true); expect(state.open).toEqual(normal.open); }
+    const normal = await publisherState(REPO, fetchWith(page => page === 1 ? pulls : []));
+    const limited = await publisherState(REPO, fetchWith(all));
     expect(normal.health.unknown).toBeUndefined();
+    // The health read gave up at its 25-page limit without a bot PR; the inventory read to its own end and found the same rows.
+    expect(limited.health.unknown).toBe(true); expect(limited.complete).toBe(true); expect(limited.open).toEqual(normal.open);
+    // A health read that throws on its own request is unknown health only, whatever the inventory read does.
+    let first = true;
+    const timedOut = await publisherState(REPO, async (url: string) => { if (/state=all/.test(url) && first) { first = false; throw new Error("timeout"); } return fetchWith(page => page === 1 ? pulls : [])(url); });
+    expect(timedOut.health.unknown).toBe(true); expect(timedOut.complete).toBe(true); expect(timedOut.open).toEqual(normal.open);
   } finally { w.cleanup(); }
 });
