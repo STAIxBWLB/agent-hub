@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "dependencies": {
+    "@staix/agent-review": "0.25.0"
+  },
+  "overrides": {
+    "@staix/agent-mem": "0.67.0"
+  }
+}
