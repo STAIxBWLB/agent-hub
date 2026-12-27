@@ -54,9 +54,10 @@ test("a failed id is listed with its cause and gets no receipt or row change; th
   expect(plan.actions.filter(a => a.kind === "update-drift").map(a => a.id)).toEqual(["qwen"]);
 });
 
-test("one passing id of a group of two keeps the legacy single-id action and branch", () => {
+test("one passing id with a failed same-release peer takes the one-id group form on the single-id branch, listing the peer", () => {
   const plan = planCompatPublish(group(["pi", "qwen"], "2.0.0", ["qwen"]));
-  expect(plan.actions.find(a => a.kind === "create-pr")).toMatchObject({ id: "pi", branch: "compat/pi-2.0.0" });
+  expect(plan.actions.find(a => a.kind === "create-pr")).toBeUndefined();
+  expect(plan.actions.find(a => a.kind === "create-group-pr")).toMatchObject({ ids: ["pi"], branch: "compat/pi-2.0.0", unlisted: [{ id: "qwen", cause: "proof-failed" }] });
 });
 
 test("ids without an upstream identity are never grouped", () => {
@@ -83,11 +84,12 @@ test("a merged or newer PR for one member drops only that id from the group", ()
   expect(plan.actions.find(a => a.kind === "update-drift")).toMatchObject({ id: "zed", cause: "already-published" });
 });
 
-test("a malformed group PR record is refused: unsorted ids, a wrong branch or a single-member list", () => {
+test("a malformed group PR record is refused: unsorted ids, a wrong branch or an empty list", () => {
   const input = group(["pi", "qwen"]);
   const bad = (pr: Partial<CompatPullRequest>) => () => planCompatPublish({ ...input, existingPullRequests: [{ number: 1, id: "pi", version: "1.0.0", state: "open", branch: "compat/pi+qwen-1.0.0", ids: ["pi", "qwen"], ...pr }] });
   expect(bad({ ids: ["qwen", "pi"], id: "qwen" })).toThrow(CompatPublishInputError);
   expect(bad({ branch: "compat/pi-1.0.0" })).toThrow(CompatPublishInputError);
-  expect(bad({ ids: ["pi"], branch: "compat/pi-1.0.0" })).toThrow(CompatPublishInputError);
+  expect(bad({ ids: [], branch: "compat/pi-1.0.0" })).toThrow(CompatPublishInputError);
+  expect(bad({ ids: ["pi"], branch: "compat/pi-1.0.0" })).not.toThrow();
   expect(bad({})).not.toThrow();
 });

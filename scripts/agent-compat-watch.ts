@@ -10,30 +10,10 @@ import { piInstallReport } from "../src/cli/agents.ts";
 import { CompatDispatchError, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
 import { ownership } from "./compat-publish-run.ts";
 
-export type WatchSource = { kind: "npm"; pkg: string } | { kind: "github"; repo: string } | { kind: "none" };
-
-// The public source of each id, kept beside COMPAT, which stays the one version policy (#691). `pi` is a hook: it is
-// watched only once COMPAT carries the entry, which #843 AC2 adds in another PR.
-export const SOURCES: Record<CompatId, WatchSource> & Record<string, WatchSource> = {
-  "claude-implementer": { kind: "npm", pkg: "@anthropic-ai/claude-code" },
-  "codex-review": { kind: "npm", pkg: "@openai/codex" },
-  "kimi-review": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
-  "kimi-tui": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
-  jcode: { kind: "github", repo: "1jehuang/jcode" },
-  agy: { kind: "none" },
-  qwen: { kind: "npm", pkg: "@qwen-code/qwen-code" },
-  "qwen-dual": { kind: "npm", pkg: "@qwen-code/qwen-code" },
-  pi: { kind: "npm", pkg: "@earendil-works/pi-coding-agent" },
-  // #1808: the capability listings follow the published CLIs of kimi-review, qwen and codex-review; the id limit is sixteen now, so they are watched.
-  "kimi-capabilities": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
-  "qwen-capabilities": { kind: "npm", pkg: "@qwen-code/qwen-code" },
-  "codex-capabilities": { kind: "npm", pkg: "@openai/codex" },
-  "codex-appserver": { kind: "npm", pkg: "@openai/codex" },
-  "kimi-acp": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
-  "claude-channel": { kind: "npm", pkg: "@anthropic-ai/claude-code" },
-  // #1808 T4: the Orca desktop app publishes GitHub releases, not an npm package; its CLI ships inside the app.
-  "orca-cli": { kind: "github", repo: "stablyai/orca" },
-};
+export type { WatchSource } from "./compat-sources.ts";
+import { SOURCES as SOURCE_TABLE, type WatchSource } from "./compat-sources.ts";
+// The table lives in compat-sources.ts (data only); it is typed here by the ids COMPAT knows.
+export const SOURCES = SOURCE_TABLE as Record<CompatId, WatchSource> & Record<string, WatchSource>;
 
 const sourceLabel = (source: WatchSource): string =>
   source.kind === "npm" ? `npm ${source.pkg}` : source.kind === "github" ? `GitHub releases ${source.repo}` : "no public source";

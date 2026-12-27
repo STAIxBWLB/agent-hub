@@ -14,7 +14,7 @@ export class GithubApiError extends Error { readonly status: number; constructor
 // #1968 advisory 1: a refusal may name the half state it left behind, so a person can see that the retry is safe. The
 // detail is rendered only when it is built from the characters a validated branch name, PR number or fixed phrase uses;
 // PR, issue or comment text never reaches a log through it.
-const DETAIL = /^[A-Za-z0-9 .,:;#/()_-]{1,200}$/;
+const DETAIL = /^[A-Za-z0-9 .,:;#/()_+-]{1,200}$/;
 export class CompatPublisherError extends Error {
   readonly causeClass: string;
   constructor(causeClass: string, detail?: string) {
@@ -107,7 +107,7 @@ function load(input: CompatPublisherInput): { index: PreparedCompatArtifact; bun
     const row = object(raw), grouped = Object.hasOwn(row, "ids");
     exact(row, ["id", "version", "directory", "descriptorSha256", "descriptorSize", ...(grouped ? ["ids"] : [])]); identity(row.id, row.version);
     const ids = grouped ? array(row.ids, MAX_COMPAT_IDS, "bundle").map(value => { identity(value, row.version); return value as string; }) : [row.id as string];
-    if (grouped && (ids[1] === undefined || ids[0] !== row.id || ids.some((id, i) => i > 0 && ids[i - 1]! >= id))) fail("bundle");
+    if (grouped && (ids[0] !== row.id || ids.some((id, i) => i > 0 && ids[i - 1]! >= id))) fail("bundle");
     const key = `${ids.join("+")}-${row.version}`;
     if (row.directory !== key || bundles.has(key)) fail("bundle");
     const target = join(root, key); directory(target);
@@ -237,7 +237,7 @@ function parseBranch(branch: string, ids: readonly string[]): { ids: string[]; v
 }
 interface BotPull extends CompatPullRequest { owner: Ownership | GroupOwnership; prefix: string; suffix: string }
 /** Bot PRs the publisher leaves alone: a merged or closed one whose head was changed by hand is only reported (#1966), an open one with a foreign head blocks its own branch. */
-interface BotPullNotes { skipped: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked: Map<string, { number: number; id: string; version: string }> }
+interface BotPullNotes { skipped: { number: number; id: string; version: string; state: "merged" | "closed" }[]; /** Original branch per skipped PR number, kept apart from the reported record. */ skippedBranch: Map<number, string>; blocked: Map<string, { number: number; id: string; version: string; ids: string[] }> }
 function botPull(value: unknown, repo: string, manifest: Record<string, PublishManifestEntry>, notes?: BotPullNotes): BotPull | undefined {
   const row = object(value), head = object(row.head), user = object(row.user), branch = string(head.ref, 200);
   if (!branch.startsWith("compat/")) return;
@@ -245,17 +245,18 @@ function botPull(value: unknown, repo: string, manifest: Record<string, PublishM
   if (!parsed) return;
   const { ids, version } = parsed, id = ids[0]!; for (const member of ids) identity(member, version);
   if (user.login !== BOT || user.type !== "Bot" || object(head.repo).full_name !== repo) return;
-  if (ids.length > 1 && (ids.some((member, i) => i > 0 && ids[i - 1]! >= member) || branch !== compatBranch(ids, version))) fail("bot-provenance");
+  const body = string(row.body ?? ""), v2 = body.includes(META2);
+  if ((ids.length > 1 || v2) && (ids.some((member, i) => i > 0 && ids[i - 1]! >= member) || branch !== compatBranch(ids, version))) fail("bot-provenance");
   if (row.title !== groupTitle(ids, version) || object(row.base).ref !== "main" || !Number.isSafeInteger(row.number) || Number(row.number) <= 0) fail("bot-provenance");
-  const marker = ids.length > 1 ? ownershipGroup(string(row.body ?? ""), ids, version) : ownership(string(row.body ?? ""), id, version);
+  const marker = ids.length > 1 || v2 ? ownershipGroup(body, ids, version) : ownership(body, id, version);
   const state = row.merged_at ? "merged" : row.state === "open" ? "open" : row.state === "closed" ? "closed" : fail("pull-state");
   if (head.sha !== marker.owner.head) {
     // #1966: only an open PR whose head is foreign blocks, and only the id and version it carries. A settled one is history.
     if (!notes) return fail("manual-head");
-    if (state === "open") notes.blocked.set(branch, { number: row.number as number, id, version }); else notes.skipped.push({ number: row.number as number, id, version, state });
+    if (state === "open") notes.blocked.set(branch, { number: row.number as number, id, version, ids }); else { notes.skipped.push({ number: row.number as number, id, version, state }); notes.skippedBranch.set(row.number as number, branch); }
     return;
   }
-  return { id, version, number: row.number as number, branch, state, ...(ids.length > 1 ? { ids } : {}), ...marker };
+  return { id, version, number: row.number as number, branch, state, ...(ids.length > 1 || v2 ? { ids } : {}), ...marker };
 }
 async function verifyOwned(api: GithubAPI, base: string, pull: BotPull): Promise<void> {
   if (await ref(api, base, pull.branch) !== pull.owner.head) fail("manual-head");
@@ -363,7 +364,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const manifestValue = object(parse(await blob(api, base, main, "scripts/compat-receipts/manifest.json")));
   const manifest = object(manifestValue.entries) as unknown as Record<string, PublishManifestEntry>;
   // ponytail: reads every PR (100 pages, 10,000 PRs) on each publish and fails closed past it; upgrade: list only bot-authored compat branches (head prefix or a search query) instead of all PRs.
-  const rows = await inventory(api, `${base}/pulls?state=all`, PULL_PAGES), notes: BotPullNotes = { skipped: [], blocked: new Map() }, pulls = rows.map(row => botPull(row, input.repository, manifest, notes)).filter((p): p is BotPull => !!p);
+  const rows = await inventory(api, `${base}/pulls?state=all`, PULL_PAGES), notes: BotPullNotes = { skipped: [], skippedBranch: new Map(), blocked: new Map() }, pulls = rows.map(row => botPull(row, input.repository, manifest, notes)).filter((p): p is BotPull => !!p);
   const args = { manifest, candidates: data.index.watch.candidates, artifacts: data.index.rejectedBatch ? [{}] : data.index.artifacts, dryRun: input.dryRun, ...(data.index.upstreams ? { upstreams: data.index.upstreams } : {}) };
   const baseline = planCompatPublish({ ...args, existingPullRequests: [] }), plan = planCompatPublish({ ...args, existingPullRequests: pulls });
   const verified = confirmedVerified(object(data.index.watch).verified, Object.keys(manifest), data.index.watch.candidates.map(row => row.id));
@@ -386,23 +387,31 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const plugin = object(parse(files["plugin.json"]!)); if (plugin.name !== "agent-hub" || plugin.version !== packageJson.version) fail("plugin-version");
   }
   const blocked: { number: number; id: string; version: string; refusal: "manual-head" }[] = [];
-  const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>; bundle: Bundle; pull?: BotPull }[] = [];
+  const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>; bundle: Bundle; pull?: BotPull; reuse?: BotPull }[] = [];
+  const blockedBranches = new Set<string>();
   for (const action of plan.actions) {
     if (action.kind !== "create-pr" && action.kind !== "update-pr" && action.kind !== "create-group-pr" && action.kind !== "update-group-pr") continue;
     // #1966: an open bot PR with a foreign head blocks its own id and version; every other action still runs.
-    const blockedBy = notes.blocked.get(action.branch);
-    if (blockedBy) { blocked.push({ ...blockedBy, refusal: "manual-head" }); continue; }
+    // #2473 E1: it blocks every id and version its members carry, whatever the branch spelling of the PR that would replace it.
+    const actionMembers = "ids" in action ? action.ids : [action.id];
+    const blockedBy = notes.blocked.get(action.branch) ?? [...notes.blocked.values()].find(row => row.version === action.version && row.ids.some(id => actionMembers.includes(id)));
+    if (blockedBy) { blocked.push({ number: blockedBy.number, id: blockedBy.id, version: blockedBy.version, refusal: "manual-head" }); blockedBranches.add(action.branch); continue; }
     const rawCollisions = rows.filter(value => { const row = object(value); return row.state === "open" && object(row.head).ref === action.branch; });
     const pull = pulls.find(p => p.state === "open" && p.branch === action.branch), currentRef = await ref(api, base, action.branch);
-    if (rawCollisions.length > 1 || rawCollisions.length && !pull || currentRef && !pull || (action.kind === "update-pr" || action.kind === "update-group-pr") && pull?.number !== action.number) {
+    // #2473 E1: a branch left behind by a closed bot PR that is still its own unchanged head is reused; anything else on it is a collision.
+    const reuse = currentRef && !pull && !rawCollisions.length ? pulls.find(p => p.state === "closed" && p.branch === action.branch && p.owner.head === currentRef) : undefined;
+    if (rawCollisions.length > 1 || rawCollisions.length && !pull || currentRef && !pull && !reuse || (action.kind === "update-pr" || action.kind === "update-group-pr") && pull?.number !== action.number) {
       // #1968 advisory 2: a settled bot PR whose head was changed by hand leaves its branch behind, and force:false means
       // that branch can never be re-used. Name the PR and the next step rather than a collision a person has to reconstruct.
-      const stale = currentRef && !pull && !rawCollisions.length ? notes.skipped.find(row => `compat/${row.id}-${row.version}` === action.branch) : undefined;
+      const stale = currentRef && !pull && !rawCollisions.length ? notes.skipped.find(row => notes.skippedBranch.get(row.number) === action.branch) : undefined;
       if (stale) fail("stale-bot-branch", `branch ${action.branch} still points at the ${stale.state} bot PR #${stale.number} whose head was changed by hand; delete the branch or inspect that PR by hand`);
       fail("branch-collision");
     }
     if (pull) await verifyOwned(api, base, pull);
-    work.push({ action, bundle: data.bundles.get(`${("ids" in action ? action.ids : [action.id]).join("+")}-${action.version}`)!, ...(pull ? { pull } : {}) });
+    if (reuse) await verifyOwned(api, base, reuse);
+    // Every live action is bound to the exact files prepared for its member set before anything is written or a dry run succeeds.
+    const bundle = data.bundles.get(`${actionMembers.join("+")}-${action.version}`); if (!bundle) fail("bundle-plan");
+    work.push({ action, bundle: bundle!, ...(pull ? { pull } : {}), ...(reuse ? { reuse } : {}) });
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
     const pull = pulls.find(p => p.number === action.number); if (!pull) fail("supersede-owner"); await verifyOwned(api, base, pull!);
@@ -412,8 +421,9 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   if (blocked.length) { result.blocked = blocked; for (const row of blocked) console.error(`compat publisher: ${row.id} ${row.version} not published, refused (${row.refusal}): open bot PR #${row.number} has a head changed by hand; inspect the bot branch`); }
   if (notes.skipped.length) { result.skipped = notes.skipped; for (const row of notes.skipped) console.error(`compat publisher: skipped ${row.state} bot PR #${row.number} (${row.id} ${row.version}): its head was changed by hand`); }
   if (input.dryRun || input.validateOnly) return result;
-  for (const { action, bundle, pull } of work) {
-    await assertBase(); if (await ref(api, base, action.branch) !== pull?.owner.head) fail("branch-moved");
+  for (const { action, bundle, pull, reuse } of work) {
+    const prior = pull?.owner.head ?? reuse?.owner.head;
+    await assertBase(); if (await ref(api, base, action.branch) !== prior) fail("branch-moved");
     if (pull) {
       const live = botPull(await api.request("GET", `${base}/pulls/${pull.number}`), input.repository, manifest);
       if (!live || live.state !== "open" || live.owner.head !== pull.owner.head || live.prefix !== pull.prefix || live.suffix !== pull.suffix) fail("pull-moved");
@@ -429,12 +439,12 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     }
     // The fresh-main tree omits an old unmerged receipt. A receipt already on main remains main-owned.
     const tree = sha(object(await write("POST", `${base}/git/trees`, { base_tree: main.tree, tree: entries })).sha);
-    const parents = [...new Set([...(pull ? [pull.owner.head] : []), input.sourceBaseSha])];
+    const parents = [...new Set([...(prior ? [prior] : []), input.sourceBaseSha])];
     const name = groupTitle(members, action.version).replace(/^chore\(compat\): verify /, "");
     const head = sha(object(await write("POST", `${base}/git/commits`, { message: `chore(compat): verify ${name}\n\nRefs #888 and #1248.`, tree, parents })).sha);
-    await assertBase(); if (await ref(api, base, action.branch) !== pull?.owner.head) fail("branch-moved");
+    await assertBase(); if (await ref(api, base, action.branch) !== prior) fail("branch-moved");
     // force:false prevents history loss. GitHub's Git Data API is not an expected-old-SHA CAS.
-    if (pull) await write("PATCH", `${base}/git/refs/heads/${action.branch}`, { sha: head, force: false });
+    if (prior) await write("PATCH", `${base}/git/refs/heads/${action.branch}`, { sha: head, force: false });
     else await write("POST", `${base}/git/refs`, { ref: `refs/heads/${action.branch}`, sha: head });
     const owner: Ownership | GroupOwnership = "ids" in action
       ? { ids: [...action.ids], version: action.version, sourceBaseSha: input.sourceBaseSha, head, tree,
@@ -457,12 +467,16 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     for (const id of members) result.pullRequests.push({ id, version: action.version, number: pr.number as number, head });
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
-    if (!publishedBranches.has(action.replacementBranch)) fail("replacement-not-ready");
+    const replacements = action.replacementBranches ?? [action.replacementBranch];
+    if (replacements.some(branch => blockedBranches.has(branch))) continue; // its replacement was refused: keep the old PR open and let the drift rows reach the tracker
+    if (!replacements.every(branch => publishedBranches.has(branch))) fail("replacement-not-ready");
     const current = botPull(await api.request("GET", `${base}/pulls/${action.number}`), input.repository, manifest);
     if (!current || current.state !== "open") fail("supersede-owner"); await verifyOwned(api, base, current!); await assertBase();
     // #1968 advisory 1: the note and the close are two writes, so a close refused after the note is retried without a
     // second note. The comment list is read through the same bounded inventory as the other inventories.
-    const note = `Superseded by the successful compatibility candidate ${action.replacementVersion} on \`${action.replacementBranch}\`. Review the replacement PR and its checks. Refs #888.`;
+    const note = replacements.length > 1
+      ? `Superseded by the successful compatibility candidates on ${[...replacements].sort().map(branch => `\`${branch}\``).join(", ")}. Review the replacement PRs and their checks. Refs #888.`
+      : `Superseded by the successful compatibility candidate ${action.replacementVersion} on \`${action.replacementBranch}\`. Review the replacement PR and its checks. Refs #888.`;
     const noted = (await inventory(api, `${base}/issues/${action.number}/comments`, ISSUE_PAGES)).some(value => object(value).body === note);
     if (!noted) await write("POST", `${base}/issues/${action.number}/comments`, { body: note });
     try { await write("PATCH", `${base}/pulls/${action.number}`, { state: "closed" }); }
@@ -553,7 +567,7 @@ if (import.meta.main) {
       if (process.env.COMPAT_REPREPARE === "true" && process.env.GITHUB_OUTPUT && !validateOnly) {
         appendFileSync(process.env.GITHUB_OUTPUT, "wrote=" + String(result.wrote) + "\n");
         if (result.pullRequests.length && process.env.GITHUB_STEP_SUMMARY)
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, "Published " + result.pullRequests.map(pr => "#" + pr.number).join(", ") + "\n");
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, "Published " + [...new Set(result.pullRequests.map(pr => pr.number))].map(number => "#" + number).join(", ") + "\n");
       }
       console.log(JSON.stringify(result));
     }

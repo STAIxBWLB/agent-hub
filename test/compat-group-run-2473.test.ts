@@ -151,11 +151,99 @@ test("a hand edit of a group branch is refused as manual-head, and a forged mark
   } finally { f.cleanup(); }
 });
 
-test("a group where one id fails opens a single-id PR for the passing id and leaves the other row unchanged (AC2)", async () => {
+test("a group where one id fails publishes the passing id's PR and lists the failed id with its cause in the PR body (AC2)", async () => {
   const f = fixture(); try {
     const p = f.prepare("99.0.0", ["qwen"]);
-    expect(p.plan.actions.some(action => action.kind === "create-group-pr")).toBe(false);
-    expect(p.plan.actions.find(action => action.kind === "create-pr")).toMatchObject({ id: "pi", branch: "compat/pi-99.0.0" });
-    expect(p.plan.actions.find(action => action.kind === "update-drift")).toMatchObject({ id: "qwen", cause: "proof-failed" });
+    const result = await runCompatPublisher(p.input, f.api);
+    expect(result.pullRequests.map(row => row.id)).toEqual(["pi"]);
+    const pull = f.api.pulls[0]!, files = f.api.files(result.pullRequests[0]!.head);
+    expect(pull.head.ref).toBe("compat/pi-99.0.0");
+    expect(pull.body).toContain("qwen: proof-failed");
+    expect(files[SOURCE]).toBe(patchCompatSource(f.source, "pi", "99.0.0", "docs/verification/2026-11-07-compat-pi-99.0.0.md"));
+    expect(Object.keys(files).some(path => path.includes("compat-qwen-"))).toBe(false);
+  } finally { f.cleanup(); }
+});
+
+// Lifecycle: a release's member set changes between runs while older PRs for it are open.
+const open = (f: ReturnType<typeof fixture>) => f.api.pulls.filter(p => p.state === "open");
+const note = (f: ReturnType<typeof fixture>, number: number) => f.api.comments.filter(c => c.number === number).map(c => c.body);
+
+test("run 1 passes only pi and run 2 only qwen: one PR stays open for the release, and the old one is replaced as a whole (disjoint winners)", async () => {
+  const f = fixture(); try {
+    const first = await runCompatPublisher(f.prepare("99.0.0", ["qwen"]).input, f.api);
+    const second = await runCompatPublisher(f.prepare("99.0.0", ["pi"]).input, f.api);
+    expect(open(f).map(p => p.head.ref)).toEqual(["compat/qwen-99.0.0"]);
+    expect(f.api.pulls.find(p => p.number === first.pullRequests[0]!.number)!.state).toBe("closed");
+    expect(second.pullRequests.map(row => row.id)).toEqual(["qwen"]);
+    expect(open(f)[0]!.body).toContain("pi: proof-failed");
+    expect(note(f, first.pullRequests[0]!.number)).toHaveLength(1);
+  } finally { f.cleanup(); }
+});
+
+test("pi, then pi+qwen, then pi again at one version reuses pi's own closed branch instead of colliding (returning subset)", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("99.0.0", ["qwen"]).input, f.api);
+    await runCompatPublisher(f.prepare("99.0.0").input, f.api);
+    expect(open(f).map(p => p.head.ref)).toEqual(["compat/pi+qwen-99.0.0"]);
+    const again = await runCompatPublisher(f.prepare("99.0.0", ["qwen"]).input, f.api);
+    expect(open(f).map(p => p.head.ref)).toEqual(["compat/pi-99.0.0"]);
+    expect(again.pullRequests.map(row => row.id)).toEqual(["pi"]);
+    expect(f.api.commits.get(again.pullRequests[0]!.head)!.parents).toHaveLength(2);
+  } finally { f.cleanup(); }
+});
+
+test("after a refused close both PRs are open, and the next run resumes: it updates the replacement and closes the old one, also for a newer version", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("99.0.0", ["qwen"]).input, f.api);
+    f.api.closeFails = true;
+    await expect(runCompatPublisher(f.prepare("99.0.0").input, f.api)).rejects.toThrow("supersede-close-refused");
+    expect(open(f)).toHaveLength(2);
+    f.api.closeFails = false;
+    await runCompatPublisher(f.prepare("99.0.0").input, f.api);
+    expect(open(f).map(p => p.head.ref)).toEqual(["compat/pi+qwen-99.0.0"]);
+    await runCompatPublisher(f.prepare("100.0.0").input, f.api);
+    expect(open(f).map(p => p.head.ref)).toEqual(["compat/pi+qwen-100.0.0"]);
+  } finally { f.cleanup(); }
+});
+
+test("an old group PR stays open for a newer release when only some of its members qualify", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("98.0.0").input, f.api);
+    await runCompatPublisher(f.prepare("99.0.0", ["pi"]).input, f.api);
+    expect(open(f).map(p => p.head.ref).sort()).toEqual(["compat/pi+qwen-98.0.0", "compat/qwen-99.0.0"]);
+  } finally { f.cleanup(); }
+});
+
+test("a live plan that drops a member has no bundle: dry run and apply refuse before any write (live subset)", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("100.0.0", ["qwen"]).input, f.api);
+    const writes = f.api.writes.length, p = f.prepare("99.0.0");
+    await expect(runCompatPublisher({ ...p.input, dryRun: true }, f.api)).rejects.toThrow("bundle-plan");
+    await expect(runCompatPublisher(p.input, f.api)).rejects.toThrow("bundle-plan");
+    expect(f.api.writes.length).toBe(writes);
+  } finally { f.cleanup(); }
+});
+
+test("a hand-edited open PR blocks every id and version of its members, whatever the branch of the replacement (manual head)", async () => {
+  const f = fixture(); try {
+    const first = await runCompatPublisher(f.prepare("99.0.0").input, f.api);
+    const moved = f.api.token(); f.api.addCommit(moved, f.api.files(first.pullRequests[0]!.head), [first.pullRequests[0]!.head]);
+    f.api.refs.set("compat/pi+qwen-99.0.0", moved); f.api.pulls[0]!.head.sha = moved;
+    const writes = f.api.writes.length;
+    const result = await runCompatPublisher(f.prepare("99.0.0", ["qwen"]).input, f.api);
+    expect(result.blocked?.map(row => row.version)).toEqual(["99.0.0"]);
+    expect(result.pullRequests).toEqual([]);
+    expect(f.api.refs.has("compat/pi-99.0.0")).toBe(false);
+    // Only the tracker row for the unpublished id may be written; no git object, ref or PR is.
+    expect(f.api.writes.slice(writes).every(row => /\/issues/.test(row.route))).toBe(true);
+  } finally { f.cleanup(); }
+});
+
+test("a stale group branch left by a hand-edited closed PR names the group branch, with its plus signs", async () => {
+  const f = fixture(); try {
+    const first = await runCompatPublisher(f.prepare("99.0.0").input, f.api);
+    const moved = f.api.token(); f.api.addCommit(moved, f.api.files(first.pullRequests[0]!.head), [first.pullRequests[0]!.head]);
+    f.api.refs.set("compat/pi+qwen-99.0.0", moved); f.api.pulls[0]!.state = "closed"; f.api.pulls[0]!.head.sha = moved;
+    await expect(runCompatPublisher(f.prepare("99.0.0").input, f.api)).rejects.toThrow("branch compat/pi+qwen-99.0.0 still points at the closed bot PR");
   } finally { f.cleanup(); }
 });

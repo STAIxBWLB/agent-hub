@@ -27,7 +27,7 @@ export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "pro
 export type CompatPublishAction =
   | (PublishCandidate & { kind: "create-pr"; branch: string; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "update-pr"; branch: string; number: number; receipt: PublishedReceipt })
-  | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string })
+  | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string; /** Set only when the old PR is replaced by more than one PR (split versions or member sets): every one must be published first. */ replacementBranches?: string[] })
   | (PublishCandidate & { kind: "create-group-pr" | "update-group-pr"; ids: string[]; upstream: string; branch: string; number?: number; receipts: PublishedReceipt[]; unlisted: { id: string; cause: PublishDriftCause }[] })
   | (PublishCandidate & { kind: "update-drift"; control?: ControlOutcome; cause: PublishDriftCause; legs: PublishedLeg[]; processCleanup?: "proven" | "unproven"; ownedStopConfirmed?: boolean });
 export interface CompatPublishInput {
@@ -44,24 +44,6 @@ export function upstreamIdentities(sources: Readonly<Record<string, { kind: stri
     if (source.kind === "npm" && source.pkg) out[id] = `npm:${source.pkg}`;
     else if (source.kind === "github" && source.repo) out[id] = `github:${source.repo}`;
   }
-  return out;
-}
-/**
- * #2473 E1: the same map read from the text of the watcher's SOURCES table, for a Node script that cannot load the Bun watcher.
- * It accepts only the committed row grammar and refuses any other non-comment line, so a changed table cannot be misread.
- */
-export function upstreamIdentitiesFromSource(text: string): Record<string, string> {
-  const start = text.indexOf("export const SOURCES"), open = text.indexOf("= {\n", start), close = text.indexOf("\n};", open);
-  if (start < 0 || open < 0 || close < 0) throw new CompatPublishInputError();
-  const out: Record<string, string> = {};
-  for (const line of text.slice(open + 4, close).split("\n")) {
-    if (!line.trim() || /^\s*\/\//.test(line)) continue;
-    const row = /^  (?:"([a-z][a-z0-9-]*)"|([a-z][a-z0-9]*)): \{ kind: (?:"none"|"npm", pkg: "([^"]+)"|"github", repo: "([^"]+)") \},$/.exec(line);
-    if (!row) throw new CompatPublishInputError();
-    const id = row[1] ?? row[2]!;
-    if (row[3]) out[id] = `npm:${row[3]}`; else if (row[4]) out[id] = `github:${row[4]}`;
-  }
-  if (!Object.keys(out).length) throw new CompatPublishInputError();
   return out;
 }
 /** #2473 E1: the one branch name of a PR. A single id keeps `compat/<id>-<version>`; a group joins its sorted ids with `+`. */
@@ -236,11 +218,12 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
     if (!validIdentity(pr) || !Number.isSafeInteger(pr.number) || pr.number <= 0 || numbers.has(pr.number)
       || !["open", "closed", "merged"].includes(pr.state)) throw new CompatPublishInputError();
     const members = pr.ids ?? [pr.id];
-    if (pr.ids !== undefined && (!Array.isArray(pr.ids) || pr.ids[1] === undefined || pr.ids.length > MAX_COMPAT_IDS || pr.ids[0] !== pr.id
+    if (pr.ids !== undefined && (!Array.isArray(pr.ids) || !pr.ids.length || pr.ids.length > MAX_COMPAT_IDS || pr.ids[0] !== pr.id
       || pr.ids.some((id: string, i: number) => typeof id !== "string" || !ID.test(id) || !Object.hasOwn(input.manifest, id) || i > 0 && pr.ids![i - 1]! >= id))
       || pr.branch !== compatBranch(members, pr.version)) throw new CompatPublishInputError();
     numbers.add(pr.number);
-    if (pr.state === "open") for (const id of members) { const key = `${id}/${pr.version}`; if (opens.has(key)) throw new CompatPublishInputError(); opens.add(key); }
+    // #2473 E1: two open PRs of one id and version are legal while a replacement is pending on its own branch; two on one branch are not.
+    if (pr.state === "open") { if (opens.has(pr.branch)) throw new CompatPublishInputError(); opens.add(pr.branch); }
   }
   const inventory = new Map<string, PublishedReceipt>(); let malformed = false;
   for (const value of input.artifacts) {
@@ -285,40 +268,49 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
     actions.push({ kind: "update-drift", id: candidate.id, version: candidate.version, cause: "not-run", legs: [] }); // placeholder, replaced below
     placeholders.set(candidate.id, actions.length - 1);
   }
-  // #2473 E1: ready ids of one upstream and version share one branch, one PR and one commit. A single id keeps its own branch and actions.
+  // #2473 E1: ready ids of one upstream and version share one branch, one PR and one commit. A lone qualifier whose same-release peers
+  // were not published also takes the group form (one id), so the PR lists them. Otherwise a single id keeps its own branch and actions.
+  const upstreamOf = (id: string) => input.upstreams?.[id];
   const groups = new Map<string, string[]>();
-  for (const id of ready.keys()) { const up = input.upstreams?.[id]; if (up) { const key = `${up}\0${ready.get(id)!.candidate.version}`; groups.set(key, [...(groups.get(key) ?? []), id]); } }
-  const expanded = new Map<number, CompatPublishAction[]>(), dropped = new Set<number>();
-  const supersedes = (members: readonly string[], version: string, branch: string): CompatPublishAction[] => {
-    const olds = new Map<number, CompatPullRequest>();
-    for (const id of members) for (const pr of ready.get(id)!.previous) if (pr.state === "open" && pr.branch !== branch && compare(pr.version, version) <= 0) olds.set(pr.number, pr);
-    return [...olds.values()].sort((a, b) => a.number - b.number).map(pr => ({ kind: "supersede-pr" as const, id: pr.id, version: pr.version, branch: pr.branch, number: pr.number,
-      replacementVersion: version, replacementBranch: branch }));
-  };
-  const handled = new Set<string>();
+  for (const [id, row] of ready) { const key = upstreamOf(id) ? `${upstreamOf(id)}\0${row.candidate.version}` : `${id}\0${row.candidate.version}`; groups.set(key, [...(groups.get(key) ?? []), id]); }
+  const expanded = new Map<number, CompatPublishAction>(), dropped = new Set<number>();
+  const planned: { members: string[]; version: string; branch: string; at: number }[] = [];
   for (const members of groups.values()) {
-    if (members[1] === undefined) continue;
-    const ids = [...members].sort(), first = ready.get(ids[0]!)!, version = first.candidate.version, branch = compatBranch(ids, version);
-    const current = input.existingPullRequests.find(pr => pr.state === "open" && pr.branch === branch);
-    const peers = input.candidates.filter(c => c.version === version && input.upstreams?.[c.id] === input.upstreams?.[ids[0]!] && !ids.includes(c.id));
-    const unlisted = peers.map(c => { const row = actions.find(a => a.kind === "update-drift" && a.id === c.id && !placeholders.has(c.id)) as Extract<CompatPublishAction, { kind: "update-drift" }> | undefined; return { id: c.id, cause: row?.cause ?? "missing-artifact" as PublishDriftCause }; }).sort((a, b) => a.id < b.id ? -1 : 1);
-    const head = { id: ids[0]!, version, ids, upstream: input.upstreams![ids[0]!]!, branch, receipts: ids.map(id => ready.get(id)!.summary), unlisted };
+    const ids = [...members].sort(), first = ready.get(ids[0]!)!, version = first.candidate.version, up = upstreamOf(ids[0]!), branch = compatBranch(ids, version);
+    const peers = up ? input.candidates.filter(c => c.version === version && upstreamOf(c.id) === up && !ids.includes(c.id)) : [];
     const at = Math.min(...ids.map(id => placeholders.get(id)!));
-    expanded.set(at, [current ? { kind: "update-group-pr", ...head, number: current.number } : { kind: "create-group-pr", ...head }, ...supersedes(ids, version, branch)]);
-    for (const id of ids) { handled.add(id); if (placeholders.get(id) !== at) dropped.add(placeholders.get(id)!); }
-  }
-  for (const [id, { candidate, summary, previous }] of ready) {
-    if (handled.has(id)) continue;
-    const branch = compatBranch([id], candidate.version), current = previous.find(pr => pr.state === "open" && pr.version === candidate.version && pr.branch === branch);
-    const out: CompatPublishAction[] = [current ? { kind: "update-pr", id, version: candidate.version, branch, number: current.number, receipt: summary }
-      : { kind: "create-pr", id, version: candidate.version, branch, receipt: summary }];
-    for (const pr of previous.filter(pr => pr.state === "open" && (compare(pr.version, candidate.version) < 0 || pr.version === candidate.version && pr.branch !== branch)).sort((a, b) => a.number - b.number)) {
-      out.push({ kind: "supersede-pr", id: pr.id, version: pr.version, branch: pr.branch, number: pr.number, replacementVersion: candidate.version, replacementBranch: branch });
+    for (const id of ids) if (placeholders.get(id) !== at) dropped.add(placeholders.get(id)!);
+    const current = input.existingPullRequests.find(pr => pr.state === "open" && pr.branch === branch);
+    if (ids.length > 1 || peers.length) {
+      const unlisted = peers.map(c => { const row = actions.find(a => a.kind === "update-drift" && a.id === c.id && !placeholders.has(c.id)) as Extract<CompatPublishAction, { kind: "update-drift" }> | undefined; return { id: c.id, cause: row?.cause ?? "missing-artifact" as PublishDriftCause }; }).sort((a, b) => a.id < b.id ? -1 : 1);
+      const head = { id: ids[0]!, version, ids, upstream: up ?? "", branch, receipts: ids.map(id => ready.get(id)!.summary), unlisted };
+      expanded.set(at, current ? { kind: "update-group-pr", ...head, number: current.number } : { kind: "create-group-pr", ...head });
+    } else {
+      const id = ids[0]!, summary = first.summary;
+      expanded.set(at, current ? { kind: "update-pr", id, version, branch, number: current.number, receipt: summary } : { kind: "create-pr", id, version, branch, receipt: summary });
     }
-    expanded.set(placeholders.get(id)!, out);
+    planned.push({ members: ids, version, branch, at });
+  }
+  // One close per old open PR across the whole plan. Same release: replaced as a whole by the one PR planned for it, whatever its member set.
+  // Newer release: closed only when the PRs planned for newer versions together cover every member of the old PR.
+  const releaseOf = (members: readonly string[], v: string) => members.map(id => upstreamOf(id) ? `${upstreamOf(id)}\0${v}` : `${id}\0${v}`);
+  const supersedes = new Map<number, CompatPublishAction[]>();
+  const openPrs = input.existingPullRequests.filter(pr => pr.state === "open").sort((a, b) => a.number - b.number);
+  for (const old of openPrs) {
+    const oldMembers: readonly string[] = old.ids ?? [old.id], oldKeys = releaseOf(oldMembers, old.version);
+    const touching = planned.filter(p => p.branch !== old.branch);
+    const same = touching.filter(p => p.version === old.version && releaseOf(p.members, p.version).some(key => oldKeys.includes(key)));
+    const newer = touching.filter(p => compare(old.version, p.version) < 0 && p.members.some(id => oldMembers.includes(id)));
+    const covered = new Set(newer.flatMap(p => p.members));
+    const replacements = same.length ? same : newer.length && oldMembers.every((id: string) => covered.has(id)) ? newer : [];
+    if (!replacements.length) continue;
+    const last = Math.max(...replacements.map(p => p.at)), branches = [...new Set(replacements.map(p => p.branch))];
+    const first = [...replacements].sort((a, b) => compare(a.version, b.version) || (a.branch < b.branch ? -1 : 1))[0]!;
+    supersedes.set(last, [...(supersedes.get(last) ?? []), { kind: "supersede-pr", id: old.id, version: old.version, branch: old.branch, number: old.number,
+      replacementVersion: first.version, replacementBranch: first.branch, ...(branches.length > 1 ? { replacementBranches: branches } : {}) }]);
   }
   const finalActions: CompatPublishAction[] = [];
-  actions.forEach((action, index) => { if (dropped.has(index)) return; const more = expanded.get(index); if (more) finalActions.push(...more); else finalActions.push(action); });
+  actions.forEach((action, index) => { if (dropped.has(index)) return; finalActions.push(expanded.get(index) ?? action); finalActions.push(...supersedes.get(index) ?? []); });
   actions.length = 0; actions.push(...finalActions);
   return { dryRun: input.dryRun, actions };
 }
