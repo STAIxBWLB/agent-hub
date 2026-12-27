@@ -1,0 +1,40 @@
+import { expect, test } from "bun:test";
+import { managed } from "../scripts/compat-publish-run.ts";
+import { publisherState } from "../scripts/agent-compat-watch.ts";
+import { pullsUnknown, readOpenPulls } from "../scripts/compat-prepare.ts";
+
+// #2473 E1: preparation reads the same complete pull inventory as publication, reduced to what planning uses; past a bound it is unknown and nothing is prepared.
+const base = "c".repeat(40), tree = "d".repeat(40), sha256 = "e".repeat(64);
+const merged = (number: number, id: string, version: string) => ({ number, state: "closed", merged_at: "2026-12-01T00:00:00Z", created_at: "2026-12-01T00:00:00Z", title: `chore(compat): verify ${id} ${version}`,
+  user: { login: "github-actions[bot]", type: "Bot" }, head: { ref: `compat/${id}-${version}`, sha: "a".repeat(40), repo: { full_name: "o/r" } }, base: { ref: "main" },
+  body: managed({ id, version, sourceBaseSha: base, head: "a".repeat(40), tree, receiptPath: `docs/verification/2026-12-06-compat-${id}-${version}.md`, receiptSha256: sha256 }) });
+const pages = (closed: unknown[]) => async (url: string) => ({ json: async () => { const page = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? 1);
+  return /state=closed/.test(url) ? closed.slice((page - 1) * 100, page * 100) : []; } });
+
+test("an id whose latest merged PR lies past many other bot PRs is still forwarded, and only each member's newest merged PR is", async () => {
+  const rows: unknown[] = Array.from({ length: 150 }, (_, i) => merged(1000 - i, "pi", `1.0.${150 - i}`));
+  rows.push(merged(5, "qwen", "3.0.0"));
+  const state = await publisherState("o/r", pages(rows));
+  expect(state.complete).toBe(true);
+  expect(state.open.map(row => [row.id, row.version, row.state])).toEqual([["pi", "1.0.150", "merged"], ["qwen", "3.0.0", "merged"]]);
+});
+
+test("63 and 64 unrelated merged PRs before the relevant one change nothing: the reader keeps every forwarded row", () => {
+  const manifest = { pi: {}, qwen: {} } as never;
+  for (const unrelated of [63, 64]) {
+    const rows = [...Array.from({ length: unrelated }, () => undefined), { number: 900, id: "qwen", version: "3.0.0", branch: "compat/qwen-3.0.0", state: "merged" }]
+      .filter(Boolean);
+    expect(readOpenPulls({ openPulls: rows }, manifest).map(row => row.number)).toEqual([900]);
+  }
+});
+
+test("a history past the read bound is unknown: nothing is forwarded and preparation is told so", async () => {
+  const page = Array.from({ length: 100 }, (_, i) => merged(2000 + i, "pi", `2.0.${i}`));
+  const state = await publisherState("o/r", async (url: string) => ({ json: async () => /state=closed/.test(url) ? page : [] }));
+  expect(state.complete).toBe(false);
+  expect(state.open).toEqual([]);
+  expect(pullsUnknown({ openPullsUnknown: true, openPulls: [{ number: 1 }] })).toBe(true);
+  expect(readOpenPulls({ openPullsUnknown: true, openPulls: [{ number: 1, id: "pi", version: "1.0.0", branch: "compat/pi-1.0.0" }] }, { pi: {} } as never)).toEqual([]);
+  expect(pullsUnknown({ openPulls: Array.from({ length: 65 }, () => ({})) })).toBe(true);
+  expect(pullsUnknown({ openPulls: [] })).toBe(false);
+});

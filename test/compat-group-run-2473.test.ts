@@ -307,3 +307,14 @@ test("a newer open PR whose head was changed by hand is not forwarded, so prepar
     expect(open(f).map(p => p.head.ref).sort()).toEqual(["compat/pi+qwen-99.0.0", "compat/qwen-100.0.0"]);
   } finally { f.cleanup(); }
 });
+
+test("a contributor's branch that parses as a group (compat/pi+qwen-experiment), open or closed, leaves publication working", async () => {
+  const f = fixture(); try {
+    const foreign = (number: number, state: string): Pull => ({ number, title: "experiment", body: "", state, merged_at: null, user: { login: "someone", type: "User" },
+      head: { ref: "compat/pi+qwen-experiment", sha: "f".repeat(40), repo: { full_name: REPO } }, base: { ref: "main" } });
+    f.api.pulls.push(foreign(7, "open"), foreign(8, "closed"));
+    const result = await runCompatPublisher(f.prepare().input, f.api);
+    expect(result.pullRequests.map(row => row.id)).toEqual(["pi", "qwen"]);
+    expect(open(f).map(p => p.head.ref)).toEqual(["compat/pi+qwen-experiment", "compat/pi+qwen-99.0.0"]);
+  } finally { f.cleanup(); }
+});

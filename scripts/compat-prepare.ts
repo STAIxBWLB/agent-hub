@@ -10,7 +10,7 @@ import { parseDiagnostic } from "./compat-receipts/types.ts";
 import { patchCompatSource, readCompatVerified, renderPublishedReceipt } from "./compat-publish-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const JSON_CAP = 4 * 1024 * 1024, ASSET_CAP = 64 * 1024 * 1024, MAX_FILES = 64, MAX_DEPTH = 3, TOTAL_MS = 20 * 60_000;
+const JSON_CAP = 4 * 1024 * 1024, ASSET_CAP = 64 * 1024 * 1024, MAX_FILES = 64, MAX_PULLS = 64, MAX_DEPTH = 3, TOTAL_MS = 20 * 60_000;
 const SOURCE = "src/adapters/compat.ts";
 const ASSETS = ["plugins/agent-hub/server.js", "plugins/agent-hub/.claude-plugin/plugin.json", "plugins/agent-hub/ROLE-NOTICE.md"];
 export interface PrepareCompatInput { root?: string; watchFile: string; summariesDir: string; out: string; sourceBaseSha: string; date: string; dryRun?: boolean; retry?: boolean }
@@ -83,11 +83,13 @@ function watch(value: unknown, manifest: Record<string, PublishManifestEntry>): 
   }
   return { code: value.code, report, candidates: candidates.map(row => ({ id: row.id, version: row.version })), verified };
 }
+/** The watcher could not read the pull inventory completely (or it is past the bound): preparation plans against no pull request and prepares nothing, never a partial plan. */
+export function pullsUnknown(value: unknown): boolean { return object(value) && (value.openPullsUnknown === true || Array.isArray(value.openPulls) && value.openPulls.length > MAX_PULLS); }
 /** #2473 E1: the open bot compat PRs the watcher read (data only, unverified: the publisher verifies ownership). A malformed row is dropped, never a reason to stop preparation. */
 export function readOpenPulls(value: unknown, manifest: Record<string, PublishManifestEntry>): CompatPullRequest[] {
-  if (!object(value) || !Array.isArray(value.openPulls)) return [];
+  if (!object(value) || !Array.isArray(value.openPulls) || pullsUnknown(value)) return [];
   const rows: CompatPullRequest[] = [], seen = new Set<string>();
-  for (const row of value.openPulls.slice(0, MAX_FILES)) {
+  for (const row of value.openPulls) {
     if (!object(row) || !Number.isSafeInteger(row.number) || Number(row.number) <= 0 || typeof row.id !== "string" || typeof row.version !== "string" || typeof row.branch !== "string") continue;
     const ids = Array.isArray(row.ids) ? row.ids : undefined;
     const members = ids ?? [row.id];
@@ -240,6 +242,7 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
     LANG: "C", LC_ALL: "C", TZ: "UTC", TERM: "dumb", AHUB_BUILD_PINNED_BUN: "1" };
   try {
     for (const action of result.plan.actions) {
+      if (pullsUnknown(watchData)) continue;
       if (action.kind !== "create-pr" && action.kind !== "update-pr" && action.kind !== "create-group-pr" && action.kind !== "update-group-pr") continue;
       const grouped = "receipts" in action, ids = grouped ? [...action.ids] : [action.id];
       const receipts: PublishedReceipt[] = grouped ? action.receipts : [action.receipt];

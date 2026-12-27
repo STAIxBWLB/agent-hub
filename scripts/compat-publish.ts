@@ -63,7 +63,7 @@ function version(value: unknown): value is string {
   const parts = VERSION.exec(value);
   return !!parts && (!parts[4] || parts[4].split(".").every(part => !/^[0-9]+$/.test(part) || part === "0" || !part.startsWith("0")));
 }
-function compare(a: string, b: string): number {
+export function compare(a: string, b: string): number {
   const aa = VERSION.exec(a)!, bb = VERSION.exec(b)!;
   for (const i of [1, 2, 3]) { const x = BigInt(aa[i]!), y = BigInt(bb[i]!); if (x !== y) return x > y ? 1 : -1; }
   if (aa[4] === bb[4]) return 0;

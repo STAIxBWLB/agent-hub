@@ -7,7 +7,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type CompatPolicy } from "../src/adapters/compat.ts";
 import { readLatestTable } from "../src/cli/agents-latest-table.ts";
 import { piInstallReport } from "../src/cli/agents.ts";
-import { CompatDispatchError, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
+import { CompatDispatchError, compare, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
 import { groupTitle, ownedBotPull, ownership, ownershipGroup, parseBranch } from "./compat-publish-run.ts";
 
 export type { WatchSource } from "./compat-sources.ts";
@@ -43,14 +43,14 @@ export interface PublisherHealth { lastPublish?: string; blocking: { number: num
 // report can say which version a blocked PR holds back instead of implying the whole publisher is stopped.
 const COMPAT_BRANCH = /^compat\/([a-z][a-z0-9-]{0,63})-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
 const HEALTH_PAGES = 25;
-// The recent closed history preparation reads: enough bot compat PRs to cover every id's latest merged version.
-const HISTORY_BOT_PRS = 50;
+// Preparation reads the same bounded pull inventory as the publisher (100 pages of 100). Past it the read is unknown and nothing is prepared.
+const HISTORY_PAGES = 100, MAX_FORWARDED_PULLS = 64;
 // ponytail: the newest bot compat PR and the open list are found within 25 pages (2,500 pull requests, newest first).
 // Past that the report says unknown, never a partial read (#1968 advisory 3). Upgrade: filter by head branch prefix once
 // GitHub offers it on the list route.
-async function pullPages(repo: string, state: "open" | "closed" | "all", fetchImpl: FetchLike, headers: Record<string, string>, stop: (rows: any[]) => boolean): Promise<any[] | undefined> {
+async function pullPages(repo: string, state: "open" | "closed" | "all", fetchImpl: FetchLike, headers: Record<string, string>, stop: (rows: any[]) => boolean, pages = HEALTH_PAGES): Promise<any[] | undefined> {
   const all: any[] = [];
-  for (let page = 1; page <= HEALTH_PAGES; page++) {
+  for (let page = 1; page <= pages; page++) {
     const rows = await (await fetchImpl(`https://api.github.com/repos/${repo}/pulls?state=${state}&sort=created&direction=desc&per_page=100&page=${page}`, { signal: AbortSignal.timeout(15_000), headers })).json();
     if (!Array.isArray(rows)) return undefined;
     all.push(...rows);
@@ -82,22 +82,26 @@ export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch
   return (await publisherState(repo, fetchImpl, token)).health;
 }
 /** #2473 E1: the health plus the open bot compat PRs by branch, so preparation can plan against them. Data only, never verified here: the publisher verifies ownership. */
-export async function publisherState(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<{ health: PublisherHealth; open: OpenCompatPull[] }> {
+export async function publisherState(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<{ health: PublisherHealth; open: OpenCompatPull[]; complete: boolean }> {
   try {
     const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
     const open = await pullPages(repo, "open", fetchImpl, headers, () => false), recent = await pullPages(repo, "all", fetchImpl, headers, rows => rows.some(isBotCompat));
-    if (!open || !recent) return { health: { blocking: [], unknown: true }, open: [] };
+    if (!open || !recent) return { health: { blocking: [], unknown: true }, open: [], complete: false };
     const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
     const blocking = open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row);
-    // Preparation must plan against the rows publication will plan against: the publisher's own decision (ownedBotPull) over the open list and a bounded recent history (merged ones count for already-published and newer-version drift).
-    const history = await pullPages(repo, "closed", fetchImpl, headers, rows => rows.filter(isBotCompat).length >= HISTORY_BOT_PRS).catch(() => undefined);
-    const seen = new Set<number>(), openPulls = [...open, ...(history ?? [])].flatMap((row: any): OpenCompatPull[] => {
+    // Preparation must plan against the rows publication plans against: the publisher's own decision (ownedBotPull) over the open list and the complete closed history, read to the publisher's bound.
+    // Only the highest merged version of each member matters to planning (already-published), so the merged rows are reduced to those; every open row is kept. Past a bound, or when the history cannot be read, the result is incomplete and nothing is prepared.
+    const history = await pullPages(repo, "closed", fetchImpl, headers, () => false, HISTORY_PAGES).catch(() => undefined);
+    const seen = new Set<number>(), owned = [...open, ...(history ?? [])].flatMap((row: any): OpenCompatPull[] => {
       const pull = ownedBotPull(row, repo, Object.keys(SOURCES));
       if (!pull || seen.has(pull.number)) return [];
       seen.add(pull.number); return [pull];
     });
-    return { health: { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking }, open: openPulls };
-  } catch { return { health: { blocking: [], unknown: true }, open: [] }; }
+    const newest = new Map<string, OpenCompatPull>();
+    for (const pull of owned) if (pull.state === "merged") for (const id of pull.ids ?? [pull.id]) { const held = newest.get(id); if (!held || compare(pull.version, held.version) > 0) newest.set(id, pull); }
+    const keep = new Set([...newest.values()].map(pull => pull.number)), openPulls = owned.filter(pull => pull.state !== "merged" || keep.has(pull.number));
+    return { health: { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking }, open: openPulls, complete: !!history && openPulls.length <= MAX_FORWARDED_PULLS };
+  } catch { return { health: { blocking: [], unknown: true }, open: [], complete: false }; }
 }
 export function renderPublisherHealth(health: PublisherHealth): string[] {
   if (health.unknown) return ["", "Publisher health: unknown (the pull request list could not be read, or the newest bot compat PR is past the 2,500-PR list bound)."];
@@ -106,7 +110,7 @@ export function renderPublisherHealth(health: PublisherHealth): string[] {
   const parts = [
     ...(wide.some(row => row.wide === "bot-provenance") ? [`publish refused for every id and version by ${wide.filter(row => row.wide === "bot-provenance").map(row => `#${row.number} (${row.branch})`).join(", ")}, an open bot PR whose title or base differs from the publisher's own (bot-provenance)`] : []),
     ...(wide.some(row => row.wide === "bot-marker") ? [`publish refused for every id and version by ${wide.filter(row => row.wide === "bot-marker").map(row => `#${row.number} (${row.branch})`).join(", ")}, an open bot PR whose body no longer holds the publisher's own marker (bot-marker)`] : []),
-    ...(own.length ? [`publish refused for ${named}, an open bot PR whose head was changed by hand${wide.length ? "" : "; other ids and versions still publish"}`] : []),
+    ...(own.length ? [`publish refused for ${named}, an open bot PR whose head was changed by hand${wide.length ? "" : "; every id of its upstream release at that version is held with it, other ids and versions still publish"}`] : []),
   ];
   return ["", `Publisher health: last bot compat PR ${health.lastPublish ?? "never"}; ${parts.length ? parts.join("; ") : "no blocking PR"}.`];
 }
@@ -218,7 +222,7 @@ export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch, 
     }
     const manifest = JSON.parse(readFileSync(new URL("./compat-receipts/manifest.json", import.meta.url), "utf8"));
     const selected = pair && dispatchCandidate(pair.id, pair.version, manifest.entries);
-    let verdict: WatchVerdict, report: string, openPulls: OpenCompatPull[] = [];
+    let verdict: WatchVerdict, report: string, openPulls: OpenCompatPull[] = [], pullsComplete = true;
     if (selected) {
       if (!isCompatId(selected.id)) throw Error("unknown id");
       report = "Single receipt only. Publication disabled.";
@@ -226,12 +230,12 @@ export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch, 
     } else {
       const repo = process.env.GITHUB_REPOSITORY, state = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? await publisherState(repo, fetchImpl, process.env.GITHUB_TOKEN) : undefined, health = state?.health;
       verdict = await watch(fetchImpl, new Date(), health);
-      openPulls = state?.open ?? [];
+      openPulls = state?.complete === false ? [] : state?.open ?? []; pullsComplete = state?.complete !== false;
       // A hosted watch has no person's PATH Pi to check. Keep the credential-bearing step data-only.
       const pi = piInstallReport(!options["--github-output"]);
       report = [verdict.report, `Pi install: ${pi.detail}`, pi.command].filter(Boolean).join("\n\n");
     }
-    const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, report, matrix, ...(openPulls.length ? { openPulls } : {}) };
+    const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, report, matrix, ...(openPulls.length ? { openPulls } : {}), ...(pullsComplete ? {} : { openPullsUnknown: true }) };
     if (options["--report"]) writeFileSync(options["--report"], `${report}\n`);
     if (options["--output"]) writeFileSync(options["--output"], `${JSON.stringify(result)}\n`);
     if (options["--github-output"]) appendFileSync(options["--github-output"], `ahead=${verdict.code === 3}\nahead_json=${JSON.stringify(verdict.ahead)}\nverified_json=${JSON.stringify(verdict.verified)}\nmatrix=${JSON.stringify(matrix)}\nhas_runners=${matrix.include.length > 0}\n`);

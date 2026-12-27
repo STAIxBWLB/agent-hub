@@ -243,8 +243,9 @@ function botPull(value: unknown, repo: string, manifest: Record<string, PublishM
   if (!branch.startsWith("compat/")) return;
   const parsed = parseBranch(branch, Object.keys(manifest));
   if (!parsed) return;
-  const { ids, version } = parsed, id = ids[0]!; for (const member of ids) identity(member, version);
+  // A foreign author or repository is not the publisher's class whatever its branch is called (a contributor's `compat/pi+qwen-experiment` parses as a group), so it is dropped before the bot naming contract is enforced.
   if (user.login !== BOT || user.type !== "Bot" || object(head.repo).full_name !== repo) return;
+  const { ids, version } = parsed, id = ids[0]!; for (const member of ids) identity(member, version);
   const body = string(row.body ?? ""), v2 = body.includes(META2);
   if ((ids.length > 1 || v2) && (ids.some((member, i) => i > 0 && ids[i - 1]! >= member) || branch !== compatBranch(ids, version))) fail("bot-provenance");
   if (row.title !== groupTitle(ids, version) || object(row.base).ref !== "main" || !Number.isSafeInteger(row.number) || Number(row.number) <= 0) fail("bot-provenance");
