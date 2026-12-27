@@ -58,7 +58,7 @@ test("#2589 preview uses current role eligibility, explicit forms and adapter ev
     const mode = startModeOf({}, peer, undefined, catalog);
     const roles = overrides.roles ?? ["implementer"];
     const facts = roleReadback({ definition, mode, catalog, roles, state: "offline", fixed: true, plannerEligible: true, rostered: true });
-    return workerPreview({ definition, roles, facts, instance: false, state: "offline", held: false,
+    return workerPreview({ definition, roles, facts, instance: false, state: "offline", held: false, proxy: { present: false, port: undefined },
       explicit: false, refused: new Set(), deliverable: false, starting: false, ...overrides });
   }
   expect(preview("pi").advice).toContain("Compare Pi RPC");

@@ -2,7 +2,7 @@ import { adapterCeiling, roleEligibility } from "../adapters/role-eligibility.ts
 import type { AdapterDefinition, ProjectAdapterCatalog, StartForm } from "../adapters/registry-types.ts";
 import type { PeerState } from "./envelope.ts";
 import type { InstanceConfig } from "./instances.ts";
-import type { PeerAdapter } from "./peers.ts";
+import type { FrontendProxyPort, PeerAdapter } from "./peers.ts";
 
 interface RoleReadbackInput {
   definition?: AdapterDefinition;
@@ -53,6 +53,7 @@ interface WorkerPreviewInput {
   roles: readonly string[];
   instance: boolean;
   owner?: PeerAdapter;
+  proxy: { present: boolean; port: FrontendProxyPort | undefined };
   state: PeerState;
   explicit: boolean;
   refused: ReadonlySet<string>;
@@ -66,10 +67,10 @@ export function workerPreview(input: WorkerPreviewInput) {
   const { facts, definition, owner, roles, state, explicit, held, starting, instance } = input;
   const { nextForm, observedForm, eligibleRoles } = facts;
   const attached = !!owner && state !== "offline";
-  const frontend = owner?.nativeFrontendAttached || owner?.frontendProxy?.attached || observedForm === "tui";
+  const frontend = owner?.nativeFrontendAttached || input.proxy.port?.attached || observedForm === "tui";
   const sessionOwner = frontend ? "person" : !attached ? "unknown"
     : owner.hubOwned === true && observedForm === "headless" && !owner.ownerAttachment
-      && !owner.standbySessions?.length && !owner.ownsSocket && !owner.frontendProxy ? "hub" : "unknown";
+      && !owner.standbySessions?.length && !owner.ownsSocket && !input.proxy.present ? "hub" : "unknown";
   const supported = definition?.start.forms;
   const codex = definition?.transport === "codex-appserver";
   const watch = definition?.capabilities?.watch === true && !instance;

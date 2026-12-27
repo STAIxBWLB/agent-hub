@@ -661,6 +661,7 @@ export async function startDaemon(opts: DaemonOptions) {
       roles, rostered: onRoster(peer), state: bus.stateOf(peer), observed: owner?.form, pullOnly: owner?.pullOnly });
     const form = !instance && owner && "form" in owner ? owner.form : facts.nextForm ?? undefined;
     const worker = workerPreview({ facts, definition, roles, instance: !!instance, owner, state: bus.stateOf(peer),
+      proxy: frontendProxyState(peer, owner),
       explicit: config.peers[peer]?.start_mode !== undefined, refused, held: queueHeld || bus.isHeld(peer),
       deliverable: bus.deliverable(peer), starting: starting.has(peer) });
     return { ...facts, form, worker, ...declarationSource(peer, definition?.kind, !!instance?.roles, !!opts.config, acceptedSources.layers,
