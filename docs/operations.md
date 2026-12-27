@@ -2667,7 +2667,7 @@ fallback. The person's recovery path still applies its usual checks.
 project directory.
 
 ```sh
-bun x --package @staix/agent-hub@0.73.0 ahub upgrade --to 0.73.0
+bun x --package @staix/agent-hub@0.74.0 ahub upgrade --to 0.74.0
 ```
 
 From 0.71.0, the Suite executable runs `ahub upgrade`
@@ -2712,8 +2712,8 @@ Use the program with the matching installed npm package through Bun's
 
 | Target | Archive example | Checksum example |
 | --- | --- | --- |
-| macOS arm64 | `ahub-check-path-v0.73.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.73.0-aarch64-apple-darwin.tar.gz.sha256` |
-| Linux x64 | `ahub-check-path-v0.73.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.73.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+| macOS arm64 | `ahub-check-path-v0.74.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.74.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.74.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.74.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
 
 The checksum file has one line containing the lowercase SHA-256 of the exact
 archive bytes, two spaces, the archive basename, and a final newline. Verify it
@@ -5193,7 +5193,17 @@ Through 2026-12-27, the default accepted window is 16–17. Protocol 15 or older
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.73.x, N-1 is 0.72.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.74.x, N-1 is 0.73.0,
+the latest published patch of 0.73.x. 0.74.x declares `@staix/agent-mem`
+`>=0.70.0 <1.0.0`. 0.73.x declares `>=0.68.2 <1.0.0`, and its fixture pins 0.68.2.
+Both declare `@staix/agent-review` `>=0.37.0 <1.0.0` and use protocol 17 with
+descriptor floor 16, the same board schema, the same configuration keys and the
+same MCP tool names. The new daemon answers requests while a placement sync waits
+for local locks and settles task memory after the approval reply. Its status JSON
+gains `memorySettlement`, which 0.73.0 does not report. See the
+[upgrade notes](quickstart.md#upgrading-to-0740).
+
+For 0.73.x, N-1 is 0.72.0,
 the latest published patch of 0.72.x. 0.73.x declares `@staix/agent-mem`
 `>=0.68.2 <1.0.0` and `@staix/agent-review` `>=0.37.0 <1.0.0`. 0.72.x declares
 `>=0.67.0 <1.0.0` and `>=0.25.0 <1.0.0`, and its fixture pins agent-mem 0.67.0.
