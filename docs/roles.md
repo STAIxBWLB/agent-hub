@@ -10,6 +10,16 @@ The static ceiling is kept for older readers. Eligibility uses the configured la
 
 The role flags in `ahub init` select built-in peers. The summary lists other holders separately. A named instance with its own role list keeps it. An instance that inherits from its kind follows that kind's new roles. If the roster causes automatic planner selection to override a choice, init reports the requested and effective holders before writing.
 
+## Preview a worker's next start (#2589)
+
+Read `ahub roles --json` before comparing workers. A peer's `observedForm` describes the current session and `nextForm` the accepted next launch. The optional `worker` object explains the difference.
+
+- `supported` lists adapter forms. `started` can be unknown when an adapter exists without a working session. `attached` and `deliveryReady` distinguish a connected peer from one ready for a push. A pull-only peer still needs an inbox read. `taskEligibility` stays unevaluated until routing checks the particular task.
+- `sessionOwner` reports a person's frontend, a confirmed hub-owned headless session or unknown. Preserve a person's session and any session whose ownership is uncertain.
+- `explicit`, `held` and `versionRefused` identify a configured choice, a delivery hold and a known version refusal. Absence of a refusal does not verify the version. `frontendRequired` and `watchPane` refer to a fresh hub start. A watch pane is an observer and may fail to open without stopping the worker.
+
+The preview changes no launch, owner, role, planner binding or permission. A project without a conductor stays person-led. Keep a configured conductor interactive even when offline. See the [fixture results and trial procedure](verification/2026-12-28-headless-workers-2589.md).
+
 ## Authority and guidance
 
 - Flow roles remain conductor, planner, implementer, verifier and reviewer. Only the existing `roles` block controls their authority and routing. Catalog roles are bounded guidance selected through `catalog_roles`; they add no tool, capability, permission mode, sandbox reach or routing preference.

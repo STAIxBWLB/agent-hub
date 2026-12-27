@@ -70,6 +70,26 @@ test("ahub roles prints each rostered peer's settled roles for a person, and --j
   expect((await f.run(["claude"])).code).toBe(2); // a stray operand is a usage error (#1484)
 });
 
+test("#2589 worker details preserve both planners and expose no raw session metadata", () => {
+  const worker = { supported: ["tui", "headless"], started: true, attached: true, sessionOwner: "person",
+    deliveryReady: true, frontendRequired: true, watchPane: false, advice: "Keep the client attached.",
+    nativeSessionId: "private-session", path: "private-root" };
+  const planner = { peers: ["claude", "codex"], source: "setting" };
+  const status = { ...STATUS, planner, roleInfo: { claude: { flowRoles: ["planner"], readiness: "idle", worker },
+    codex: { flowRoles: ["planner"], readiness: "disconnected", worker: { ...worker, attached: false, deliveryReady: false } } } };
+  const before = JSON.stringify(status);
+  const view = rolesView(status);
+  expect(view.planner).toEqual(planner);
+  expect(view.peers.map(row => row.worker?.deliveryReady)).toEqual([true, false]);
+  expect(JSON.stringify(view)).not.toContain("private-");
+  const report = text(renderRoles(view, 80, "0.74.0")).split(/\s+/).join(" ");
+  expect(report).toContain("Keep the client attached.");
+  expect(report).toContain("PR review: AREV");
+  expect(report).toContain("Task eligibility is not evaluated.");
+  expect(JSON.stringify(status)).toBe(before);
+  expect(rolesView(STATUS).peers.every(row => row.worker === undefined)).toBe(true);
+});
+
 test("ahub roles run from a task worktree without .agenthub prints what the project root prints (AC4)", async () => {
   const f = fixture(STATUS);
   f.git(["init", "-q"]); f.git(["add", ".gitignore"]); f.git(["commit", "-qm", "c"]);

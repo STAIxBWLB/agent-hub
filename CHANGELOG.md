@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- `ahub roles` previews each worker's current session, push readiness and next-start frontend and watch pane without changing how peers start (Refs #2589).
 
 ## 0.74.0
 

@@ -119,6 +119,7 @@ export function renderRoles(view: RolesView, columns?: number, hubVersion?: stri
     ...rows(["PEER", "ROLES"], view.peers.map(row => [span(row.peer, peerTone(row.peer), true), span(row.rolesKnown === false ? "unknown" : row.roles.length ? row.roles.join(", ") : "-", row.roles.length ? undefined : "muted")]), columns),
     [],
     ...view.peers.flatMap(row => lines(`${row.peer}: ${roleExplanation(roleDetails(row))}`, columns)),
+    ...(view.peers.some(row => row.worker) ? lines("Worker previews leave sessions unchanged. Task eligibility is not evaluated.", columns) : []),
     ...lines("Reviewer is audit-only. Availability does not determine task admission.", columns),
     ...lines(`planner: ${view.planner ? `${view.planner.peers.join(", ") || "nobody"} (${view.planner.source})` : "unknown"}`, columns),
     ...lines(`PR review: ${reviewPolicyLine(view, hubVersion)}`, columns),

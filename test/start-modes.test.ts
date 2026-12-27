@@ -10,6 +10,9 @@ import { MACHINE_LOCAL } from "../src/hub/config-trust.ts";
 import { ControlClient, PROTOCOL } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, loadConfig, startDaemon, type HubConfig } from "../src/hub/daemon.ts";
 import { peerStartConfig, startModeOf, terminalTemplate } from "../src/hub/start-mode.ts";
+import { newEnvelope } from "../src/hub/envelope.ts";
+import { roleReadback, workerPreview } from "../src/hub/role-visibility.ts";
+import { createProjectAdapterCatalog } from "../src/adapters/registry.ts";
 import { terminalOpener, type TerminalOpener } from "../src/hub/terminal-open.ts";
 import type { CommandRunner } from "../src/cli/terminal-recovery.ts";
 
@@ -47,6 +50,79 @@ async function hub(config: Partial<HubConfig> = {}, terminal?: () => TerminalOpe
   const log = () => readFileSync(join(stateDir, "hub.log"), "utf8");
   return { cwd, stateDir, daemon, client, page, log };
 }
+
+test("#2589 preview uses current role eligibility, explicit forms and adapter evidence", () => {
+  const catalog = createProjectAdapterCatalog();
+  function preview(peer: string, overrides: Partial<Parameters<typeof workerPreview>[0]> = {}) {
+    const definition = catalog.definitionOf(peer);
+    const mode = startModeOf({}, peer, undefined, catalog);
+    const roles = overrides.roles ?? ["implementer"];
+    const facts = roleReadback({ definition, mode, catalog, roles, state: "offline", fixed: true, plannerEligible: true, rostered: true });
+    return workerPreview({ definition, roles, facts, instance: false, state: "offline", held: false,
+      explicit: false, refused: new Set(), deliverable: false, starting: false, ...overrides });
+  }
+  expect(preview("pi").advice).toContain("Compare Pi RPC");
+  expect(preview("pi", { roles: ["conductor", "implementer"] }).advice).toContain("conductor interactive");
+  expect(preview("pi", { explicit: true }).advice).toContain("explicit");
+  expect(preview("pi", { refused: new Set(["pi"]) }).advice).toContain("refused");
+  expect(preview("pi", { held: true }).advice).toContain("held");
+  expect(preview("pi", { starting: true }).started).toBeNull();
+  expect(preview("unknown")).toMatchObject({ supported: null, frontendRequired: null, deliveryReady: false });
+  expect(preview("codex")).toMatchObject({ frontendRequired: true, advice: expect.stringContaining("thread") });
+  expect(preview("claude", { roles: ["planner"] }).advice).toContain("channel");
+  expect(preview("jcode").advice).toContain("unmanaged");
+  expect(preview("kimi").advice).toContain("pull-only");
+  expect(preview("qwen")).toMatchObject({ frontendRequired: false, watchPane: true });
+  expect(preview("qwen", { instance: true }).watchPane).toBe(false);
+  expect(preview("local")).toMatchObject({ frontendRequired: false, watchPane: false });
+  const owner = { id: "pi", state: "idle" as const, form: "tui" as const, hubOwned: true,
+    start: async () => {}, stop: async () => {}, deliver: async () => {} };
+  const facts = roleReadback({ definition: catalog.definitionOf("pi"), mode: "headless", catalog, roles: ["implementer"],
+    state: "idle", observed: "tui", fixed: true, plannerEligible: false, rostered: true });
+  const live = { owner, facts, state: "idle" as const, deliverable: true };
+  expect(preview("pi", live)).toMatchObject({ sessionOwner: "person", deliveryReady: true, frontendRequired: false,
+    advice: expect.stringContaining("Preserve the current session") });
+  expect(preview("pi", { ...live, held: true }).deliveryReady).toBe(false);
+  expect(preview("pi", { ...live, owner: { ...owner, pullOnly: true } }).deliveryReady).toBe(false);
+  expect(preview("pi", { ...live, state: "busy" }).deliveryReady).toBe(false);
+  expect(preview("pi", { ...live, state: "paused" }).deliveryReady).toBe(false);
+  expect(preview("pi", { ...live, facts: { ...facts, observedForm: null } }).sessionOwner).toBe("unknown");
+});
+
+test("#2589 previews neither start workers nor change a live RPC session when next mode changes", async () => {
+  const fake = provider();
+  const rig = await hub({ peers: { pi: { start_mode: "headless" }, kimi: { start_mode: "headless" } },
+    roles: { ...DEFAULT_CONFIG.roles, claude: ["conductor"], pi: ["implementer"] } }, fake.terminal);
+  const status = async () => (await rig.client.request({ t: "status" })).status.roleInfo;
+  const before = readFileSync(join(rig.cwd, ".agenthub/config.json"), "utf8");
+  const initial = await status();
+  expect(initial.claude.worker.advice).toContain("conductor interactive");
+  expect(initial.pi.worker).toMatchObject({ explicit: true, attached: false, deliveryReady: false, watchPane: false });
+  expect(initial.kimi.worker.watchPane).toBe(true);
+  expect(await status()).toEqual(initial);
+  expect(fake.opened).toEqual([]);
+  expect(readFileSync(join(rig.cwd, ".agenthub/config.json"), "utf8")).toBe(before);
+  for (const id of ["pi", "kimi"]) {
+    expect(await rig.client.request({ t: "peer_start", peer: id })).toMatchObject({ ok: true });
+    await until(() => rig.daemon.bus.stateOf(id) === "idle");
+    const peer = rig.daemon.bus.peers.get(id)!;
+    expect((await status())[id].worker).toMatchObject({ started: true, attached: true, sessionOwner: "hub", deliveryReady: true });
+    if (id === "pi") {
+      const ui = await rig.page();
+      expect((await ui.act({ action: "setting", key: "peers.pi.start_mode", value: "tui" })).ok).toBe(true);
+      expect((await status()).pi).toMatchObject({ observedForm: "headless", nextForm: "tui", worker: { frontendRequired: true } });
+      expect(rig.daemon.bus.peers.get(id)).toBe(peer);
+    }
+    const receipts: string[] = [], original = peer.onDelivery;
+    peer.onDelivery = receipt => { if (receipt.id === "fixture") receipts.push(receipt.state); original?.(receipt); };
+    await peer.deliver([newEnvelope("claude", "synthetic worker check")], "fixture");
+    if (id === "kimi") await until(() => receipts.includes("completed"));
+    // The RPC stub acknowledges a prompt but never emits agent_end. Stopping it must leave the result uncertain.
+    expect((await rig.client.request({ t: "peer_stop", peer: id })).ok).toBe(true);
+    expect(receipts).toEqual(["accepted", id === "pi" ? "needs_review" : "completed"]);
+  }
+  expect(fake.opened.map(row => row.title)).toEqual(["kimi watch (agent-hub)"]);
+}, 30_000);
 
 test("start modes: tui is the default wherever a peer has one, including Kimi (#316)", () => {
   expect(["claude", "codex", "pi", "kimi", "local"].map((peer) => startModeOf({}, peer))).toEqual(["tui", "tui", "tui", "tui", "headless"]);
