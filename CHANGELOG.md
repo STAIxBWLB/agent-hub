@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- `ahub status` shows the deferred memory settlement queue (pending, failed and unresolved tasks), and the queue never settles a key the store already holds unresolved (Refs #2371).
+
 - An approval no longer performs the task's memory settlement inline. It makes one board transition and queues the settlement, coalesced per project and task key, which runs after the response in at most three bounded attempts and reports `pending`, `settled`, `failed` or `unresolved`. The queue reads the store's own settlement outcome (`@staix/agent-mem` 0.65.0): a settle that provably wrote nothing is retried, one that may have written is `unresolved` unless the store's status says complete, and a project row without its user overlay is never counted settled. It is not replayed, and a replaced, un-approved or PII task is dropped; startup reconciliation still repairs a settlement an interrupted write cut off. A held store lock can still delay one attempt for its window, and the approval's own automatic note is still written inline. The settlement timer now waits for the approval reply, startup lists unresolved settlements without replaying them, and failed and unresolved entries are bounded (Refs #2371).
 - The hub answers requests between batches of interrupted memory repairs at startup. The first automatic sync waits for the recovery pass to finish (Refs #2584).
 

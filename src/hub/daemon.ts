@@ -1,3 +1,4 @@
+import { publicSettlement } from "./memory-settlement.ts";
 import { peerSkillDirectory } from "../adapters/definitions/native-cli-skills.ts";
 import { abortSpecsStatusRequests } from "./control/dashboard-messages.ts";
 import { createDaemonStatus } from "./daemon-status.ts";
@@ -5015,6 +5016,7 @@ export async function startDaemon(opts: DaemonOptions) {
     startModes: Object.fromEntries([...START_MODE_PEERS, ...configuredIds].map(peer => [peer, startModeOf(config.peers, peer, declarations, adapterCatalog)])),
     memoryProfile: memoryProfileStatus(includeAttentionItems),
     memoryRead: memory.readStatus(),
+    ...(() => { const view = publicSettlement(tasks.memorySettlementSnapshot()); return view.pending + view.failed + view.unresolved + view.dropped + view.settled ? { memorySettlement: view } : {}; })(),
     lifecycleStages: [...lifecycleConfig.stages],
     // ponytail: off keeps the #257 phase schema until RETIRED_WORKFLOW_FROM, when the alias and this flag go together.
     ...(lifecycleConfig.mode !== "off" ? { lifecycleCriteria: true } : {}),

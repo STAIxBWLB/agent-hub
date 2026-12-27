@@ -29,6 +29,12 @@ const TERMINAL_MAX = 64;
 /** The startup sweep of unresolved keys reads at most this many (TERMINAL_MAX squared), however long the store's list is. */
 export const SWEEP_MAX = TERMINAL_MAX * TERMINAL_MAX;
 
+/** What a status reader may see of the queue: counts and per-task states only, never a key, project or error text. */
+export function publicSettlement(snapshot: SettlementSnapshot): { pending: number; settled: number; failed: number; unresolved: number; dropped: number; tasks: { task: number; state: string; attempts: number }[] } {
+  return { pending: snapshot.pending, settled: snapshot.settled, failed: snapshot.failed, unresolved: snapshot.unresolved, dropped: snapshot.dropped,
+    tasks: snapshot.entries.map(entry => ({ task: entry.id, state: entry.state, attempts: entry.attempts })) };
+}
+
 // used-by: test/memory-profile-settle.test.ts
 export type SettlementStore = Pick<MemoryStore, "settleWithOutcome" | "settlementStatus">;
 /** What the queue reads of a task at attempt time: the board is the truth, the enqueued target is only a claim. */
@@ -120,7 +126,14 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
       // so a bounded retry is safe, and `unresolved` means a row may have landed. Only a positive `complete` from the
       // store's own durable status turns an unresolved call into settled; a project row without its overlay never does.
       let outcome: TaskSettlementOutcome | undefined;
-      try { outcome = store.settleWithOutcome(entry.key, ports.actor(task)); } catch (failure) { error = (failure as Error | undefined)?.message ?? String(failure); }
+      // The store's durable status decides before anything is written: a key it holds unresolved is never replayed, also after a
+      // restart or after the in-memory entry was evicted (a repeated approval notification only re-enqueues it).
+      let before: ReturnType<SettlementStore["settlementStatus"]> | undefined, unreadable = false;
+      if (typeof store.settlementStatus === "function") { try { before = store.settlementStatus(entry.key); } catch { unreadable = true; } }
+      if (before?.status === "complete") { entries.delete(entry.key); settled += 1; return; }
+      if (before?.status === "unresolved") { error = `settlement unresolved (${before.reason}) before this attempt`; proven = true; }
+      else if (unreadable) error = "settlement status unreadable";
+      else try { outcome = store.settleWithOutcome(entry.key, ports.actor(task)); } catch (failure) { error = (failure as Error | undefined)?.message ?? String(failure); }
       if (outcome?.status === "complete") { entries.delete(entry.key); settled += 1; return; }
       if (outcome?.status === "unresolved") {
         let status: ReturnType<SettlementStore["settlementStatus"]> | undefined;
@@ -130,7 +143,7 @@ export function createMemorySettlement(ports: SettlementPorts): MemorySettlement
         proven = true; // a write may have started: never replayed by this queue
       } else if (outcome) error = `settlement not written at ${outcome.stage}`;
       else error ??= "settlement outcome unknown";
-      if (!outcome) proven = true; // an exception is not evidence that nothing landed
+      if (!outcome && !unreadable && before?.status !== "unresolved") proven = true; // an exception is not evidence that nothing landed
     }
     entry.error = error;
     if (!proven && entry.attempts < SETTLEMENT_ATTEMPTS) { entry.at = now() + (BACKOFF_MS[entry.attempts - 1] ?? 0); return; }

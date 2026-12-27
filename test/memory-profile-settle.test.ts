@@ -9,7 +9,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { openProfileMemory } from "../src/hub/memory-profile.ts";
 import { promotionScreen } from "../src/hub/memory-policy.ts";
-import { createMemorySettlement, type SettlementStore, type SettlementSubject } from "../src/hub/memory-settlement.ts";
+import { createMemorySettlement, publicSettlement, type SettlementStore, type SettlementSubject } from "../src/hub/memory-settlement.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { createMemorySyncPolicy } from "../src/hub/memory-sync-policy.ts";
 import { Tasks } from "../src/hub/tasks.ts";
@@ -202,7 +202,7 @@ test("an unresolved settle whose durable status is not complete is unresolved at
   let calls = 0;
   for (const status of [{ status: "none" }, { status: "unresolved", reason: "transition" }] as const) {
     calls = 0;
-    const { settlement, notices, drain } = queue({ store: () => ({ settleWithOutcome: () => { calls += 1; return { status: "unresolved", stage: "overlay-append" }; }, settlementStatus: () => status }) });
+    const { settlement, notices, drain } = queue({ store: () => ({ settleWithOutcome: () => { calls += 1; return { status: "unresolved", stage: "overlay-append" }; }, settlementStatus: () => (calls === 0 ? { status: "none" } : status) }) });
     try {
       expect(settlement.enqueue({ id: 7, key: "p#7@1700000000000" })).toBe(true);
       expect(drain()).toMatchObject({ pending: 0, settled: 0, failed: 0, unresolved: 1 });
@@ -211,6 +211,44 @@ test("an unresolved settle whose durable status is not complete is unresolved at
       expect(settlement.enqueue({ id: 7, key: "p#7@1700000000000" })).toBe(false);
     } finally { settlement.stop(); }
   }
+});
+
+test("a key the store already holds unresolved is never settled, also after a restart or an eviction (durable no-replay)", () => {
+  let calls = 0;
+  const { settlement, notices, drain } = queue({ store: () => ({ settleWithOutcome: () => { calls += 1; return { status: "complete", promoted: 1 }; }, settlementStatus: () => ({ status: "unresolved", reason: "promotion" }) }) });
+  try {
+    expect(settlement.enqueue({ id: 7, key: "p#7@1700000000000" })).toBe(true);
+    expect(drain()).toMatchObject({ pending: 0, settled: 0, failed: 0, unresolved: 1 });
+    expect(calls).toBe(0);
+    expect(notices).toEqual(["task #7: hub memory could not settle its notes (settlement unresolved (promotion) before this attempt)"]);
+  } finally { settlement.stop(); }
+});
+
+test("a key the store already holds complete counts as settled without a second write, and an unreadable status is retried, never replayed", () => {
+  let calls = 0, mode: "complete" | "throws" = "complete";
+  const { settlement, drain } = queue({ store: () => ({ settleWithOutcome: () => { calls += 1; return { status: "complete", promoted: 1 }; }, settlementStatus: () => { if (mode === "throws") throw new Error("status unreadable"); return { status: "complete" }; } }) });
+  try {
+    settlement.enqueue({ id: 7, key: "p#7@1700000000000" }); drain();
+    expect(settlement.snapshot()).toMatchObject({ settled: 1, pending: 0 }); expect(calls).toBe(0);
+    mode = "throws"; settlement.enqueue({ id: 8, key: "p#8@1700000000000" });
+  } finally { settlement.stop(); }
+  const unreadable = queue({ store: () => ({ settleWithOutcome: () => { calls += 1; return { status: "complete", promoted: 1 }; }, settlementStatus: () => { throw new Error("status unreadable"); } }) });
+  try {
+    unreadable.settlement.enqueue({ id: 7, key: "p#7@1700000000000" });
+    expect(unreadable.drain()).toMatchObject({ pending: 0, settled: 0, failed: 1 });
+    expect(calls).toBe(0);
+  } finally { unreadable.settlement.stop(); }
+});
+
+test("the public view carries counts and task states only, never a key or error text", () => {
+  const { settlement } = queue({ store: () => ({ settleWithOutcome: () => ({ status: "unresolved", stage: "overlay-append" }), settlementStatus: () => ({ status: "unresolved", reason: "transition" }) }) });
+  try {
+    settlement.enqueue({ id: 7, key: "p#7@1700000000000" }); settlement.drive();
+    const view = publicSettlement(settlement.snapshot());
+    expect(view).toMatchObject({ unresolved: 1, tasks: [{ task: 7, state: "unresolved" }] });
+    expect(JSON.stringify(view)).not.toContain("p#7");
+    expect(JSON.stringify(view)).not.toContain("overlay-append");
+  } finally { settlement.stop(); }
 });
 
 test("an unresolved settle that the store then reports complete counts as settled", () => {
