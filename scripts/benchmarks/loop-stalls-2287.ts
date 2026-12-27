@@ -202,7 +202,7 @@ export function cellMatrix(which: "A" | "B" | "all", windowMs: number): Cell[] {
 }
 
 // ---- fixtures (parent) ----
-function seedCaseA(file: string, projectRoot: string, size: "large" | "small"): { deliveries: number; tasks: number; payloadBytes: number } {
+export function seedCaseA(file: string, projectRoot: string, size: "large" | "small"): { deliveries: number; tasks: number; payloadBytes: number } {
   const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
   const { Board } = require("../../src/hub/board.ts") as typeof import("../../src/hub/board.ts");
   const { DeliveryJournal } = require("../../src/hub/delivery-journal.ts") as typeof import("../../src/hub/delivery-journal.ts");
@@ -238,7 +238,7 @@ function seedCaseA(file: string, projectRoot: string, size: "large" | "small"): 
   return { deliveries: deliveryCount, tasks: taskCount, payloadBytes };
 }
 
-function git(cwd: string, ...args: string[]): void {
+export function git(cwd: string, ...args: string[]): void {
   const r = spawnSync("/usr/bin/git", ["-C", cwd, ...args], { env: { PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, timeout: 30_000, encoding: "utf8" });
   if (r.status !== 0) throw new Error("fixture git failed");
 }
@@ -699,6 +699,10 @@ function writeOutput(file: string, value: unknown): void {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv.length === 1 && argv[0] === "--background") {
+    const { runBackgroundCells } = await import("./loop-stalls-background.ts");
+    return runBackgroundCells({ git, seedCaseA, GAP_MS, STALL_FLOOR_MS, lostStallCount, spawnReplay, CleanupFailed, privacyFindings, REPORT_SCHEMA, checkReport, round });
+  }
   const args = parseArgs(argv);
   if (args.mode === "child") { await runChild(); return 0; }
   if (args.mode === "check") {
@@ -721,7 +725,7 @@ async function main(argv: string[]): Promise<number> {
     writeOutput(args.output, { schema: REPORT_SCHEMA, case: args.which, environment: (run as { environment?: unknown }).environment, events, lostEvents, startedStalls, cells: run.cells.map(({ stalls: _s, ...cell }) => cell), incomplete: run.incomplete });
     return run.incomplete ? 3 : 0;
   }
-  process.stderr.write("usage: --baseline [--repeat N --window-s S] --output FILE | --case A|B --baseline-file FILE --output FILE | --check FILE\n");
+  process.stderr.write("usage: --background | --baseline [--repeat N --window-s S] --output FILE | --case A|B --baseline-file FILE --output FILE | --check FILE\n");
   return 2;
 }
 

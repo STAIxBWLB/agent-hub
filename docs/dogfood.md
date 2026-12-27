@@ -14,6 +14,7 @@ For a planner notice, compare `planningRevision` on a public grooming item with 
 
 | Feature | State here | Measured by |
 | --- | --- | --- |
+| Loop delays during background work (#2287) | Synthetic replay only, pending release | Run the [shared-host replay](verification/loop-stalls-2287.md#background-work-on-a-shared-host) and compare local and joined coverage for each delay. Check for dropped events and compare the second project's delay during and before sync. |
 | Spec acceptance and entry holds (#2305) | Fixture coverage pending release | Compare repeated acceptances per task and body version with the count of `ready held` entries per reason. Check that waiting cards have no automatic offers. |
 | Decline classes (#2308) | Fixture coverage pending release | Count declines per 100 assignments and repeat offers for the same peer and card before any eligible change in the task history. |
 | Carried review findings (#2306) | Fixture coverage pending release | Compare `review carried` entries and rejection counts for one approved head. Track whether the review pass completes after the outstanding IDs are settled. |

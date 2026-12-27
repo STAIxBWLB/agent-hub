@@ -31,19 +31,26 @@ export function* memoryRepairs(
   } while (after !== undefined);
 }
 
+export type BatchObserver = (work: () => boolean) => boolean;
+export interface RecoveryOptions { signal: AbortSignal; onBacklog?: () => void; observe?: BatchObserver }
+
 /** Yield before discovery and between batches. A synchronous store call may itself exceed the budget. */
-export async function reconcileMemoryBatches(items: Iterable<boolean>, signal: AbortSignal): Promise<number> {
+export async function reconcileMemoryBatches(items: Iterable<boolean>, signal: AbortSignal, observe?: BatchObserver): Promise<number> {
   let settled = 0;
   const work = items[Symbol.iterator]();
-  while (!signal.aborted) {
-    await new Promise<void>(resolve => setImmediate(resolve));
+  const batch = () => {
     const until = performance.now() + BATCH_MS;
     for (let i = 0; i < BATCH_SIZE && !signal.aborted; i++) {
       const step = work.next();
-      if (step.done) return settled;
+      if (step.done) return true;
       if (step.value) settled++;
       if (performance.now() >= until) break;
     }
+    return false;
+  };
+  while (!signal.aborted) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (signal.aborted || (observe ? observe(batch) : batch())) break;
   }
   return settled;
 }
@@ -59,11 +66,11 @@ export function startupReconciliation(
   let pending: Promise<void>;
   const message = (error: unknown) => error instanceof Error ? error.message : "unknown error";
   return {
-    start(tasks: { reconcileMemoryInBatches(opts: { signal: AbortSignal; onBacklog: () => void }): Promise<number> }) {
+    start(tasks: { reconcileMemoryInBatches(opts: RecoveryOptions): Promise<number> }, observe?: BatchObserver) {
       // In-process callers can still observe one interrupted approval and its log on return (#352).
       // Release them at discovery if there is more work. Sync always waits for the entire pass.
       const backlog = Promise.withResolvers<void>();
-      pending = tasks.reconcileMemoryInBatches({ signal, onBacklog: backlog.resolve }).then(settled => {
+      pending = tasks.reconcileMemoryInBatches({ signal, onBacklog: backlog.resolve, observe }).then(settled => {
         if (settled) log(`hub memory: settled ${settled} approved task${settled === 1 ? "" : "s"} a stop had left unsettled`);
       }).catch(error => log(`hub memory reconciliation failed: ${message(error)}`)).then(() => {
         if (signal.aborted) return;

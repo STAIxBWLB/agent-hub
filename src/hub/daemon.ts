@@ -3458,6 +3458,7 @@ export async function startDaemon(opts: DaemonOptions) {
   });
   const { drainCliAuditsNow, CLI_AUDIT_SWEEP_MS, retainedCliAudits } = auditRuntime;
   const driftRuntime = createDaemonDriftRuntime({
+    get controlWriteTelemetry() { return controlWriteTelemetry; },
     get board() { return board; },
     get bus() { return bus; },
     get config() { return config; },
@@ -8185,7 +8186,8 @@ export async function startDaemon(opts: DaemonOptions) {
   }
   startupCleanup.push(stopConfigWatch);
   startupTimings.mark("post_ready_watch");
-  const firstPage = reconciliation.start(tasks);
+  const firstPage = reconciliation.start(tasks, batch => controlWriteTelemetry
+    ? controlWriteTelemetry.observe("startup-recovery", () => !stopping, batch) : batch());
   startupTimings.mark("post_ready_reconcile");
   if (memoryStore) {
     // #258: which long-term tasks are open, and who holds them, after this machine's last sync.

@@ -4031,6 +4031,12 @@ Goal notices read the goal ledger and leases cover work in progress, so both can
 are being repaired. Sync timers and the first sync wait until this pass ends. Shutdown cancels the remaining
 steps. Any outstanding keys are eligible again on the next start.
 
+Loop-delay diagnostics (#2287) name the drift sweep and pending notice check (`drift-tick`),
+the whole memory sync (`memory-sync`) and each startup repair batch (`startup-recovery`).
+The batch measurement excludes the yield. A sync observation alone cannot identify time waiting for a lock.
+The existing privacy checks and log bounds apply. Each daemon observes its own work only. The synthetic
+benchmark can compare overlapping intervals from projects on the same clock after both daemons stop.
+
 
 ## Dashboard attention projection (#280, superseded by #391)
 

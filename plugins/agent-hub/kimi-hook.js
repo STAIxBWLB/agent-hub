@@ -1025,7 +1025,10 @@ var init_control_write_trace = __esm(() => {
     "memory",
     "external",
     "snapshot",
-    "record-capture"
+    "record-capture",
+    "drift-tick",
+    "memory-sync",
+    "startup-recovery"
   ];
   CONTROL_WRITE_REQUEST_MAX_AGE_MS = 5 * 60000;
   currentTrace = new AsyncLocalStorage;

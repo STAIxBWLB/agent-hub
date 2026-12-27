@@ -222,7 +222,7 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
     });
     syncRun = flight;
     try {
-      const observed = scope.controlWriteTelemetry ? scope.controlWriteTelemetry.observe("memory", () => !scope.stopping, run) : run();
+      const observed = scope.controlWriteTelemetry ? scope.controlWriteTelemetry.observe("memory-sync", () => !scope.stopping, run) : run();
       void Promise.resolve(observed).then(settle, error => {
         try { recordUnexpectedFailure(error); } finally { settle(); }
       }).catch(() => {});
