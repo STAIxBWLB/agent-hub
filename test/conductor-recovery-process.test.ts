@@ -15,6 +15,9 @@ import { emulatedBoundedTools } from "./fakes/bounded-capabilities.ts";
 import { COMPAT } from "../src/adapters/compat.ts";
 import { untilExpectLabelAttempts300Sleep20P1 as until } from "./helpers/until.ts";
 
+// ponytail: slow-pass print threshold for the restart timeline, a placeholder below every macOS pass seen so far (17.0 to 25.1 s). Ceiling: prints on every macOS pass until set from the #2623 measurements.
+const SLOW_RESTART_MS = 10_000;
+
 /** Poll a named completion condition, never infer completion from elapsed sleep. */
 function freeWindow(): number {
   for (let attempt = 0; attempt < 10; attempt++) {
