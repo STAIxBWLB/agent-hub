@@ -10,7 +10,7 @@ const hash = (value: string | Uint8Array) => createHash("sha256").update(value).
 const gitHash = (value: Buffer) => createHash("sha1").update(`blob ${value.length}\0`).update(value).digest("hex");
 export type FakeLeaf = { path: string; sha: string; type: string; mode: string };
 export type FakePull = { number: number; title: string; body: string; state: string; merged_at: null; user: { login: string; type: string }; head: { ref: string; sha: string; repo: { full_name: string } }; base: { ref: string } };
-export class FakeGithub implements GithubAPI {
+export class CompatFakeGithub implements GithubAPI {
   calls: { method: string; route: string; body: unknown }[] = [];
   blobs = new Map<string, Buffer>(); trees = new Map<string, Map<string, FakeLeaf>>(); commits = new Map<string, { tree: string; parents: string[] }>(); refs = new Map<string, string>();
   pulls: FakePull[] = []; issues: { number: number; title: string; body: string; state: string }[] = []; comments: { number: number; body: string }[] = [];

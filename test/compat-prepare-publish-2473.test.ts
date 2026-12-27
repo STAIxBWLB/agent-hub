@@ -6,7 +6,7 @@ import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
 import { publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
 import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
-import { FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
+import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
 // #2473 E1: the REAL output of the preparer (watch.json in, index.json and bundles out) goes into the publisher against an in-memory GitHub. Nothing is hand-built.
 const IDS = ["pi", "qwen"], UP = { pi: "npm:@vendor/cli", qwen: "npm:@vendor/cli" }, NOTICE = "plugins/agent-hub/ROLE-NOTICE.md", DATE = "2026-11-07";

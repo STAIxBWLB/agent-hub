@@ -6,7 +6,7 @@ import { runCompatPublisher } from "../scripts/compat-publish-run.ts";
 import { planCompatPublish, type CompatPullRequest, type PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { patchCompatSource, renderPublishedReceipt } from "../scripts/compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE } from "../scripts/agent-compat-issue.ts";
-import { FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE, fakeHash as hash, type FakePull as Pull } from "./helpers/compat-fake-github.ts";
+import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE, fakeHash as hash, type FakePull as Pull } from "./helpers/compat-fake-github.ts";
 // #2473 E1: ids of one upstream release publish as one branch, one commit and one PR; a group PR is read, verified, updated and superseded.
 const IDS = ["pi", "qwen"], UP = { pi: "npm:@vendor/cli", qwen: "npm:@vendor/cli" };
 function fixture() {
