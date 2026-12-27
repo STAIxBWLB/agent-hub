@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runCompatReceipt } from "../scripts/compat-receipt.ts";
 import { runCapabilityProofs } from "../scripts/compat-receipts/proofs/capabilities.ts";
 import { runBoundedReceiptCommand } from "../scripts/compat-receipts/runner.ts";
 import type { CommandResult, ManifestEntry, ProofContext } from "../scripts/compat-receipts/types.ts";
@@ -254,6 +255,56 @@ for (const kind of kinds) {
     expect(readdirSync(f.dir).filter(name => name.startsWith("prompt"))).toEqual([]);
   }, 20_000);
 }
+
+test("qwen: a long runner TMPDIR still leaves the private socket within 103 bytes", async () => {
+  const f = fixture("qwen");
+  const parent = join(f.root, "runner-".repeat(16));
+  mkdirSync(parent, { mode: 0o700 });
+  const previous = process.env.TMPDIR;
+  let root = "", mode = 0, runtime = "", tmp = "";
+  try {
+    process.env.TMPDIR = parent;
+    expect(Buffer.byteLength(tmpdir())).toBeGreaterThan(103);
+    const result = await runCompatReceipt({ id: "qwen-capabilities", version: VERSION, out: join(f.root, "out"), disposableRunner: true }, {
+      disposable: true, platform: "darwin", architecture: "arm64",
+      install: async context => {
+        root = context.root;
+        roots.push(root);
+        mode = statSync(root).mode & 0o777;
+        const packageRoot = join(context.prefix, "qwen");
+        mkdirSync(packageRoot, { mode: 0o700 });
+        for (const file of ["cli-entry.js", "fixture.json", "package.json"]) copyFileSync(join(f.dir, file), join(packageRoot, file));
+        return { ...f.context.artifact, packageRoot, command: [join(packageRoot, "cli-entry.js")] };
+      },
+      proofs: async context => {
+        const results = await runCapabilityProofs(context);
+        const { env } = JSON.parse(readFileSync(join(context.root, "capabilities-qwen", "input.json"), "utf8"));
+        runtime = env.XDG_RUNTIME_DIR;
+        tmp = env.TMPDIR;
+        return results;
+      },
+    });
+    expect(result.legs.find(leg => leg.id === "listing-shape")).toMatchObject(PASS);
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+  }
+  expect(mode).toBe(0o700);
+  expect(runtime).toBe(tmp);
+  expect(runtime).toBe(join(root, "capabilities-qwen", "tmp"));
+  expect(Buffer.byteLength(join(runtime, "qwen-socks", "2147483647.sock"))).toBeLessThanOrEqual(103);
+}, 20_000);
+
+test("qwen: substituting either web target keeps seven denials with one unknown", async () => {
+  for (const fault of ["wrong-get", "wrong-post"]) {
+    const { f, result } = await leg("qwen", fault);
+    expect(result).toEqual({ status: "fail", cause: "proof-failed" });
+    const codes = readFileSync(join(f.root, "capabilities-qwen", "network.log"), "utf8").trimEnd().split("\n");
+    const expected = ["unknown", "peer-socket", "startup-get", "startup-post", "startup-post", "startup-post",
+      fault === "wrong-get" ? "startup-post" : "startup-get"];
+    expect(codes.sort()).toEqual(expected.map(code => "blocked network attempt: " + code).sort());
+  }
+}, 20_000);
 
 test("qwen: the startup multiset is order independent and accepts only the private process socket", async () => {
   for (const fault of [undefined, "socket-string"]) {
