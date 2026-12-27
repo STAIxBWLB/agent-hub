@@ -366,24 +366,27 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   // ponytail: reads every PR (100 pages, 10,000 PRs) on each publish and fails closed past it; upgrade: list only bot-authored compat branches (head prefix or a search query) instead of all PRs.
   const rows = await inventory(api, `${base}/pulls?state=all`, PULL_PAGES), notes: BotPullNotes = { skipped: [], skippedBranch: new Map(), blocked: new Map() }, pulls = rows.map(row => botPull(row, input.repository, manifest, notes)).filter((p): p is BotPull => !!p);
   const args = { manifest, candidates: data.index.watch.candidates, artifacts: data.index.rejectedBatch ? [{}] : data.index.artifacts, dryRun: input.dryRun, ...(data.index.upstreams ? { upstreams: data.index.upstreams } : {}) };
-  const baseline = planCompatPublish({ ...args, existingPullRequests: [] }), plan = planCompatPublish({ ...args, existingPullRequests: pulls });
+  const plan = planCompatPublish({ ...args, existingPullRequests: pulls });
   const verified = confirmedVerified(object(data.index.watch).verified, Object.keys(manifest), data.index.watch.candidates.map(row => row.id));
-  const baselinePrs = baseline.actions.filter(action => action.kind === "create-pr" || action.kind === "update-pr" || action.kind === "create-group-pr" || action.kind === "update-group-pr") as Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>[];
-  if (baselinePrs.length !== data.bundles.size) fail("bundle-plan");
   const packageJson = object(parse(await blob(api, base, main, "package.json")));
   identity("package", packageJson.version);
-  // Validate every prepared candidate, even if a live newer PR will suppress publication.
-  for (const action of baselinePrs) {
-    const members = "ids" in action ? action.ids : [action.id];
-    const bundle = data.bundles.get(`${members.join("+")}-${action.version}`); if (!bundle) fail("bundle-plan");
-    const descriptor = bundle!.descriptor, files = bundle!.files;
+  // #2473 E1: preparation plans against the open PRs the watcher read, so its bundles may cover a reduced member set. Every bundle is
+  // checked on its own against the receipts of exactly its members, whatever the live plan later does with it.
+  for (const bundle of data.bundles.values()) {
+    const descriptor = bundle.descriptor, grouped = descriptor.schemaVersion === 2, members = grouped ? (descriptor as PreparedGroupDescriptor).ids : [(descriptor as PreparedBundleDescriptor).id];
+    const version = descriptor.version, files = bundle.files;
+    const own = planCompatPublish({ manifest, candidates: members.map(id => ({ id, version })), artifacts: data.index.rejectedBatch ? [{}] : data.index.artifacts.filter(row => members.includes(String((row as { id?: unknown }).id))),
+      existingPullRequests: [], dryRun: input.dryRun, ...(data.index.upstreams ? { upstreams: data.index.upstreams } : {}) });
+    const action = own.actions.find(row => row.kind === "create-pr" || row.kind === "create-group-pr");
+    const receipts = action && action.kind === "create-group-pr" ? action.receipts : action && action.kind === "create-pr" ? [action.receipt] : undefined;
+    if (!receipts || receipts.length !== members.length || receipts.some((receipt, i) => receipt.id !== members[i])) fail("bundle-plan");
     if (descriptor.originalSourceSha256 !== digest(sourceBytes)) fail("source-patch");
-    if ("ids" in action) {
+    if (grouped) {
       const group = descriptor as PreparedGroupDescriptor;
-      const expected = group.receipts.reduce((text, row) => patchCompatSource(text, row.id, action.version, row.receiptPath), source);
-      if (files["compat.ts"]!.toString("utf8") !== expected || action.receipts.some(receipt => files[`receipt-${receipt.id}.md`]!.toString("utf8") !== renderPublishedReceipt(receipt))) fail("source-patch");
-    } else if (files["compat.ts"]!.toString("utf8") !== patchCompatSource(source, action.id, action.version, (descriptor as PreparedBundleDescriptor).receiptPath)
-      || files["receipt.md"]!.toString("utf8") !== renderPublishedReceipt(action.receipt)) fail("source-patch");
+      const expected = group.receipts.reduce((text, row) => patchCompatSource(text, row.id, version, row.receiptPath), source);
+      if (files["compat.ts"]!.toString("utf8") !== expected || receipts!.some(receipt => files[`receipt-${receipt.id}.md`]!.toString("utf8") !== renderPublishedReceipt(receipt))) fail("source-patch");
+    } else if (files["compat.ts"]!.toString("utf8") !== patchCompatSource(source, members[0]!, version, (descriptor as PreparedBundleDescriptor).receiptPath)
+      || files["receipt.md"]!.toString("utf8") !== renderPublishedReceipt(receipts![0]!)) fail("source-patch");
     const plugin = object(parse(files["plugin.json"]!)); if (plugin.name !== "agent-hub" || plugin.version !== packageJson.version) fail("plugin-version");
   }
   const blocked: { number: number; id: string; version: string; refusal: "manual-head" }[] = [];
@@ -392,9 +395,10 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   for (const action of plan.actions) {
     if (action.kind !== "create-pr" && action.kind !== "update-pr" && action.kind !== "create-group-pr" && action.kind !== "update-group-pr") continue;
     // #1966: an open bot PR with a foreign head blocks its own id and version; every other action still runs.
-    // #2473 E1: it blocks every id and version its members carry, whatever the branch spelling of the PR that would replace it.
+    // #2473 E1: it blocks every id and version its members carry, and any id of the same upstream release, whatever the branch spelling of the PR that would replace it.
     const actionMembers = "ids" in action ? action.ids : [action.id];
-    const blockedBy = notes.blocked.get(action.branch) ?? [...notes.blocked.values()].find(row => row.version === action.version && row.ids.some(id => actionMembers.includes(id)));
+    const blockedBy = notes.blocked.get(action.branch) ?? [...notes.blocked.values()].find(row => row.version === action.version
+      && row.ids.some(id => actionMembers.includes(id) || data.index.upstreams?.[id] !== undefined && actionMembers.some(member => data.index.upstreams?.[member] === data.index.upstreams?.[id])));
     if (blockedBy) { blocked.push({ number: blockedBy.number, id: blockedBy.id, version: blockedBy.version, refusal: "manual-head" }); blockedBranches.add(action.branch); continue; }
     const rawCollisions = rows.filter(value => { const row = object(value); return row.state === "open" && object(row.head).ref === action.branch; });
     const pull = pulls.find(p => p.state === "open" && p.branch === action.branch), currentRef = await ref(api, base, action.branch);
@@ -410,7 +414,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     if (pull) await verifyOwned(api, base, pull);
     if (reuse) await verifyOwned(api, base, reuse);
     // Every live action is bound to the exact files prepared for its member set before anything is written or a dry run succeeds.
-    const bundle = data.bundles.get(`${actionMembers.join("+")}-${action.version}`); if (!bundle) fail("bundle-plan");
+    const bundle = data.bundles.get(`${actionMembers.join("+")}-${action.version}`); if (!bundle || ("ids" in action) !== (bundle.descriptor.schemaVersion === 2)) fail("bundle-plan");
     work.push({ action, bundle: bundle!, ...(pull ? { pull } : {}), ...(reuse ? { reuse } : {}) });
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {

@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, w
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { GithubApiError, runCompatPublisher, type GithubAPI } from "../scripts/compat-publish-run.ts";
-import { planCompatPublish, type PublishManifestEntry } from "../scripts/compat-publish.ts";
+import { planCompatPublish, type CompatPullRequest, type PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { patchCompatSource, renderPublishedReceipt } from "../scripts/compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE } from "../scripts/agent-compat-issue.ts";
 
@@ -91,12 +91,12 @@ function fixture() {
   const baseFiles = { [SOURCE]: source, [SERVER]: "trusted old bundle", [PLUGIN]: JSON.stringify({ name: "agent-hub", version: "0.34.1" }), "package.json": JSON.stringify({ version: "0.34.1" }),
     "scripts/compat-receipts/manifest.json": JSON.stringify({ entries: manifest }), "unrelated.txt": "keep this main-owned content" };
   api.addCommit(BASE, baseFiles); api.refs.set("main", BASE);
-  function prepare(version = "99.0.0", failing: string[] = []) {
+  function prepare(version = "99.0.0", failing: string[] = [], existing: CompatPullRequest[] = []) {
     const directory = join(root, `prepared-${api.next++}`); mkdirSync(directory, { mode: 0o700 });
     const candidates = IDS.map(id => ({ id, version })), raw = IDS.map(id => summary(id, version, !failing.includes(id)));
-    const plan = planCompatPublish({ manifest, candidates, artifacts: raw, existingPullRequests: [], dryRun: false, upstreams: UP });
+    const plan = planCompatPublish({ manifest, candidates, artifacts: raw, existingPullRequests: existing, dryRun: false, upstreams: UP });
     const bundles: unknown[] = [];
-    for (const action of plan.actions) if (action.kind === "create-group-pr") {
+    for (const action of plan.actions) if (action.kind === "create-group-pr" || action.kind === "update-group-pr") {
       const dir = `${action.ids.join("+")}-${version}`, target = join(directory, dir); mkdirSync(target, { mode: 0o700 });
       const paths = action.ids.map(id => `docs/verification/2026-11-07-compat-${id}-${version}.md`);
       const contents: Record<string, string> = { "compat.ts": action.ids.reduce((text, id, i) => patchCompatSource(text, id, version, paths[i]!), source), "server.js": "throw new Error('PREPARED_CODE_MUST_NEVER_EXECUTE');", "plugin.json": JSON.stringify({ name: "agent-hub", version: "0.34.1" }) };
@@ -214,13 +214,42 @@ test("an old group PR stays open for a newer release when only some of its membe
   } finally { f.cleanup(); }
 });
 
-test("a live plan that drops a member has no bundle: dry run and apply refuse before any write (live subset)", async () => {
+const openRows = (f: ReturnType<typeof fixture>): CompatPullRequest[] => f.api.pulls.filter(p => p.state === "open").map(p => {
+  const m = /^compat\/(.+)-(\d[^-]*)$/.exec(p.head.ref)!, ids = m[1]!.split("+");
+  return { number: p.number, id: ids[0]!, version: m[2]!, state: "open", branch: p.head.ref, ...(p.body.includes("agent-compat-publisher:v2") ? { ids } : {}) };
+});
+
+test("a newer open PR covers pi: preparation plans against it, so qwen's reduced bundle exists and publishes alone (live subset)", async () => {
+  const f = fixture(); try {
+    await runCompatPublisher(f.prepare("100.0.0", ["qwen"]).input, f.api);
+    const p = f.prepare("99.0.0", [], openRows(f));
+    const result = await runCompatPublisher(p.input, f.api);
+    expect(result.pullRequests.map(row => row.id)).toEqual(["qwen"]);
+    const pull = f.api.pulls.find(row => row.head.ref === "compat/qwen-99.0.0")!;
+    expect(pull.body).toContain("pi: newer-pr");
+  } finally { f.cleanup(); }
+});
+
+test("a stale preparation whose live plan drops a member has no exact bundle: dry run and apply refuse before any write", async () => {
   const f = fixture(); try {
     await runCompatPublisher(f.prepare("100.0.0", ["qwen"]).input, f.api);
     const writes = f.api.writes.length, p = f.prepare("99.0.0");
     await expect(runCompatPublisher({ ...p.input, dryRun: true }, f.api)).rejects.toThrow("bundle-plan");
     await expect(runCompatPublisher(p.input, f.api)).rejects.toThrow("bundle-plan");
     expect(f.api.writes.length).toBe(writes);
+  } finally { f.cleanup(); }
+});
+
+test("pi's hand-edited open PR also blocks qwen at the same upstream release, and nothing opens a second PR for it (disjoint winners, edited head)", async () => {
+  const f = fixture(); try {
+    const first = await runCompatPublisher(f.prepare("99.0.0", ["qwen"]).input, f.api);
+    const moved = f.api.token(); f.api.addCommit(moved, f.api.files(first.pullRequests[0]!.head), [first.pullRequests[0]!.head]);
+    f.api.refs.set("compat/pi-99.0.0", moved); f.api.pulls[0]!.head.sha = moved;
+    const result = await runCompatPublisher(f.prepare("99.0.0", ["pi"]).input, f.api);
+    expect(result.blocked).toEqual([{ number: first.pullRequests[0]!.number, id: "pi", version: "99.0.0", refusal: "manual-head" }]);
+    expect(result.pullRequests).toEqual([]);
+    expect(f.api.refs.has("compat/qwen-99.0.0")).toBe(false);
+    expect(open(f).map(p => p.head.ref)).toEqual(["compat/pi-99.0.0"]);
   } finally { f.cleanup(); }
 });
 

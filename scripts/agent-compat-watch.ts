@@ -37,6 +37,7 @@ export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = 
 }
 
 /** #1966: what the daily report says about the publisher itself, so a refusal that blocks it for days is visible in the report, not only in a red job. */
+export interface OpenCompatPull { number: number; branch: string; id: string; ids?: string[]; version: string }
 export interface PublisherHealth { lastPublish?: string; blocking: { number: number; branch: string; id: string; version: string; wide?: "bot-provenance" | "bot-marker" }[]; unknown?: true }
 // #1968 advisory 4: the publisher names a bot branch `compat/<id>-<version>` and titles its PR from the same pair, so the
 // report can say which version a blocked PR holds back instead of implying the whole publisher is stopped.
@@ -76,14 +77,24 @@ function blockedOwner(repo: string, row: any): PublisherHealth["blocking"][numbe
   return { number, branch, id, version };
 }
 export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<PublisherHealth> {
+  return (await publisherState(repo, fetchImpl, token)).health;
+}
+/** #2473 E1: the health plus the open bot compat PRs by branch, so preparation can plan against them. Data only, never verified here: the publisher verifies ownership. */
+export async function publisherState(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<{ health: PublisherHealth; open: OpenCompatPull[] }> {
   try {
     const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
     const open = await pullPages(repo, "open", fetchImpl, headers, () => false), recent = await pullPages(repo, "all", fetchImpl, headers, rows => rows.some(isBotCompat));
-    if (!open || !recent) return { blocking: [], unknown: true };
+    if (!open || !recent) return { health: { blocking: [], unknown: true }, open: [] };
     const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
     const blocking = open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row);
-    return { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking };
-  } catch { return { blocking: [], unknown: true }; }
+    const openPulls = open.flatMap((row: any): OpenCompatPull[] => {
+      const branch = String(row?.head?.ref ?? ""), parsed = branch.startsWith("compat/") ? parseBranch(branch, Object.keys(SOURCES)) : undefined, number = Number(row?.number);
+      if (!parsed || !isBotCompat(row) || row.user?.type !== "Bot" || row.head?.repo?.full_name !== repo || !Number.isSafeInteger(number) || number <= 0) return [];
+      const grouped = parsed.ids.length > 1 || String(row.body ?? "").includes("<!-- agent-compat-publisher:v2 ");
+      return [{ number, branch, id: parsed.ids[0]!, ...(grouped ? { ids: parsed.ids } : {}), version: parsed.version }];
+    });
+    return { health: { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking }, open: openPulls };
+  } catch { return { health: { blocking: [], unknown: true }, open: [] }; }
 }
 export function renderPublisherHealth(health: PublisherHealth): string[] {
   if (health.unknown) return ["", "Publisher health: unknown (the pull request list could not be read, or the newest bot compat PR is past the 2,500-PR list bound)."];
@@ -204,19 +215,20 @@ export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch, 
     }
     const manifest = JSON.parse(readFileSync(new URL("./compat-receipts/manifest.json", import.meta.url), "utf8"));
     const selected = pair && dispatchCandidate(pair.id, pair.version, manifest.entries);
-    let verdict: WatchVerdict, report: string;
+    let verdict: WatchVerdict, report: string, openPulls: OpenCompatPull[] = [];
     if (selected) {
       if (!isCompatId(selected.id)) throw Error("unknown id");
       report = "Single receipt only. Publication disabled.";
       verdict = { code: 0, report, ahead: [{ id: selected.id, version: selected.version }], verified: [] };
     } else {
-      const repo = process.env.GITHUB_REPOSITORY, health = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? await publisherHealth(repo, fetchImpl, process.env.GITHUB_TOKEN) : undefined;
+      const repo = process.env.GITHUB_REPOSITORY, state = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? await publisherState(repo, fetchImpl, process.env.GITHUB_TOKEN) : undefined, health = state?.health;
       verdict = await watch(fetchImpl, new Date(), health);
+      openPulls = state?.open ?? [];
       // A hosted watch has no person's PATH Pi to check. Keep the credential-bearing step data-only.
       const pi = piInstallReport(!options["--github-output"]);
       report = [verdict.report, `Pi install: ${pi.detail}`, pi.command].filter(Boolean).join("\n\n");
     }
-    const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, report, matrix };
+    const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, report, matrix, ...(openPulls.length ? { openPulls } : {}) };
     if (options["--report"]) writeFileSync(options["--report"], `${report}\n`);
     if (options["--output"]) writeFileSync(options["--output"], `${JSON.stringify(result)}\n`);
     if (options["--github-output"]) appendFileSync(options["--github-output"], `ahead=${verdict.code === 3}\nahead_json=${JSON.stringify(verdict.ahead)}\nverified_json=${JSON.stringify(verdict.verified)}\nmatrix=${JSON.stringify(matrix)}\nhas_runners=${matrix.include.length > 0}\n`);

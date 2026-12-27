@@ -4,7 +4,7 @@ import { appendFileSync, closeSync, constants, fchmodSync, fstatSync, ftruncateS
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { autoAdmit, MAX_COMPAT_IDS, planCompatPublish, upstreamIdentities, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
+import { autoAdmit, compatBranch, MAX_COMPAT_IDS, planCompatPublish, upstreamIdentities, type CompatPullRequest, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
 import { SOURCES } from "./compat-sources.ts";
 import { parseDiagnostic } from "./compat-receipts/types.ts";
 import { patchCompatSource, readCompatVerified, renderPublishedReceipt } from "./compat-publish-files.ts";
@@ -83,6 +83,22 @@ function watch(value: unknown, manifest: Record<string, PublishManifestEntry>): 
   }
   return { code: value.code, report, candidates: candidates.map(row => ({ id: row.id, version: row.version })), verified };
 }
+/** #2473 E1: the open bot compat PRs the watcher read (data only, unverified: the publisher verifies ownership). A malformed row is dropped, never a reason to stop preparation. */
+function openPulls(value: unknown, manifest: Record<string, PublishManifestEntry>): CompatPullRequest[] {
+  if (!object(value) || !Array.isArray(value.openPulls)) return [];
+  const rows: CompatPullRequest[] = [], seen = new Set<string>();
+  for (const row of value.openPulls.slice(0, MAX_FILES)) {
+    if (!object(row) || !Number.isSafeInteger(row.number) || Number(row.number) <= 0 || typeof row.id !== "string" || typeof row.version !== "string" || typeof row.branch !== "string") continue;
+    const ids = Array.isArray(row.ids) ? row.ids : undefined;
+    const members = ids ?? [row.id];
+    if (members.length > MAX_COMPAT_IDS || members.some((id, i) => typeof id !== "string" || !Object.hasOwn(manifest, id) || i > 0 && String(members[i - 1]) >= id) || members[0] !== row.id
+      || row.branch !== compatBranch(members as string[], row.version) || seen.has(row.branch)) continue;
+    seen.add(row.branch);
+    rows.push({ number: Number(row.number), id: row.id, version: row.version, state: "open", branch: row.branch, ...(ids ? { ids: ids as string[] } : {}) });
+  }
+  try { planCompatPublish({ manifest, candidates: [], artifacts: [], existingPullRequests: rows, dryRun: false }); } catch { return []; }
+  return rows;
+}
 function summaries(directory: string): unknown[] {
   ownedDirectory(directory); const found: unknown[] = []; let count = 0;
   const visit = (current: string, depth: number) => {
@@ -131,7 +147,7 @@ function canonicalEnvelopes(raw: unknown[], plan: CompatPublishPlan, candidates:
       bounds[key] = measurement;
     }
     const grouped = plan.actions.find(row => (row.kind === "create-group-pr" || row.kind === "update-group-pr") && row.ids.includes(candidate.id) && row.version === candidate.version);
-    const action = grouped ?? plan.actions.find(row => row.id === candidate.id && row.version === candidate.version);
+    const action = grouped ?? plan.actions.find(row => row.kind !== "supersede-pr" && row.id === candidate.id && row.version === candidate.version);
     if (!action || action.kind === "supersede-pr" || !object(value.installation)) return rejected();
     const spec = manifest[candidate.id]!, projected: PublishedReceipt | undefined = action.kind === "update-drift" ? undefined : "receipts" in action ? action.receipts.find(row => row.id === candidate.id) : action.receipt;
     const legs = projected?.legs ?? (action.kind === "update-drift" ? action.legs : []);
@@ -180,7 +196,7 @@ async function build(context: CompatBuildContext): Promise<void> {
 function write(file: string, bytes: Uint8Array | string): void { writeFileSync(file, bytes, { flag: "wx", mode: 0o600 }); }
 
 // Reconcile only the validated, canonical batch. Never rescue an invalid receipt by dropping its candidate.
-function reconcileRetry(result: PreparedCompatArtifact, source: string, manifest: Record<string, PublishManifestEntry>, ports: PrepareCompatPorts) {
+function reconcileRetry(result: PreparedCompatArtifact, source: string, manifest: Record<string, PublishManifestEntry>, ports: PrepareCompatPorts, open: readonly CompatPullRequest[]) {
   const upstreams = ports.upstreams;
   if (result.rejectedBatch) return;
   const dropped = result.watch.candidates.filter(({ id, version }) =>
@@ -190,7 +206,7 @@ function reconcileRetry(result: PreparedCompatArtifact, source: string, manifest
   result.watch.candidates = result.watch.candidates.filter(row => !ids.has(row.id));
   result.watch.verified.push(...ids);
   result.artifacts = result.artifacts.filter(row => !object(row) || !ids.has(String(row.id)));
-  result.plan = planCompatPublish({ manifest, candidates: result.watch.candidates, artifacts: result.artifacts, existingPullRequests: [], dryRun: result.dryRun, ...(upstreams ? { upstreams } : {}) });
+  result.plan = planCompatPublish({ manifest, candidates: result.watch.candidates, artifacts: result.artifacts, existingPullRequests: open, dryRun: result.dryRun, ...(upstreams ? { upstreams } : {}) });
   result.projections = result.plan.actions;
   const message = `Already verified on fresh main, skipped ${dropped.map(row => row.id + " " + row.version).join(", ")}.`;
   result.watch.report = message + "\n\nOriginal watch report before the retry\n\n" + result.watch.report;
@@ -206,15 +222,15 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
   if ((ports.head ?? (() => sourceHead(root)))() !== input.sourceBaseSha || lstatSync(out, { throwIfNoEntry: false })) throw new CompatPrepareError("input");
   const manifestData = json(join(root, "scripts/compat-receipts/manifest.json"));
   if (!object(manifestData) || !object(manifestData.entries)) throw new CompatPrepareError("input");
-  const manifest = manifestData.entries as Record<string, PublishManifestEntry>, observed = watch(json(resolve(input.watchFile)), manifest);
-  const split = splitDiagnostics(summaries(resolve(input.summariesDir)), manifest), raw = split.values, planInput = { manifest, candidates: observed.candidates, existingPullRequests: [], dryRun: !!input.dryRun, ...(ports.upstreams ? { upstreams: ports.upstreams } : {}) };
+  const manifest = manifestData.entries as Record<string, PublishManifestEntry>, watchData = json(resolve(input.watchFile)), observed = watch(watchData, manifest), open = openPulls(watchData, manifest);
+  const split = splitDiagnostics(summaries(resolve(input.summariesDir)), manifest), raw = split.values, planInput = { manifest, candidates: observed.candidates, existingPullRequests: open, dryRun: !!input.dryRun, ...(ports.upstreams ? { upstreams: ports.upstreams } : {}) };
   const originalPlan = planCompatPublish({ ...planInput, artifacts: raw }), canonical = split.refused ? { artifacts: [], rejectedBatch: true } : canonicalEnvelopes(raw, originalPlan, observed.candidates, manifest);
   const plan = planCompatPublish({ ...planInput, artifacts: canonical.rejectedBatch ? [{}] : canonical.artifacts });
   if (!canonical.rejectedBatch && JSON.stringify(plan) !== JSON.stringify(originalPlan)) throw new CompatPrepareError("input");
   const originals = new Map([SOURCE, ...ASSETS].map(file => [file, read(join(root, file), ASSET_CAP)]));
   const source = originals.get(SOURCE)!.bytes.toString("utf8"), result: PreparedCompatArtifact = { schemaVersion: 1, sourceBaseSha: input.sourceBaseSha,
     dryRun: !!input.dryRun, watch: observed, ...canonical, plan, projections: plan.actions, bundles: [], ...(ports.upstreams ? { upstreams: ports.upstreams } : {}) };
-  if (input.retry === true) reconcileRetry(result, source, manifest, ports);
+  if (input.retry === true) reconcileRetry(result, source, manifest, ports, open);
   const parent = dirname(out); ownedDirectory(parent); mkdirSync(out, { mode: 0o700 });
   const home = mkdtempSync(join(tmpdir(), "ahub-compat-prepare-")), controller = new AbortController(), deadline = performance.now() + TOTAL_MS;
   const timer = setTimeout(() => controller.abort(), TOTAL_MS);
