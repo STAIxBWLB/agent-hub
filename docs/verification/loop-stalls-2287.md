@@ -109,3 +109,90 @@ The child wrapped selected synchronous node:fs functions and Bun.file. Calls mad
 - **AC2 open.** Neither contrast reproduced the suspected filesystem load. Keep snapshot behavior unchanged. Repeat with a synthetic tracked tree and a known snapshot trigger to distinguish a missing trigger from ignored-directory pruning. A snapshot walk should disappear when snapshots are off and scale with the tracked file count.
 - **AC3 met for the observed replay.** The new record-capture span retains the peer privacy guard, log bounds and sampling rate. The checker matches emitted names to the same daemon tick, clips completed synchronous intervals to the delayed window and takes their union. It rejects loss, malformed clocks and truncation. Of 28 qualifying replay events, none failed, with minimum 94.88%, median 99.93%, p90 99.98% and mean 99.18%. No lost events. Fixture construction precedes the startup probe. The older baseline cannot establish startup behavior. B had no events to score.
 - **AC4 recommendation.** Remove the per-line policy callback in a separate change. Preserve checks before and after synchronous parsing and at record admission and persistence. At 39.49 ms per lookup, avoiding 2,000 lookups could save about 79 s per answer here. Reject the prediction if policy checks still grow with line count or a revocation during parsing permits any write. Repeat the same cell and investigate remaining checks if delay reaches one second. No caching, retention, scheduling or parser change in this measurement.
+
+## Background work on a shared host
+
+One synthetic run at `99407d14ae333c8ed2066b29f6641fc0be07e729` on Linux x86-64 with Bun 1.5.0 and agent-mem 0.68.3.
+The first sync returned `busy` after 3,013.78 ms. The second project had a
+2,961.81 ms delay in that window. Its own log had no matching span.
+A parent process compared the two projects' intervals after shutdown and found that A's
+work on the main thread during sync overlapped 99.66% of B's delay.
+
+Run this case separately. The original A/B matrix retains its labels and baseline requirements.
+The runner creates fresh private homes, a local bare Git remote and two synthetic boards, stops its
+children and removes the scratch directories. It takes about a minute plus startup. The rerun
+of the checker reads the joined intervals from the saved report.
+
+```sh
+bench=scripts/benchmarks/loop-stalls-2287.ts
+scratch=$(mktemp -d)
+bun "$bench" --background >"$scratch/background.json"
+bun "$bench" --check "$scratch/background.json"
+```
+
+### Application timers and overlap
+
+Two `Host` projects used one process and one monotonic clock. A started with 715 tasks
+and 2,056 completed deliveries. A synthetic CLI version and an offline planner kept the
+drift notice pending for 58 audience lookups. A recorded 62 drift observations
+(including probe and card work), 1 startup recovery batch and 2 syncs.
+Recovery covered discovery on a board with no pending repair backlog. The yield before a batch is
+outside its span. Neither drift nor recovery produced a qualifying delay in this run.
+
+A separate process held the mutation database's write lock for the first scheduled sync, then
+released it. The one-minute periodic sync used the same store and local transport. B ran with
+drift and sync off. The control for each comparison is the two seconds immediately before
+the call, excluding any tick that straddled the start.
+
+| A lock | Result | Sync ms | B overlapping samples | B max delay ms | Prior samples | Prior max ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Held | busy | 3,013.78 | 1 | 2,961.81 | 20 | 0.29 |
+| Free | ok | 44.27 | 0 | no sample | 20 | 0.24 |
+
+Sync time measures the full `syncMemory` call. The daemon's `memory-sync` span includes policy checks and
+bookkeeping as well. Time inside the lock wait is unknown. These are two calls in fixed order,
+so the difference also includes first-use effects. The unlocked call fell between B's samples, so there is no delay estimate for that window.
+
+| Event | Delay ms | Local coverage | Joined coverage | Joined residual ms |
+| --- | ---: | ---: | ---: | ---: |
+| A-49 | 2,952.64 | 99.97% | 99.97% | 0.8 |
+| B-48 | 2,961.81 | 0.00% | 99.66% | 9.98 |
+
+**AC3.** The checker found no lost events. Each joined event met the 90% threshold. Local coverage alone failed for B.
+The parent clips named synchronous spans to both delayed windows and counts their union once.
+An async wait or an unreported span cannot add coverage. The join shows timing overlap only.
+Neither hub reads the other's log. Live diagnostics remain per daemon. No delay in this run
+reached the 10-second threshold for **AC1**. The earlier capture results stand separately.
+
+### Snapshot walk control
+
+The walk child ran the real `repoOf` and `snapshot` functions on 512 synthetic files in an ordinary
+Git worktree and in a project with a shadow repository. Changing one file had to change the
+snapshot tree ID before counting. Each row covers five iterations with a 100 ms pause per
+iteration. The off control skips both calls. The active run checks that the tree ID stays stable.
+
+| Trigger | Counted subtree | Wall ms | lstatSync | readdirSync | Combined calls/min | Process CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Off | `src` | 500.84 | 0 | 0 | 0 | 0.18% |
+| On | `src` | 569.88 | 0 | 0 | 0 | 2.14% |
+| Off | `.agenthub/shadow.git` | 500.89 | 0 | 0 | 0 | 0.13% |
+| On | `.agenthub/shadow.git` | 636.14 | 19,080 | 5,625 | 2,330,145 | 14.32% |
+
+**AC2.** The positive control found a walk under `.agenthub/shadow.git`. In
+`src/hub/snapshots.ts`, `repoOf` and `repoGitArgs` call `shadowStorageSafe`, which descends into
+the metadata and rejects links. The ordinary tracked tree showed no matching JavaScript calls
+under `src/`. Rates extrapolate from the short windows above. CPU is the Bun process's user plus
+system time divided by elapsed time, including instrumentation and pauses. Git subprocesses
+and native syscall counts are outside the measurement. The original macOS walk remains open.
+There is no evidence here that it followed the ignored build tree or used a shadow repository.
+
+### Recommendations (AC4)
+
+- Test nonblocking lock acquisition under the same contention. Expect fewer delayed B ticks while
+  preserving the busy outcome, policy checks and single-writer rule. Compare with the no-lock call
+  and repeat in reversed order before estimating savings.
+- Check for repeated shadow metadata scans in one burst. Evaluate an isolated capture worker to
+  keep traversal off the daemon loop while preserving link checks and deadlines. Measure daemon
+  delay and worker CPU separately. Leave the snapshot policy unchanged pending a field match.
+- Keep drift and recovery as controls. Repeat with unresolved work across multiple batches before
+  estimating startup cost. The one discovery batch here cannot predict repair throughput.
