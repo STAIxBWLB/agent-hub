@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.73.0
+bun add -g github:STAIxBWLB/agent-hub#v0.74.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -109,6 +109,18 @@ Replace `0.64.0` with the requested version. Check `ahub version` and run `ahub 
 New projects get the current Hub and design-spec blocks from `ahub init`. An upgrade alone leaves existing files untouched. In the project root, save your edits and run `ahub init --dry-run` to see which files would change. Check the whole plan, since init can refresh configuration and other files too. Run `ahub init --yes` to apply the plan. Use `git status --short` and `git diff -- AGENTS.md` to review the result, or compare with your saved copy outside Git.
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
+
+## Upgrading to 0.74.0
+
+Run `ahub upgrade --to 0.74.0` in the project and verify the running version with `ahub status --json`. On a Suite installation, run `asuite update ahub` first. This release needs agent-mem 0.70.0 or later (0.73.0 accepted 0.68.2). No configuration change is needed. The [changelog](../CHANGELOG.md#0740) lists every change.
+
+These apply on upgrade without new use. First, the hub keeps answering requests while a periodic memory sync waits for local locks. Each publication waits up to three seconds in total, and a sync that cannot get the locks before it publishes anything is reported as skipped (#2585). Second, an approval replies before its task memory is settled. The hub settles it afterwards in at most three attempts, and `ahub status --verbose` shows a `memory settlement` line while any task is pending, failed or unresolved. Plain `ahub status` warns only about unresolved ones; `ahub status --json` carries every count. The hub never repeats an unresolved settlement, because the store may already have written it ([memory settlement](memory.md), #2371). Third, the CI watcher waits for the newer result when a check is being rerun, so it no longer announces a pass or merge readiness from the older run (#2537). Fourth, when a planner cannot cancel a task and no conductor can help, the refusal prints the command for you to run (#2546).
+
+The required agent-mem also closes the gap described in the 0.73.0 note. If agent-mem refuses the home `settings.json`, because it is not a JSON object or gives a known key an invalid value, automatic eviction by age and size now pauses until you correct the file and the store reopens. Until then a capture store can grow past its size limit. A misspelled or unknown key does not pause anything: agent-mem ignores it with a warning and evicts under the remaining settings or the defaults. Run `amem config show` after each edit and before the hub appends again. It exits with an error if the file is refused. If it succeeds, check its warnings and the effective capture windows it prints. An agent-mem older than 0.70.0 that shares the same memory home still evicts, so update the `amem` command as well.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin. Without a Suite installation, run `bun add -g @staix/agent-hub@0.74.0`. Then run `ahub setup` yourself in both cases. `ahub doctor` warns while either is older than a running daemon.
+
+Rolling back to 0.73.0 keeps the board and the memory home readable: this release adds no table, configuration key or tool, and does not change the hub protocol. After a rollback a sync can again delay the hub's replies while it waits for local locks.
 
 ## Upgrading to 0.73.0
 
