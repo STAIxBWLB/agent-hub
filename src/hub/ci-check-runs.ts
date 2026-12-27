@@ -86,7 +86,7 @@ function certainlyNewer(shard: CheckRow, aggregate: CheckRow): boolean {
 }
 
 /** #2537: a rerun may expose only shards until the aggregate starts. A newer shard, running or finished, keeps the older pass pending until a newer aggregate row exists (latestCheckRuns then
- * drops the older one). A cancelled or skipped shard never produces an aggregate result, so it does not hold. Evidence stays in row order, and the original rows stay intact for retry selection. */
+ * drops the older one). A cancelled or skipped shard does not hold: a cancelled run is normally replaced, and holding on it could keep a pass pending with nothing left to wait for. Known limit: when every newer shard is cancelled, the older pass can show until that run's own aggregate row appears (the aggregate jobs run with always()). Evidence stays in row order, and the original rows stay intact for retry selection. */
 export function effectiveCheckRuns<T>(rows: readonly T[]): T[] {
   // A finished shard is covered by its own run's aggregate: when the raw rows (not the latest-run selection) carry an aggregate row of that shard's own workflow, run and attempt, the shard has nothing left to wait for.
   const ownAggregate = (shard: CheckRow, name: string): boolean => {
