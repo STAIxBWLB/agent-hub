@@ -80,8 +80,8 @@ if [ -z "$shard" ] || [ "${shard%%/*}" = "1" ]; then AHUB_CHECK_ROADMAP=1 step "
 # The install's own output stays quiet inside the wrapped command: a redirection on this line would cover `step` too and swallow the
 # `::error` annotation failed_line prints for GitHub Actions.
 step "bun install" bash -c 'bun install --frozen-lockfile >/dev/null'
-# Release N-1 and the older supported protocol floor are separately exact-locked test fixtures, never root CLI dependencies.
-for fixture_dir in test/fixtures/protocol-v16 test/fixtures/release-n-1; do
+# Release N-1, the older supported protocol floor and the contract 3 review writer are separately exact-locked test fixtures, never root CLI dependencies.
+for fixture_dir in test/fixtures/protocol-v16 test/fixtures/release-n-1 test/fixtures/review-contract-3; do
   if [ -f "$fixture_dir/package.json" ]; then step "fixture install $fixture_dir" bash -c 'cd "$1" && bun install --frozen-lockfile >/dev/null' _ "$fixture_dir"; fi
 done
 if [ -z "$shard" ] || [ "${shard%%/*}" = "1" ]; then

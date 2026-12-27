@@ -1818,6 +1818,9 @@ Board-write, queue/status, memory and external-call phases locate an observed
 boundary; they do not weaken its existing authority, privacy or execution gates.
 From 0.71.0 the `record-capture` phase times the synchronous capture of a headless
 peer's final answer, under the same peer privacy guard and log limits (#2287).
+From 0.74.0 the phases `drift-tick`, `memory-sync` and `startup-recovery` name the drift
+sweep and notice check, one whole memory sync and one startup repair batch (#2287). A
+long `memory-sync` span is mostly waiting and does not show that the sync blocked the loop.
 The probe is unref'd and stopped at daemon shutdown or failed startup. The
 [historical window correlation](verification/2026-11-03-control-write-stall-windows.md)
 separates one 60-second all-event gap from review waits with continuing periodic
@@ -2667,7 +2670,7 @@ fallback. The person's recovery path still applies its usual checks.
 project directory.
 
 ```sh
-bun x --package @staix/agent-hub@0.73.0 ahub upgrade --to 0.73.0
+bun x --package @staix/agent-hub@0.74.0 ahub upgrade --to 0.74.0
 ```
 
 From 0.71.0, the Suite executable runs `ahub upgrade`
@@ -2712,8 +2715,8 @@ Use the program with the matching installed npm package through Bun's
 
 | Target | Archive example | Checksum example |
 | --- | --- | --- |
-| macOS arm64 | `ahub-check-path-v0.73.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.73.0-aarch64-apple-darwin.tar.gz.sha256` |
-| Linux x64 | `ahub-check-path-v0.73.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.73.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
+| macOS arm64 | `ahub-check-path-v0.74.0-aarch64-apple-darwin.tar.gz` | `ahub-check-path-v0.74.0-aarch64-apple-darwin.tar.gz.sha256` |
+| Linux x64 | `ahub-check-path-v0.74.0-x86_64-unknown-linux-gnu.tar.gz` | `ahub-check-path-v0.74.0-x86_64-unknown-linux-gnu.tar.gz.sha256` |
 
 The checksum file has one line containing the lowercase SHA-256 of the exact
 archive bytes, two spaces, the archive basename, and a final newline. Verify it
@@ -5186,14 +5189,24 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.73.0 | 2026-12-27 |
+| 17 | v0.26.0 | 2026-11-01 | v0.74.0 | 2026-12-27 |
 
 Through 2026-12-27, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.73.x, N-1 is 0.72.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.74.x, N-1 is 0.73.0,
+the latest published patch of 0.73.x. 0.74.x declares `@staix/agent-mem`
+`>=0.70.0 <1.0.0`. 0.73.x declares `>=0.68.2 <1.0.0`, and its fixture pins 0.68.2.
+Both declare `@staix/agent-review` `>=0.37.0 <1.0.0` and use protocol 17 with
+descriptor floor 16, the same board schema, the same configuration keys and the
+same MCP tool names. The new daemon answers requests while a placement sync waits
+for local locks and settles task memory after the approval reply. Its status JSON
+gains `memorySettlement`, which 0.73.0 does not report. See the
+[upgrade notes](quickstart.md#upgrading-to-0740).
+
+For 0.73.x, N-1 is 0.72.0,
 the latest published patch of 0.72.x. 0.73.x declares `@staix/agent-mem`
 `>=0.68.2 <1.0.0` and `@staix/agent-review` `>=0.37.0 <1.0.0`. 0.72.x declares
 `>=0.67.0 <1.0.0` and `>=0.25.0 <1.0.0`, and its fixture pins agent-mem 0.67.0.
@@ -6693,7 +6706,7 @@ The person can retain superseded work as closed history:
 ahub task cancel <id> --reason <text> [--superseded-by <ref>] [--revision N]
 ```
 
-The console also offers cancellation with the selected task's flow revision. Approved tasks cannot be cancelled. The planner's `hub_task_cancel` tool is limited to work it proposed that is in backlog or proposed with no execution evidence: never started, or accepted by an owner and then declined or returned untouched (no branch, commit, PR, local check, done, verdict or reopen, the same test as `hub_backlog_return_untouched`, #812). The configured local conductor on the roster may independently cancel an open public card from its own session (#2464). Check the actual card first. The conductor supplies the current flow revision with `--revision` or the tool's `revision` for started work or work with evidence. If the revision changed, inspect the card again. Private cards and cards that currently name the person as owner or reserved owner, or have `needsPerson` set, require the person to cancel. The conductor cannot independently remove or replace the person as owner or reserved owner. Earlier unassignments and reservations for agents do not block cancellation. Recovery and shutdown block cancellation. The reply identifies what remains in place, including any known worktree, PR, possible running turn and blocked public dependents. Cancellation sends the former owner/reviewer a stop notice, releases overlap/reservation participation and keeps dependents blocked with a cancelled-dependency notice. It does not stop a native turn, delete a worktree or write an outcome memory note. Cancelled work is closed history, counted separately from approved work; it does not satisfy an approval dependency. A still-running private turn keeps its privacy fence after cancellation. Use the displayed revision to avoid acting on a task that changed while it was selected.
+The console also offers cancellation with the selected task's flow revision. Approved tasks cannot be cancelled. The planner's `hub_task_cancel` tool is limited to work it proposed that is in backlog or proposed with no execution evidence: never started, or accepted by an owner and then declined or returned untouched (no branch, commit, PR, local check, done, verdict or reopen, the same test as `hub_backlog_return_untouched`, #812). When it refuses, the reply names the `ahub task cancel` command that applies (#2546). The configured local conductor on the roster may independently cancel an open public card from its own session (#2464). Check the actual card first. The conductor supplies the current flow revision with `--revision` or the tool's `revision` for started work or work with evidence. If the revision changed, inspect the card again. Private cards and cards that currently name the person as owner or reserved owner, or have `needsPerson` set, require the person to cancel. The conductor cannot independently remove or replace the person as owner or reserved owner. Earlier unassignments and reservations for agents do not block cancellation. Recovery and shutdown block cancellation. The reply identifies what remains in place, including any known worktree, PR, possible running turn and blocked public dependents. Cancellation sends the former owner/reviewer a stop notice, releases overlap/reservation participation and keeps dependents blocked with a cancelled-dependency notice. It does not stop a native turn, delete a worktree or write an outcome memory note. Cancelled work is closed history, counted separately from approved work; it does not satisfy an approval dependency. A still-running private turn keeps its privacy fence after cancellation. Use the displayed revision to avoid acting on a task that changed while it was selected.
 
 The daemon advertises `task_cancel`; a current CLI refuses cancellation against older daemons. Recovery retains verified target features beside its immutable root/digest, reuses them on resume and on each lease renewal before a terminal is closed, and checks only sources not yet past commit; a legacy receipt without that evidence needs a target probe only before commit. Upgrade/restart refuses a target without this feature while cancelled rows exist and names their ids. No cancelled row is rewritten as approved. An old binary launched by hand remains unsupported: it can count cancelled work as open or fail to move it. Use a compatible coordinator instead. Live task cancellation and sweep enablement are separate post-release operations.
 
