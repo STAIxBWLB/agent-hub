@@ -4031,6 +4031,11 @@ Goal notices read the goal ledger and leases cover work in progress, so both can
 are being repaired. Sync timers and the first sync wait until this pass ends. Shutdown cancels the remaining
 steps. Any outstanding keys are eligible again on the next start.
 
+For each placement publication, periodic memory sync passes agent-mem a 3,000 ms budget for
+pre-dispatch lock contention and the daemon's stop signal (#2585). The library yields while waiting.
+A release within the budget lets the same pass continue. A busy skip before publication stays a skip.
+The hub adds no retry after a possible publication and retains the policy checks and shutdown fence.
+
 Loop-delay diagnostics (#2287) name the drift sweep and pending notice check (`drift-tick`),
 the whole memory sync (`memory-sync`) and each startup repair batch (`startup-recovery`).
 The batch measurement excludes the yield. A sync observation alone cannot identify time waiting for a lock.

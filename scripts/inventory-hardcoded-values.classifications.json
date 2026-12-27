@@ -1948,6 +1948,7 @@
   "src/hub/daemon-schedule-runtime.ts:runSchedulesOnce:inline:sanitize((error as Error).message).slice=160#0": "safety floor",
   "src/hub/daemon-schedule-runtime.ts:runSchedulesOnce:inline:sanitize(run.reason ?? ).slice=160#0": "safety floor",
   "src/hub/daemon-startup-config.ts:timeout:inline:timeout=1000#0": "operational",
+  "src/hub/daemon-startup-memory.ts:placementLockWaitMs:inline:placementLockWaitMs=3_000#0": "contract",
   "src/hub/daemon-startup-memory.ts:remaining:inline:Math.max=0#0": "operational",
   "src/hub/daemon-startup-memory.ts:rescheduleMemorySync:inline:setTimeout=5_000#0": "operational",
   "src/hub/daemon-startup-memory.ts:ttlMs:inline:config.memory.short_ttl_days ?? 14=14#0": "operational",

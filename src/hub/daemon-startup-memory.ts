@@ -163,6 +163,8 @@ export function createDaemonStartupMemory(scope: StartupMemoryScope) {
         attestation = hostPlacementAttestation(memoryStore!.profile.home);
         const result = await (opts.memorySync ?? syncMemory)(memoryStore!, {
           signal: syncStop.signal,
+          // #2585: agent-mem yields while waiting for placement locks before a push, within one budget per publication.
+          placementLockWaitMs: 3_000,
           ifRecentOkWithinMs: intervalMs(),
           placementAttestation: attestation.attest,
           placementCheckpoint: true,
