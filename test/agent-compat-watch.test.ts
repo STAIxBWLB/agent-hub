@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { publishedCompatText } from "../src/cli/agents-latest-table.ts";
 import * as policy from "../src/adapters/compat.ts";
 import { COMPAT, type CompatId } from "../src/adapters/compat.ts";
 import { managed } from "../scripts/compat-publish-run.ts";
@@ -173,4 +174,86 @@ test("#2466 the watch reports the dispatch refusal and next step without echoing
     expect(await runWatchCli([], async () => { throw Error("unexpected lookup"); }, pair)).toBe(1);
     expect(error.mock.calls).toEqual([["Dispatch refused because the version is not exact. Next time enter a version such as 1.2.3 without a prefix or range."]]);
   } finally { error.mockRestore(); }
+});
+
+// #2473 E4: the tagged table is independent of every upstream candidate and of the tracker's publication policy.
+const releaseTag = "0.42.0";
+const releaseTable = () => JSON.parse(publishedCompatText(releaseTag)) as {
+  release: string; entries: Record<string, { verified: string[]; gate: string; referenceOnly?: true }>;
+};
+function watchFixture(table: unknown, drift = false) {
+  const reads: string[] = [];
+  let index = 0;
+  const fetchImpl = async (url: string, init?: { headers?: Record<string, string> }) => {
+    if (url.includes("/pulls?")) return Response.json([]);
+    if (url.includes("/STAIxBWLB/agent-hub/")) {
+      reads.push(url);
+      if (init?.headers?.authorization || init?.headers?.Authorization) throw Error("credential on public release read");
+      if (url.endsWith("/releases/latest")) return Response.json({ tag_name: "v" + releaseTag });
+      return table instanceof Response ? table : Response.json(table);
+    }
+    const id = publicIds[index++]!;
+    const version = drift ? "99.99.99" : COMPAT[id].verified[0];
+    return Response.json(SOURCES[id].kind === "github" ? { tag_name: "v" + version } : { version });
+  };
+  return { reads, fetchImpl };
+}
+
+for (const drift of [false, true]) {
+  test(`#2473 pending versions use the latest published tag with upstream drift=${drift}`, async () => {
+    const table = releaseTable();
+    const pending = table.entries.pi!.verified.splice(0, 2);
+    // The latest Pi version is present. Both earlier missing versions still need a release.
+    const { fetchImpl, reads } = watchFixture(table, drift);
+    const result = await watch(fetchImpl);
+    expect(reads).toEqual(["https://api.github.com/repos/STAIxBWLB/agent-hub/releases/latest",
+      `https://raw.githubusercontent.com/STAIxBWLB/agent-hub/v${releaseTag}/plugins/agent-hub/compat.json`]);
+    expect(result.report).toContain(`Verified on main, missing from agent-hub ${releaseTag}`);
+    expect(result.report).toContain(`- \`pi\` ${pending.join(", ")}\n`);
+    expect(result.report).toContain("A patch release of agent-hub delivers these versions");
+    expect(result.code).toBe(drift ? 3 : 0);
+    expect(result.ahead).toEqual(drift ? publicIds.map(id => ({ id, version: "99.99.99" })) : []);
+    expect(result.verified).toEqual(drift ? [] : publicIds);
+  });
+}
+
+test("#2473 matching tables and install references have no pending versions", async () => {
+  const table = releaseTable();
+  for (const [id, entry] of Object.entries(table.entries)) if (entry.referenceOnly) delete table.entries[id];
+  const { report } = await watch(watchFixture(table).fetchImpl);
+  expect(report).toContain(`No pending CLI verifications for agent-hub ${releaseTag}.`);
+  expect(report).not.toContain("A patch release");
+});
+
+test("#2473 a new id and a release-only install reference are missing verifications", async () => {
+  const table = releaseTable();
+  delete table.entries.agy;
+  table.entries["kimi-acp"]!.referenceOnly = true;
+  const { report } = await watch(watchFixture(table).fetchImpl);
+  for (const id of ["agy", "kimi-acp"] as const) expect(report).toContain(`- \`${id}\` ${COMPAT[id].verified.join(", ")}\n`);
+});
+
+test("#2473 missing, malformed and misbound release data stay unknown and disclose no response text", async () => {
+  for (const bad of [new Response("CANARY", { status: 404 }), new Response("CANARY"), { ...releaseTable(), release: "9.9.9" },
+    { ...releaseTable(), entries: { pi: { verified: ["CANARY"], gate: "contract" } } }]) {
+    const result = await watch(watchFixture(bad).fetchImpl);
+    expect(result.code).toBe(0);
+    expect(result.report).toContain("Pending CLI verifications are unknown");
+    expect(result.report).not.toContain("No pending CLI verifications");
+    expect(result.report).not.toContain("CANARY");
+    expect(result.report).not.toContain("A patch release");
+  }
+});
+
+test("#2473 the workflow report carries release gaps without adding proof candidates", async () => {
+  const root = mkdtempSync(join(tmpdir(), "compat-release-")); roots.push(root);
+  const report = join(root, "report.md"), output = join(root, "watch.json"), step = join(root, "github-output");
+  const table = releaseTable();
+  delete table.entries.pi;
+  expect(await runWatchCli(["--report", report, "--output", output, "--github-output", step], watchFixture(table).fetchImpl)).toBe(0);
+  const result = JSON.parse(readFileSync(output, "utf8"));
+  expect(result.report).toContain("A patch release of agent-hub delivers these versions");
+  expect(readFileSync(report, "utf8")).toBe(result.report + "\n");
+  expect(result.matrix.include).toEqual([]);
+  expect(readFileSync(step, "utf8")).toContain("ahead=false\n");
 });
