@@ -405,6 +405,7 @@ export function parsePrEvidence(value: unknown): PrEvidence {
     const name = c.name ?? c.context;
     if (typeof name !== "string" || !name || name.length > 120) throw new Error("PR readback: invalid check identity");
     const native = c.conclusion ?? c.state;
+    // A WAITING check run is deliberately not pending here: with a SUCCESS conclusion it is contradictory evidence and stays unknown (#1328), so this list is not the shared unfinished set.
     const state = ["PENDING", "QUEUED", "IN_PROGRESS"].includes(String(c.status ?? native)) ? "pending" : native === "SUCCESS" ? "passed" : ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(String(native)) ? "failed" : "unknown";
     return { name, state } as PrEvidence["checks"][number];
   });

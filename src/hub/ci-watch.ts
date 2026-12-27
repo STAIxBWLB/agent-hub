@@ -1,4 +1,4 @@
-import { checkStartTime, effectiveCheckRuns, shardAggregate } from "./ci-check-runs.ts";
+import { checkStartTime, effectiveCheckRuns, isUnfinishedCheckStatus, shardAggregate } from "./ci-check-runs.ts";
 import { latestCheckRuns, requiredCheckNames, parsePrEvidence, type SdlcGh } from "./sdlc.ts";
 
 /** #1801: a single bounded snapshot per PR head and poll; each task phase gets its own deadline. */
@@ -59,7 +59,7 @@ function awaitingDeferredReplacement(check: Record<string, unknown>, rows: reado
   const prefix = `${name} shard `;
   return rows.some(row => typeof row.name === "string" && row.name.startsWith(prefix)
     && /^\d+\/\d+$/.test(row.name.slice(prefix.length)) && row.workflowName === workflow
-    && (row.status === "QUEUED" || row.status === "IN_PROGRESS")
+    && isUnfinishedCheckStatus(row.status)
     && typeof row.startedAt === "string" && Date.parse(row.startedAt) > at);
 }
 
@@ -183,7 +183,7 @@ function retryWorkflowFailure(watch: CiWatch, names: readonly string[], rows: re
   candidate.aggregateStartedAt = checkStartTime(related.find(row => row.name === aggregate)?.startedAt);
   const status = shard.checkSuite?.status;
   if (status === "COMPLETED") return { ...local, retry: candidate };
-  if (status === "IN_PROGRESS" || status === "QUEUED" || status === "PENDING") return { ...local, retryPending: candidate };
+  if (isUnfinishedCheckStatus(status)) return { ...local, retryPending: candidate };
   return local;
 }
 
