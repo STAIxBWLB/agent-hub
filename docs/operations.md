@@ -75,7 +75,9 @@ In intent mode the person writes the desired result after `/agent-hub:ahub`; the
 
 To record your review in a project with a conductor, check `ahub task show 7` for the filed commit. In the conductor's managed Claude session, use intent mode and type `/agent-hub:ahub record approved for task 7 at <full SHA>`, replacing the example ID and SHA. To request changes, use `changes_requested` in place of `approved`. The agent supplies `review 7 approved --head <full SHA>` or the corresponding request for changes. Use a fresh instruction for each verdict.
 
-The public task must be in review, owned by another peer and assigned to you for review. A missing or changed PR head blocks the verdict. The conductor must meet the usual review requirements. If the review needs coverage or other evidence, use the normal review workflow. The reply and task history identify the conductor and commit.
+The public task must be in review, owned by another peer and assigned to you for review. A missing or changed PR head blocks the verdict. The reply and task history identify the conductor and commit.
+
+In both `advise` and `enforce`, a review brief with any reviewable path requires coverage. The instructed form cannot supply it. Either verdict is refused and the receipt is spent. Check the work with `ahub review brief 7` and confirm the full commit. To record the decision yourself, run `ahub review 7 approved --head <full SHA>` or `ahub review 7 changes_requested --head <full SHA>` in your own terminal in the project directory. Replace the example ID and SHA. Other review requirements still apply.
 
 To cancel or label another owner's task, type the exact command in the configured conductor's managed Claude session. Each command uses one instruction, including in intent mode. The reply names the conductor.
 

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { shellQuote } from "../primitives.ts";
 import { assignmentInstruction, instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
 import { decisionCapable, filedDecisionHead, reportDecision } from "./review-decision.ts";
@@ -7821,6 +7822,8 @@ export class Tasks {
     let ledgerCoverageGap: string[] | undefined;
     const list = (paths: string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", ..." : ""}`;
     const refuseCoverageGap = (gap: string[]): never => {
+      if (directed) throw new PreEffectToolRefusal(
+        `This review requires coverage that an instructed verdict cannot supply. The receipt is spent and no verdict was recorded. After checking the head, the person can run this in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(this.d.cwd)} && ahub review ${directed.taskId} ${directed.verdict} --head ${directed.head}\n\`\`\``);
       throw new PreEffectToolRefusal(`coverage: ${gap.length} reviewable path(s) of the review brief are not accounted for: ${list(gap)}. Pass coverage {reviewed, skipped: [{path, reason}]}.`);
     };
     // #1646: the reviewer's checkout at this verdict, read from the brief's own files; absent when it could not be read.

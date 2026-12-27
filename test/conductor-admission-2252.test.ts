@@ -201,14 +201,22 @@ for (const verdict of ["approved", "changes_requested"]) {
     });
   }
 
-  test("#2252 conductor review still requires the review brief's coverage for " + verdict, async () => {
-    const f = reviewFixture("codex", USER, verdict, { sdlc: { config: () => sdlcConfig({ mode: "enforce" }) },
+  for (const mode of ["advise", "enforce"] as const) test("#2252 conductor review still requires the review brief's coverage for " + verdict + " in " + mode, async () => {
+    const f = reviewFixture("codex", USER, verdict, { sdlc: { config: () => sdlcConfig({ mode }) },
       reviewBrief: () => ({ head: reviewHead, base: "b".repeat(40), mergeBase: "b".repeat(40), withheld: 0,
         reviewable: [{ path: "src/example.ts", status: "M" }], excluded: [], rules: [], rulesMissing: [], ruleGroups: [], unlisted: [] }) });
     try {
       const result = await f.execute({ argv: f.argv });
       expect(result.ok).toBe(false);
       expect(result.error).toContain("coverage");
+      expect(result.error).toContain("person");
+      expect(result.error).toContain("terminal");
+      expect(result.error).toContain(`cd ${shellQuote(f.scope.opts.cwd)} && ahub review ${f.id} ${verdict} --head ${reviewHead}`);
+      expect(result.error).not.toContain("Pass coverage");
+      expect(result.error).not.toContain("src/example.ts");
+      expect(result.error).toContain("spent");
+      expect((await f.execute({ argv: f.argv })).ok).toBe(false);
+      expect(f.state.events).toHaveLength(1);
       expect(f.board.get(f.id)!.state).toBe("in_review");
     } finally { f.close(); }
   });
