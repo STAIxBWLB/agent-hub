@@ -34,3 +34,10 @@ test("for every subset of up to three ids and for the full set, planned PRs neve
     expect(prs.flatMap(row => row.ids).sort()).toEqual(subset.filter(id => id !== "codex-review" && id !== "agy").sort()); // the one admission policy keeps these two out even with the flag on
   }
 });
+
+test("the upstream map read from the watcher's text equals the one built from SOURCES, so a Node script needs no Bun import", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { upstreamIdentitiesFromSource } = await import("../scripts/compat-publish.ts");
+  expect(upstreamIdentitiesFromSource(readFileSync(new URL("../scripts/agent-compat-watch.ts", import.meta.url), "utf8"))).toEqual(upstreams);
+  expect(() => upstreamIdentitiesFromSource("export const SOURCES = {\n  weird line\n};")).toThrow();
+});

@@ -46,6 +46,24 @@ export function upstreamIdentities(sources: Readonly<Record<string, { kind: stri
   }
   return out;
 }
+/**
+ * #2473 E1: the same map read from the text of the watcher's SOURCES table, for a Node script that cannot load the Bun watcher.
+ * It accepts only the committed row grammar and refuses any other non-comment line, so a changed table cannot be misread.
+ */
+export function upstreamIdentitiesFromSource(text: string): Record<string, string> {
+  const start = text.indexOf("export const SOURCES"), open = text.indexOf("= {\n", start), close = text.indexOf("\n};", open);
+  if (start < 0 || open < 0 || close < 0) throw new CompatPublishInputError();
+  const out: Record<string, string> = {};
+  for (const line of text.slice(open + 4, close).split("\n")) {
+    if (!line.trim() || /^\s*\/\//.test(line)) continue;
+    const row = /^  (?:"([a-z][a-z0-9-]*)"|([a-z][a-z0-9]*)): \{ kind: (?:"none"|"npm", pkg: "([^"]+)"|"github", repo: "([^"]+)") \},$/.exec(line);
+    if (!row) throw new CompatPublishInputError();
+    const id = row[1] ?? row[2]!;
+    if (row[3]) out[id] = `npm:${row[3]}`; else if (row[4]) out[id] = `github:${row[4]}`;
+  }
+  if (!Object.keys(out).length) throw new CompatPublishInputError();
+  return out;
+}
 /** #2473 E1: the one branch name of a PR. A single id keeps `compat/<id>-<version>`; a group joins its sorted ids with `+`. */
 export function compatBranch(ids: readonly string[], version: string): string { return `compat/${[...ids].sort().join("+")}-${version}`; }
 export class CompatPublishInputError extends Error { constructor() { super("compat publish input invalid; no actions planned"); this.name = "CompatPublishInputError"; } }

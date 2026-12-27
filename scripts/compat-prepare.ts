@@ -4,7 +4,7 @@ import { appendFileSync, closeSync, constants, fchmodSync, fstatSync, ftruncateS
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { autoAdmit, MAX_COMPAT_IDS, planCompatPublish, upstreamIdentities, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
+import { autoAdmit, MAX_COMPAT_IDS, planCompatPublish, upstreamIdentitiesFromSource, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
 import { parseDiagnostic } from "./compat-receipts/types.ts";
 import { patchCompatSource, readCompatVerified, renderPublishedReceipt } from "./compat-publish-files.ts";
 
@@ -268,9 +268,8 @@ if (import.meta.main) {
       if (key === "--retry" && !retry) { retry = true; continue; }
       if (!["--watch", "--summaries", "--out", "--source-base", "--date"].includes(key) || fields[key] || !args.length) throw new CompatPrepareError("input"); fields[key] = args.shift()!; }
     if (["--watch", "--summaries", "--out", "--source-base", "--date"].some(key => !fields[key])) throw new CompatPrepareError("input");
-    const { SOURCES } = await import("./agent-compat-watch.ts");
     const result = await prepareCompatArtifacts({ watchFile: fields["--watch"]!, summariesDir: fields["--summaries"]!, out: fields["--out"]!, sourceBaseSha: fields["--source-base"]!, date: fields["--date"]!, dryRun, retry }, {
-      upstreams: upstreamIdentities(SOURCES),
+      upstreams: upstreamIdentitiesFromSource(read(join(ROOT, "scripts/agent-compat-watch.ts"), JSON_CAP).bytes.toString("utf8")),
       onVerified(message) { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n"); },
     });
     console.log(JSON.stringify({ schemaVersion: 1, bundles: result.bundles.length }));
