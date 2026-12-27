@@ -96,7 +96,7 @@ function load(input: CompatPublisherInput): { index: PreparedCompatArtifact; bun
   if (Object.hasOwn(index, "upstreams")) {
     const map = object(index.upstreams);
     for (const [id, value] of Object.entries(map)) if (!ID.test(id) || typeof value !== "string" || !/^(npm|github):[A-Za-z0-9@/._-]{1,200}$/.test(value)) fail("index");
-    if (Object.keys(map).length > 256) fail("index");
+    if (Object.keys(map).length > MAX_COMPAT_IDS) fail("index");
   }
   const watch = object(index.watch); exact(watch, ["code", "report", "candidates", "verified"]);
   if (watch.code !== 0 && watch.code !== 3 || !Array.isArray(watch.candidates) || !Array.isArray(watch.verified)) fail("watch");
@@ -107,7 +107,7 @@ function load(input: CompatPublisherInput): { index: PreparedCompatArtifact; bun
     const row = object(raw), grouped = Object.hasOwn(row, "ids");
     exact(row, ["id", "version", "directory", "descriptorSha256", "descriptorSize", ...(grouped ? ["ids"] : [])]); identity(row.id, row.version);
     const ids = grouped ? array(row.ids, MAX_COMPAT_IDS, "bundle").map(value => { identity(value, row.version); return value as string; }) : [row.id as string];
-    if (grouped && (ids.length < 2 || ids[0] !== row.id || ids.some((id, i) => i > 0 && ids[i - 1]! >= id))) fail("bundle");
+    if (grouped && (ids[1] === undefined || ids[0] !== row.id || ids.some((id, i) => i > 0 && ids[i - 1]! >= id))) fail("bundle");
     const key = `${ids.join("+")}-${row.version}`;
     if (row.directory !== key || bundles.has(key)) fail("bundle");
     const target = join(root, key); directory(target);

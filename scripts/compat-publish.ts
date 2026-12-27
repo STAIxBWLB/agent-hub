@@ -218,7 +218,7 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
     if (!validIdentity(pr) || !Number.isSafeInteger(pr.number) || pr.number <= 0 || numbers.has(pr.number)
       || !["open", "closed", "merged"].includes(pr.state)) throw new CompatPublishInputError();
     const members = pr.ids ?? [pr.id];
-    if (pr.ids !== undefined && (!Array.isArray(pr.ids) || pr.ids.length < 2 || pr.ids.length > MAX_COMPAT_IDS || pr.ids[0] !== pr.id
+    if (pr.ids !== undefined && (!Array.isArray(pr.ids) || pr.ids[1] === undefined || pr.ids.length > MAX_COMPAT_IDS || pr.ids[0] !== pr.id
       || pr.ids.some((id: string, i: number) => typeof id !== "string" || !ID.test(id) || !Object.hasOwn(input.manifest, id) || i > 0 && pr.ids![i - 1]! >= id))
       || pr.branch !== compatBranch(members, pr.version)) throw new CompatPublishInputError();
     numbers.add(pr.number);
@@ -279,7 +279,7 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
   };
   const handled = new Set<string>();
   for (const members of groups.values()) {
-    if (members.length < 2) continue;
+    if (members[1] === undefined) continue;
     const ids = [...members].sort(), first = ready.get(ids[0]!)!, version = first.candidate.version, branch = compatBranch(ids, version);
     const current = input.existingPullRequests.find(pr => pr.state === "open" && pr.branch === branch);
     const peers = input.candidates.filter(c => c.version === version && input.upstreams?.[c.id] === input.upstreams?.[ids[0]!] && !ids.includes(c.id));
