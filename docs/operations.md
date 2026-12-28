@@ -1497,7 +1497,8 @@ A person at a terminal who runs `ahub init` on a new project with no flag that
 sets anything and no `--yes` is asked each setting in turn (#1065 T2): profile,
 the agents `ahub up` starts, design specs and their review mode, SDLC mode (with
 advise or enforce, the discovered required checks to confirm or edit),
-coordination, shared memory, research records, snapshots, the Pi peer, the machine autonomy
+coordination, shared memory, research records, snapshots, the Pi peer, the
+alean and arev guides, the machine autonomy
 preset, the release guard, and shadow history (asked in a folder with no Git
 work tree, and kept for an existing shadow repository, never in a Git
 repository). Each question is one line, the label, the choices and the default in
@@ -1525,6 +1526,21 @@ installs or updates the Claude plugin and a project-neutral PreToolUse hook in e
 Claude configuration home in use (see "Machine autonomy and Claude homes"), and
 registers the acon console plugin (see "acon console plugin"). Keep `ahub console` open when a local worker
 may request an approval.
+
+To include CLI guidance in `AGENTS.md`, answer the alean and arev questions
+independently. Each shows whether the command is on this machine's PATH.
+Enter leaves both off. The default `templates/config.json` omits both keys
+so a project that skips the questions keeps the same files.
+
+On an existing project, preview with `ahub init --alean --arev --dry-run --json`
+and apply with `ahub init --alean --arev --yes`. Each flag sets its own shared
+key (`tools.alean.enabled` or `tools.arev.enabled`) and refreshes its own
+managed block. Use `--no-alean` or `--no-arev` to remove just that guide.
+Without flags, init follows the saved choices, with `config.local.json`
+overriding the shared file per tool. A missing command leaves the choice
+intact. Init reports the corresponding `asuite install` command and never
+installs a tool or registers an MCP server. Run `ahub doctor` to check for
+stale guidance, then `ahub init --dry-run` to preview a refresh.
 
 `.agenthub/config.json` can be committed and shared. The fields that choose
 what the hub runs, which files it sends as credentials, where task text goes,

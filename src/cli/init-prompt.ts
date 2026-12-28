@@ -52,7 +52,7 @@ interface InitQuestion {
 
 /**
  * The defaults the brackets show, read from where the writer gets them so a change there cannot leave the prompt showing a wrong one while Enter writes the real one: the shipped
- * `templates/config.json` for the keys it carries (memory, snapshots, each adapter switch, specs), the loader's own `DEFAULT_CONFIG` for coordination, and the specs config defaults. A key neither
+ * `templates/config.json` for the keys it carries (memory, snapshots, each adapter switch, specs), the loader's own `DEFAULT_CONFIG` for coordination and tool guides, and the specs config defaults. A key neither
  * source has throws, naming the key, so a new row without a known default is a loud failure in `test/init-prompt.test.ts` and not a guess.
  */
 const TEMPLATE = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "templates", "config.json"), "utf8")) as Record<string, unknown>;
@@ -65,6 +65,7 @@ export function shownDefault(id: string): string {
   const fromTemplate = row.file === "config.json" ? at(TEMPLATE, path) : undefined;
   const value = fromTemplate !== undefined ? fromTemplate
     : id === "coordination" ? DEFAULT_CONFIG.coordination
+    : path[0] === "tools" ? at(DEFAULT_CONFIG, path)
     : id === "specs.enabled" ? DEFAULT_SPECS_CONFIG.enabled
     : id === "specs.review" ? DEFAULT_SPECS_CONFIG.review
     : id === "sdlc.required_checks" ? "none"
@@ -97,10 +98,11 @@ interface InitQuestionContext {
   shadowAvailable?: boolean;
   /** The peers whose agent CLI is on this machine, offered first in the role questions (#1408). */
   installedPeers?: readonly string[];
+  installedTools?: readonly string[];
 }
 
 /**
- * The questions, in the order of the spec's table: profile, agents, specs, spec review, SDLC, coordination, memory, snapshots, each adapter's enable switch, machine autonomy, release
+ * The questions, in the order of the spec's table: profile, agents, specs, spec review, SDLC, coordination, memory, snapshots, each adapter's enable switch, tool guides, machine autonomy, release
  * guard and shadow history. A settings row is asked only while `INIT_SETTINGS` has it, and a row the table gains is caught by the test that compares the two.
  */
 // used-by: test/init-prompt.test.ts
@@ -131,7 +133,8 @@ export function initQuestions(context: InitQuestionContext = {}): InitQuestion[]
       },
     };
   };
-  const switches = INIT_SETTINGS.filter(row => row.id.endsWith(".enabled") && !["specs.enabled", "memory.enabled", "research.enabled", "snapshots.enabled"].includes(row.id));
+  const switches = INIT_SETTINGS.filter(row => row.id.endsWith(".enabled") && row.path[0] !== "tools" && !["specs.enabled", "memory.enabled", "research.enabled", "snapshots.enabled"].includes(row.id));
+  const tools = INIT_SETTINGS.filter(row => row.path[0] === "tools");
   const all: InitQuestion[] = [
     profile,
     agents,
@@ -147,6 +150,11 @@ export function initQuestions(context: InitQuestionContext = {}): InitQuestion[]
     onOff("research.enabled", "Research records", context.machineResearch === true ? "on" : "off"),
     onOff("snapshots.enabled", "Per-turn snapshots", shownDefault("snapshots.enabled") as "on" | "off"),
     ...switches.map(row => onOff(row.id, row.describe.charAt(0).toUpperCase() + row.describe.slice(1), shownDefault(row.id) as "on" | "off")),
+    ...tools.map(row => {
+      const [, tool] = row.path;
+      const installed = tool && context.installedTools?.includes(tool);
+      return onOff(row.id, `${row.describe} (${installed ? "found" : "not found"})`, shownDefault(row.id) as "on" | "off");
+    }),
     oneOf("autonomy", "Machine autonomy preset", AUTONOMY_CHOICES, "inherit"),
     onOff("release-guard", "Release guard (AGENTS.md block and pre-push hook)", "off"),
     ...(context.shadowAvailable ? [onOff("shadow", "Shadow history (a folder with no Git work tree)", "off")] : []),

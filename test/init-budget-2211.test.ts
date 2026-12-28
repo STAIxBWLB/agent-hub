@@ -76,6 +76,25 @@ test("refresh replaces only the old managed ranges and preserves non-ASCII bytes
   expect(read(file)).toBe(surround(render()));
 });
 
+test("#2540 each optional guide has a UTF-8 budget including markers and the combined project fits with the release guard", () => {
+  const dir = project(), file = join(dir, "AGENTS.md");
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  const prefix = "가".repeat(1800);
+  writeFileSync(file, prefix);
+  init(dir, undefined, false, true);
+  let previous = read(file);
+  for (const [tool, limit] of [["alean", 768], ["arev", 512]] as const) {
+    init(dir, undefined, false, false, parseInitSettings([`--${tool}`]).request);
+    const next = read(file);
+    expect(next).toContain(template(`${tool}.block.md`).trim());
+    expect(size(next) - size(previous)).toBeLessThanOrEqual(limit);
+    previous = next;
+  }
+  expect(previous).toContain("AGENT_HUB_RELEASE_GUARD:BEGIN");
+  expect(previous).toContain("AGENT_HUB_SPECS:BEGIN");
+  expect(size(previous)).toBeLessThanOrEqual(12800);
+});
+
 test("the six shipped variants retain the role, profile, override, specs and guard contracts", () => {
   const research = JSON.parse(template("profiles/research.json")).agents;
   const normal = render();
