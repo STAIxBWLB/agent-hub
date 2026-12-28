@@ -10,6 +10,7 @@ import { Peer } from "./helpers/guidance-probe-tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { authorizationMac, ReceiptChallenges, illFormed, loadScopeKey, receiptBinding, requestSha, scopeDigest, stateSha256 } from "../src/hub/private-receipts.ts";
 import { RECEIPT_REQUEST_LIMIT, RECEIPT_TOO_LARGE } from "../src/hub/private-receipts.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
 import { runReceipt, submitReceipt } from "../src/cli/receipt-command.ts";
 import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "../src/hub/control/receipt-messages.ts";
 import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
@@ -424,4 +425,41 @@ test("an oversized request gets its own message, names the limit, echoes nothing
     expect(message).toContain(String(RECEIPT_REQUEST_LIMIT)); expect(message).not.toContain("SECRETTITLE"); expect(message).not.toContain("가");
   }
   expect(sent).toEqual([]);
+});
+
+test("the byte limit is exact: a request of 65,536 bytes reaches the confirmation and one byte more is refused first, across scripts and astral characters", async () => {
+  const sent: string[] = [], connect = async () => { sent.push("connect"); return { features: ["private_receipts"], request: async () => ({ ok: false }), close() {} } as never; };
+  const dir = mkdtempSync(join(tmpdir(), "ahub-cli-edge-")); writeFileSync(join(dir, "receipt-scope.key"), KEY, { mode: 0o600 }); clean.push(() => rmSync(dir, { recursive: true, force: true }));
+  const asked = (input: string) => runReceipt("receipt-propose", "console", dir, connect, refusal, () => false, { read: async () => input, redirected: true }).then(() => "", e => (e as Error).message);
+  for (const detail of ["가".repeat(8000), "a".repeat(8000), "😀".repeat(4000), "é日😀".repeat(2600)]) {
+    const base = JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail });
+    const exact = base + " ".repeat(RECEIPT_REQUEST_LIMIT - Buffer.byteLength(base));
+    expect(Buffer.byteLength(exact)).toBe(RECEIPT_REQUEST_LIMIT);
+    expect(await asked(exact)).toContain("Not confirmed");                       // past the byte check and the exact-keys check
+    expect(await asked(exact + " ")).toBe(RECEIPT_TOO_LARGE);
+  }
+  expect(sent).toEqual([]);
+});
+
+test("the control transport carries an 8000 character request and a near-cap escaped request byte for byte", async () => {
+  const seen: string[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    fetch(request, owner) { return owner.upgrade(request) ? undefined : new Response("no"); },
+    websocket: { message(ws, data) {
+      const message = JSON.parse(String(data));
+      if (message.t === "hello") return void ws.send(JSON.stringify({ rid: message.rid, t: "welcome", projectId: "p", instanceId: "i", cwd: root, protocol: message.v, features: ["private_receipts"] }));
+      seen.push(message.request); ws.send(JSON.stringify({ rid: message.rid, ok: true, t: message.t, echo: message.request }));
+    } } });
+  const root = mkdtempSync(join(tmpdir(), "ahub-receipt-wire-"));
+  writeFileSync(join(root, "control-token"), "t\n"); writeFileSync(join(root, "status.json"), JSON.stringify({ controlPort: server.port, cwd: root, projectId: "p", instanceId: "i" }));
+  clean.push(() => { server.stop(true); rmSync(root, { recursive: true, force: true }); });
+  const client = await ControlClient.connect(root, { role: "console", projectRoot: root }, 1000); clean.push(() => client.close());
+  const requests = [JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail: "가".repeat(8000) }),
+    JSON.stringify({ commitment: COMMIT, class: "implement", title: "\u0001".repeat(300), detail: "\u0001".repeat(8000) })];
+  expect(Buffer.byteLength(requests[1]!)).toBeGreaterThan(48000); expect(Buffer.byteLength(requests[1]!)).toBeLessThanOrEqual(RECEIPT_REQUEST_LIMIT);
+  for (const request of requests) {
+    const reply = await client.request({ t: "receipt_propose", request, challenge: "x", mac: "0".repeat(64) });
+    expect(reply.echo).toBe(request);
+  }
+  expect(seen).toEqual(requests);
 });
