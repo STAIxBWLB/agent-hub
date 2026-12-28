@@ -30,6 +30,7 @@ import { createDaemonUsageRotation } from "./daemon-usage-rotation.ts";
 import { createDaemonUsageRuntime } from "./daemon-usage-runtime.ts";
 import { createDaemonAuditRuntime } from "./daemon-audit-runtime.ts";
 import { createDaemonDriftRuntime } from "./daemon-drift-runtime.ts";
+import { agentOwnership } from "./agent-drift.ts";
 import { createDaemonScheduleRuntime } from "./daemon-schedule-runtime.ts";
 import { createFrontendProxyState, createStartupSessionHello, openStartupJournal, restoreDaemonStartup, restoreStartupHolds, startupAdmission, startupCapabilities, startupLimits } from "./daemon-startup.ts";
 import { bindDaemonExternalStartup, bindDaemonPeerConfig, bindStartupPeerSettings, loadDaemonStartupConfig, startupConfigSources } from "./daemon-startup-config.ts";
@@ -2015,7 +2016,10 @@ export async function startDaemon(opts: DaemonOptions) {
   // #1973: verdicts live in memory, keyed by route. The check at offer time starts a probe on a miss and writes nothing; the next release pass offers a held task again from its stall.
   const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: PI_ROUTE_SUCCESS_MS, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
   const routeAdmissionRegistry = createAdapterRouteAdmissionRegistry();
+  // #2646: bound to the drift runtime once it exists; until then the same local answer.
+  let holdUntouchedDriftNotices: () => boolean = () => !!opts.agentDrift && agentOwnership(opts.cwd) === "other";
   const tasks: Tasks = new Tasks({
+    holdUntouchedDriftNotices: () => holdUntouchedDriftNotices(),
     reviewSessionAttested: peer => {
       const adapter = bus.peers.get(peer), session = adapter?.nativeSession;
       return !!claudeLaunchProof.owner(peer)?.attached && probeSessionGeneration(adapter?.sessionGeneration)
@@ -3478,6 +3482,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get tasks() { return tasks; },
     get writeStatus() { return writeStatus; },
   });
+  holdUntouchedDriftNotices = driftRuntime.holdUntouchedDriftNotices;
   const { paneTick, sweepAcceptedChannelDeliveries, sweepAgentDrift, resweepAgentDrift, offerAgentDrift, paneWatch, stopMergeReadbackSchedule } = driftRuntime;
   const intervals = [
     setInterval(() => { void paneTick().catch(() => log("orca pane check failed; the item keeps its state")); }, opts.orcaPaneEveryMs ?? 30_000),
@@ -3488,6 +3493,7 @@ export async function startDaemon(opts: DaemonOptions) {
     setInterval(() => { void sweepAgentDrift(); }, opts.agentDriftEveryMs ?? 86_400_000),
     setInterval(() => {
       void refreshRunner().catch(() => {});
+      void driftRuntime.earlyWithdrawal().catch(() => { /* the next tick tries again */ });
       try { tasks.flushPlannerNotices(); } catch { /* the board remains authoritative if notice delivery fails */ }
       if (driftRuntime.agentDriftOwed && !stopping && !recoveryActive()) void sweepAgentDrift();
       if (driftRuntime.agentDrift.length && !stopping && !recoveryActive()) try { offerAgentDrift(); } catch { /* the next tick tries again */ }
