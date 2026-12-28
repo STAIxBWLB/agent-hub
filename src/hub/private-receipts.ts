@@ -8,9 +8,9 @@ import { join } from "node:path";
 import type { Database } from "./db-schema.ts";
 
 export const RECEIPT_VERSION = 1;
-export const SCOPE_KEY_FILE = "receipt-scope.key";
+const SCOPE_KEY_FILE = "receipt-scope.key";
 export const RECEIPT_REQUEST_LIMIT = 16 * 1024;
-export const CHALLENGE_TTL_MS = 60_000;
+const CHALLENGE_TTL_MS = 60_000;
 export type ReceiptOperation = "receipt-propose" | "receipt-show";
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -67,7 +67,7 @@ export function parseExact(bytes: string, keys: readonly string[]): Record<strin
   return own.length === keys.length && keys.every(key => own.includes(key)) ? value as Record<string, unknown> : undefined;
 }
 
-export type ReceiptRow = { v: number; createdMs: number | null; binding: string | null };
+type ReceiptRow = { v: number; createdMs: number | null; binding: string | null };
 
 export class ReceiptStore {
   constructor(private readonly db: Database) {}
