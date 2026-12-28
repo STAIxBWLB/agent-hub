@@ -216,3 +216,43 @@ test("#2466 review an organization prompt alone permits a control but never a PR
   expect(plan("organization-prompt")).toEqual([expect.objectContaining({ kind: "update-drift", cause: "proof-failed", control: "candidate-only" })]);
   expect(plan("cleanup")).toEqual([expect.objectContaining({ kind: "update-drift", cause: "malformed-artifact" })]);
 });
+
+function awaitingSource(id = "qwen") {
+  const f = fixture(id);
+  f.input.upstreams = { [id]: "npm:@vendor/example" };
+  f.entry.legs = [...f.entry.legs, { id: "source-review", category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true }];
+  f.summary.legs.push({ id: "source-review", requiredForAdmission: true, status: "not-run", cause: "source-review-required", reason: "UNTRUSTED", nextStep: "UNTRUSTED" });
+  f.summary.outcome = "not-run";
+  return f;
+}
+
+test("#2473 only source review pending plans a draft and preserves the unrun leg", () => {
+  const f = awaitingSource();
+  const result = planCompatPublish(f.input);
+  expect(result.actions).toMatchObject([{ kind: "create-pr", draft: true, receipt: { outcome: "not-run" } }]);
+  expect(JSON.stringify(result)).not.toContain("UNTRUSTED");
+  f.input.existingPullRequests = [f.pr(3, f.summary.version)];
+  expect(planCompatPublish(f.input).actions).toMatchObject([{ kind: "update-pr", number: 3, draft: true }]);
+});
+
+test("#2473 neither a non-source gap nor an excluded id becomes a draft", () => {
+  for (const id of ["codex-review", "agy"]) expect(planCompatPublish(awaitingSource(id).input).actions).toMatchObject([{ kind: "update-drift" }]);
+  for (const status of ["fail", "not-run"]) {
+    const f = awaitingSource();
+    Object.assign(f.summary.legs[0]!, { status, cause: status === "fail" ? "proof-failed" : "producer-not-committed" });
+    f.summary.outcome = status;
+    expect(planCompatPublish(f.input).actions).toMatchObject([{ kind: "update-drift" }]);
+  }
+  const forged = awaitingSource();
+  Object.assign(forged.summary.legs.at(-1)!, { status: "pass", cause: "ok" });
+  forged.summary.outcome = "pass";
+  expect(planCompatPublish(forged.input).actions).toMatchObject([{ kind: "update-drift", cause: "malformed-artifact" }]);
+});
+
+test("#2473 a mixed release uses one draft for ready and pending members", () => {
+  const f = awaitingSource(), g = fixture("qwen-capabilities");
+  const input = { ...f.input, manifest: { ...f.input.manifest, ...g.input.manifest },
+    candidates: [...f.input.candidates, ...g.input.candidates], artifacts: [f.summary, g.summary],
+    upstreams: { qwen: "npm:@vendor/example", "qwen-capabilities": "npm:@vendor/example" } };
+  expect(planCompatPublish(input).actions).toMatchObject([{ kind: "create-group-pr", draft: true, ids: ["qwen", "qwen-capabilities"] }]);
+});
