@@ -7,6 +7,7 @@ import { nativeHookLaunchMessage, nativeFactsMessage, instructionExecuteMessage,
 import { requestCancelMessage, permissionFailureProbeMessage, permissionRequestMessage, permissionDefaultMessage, permissionMessage, executionBudgetMessage, recoveryRestoreMessage, recoveryAuthorityMessage, recoveryMessage } from "./recovery-messages.ts";
 import { boardRevision, conductorOperational, goalLink, guidanceMessage, guidanceProbeMessage, lineageMessage, reviewBlob, reviewCommentWrite, reviewCommentsRead, taskCatalogRole, taskHandoff, taskHandoffByKey, taskHandoffEvent, taskHandoffStates, taskMessage } from "./board-messages.ts";
 import { piReceiptsMessage } from "./pi-receipts.ts";
+import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "./receipt-messages.ts";
 import { sdlcMessage } from "./sdlc-messages.ts";
 import { specsStampMessage } from "./specs-stamp-messages.ts";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
@@ -85,6 +86,9 @@ const handlers = Object.freeze({
   start: startMessage,
   pi_receipts: piReceiptsMessage,
   task: taskMessage,
+  receipt_challenge: receiptChallengeMessage,
+  receipt_propose: receiptProposeMessage,
+  receipt_show: receiptShowMessage,
   pause: resumeMessage,
   resume: resumeMessage,
   goal_link: goalLink,

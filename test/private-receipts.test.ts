@@ -1,0 +1,176 @@
+import { afterEach, expect, test } from "bun:test";
+import { chmodSync, linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { Board } from "../src/hub/board.ts";
+import { Bus } from "../src/hub/bus.ts";
+import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
+import { BasePeer } from "../src/hub/peers.ts";
+import { loadRouting } from "../src/hub/routing.ts";
+import { authorizationMac, ReceiptChallenges, illFormed, loadScopeKey, receiptBinding, requestSha, scopeDigest, stateSha256 } from "../src/hub/private-receipts.ts";
+import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "../src/hub/control/receipt-messages.ts";
+import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
+
+const clean: (() => void)[] = [];
+afterEach(() => { for (const close of clean.splice(0).reverse()) close(); });
+class Peer extends BasePeer { async start() { this.setState("idle"); } async stop() { this.setState("offline"); } async deliver() {} }
+const KEY = "ab".repeat(32), COMMIT = "cd".repeat(32), COMMIT2 = "ef".repeat(32);
+
+async function rig(options: { key?: string | null; label?: string; screen?: boolean; patterns?: string[] } = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-receipts-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
+  clean.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
+  for (const id of ["claude", "codex"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
+  const keyPath = join(cwd, "receipt-scope.key");
+  if (options.key !== null) { writeFileSync(keyPath, options.key ?? KEY, { mode: 0o600 }); chmodSync(keyPath, 0o600); }
+  const control = { calls: 0, label: options.label ?? "clear", notices: [] as string[] };
+  const deps: TasksDeps = { cwd, project: "receipts", repository: "fixture/receipts", board, bus, roles: { claude: ["planner"], codex: ["implementer"] }, notify: text => { control.notices.push(text); },
+    routing: () => { const base = loadRouting(cwd); return { ...base, signals: { ...base.signals, pii_screen: options.screen === false ? "off" as const : "local" as const, pii_patterns: options.patterns ?? [] } }; },
+    piiScreen: async () => { control.calls++; return { label: control.label, ms: 0 } as never; } };
+  const tasks = new Tasks(deps);
+  const scope = { opts: { stateDir: cwd }, tasks, board, config: { profile: "dev" }, stopping: false, recoveryActive: () => false, taskOpsInFlight: 0, startupSpecPending: () => false, firstSpecProbe: undefined } as unknown as DaemonScope;
+  const c = { role: "console", closed: false } as Record<string, unknown>;
+  const sock = { data: c, readyState: WebSocket.OPEN } as never;
+  const send = (handler: (s: DaemonScope, m: ControlMessage) => void, msg: Record<string, unknown>, conn: Record<string, unknown> = c): Promise<Record<string, unknown>> =>
+    new Promise(resolve => handler(scope, { sock: conn === c ? sock : { data: conn, readyState: WebSocket.OPEN } as never, c: conn as never, msg, reply: resolve }));
+  const call = async (op: "receipt-propose" | "receipt-show", request: unknown, opts: { key?: string; conn?: Record<string, unknown>; bytes?: string } = {}) => {
+    const conn = opts.conn ?? c, bytes = opts.bytes ?? JSON.stringify(request);
+    const issued = await send(receiptChallengeMessage, { op }, conn);
+    if (!issued.ok) return issued;
+    const mac = authorizationMac(opts.key ?? KEY, op, issued.challenge as string, requestSha(bytes));
+    return send(op === "receipt-propose" ? receiptProposeMessage : receiptShowMessage, { request: bytes, challenge: issued.challenge, mac }, conn);
+  };
+  const propose = (commitment = COMMIT, title = "Synthetic title", detail = "synthetic detail") => call("receipt-propose", { commitment, class: "implement", title, detail });
+  return { cwd, board, tasks, scope, control, c, call, propose, send, keyPath };
+}
+
+test("interop vector: state hash and binding match the issue contract", () => {
+  const state = stateSha256("합성 \"점검\" 📋", "first\nsecond  line");
+  expect(state).toBe("477c6691cf175a1c0bb0455df16c4076710f8b3a7cbe9e9350dbaddb214b7e61");
+  expect(receiptBinding("0".repeat(64), "1".repeat(64), 1800000000000, state, "test")).toBe("de0f8658a56a574f7687efe0e2a33b58f0c26c89bf8c95d54b5b110c6854757c");
+});
+
+test("each input changes the binding and lone surrogates are refused", () => {
+  const s = stateSha256("t", "d"), base = receiptBinding(KEY, COMMIT, 1, s, "implement");
+  for (const other of [receiptBinding(KEY, COMMIT, 1, s, "test"), receiptBinding(KEY, COMMIT, 2, s, "implement"), receiptBinding(KEY, COMMIT2, 1, s, "implement"), receiptBinding("1".repeat(64), COMMIT, 1, s, "implement"), receiptBinding(KEY, COMMIT, 1, stateSha256("t", "e"), "implement")]) expect(other).not.toBe(base);
+  expect(illFormed("a\ud800b")).toBe(true); expect(illFormed("\ude00")).toBe(true); expect(illFormed("📋")).toBe(false);
+});
+
+test("scope key file checks: absent, wrong mode, symlink, extra link, wrong length and uppercase all read as unavailable", async () => {
+  const f = await rig({ key: null });
+  expect(loadScopeKey(f.cwd)).toBeUndefined();
+  writeFileSync(f.keyPath, KEY, { mode: 0o600 }); expect(loadScopeKey(f.cwd)).toBe(KEY);
+  chmodSync(f.keyPath, 0o644); expect(loadScopeKey(f.cwd)).toBeUndefined(); chmodSync(f.keyPath, 0o600);
+  linkSync(f.keyPath, join(f.cwd, "second")); expect(loadScopeKey(f.cwd)).toBeUndefined(); rmSync(join(f.cwd, "second"));
+  writeFileSync(f.keyPath, KEY + "\n", { mode: 0o600 }); expect(loadScopeKey(f.cwd)).toBeUndefined();
+  writeFileSync(f.keyPath, KEY.toUpperCase(), { mode: 0o600 }); expect(loadScopeKey(f.cwd)).toBeUndefined();
+  rmSync(f.keyPath); writeFileSync(join(f.cwd, "real"), KEY, { mode: 0o600 }); symlinkSync(join(f.cwd, "real"), f.keyPath); expect(loadScopeKey(f.cwd)).toBeUndefined();
+});
+
+test("a clear explicit proposal creates one task and a receipt that the lookup repeats", async () => {
+  const f = await rig();
+  const made = await f.propose();
+  expect(made.ok).toBe(true); expect(made.status).toBe("receipt");
+  const receipt = made.receipt as { v: number; commitment: string; createdMs: number; binding: string };
+  const task = f.board.get(made.task as number)!;
+  expect(receipt.binding).toBe(receiptBinding(KEY, COMMIT, receipt.createdMs, stateSha256(task.title, task.detail), "implement"));
+  expect(f.board.list()).toHaveLength(1);
+  const shown = await f.call("receipt-show", { commitment: COMMIT });
+  expect(shown).toMatchObject({ ok: true, status: "receipt", receipt });
+  expect(await f.call("receipt-show", { commitment: COMMIT2 })).toMatchObject({ ok: true, status: "not_found" });
+  expect(JSON.stringify(task)).not.toContain(COMMIT);
+  expect(f.control.notices.join("\n")).not.toContain(COMMIT);
+  // editing nothing later changes the stored row
+  expect(f.board.receipts.get(scopeDigest(KEY), COMMIT)?.binding).toBe(receipt.binding);
+});
+
+test("a used commitment is refused before any screen call and creates no second task", async () => {
+  const f = await rig();
+  await f.propose(); const before = f.control.calls;
+  const again = await f.propose();
+  expect(again.ok).toBe(false); expect(f.control.calls).toBe(before); expect(f.board.list()).toHaveLength(1);
+});
+
+test("two concurrent requests with one commitment leave one task and one winner", async () => {
+  const f = await rig();
+  const body = (title: string) => ({ commitment: COMMIT, class: "implement", title, detail: "d" });
+  const [a, b] = await Promise.all([f.call("receipt-propose", body("one"), { conn: { role: "console", closed: false } }), f.call("receipt-propose", body("two"), { conn: { role: "console", closed: false } })]);
+  expect([a.ok, b.ok].filter(Boolean)).toHaveLength(1); expect(f.board.list()).toHaveLength(1);
+});
+
+test("a screen verdict that is not clear creates the task with a spent row and no receipt", async () => {
+  const f = await rig({ label: "pii" });
+  const made = await f.propose();
+  expect(made).toMatchObject({ ok: true, status: "created_without_receipt" }); expect(f.board.list()).toHaveLength(1);
+  expect(await f.call("receipt-show", { commitment: COMMIT })).toMatchObject({ ok: true, status: "spent" });
+  const pattern = await rig({ patterns: ["SENTINEL_PATTERN"] });
+  expect(await pattern.propose(COMMIT, "SENTINEL_PATTERN here")).toMatchObject({ ok: true, status: "created_without_receipt" });
+});
+
+test("screen off, absent key and non-dev profile refuse with nothing written", async () => {
+  const off = await rig({ screen: false });
+  expect((await off.propose()).ok).toBe(false); expect(off.board.list()).toHaveLength(0);
+  const none = await rig({ key: null });
+  expect((await none.send(receiptChallengeMessage, { op: "receipt-propose" })).ok).toBe(false);
+  const custom = await rig(); (custom.scope.config as { profile: string }).profile = "research";
+  expect((await custom.propose()).ok).toBe(false); expect(custom.board.list()).toHaveLength(0); expect(custom.control.calls).toBe(0);
+});
+
+test("tools, peers, instructed callers, wrong mac, reused and changed requests are refused with nothing written", async () => {
+  const f = await rig();
+  for (const conn of [{ role: "tools", closed: false }, { role: "peer", closed: false }, { role: "console", instructed: {}, closed: false }]) {
+    const issued = await f.send(receiptChallengeMessage, { op: "receipt-propose" }, conn);
+    expect(issued.ok).toBe(false);
+    const direct = await f.send(receiptProposeMessage, { request: JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail: "d" }), challenge: "x", mac: "0".repeat(64) }, conn);
+    expect(direct.ok).toBe(false);
+  }
+  const request = { commitment: COMMIT, class: "implement", title: "t", detail: "d" }, bytes = JSON.stringify(request);
+  const issued = await f.send(receiptChallengeMessage, { op: "receipt-propose" });
+  const mac = authorizationMac(KEY, "receipt-propose", issued.challenge as string, requestSha(bytes));
+  // a changed body after the challenge
+  expect((await f.send(receiptProposeMessage, { request: bytes.replace('"t"', '"u"'), challenge: issued.challenge, mac })).ok).toBe(false);
+  // the same challenge is spent even by a failed use
+  expect((await f.send(receiptProposeMessage, { request: bytes, challenge: issued.challenge, mac })).ok).toBe(false);
+  // wrong key
+  expect((await f.call("receipt-propose", request, { key: "11".repeat(32) })).ok).toBe(false);
+  // wrong operation
+  const other = await f.send(receiptChallengeMessage, { op: "receipt-show" });
+  expect((await f.send(receiptProposeMessage, { request: bytes, challenge: other.challenge, mac: authorizationMac(KEY, "receipt-show", other.challenge as string, requestSha(bytes)) })).ok).toBe(false);
+  expect(f.board.list()).toHaveLength(0);
+  expect((await f.call("receipt-propose", { ...request, owner: "codex" })).ok).toBe(false);
+  expect((await f.call("receipt-propose", { ...request, class: "nope" })).ok).toBe(false);
+  expect((await f.call("receipt-propose", { ...request, title: "a\ud800" }, { bytes: '{"commitment":"' + COMMIT + '","class":"implement","title":"a\\ud800","detail":"d"}' })).ok).toBe(false);
+  expect(f.board.list()).toHaveLength(0);
+});
+
+test("an expired challenge is refused", () => {
+  let now = 0; const challenges = new ReceiptChallenges(() => now), conn = {};
+  const challenge = challenges.issue(conn, "receipt-show"), mac = authorizationMac(KEY, "receipt-show", challenge, requestSha("{}"));
+  now = 61_000;
+  expect(challenges.verify(conn, "receipt-show", KEY, "{}", challenge, mac)).toBe(false);
+});
+
+test("a hook failure rolls the task back and a fault after the commit asks for a lookup that finds the row", async () => {
+  const f = await rig();
+  const real = f.board.receipts.insert.bind(f.board.receipts);
+  f.board.receipts.insert = () => { throw new Error("injected"); };
+  expect((await f.propose()).ok).toBe(false); expect(f.board.list()).toHaveLength(0); expect(f.control.notices).toEqual([]);
+  f.board.receipts.insert = real;
+  const link = (f.tasks as unknown as { linkOnWrite: (t: unknown) => unknown });
+  const original = link.linkOnWrite.bind(f.tasks);
+  link.linkOnWrite = () => { throw new Error("injected after commit"); };
+  const lost = await f.propose();
+  expect(lost.ok).toBe(false); expect(String(lost.error)).toContain("receipt-show");
+  link.linkOnWrite = original;
+  expect(f.board.list()).toHaveLength(1);
+  expect(await f.call("receipt-show", { commitment: COMMIT })).toMatchObject({ ok: true, status: "receipt" });
+});
+
+test("a replaced key is a new scope and the lookup says so", async () => {
+  const f = await rig();
+  await f.propose();
+  const next = "12".repeat(32); writeFileSync(f.keyPath, next, { mode: 0o600 });
+  const shown = await f.call("receipt-show", { commitment: COMMIT }, { key: next });
+  expect(shown).toMatchObject({ ok: true, status: "not_found" }); expect(String(shown.note)).toContain("another scope");
+  rmSync(f.keyPath);
+  expect((await f.call("receipt-show", { commitment: COMMIT })).ok).toBe(false);
+});

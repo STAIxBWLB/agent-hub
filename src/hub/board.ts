@@ -45,6 +45,7 @@ import { BoardRoadmap } from "./board-roadmap.ts";
 import { BoardTaskUpdate } from "./board-task-update.ts";
 import { BoardStatus } from "./board-status.ts";
 import { taskPathsDigest } from "./task-paths-digest.ts";
+import { ReceiptStore } from "./private-receipts.ts";
 
 export { ALL_PLAN_KEYS, CLASSES, PLAN_KEYS, type TaskClass } from "./task-classes.ts";
 export type { SpecAck, SpecRef, SpecTaskReport } from "./specs-task.ts";
@@ -68,6 +69,8 @@ export class Board {
   private readonly taskUpdate: BoardTaskUpdate;
   private readonly status: BoardStatus;
   private readonly db: Database;
+  /** #1824: private creation receipts, written inside a task's insert transaction. */
+  readonly receipts: ReceiptStore;
 
   private readonly specLedger: SpecTelemetryStore;
 
@@ -419,6 +422,7 @@ export class Board {
   constructor(path: string) {
     this.db = openHubDatabase(path, { create: true });
     this.specLedger = new SpecTelemetryStore(this.db);
+    this.receipts = new ReceiptStore(this.db);
     this.db.run("PRAGMA journal_mode = WAL");
     initializeBoardSchema(this.db);
     this.store = { db: this.db, atomic: <T,>(write: () => T) => this.atomic(write), taskWrite: <T extends { changes: number },>(write: () => T) => this.taskWrite(write), statusRevision: () => this.statusRevision(), batching: () => this.pendingChanges !== undefined, changed: (task, entry, previous) => this.changed(task, entry, previous) };
