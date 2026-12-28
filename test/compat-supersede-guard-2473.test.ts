@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { carrierChecks } from "../scripts/compat-publish-checks.ts";
+import { carrierChecks, firstUnmetCarrier } from "../scripts/compat-publish-checks.ts";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
 import { GithubApiError, publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
@@ -380,7 +380,7 @@ test("#2473 a carrier digest changed at the same head during the jobs read preve
   } finally { w.cleanup(); }
 });
 
-for (const outcome of ["checked", "unchecked", "changed before close"]) test("#2473 redundant newer PR: second carrier " + outcome, async () => {
+for (const outcome of ["checked", "first failed ownership", "unchecked", "changed before close"]) test("#2473 redundant newer PR: second carrier " + outcome, async () => {
   const { w, ids, newer, group } = await carrierWorld();
   try {
     // A partial publication left two newer PRs open for the same member.
@@ -389,16 +389,18 @@ for (const outcome of ["checked", "unchecked", "changed before close"]) test("#2
     await publish(w, "101.0.0", ["qwen-capabilities"]);
     first.state = "open";
     const second = w.api.pulls.at(-1)!;
-    w.api.runs = w.api.runs.filter(run => run.head_sha !== first.head.sha && (outcome !== "unchecked" || run.head_sha !== second.head.sha));
+    if (outcome === "first failed ownership") tamper(w, first.head.ref, files => ({ ...files, "extra.txt": "changed" }));
+    else w.api.runs = w.api.runs.filter(run => run.head_sha !== first.head.sha && (outcome !== "unchecked" || run.head_sha !== second.head.sha));
     let fired = false;
     if (outcome === "changed before close") w.api.beforeWrite = () => {
       if (w.api.calls.at(-1)?.route.endsWith("/dispatches")) { fired = true; second.state = "closed"; }
     };
     const result = await publish(w, "99.0.0", ids);
     expect(fired).toBe(outcome === "changed before close");
-    expect(w.open().includes(group)).toBe(outcome !== "checked");
-    expect(w.api.comments).toHaveLength(outcome === "checked" ? 1 : 0);
-    if (outcome === "unchecked") expect([newer, second.head.ref]).toContain(result.kept?.[0]?.replacement);
+    const closes = outcome === "checked" || outcome === "first failed ownership";
+    expect(w.open().includes(group)).toBe(!closes);
+    expect(w.api.comments).toHaveLength(closes ? 1 : 0);
+    if (outcome === "unchecked") expect([newer, second.head.ref]).toContain(result.kept![0]!.replacement);
     if (outcome === "changed before close") expect(result.kept?.[0]?.replacement).toBe(second.head.ref);
   } finally { w.cleanup(); }
 });
@@ -434,6 +436,7 @@ for (const mode of ["validate", "dry", "apply"]) test("#2473 " + mode + " names 
     const notes = publicationNotes(result);
     expect(notes).toContain("PR #" + blocker.number);
     expect(notes).toContain(members.join("+"));
+    expect(notes).toContain(IDS.join("+"));
     expect(notes).not.toContain("compat/qwen-99.0.0");
     expect(w.api.comments).toHaveLength(0);
     expect(w.open()).toContain(groupBranch);
@@ -453,4 +456,18 @@ test("#2473 validation and dry run report the same kept PR for an unchecked carr
     expect(validation.kept).toEqual(dry.kept);
     expect(w.api.writes).toHaveLength(count);
   } finally { w.cleanup(); }
+});
+
+test("#2473 a fatal error while checking one carrier cannot be hidden by another carrier", async () => {
+  const moved = new Error("main-moved");
+  const choices = [{ number: 1, branch: "one" }, { number: 2, branch: "two" }];
+  const checked: number[] = [];
+  const { unchanged, carrierOwned } = carrierChecks({
+    read: async number => ({ head: { ref: choices[number - 1]!.branch, sha: "head" }, number }),
+    parse: raw => ({ state: "open", branch: choices[Number(raw.number) - 1]!.branch, owner: { head: "head" }, number: Number(raw.number) }),
+    verify: async pull => { checked.push(pull.number); if (pull.number === 1) throw moved; },
+    fatal: error => error === moved,
+  });
+  await expect(firstUnmetCarrier([{ id: "qwen", choices }], () => "head", unchanged, async () => true, carrierOwned, new Map())).rejects.toBe(moved);
+  expect(checked).toEqual([1]);
 });

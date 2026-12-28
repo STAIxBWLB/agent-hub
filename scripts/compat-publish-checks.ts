@@ -1,4 +1,4 @@
-import type { CompatPublishAction } from "./compat-publish.ts";
+import type { Carrier, CompatPublishAction, CompatPublishPlan, HeldRelease, MemberCarriers } from "./compat-publish.ts";
 // #2473 E1: does a head carry a normal check run? Split from compat-publish-run.ts to keep that file inside its size budget.
 const obj = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
@@ -23,15 +23,32 @@ export async function hasNormalCheckRun(read: (route: string) => Promise<unknown
   } catch { return false; }
 }
 
-type Carried = { number: number; branch: string }[] | undefined;
-/** The first carrying PR (its branch) that is gone, moved, has no normal check run or fails the publisher's ownership verification; undefined when every carrier is bound. */
-export async function firstUnmetCarrier(carriedBy: Carried, headOf: (number: number) => string | undefined, unchanged: (number: number, branch: string, head: string) => Promise<boolean>, checked: (head: string) => Promise<boolean>, owned: (number: number, branch: string, head: string) => Promise<boolean> = async () => true): Promise<string | undefined> {
-  // Cheap reads first; the tree, source and receipt verification runs last, on the live pull request.
-  for (const c of carriedBy ?? []) { const head = headOf(c.number); if (!head || !await unchanged(c.number, c.branch, head) || !await checked(head) || !await owned(c.number, c.branch, head)) return c.branch; }
+/** Select one verified PR per omitted member. Pin only its identity for the rest of this run.
+ * Repeat the live reads at every use, including right before the supersede note. */
+export async function firstUnmetCarrier(carriedBy: MemberCarriers[] | undefined, headOf: (number: number) => string | undefined,
+  unchanged: (number: number, branch: string, head: string) => Promise<boolean>, checked: (head: string) => Promise<boolean>,
+  owned: (number: number, branch: string, head: string) => Promise<boolean>, selected: Map<MemberCarriers, Carrier>): Promise<string | undefined> {
+  for (const member of carriedBy ?? []) {
+    const bound = selected.get(member);
+    let found = false;
+    for (const c of bound ? [bound] : member.choices) {
+      const head = headOf(c.number);
+      if (!head || !await unchanged(c.number, c.branch, head) || !await checked(head) || !await owned(c.number, c.branch, head)) continue;
+      selected.set(member, c);
+      found = true;
+      break;
+    }
+    if (!found) return (bound ?? member.choices[0]!).branch;
+  }
   return undefined;
 }
 
-type Kept = { number: number; replacement: string; reason: "replacement-changed" | "replacement-blocked" };
+export type ManualBlock = Carrier & { ids: string[] };
+type Kept = { number: number; replacement: string; reason: "replacement-changed" | "replacement-blocked"; blockedBy?: number; affectedIds?: string[] };
+export function blockedReplacement(number: number, branch: string, manual: ReadonlyMap<string, ManualBlock>): Kept {
+  const blocker = manual.get(branch);
+  return { number, replacement: blocker?.branch ?? branch, reason: "replacement-blocked", ...(blocker ? { blockedBy: blocker.number, affectedIds: blocker.ids } : {}) };
+}
 /**
  * The branches an apply would leave unwritten, decided before any ref is read: a newer prerequisite that is missing or itself withheld, or an unmet carrier
  * (the value names the carrier). Newer versions settle first, as apply orders its writes.
@@ -45,24 +62,42 @@ export async function withheldBranches(work: readonly { action: { branch: string
   return out;
 }
 
-/** A dry run keeps the same old PRs apply would keep, from the same calculation. */
-export async function dryRunKept(actions: readonly { kind: string; number?: number; carriedBy?: Carried; replacementBranch?: string; replacementBranches?: string[] }[], withheld: ReadonlyMap<string, string>, blocked: ReadonlySet<string>, unmet: (row: { carriedBy?: Carried }) => Promise<string | undefined>): Promise<Kept[]> {
+/** Both read-only modes report the same holds as apply without attempting a write. */
+export async function dryRunKept<T>(
+  actions: readonly { kind: string; number?: number; carriedBy?: T[]; replacementBranch?: string; replacementBranches?: string[] }[], withheld: ReadonlyMap<string, string>, blocked: ReadonlySet<string>, unmet: (row: { carriedBy?: T[] }) => Promise<string | undefined>,
+  manual: ReadonlyMap<string, ManualBlock> = new Map(), mode = "dry run"): Promise<Kept[]> {
   const rows: Kept[] = [];
   for (const action of actions) if (action.kind === "supersede-pr") {
-    const branches = action.replacementBranches ?? [action.replacementBranch!], blockedOne = branches.find(branch => blocked.has(branch)), held = branches.find(branch => withheld.has(branch)), why = blockedOne || held ? undefined : await unmet(action);
-    const row: Kept | undefined = blockedOne ? { number: action.number!, replacement: blockedOne, reason: "replacement-blocked" } : held ? { number: action.number!, replacement: withheld.get(held)!, reason: "replacement-changed" } : why ? { number: action.number!, replacement: why, reason: "replacement-changed" } : undefined;
-    if (row) { rows.push(row); console.error(`compat publisher: dry run: PR #${row.number} would stay open: ${row.replacement} is blocked, withheld or has no normal check run`); }
+    const branches = action.replacementBranches ?? [action.replacementBranch!];
+    const blockedOne = branches.find(branch => blocked.has(branch)), held = branches.find(branch => withheld.has(branch));
+    const why = blockedOne ? undefined : held ? withheld.get(held) : await unmet(action);
+    const row: Kept | undefined = blockedOne ? blockedReplacement(action.number!, blockedOne, manual)
+      : why ? { number: action.number!, replacement: why, reason: "replacement-changed" } : undefined;
+    if (row) {
+      rows.push(row);
+      console.error(`compat publisher: ${mode}: PR #${row.number} would stay open: ${row.replacement} is blocked, withheld or has no normal check run`);
+    }
   }
   return rows;
 }
 
 const publishes = (row: CompatPublishAction) => row.kind === "create-pr" || row.kind === "update-pr" || row.kind === "create-group-pr" || row.kind === "update-group-pr";
 /** #2473 E1: when one replacement of an old PR is blocked, its same-release replacements are not opened either: the old PR stays and one release never has two open PRs. */
-export function blockSiblings(actions: readonly CompatPublishAction[], blocked: Set<string>, work: { action: unknown }[]): void {
-  for (const action of actions) if (action.kind === "supersede-pr" && (action.replacementBranches ?? [action.replacementBranch]).some(branch => blocked.has(branch))) {
-    for (const branch of action.replacementBranches ?? [action.replacementBranch]) {
+export function blockSiblings(actions: readonly CompatPublishAction[], blocked: Set<string>, work: { action: unknown }[], manual: Map<string, ManualBlock>): void {
+  for (const action of actions) if (action.kind === "supersede-pr") {
+    const branches = action.replacementBranches ?? [action.replacementBranch];
+    if (!branches.some(branch => blocked.has(branch))) continue;
+    const cause = branches.map(branch => manual.get(branch)).find(row => row !== undefined);
+    for (const branch of branches) {
       const same = actions.find(row => publishes(row) && "branch" in row && row.branch === branch && row.version === action.version);
-      if (same) { blocked.add(branch); const at = work.findIndex(row => row.action === same); if (at >= 0) work.splice(at, 1); }
+      if (!same) continue;
+      if (cause && !blocked.has(branch)) {
+        const affected = "ids" in same ? same.ids : [same.id];
+        manual.set(branch, { ...cause, ids: [...new Set([...affected, ...cause.ids])] });
+      }
+      blocked.add(branch);
+      const at = work.findIndex(row => row.action === same);
+      if (at >= 0) work.splice(at, 1);
     }
   }
 }
@@ -92,4 +127,37 @@ export function carrierChecks<P extends LivePull>(io: { read: (number: number) =
       try { await io.verify(live); return true; } catch (error) { if (io.fatal(error)) throw error; return false; }
     },
   };
+}
+
+export interface CompatPublisherResult {
+  reviewBranches?: number[];
+  wrote?: boolean;
+  dryRun: boolean;
+  sourceBaseSha: string;
+  actions: CompatPublishPlan["actions"];
+  pullRequests: { number: number; head: string; id: string; version: string }[];
+  skipped?: { number: number; id: string; version: string; state: "merged" | "closed" }[];
+  blocked?: { number: number; id: string; ids?: string[]; version: string; heldBy?: { id: string; version: string }; refusal: "manual-head" }[];
+  /** The live plan wants a member set preparation did not bundle. */
+  refused?: { ids: string[]; version: string; refusal: "bundle-plan" }[];
+  /** Only the tracker can be written when the pull inventory is unknown. */
+  withheld?: "pull-inventory-unknown";
+  inventorySource?: "watch" | "live";
+  held?: HeldRelease[];
+  kept?: Kept[];
+}
+
+/** One line per withheld or refused write, for the tracker. A clean run returns the empty string, so its tracker body is unchanged. */
+export function publicationNotes(result: Pick<CompatPublisherResult, "withheld" | "inventorySource" | "blocked" | "refused" | "held" | "kept" | "reviewBranches">): string {
+  const lines = [
+    ...(result.reviewBranches ?? []).map(number => `Source review PR #${number} has a manual commit. The publisher left the branch unchanged.`),
+    ...(result.blocked ?? []).map(row => `Publication of ${row.ids?.join("+") ?? row.id} ${row.version} is blocked by the manually changed head of PR #${row.number}. Inspect that PR before retrying.`),
+    ...(result.withheld ? [`Pull-request writes were withheld because the ${result.inventorySource ? result.inventorySource + " " : ""}pull request inventory could not be read in full (pull-inventory-unknown); any rows below are the last available evidence, so check the pull inventory before rerunning.`] : []),
+    ...(result.refused ?? []).map(row => `Pull-request write refused for ${row.ids.join("+")} ${row.version} (${row.refusal}): the live state changed since preparation; the next run prepares it.`),
+    ...(result.held ?? []).map(row => `Old PR #${row.number} (${row.version}) kept open and no smaller same-release PR opened: ${row.members.join(", ")} has no replacement and no explicit cause in this run (candidate row absent).`),
+    ...(result.kept ?? []).map(row => row.blockedBy
+      ? `Old PR #${row.number} kept open, no note added (${row.reason}). PR #${row.blockedBy} on ${row.replacement} blocks ${row.affectedIds?.join("+")}.`
+      : `Old PR #${row.number} kept open, no note added (${row.reason}): replacement ${row.replacement} is blocked or no longer the PR this run published.`),
+  ];
+  return lines.length ? `\n${lines.join("\n")}\n` : "";
 }

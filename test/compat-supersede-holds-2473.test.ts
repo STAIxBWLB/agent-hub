@@ -1,12 +1,10 @@
-// ponytail: probe-derived tests keep the loose typing they were written with; ceiling: no type checking here, upgrade path: type the fake GitHub rows and drop this line.
-// @ts-nocheck
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
-import { GithubApiError, publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
+import { publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
 import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
@@ -60,7 +58,7 @@ async function publish(w:W,vs="99.0.0",ids=IDS,fail:string[]=[],missing:string[]
 async function legacy(w:W) {
   await publish(w,"98.0.0",["qwen"]);
   expect(w.open()).toEqual([oldBranch]);
-  expect(w.api.pulls[0].body).toContain("agent-compat-publisher:v1");
+  expect(w.api.pulls[0]!.body).toContain("agent-compat-publisher:v1");
 }
 function edit(w:W,ref:string) {
   const pr=w.api.pulls.find(p=>p.head.ref===ref && p.state==="open")!;
@@ -71,12 +69,12 @@ function edit(w:W,ref:string) {
 function check(w:W,ref:string,winners:string[]) {
   const p=w.api.pulls.filter(row=>row.state==="open" && row.head.ref===ref);
   expect(p.length).toBe(1);
-  const files=w.api.files(p[0].head.sha);
+  const files=w.api.files(p[0]!.head.sha);
   expect(files[manifestPath]).toBe(w.manifestText);
   expect(Object.keys(files).filter(k=>k.startsWith("docs/verification/")).sort()).toEqual(winners.map(id=>"docs/verification/2026-11-07-compat-"+id+"-99.0.0.md").sort());
   for (const id of [...IDS,"pi"]) {
     const versions=readCompatVerified(w.source,id);
-    expect(readCompatVerified(files[SOURCE],id)).toEqual(winners.includes(id)?[...versions,"99.0.0"]:versions);
+    expect(readCompatVerified(files[SOURCE]!,id)).toEqual(winners.includes(id)?[...versions,"99.0.0"]:versions);
   }
 }
 
@@ -86,16 +84,13 @@ function afterDispatch(w:W,ref:string,f:()=>void) {
   const send=w.api.request.bind(w.api);let called=0;
   w.api.request=async (m,r,v)=>{
     const answer=await send(m,r,v);
-    if(m==="POST" && r.endsWith("/dispatches") && v.ref===ref){called++;f()}
+    if(m==="POST" && r.endsWith("/dispatches") && (v as {ref: string}).ref===ref){called++;f()}
     return answer;
   };
   return ()=>expect(called).toBe(1);
 }
 const openRow=(w:W,ref:string)=>w.api.pulls.find(p=>p.head.ref===ref&&p.state==="open")!;
-const carries=(w:W,id:string)=>w.api.pulls.filter(p=>p.state==="open"&&readCompatVerified(w.api.files(p.head.sha)[SOURCE],id).some(v=>v===curr||v===next)).map(p=>p.head.ref);
-function log(w:W,msg:string,r:any) {
-void (msg, JSON.stringify({open:w.open(),comments:w.api.comments.map(n=>n.number),a:carries(w,a),b:carries(w,b),kept:r.kept,held:r.held,reported:r.pullRequests?.map(p=>p.id),tracker:w.api.issues.map(p=>p.body.match(/### [^\n]+/g))}));
-}
+const carries=(w:W,id:string)=>w.api.pulls.filter(p=>p.state==="open"&&readCompatVerified(w.api.files(p.head.sha)[SOURCE]!,id).some(v=>v===curr||v===next)).map(p=>p.head.ref);
 for(const state of ["ok","closed","edited","author","branch"])test("#2473 two old singles await one group "+state,async()=>{
  const w=world();try{
    await legacy(w);await publish(w,"97.0.0",[b]);expect(w.open()).toHaveLength(2);
@@ -114,7 +109,7 @@ for(const state of ["ok","closed","edited","author","branch"])test("#2473 two ol
      expect(w.api.comments).toHaveLength(0);
      for(const n of old)expect(publicationNotes(r)).toContain("Old PR #"+n+" kept open");
    }
-   expect(w.api.issues[0].body).toContain("qwen-dual 99.0.0\n\nCause: proof-failed");
+   expect(w.api.issues[0]!.body).toContain("qwen-dual 99.0.0\n\nCause: proof-failed");
  }finally{w.cleanup()}
 });
 for(const state of ["ok","closed","edited","blocked"])test("#2473 split replacement "+state,async()=>{
@@ -127,15 +122,14 @@ for(const state of ["ok","closed","edited","blocked"])test("#2473 split replacem
    });
    const r=await publish(w,curr,[b,a,c],[c],[],{[b]:next});
    if(state!=="blocked")seen();
-   log(w,"split-"+state,r);
    expect(w.api.issues.map(i=>i.body).join()).toContain("qwen-dual 99.0.0");
    if(state==="ok"){
-     expect(w.api.pulls[0].state).toBe("closed");
+     expect(w.api.pulls[0]!.state).toBe("closed");
      expect(carries(w,a)).toEqual([a99]);expect(carries(w,b)).toEqual([b100]);
      expect(w.api.comments).toHaveLength(1);
-     expect(w.api.comments[0].body).toContain(a99);expect(w.api.comments[0].body).toContain(b100);
+     expect(w.api.comments[0]!.body).toContain(a99);expect(w.api.comments[0]!.body).toContain(b100);
    }else{
-     expect(w.api.pulls[0].state).toBe("open");expect(w.api.comments).toHaveLength(0);
+     expect(w.api.pulls[0]!.state).toBe("open");expect(w.api.comments).toHaveLength(0);
      expect(r.kept).toHaveLength(1);expect(w.open()).not.toContain(a99);
    }
  }finally{w.cleanup()}
@@ -144,8 +138,8 @@ for(const state of ["closed","edited"])test("#2473 previously open newer member 
  const w=world();try {
   await publish(w,curr,pair);await publish(w,next,[b]);expect(w.open()).toEqual([pair99,b100]);
   const seen=afterDispatch(w,a99,()=>{if(state==="closed")openRow(w,b100).state="closed";else edit(w,b100)});
-  const r=await publish(w,curr,pair);log(w,"existing-newer-"+state,r);
-  if(w.open().includes(a99))seen();
+  await publish(w,curr,pair);
+  seen();
   expect(carries(w,b)).toContain(pair99);
   expect(w.api.comments).toHaveLength(0);
  }finally{w.cleanup()}
@@ -156,10 +150,9 @@ test("#2473 interrupted previous dispatch then missing sibling does not leave a 
   await expect(publish(w,curr,pair)).rejects.toThrow();w.api.dispatchFails=false;
   expect(w.open()).toEqual([oldBranch,pair99]);expect(w.api.comments).toHaveLength(0);
   const prepared=await w.prepare(curr,[c],{},true,[a,c]);
-  let r;
-  try{r=await runCompatPublisher(prepared.input,w.api)}catch(e){log(w,"dangling-"+e.message,{});throw e;}
+  const r=await runCompatPublisher(prepared.input,w.api);
   expect(w.open()).toContain(pair99);expect(w.api.comments).toHaveLength(0);
-  expect(publicationNotes(r)).toContain(b);expect(w.api.issues[0].body).toContain("qwen-dual 99.0.0");
+  expect(publicationNotes(r)).toContain(b);expect(w.api.issues[0]!.body).toContain("qwen-dual 99.0.0");
  }finally{w.cleanup()}
 });
 test("#2473 equal-version merged sibling is accounted for",async()=>{
@@ -169,7 +162,7 @@ test("#2473 equal-version merged sibling is accounted for",async()=>{
   const p=openRow(w,"compat/qwen-capabilities-99.0.0");p.state="closed";p.merged_at="2026-12-27T00:00:00Z";
   const prepared=await w.prepare(curr,[],{verified:[b]},true,[a]);
   const r=await runCompatPublisher(prepared.input,w.api);
-  log(w,"merged-equal",r);expect(r.held).toBeUndefined();
+  expect(r.held).toBeUndefined();
   expect(w.open()).toEqual([a99]);
  }finally{w.cleanup()}
 });
@@ -177,9 +170,9 @@ test("#2473 multiple older groups require a later hold to invalidate earlier sup
  const w=world();try{
   await publish(w,"98.0.0",[a,c]);await publish(w,curr,pair);expect(w.open()).toHaveLength(2);
   const p=await w.prepare(curr,[],{},true,[a,c],[],{[c]:next});
-  let r;try{r=await runCompatPublisher(p.input,w.api)}catch(e){log(w,"two-"+e.message,{});throw e}
-  expect(r.held?.[0].members).toEqual([b]);expect(w.open()).toContain(pair99);
-  expect(w.api.comments).toHaveLength(0);expect(w.api.issues[0].body).toContain("qwen 99.0.0");
+  const r=await runCompatPublisher(p.input,w.api);
+  expect(r.held?.[0]?.members).toEqual([b]);expect(w.open()).toContain(pair99);
+  expect(w.api.comments).toHaveLength(0);expect(w.api.issues[0]!.body).toContain("qwen 99.0.0");
  }finally{w.cleanup()}
 });
 test("#2473 replacement changes only between closing the first old PR and checking the second",async()=>{
@@ -189,14 +182,14 @@ test("#2473 replacement changes only between closing the first old PR and checki
    const send=w.api.request.bind(w.api);
    w.api.request=async(m,r,v)=>{
      const response=await send(m,r,v);
-     if(m==="PATCH"&&r.endsWith("/pulls/"+ids[0])&&v.state==="closed")edit(w,pair99);
+     if(m==="PATCH"&&r.endsWith("/pulls/"+ids[0])&&(v as {state?: string}).state==="closed")edit(w,pair99);
      return response;
    };
    const r=await publish(w,curr,IDS,[c]);
    expect(w.api.pulls.slice(0,2).map(x=>x.state)).toEqual(["closed","open"]);
-   expect(w.api.comments.map(x=>x.number)).toEqual([ids[0]]);
-   expect(r.kept?.map(x=>x.number)).toEqual([ids[1]]);
-   expect(w.api.issues[0].body).toContain("qwen-dual 99.0.0");
+   expect(w.api.comments.map(x=>x.number)).toEqual([ids[0]!]);
+   expect(r.kept?.map(x=>x.number)).toEqual([ids[1]!]);
+   expect(w.api.issues[0]!.body).toContain("qwen-dual 99.0.0");
  }finally{w.cleanup()}
 });
 test("#2473 explicit failed sibling still allows one smaller PR and matching issue row",async()=>{
@@ -204,16 +197,16 @@ test("#2473 explicit failed sibling still allows one smaller PR and matching iss
    await publish(w,curr,pair);await publish(w,curr,pair,[b]);
    expect(w.open()).toEqual([a99]);check(w,a99,[a]);
    expect(openRow(w,a99).body).toContain(b+": proof-failed");
-   expect(w.api.issues[0].body).toContain(b+" 99.0.0\n\nCause: proof-failed.");
+   expect(w.api.issues[0]!.body).toContain(b+" 99.0.0\n\nCause: proof-failed.");
    expect(w.api.comments).toHaveLength(1);
  }finally{w.cleanup()}
 });
 test("#2473 failed close cannot duplicate an existing notice on retry",async()=>{
  const w=world();try{
    await legacy(w);w.api.closeFails=true;await expect(publish(w)).rejects.toThrow("supersede-close-refused");
-   expect(w.api.comments).toHaveLength(1);expect(w.api.pulls[0].state).toBe("open");
+   expect(w.api.comments).toHaveLength(1);expect(w.api.pulls[0]!.state).toBe("open");
    w.api.closeFails=false;await publish(w);
-   expect(w.api.comments).toHaveLength(1);expect(w.api.pulls[0].state).toBe("closed");
+   expect(w.api.comments).toHaveLength(1);expect(w.api.pulls[0]!.state).toBe("closed");
    expect(w.open()).toEqual([groupBranch]);
  }finally{w.cleanup()}
 });
@@ -221,11 +214,11 @@ test("#2473 real upstream unchanged acceptance flags and no skipped winner acros
  const w=world();try{
    await publish(w,"97.0.0",IDS);
    const r=await publish(w,curr,IDS,[],[],{[b]:next,[c]:"101.0.0"});
-   expect(w.api.pulls[0].state).toBe("closed");
+   expect(w.api.pulls[0]!.state).toBe("closed");
    expect(r.pullRequests.map(p=>p.id).sort()).toEqual(IDS);
    expect(w.api.comments).toHaveLength(1);
    for(const pr of w.api.pulls.filter(p=>p.state==="open")){
-     expect(w.api.comments[0].body).toContain(pr.head.ref);
+     expect(w.api.comments[0]!.body).toContain(pr.head.ref);
      expect(w.api.files(pr.head.sha)[manifestPath]).toBe(w.manifestText);
    }
    expect(w.open()).toHaveLength(3);

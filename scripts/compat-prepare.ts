@@ -41,8 +41,13 @@ export interface PreparedCompatArtifact {
   pullsUnknown?: true;
 }
 export class CompatPrepareError extends Error {
-  readonly cause: "input" | "build" | "timeout" | "restore" | "output";
-  constructor(cause: "input" | "build" | "timeout" | "restore" | "output") { super(`compat preparation ${cause}; no GitHub operation performed`); this.cause = cause; this.name = "CompatPrepareError"; }
+  readonly cause: "input" | "build" | "timeout" | "restore" | "output" | "source-comparison";
+  constructor(cause: CompatPrepareError["cause"]) {
+    super(`compat preparation ${cause}; no GitHub operation performed` +
+      (cause === "source-comparison" ? ". Check the exact artifacts, digests and archive limits before retrying." : ""));
+    this.cause = cause;
+    this.name = "CompatPrepareError";
+  }
 }
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 function ownedDirectory(directory: string): void {
@@ -253,16 +258,25 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
       const grouped = "receipts" in action, ids = grouped ? [...action.ids] : [action.id];
       const receipts: PublishedReceipt[] = grouped ? action.receipts : [action.receipt];
       if (ids.some(id => readCompatVerified(source, id).includes(action.version))) throw new CompatPrepareError("input");
-      const sources = action.draft ? ids.map(id => {
-        const from = newestControl(readCompatVerified(source, id));
-        if (!from) throw new CompatPrepareError("input");
-        if (ports.compareSources) return ports.compareSources(id, from, action.version);
-        const remaining = Math.floor(deadline - performance.now());
-        if (remaining <= 0) throw new CompatPrepareError("timeout");
-        return JSON.parse(execFileSync("bun", ["--no-install", "scripts/compat-source-diff.ts", "--metadata", id, from, action.version],
-          { cwd: root, env, encoding: "utf8", timeout: remaining, maxBuffer: JSON_CAP, stdio: ["ignore", "pipe", "pipe"] })) as SourceComparison;
-      }) : undefined;
-      checkComparisons(sources, receipts, id => readCompatVerified(source, id));
+      let sources: SourceComparison[] | undefined;
+      try {
+        if (action.draft) sources = ids.map(id => {
+          const from = newestControl(readCompatVerified(source, id));
+          if (!from) throw new CompatPrepareError("input");
+          const remaining = Math.floor(deadline - performance.now());
+          if (remaining <= 0) throw new CompatPrepareError("timeout");
+          if (ports.compareSources) return ports.compareSources(id, from, action.version);
+          return JSON.parse(execFileSync("bun", ["--no-install", "scripts/compat-source-diff.ts", "--metadata", id, from, action.version],
+            { cwd: root, env, encoding: "utf8", timeout: remaining, maxBuffer: JSON_CAP, stdio: ["ignore", "pipe", "pipe"] })) as SourceComparison;
+        });
+        checkComparisons(sources, receipts, id => readCompatVerified(source, id));
+      } catch (error) {
+        if (error instanceof CompatPrepareError) throw error;
+        if (performance.now() >= deadline || (error instanceof Error && "code" in error && error.code === "ETIMEDOUT"))
+          throw new CompatPrepareError("timeout");
+        // Neither the child output nor the parser's exception may expose upstream text.
+        throw new CompatPrepareError("source-comparison");
+      }
       const paths = ids.map(id => `docs/verification/${input.date}-compat-${id}-${action.version}.md`);
       const patched = ids.reduce((text, id, i) => patchCompatSource(text, id, action.version, paths[i]!), source);
       const directory = `${ids.join("+")}-${action.version}`, target = join(out, directory); mkdirSync(target, { mode: 0o700 });

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
-import { GithubApiError, publicationNotes, retainManagedReceiptRows, runCompatPublisher } from "../scripts/compat-publish-run.ts";
+import { CompatPublisherError, GithubApiError, publicationNotes, retainManagedReceiptRows, runCompatPublisher } from "../scripts/compat-publish-run.ts";
 import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
@@ -291,5 +291,32 @@ for (const failure of ["child exit", "invalid JSON", "invalid comparison", "time
     if (failure !== "timeout") expect(String(error)).toMatch(/artifacts.*digests.*archive limits/);
     expect(readdirSync(join(w.root, "round-1", "prepared"))).toEqual([]);
     expect(w.api.writes).toHaveLength(0);
+  } finally { w.cleanup(); }
+});
+
+for (const fault of ["transport", "page limit", "bad JSON", "invalid first page"]) test("#2473 live inventory: " + fault, async () => {
+  const w = world();
+  try {
+    const { input } = await w.prepare("99.0.0", ["pi"]);
+    const pages: number[] = [];
+    w.api.pullPage = page => {
+      pages.push(page);
+      if (fault === "transport") throw new CompatPublisherError("github-response");
+      if (fault === "bad JSON") throw new CompatPublisherError("github-json");
+      if (page === 2 && fault === "invalid first page") throw new GithubApiError(503);
+      return Array.from({ length: 100 }, (_, i) => i === 0 && fault === "invalid first page"
+        ? { user: { login: "github-actions[bot]", type: "Bot" }, head: { repo: { full_name: REPO }, ref: "compat/qwen-99.0.0" }, title: "wrong" }
+        : { user: { login: "someone" }, head: { ref: "topic" } });
+    };
+    if (fault === "bad JSON" || fault === "invalid first page") {
+      await expect(runCompatPublisher(input, w.api)).rejects.toMatchObject({ causeClass: fault === "bad JSON" ? "github-json" : "bot-provenance" });
+      expect(pages).toEqual([1]);
+      expect(w.api.writes).toHaveLength(0);
+    } else {
+      const result = await runCompatPublisher(input, w.api);
+      expect(result.withheld).toBe("pull-inventory-unknown");
+      expect(pages).toHaveLength(fault === "page limit" ? 100 : 1);
+      expect(w.api.writes.map(call => call.route)).toEqual(["/repos/" + REPO + "/issues"]);
+    }
   } finally { w.cleanup(); }
 });

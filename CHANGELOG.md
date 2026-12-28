@@ -9,7 +9,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - In intent mode, the configured conductor can record your review of another peer's task at the full commit you name. The task history identifies the conductor. A changed or unreadable PR head blocks the verdict (#2252).
 - CI now reports which documentation changes and repeated checks might qualify for a smaller run. This measurement leaves all required checks unchanged (#2624).
-
+- The compatibility publisher checks one newer PR per omitted member, reports missing members and manual edits in the tracker, and keeps the tracker current when a live PR list request fails. Preparation identifies source comparison failures separately (Refs #2473).
 - CLI verification now opens a draft when only source review remains. Reviewers can compare exact artifacts locally and commit their verdicts. Required checks validate the record and the publisher preserves review commits (Refs #2473).
 - The compatibility publisher opens one PR for the ids of one CLI release that all qualify, with one row change and one receipt per id. An id that failed or did not run keeps its row and is listed with its cause. Existing single-id bot PRs are still read and superseded (Refs #2473).
 

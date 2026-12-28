@@ -1,12 +1,10 @@
-// ponytail: probe-derived tests keep the loose typing they were written with; ceiling: no type checking here, upgrade path: type the fake GitHub rows and drop this line.
-// @ts-nocheck
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
-import { GithubApiError, publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
+import { publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
 import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
@@ -53,14 +51,9 @@ function world(deny: string[] = []) {
 
 type W=ReturnType<typeof world>;
 const manifestPath="scripts/compat-receipts/manifest.json";
-const oldBranch="compat/qwen-98.0.0", groupBranch="compat/"+IDS.join("+")+"-99.0.0";
+const groupBranch="compat/"+IDS.join("+")+"-99.0.0";
 async function publish(w:W,vs="99.0.0",ids=IDS,fail:string[]=[],missing:string[]=[],vers={}) {
   return runCompatPublisher((await w.prepare(vs,fail,{},true,ids,missing,vers)).input,w.api);
-}
-async function legacy(w:W) {
-  await publish(w,"98.0.0",["qwen"]);
-  expect(w.open()).toEqual([oldBranch]);
-  expect(w.api.pulls[0].body).toContain("agent-compat-publisher:v1");
 }
 function edit(w:W,ref:string) {
   const pr=w.api.pulls.find(p=>p.head.ref===ref && p.state==="open")!;
@@ -71,12 +64,12 @@ function edit(w:W,ref:string) {
 function check(w:W,ref:string,winners:string[]) {
   const p=w.api.pulls.filter(row=>row.state==="open" && row.head.ref===ref);
   expect(p.length).toBe(1);
-  const files=w.api.files(p[0].head.sha);
+  const files=w.api.files(p[0]!.head.sha);
   expect(files[manifestPath]).toBe(w.manifestText);
   expect(Object.keys(files).filter(k=>k.startsWith("docs/verification/")).sort()).toEqual(winners.map(id=>"docs/verification/2026-11-07-compat-"+id+"-99.0.0.md").sort());
   for (const id of [...IDS,"pi"]) {
     const versions=readCompatVerified(w.source,id);
-    expect(readCompatVerified(files[SOURCE],id)).toEqual(winners.includes(id)?[...versions,"99.0.0"]:versions);
+    expect(readCompatVerified(files[SOURCE]!,id)).toEqual(winners.includes(id)?[...versions,"99.0.0"]:versions);
   }
 }
 
@@ -86,25 +79,22 @@ function afterDispatch(w:W,ref:string,f:()=>void) {
   const send=w.api.request.bind(w.api);let called=0;
   w.api.request=async (m,r,v)=>{
     const answer=await send(m,r,v);
-    if(m==="POST" && r.endsWith("/dispatches") && v.ref===ref){called++;f()}
+    if(m==="POST" && r.endsWith("/dispatches") && (v as {ref: string}).ref===ref){called++;f()}
     return answer;
   };
   return ()=>expect(called).toBe(1);
 }
 const openRow=(w:W,ref:string)=>w.api.pulls.find(p=>p.head.ref===ref&&p.state==="open")!;
-const carries=(w:W,id:string)=>w.api.pulls.filter(p=>p.state==="open"&&readCompatVerified(w.api.files(p.head.sha)[SOURCE],id).some(v=>v===curr||v===next)).map(p=>p.head.ref);
-function log(w:W,msg:string,r:any) {
-}
 
 const low="98.0.0",ab98="compat/qwen+qwen-capabilities-98.0.0",bc99="compat/qwen-capabilities+qwen-dual-99.0.0";
 const a98="compat/qwen-98.0.0",b99="compat/qwen-capabilities-99.0.0",c100="compat/qwen-dual-100.0.0";
-const dispatch=(w:W,start:number)=>w.api.writes.slice(start).filter(m=>m.route.endsWith("/dispatches")).map(m=>m.body.ref);
+const dispatch=(w:W,start:number)=>w.api.writes.slice(start).filter(m=>m.route.endsWith("/dispatches")).map(m=>(m.body as { ref: string }).ref);
 async function chain(w:W) {
  await publish(w,low,[a,b]);await publish(w,curr,[b,c]);
  expect(w.open()).toEqual([ab98,bc99]);expect(w.api.comments).toHaveLength(0);
 }
 function member(w:W,id:string,version:string) {
- return w.api.pulls.filter(p=>p.state==="open"&&readCompatVerified(w.api.files(p.head.sha)[SOURCE],id).includes(version)).map(p=>p.head.ref);
+ return w.api.pulls.filter(p=>p.state==="open"&&readCompatVerified(w.api.files(p.head.sha)[SOURCE]!,id).includes(version)).map(p=>p.head.ref);
 }
 const orders=[[a,b,c],[a,c,b],[b,a,c],[b,c,a],[c,a,b],[c,b,a]];
 for(const mode of ["ok","preblocked","closed","edited","unknown"]) for(const [i,order] of orders.entries()) {
@@ -112,14 +102,12 @@ for(const mode of ["ok","preblocked","closed","edited","unknown"]) for(const [i,
   const w=world();try {
     await chain(w);
     if(mode==="preblocked"){await publish(w,next,[c]);edit(w,c100);}
-    const n=w.api.writes.length;
     const observed=afterDispatch(w,c100,()=>{
       if(mode==="closed")openRow(w,c100).state="closed";
       if(mode==="edited")edit(w,c100);
     });
     const r=await publish(w,low,mode==="unknown"?order.filter(id=>id!==c):order,[],[],{[b]:curr,[c]:next});
     if(mode!=="preblocked"&&mode!=="unknown")observed();
-    const ops=dispatch(w,n);
     for(const pr of w.api.pulls)expect(w.api.files(pr.head.sha)[manifestPath]).toBe(w.manifestText);
     if(mode==="ok"){
       expect(w.open().sort()).toEqual([a98,b99,c100].sort());
@@ -141,7 +129,7 @@ for(const mode of ["closed","edited","preblocked","ok"])test("#2473 two existing
   expect(w.open()).toHaveLength(3);
   const carrier=openRow(w,b100);const newest="compat/qwen-dual-101.0.0";
   if(mode==="preblocked")edit(w,newest);
-  const old=w.api.pulls[0];
+  const old=w.api.pulls[0]!;
   const send=w.api.request.bind(w.api);let changed=false,liveReads=0;
   w.api.request=async(m,r,v)=>{
     const value=await send(m,r,v);
@@ -168,8 +156,8 @@ test("#2473 independent release still publishes and tracker lists the failed id 
  const w=world();try{
    await publish(w,curr,pair);const r=await publish(w,curr,[a,c,"pi"],[c]);
    expect(w.open().sort()).toEqual([pair99,"compat/pi-99.0.0"].sort());check(w,"compat/pi-99.0.0",["pi"]);
-   expect(w.api.comments).toHaveLength(0);expect(r.held?.[0].members).toEqual([b]);
-   expect(w.api.issues[0].body).toContain("qwen-dual 99.0.0\n\nCause: proof-failed.");
+   expect(w.api.comments).toHaveLength(0);expect(r.held?.[0]?.members).toEqual([b]);
+   expect(w.api.issues[0]!.body).toContain("qwen-dual 99.0.0\n\nCause: proof-failed.");
    expect(publicationNotes(r)).toContain(b);
  }finally{w.cleanup()}
 });
@@ -178,8 +166,8 @@ test("#2473 group failed member does not admit a disabled id via a claimed pass"
    const r=await publish(w,curr,IDS,[c]);check(w,a99,[a]);
    expect(r.pullRequests.map(p=>p.id)).toEqual([a]);
    for(const [id,why] of [[b,"policy"],[c,"proof-failed"]]){
-    expect(w.api.pulls[0].body).toContain(id+": "+why);
-    expect(w.api.issues[0].body).toContain(id+" 99.0.0\n\nCause: "+why+".");
+    expect(w.api.pulls[0]!.body).toContain(id+": "+why);
+    expect(w.api.issues[0]!.body).toContain(id+" 99.0.0\n\nCause: "+why+".");
    }
  }finally{w.cleanup()}
 });
@@ -203,4 +191,20 @@ for (const mode of ["closed","edited","ok"])test("#2473 one replacement is newer
      expect(dispatch(w,first)).toEqual([newest]);
    }
  }finally{w.cleanup()}
+});
+
+test("#2473 validation keeps a legacy single intact before its group replacement", async () => {
+  const w = world();
+  try {
+    await publish(w, low, [a]);
+    expect(w.open()).toEqual([a98]);
+    expect(w.api.pulls[0]!.body).toContain("agent-compat-publisher:v1");
+    const { input } = await w.prepare(curr, [], {}, true, pair);
+    const before = w.api.writes.length;
+    await runCompatPublisher({ ...input, validateOnly: true }, w.api);
+    expect(w.api.writes).toHaveLength(before);
+    await runCompatPublisher(input, w.api);
+    expect(w.open()).toEqual([pair99]);
+    expect(w.api.comments).toHaveLength(1);
+  } finally { w.cleanup(); }
 });
