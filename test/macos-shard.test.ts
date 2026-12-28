@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { untilExpectDeadlineTimeoutSleep10AsyncP1 } from "./helpers/until.ts";
 
 // #548: both OS CI legs are shards of the full suite. The partition itself is Bun's (`bun test --shard=i/n --timings=...`); what the repository owns, and what is pinned here, is that
-// the workflow keeps the names the merge gate reads, that every shard runs under the Linux hang bound, that the once-only steps run exactly once, and that check.sh refuses a bad shard.
+// the workflow keeps the names the merge gate reads, the once-only steps run exactly once, and check.sh refuses a bad shard.
+// The total hang limit per shard is 1800 s on macOS and 1500 s on Ubuntu. Both stop a shard after 300 s without progress.
 type Step = { name?: string; uses?: string; run?: string; if?: string; env?: Record<string, string> };
 type Job = { name?: string; needs?: string | string[]; if?: string; "runs-on"?: string; "timeout-minutes"?: number; strategy?: { matrix: Record<string, unknown[]> }; steps: Step[] };
 const workflow = Bun.YAML.parse(readFileSync(new URL("../.github/workflows/check.yml", import.meta.url), "utf8")) as { jobs: Record<string, Job> };

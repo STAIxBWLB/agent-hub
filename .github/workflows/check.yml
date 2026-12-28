@@ -109,7 +109,7 @@ jobs:
 
   ubuntu-shard:
     # #548: the Ubuntu leg as shards of the full suite, balanced by the recorded per-file times in scripts/test-timings.json (bun test --shard --timings: every file in
-    # exactly one shard). #1490: six shards here (Ubuntu runners are free and waited 0 min); macOS keeps four so its slot use does not grow. Shard 1 also runs typecheck, roles, bundle freshness, package contents and docs once; the others install and test. Keep the existing timings; verify hosted shard durations before merge.
+    # exactly one shard). Ubuntu uses six shards (#1490) and macOS uses five. Shard 1 also runs typecheck, roles, bundle freshness, package contents and docs once; the others install and test. Keep the existing timings; verify hosted shard durations before merge.
     name: check (ubuntu-latest) shard ${{ matrix.shard }}/6
     needs: decision
     if: needs.decision.outputs.run_gate == 'true'

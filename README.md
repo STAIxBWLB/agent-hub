@@ -312,6 +312,7 @@ otherwise; see
 Agent CLIs update themselves. `ahub agents` shows which installed versions the hub
 accepts, `ahub agents trust <id> <version>` accepts an untested one on this
 machine, and the hub tells the planner when an installed version is not verified.
+Only the agent-hub source project files backlog cards for CLI drift.
 Before trusting Kimi Code 2.11.0 for `kimi-review`, read [what an organization
 account adds to the reviewer
 prompt](docs/verification/2026-12-26-kimi-2110-client-configs.md).
