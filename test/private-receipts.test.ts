@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
-import { BasePeer } from "../src/hub/peers.ts";
+import { Peer } from "./helpers/guidance-probe-tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { authorizationMac, ReceiptChallenges, illFormed, loadScopeKey, receiptBinding, requestSha, scopeDigest, stateSha256 } from "../src/hub/private-receipts.ts";
 import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "../src/hub/control/receipt-messages.ts";
@@ -13,7 +13,6 @@ import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 
 const clean: (() => void)[] = [];
 afterEach(() => { for (const close of clean.splice(0).reverse()) close(); });
-class Peer extends BasePeer { async start() { this.setState("idle"); } async stop() { this.setState("offline"); } async deliver() {} }
 const KEY = "ab".repeat(32), COMMIT = "cd".repeat(32), COMMIT2 = "ef".repeat(32);
 
 async function rig(options: { key?: string | null; label?: string; screen?: boolean; patterns?: string[] } = {}) {
