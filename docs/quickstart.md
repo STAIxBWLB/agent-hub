@@ -110,6 +110,12 @@ New projects get the current Hub and design-spec blocks from `ahub init`. An upg
 
 Check that only the intended managed ranges changed. Text you keep inside the markers can be overwritten. Keep project instructions outside them. A shipped profile appends its guidance, while a local `profile_overrides.agents` replaces the Hub body. Refresh respects the existing role-tracking choice, specs opt-out and release guard. Run the preview again to check for further changes.
 
+For code lookup or review guidance in `AGENTS.md`, select alean or arev when
+initializing a new project. Both default to off. To add both later, preview
+with `ahub init --alean --arev --dry-run` and apply with
+`ahub init --alean --arev --yes`. Use `--no-alean` or `--no-arev` to remove
+one guide. These settings leave tool installation to each developer.
+
 ## Upgrading to 0.74.0
 
 Run `ahub upgrade --to 0.74.0` in the project and verify the running version with `ahub status --json`. On a Suite installation, run `asuite update ahub` first. This release needs agent-mem 0.70.0 or later (0.73.0 accepted 0.68.2). No configuration change is needed. The [changelog](../CHANGELOG.md#0740) lists every change.

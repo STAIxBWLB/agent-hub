@@ -12,8 +12,6 @@ import { isClosedTaskState } from "../board.ts";
 import { personEnv } from "../child-process.ts";
 import { readClaudeLaunchProof } from "../claude-launch-proof.ts";
 import { claudeStateFile } from "../claude-state.ts";
-import { conductorPeer } from "../conductor-peer.ts";
-import { USER } from "../envelope.ts";
 import { SCREEN_MAX_BYTES } from "../inference.ts";
 import { commandScreenRefusal, InstructionRefusal, screenInstruction, screenInputs } from "./instructed-screen.ts";
 import { isPlannerOnly } from "../instances.ts";
@@ -21,7 +19,7 @@ import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "
 import { bindGoal } from "./goal-messages.ts";
 import { bindRelease } from "./instructed-release.ts";
 import { executeInstructedTask, taskInstructionOrigin, TaskInstructionRefusal } from "./instructed-task.ts";
-import { requireNativeTaskChangeConductor, retireRefusedNativeOperation, taskChangeScreenRefusal } from "./native-instructed-task-change.ts";
+import { checkNativeTaskInstruction, requireNativeTaskChangeConductor, retireRefusedNativeOperation, taskChangeScreenRefusal } from "./native-instructed-task-change.ts";
 import { instructedRoadmapImport } from "./roadmap-instruction.ts";
 import { HandoffRefusal } from "../handoff.ts";
 import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, instructedTaskOperation, parseExactInstruction } from "../instructed-exact.ts";
@@ -443,7 +441,9 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       if (!form && argv[0] === "specs" && argv[1] === "stamp") return { ok: false, error: "unsupported stamp instruction. Review the documents and use ordinary ahub specs stamp in your own terminal" };
       // These native commands are also available to owners. Only their closed, person-typed forms enter the host writer.
       const candidateOperation = instructedTaskOperation(argv);
-      const operation = typedExact || candidateOperation?.op === "assign" ? candidateOperation : undefined;
+      const review = form && "review" in form ? form.review : undefined;
+      const operation = typedExact || candidateOperation?.op === "assign" ? candidateOperation : taskOrigin.conductor ? review : undefined;
+      const singleUse = typedExact || operation?.op === "review";
       const taskChange = instructedOwnerOperation(operation);
       if (!form || (typedExact || initialMode === "exact") && !(taskChange ? ["allowed"] : ["console", "conductor"]).includes(classifyPeerCommand(argv[0]!, argv.slice(1), scope.adapterCatalog))) return { ok: false, error: `${typedExact || initialMode === "exact" ? "this form is not proven for instructed exact mode" : intentRefusal(argv)}. The person runs the same command in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(scope.opts.cwd)} && ahub ${argv.map(shellQuote).join(" ")}\n\`\`\`\n\nSuccess: the command reports its result in that terminal.` };
       if ("verdictIds" in form && Array.isArray(form.verdictIds) && !literalInstructionIds(receipt.args, form.verdictIds)) return { ok: false, error: "the verdict's item id or slot is not written in the person's instruction; type it in a new instruction" };
@@ -471,8 +471,6 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const roadmapImport = (form as ExactForm).importApply ? instructedRoadmapImport(scope, peer, argv) : undefined;
       const guarded = () => {
         current();
-        if ((operation?.op === "assign" || operation?.op === "unassign") && conductorPeer(scope.config.roles) !== taskOrigin.conductor)
-          throw new InstructionRefusal("the configured conductor changed during the task instruction. Check ahub status and type a fresh instruction");
         conductor?.current();
         targets?.();
         const roadmapRefusal = roadmapImport?.refusal();
@@ -482,7 +480,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         if (taskId !== undefined) { const task = scope.board.get(taskId); if (!task || task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) throw new InstructionRefusal("the command targets unavailable or private work; run the command in a terminal"); }
         if (study && (!campaign || (() => { const latest = scope.board.researchCampaign(study.id, study.revision); return !latest || latest.private || latest.hash !== studyHash; })() || !studyEffectStarted && studyBindings() !== initialStudyBindings || studyTasks.some(id => { const task = scope.board.get(id); return !task || task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task) || !scope.tasks.publicMetadataText(JSON.stringify(task.refs)); }) || studySources.some(id => { const source = scope.sourceRegistry.get(id); return !source || source.private; }))) throw new InstructionRefusal("the study changed or refers to private work; run the command in a terminal");
         if ((form as ExactForm).titleTarget && (!form.targetPeer || !isLocalPeer(titleOwner) || scope.bus.peers.get(form.targetPeer) !== titleOwner || titleOwner.titleSession !== titleSession || titleOwner.sessionTitle !== previousTitle || scope.titlePrivate(form.targetPeer, previousTitle))) throw new InstructionRefusal("the session or previous title changed; run the command in a terminal");
-        if ("review" in form && form.review && (taskId === undefined || scope.board.get(taskId)?.reviewer !== USER)) throw new InstructionRefusal("only a task assigned to the person as reviewer can receive this verdict; run the command in a terminal");
+        checkNativeTaskInstruction(scope, review ?? operation, taskOrigin.conductor, receipt.args);
         if (form.targetPeer && scope.board.list().some(task => (task.signals.includes("pii") || task.signals.includes("pii_path") || scope.tasks.isPii(task)) && (task.owner === form.targetPeer || task.reviewer === form.targetPeer || task.reserved === form.targetPeer))) throw new InstructionRefusal("the command targets private work; run the command in a terminal");
       };
       try {
@@ -494,12 +492,12 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
         }
       } catch (error) {
         hostWrite?.refuse();
-        retireRefusedNativeOperation(scope, operation, receipt.id, typedExact);
+        retireRefusedNativeOperation(scope, operation, receipt.id, singleUse);
         throw error;
       }
       if (hostWrite) return await hostWrite.execute(guarded);
       if (operation) {
-        const decision = await executeInstructedTask(scope, sock, peer, operation, taskOrigin, receipt.id, guarded, receiptRefusal, typedExact);
+        const decision = await executeInstructedTask(scope, sock, peer, operation, taskOrigin, receipt.id, guarded, receiptRefusal, singleUse);
         if (decision) return decision;
       }
       if (!(initialMode === "intent" && !typedExact ? scope.instructionReceipts.consumeIntent(receipt.id, Date.now()) : scope.instructionReceipts.consumeExact(receipt.id, Date.now()))) return { ok: false, error: receiptRefusal };

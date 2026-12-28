@@ -73,7 +73,13 @@ Exact instructed control is available to a managed Claude session through `/agen
 
 In intent mode the person writes the desired result after `/agent-hub:ahub`; the agent chooses a supported command and supplies its arguments to `ahub instructed run`. The daemon confirms the same session's receipt for each operation and admits at most ten operations before the receipt closes. A person verdict requires the item's literal id in the person's instruction; a claim verdict requires both task id and slot. These verdicts are an exception to reversibility and have no undo. The agent must perform only what the person requested. A fresh witness defaults to `intent`; retained `off` and `exact` choices remain in force. Spending, permission, trust, execution paths, irreversible deletion, release and merge, identity, PII tasks and private turns stay closed in intent mode. The generic instructed child and agent-selected intent cannot create or sync a cross-project handoff. For an exact person-typed handoff the origin daemon directly checks the conductor, session, one-use receipt, registered targets and privacy through dispatch (#2252). The target owns work already sent and cannot observe later revocation. Intent free-text commands, file-backed claims and study approval remain closed under their existing privacy and provenance boundaries. The one roadmap form admitted is `roadmap state <id> done` or `dropped` with the milestone id literally in the person's instruction; it is a final verdict with no undo, the milestone history records that it was instructed, and a recovery target must then advertise `roadmap_instructed`. In exact mode the person's own `roadmap import-github --apply` records the same provenance on the milestone it creates and the issue links it adds, under the separate `roadmap_import_instructed` feature that recovery must advertise while such a row is retained.
 
-To act on another owner's task, type the exact command in the configured conductor's managed Claude session. Each command uses one instruction, including in intent mode. The reply names the conductor.
+To record your review in a project with a conductor, check `ahub task show 7` for the filed commit. In the conductor's managed Claude session, use intent mode and type `/agent-hub:ahub record approved for task 7 at <full SHA>`, replacing the example ID and SHA. To request changes, use `changes_requested` in place of `approved`. The agent supplies `review 7 approved --head <full SHA>` or the corresponding request for changes. Use a fresh instruction for each verdict.
+
+The public task must be in review, owned by another peer and assigned to you for review. A missing or changed PR head blocks the verdict. The reply and task history identify the conductor and commit.
+
+In both `advise` and `enforce`, a review brief with any reviewable path requires coverage. The instructed form cannot supply it. Either verdict is refused and the receipt is spent. Check the work with `ahub review brief 7` and confirm the full commit. To record the decision yourself, run `ahub review 7 approved --head <full SHA>` or `ahub review 7 changes_requested --head <full SHA>` in your own terminal in the project directory. Replace the example ID and SHA. Other review requirements still apply.
+
+To cancel or label another owner's task, type the exact command in the configured conductor's managed Claude session. Each command uses one instruction, including in intent mode. The reply names the conductor.
 
 - `/agent-hub:ahub run task cancel 7 --reason duplicate --superseded-by issue-9 --revision 2` cancels task 7 at flow revision 2. Use a single word for the reason and for the optional reference. Check `ahub task show 7` for the revision. If omitted, the daemon binds the revision it reads. Holds, budget pauses, recorded work and PRs block the change. The history keeps the conductor and reason.
 - `/agent-hub:ahub run task label 8 regressed` appends the conductor's label to the current approved task's research record. Research must be enabled. Only a person at the terminal may select an earlier record with `--created`.
@@ -1491,7 +1497,8 @@ A person at a terminal who runs `ahub init` on a new project with no flag that
 sets anything and no `--yes` is asked each setting in turn (#1065 T2): profile,
 the agents `ahub up` starts, design specs and their review mode, SDLC mode (with
 advise or enforce, the discovered required checks to confirm or edit),
-coordination, shared memory, research records, snapshots, the Pi peer, the machine autonomy
+coordination, shared memory, research records, snapshots, the Pi peer, the
+alean and arev guides, the machine autonomy
 preset, the release guard, and shadow history (asked in a folder with no Git
 work tree, and kept for an existing shadow repository, never in a Git
 repository). Each question is one line, the label, the choices and the default in
@@ -1519,6 +1526,21 @@ installs or updates the Claude plugin and a project-neutral PreToolUse hook in e
 Claude configuration home in use (see "Machine autonomy and Claude homes"), and
 registers the acon console plugin (see "acon console plugin"). Keep `ahub console` open when a local worker
 may request an approval.
+
+To include CLI guidance in `AGENTS.md`, answer the alean and arev questions
+independently. Each shows whether the command is on this machine's PATH.
+Enter leaves both off. The default `templates/config.json` omits both keys
+so a project that skips the questions keeps the same files.
+
+On an existing project, preview with `ahub init --alean --arev --dry-run --json`
+and apply with `ahub init --alean --arev --yes`. Each flag sets its own shared
+key (`tools.alean.enabled` or `tools.arev.enabled`) and refreshes its own
+managed block. Use `--no-alean` or `--no-arev` to remove just that guide.
+Without flags, init follows the saved choices, with `config.local.json`
+overriding the shared file per tool. A missing command leaves the choice
+intact. Init reports the corresponding `asuite install` command and never
+installs a tool or registers an MCP server. Run `ahub doctor` to check for
+stale guidance, then `ahub init --dry-run` to preview a refresh.
 
 `.agenthub/config.json` can be committed and shared. The fields that choose
 what the hub runs, which files it sends as credentials, where task text goes,

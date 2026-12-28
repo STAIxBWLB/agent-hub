@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { shellQuote } from "../primitives.ts";
 import { assignmentInstruction, instructedExecution } from "./instructed-exact.ts";
 import type { TriageClaim } from "./adec-triage.ts";
 import { decisionCapable, filedDecisionHead, reportDecision } from "./review-decision.ts";
@@ -7808,6 +7809,12 @@ export class Tasks {
     const requestCheck = this.requestCheck(by);
     if (typeof id !== "number" && !(typeof id === "string" && /^\s*\d+\s*$/.test(id))) this.need(id, false, true);
     const authority = by === USER ? undefined : this.d.reviewAuthority?.(by, Number(id));
+    const instruction = instructedExecution.getStore();
+    const directed = instruction?.taskOperation?.op === "review" ? instruction.taskOperation : undefined;
+    if (directed && (directed.board !== this.d.board || directed.taskId !== id || instruction?.peer !== by || by === USER
+      || directed.verdict !== verdict || !directed.head || directed.head !== head
+      || [note, unmet, coverage, findings, securityPass, hostAuthority].some(value => value !== undefined)))
+      throw new PreEffectToolRefusal(`review does not match the instruction. Check ahub task show ${directed.taskId} and request a fresh instruction`);
     let findingGuard: ((task: Task) => void) | undefined;
     // #520: what the coverage was checked against, pinned through every await: the commit and the lifecycle receipt (the
     // inherited reviewedHead lives there).
@@ -7815,6 +7822,8 @@ export class Tasks {
     let ledgerCoverageGap: string[] | undefined;
     const list = (paths: string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", ..." : ""}`;
     const refuseCoverageGap = (gap: string[]): never => {
+      if (directed) throw new PreEffectToolRefusal(
+        `This review requires coverage that an instructed verdict cannot supply. The receipt is spent and no verdict was recorded. After checking the head, the person can run this in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(this.d.cwd)} && ahub review ${directed.taskId} ${directed.verdict} --head ${directed.head}\n\`\`\``);
       throw new PreEffectToolRefusal(`coverage: ${gap.length} reviewable path(s) of the review brief are not accounted for: ${list(gap)}. Pass coverage {reviewed, skipped: [{path, reason}]}.`);
     };
     // #1646: the reviewer's checkout at this verdict, read from the brief's own files; absent when it could not be read.
@@ -7834,7 +7843,13 @@ export class Tasks {
       if (reviewRound !== undefined && this.reviewRequestRevision(t) !== reviewRound) throw new PreEffectToolRefusal(`task #${t.id}: review request changed during the verdict; review the new head`);
       if (covered && (t.refs.commit !== covered.commit || JSON.stringify(t.sdlc ?? null) !== covered.receipt)) throw new PreEffectToolRefusal(`task #${t.id}'s commit or lifecycle receipt changed during the verdict: review the new head`);
       if (covered?.target && covered.target !== JSON.stringify(this.reviewTarget(t, covered.head))) throw new PreEffectToolRefusal(`PR target changed during the verdict. Run ahub review brief ${t.id} and check coverage again.`);
-      if (!arevVerdict) this.mine(t, by, "reviewer", true);
+      if (directed) {
+        requireLocalTaskPeer(by);
+        if (!instruction?.active || conductorPeer(this.d.roles) !== by || !t.owner || t.owner === by || t.owner === USER
+          || t.reviewer !== USER || this.isPii(t) || t.state !== "in_review" || t.history.length !== directed.revision || t.refs.commit !== directed.head)
+          throw new PreEffectToolRefusal(`the instructed review is no longer current. Check ahub task show ${t.id} before requesting a new verdict`);
+        instruction.current();
+      } else if (!arevVerdict) this.mine(t, by, "reviewer", true);
       else if (this.isPii(t) || this.reviewHead(t) !== arevVerdict.head) throw new PreEffectToolRefusal(`Review head or privacy changed. Check hub_task_show {id: ${t.id}} before retrying.`);
       if (verdict !== "approved" && verdict !== "changes_requested") throw new PreEffectToolRefusal('verdict must be "approved" or "changes_requested"');
       if (t.state !== (withdrawing ? "approved" : "in_review")) throw new PreEffectToolRefusal(`task #${t.id} is ${t.state}: cannot move to ${verdict} before its owner calls hub_task_done`);
@@ -8010,7 +8025,7 @@ export class Tasks {
         if (this.d.sdlc.config().mode === "enforce") throw new PreEffectToolRefusal(`${line}; a high task needs a verifier card by another peer at this head, so call hub_task_propose (class test, ${where}), have a peer other than the implementer complete it, then approve again`);
         note = `${note ?? ""}\n${line}`.trim();
       }
-    } else if (verdict === "approved" && this.d.sdlc?.config().mode === "off" && this.d.sdlc?.gh && task.sdlc?.repo && task.sdlc.pr
+    } else if (!directed && verdict === "approved" && this.d.sdlc?.config().mode === "off" && this.d.sdlc?.gh && task.sdlc?.repo && task.sdlc.pr
       && this.ownerReviewHead(task) && !this.isPii(task)) {
       const expected = reviewedHead ?? this.ownerReviewHead(task) ?? this.findingHead(task);
       const currentHead = await this.currentPrHeadForReview(task, valid);
@@ -8029,6 +8044,15 @@ export class Tasks {
       if (cleared && context === JSON.stringify({ title: task.title, detail: task.detail, refs: task.refs, plan: task.plan, signals: task.signals })) candidate = input; // Async screening cannot authorize a verdict under an obsolete role/state.
     }
     if (withdrawing) { await this.unmergedForReopen(task, valid); task = valid(); }
+    if (directed && task.sdlc?.pr) {
+      const current = await this.currentPrHeadForReview(task, valid);
+      task = valid();
+      if (current !== directed.head) throw this.reviewHeadMoveRefusal(task.id, directed.head, current);
+    }
+    // Reopening, escalation and dependent releases are ordinary hub effects after the single instructed write.
+    const finishInstruction = () => {
+      if (directed && instruction) { instruction.active = false; delete instruction.taskOperation; }
+    };
     const pii = this.isPii(task);
     const reviewContext = by === USER ? undefined : this.d.reviewContext?.(by, task.id);
     const poolRequest = task.history.findLast(entry => ["done", "reviewer changed", "reviewer unavailable"].includes(entry.event));
@@ -8065,6 +8089,7 @@ export class Tasks {
       const capacity = this.capacityBefore(task);
       this.heldReviews.delete(task.id);
       const next = commit(() => this.d.board.update(task.id, by, "approved", { state: "approved", ...(arevVerdict ? { reviewer: by } : {}), rejections: 0, ...(reviewedHead && task.sdlc ? { sdlc: { ...task.sdlc, reviewedHead, stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), "merge") } } : {}) }, note, flag));
+      finishInstruction();
       this.watchCi(next);
       notifyAcceptedReopens();
       this.recordConsideredAfter(next, parsed.filter(finding => finding.disposition === "false_positive"), "review", findingHead ?? reviewedHead);
@@ -8097,6 +8122,7 @@ export class Tasks {
     const stop = evidenceOnly ? undefined : stopDecision(task, rounds);
     const saveRejection = () => {
       const row = this.d.board.update(task.id, by, "changes_requested", { state: "changes_requested", ...(arevVerdict ? { reviewer: by } : {}), rejections: evidenceOnly ? task.rejections : task.rejections + 1 }, note, flag, task.history.length, undefined, undefined, stop);
+      finishInstruction();
       if (arevVerdict || !this.d.reviewLedger) return row;
       rounds = this.recordInLedger(row, by, "changes_requested", findingHead ?? reviewedHead, parsed, items, coverage, withheld || evidenceObserverExcluded || reviewObserverTurn, coverageUnknown);
       const decision = evidenceOnly ? undefined : stopDecision(row, rounds);

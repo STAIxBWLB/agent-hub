@@ -9,6 +9,7 @@ import { objectSpan, skip, type ObjectSpan } from "./json-text-spans.ts";
  */
 import { checkStartAgents, START_AGENTS_ALLOWED } from "../hub/start-agents.ts";
 import { editSdlcText } from "../hub/config-edit.ts";
+import { GUIDE_TOOLS } from "../hub/config-apply.ts";
 import { ADAPTERS } from "../adapters/registry.ts";
 import { ROLE_ALLOWED, ROLE_FLAGS, ROLE_KEYS, checkMergedRoles, parseRoleFlag, planRoles, roleKeyOf, type RoleFlag } from "./init-roles.ts";
 import { isRecord as isObject } from "../primitives.ts";
@@ -76,6 +77,11 @@ export const INIT_SETTINGS: readonly InitSettingDef[] = [
   // #1064 T3: the design-specs feature. `--no-specs` also removes the AGENT_HUB_SPECS block from AGENTS.md and `--specs` restores it (init.ts reads the planned `specs.enabled`); the key is shared, so a team commits the choice.
   { id: "specs.enabled", flags: [{ flag: "--specs", value: true }, { flag: "--no-specs", value: false }], file: "config.json", path: ["specs", "enabled"], allowed: "on|off", describe: "design specs and their freshness checks", parse: () => { throw new Error("unreachable"); } },
   { id: "specs.review", flags: [{ flag: "--spec-review" }], file: "config.json", path: ["specs", "review"], allowed: SPEC_REVIEW_MODES.join("|"), describe: "how a task's covering specs are reviewed", parse: choice("specs.review", "--spec-review", SPEC_REVIEW_MODES) },
+  ...GUIDE_TOOLS.map((tool): InitSettingDef => ({
+    id: `tools.${tool}.enabled`, flags: [{ flag: `--${tool}`, value: true }, { flag: `--no-${tool}`, value: false }],
+    file: "config.json", path: ["tools", tool, "enabled"], allowed: "on|off",
+    describe: tool === "alean" ? "Use alean for code facts" : "Use arev for review", parse: () => { throw new Error("unreachable"); },
+  })),
   // One row per adapter that still has a legacy `<kind>.enabled` switch in config.json (its definition says so with `enabledSwitchStartOnly`): no peer is named here, so a second
   // such adapter gets its `--<kind>` / `--no-<kind>` flags and its row from its own definition (#451: peer policy lives in the registry, not in generic code).
   ...ADAPTERS.filter(definition => definition.enabledSwitchStartOnly === true).map((definition): InitSettingDef => ({
@@ -94,7 +100,7 @@ export interface InitSettingsRequest {
 }
 
 /** The usage line `ahub init` prints for a bad argument; help.ts shows the same flags. */
-export const INIT_USAGE = "usage: ahub init [--profile dev|research|writing|general|<pack>] [--agents <a,b,...|none>] [--sdlc off|advise|enforce] [--required-checks <a,b,...>] [--coordination advisory|turn-free] [--memory|--no-memory] [--research|--no-research] [--snapshots|--no-snapshots] [--pi|--no-pi] [--specs|--no-specs] [--spec-review off|report|require] [--conductor <peer>|none] [--planner <a,b,...>] [--reviewer <a,b,...>|person] [--track-config|--no-track-config] [--autonomy inherit|off] [--shadow] [--release-guard] [--yes] [--dry-run --json]";
+export const INIT_USAGE = "usage: ahub init [--profile dev|research|writing|general|<pack>] [--agents <a,b,...|none>] [--sdlc off|advise|enforce] [--required-checks <a,b,...>] [--coordination advisory|turn-free] [--memory|--no-memory] [--research|--no-research] [--snapshots|--no-snapshots] [--pi|--no-pi] [--specs|--no-specs] [--alean|--no-alean] [--arev|--no-arev] [--spec-review off|report|require] [--conductor <peer>|none] [--planner <a,b,...>] [--reviewer <a,b,...>|person] [--track-config|--no-track-config] [--autonomy inherit|off] [--shadow] [--release-guard] [--yes] [--dry-run --json]";
 
 /** Every flag the table and the two non-key choices own, for the caller's own argument loop and for help. */
 // used-by: test/init-settings.test.ts

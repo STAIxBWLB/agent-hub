@@ -59,7 +59,8 @@ export function instructedTaskOperation(argv: readonly string[]) {
     || (verdict !== "supported" && verdict !== "unsupported" && verdict !== "unclear")) return;
   return { op: "claim_verdict", taskId: Number(id), slot: Number(slot), verdict } as const;
 }
-export type InstructedTaskOperation = NonNullable<ReturnType<typeof instructedTaskOperation>>;
+export type InstructedTaskOperation = NonNullable<ReturnType<typeof instructedTaskOperation>>
+  | { op: "review"; taskId: number; verdict: "approved" | "changes_requested"; head?: string };
 
 function assignmentOperation(sub: "assign" | "unassign", tail: readonly string[]) {
   const positional: string[] = [], flags = new Map<string, string>();

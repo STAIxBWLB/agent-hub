@@ -175,6 +175,8 @@ const block = (schema: Record<string, Check>): Check => {
   shapes.set(fn, { fields: schema }); return fn;
 };
 const peerMap = (check: Check) => map(check, SUPPORTED_PEERS);
+export const GUIDE_TOOLS = ["alean", "arev"] as const;
+export const validateToolGuidance = map(block({ enabled: bool }), GUIDE_TOOLS);
 const timerSeconds = number(1, 2_147_483_647 / 1000), timerMinutes = number(1, 2_147_483_647 / 60_000);
 const petFields: Record<string, Check> = {
   character: words(CHARACTER_IDS),
@@ -220,6 +222,7 @@ const schema: Record<string, Check> = {
   text_projection: v => { projectionConfig(v); },
   corpus: v => { corpusConfig(v); },
   specs: (v, k) => { block({ enabled: bool, review: words(["off", "report", "require"]), roots: strings, stamps_file: text })(v, k); parseSpecsConfig(v); },
+  tools: validateToolGuidance,
   // S6 owns this closed schema at the committed candidate boundary; config.local is ignored before runtime publication.
   release: () => {},
   conductor: block({ feed: words(["own", "all", "off"]), approval_wait_s: number(0, 2_147_483_647 / 1000) }),
