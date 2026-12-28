@@ -9,6 +9,7 @@ import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
 // #2473 E1: the REAL output of the preparer (watch.json in, index.json and bundles out) goes into the publisher against an in-memory GitHub. Nothing is hand-built.
+const TABLE = "plugins/agent-hub/compat.json";
 const IDS = ["pi", "qwen"], UP = { pi: "npm:@vendor/cli", qwen: "npm:@vendor/cli" }, NOTICE = "plugins/agent-hub/ROLE-NOTICE.md", DATE = "2026-11-07";
 const integrity = `sha512-${Buffer.alloc(64).toString("base64")}`;
 function world(review = false, names = ["package/main.js"]) {
@@ -19,6 +20,7 @@ function world(review = false, names = ["package/main.js"]) {
   const manifestText = JSON.stringify({ schemaVersion: 1, entries: { pi: entry, qwen: review ? { ...entry, legs: [...entry.legs, { id: "source-review", category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true }] } : entry } });
   const files: Record<string, string> = { [SOURCE]: source, [SERVER]: "// original bundle\n", [PLUGIN]: JSON.stringify({ name: "agent-hub", version: "0.34.1" }), [NOTICE]: "notice\n",
     "package.json": JSON.stringify({ version: "0.34.1" }), "scripts/compat-receipts/manifest.json": manifestText };
+  if (review) files[TABLE] = readFileSync(new URL("../plugins/agent-hub/compat.json", import.meta.url), "utf8");
   api.addCommit(BASE, files); api.refs.set("main", BASE);
   const put = (file: string, text: string) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text, { mode: 0o644 }); };
   for (const [file, text] of Object.entries(files)) put(file, text);
@@ -38,13 +40,13 @@ function world(review = false, names = ["package/main.js"]) {
     writeFileSync(watchFile, JSON.stringify({ schemaVersion: 1, code: 3, report: "Published agent CLI versions ahead of their verified set (`src/adapters/compat.ts`).\n", ahead, verified: [], matrix: { include: [] },
       ...(state?.open.length ? { openPulls: state.open } : {}), ...(state && !state.complete ? { openPullsUnknown: true } : {}), ...extra }));
     for (const id of IDS) { const d = join(summaries, `compat-receipt-${id}-${version}`); mkdirSync(d); writeFileSync(join(d, "summary.json"), JSON.stringify(summary(id, version, !failing.includes(id)))); }
-    const build = async (_: CompatBuildContext) => { writeFileSync(join(root, SERVER), "// fake build\n"); writeFileSync(join(root, PLUGIN), JSON.stringify({ name: "agent-hub", version: "0.34.1" })); writeFileSync(join(root, NOTICE), "generated\n"); };
+    const build = async (_: CompatBuildContext) => { if (review) writeFileSync(join(root, TABLE), "rebuilt"); writeFileSync(join(root, SERVER), "// fake build\n"); writeFileSync(join(root, PLUGIN), JSON.stringify({ name: "agent-hub", version: "0.34.1" })); writeFileSync(join(root, NOTICE), "generated\n"); };
     const prepared = await prepareCompatArtifacts({ root, out, watchFile, summariesDir: summaries, sourceBaseSha: BASE, date: DATE }, { head: () => BASE, build, upstreams: UP,
       compareSources: (id, from, to) => ({ id, from, to, before: "sha512-" + Buffer.alloc(64, 1).toString("base64"), after: integrity, files: names }) });
     return { prepared, input: { preparedDir: out, repository: REPO, sourceBaseSha: BASE, dryRun: false } };
   }
   const open = () => api.pulls.filter(p => p.state === "open").map(p => p.head.ref);
-  return { api, prepare, open, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, api, prepare, open, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("a full group: the real preparer output publishes one PR for both ids", async () => {
@@ -171,4 +173,27 @@ test("#2473 unsafe filenames fail before any publisher write", async () => {
       expect(w.api.writes).toHaveLength(0);
     } finally { w.cleanup(); }
   }
+});
+
+test("#2473 restores the checkout and publishes only the exact generated table change", async () => {
+  const w = world(true);
+  try {
+    const before = readFileSync(join(w.root, TABLE), "utf8");
+    const p = await w.prepare("99.0.0");
+    expect(readFileSync(join(w.root, TABLE), "utf8")).toBe(before);
+    await runCompatPublisher(p.input, w.api);
+    const pr = w.api.pulls[0]!, old = pr.head.sha, tree = w.api.commits.get(old)!.tree;
+    const expected = JSON.parse(before);
+    for (const id of IDS) expected.entries[id].verified.push("99.0.0");
+    const files = w.api.files(old);
+    expect(files[TABLE]).toBe(JSON.stringify(expected, null, 2) + "\n");
+    const next = w.api.token();
+    expected.entries.qwen.gate = "observe";
+    w.api.addCommit(next, { ...files, [TABLE]: JSON.stringify(expected, null, 2) + "\n" }, [old]);
+    pr.head.sha = next; w.api.refs.set(pr.head.ref, next);
+    pr.body = pr.body.replaceAll(old, next).replaceAll(tree, w.api.commits.get(next)!.tree);
+    const n = w.api.writes.length;
+    await expect(runCompatPublisher((await w.prepare("99.0.0")).input, w.api)).rejects.toMatchObject({ causeClass: "manual-files" });
+    expect(w.api.writes).toHaveLength(n);
+  } finally { w.cleanup(); }
 });
