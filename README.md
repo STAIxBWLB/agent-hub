@@ -351,6 +351,7 @@ Use `ahub export --format jsonl --read-only` to export the current project's eve
 | [Managed model routes](docs/operations.md#follow-dot-serving-decisions-2552) | Preview pins offline and opt in to following adopted dot combos and gateway changes without restarting the relay |
 | [Operations guide](docs/operations.md) | console, task flow, Pi and models, dashboard, projects, upgrade and recovery |
 | [Jcode MCP isolation check](docs/operations.md) | `ahub doctor`, the roster preflight and the `ahub init` preview list every extra MCP server a hub-owned Jcode would load, with its source file (search the operations guide for "Isolation check") |
+| [Private creation receipts](docs/operations.md#private-creation-receipts-2597-1824) | optional and off by default: a receipt for a task you create with an explicit class, with a lookup if the reply is lost |
 | [Hub memory](docs/memory.md) | how memory is stored, shared and recalled |
 | [Security notes](docs/security.md) | what the hub defends and what it does not |
 | [Design spec](docs/specs/2026-09-19-agent-hub-design.md) | how it is built and why |

@@ -63,6 +63,8 @@ export function initializeBoardSchema(db: Database): void {
   if (!have.has("needs_person")) db.run("ALTER TABLE tasks ADD COLUMN needs_person INTEGER NOT NULL DEFAULT 0");
   if (!have.has("draft")) db.run("ALTER TABLE tasks ADD COLUMN draft INTEGER NOT NULL DEFAULT 0");
   if (!have.has("planning_revision")) db.run("ALTER TABLE tasks ADD COLUMN planning_revision INTEGER NOT NULL DEFAULT 0");
+  // #1824: private creation receipts. Scope digest, commitment and version, plus the receipt fields for a receipt row (both null for a spent row). No task id or text.
+  db.run("CREATE TABLE IF NOT EXISTS receipt_rows (scope TEXT NOT NULL, commitment TEXT NOT NULL, v INTEGER NOT NULL, created_ms INTEGER, binding TEXT, PRIMARY KEY (scope, commitment))");
   db.run(`CREATE TABLE IF NOT EXISTS releases (
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, goal TEXT NOT NULL,
     release_order INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'planning', planned_start INTEGER, cut INTEGER, ship INTEGER,

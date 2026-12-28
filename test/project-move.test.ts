@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ControlClient } from "../src/hub/control-client.ts";
@@ -68,6 +68,23 @@ test("project move preserves port and rewrites all scoped rows, both handoff dir
     expect(JSON.parse(readFileSync(join(f.state, "project.json"), "utf8"))).toMatchObject({ root: f.newRoot, projectId: newId });
     expect(JSON.parse(readFileSync(join(f.state, "runtime.json"), "utf8"))).toMatchObject({ projectRoot: f.newRoot, projectId: newId, stateDir: f.state });
     expect(withDatabase(join(applied.archive, "registry.db"), db => db.query("SELECT id FROM projects WHERE root = ?").get(f.old.root))).toEqual({ id: f.old.id });
+  } finally { f.close(); }
+});
+
+test("a move archive that holds private receipt rows is owner-only (#1824)", () => {
+  const f = fixture();
+  try {
+    withDatabase(f.db, db => {
+      db.run("CREATE TABLE receipt_rows (scope TEXT NOT NULL, commitment TEXT NOT NULL, v INTEGER NOT NULL, created_ms INTEGER, binding TEXT, PRIMARY KEY (scope, commitment))");
+      db.run("INSERT INTO receipt_rows VALUES ('s', 'c', 1, 1, 'b')");
+    });
+    const preview = previewProjectMove(f.registry, f.old.root, f.newRoot);
+    const applied = applyProjectMove(f.registry, f.old.id, f.newRoot, undefined, preview.fingerprint);
+    const copy = join(applied.archive, `${f.old.id}.db`);
+    expect(withDatabase(copy, db => db.query("SELECT commitment FROM receipt_rows").get())).toEqual({ commitment: "c" });
+    expect(statSync(applied.archive).mode & 0o077).toBe(0);
+    expect(statSync(join(f.newRoot, ".agenthub", "archive")).mode & 0o077).toBe(0);
+    expect(statSync(copy).mode & 0o077).toBe(0);
   } finally { f.close(); }
 });
 

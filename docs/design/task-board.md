@@ -14,6 +14,9 @@ paths:
   - src/hub/review-decision.ts
   - src/hub/review-budget.ts
   - src/hub/tasks.ts
+  - src/hub/private-receipts.ts
+  - src/hub/control/receipt-messages.ts
+  - src/cli/receipt-command.ts
   - src/hub/tasks-audit.ts
   - src/hub/tasks-backlog.ts
   - src/hub/tasks-cancel.ts
@@ -832,6 +835,18 @@ and no background scanner, timer or model judge is introduced. Live pilots
 require the person's separate instruction.
 
 Survey reports accept at most 64 candidates and 64 KiB per normalized request. A candidate has at most 64 literal paths (512 bytes each) and 2048-byte narrative fields. Generated card detail, including any reopening reason, is at most 8 KiB; oversized combinations refuse with a shortening next step. Historical readback returns at most 16 reasons per key; a 1000-row history window that cannot be read completely remains unknown and suppressed. The bounded 32-key/3072-byte brief is a summary, not a complete rejection inventory. `advisor_surveys` advertises parser/recovery support independently of lifecycle mode, but survey tools and task metadata are published only when enabled. Persisted survey or considered state requires that feature and its conditional integrity proof on recovery; empty legacy stores keep their existing format floor.
+
+## Private creation receipts (#2597, #1824)
+
+Optional and off by default. A project opts in with an owner-only scope key file `receipt-scope.key` in its state directory (`.agenthub/state/` under the project root by default; exactly 64 lowercase hex characters, mode 0600, one link, no symlink). An absent, malformed or unsafe file reads as unavailable.
+
+- Surface: `ahub task receipt-propose` and `ahub task receipt-show`, one JSON object on redirected stdin (`commitment, class, title, detail` and `commitment`), a typed yes on the controlling terminal, no `--yes`, nothing sensitive on argv. The daemon announces the `private_receipts` feature.
+- Transport: the control messages `receipt_challenge`, `receipt_propose` and `receipt_show`, console role only and never a tool or peer. They are not `t:"task"` and not a field of `hub_task_propose`, so the write-replay registry and the public tool schema never see a commitment. Each operation answers a single-use challenge (bound to the connection, 60 s) with an HMAC keyed by the scope key over the exact request bytes.
+- Creation: only the built-in development profile, an explicit valid class, the PII screen on. `Tasks.propose` is unchanged in order and model calls. A host creation hook receives the final screen verdict, the final PII answer and the explicit class, and writes the row in the task's insert transaction, so a duplicate or a failure rolls the task back with no notice. A screen verdict other than clear creates the task and stores a spent row only.
+- Storage: table `receipt_rows` keyed by (sha256 of the scope key, commitment) with `v`, `createdMs` and `binding` (both null for a spent row). No task id, title, class or raw key. Rows never change. A new key starts a new scope and lookup says that rows of another scope exist.
+- Binding: `sha256(JSON ["proposal-v1", scopeKey, commitment, createdMs, stateSha256, class])`, where the state hash is over `{title, detail}` as inserted.
+- Limit: a process of the same OS user that can read the key file can imitate the authorization. A host administrator is out of scope. Archive copies made by a project move are private, a move keeps the scope only when the key file moves with the state directory, and restoring an older copy can forget used commitments.
+- An error after the commit answers that the outcome needs a lookup, never that no task was created.
 
 ## Agent CLI drift cards (#2466 T5)
 

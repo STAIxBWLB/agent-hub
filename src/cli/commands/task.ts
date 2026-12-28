@@ -45,6 +45,11 @@ export async function run(context: CommandContext) {
         return await shownTask(renderReviewDecision)(taskOp("hub_review_decide", { ...fields, id: Number(rest[0]) }, false, hub));
       } finally { hub.close(); }
     }
+    if (sub === "receipt-propose" || sub === "receipt-show") {
+      const { runReceipt } = await import("../receipt-command.ts");
+      if (rest.length) return fail(`usage: ahub task ${sub} with one JSON object on stdin`);
+      return runReceipt(sub, identity.role, stateDir, connect, fail);
+    }
     if (sub === "role") {
       if (rest.length !== 2 || !/^[1-9]\d*$/.test(rest[0]!)) fail("usage: ahub task role <id> <role|none>");
       const hub = await connect();

@@ -1,3 +1,4 @@
+import type { CreationContext } from "./private-receipts.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { shellQuote } from "../primitives.ts";
 import { assignmentInstruction, instructedExecution } from "./instructed-exact.ts";
@@ -1051,6 +1052,8 @@ export class Tasks {
     });
   }
 
+  /** #1824: the built-in development profile, neither renamed nor customized. */
+  builtinDevProfile = (): boolean => (this.d.profile ?? "dev") === "dev" && !(this.d.profileData && this.d.profileData !== projectProfile("dev"));
   isPii = (task: Pick<Task, "signals">) => task.signals.includes("pii_path") || (task.signals.includes("pii") && this.d.routing().constraints.pii === "local_only");
 
   private signalsFor(task: Pick<Task, "title" | "detail" | "refs"> & { plan?: TaskPlan }, routing = this.d.routing()) {
@@ -2883,7 +2886,7 @@ export class Tasks {
 
   changeRelease(by: PeerId, input: { id: number; revision: number; state?: ReleaseState; plannedStart?: number | null; cut?: number | null; ship?: number | null }): Release { return this.release.changeRelease(by, input); }
 
-  async propose(by: PeerId, input: { title?: string; detail?: string; class?: string; role?: unknown; reason?: unknown; refs?: TaskRefs; plan?: TaskPlan; owner?: PeerId; after?: unknown; urgent?: unknown; needs_network?: unknown; needs_worktree?: unknown; backlog?: unknown; draft?: unknown; goal?: unknown; [HOST_ROADMAP_DRAFT]?: unknown }, external?: GitHubSource, created?: () => void, fence?: (screenedSignals?: readonly string[]) => string | undefined, hostCreatedHook?: (task: Task) => void): Promise<Task> {
+  async propose(by: PeerId, input: { title?: string; detail?: string; class?: string; role?: unknown; reason?: unknown; refs?: TaskRefs; plan?: TaskPlan; owner?: PeerId; after?: unknown; urgent?: unknown; needs_network?: unknown; needs_worktree?: unknown; backlog?: unknown; draft?: unknown; goal?: unknown; [HOST_ROADMAP_DRAFT]?: unknown }, external?: GitHubSource, created?: () => void, fence?: (screenedSignals?: readonly string[]) => string | undefined, hostCreatedHook?: (task: Task, context: CreationContext) => void): Promise<Task> {
     let proposalSignals: readonly string[] | undefined;
     const requestCheck = this.requestCheck(by, fence ? () => fence(proposalSignals) : undefined);
     const detail = String(input.detail ?? "");
@@ -2995,7 +2998,7 @@ export class Tasks {
     this.warmRepository({ refs: draft.refs, plan });
     const repositoryMismatch = !this.isPii({ signals }) && this.repositories.mismatch(draft.refs, plan);
     requestCheck();
-    let task = this.d.board.propose(by, { ...draft, plan, ...(external ? { external } : {}), ...(deps.length ? { deps } : {}), ...(reserved ? { reserved } : {}), signals, ...(backlog ? { backlog: true } : {}), ...(input.draft === true ? { draft: true } : {}) }, hostCreatedHook);
+    let task = this.d.board.propose(by, { ...draft, plan, ...(external ? { external } : {}), ...(deps.length ? { deps } : {}), ...(reserved ? { reserved } : {}), signals, ...(backlog ? { backlog: true } : {}), ...(input.draft === true ? { draft: true } : {}) }, hostCreatedHook && (inserted => hostCreatedHook(inserted, { screen: !screening ? "off" : screened?.label === "clear" ? "clear" : "other", isPii: this.isPii({ signals }), ...(baseGiven ? { explicitClass: baseGiven } : {}), builtinDev: profile === "dev" && !(this.d.profileData && this.d.profileData !== projectProfile("dev")) })));
     if (repositoryMismatch) this.releaseNotice(`task #${task.id}: refs and plan name different repositories; check refs.repo before editing`);
     if (this.d.coordination) this.coordinationModes.set(task.id, this.d.coordination());
     created?.();

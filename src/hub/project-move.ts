@@ -175,6 +175,7 @@ function backupDatabase(file: string, target: string): void {
     db.run(`PRAGMA busy_timeout = ${HUB_DB_BUSY_TIMEOUT_MS}`);
     db.query("VACUUM INTO ?").run(target);
   } finally { db.close(); }
+  chmodSync(target, 0o600); // a copy may hold private receipt rows (#1824): owner-only like the archive directory
   sync(target);
 }
 
