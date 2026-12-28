@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Board } from "../src/hub/board.ts";
@@ -462,4 +462,21 @@ test("the control transport carries an 8000 character request and a near-cap esc
     expect(reply.echo).toBe(request);
   }
   expect(seen).toEqual(requests);
+});
+
+test("real redirected stdin: an over-limit multibyte request in several chunks gets the oversize message before any confirmation, connection or write", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-cli-stdin-")); clean.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(AGENTHUB|ORCA|CLAUDE|CODEX|JCODE)/.test(name))) as Record<string, string>;
+  const bytes = Buffer.from(JSON.stringify({ commitment: COMMIT, class: "implement", title: "SECRETTITLE", detail: "가".repeat(30000) }), "utf8");
+  expect(bytes.length).toBeGreaterThan(RECEIPT_REQUEST_LIMIT);
+  for (const operation of ["receipt-propose", "receipt-show"]) {
+    const child = Bun.spawn(["bun", join(import.meta.dir, "../src/cli/main.ts"), "task", operation], { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    // Chunks of 7001 bytes: no chunk boundary falls on a character boundary, and the limit is crossed part way through.
+    try { for (let at = 0; at < bytes.length; at += 7001) { child.stdin.write(bytes.subarray(at, at + 7001)); await child.stdin.flush(); } child.stdin.end(); } catch { /* the reader stopped early, which is the point */ }
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect(code, operation).not.toBe(0);
+    expect(err, operation).toContain(RECEIPT_TOO_LARGE); expect(out, operation).toBe("");
+    expect(err, operation).not.toContain("SECRETTITLE"); expect(err, operation).not.toContain("yes");     // no confirmation prompt
+    expect(existsSync(join(cwd, ".agenthub")), operation).toBe(false);                                     // no project, hub or state was touched
+  }
 });
