@@ -379,3 +379,78 @@ test("#2473 a carrier digest changed at the same head during the jobs read preve
     expect(w.api.issues).toHaveLength(1);
   } finally { w.cleanup(); }
 });
+
+for (const outcome of ["checked", "unchecked", "changed before close"]) test("#2473 redundant newer PR: second carrier " + outcome, async () => {
+  const { w, ids, newer, group } = await carrierWorld();
+  try {
+    // A partial publication left two newer PRs open for the same member.
+    const first = w.api.pulls.find(p => p.head.ref === newer)!;
+    first.state = "closed";
+    await publish(w, "101.0.0", ["qwen-capabilities"]);
+    first.state = "open";
+    const second = w.api.pulls.at(-1)!;
+    w.api.runs = w.api.runs.filter(run => run.head_sha !== first.head.sha && (outcome !== "unchecked" || run.head_sha !== second.head.sha));
+    let fired = false;
+    if (outcome === "changed before close") w.api.beforeWrite = () => {
+      if (w.api.calls.at(-1)?.route.endsWith("/dispatches")) { fired = true; second.state = "closed"; }
+    };
+    const result = await publish(w, "99.0.0", ids);
+    expect(fired).toBe(outcome === "changed before close");
+    expect(w.open().includes(group)).toBe(outcome !== "checked");
+    expect(w.api.comments).toHaveLength(outcome === "checked" ? 1 : 0);
+    if (outcome === "unchecked") expect([newer, second.head.ref]).toContain(result.kept?.[0]?.replacement);
+    if (outcome === "changed before close") expect(result.kept?.[0]?.replacement).toBe(second.head.ref);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 a checked carrier for one omitted member cannot cover a different member", async () => {
+  const w = world();
+  try {
+    await publish(w);
+    await publish(w, "100.0.0", ["qwen-capabilities"]);
+    await publish(w, "101.0.0", ["qwen-dual"]);
+    const other = w.api.pulls.at(-1)!;
+    w.api.runs = w.api.runs.filter(run => run.head_sha !== other.head.sha);
+    const result = await publish(w);
+    expect(w.open()).toContain(groupBranch);
+    expect(result.kept?.[0]?.replacement).toBe(other.head.ref);
+    expect(w.api.comments).toHaveLength(0);
+  } finally { w.cleanup(); }
+});
+
+for (const mode of ["validate", "dry", "apply"]) test("#2473 " + mode + " names the manually edited PR behind a blocked split and its members", async () => {
+  const w = world();
+  try {
+    await publish(w);
+    const members = ["qwen-capabilities", "qwen-dual"];
+    await publish(w, "100.0.0", members);
+    const blocker = w.api.pulls.at(-1)!;
+    edit(w, blocker.head.ref);
+    const { input } = await w.prepare("99.0.0", [], {}, true, IDS, [], Object.fromEntries(members.map(id => [id, "100.0.0"])));
+    const count = w.api.writes.length;
+    const result = await runCompatPublisher({ ...input, validateOnly: mode === "validate", dryRun: mode === "dry" }, w.api);
+    expect(result.blocked).toMatchObject([{ number: blocker.number, ids: members }]);
+    expect(result.kept).toMatchObject([{ number: w.api.pulls[0]!.number, replacement: blocker.head.ref, blockedBy: blocker.number }]);
+    const notes = publicationNotes(result);
+    expect(notes).toContain("PR #" + blocker.number);
+    expect(notes).toContain(members.join("+"));
+    expect(notes).not.toContain("compat/qwen-99.0.0");
+    expect(w.api.comments).toHaveLength(0);
+    expect(w.open()).toContain(groupBranch);
+    if (mode !== "apply") expect(w.api.writes).toHaveLength(count);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 validation and dry run report the same kept PR for an unchecked carrier", async () => {
+  const { w, ids, newer } = await carrierWorld();
+  try {
+    w.api.runs = [];
+    const { input } = await w.prepare("99.0.0", [], {}, true, ids);
+    const count = w.api.writes.length;
+    const validation = await runCompatPublisher({ ...input, validateOnly: true }, w.api);
+    const dry = await runCompatPublisher({ ...input, dryRun: true }, w.api);
+    expect(dry.kept?.[0]?.replacement).toBe(newer);
+    expect(validation.kept).toEqual(dry.kept);
+    expect(w.api.writes).toHaveLength(count);
+  } finally { w.cleanup(); }
+});

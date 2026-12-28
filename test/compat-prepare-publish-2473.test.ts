@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
-import { GithubApiError, publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
+import { GithubApiError, publicationNotes, retainManagedReceiptRows, runCompatPublisher } from "../scripts/compat-publish-run.ts";
 import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
@@ -32,17 +33,20 @@ function world(review = false, names = ["package/main.js"]) {
       ...(review && id === "qwen" ? [{ id: "source-review", category: "linux-ci", requiredForAdmission: true, status: "not-run", cause: "source-review-required", reason: "UPSTREAM_MARKER <tag>", nextStep: "UPSTREAM_MARKER" }] : [])] });
   let round = 0;
   /** Prepares like the workflow does: the watcher's state for the live PRs, written to watch.json, then the real preparer; returns the prepared directory. */
-  async function prepare(version: string, failing: string[] = [], extra: Record<string, unknown> = {}, useLiveState = true) {
+  async function prepare(version: string, failing: string[] = [], extra: Record<string, unknown> = {}, useLiveState = true, pick = IDS, child = false, timeout = false) {
     round++; const dir = join(root, `round-${round}`), summaries = join(dir, "receipts"), out = join(dir, "prepared"), watchFile = join(dir, "watch.json");
     mkdirSync(summaries, { recursive: true });
-    const ahead = IDS.map(id => ({ id, version }));
+    const ahead = pick.map(id => ({ id, version }));
     const state = useLiveState ? await publisherState(REPO, async (url: string) => ({ json: async () => /[?&]page=1\b/.test(url) ? api.pulls.filter(p => /state=open/.test(url) ? p.state === "open" : /state=all/.test(url) ? true : p.state !== "open") : [] })) : undefined;
     writeFileSync(watchFile, JSON.stringify({ schemaVersion: 1, code: 3, report: "Published agent CLI versions ahead of their verified set (`src/adapters/compat.ts`).\n", ahead, verified: [], matrix: { include: [] },
       ...(state?.open.length ? { openPulls: state.open } : {}), ...(state && !state.complete ? { openPullsUnknown: true } : {}), ...extra }));
-    for (const id of IDS) { const d = join(summaries, `compat-receipt-${id}-${version}`); mkdirSync(d); writeFileSync(join(d, "summary.json"), JSON.stringify(summary(id, version, !failing.includes(id)))); }
+    for (const id of pick) { const d = join(summaries, `compat-receipt-${id}-${version}`); mkdirSync(d); writeFileSync(join(d, "summary.json"), JSON.stringify(summary(id, version, !failing.includes(id)))); }
     const build = async (_: CompatBuildContext) => { if (review) writeFileSync(join(root, TABLE), "rebuilt"); writeFileSync(join(root, SERVER), "// fake build\n"); writeFileSync(join(root, PLUGIN), JSON.stringify({ name: "agent-hub", version: "0.34.1" })); writeFileSync(join(root, NOTICE), "generated\n"); };
     const prepared = await prepareCompatArtifacts({ root, out, watchFile, summariesDir: summaries, sourceBaseSha: BASE, date: DATE }, { head: () => BASE, build, upstreams: UP,
-      compareSources: (id, from, to) => ({ id, from, to, before: "sha512-" + Buffer.alloc(64, 1).toString("base64"), after: integrity, files: names }) });
+      compareSources: child ? undefined : (id, from, to) => {
+        if (timeout) execFileSync(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], { timeout: 100, stdio: "pipe" });
+        return { id, from, to, before: "sha512-" + Buffer.alloc(64, 1).toString("base64"), after: integrity, files: names };
+      } });
     return { prepared, input: { preparedDir: out, repository: REPO, sourceBaseSha: BASE, dryRun: false } };
   }
   const open = () => api.pulls.filter(p => p.state === "open").map(p => p.head.ref);
@@ -89,6 +93,7 @@ test("an unknown pull inventory never reads the PR list: validate-only and apply
     expect(w.api.writes.some(row => /\/git\/|\/pulls/.test(row.route))).toBe(false);
     expect(w.api.issues.map(issue => issue.body).join("\n")).toContain("pi");
     expect(publicationNotes(result)).toContain("pull-inventory-unknown");
+    expect(publicationNotes(result)).toContain("watch");
   } finally { w.cleanup(); }
 });
 
@@ -195,5 +200,96 @@ test("#2473 restores the checkout and publishes only the exact generated table c
     const n = w.api.writes.length;
     await expect(runCompatPublisher((await w.prepare("99.0.0")).input, w.api)).rejects.toMatchObject({ causeClass: "manual-files" });
     expect(w.api.writes).toHaveLength(n);
+  } finally { w.cleanup(); }
+});
+
+for (const pending of [false, true]) test("#2473 holding a sibling preserves " + (pending ? "pending source review" : "passed proof") + " in the tracker", async () => {
+  const w = world(pending);
+  try {
+    await runCompatPublisher((await w.prepare("99.0.0")).input, w.api);
+    const { prepared, input } = await w.prepare("99.0.0", [], {}, true, ["qwen"]);
+    expect(prepared.bundles).toEqual([]);
+    expect(prepared.rejectedBatch).toBe(false);
+    const result = await runCompatPublisher(input, w.api);
+    expect(result.actions).toEqual(prepared.plan.actions);
+    expect(result.actions).toMatchObject([{ kind: "update-drift", id: "qwen", cause: "held-sibling" }]);
+    expect(publicationNotes(result)).toContain("pi has no replacement");
+    const body = w.api.issues[0]!.body;
+    const retained = retainManagedReceiptRows("watch", body, [], IDS, ["qwen"]);
+    expect(retained).toContain("Cause: held-sibling.");
+    expect(retained).toContain("identity: pass (ok)");
+    expect(retained).toContain("missing");
+    expect(retained).not.toContain("Run each required leg");
+    expect(retained.includes("source-review: not-run (source-review-required)")).toBe(pending);
+    expect(w.api.comments).toHaveLength(0);
+    expect(w.open()).toEqual(["compat/pi+qwen-99.0.0"]);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 an older not-run receipt row still round trips byte for byte", () => {
+  const block = '<!-- agent-compat-receipt:start {"id":"qwen","version":"99.0.0","cause":"not-run","legs":[]} -->\n### qwen 99.0.0\n\nCause: not-run.\nNext step: Run each required leg on its supported runner; retain manual boundaries.\n\n<!-- agent-compat-receipt:end -->';
+  expect(retainManagedReceiptRows("watch", block, [], IDS, ["qwen"])).toContain(block);
+});
+
+test("#2473 a page-two failure with prepared bundles withholds only writes to PRs and discards partial results", async () => {
+  const w = world();
+  try {
+    const { input, prepared } = await w.prepare("99.0.0", ["pi"]);
+    expect(prepared.bundles).toHaveLength(1);
+    const pages: number[] = [];
+    w.api.pullPage = page => {
+      pages.push(page);
+      if (page === 2) throw new GithubApiError(503);
+      return Array.from({ length: 100 }, () => ({ user: { login: "person" }, head: { ref: "compat/qwen-99.0.0" }, state: "open" }));
+    };
+    await expect(runCompatPublisher({ ...input, dryRun: true }, w.api)).rejects.toMatchObject({ status: 503 });
+    const validated = await runCompatPublisher({ ...input, validateOnly: true }, w.api);
+    expect(validated.withheld).toBe("pull-inventory-unknown");
+    expect(w.api.writes).toHaveLength(0);
+    const applied = await runCompatPublisher(input, w.api);
+    expect(pages).toEqual([1, 2, 1, 2, 1, 2]);
+    expect(applied.withheld).toBe("pull-inventory-unknown");
+    expect(publicationNotes(applied)).toContain("live");
+    expect(applied.actions.map(a => a.kind)).toEqual(["update-drift"]);
+    expect(w.api.issues[0]!.body).toContain("### pi 99.0.0");
+    expect(w.api.writes.map(w => w.route)).toEqual(["/repos/" + REPO + "/issues"]);
+    w.api.pullPage = undefined;
+    expect((await runCompatPublisher(input, w.api)).pullRequests.map(p => p.id)).toEqual(["qwen"]);
+  } finally { w.cleanup(); }
+});
+
+for (const fault of ["invalid page", "bot provenance", "bad bundle"]) test("#2473 live pull fallback never masks " + fault, async () => {
+  const w = world();
+  try {
+    const { input } = await w.prepare("99.0.0", ["pi"]);
+    if (fault === "bad bundle") {
+      w.api.pullPage = () => { throw new GithubApiError(503); };
+      const main = w.api.files(BASE);
+      w.api.addCommit(BASE, { ...main, [SOURCE]: main[SOURCE] + "\n" });
+    } else if (fault === "invalid page") {
+      const send = w.api.request.bind(w.api);
+      w.api.request = async (method, route, body) => route.includes("/pulls?") ? {} : send(method, route, body);
+    } else {
+      w.api.pullPage = () => [{ user: { login: "github-actions[bot]", type: "Bot" }, head: { repo: { full_name: REPO }, ref: "compat/qwen-99.0.0" }, title: "wrong" }];
+    }
+    const causeClass = fault === "invalid page" ? "inventory" : fault === "bad bundle" ? "source-patch" : "bot-provenance";
+    for (const validateOnly of [true, false]) await expect(runCompatPublisher({ ...input, validateOnly }, w.api)).rejects.toMatchObject({ causeClass });
+    expect(w.api.writes).toHaveLength(0);
+  } finally { w.cleanup(); }
+});
+
+for (const failure of ["child exit", "invalid JSON", "invalid comparison", "timeout"]) test("#2473 preparation classifies " + failure + " without child output", async () => {
+  const w = world(true, ["../PRIVATE_CHILD_MARKER"]);
+  try {
+    const child = failure === "child exit" || failure === "invalid JSON";
+    if (child) writeFileSync(join(w.root, "scripts/compat-source-diff.ts"),
+      'console.error("PRIVATE_CHILD_MARKER"); console.log("PRIVATE_CHILD_MARKER"); process.exit(' + (failure === "child exit" ? 1 : 0) + ');');
+    let error: unknown;
+    try { await w.prepare("99.0.0", [], {}, true, IDS, child, failure === "timeout"); } catch (e) { error = e; }
+    expect(error).toMatchObject({ cause: failure === "timeout" ? "timeout" : "source-comparison" });
+    expect(String(error)).not.toContain("PRIVATE_CHILD_MARKER");
+    if (failure !== "timeout") expect(String(error)).toMatch(/artifacts.*digests.*archive limits/);
+    expect(readdirSync(join(w.root, "round-1", "prepared"))).toEqual([]);
+    expect(w.api.writes).toHaveLength(0);
   } finally { w.cleanup(); }
 });
