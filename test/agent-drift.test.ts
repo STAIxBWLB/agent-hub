@@ -8,7 +8,7 @@ import { paint } from "../src/cli/console-state.ts";
 import { renderStatus, statusAttention } from "../src/cli/output.ts";
 import { COMPAT, assessVersion, hubPinnedVerified, trustFile, writeTrust, type CompatId } from "../src/adapters/compat.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
-import { driftCardOf, driftCards, driftedAgents, driftSyncCause, driftSyncLogLine, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
+import { agentOwnership, driftCardOf, driftCards, driftedAgents, driftSyncCause, driftSyncLogLine, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
 import { Board } from "../src/hub/board.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -619,11 +619,18 @@ test("#2466 two or four ids of one CLI are one card naming each id, version, sta
   expect(JSON.stringify(hostile)).not.toMatch(/\/Users|etc\/passwd|\\n\/|ssh/);
 });
 
-async function cardDaemon(initial: AgentVersionRow[], options: { planner?: boolean } = {}) {
+async function cardDaemon(initial: AgentVersionRow[], options: { planner?: boolean; source?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-drift-card-"));
   const stateDir = join(dir, ".agenthub/state");
   mkdirSync(stateDir, { recursive: true });
-  const state = { rows: initial, probes: 0 };
+  // #2633: cards are filed only in the agent-hub source project, so the default fixture is one: the package name and an empty compat file.
+  const makeSource = (source: boolean) => {
+    if (!source) { rmSync(join(dir, "package.json"), { force: true }); return; }
+    mkdirSync(join(dir, "src/adapters"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@staix/agent-hub" })); writeFileSync(join(dir, "src/adapters/compat.ts"), "");
+  };
+  makeSource(options.source !== false);
+  const state = { rows: initial, probes: 0 }, notices: string[] = [];
   const start = () => startDaemon({
     cwd: dir, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
     config: { ...DEFAULT_CONFIG, roles: options.planner === false ? {} : { claude: ["planner"] }, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false } },
@@ -633,6 +640,7 @@ async function cardDaemon(initial: AgentVersionRow[], options: { planner?: boole
     const planner = await ControlClient.connect(stateDir, { role: "peer", peer: "claude" });
     planner.onPush = (message) => {
       if (message.t !== "deliver") return;
+      for (const env of message.envs as { body: string }[]) notices.push(env.body);
       void (async () => {
         await planner.request({ t: "delivery_receipt", deliveryId: message.deliveryId, generation: message.generation, state: "accepted" });
         await planner.request({ t: "delivery_complete", deliveryId: message.deliveryId, generation: message.generation });
@@ -643,7 +651,7 @@ async function cardDaemon(initial: AgentVersionRow[], options: { planner?: boole
   const read = <T>(use: (board: Board) => T): T => { const board = new Board(join(stateDir, "hub.db")); try { return use(board); } finally { board.close(); } };
   const cards = (cli?: string) => read(board => board.list().flatMap(task => { const card = driftCardOf(task); return card && (!cli || card.cli === cli) ? [{ id: task.id, state: task.state, versions: card.versions, by: task.history.at(-1)?.by, task }] : []; }));
   const sweeps = async (more = 3) => { const before = state.probes; await until(() => state.probes >= before + more, "sweeps"); };
-  return { dir, stateDir, state, start, attach, read, cards, sweeps, done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, stateDir, state, notices, makeSource, start, attach, read, cards, sweeps, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test("#2466 AC8 two drifted ids of one CLI file one card, a restart files no second, and a newer version supersedes an untouched card", async () => {
@@ -925,4 +933,49 @@ for (const when of ["during the cancel's screen", "before the sweep starts"] as 
     // The next sweep changes nothing.
     expect(await tasks.syncAgentDriftCards(driftedAgents([row("jcode", "in-line", "9.9.10")]), true)).toEqual({ filed: [], withdrawn: [] });
   } finally { board.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+// #2633: a project that is not the agent-hub source files no drift card and withdraws the untouched ones it has.
+const NON_SOURCE_REASON = "Agent CLI receipts are repeated in the agent-hub project, so this project keeps no card.";
+test("#2633 AC1 a project that is not the agent-hub source files no card and no backlog entry however often it sweeps", async () => {
+  const f = await cardDaemon([row("jcode", "in-line", "9.9.9"), row("kimi-review", "refused", "2.10.2")], { source: false });
+  const daemon = await f.start(), planner = await f.attach();
+  try {
+    await f.sweeps(4);
+    expect(f.cards()).toEqual([]);
+    expect(f.read(board => board.list())).toEqual([]);
+  } finally { planner.close(); await daemon.stop(); f.done(); }
+});
+
+test("#2633 AC2 cards filed while the root answers owner are withdrawn on the next sweep after it stops, and come back when it answers owner again", async () => {
+  const f = await cardDaemon([row("jcode", "in-line", "9.9.9"), row("kimi-review", "refused", "2.10.2")]);
+  const daemon = await f.start(), planner = await f.attach();
+  try {
+    await until(() => f.cards().length === 2, "a card per CLI");
+    f.makeSource(false);
+    await until(() => f.cards().every(card => card.state === "cancelled"), "every untouched card withdrawn");
+    for (const card of f.cards()) expect(card.task.history.at(-1)).toMatchObject({ by: "hub", note: NON_SOURCE_REASON });
+    await f.sweeps(3);
+    expect(f.cards()).toHaveLength(2);                                          // nothing new was filed
+    f.makeSource(true);
+    await until(() => f.cards().filter(card => card.state === "backlog").length === 2, "the cards return under owner");
+  } finally { planner.close(); await daemon.stop(); f.done(); }
+});
+
+test("#2633 AC4 ownership reads in a fixed order: absent is other, unreadable is unknown before anything else, then the name, then the compat file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-owner-"));
+  const put = (name: string, text: string) => { mkdirSync(join(dir, name, ".."), { recursive: true }); writeFileSync(join(dir, name), text); };
+  const reset = () => { rmSync(join(dir, "package.json"), { recursive: true, force: true }); rmSync(join(dir, "src"), { recursive: true, force: true }); };
+  try {
+    expect(agentOwnership(dir)).toBe("other");                                                       // no package.json
+    expect(agentOwnership(join(dir, "package.json", "x"))).toBe("other");                            // a parent that is not a directory or is missing
+    put("package.json", "{ not json"); expect(agentOwnership(dir)).toBe("unknown");
+    put("package.json", JSON.stringify({ name: "x".repeat(70000) })); expect(agentOwnership(dir)).toBe("unknown");   // over the read cap
+    reset(); mkdirSync(join(dir, "package.json")); expect(agentOwnership(dir)).toBe("unknown");      // not a regular file
+    reset(); put("package.json", JSON.stringify({ name: "other" })); expect(agentOwnership(dir)).toBe("other");
+    put("package.json", JSON.stringify([1])); expect(agentOwnership(dir)).toBe("other");
+    put("package.json", JSON.stringify({ name: "@staix/agent-hub" })); expect(agentOwnership(dir)).toBe("other");   // no compat file
+    mkdirSync(join(dir, "src/adapters/compat.ts"), { recursive: true }); expect(agentOwnership(dir)).toBe("unknown"); // compat is a directory
+    rmSync(join(dir, "src"), { recursive: true }); put("src/adapters/compat.ts", ""); expect(agentOwnership(dir)).toBe("owner");        // an empty compat file counts
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

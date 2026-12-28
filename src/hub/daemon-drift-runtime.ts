@@ -1,7 +1,7 @@
 import { MERGE_READBACK_INTERVAL_MS } from "./sdlc-merge.ts";
 import { COMPAT, configuredCommands, hubPinnedVerified, isCompatId, type CompatId, type CompatPolicy } from "../adapters/compat.ts";
 import { agentVersionsAsync } from "../cli/agents.ts";
-import { driftedAgents, driftSyncCause, driftSyncLogLine, noticeDrift, unsettledClis, withCurrentTrust, type DriftedAgent } from "./agent-drift.ts";
+import { agentOwnership, driftedAgents, driftSyncCause, driftSyncLogLine, noticeDrift, unsettledClis, withCurrentTrust, type DriftedAgent } from "./agent-drift.ts";
 import { type Board } from "./board.ts";
 import { HUB } from "./envelope.ts";
 import { conductorPeer } from "./conductor.ts";
@@ -78,7 +78,7 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
       const logSyncFailure = (error: unknown) => scope.log(driftSyncLogLine(driftSyncCause(error, scope.bus)));
       try {
         const result = await observe(() => scope.tasks.syncAgentDriftCards(currentAgentDrift(),
-          scope.plannerPeers().some(peer => scope.bus.isRostered(peer)), unsettledClis(rows)));
+          scope.plannerPeers().some(peer => scope.bus.isRostered(peer)), unsettledClis(rows), agentOwnership(scope.opts.cwd)));
         if (result.failure !== undefined) logSyncFailure(result.failure);   // a failed withdrawal, after the other cards were tried
       } catch (error) { logSyncFailure(error); }
       observe(() => scope.writeStatus());
