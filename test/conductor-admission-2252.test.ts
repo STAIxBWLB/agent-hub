@@ -222,6 +222,34 @@ for (const verdict of ["approved", "changes_requested"]) {
   });
 }
 
+test("#2252 an unavailable brief spends the instructed approval and gives the person the terminal command in enforce", async () => {
+  const reason = "the changes could not be read";
+  const f = reviewFixture("codex", USER, "approved", {
+    sdlc: { config: () => sdlcConfig({ mode: "enforce" }) },
+    reviewBrief: () => ({ unavailable: reason }),
+  });
+  try {
+    const result = await f.execute({ argv: f.argv });
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("review brief is unavailable");
+    expect(result.error).toContain(reason);
+    expect(result.error).toContain("receipt is spent and no verdict was recorded");
+    expect(result.error).toContain("person");
+    expect(result.error).toContain("terminal");
+    expect(result.error).toContain(`cd ${shellQuote(f.scope.opts.cwd)} && ahub review ${f.id} approved --head ${reviewHead}`);
+    const task = f.board.get(f.id)!;
+    expect(task.state).toBe("in_review");
+    expect(task.history.some(entry => entry.event === "approved")).toBe(false);
+    expect(f.state.events).toHaveLength(1);
+
+    const replay = await f.execute({ argv: f.argv });
+    expect(replay.ok).toBe(false);
+    expect(replay.error).toContain("no usable instruction receipt");
+    expect(f.board.get(f.id)).toEqual(task);
+    expect(f.state.events).toHaveLength(1);
+  } finally { f.close(); }
+});
+
 function approval(f: ReturnType<typeof fixture>, offset = 0) {
   f.board.update(f.id, "codex", "accepted", { state: "in_progress" });
   const task = f.board.update(f.id, "codex", "done", { state: "approved" });

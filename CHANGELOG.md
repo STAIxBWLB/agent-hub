@@ -9,6 +9,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - `ahub roles` previews each worker's current session, push readiness and next-start frontend and watch pane without changing how peers start (Refs #2589).
 
 - In intent mode, the configured conductor can record your review of another peer's task at the full commit you name. The task history identifies the conductor. A changed or unreadable PR head blocks the verdict (#2252).
+- In enforce mode, if the hub cannot build the review brief for an instructed approval, it explains why, confirms that the instruction was spent without recording a verdict, and shows the terminal command for the same commit (Refs #2252).
 - CI now reports which documentation changes and repeated checks might qualify for a smaller run. This measurement leaves all required checks unchanged (#2624).
 - The compatibility publisher checks one newer PR per omitted member, reports missing members and manual edits in the tracker, and keeps the tracker current when a live PR list request fails. Preparation identifies source comparison failures separately (Refs #2473).
 - CLI verification now opens a draft when only source review remains. Reviewers can compare exact artifacts locally and commit their verdicts. Required checks validate the record and the publisher preserves review commits (Refs #2473).
