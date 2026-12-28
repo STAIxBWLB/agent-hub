@@ -13,10 +13,17 @@ const LOOKUP = "the outcome needs a lookup: run ahub task receipt-show with the 
 const KEY_HELP = "create receipt-scope.key in the project's state directory: a regular file owned by you, mode 0600, one link, exactly 64 lowercase hex characters and no newline (see docs/design/task-board.md, Private creation receipts)";
 const AGAIN = "run the command again from your terminal, which asks for a fresh challenge";
 
+// Every cause that can surface mid-proposal has one fixed text. Anything else a proposal refuses with is mapped to the generic text, so no request value can ride along.
+const NOT_CONSOLE = "a receipt operation is the person's own console command: run ahub task receipt-propose or receipt-show yourself from a terminal with no agent markers";
+const HOLDING = "recovery or shutdown is holding mutations: check ahub status and run the command again after it ends";
+const SESSION_GONE = "the requesting session closed before the request ran: run the command again";
+const SCREEN_TURNED_OFF = "the PII screen was turned off while the proposal ran: ask the person to turn it on, then run the command again";
+const CONDITIONS_CHANGED = "the receipt conditions changed while the proposal ran (profile, PII screen or class): check ahub status and run ahub task receipt-propose again";
+const OWN_TEXTS: readonly string[] = [NOT_CONSOLE, HOLDING, SESSION_GONE, SCREEN_TURNED_OFF, CONDITIONS_CHANGED];
 function refusal(scope: DaemonScope, { sock, c }: ControlMessage): string | undefined {
-  if (c.role !== "console" || c.instructed) return "a receipt operation is the person's own console command: run ahub task receipt-propose or receipt-show yourself from a terminal with no agent markers";
-  if (scope.stopping || scope.recoveryActive()) return "recovery or shutdown is holding mutations: check ahub status and run the command again after it ends";
-  if (sock.data !== c || c.closed || sock.readyState !== WebSocket.OPEN) return "the requesting session closed before the request ran: run the command again";
+  if (c.role !== "console" || c.instructed) return NOT_CONSOLE;
+  if (scope.stopping || scope.recoveryActive()) return HOLDING;
+  if (sock.data !== c || c.closed || sock.readyState !== WebSocket.OPEN) return SESSION_GONE;
   return undefined;
 }
 
@@ -67,15 +74,16 @@ export function receiptProposeMessage(scope: DaemonScope, m: ControlMessage): vo
   if (!title) return fail("the title is empty after whitespace is collapsed: give a non-empty title");
   if (rawDetail.length > 8000) return fail("the detail is longer than 8000 characters: shorten it, or put the full text in a spec issue and keep a short detail");
   if (profileName(scope.config.profile) !== "dev") return fail("receipts are limited to the built-in development profile: use ahub task propose for this project, or ask the person to run it with profile dev");
+  if (!scope.tasks.builtinDevProfile()) return fail("receipts need the built-in development profile unchanged: a customized profile or class set is refused; use ahub task propose, or ask the person to remove the profile overrides");
   if (!scope.tasks.screenOn()) return fail("receipts need the PII screen on: ask the person to turn on pii_screen in the routing signals, then run the command again");
   const scopeId = scopeDigest(scopeKey);
   try { if (scope.board.receipts.get(scopeId, commitment)) return fail("this commitment was already used in this scope: run ahub task receipt-show with it to read the receipt, or choose a new commitment"); } catch { return fail("the receipt store is unavailable: check ahub status, then run ahub task receipt-show with the commitment before any resubmission"); }
   scope.taskOpsInFlight++;
-  const live = (): string | undefined => refusal(scope, m) ?? (scope.tasks.screenOn() ? undefined : "the PII screen was turned off: ask the person to turn it on, then run the command again");
+  const live = (): string | undefined => refusal(scope, m) ?? (scope.tasks.screenOn() ? undefined : SCREEN_TURNED_OFF);
   void Promise.resolve(scope.startupSpecPending() ? scope.firstSpecProbe : undefined).then(() => scope.tasks.propose(USER, { title: rawTitle, detail: rawDetail, class: explicitClass }, undefined, undefined, live, (task, context) => {
-    if (context.screen === "off" || !context.builtinDev || context.explicitClass !== explicitClass || task.class !== explicitClass) throw new PreEffectToolRefusal("the receipt conditions changed while the proposal ran (profile, PII screen or class): check ahub status and run ahub task receipt-propose again");
+    if (context.screen === "off" || !context.builtinDev || context.explicitClass !== explicitClass || task.class !== explicitClass) throw new PreEffectToolRefusal(CONDITIONS_CHANGED);
     if (context.screen !== "clear" || context.isPii || task.signals.includes("pii") || task.signals.includes("pii_path")) return void scope.board.receipts.insert(scopeId, commitment, { v: RECEIPT_VERSION, createdMs: null, binding: null });
-    const createdMs = Date.now();
+    const createdMs = task.created;
     scope.board.receipts.insert(scopeId, commitment, { v: RECEIPT_VERSION, createdMs, binding: receiptBinding(scopeKey, commitment, createdMs, stateSha256(task.title, task.detail), explicitClass) });
   })).then(task => {
     const row = scope.board.receipts.get(scopeId, commitment);
@@ -85,7 +93,7 @@ export function receiptProposeMessage(scope: DaemonScope, m: ControlMessage): vo
     let stored = false;
     try { stored = scope.board.receipts.get(scopeId, commitment) !== undefined; } catch { /* unknown */ }
     if (stored) return fail(LOOKUP, false);
-    if (error instanceof PreEffectToolRefusal) return fail(`${error.message} (no task was created)`);
+    if (error instanceof PreEffectToolRefusal) return fail(OWN_TEXTS.includes(error.message) ? `${error.message} (no task was created)` : "the proposal was refused before a task was created: check ahub status and run ahub task receipt-propose again (no task was created)");
     fail("the proposal failed and its outcome is unknown: run ahub task receipt-show with the same commitment before any resubmission", false);
   }).finally(() => { scope.taskOpsInFlight--; });
 }

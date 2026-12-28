@@ -1052,6 +1052,8 @@ export class Tasks {
     });
   }
 
+  /** #1824: the built-in development profile, neither renamed nor customized. */
+  builtinDevProfile = (): boolean => (this.d.profile ?? "dev") === "dev" && !(this.d.profileData && this.d.profileData !== projectProfile("dev"));
   isPii = (task: Pick<Task, "signals">) => task.signals.includes("pii_path") || (task.signals.includes("pii") && this.d.routing().constraints.pii === "local_only");
 
   private signalsFor(task: Pick<Task, "title" | "detail" | "refs"> & { plan?: TaskPlan }, routing = this.d.routing()) {

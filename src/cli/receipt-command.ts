@@ -35,10 +35,10 @@ export function confirmOnTerminal(prompt: string): boolean {
   } catch { return false; } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* closed */ } }
 }
 
-export async function runReceipt(operation: ReceiptOperation, role: string, stateDir: string, connect: () => Promise<ControlClient>, fail: (message: string) => never, confirm: (prompt: string) => boolean = confirmOnTerminal): Promise<void> {
+export async function runReceipt(operation: ReceiptOperation, role: string, stateDir: string, connect: () => Promise<ControlClient>, fail: (message: string) => never, confirm: (prompt: string) => boolean = confirmOnTerminal, io: { read: () => Promise<string | undefined>; redirected: boolean } = { read: readStdin, redirected: !process.stdin.isTTY }): Promise<void> {
   if (role !== "console" || process.env.CLAUDECODE || process.env.CODEX_HOME && process.env.CODEX_SANDBOX) return fail("Receipts are the person's own console command; run it from a terminal with no agent markers.");
-  if (process.stdin.isTTY) return fail(`Use ahub task ${operation} with one JSON object on redirected stdin (${KEYS[operation].join(", ")}).`);
-  const bytes = await readStdin();
+  if (!io.redirected) return fail(`Use ahub task ${operation} with one JSON object on redirected stdin (${KEYS[operation].join(", ")}).`);
+  const bytes = await io.read();
   if (bytes === undefined || !parseExact(bytes, KEYS[operation])) return fail(`The request must be one JSON object with exactly ${KEYS[operation].join(", ")}, at most ${RECEIPT_REQUEST_LIMIT} bytes of UTF-8.`);
   const scopeKey = loadScopeKey(stateDir);
   if (!scopeKey) return fail("Private receipts are not enabled for this project, or receipt-scope.key is unsafe: create it in the state directory as a regular file you own, mode 0600, one link, exactly 64 lowercase hex characters and no newline (see docs/design/task-board.md, Private creation receipts).");

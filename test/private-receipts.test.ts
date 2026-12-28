@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
+import { projectProfile } from "../src/hub/profiles.ts";
 import { Peer } from "./helpers/guidance-probe-tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { authorizationMac, ReceiptChallenges, illFormed, loadScopeKey, receiptBinding, requestSha, scopeDigest, stateSha256 } from "../src/hub/private-receipts.ts";
-import { submitReceipt } from "../src/cli/receipt-command.ts";
+import { runReceipt, submitReceipt } from "../src/cli/receipt-command.ts";
 import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "../src/hub/control/receipt-messages.ts";
 import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 
@@ -16,19 +17,20 @@ const clean: (() => void)[] = [];
 afterEach(() => { for (const close of clean.splice(0).reverse()) close(); });
 const KEY = "ab".repeat(32), COMMIT = "cd".repeat(32), COMMIT2 = "ef".repeat(32);
 
-async function rig(options: { key?: string | null; label?: string; screen?: boolean; patterns?: string[]; profile?: string | null } = {}) {
+async function rig(options: { key?: string | null; label?: string; screen?: boolean; patterns?: string[]; profile?: string | null; customDev?: boolean; during?: (c: Record<string, unknown>, state: { screen: boolean }) => void } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-receipts-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   clean.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
   for (const id of ["claude", "codex"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
   const keyPath = join(cwd, "receipt-scope.key");
   if (options.key !== null) { writeFileSync(keyPath, options.key ?? KEY, { mode: 0o600 }); chmodSync(keyPath, 0o600); }
+  const state = { screen: options.screen !== false }, c: Record<string, unknown> = { role: "console", closed: false };
   const control = { calls: 0, label: options.label ?? "clear", notices: [] as string[] };
   const deps: TasksDeps = { cwd, project: "receipts", repository: "fixture/receipts", board, bus, roles: { claude: ["planner"], codex: ["implementer"] }, notify: text => { control.notices.push(text); },
-    routing: () => { const base = loadRouting(cwd); return { ...base, signals: { ...base.signals, pii_screen: options.screen === false ? "off" as const : "local" as const, pii_patterns: options.patterns ?? [] } }; },
-    piiScreen: async () => { control.calls++; return { label: control.label, ms: 0 } as never; } };
+    routing: () => { const base = loadRouting(cwd); return { ...base, signals: { ...base.signals, pii_screen: !state.screen ? "off" as const : "local" as const, pii_patterns: options.patterns ?? [] } }; },
+    ...(options.customDev ? { profileData: { ...projectProfile("dev") } } : {}),
+    piiScreen: async () => { control.calls++; options.during?.(c, state); return { label: control.label, ms: 0 } as never; } };
   const tasks = new Tasks(deps);
   const scope = { opts: { stateDir: cwd }, tasks, board, config: options.profile === null ? {} : { profile: options.profile ?? "dev" }, stopping: false, recoveryActive: () => false, taskOpsInFlight: 0, startupSpecPending: () => false, firstSpecProbe: undefined } as unknown as DaemonScope;
-  const c = { role: "console", closed: false } as Record<string, unknown>;
   const sock = { data: c, readyState: WebSocket.OPEN } as never;
   const send = (handler: (s: DaemonScope, m: ControlMessage) => void, msg: Record<string, unknown>, conn: Record<string, unknown> = c): Promise<Record<string, unknown>> =>
     new Promise(resolve => handler(scope, { sock: conn === c ? sock : { data: conn, readyState: WebSocket.OPEN } as never, c: conn as never, msg, reply: resolve }));
@@ -40,7 +42,7 @@ async function rig(options: { key?: string | null; label?: string; screen?: bool
     return send(op === "receipt-propose" ? receiptProposeMessage : receiptShowMessage, { request: bytes, challenge: issued.challenge, mac }, conn);
   };
   const propose = (commitment = COMMIT, title = "Synthetic title", detail = "synthetic detail") => call("receipt-propose", { commitment, class: "implement", title, detail });
-  return { cwd, board, tasks, scope, control, c, call, propose, send, keyPath };
+  return { state, cwd, board, tasks, scope, control, c, call, propose, send, keyPath };
 }
 
 test("interop vector: state hash and binding match the issue contract", () => {
@@ -72,6 +74,7 @@ test("a clear explicit proposal creates one task and a receipt that the lookup r
   expect(made.ok).toBe(true); expect(made.status).toBe("receipt");
   const receipt = made.receipt as { v: number; commitment: string; createdMs: number; binding: string };
   const task = f.board.get(made.task as number)!;
+  expect(receipt.createdMs).toBe(task.created);
   expect(receipt.binding).toBe(receiptBinding(KEY, COMMIT, receipt.createdMs, stateSha256(task.title, task.detail), "implement"));
   expect(f.board.list()).toHaveLength(1);
   const shown = await f.call("receipt-show", { commitment: COMMIT });
@@ -79,7 +82,10 @@ test("a clear explicit proposal creates one task and a receipt that the lookup r
   expect(await f.call("receipt-show", { commitment: COMMIT2 })).toMatchObject({ ok: true, status: "not_found" });
   expect(JSON.stringify(task)).not.toContain(COMMIT);
   expect(f.control.notices.join("\n")).not.toContain(COMMIT);
-  // editing nothing later changes the stored row
+  // editing the task later (title, detail, class) leaves the receipt unchanged
+  (f.board as unknown as { db: { run: (sql: string, ...args: unknown[]) => void } }).db.run("UPDATE tasks SET title = ?, detail = ?, class = ? WHERE id = ?", "changed title", "changed detail", "review", task.id);
+  expect(f.board.get(task.id)!.title).toBe("changed title");
+  expect(await f.call("receipt-show", { commitment: COMMIT })).toMatchObject({ ok: true, status: "receipt", receipt });
   expect(f.board.receipts.get(scopeDigest(KEY), COMMIT)?.binding).toBe(receipt.binding);
 });
 
@@ -217,4 +223,75 @@ test("the CLI tells a lost reply from a definite refusal and never suggests resu
   expect(definite).toBe("title is empty: give a non-empty title");
   const noFeature = await submitReceipt("receipt-propose", bytes, KEY, { features: [], request: async () => ({}) } as never, refusal).then(() => "", e => (e as Error).message);
   expect(noFeature).toContain("restart");
+});
+
+test("a customized development profile is refused before any model call, with the profile named", async () => {
+  const f = await rig({ customDev: true });
+  const refused = await f.propose();
+  expect(refused).toMatchObject({ ok: false, definite: true }); expect(String(refused.error)).toContain("built-in development profile");
+  expect(f.control.calls).toBe(0); expect(f.board.list()).toHaveLength(0);
+});
+
+test("a hub with no key proposes exactly like one with a key: same history, notices and model calls", async () => {
+  const shape = async (key: string | null) => {
+    const f = await rig({ key });
+    const task = await f.tasks.propose("user", { title: "Ordinary", detail: "d", class: "implement" });
+    const row = f.board.get(task.id)!;
+    return { events: row.history.map(h => h.event), state: row.state, notices: f.control.notices.length, calls: f.control.calls, rows: f.board.list().length };
+  };
+  expect(await shape(null)).toEqual(await shape(KEY));
+});
+
+test("the session closing or the screen turning off during the awaited screen refuses and writes nothing", async () => {
+  const closed = await rig({ during: c => { c.closed = true; } });
+  const a = await closed.propose();
+  expect(a.ok).toBe(false); expect(String(a.error)).toContain("session closed");
+  expect(closed.board.list()).toHaveLength(0); expect(closed.board.receipts.get(scopeDigest(KEY), COMMIT)).toBeUndefined();
+  const off = await rig({ during: (_c, state) => { state.screen = false; } });
+  const b = await off.propose();
+  expect(b.ok).toBe(false); expect(String(b.error)).toContain("PII screen was turned off");
+  expect(off.board.list()).toHaveLength(0); expect(off.board.receipts.get(scopeDigest(KEY), COMMIT)).toBeUndefined();
+});
+
+test("the commitment and the scope key appear in no table but the receipt table, and in no error or notice", async () => {
+  const f = await rig({ label: "pii" });
+  const texts: string[] = [];
+  await f.propose(); texts.push(String((await f.propose()).error));
+  texts.push(String((await f.call("receipt-propose", { commitment: COMMIT2, class: "nope", title: "t", detail: "d" })).error), String((await f.call("receipt-show", { commitment: COMMIT2 }, { key: "11".repeat(32) })).error));
+  const db = (f.board as unknown as { db: { query: (sql: string) => { all: () => Record<string, unknown>[] } } }).db;
+  for (const { name } of db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'receipt_rows' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[]) {
+    const dump = JSON.stringify(db.query(`SELECT * FROM "${name}"`).all());
+    expect(dump, name).not.toContain(COMMIT); expect(dump, name).not.toContain(KEY);
+  }
+  for (const text of [...texts, ...f.control.notices]) { expect(text).not.toContain(COMMIT); expect(text).not.toContain(KEY); }
+});
+
+test("ordinary creation paths write no receipt row", async () => {
+  const f = await rig();
+  await f.tasks.propose("user", { title: "Plain", detail: "d", class: "implement" });
+  await f.tasks.propose("user", { title: "Backlog", detail: "d", class: "plan", backlog: true });
+  await f.tasks.propose("codex", { title: "Claimed without a class", detail: "d", owner: "codex" });
+  const count = (f.board as unknown as { db: { query: (sql: string) => { get: () => { n: number } } } }).db.query("SELECT count(*) AS n FROM receipt_rows").get().n;
+  expect(count).toBe(0);
+});
+
+for (const stage of ["screenedTask", "assignOwner"]) test("a fault in " + stage + " after the commit asks for a lookup, and the row survives reopening the board", async () => {
+  const f = await rig();
+  (f.tasks as unknown as Record<string, unknown>)[stage] = () => { throw new Error("injected"); };
+  const lost = await f.propose();
+  expect(lost.ok).toBe(false); expect(String(lost.error)).toContain("receipt-show"); expect(lost.definite).toBeUndefined();
+  const reopened = new Board(join(f.cwd, "hub.db"));
+  try { expect(reopened.receipts.get(scopeDigest(KEY), COMMIT)).toBeDefined(); expect(reopened.list()).toHaveLength(1); } finally { reopened.close(); }
+  expect(await f.call("receipt-show", { commitment: COMMIT })).toMatchObject({ ok: true, status: "receipt" });
+});
+
+test("the CLI sends nothing without a terminal confirmation, from an agent, or without redirected input", async () => {
+  const sent: unknown[] = [], connect = async () => { sent.push("connect"); return { features: ["private_receipts"], request: async () => ({ ok: false }), close() {} } as never; };
+  const input = JSON.stringify({ commitment: COMMIT });
+  const dir = mkdtempSync(join(tmpdir(), "ahub-cli-")); writeFileSync(join(dir, "receipt-scope.key"), KEY, { mode: 0o600 }); clean.push(() => rmSync(dir, { recursive: true, force: true }));
+  const attempt = (role: string, confirm: boolean, redirected = true) => runReceipt("receipt-show", role, dir, connect, refusal, () => confirm, { read: async () => input, redirected }).then(() => "", e => (e as Error).message);
+  expect(await attempt("console", false)).toContain("Not confirmed");
+  expect(await attempt("tools", true)).toContain("person's own console command");
+  expect(await attempt("console", true, false)).toContain("redirected stdin");
+  expect(sent).toEqual([]);
 });

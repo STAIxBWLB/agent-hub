@@ -1043,6 +1043,18 @@ receipts and conservative queue recovery; it is verified live (see the
 [smoke checklist](smoke.md)).
 Older protocol hubs still require their matching CLI and an attended bootstrap.
 
+## Private creation receipts (#2597, #1824)
+
+Optional and off by default. A project opts in by creating one file, and the person runs the commands from their own terminal (an agent session, a peer and a tool call are refused). The receipt proves that a task with this exact title, detail and class was created for your commitment at one moment. The design is in `docs/design/task-board.md`.
+
+1. **Turn it on.** In the project's state directory (`.agenthub/` unless you moved it) create `receipt-scope.key`: a regular file you own, mode 0600, exactly 64 lowercase hex characters, no newline. For example `umask 077; openssl rand -hex 32 | tr -d '\n' > receipt-scope.key`. Receipts also need the PII screen on (`pii_screen` in the routing signals) and the built-in development profile unchanged. Removing the file turns the feature off. A new key starts a new scope: lookups with it do not find rows made under the old key.
+2. **Create.** Pipe one JSON object with exactly `commitment` (64 lowercase hex characters you choose, one per proposal), `class` (one of the task classes), `title` and `detail` into `ahub task receipt-propose`. Nothing goes on the command line. The command shows no value and asks you to type `yes` on the terminal.
+3. **Read the answer.** `status: "receipt"` carries `v`, `commitment`, `createdMs` and `binding`. `status: "created_without_receipt"` means the task exists but the PII screen did not clear its text, so no receipt was made and the commitment is spent. A refusal names its cause and the next step and wrote nothing.
+4. **Look up.** Pipe `{"commitment": "..."}` into `ahub task receipt-show`. The answers are `receipt`, `spent` (used, no receipt), `not_found` (not in the current scope, which is not proof the proposal never arrived after a key change) or an error when the scope key is missing or unsafe.
+5. **After an unknown outcome.** If the command says the outcome is unknown (a timeout, a closed connection or a lost reply), run `ahub task receipt-show` with the same commitment before anything else. Never resubmit with a new commitment first: the task may already exist. A commitment that is found is spent and cannot be used again.
+
+The binding is `sha256` of `["proposal-v1", scopeKey, commitment, createdMs, stateSha256, class]`, where `stateSha256` hashes `{title, detail}` as stored. Editing the task later does not change a receipt. A process running as your OS user that can read the key file can imitate your confirmation, and copies of the board made by `ahub project move` keep the receipt rows (the archive directory is owner-only).
+
 ## Local dashboard
 
 With a running daemon, `ahub ui` opens a local dashboard for messages, peer states
