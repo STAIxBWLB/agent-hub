@@ -428,13 +428,20 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     work.push({ action, bundle: bundle! });
   }
   blockSiblings(plan.actions, blockedBranches, work);
-  const unchanged = async (number: number, branch: string, head: string) => {
-    const raw = await api.request("GET", `${base}/pulls/${number}`).then(object).catch(e => { if (e instanceof MainMoved) throw e; }); if (!raw) return false;
+  // The live bot pull request when it is still open, on its branch and at this head in its marker and in the API; undefined otherwise.
+  const liveAt = async (number: number, branch: string, head: string): Promise<BotPull | undefined> => {
+    const raw = await api.request("GET", `${base}/pulls/${number}`).then(object).catch(e => { if (e instanceof MainMoved) throw e; }); if (!raw) return undefined;
     let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
-    return !!live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch;
+    return live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch ? live : undefined;
+  };
+  const unchanged = async (number: number, branch: string, head: string) => !!await liveAt(number, branch, head);
+  // A carrier counts only when its ref, tree, COMPAT changes and receipts verify like our own PRs. A failed check or read is unmet; MainMoved still ends the run.
+  const carrierOwned = async (number: number, branch: string, head: string) => {
+    const live = await liveAt(number, branch, head); if (!live) return false;
+    try { await verifyOwned(api, base, live); return true; } catch (error) { if (error instanceof MainMoved) throw error; return false; }
   };
   const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
-  const unmet = (row: Pick<SupersedeRow, "carriedBy">) => firstUnmetCarrier(row.carriedBy, carriedHead, unchanged, head => hasNormalCheckRun(r => api.request("GET", r), base, head));
+  const unmet = (row: Pick<SupersedeRow, "carriedBy">) => firstUnmetCarrier(row.carriedBy, carriedHead, unchanged, head => hasNormalCheckRun(r => api.request("GET", r), base, head), carrierOwned);
   // Withheld work is decided before any ref or commit read: only what can still be written is inspected below.
   const olds = supersedeRows(plan.actions);
   const withheld = await withheldBranches(work, (branch, version) => prerequisitesOf(olds, plan.actions, branch, version), (branch, version) => firstUnmetRow(rowsWaitingOn(olds, branch, version), unmet), compare);

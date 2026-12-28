@@ -279,3 +279,68 @@ for (const cause of ["unmet-carrier", "manual-head", "missing-bundle"]) for (con
     }
   } finally { w.cleanup(); }
 });
+
+// #2473 E1 (arev bugs:verify-existing-carriers): a carrying PR counts only when the publisher's own ownership verification passes on the LIVE pull request.
+// The branch and the marker are edited together so their head and tree agree: only reading the tree, the source and the receipts can tell.
+function tamper(w: W, ref: string, change: (files: Record<string, string>) => Record<string, string>, marker = true) {
+  const pr = w.api.pulls.find(p => p.head.ref === ref && p.state === "open")!, oldHead = pr.head.sha, oldTree = w.api.commits.get(oldHead)!.tree, moved = w.api.token();
+  w.api.addCommit(moved, change(w.api.files(oldHead)), [oldHead]);
+  w.api.refs.set(ref, moved); pr.head.sha = moved;
+  w.api.runs.push({ head_sha: moved, event: "workflow_dispatch", jobs: normal }); // the moved head has its own normal check run, so only verification can tell
+  if (marker) pr.body = pr.body.split(oldHead).join(moved).split(oldTree).join(w.api.commits.get(moved)!.tree);
+}
+async function carrierWorld() {
+  const w = world(), ids = ["qwen", "qwen-capabilities"], newer = "compat/qwen-capabilities-100.0.0", group = "compat/qwen+qwen-capabilities-99.0.0";
+  await publish(w, "99.0.0", ids); await publish(w, "100.0.0", ["qwen-capabilities"]);
+  return { w, ids, newer, group };
+}
+const receiptFile = "docs/verification/2026-11-07-compat-qwen-capabilities-100.0.0.md";
+const tampers: [string, (files: Record<string, string>) => Record<string, string>][] = [
+  ["an extra changed file", files => ({ ...files, "docs/extra.md": "x\n" })],
+  ["a changed receipt", files => ({ ...files, [receiptFile]: (files[receiptFile] ?? "") + "\nedited\n" })],
+  ["a changed COMPAT source", files => ({ ...files, [SOURCE]: files[SOURCE] + "\n// edited\n" })],
+];
+for (const [name, change] of tampers) {
+  test("#2473 carrier with " + name + " and a matching marker keeps the old group open with no note and still writes the tracker", async () => {
+    const { w, ids, newer, group } = await carrierWorld(); try {
+      tamper(w, newer, change);
+      const before = JSON.stringify([w.api.pulls, w.api.comments, w.api.issues, [...w.api.refs]]);
+      const dry = await runCompatPublisher({ ...(await w.prepare("99.0.0", [], {}, true, ids)).input, dryRun: true }, w.api);
+      expect(dry.kept?.[0]?.replacement).toBe(newer);
+      expect(JSON.stringify([w.api.pulls, w.api.comments, w.api.issues, [...w.api.refs]])).toBe(before);
+      const result = await publish(w, "99.0.0", ids);
+      expect(w.open()).toContain(group); expect(w.open()).not.toContain("compat/qwen-99.0.0");
+      expect(w.api.comments).toHaveLength(0); expect(w.api.pulls.find(p => p.head.ref === group)!.state).toBe("open");
+      expect(result.kept?.[0]).toMatchObject({ replacement: newer, reason: "replacement-changed" });
+      expect(w.api.issues.length).toBeGreaterThan(0);
+    } finally { w.cleanup(); }
+  });
+}
+
+test("#2473 a carrier whose marker alone is edited just before the close keeps the old PR open with no note", async () => {
+  const { w, ids, newer, group } = await carrierWorld(); try {
+    const pr = w.api.pulls.find(p => p.head.ref === newer)!, good = pr.body;
+    let fired = false;
+    w.api.beforeWrite = () => { if (!fired && w.api.calls.at(-1)?.route.endsWith("/dispatches")) { fired = true; pr.body = good.replace(/[0-9a-f]{64}/, m => (m[0] === "0" ? "1" : "0") + m.slice(1)); } };
+    const result = await publish(w, "99.0.0", ids);
+    expect(fired).toBe(true);
+    expect(w.api.pulls.find(p => p.head.ref === group)!.state).toBe("open"); expect(w.api.comments).toHaveLength(0);
+    expect(result.kept?.[0]?.replacement).toBe(newer);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 main moving while a verified carrier is bound still ends the run as main-moved", async () => {
+  const { w, ids } = await carrierWorld(); try {
+    const input = (await w.prepare("99.0.0", [], {}, true, ids)).input; let fired = false;
+    w.api.beforeWrite = () => { if (!fired && w.api.calls.at(-1)?.route.endsWith("/dispatches")) { fired = true; w.api.refs.set("main", w.api.token()); } };
+    await expect(runCompatPublisher(input, w.api)).rejects.toMatchObject({ causeClass: "main-moved" });
+    expect(w.api.comments).toHaveLength(0);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 control: an untouched carrier still lets the old group close", async () => {
+  const { w, ids, group } = await carrierWorld(); try {
+    await publish(w, "99.0.0", ids);
+    expect(w.api.pulls.find(p => p.head.ref === group)!.state).toBe("closed"); expect(w.api.comments).toHaveLength(1);
+  } finally { w.cleanup(); }
+});

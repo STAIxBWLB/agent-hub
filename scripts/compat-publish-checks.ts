@@ -24,9 +24,10 @@ export async function hasNormalCheckRun(read: (route: string) => Promise<unknown
 }
 
 type Carried = { number: number; branch: string }[] | undefined;
-/** The first carrying PR (its branch) that is gone, moved or has no normal check run; undefined when every carrier is bound. */
-export async function firstUnmetCarrier(carriedBy: Carried, headOf: (number: number) => string | undefined, unchanged: (number: number, branch: string, head: string) => Promise<boolean>, checked: (head: string) => Promise<boolean>): Promise<string | undefined> {
-  for (const c of carriedBy ?? []) { const head = headOf(c.number); if (!head || !await unchanged(c.number, c.branch, head) || !await checked(head)) return c.branch; }
+/** The first carrying PR (its branch) that is gone, moved, has no normal check run or fails the publisher's ownership verification; undefined when every carrier is bound. */
+export async function firstUnmetCarrier(carriedBy: Carried, headOf: (number: number) => string | undefined, unchanged: (number: number, branch: string, head: string) => Promise<boolean>, checked: (head: string) => Promise<boolean>, owned: (number: number, branch: string, head: string) => Promise<boolean> = async () => true): Promise<string | undefined> {
+  // Cheap reads first; the tree, source and receipt verification runs last, on the live pull request.
+  for (const c of carriedBy ?? []) { const head = headOf(c.number); if (!head || !await unchanged(c.number, c.branch, head) || !await checked(head) || !await owned(c.number, c.branch, head)) return c.branch; }
   return undefined;
 }
 
