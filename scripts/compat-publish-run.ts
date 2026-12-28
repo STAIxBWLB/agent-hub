@@ -410,7 +410,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const plugin = object(parse(files["plugin.json"]!)); if (plugin.name !== "agent-hub" || plugin.version !== packageJson.version) fail("plugin-version");
   }
   const blocked: NonNullable<CompatPublisherResult["blocked"]> = [], refused: NonNullable<CompatPublisherResult["refused"]> = [];
-  const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>; bundle: Bundle; pull?: BotPull; reuse?: BotPull; collide?: () => never }[] = [];
+  const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>; bundle: Bundle; pull?: BotPull; reuse?: BotPull }[] = [];
   const blockedBranches = new Set<string>();
   for (const action of plan.actions) {
     if (action.kind !== "create-pr" && action.kind !== "update-pr" && action.kind !== "create-group-pr" && action.kind !== "update-group-pr") continue;
@@ -425,26 +425,39 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     // The live state may have moved since preparation: that one write is refused with its reason and the rest, tracker included, still runs.
     const bundle = data.bundles.get(`${actionMembers.join("+")}-${action.version}`);
     if (!bundle || ("ids" in action) !== (bundle.descriptor.schemaVersion === 2)) { refused.push({ ids: [...actionMembers], version: action.version, refusal: "bundle-plan" }); blockedBranches.add(action.branch); continue; }
+    work.push({ action, bundle: bundle! });
+  }
+  blockSiblings(plan.actions, blockedBranches, work);
+  const unchanged = async (number: number, branch: string, head: string) => {
+    const raw = await api.request("GET", `${base}/pulls/${number}`).then(object).catch(e => { if (e instanceof MainMoved) throw e; }); if (!raw) return false;
+    let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
+    return !!live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch;
+  };
+  const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
+  const unmet = (row: Pick<SupersedeRow, "carriedBy">) => firstUnmetCarrier(row.carriedBy, carriedHead, unchanged, head => hasNormalCheckRun(r => api.request("GET", r), base, head));
+  // Withheld work is decided before any ref or commit read: only what can still be written is inspected below.
+  const olds = supersedeRows(plan.actions);
+  const withheld = await withheldBranches(work, (branch, version) => prerequisitesOf(olds, plan.actions, branch, version), (branch, version) => firstUnmetRow(rowsWaitingOn(olds, branch, version), unmet), compare);
+  for (let at = work.length; at--;) if (withheld.has(work[at]!.action.branch)) work.splice(at, 1);
+  for (const item of work) {
+    const { action } = item;
     const rawCollisions = rows.filter(value => { const row = object(value); return row.state === "open" && object(row.head).ref === action.branch; });
     const pull = pulls.find(p => p.state === "open" && p.branch === action.branch), currentRef = await ref(api, base, action.branch);
     // #2473 E1: a branch left behind by a closed bot PR that is still its own unchanged head is reused; anything else on it is a collision.
     const reuse = currentRef && !pull && !rawCollisions.length ? pulls.find(p => p.state === "closed" && p.branch === action.branch && p.owner.head === currentRef) : undefined;
-    let collide: (() => never) | undefined;
     if (rawCollisions.length > 1 || rawCollisions.length && !pull || currentRef && !pull && !reuse || (action.kind === "update-pr" || action.kind === "update-group-pr") && pull?.number !== action.number) {
       // #1968 advisory 2: a settled bot PR whose head was changed by hand leaves its branch behind, and force:false means
       // that branch can never be re-used. Name the PR and the next step rather than a collision a person has to reconstruct.
       const stale = currentRef && !pull && !rawCollisions.length ? notes.skipped.find(row => notes.skippedBranch.get(row.number) === action.branch) : undefined;
-      // The refusal is raised only if the action stays in the run: a blocked sibling or an unmet carrier takes it out, and must not hide that refusal or the tracker.
-      collide = () => stale ? fail("stale-bot-branch", `branch ${action.branch} still points at the ${stale.state} bot PR #${stale.number} whose head was changed by hand; delete the branch or inspect that PR by hand`) : fail("branch-collision");
+      if (stale) fail("stale-bot-branch", `branch ${action.branch} still points at the ${stale.state} bot PR #${stale.number} whose head was changed by hand; delete the branch or inspect that PR by hand`);
+      fail("branch-collision");
     }
-    if (!collide && pull) await verifyOwned(api, base, pull);
-    if (!collide && reuse) await verifyOwned(api, base, reuse);
-    work.push({ action, bundle: bundle!, ...(pull ? { pull } : {}), ...(reuse ? { reuse } : {}), ...(collide ? { collide } : {}) });
+    if (pull) { await verifyOwned(api, base, pull); item.pull = pull; }
+    if (reuse) { await verifyOwned(api, base, reuse); item.reuse = reuse; }
   }
-  blockSiblings(plan.actions, blockedBranches, work);
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
     // The apply loop skips a supersede whose replacement was refused, so its old PR is not touched: do not preflight it either.
-    if ((action.replacementBranches ?? [action.replacementBranch]).some(branch => blockedBranches.has(branch))) continue;
+    if ((action.replacementBranches ?? [action.replacementBranch]).some(branch => blockedBranches.has(branch) || withheld.has(branch))) continue;
     const pull = pulls.find(p => p.number === action.number); if (!pull) fail("supersede-owner"); await verifyOwned(api, base, pull!);
   }
   const beforeIssue = await issue(api, base); if (beforeIssue) receiptBlocks(beforeIssue.body);
@@ -454,30 +467,17 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   if (data.index.pullsUnknown) { result.withheld = "pull-inventory-unknown"; console.error("compat publisher: pull-request writes withheld (pull-inventory-unknown): the watcher could not read the pull requests in full; the tracker is still updated"); }
   if (plan.held?.length) { result.held = plan.held; for (const row of plan.held) console.error(`compat publisher: kept PR #${row.number} (${row.version}) open and opened no smaller same-release PR: ${row.members.join(", ")} has no replacement and no explicit cause in this run`); }
   if (notes.skipped.length) { result.skipped = notes.skipped; for (const row of notes.skipped) console.error(`compat publisher: skipped ${row.state} bot PR #${row.number} (${row.id} ${row.version}): its head was changed by hand`); }
-  const unchanged = async (number: number, branch: string, head: string) => {
-    const raw = await api.request("GET", `${base}/pulls/${number}`).then(object).catch(e => { if (e instanceof MainMoved) throw e; }); if (!raw) return false;
-    let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
-    return !!live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch;
-  };
-  const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
-  const unmet = (row: Pick<SupersedeRow, "carriedBy">) => firstUnmetCarrier(row.carriedBy, carriedHead, unchanged, head => hasNormalCheckRun(r => api.request("GET", r), base, head));
-  const olds = supersedeRows(plan.actions);
-  if (input.dryRun || input.validateOnly) {
-    const withheld = await withheldBranches(work, (branch, version) => prerequisitesOf(olds, plan.actions, branch, version), (branch, version) => firstUnmetRow(rowsWaitingOn(olds, branch, version), unmet), compare);
-    for (const w of work) if (w.collide && !withheld.has(w.action.branch)) w.collide();
-    if (input.dryRun) { kept.push(...await dryRunKept(plan.actions, withheld, blockedBranches, unmet)); if (kept.length) result.kept = kept; }
-    return result;
-  }
+  if (input.dryRun) { kept.push(...await dryRunKept(plan.actions, withheld, blockedBranches, unmet)); if (kept.length) result.kept = kept; }
+  if (input.dryRun || input.validateOnly) return result;
   work.sort((x, y) => compare(y.action.version, x.action.version));
-  const skippedChanged = new Set<string>(), lacks = new Map<string, string>();
-  for (const { action, bundle, pull, reuse, collide } of work) {
+  const skippedChanged = new Set(withheld.keys()), lacks = new Map(withheld);
+  for (const { action, bundle, pull, reuse } of work) {
     let moved = false;
     // An unpublished or moved newer prerequisite leaves this PR unopened.
     for (const branch of prerequisitesOf(olds, plan.actions, action.branch, action.version)) { const mine = publishedPulls.get(branch); if (!mine || !await unchanged(mine.number, branch, mine.head)) moved = true; }
     for (const row of rowsWaitingOn(olds, action.branch, action.version)) { const w = await unmet(row); if (w) { moved = true; lacks.set(action.branch, w); } }
     // ponytail: a later change cannot be prevented; ceiling one run with the smaller PR and old PR both open, upgrade path a conditional create.
     if (moved) { skippedChanged.add(action.branch); continue; }
-    collide?.();
     const prior = pull?.owner.head ?? reuse?.owner.head;
     await assertBase(); if (await ref(api, base, action.branch) !== prior) fail("branch-moved");
     if (pull) {

@@ -247,3 +247,35 @@ test("#2473 a leftover ref of the smaller same-release branch does not hide the 
     await expect(publish(alone, "99.0.0", ["qwen"])).rejects.toThrow();
   } finally { alone.cleanup(); }
 });
+
+// A withheld branch gets no ref read and no commit read of the PR it would replace, in every mode (blocked-replacement-aborts-tracker).
+for (const cause of ["unmet-carrier", "manual-head", "missing-bundle"]) for (const mode of ["validate", "dry-run", "apply"]) test(`#2473 ${cause} withholds before any ref or ownership read in ${mode}: unrelated work and the tracker still run`, async () => {
+  const w = world(); try {
+    const group = "compat/qwen+qwen-capabilities-99.0.0", newer = "compat/qwen-capabilities-100.0.0", smaller = "compat/qwen-99.0.0";
+    await publish(w, "99.0.0", ["qwen", "qwen-capabilities"]);
+    if (cause === "manual-head") { await publish(w, "100.0.0", ["qwen-capabilities"]); edit(w, newer); }
+    else { w.api.dispatchFails = true; await expect(publish(w, "100.0.0", ["qwen-capabilities"])).rejects.toThrow(); w.api.dispatchFails = false; }
+    const groupHead = w.api.pulls.find(p => p.head.ref === group)!.head.sha;
+    const versions: Record<string, string> = cause === "manual-head" ? { "qwen-capabilities": "100.0.0" } : {};
+    const prepared = await w.prepare("99.0.0", ["qwen-dual"], {}, true, ["qwen", "qwen-capabilities", "qwen-dual", "pi"], [], versions);
+    if (cause === "missing-bundle") {
+      const file = join(prepared.input.preparedDir, "index.json"), index = JSON.parse(readFileSync(file, "utf8"));
+      index.bundles = index.bundles.filter((row: { directory: string }) => row.directory !== "qwen-99.0.0"); writeFileSync(file, JSON.stringify(index));
+      rmSync(join(prepared.input.preparedDir, "qwen-99.0.0"), { recursive: true, force: true });
+    }
+    const asked: string[] = [], send = w.api.request.bind(w.api);
+    w.api.request = async (m: "POST" | "GET" | "PATCH", r: string, v?: unknown) => {
+      if (m === "GET" && (r.endsWith("/git/ref/heads/" + smaller) || r.endsWith("/git/commits/" + groupHead))) { asked.push(r); throw new GithubApiError(503); }
+      return send(m, r, v);
+    };
+    const input = { ...prepared.input, ...(mode === "dry-run" ? { dryRun: true } : mode === "validate" ? { validateOnly: true } : {}) };
+    const result = await runCompatPublisher(input, w.api);
+    expect(asked).toEqual([]);
+    expect(w.open()).toContain(group); expect(w.open()).not.toContain(smaller); expect(w.api.comments).toHaveLength(0);
+    if (mode === "apply") {
+      expect(w.open()).toContain("compat/pi-99.0.0");
+      expect(w.api.issues[0]!.body).toContain("qwen-dual");
+      expect(result.pullRequests.map(row => row.id)).toContain("pi");
+    }
+  } finally { w.cleanup(); }
+});
