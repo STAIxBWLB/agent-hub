@@ -32,8 +32,8 @@ export function receiptChallengeMessage(scope: DaemonScope, m: ControlMessage): 
   const { c, msg, reply } = m;
   const operation = msg.op === "receipt-propose" || msg.op === "receipt-show" ? msg.op as ReceiptOperation : undefined;
   const refused = refusal(scope, m);
-  if (refused || !operation) return void reply({ t: "receipt_challenge", ok: false, error: refused ?? "unknown receipt operation: use receipt-propose or receipt-show" });
-  if (!loadScopeKey(scope.opts.stateDir)) return void reply({ t: "receipt_challenge", ok: false, error: `private receipts are not enabled for this project or the scope key is unsafe: ${KEY_HELP}` });
+  if (refused || !operation) return void reply({ t: "receipt_challenge", ok: false, definite: true, error: refused ?? "unknown receipt operation: use receipt-propose or receipt-show" });
+  if (!loadScopeKey(scope.opts.stateDir)) return void reply({ t: "receipt_challenge", ok: false, definite: true, error: `private receipts are not enabled for this project or the scope key is unsafe: ${KEY_HELP}` });
   reply({ t: "receipt_challenge", ok: true, challenge: challenges.issue(c, operation) });
 }
 
@@ -87,7 +87,8 @@ export function receiptProposeMessage(scope: DaemonScope, m: ControlMessage): vo
     const createdMs = task.created;
     scope.board.receipts.insert(scopeId, commitment, { v: RECEIPT_VERSION, createdMs, binding: receiptBinding(scopeKey, commitment, createdMs, stateSha256(task.title, task.detail), explicitClass) });
   })).then(task => {
-    const row = scope.board.receipts.get(scopeId, commitment);
+    let row;
+    try { row = scope.board.receipts.get(scopeId, commitment); } catch { return fail(LOOKUP, false); } // the task exists: a failed read-back must still answer, with the lookup
     if (!row) return fail(LOOKUP, false);
     reply(row.binding === null ? { t: "receipt_propose", ok: true, task: task.id, status: "created_without_receipt" } : { t: "receipt_propose", ok: true, task: task.id, status: "receipt", receipt: { v: row.v, commitment, createdMs: row.createdMs, binding: row.binding } });
   }, error => {

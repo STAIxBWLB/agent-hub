@@ -353,3 +353,47 @@ test("every refusal and failure the two commands can print names a cause and a n
   }
   expect(new Set(texts.map(row => row[1])).size).toBeGreaterThan(texts.length - 8);
 });
+
+type Rig = Awaited<ReturnType<typeof rig>>;
+const viaDaemon = (f: Rig, seen: { last?: Record<string, unknown> }) => ({ features: ["private_receipts"], request: async (msg: { t: string }) => {
+  const handler = msg.t === "receipt_challenge" ? receiptChallengeMessage : msg.t === "receipt_propose" ? receiptProposeMessage : receiptShowMessage;
+  return seen.last = await f.send(handler, msg as never);
+} }) as never;
+const body = JSON.stringify({ commitment: COMMIT, class: "implement", title: "Real daemon", detail: "d" });
+
+test("the CLI prints every real daemon refusal in full, unchanged, and a lost reply keeps its whole cause", async () => {
+  const cases: [string, (f: Rig) => void, Parameters<typeof rig>[0], "receipt-propose" | "receipt-show"][] = [
+    ["screen off", () => {}, { screen: false }, "receipt-propose"],
+    ["custom profile", () => {}, { customDev: true }, "receipt-propose"],
+    ["other profile", () => {}, { profile: "research" }, "receipt-propose"],
+    ["no key", () => {}, { key: null }, "receipt-propose"],
+    ["no key at lookup", () => {}, { key: null }, "receipt-show"],
+    ["screen stops mid-proposal", () => {}, { during: (_c, state) => { state.screen = false; } }, "receipt-propose"],
+    ["session closes mid-proposal", () => {}, { during: c => { c.closed = true; } }, "receipt-propose"],
+    ["recovery holds mutations", f => { (f.scope as { stopping: boolean }).stopping = true; }, {}, "receipt-propose"],
+    ["lookup store failure", f => { f.board.receipts.get = () => { throw new Error("x"); }; }, {}, "receipt-show"],
+  ];
+  for (const [name, arrange, options, operation] of cases) {
+    const f = await rig(options), seen: { last?: Record<string, unknown> } = {};
+    arrange(f);
+    const message = await submitReceipt(operation, operation === "receipt-show" ? JSON.stringify({ commitment: COMMIT }) : body, KEY, viaDaemon(f, seen), refusal).then(() => "", e => (e as Error).message);
+    expect(seen.last?.ok, name).toBe(false);
+    expect(message, name).toBe(String(seen.last!.error));
+    expect(message.length, name).toBeGreaterThan(40);
+  }
+  // a transport failure keeps the whole cause up to the cap, then the lookup instruction
+  const long = "cause ".repeat(60).trim();
+  const lost = await submitReceipt("receipt-show", JSON.stringify({ commitment: COMMIT }), KEY, { features: ["private_receipts"], request: async (msg: { t: string }) => msg.t === "receipt_challenge" ? { ok: true, challenge: "ab".repeat(32) } : { ok: false, error: long } } as never, refusal).then(() => "", e => (e as Error).message);
+  expect(lost).toContain(long); expect(lost).toContain("receipt-show again");
+});
+
+test("a read-back failure after the commit still answers once, with the lookup and no definite flag", async () => {
+  const f = await rig(), real = f.board.receipts.get.bind(f.board.receipts);
+  let reads = 0;
+  f.board.receipts.get = (scopeId: string, commitment: string) => { if (++reads > 1) throw new Error("injected read"); return real(scopeId, commitment); };
+  const answer = await f.propose();
+  expect(answer.ok).toBe(false); expect(String(answer.error)).toContain("receipt-show"); expect(answer.definite).toBeUndefined();
+  f.board.receipts.get = real;
+  expect(f.board.list()).toHaveLength(1);
+  expect(await f.call("receipt-show", { commitment: COMMIT })).toMatchObject({ ok: true, status: "receipt" });
+});

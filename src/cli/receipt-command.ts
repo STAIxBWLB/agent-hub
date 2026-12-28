@@ -48,7 +48,8 @@ export async function runReceipt(operation: ReceiptOperation, role: string, stat
 }
 
 /** The part after the person's confirmation: challenge, authorization, request, and an answer that tells a definite refusal from an unknown outcome. */
-const bounded = (value: unknown): string => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+// Fixed daemon texts (they echo no request value) are longest under 400 characters: the cap only guards a transport error of unknown length.
+const bounded = (value: unknown): string => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 1000);
 
 export async function submitReceipt(operation: ReceiptOperation, bytes: string, scopeKey: string, hub: Pick<ControlClient, "features" | "request">, fail: (message: string) => never): Promise<void> {
   if (!hub.features.includes("private_receipts")) return fail("This hub does not support private receipts; run ahub restart (or ahub kill && ahub up) first.");
@@ -56,6 +57,7 @@ export async function submitReceipt(operation: ReceiptOperation, bytes: string, 
   let issued: any, reply: any;
   try { issued = await hub.request({ t: "receipt_challenge", op: operation }); } catch { issued = undefined; }
   // Before the request itself nothing was sent, so a failure here is safe to repeat.
+  if (!issued?.ok && issued?.definite === true && issued.error) return fail(bounded(issued.error));
   if (!issued?.ok) return fail(`${bounded(issued?.error) || "no answer to the challenge"}: ${proposing ? "no proposal was sent" : "no lookup ran"} and nothing was changed; check ahub status for the hub, then run the command again.`);
   try { reply = await hub.request({ t: MESSAGE[operation], request: bytes, challenge: issued.challenge, mac: authorizationMac(scopeKey, operation, issued.challenge, requestSha(bytes)) }); } catch { reply = undefined; }
   if (reply?.ok) { const { t: _t, ok: _ok, rid: _rid, ...answer } = reply; console.log(JSON.stringify(answer)); return; }
