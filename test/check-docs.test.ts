@@ -6,6 +6,43 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const checker = resolve(import.meta.dir, "../scripts/check-docs.mjs");
+function countedCheck(root: string, batchFault = "") {
+  const bin = mkdtempSync(join(tmpdir(), "ahub-docs-git-"));
+  try {
+    const calls = join(bin, "calls");
+    writeFileSync(join(bin, "git"), `#!/bin/sh
+echo call >> "$CALLS"
+case " $* " in
+  *" cat-file --batch-check"*)
+    case "$FAULT" in
+      failed) exit 1 ;;
+      truncated) printf blob; exit 0 ;;
+      truncate-second) if [ -f "$CALLS.batch" ]; then printf blob; exit 0; fi ;;
+    esac
+    cat > "$CALLS.batch"
+    wc -c < "$CALLS.batch" >> "$CALLS.sizes"
+    exec < "$CALLS.batch" ;;
+esac
+exec "$REAL_GIT" "$@"
+`, { mode: 0o755 });
+    const result = spawnSync("node", [checker, root, "--json", "--committed"], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, PATH: bin + ":" + process.env.PATH, REAL_GIT: Bun.which("git")!, CALLS: calls, FAULT: batchFault },
+    });
+    const batchBytes = existsSync(calls + ".sizes") ? readFileSync(calls + ".sizes", "utf8").trim().split("\n").map(Number) : [];
+    return { ...result, calls: readFileSync(calls, "utf8").trim().split("\n").length, batchBytes };
+  } finally { rmSync(bin, { recursive: true, force: true }); }
+}
+
+test("#2570 the committed repository needs at most 200 Git processes across all documents", () => {
+  const result = countedCheck(resolve(import.meta.dir, ".."));
+  expect(result.error).toBeUndefined();
+  const report = JSON.parse(result.stdout);
+  expect(report.head).toMatch(/^[0-9a-f]{40}$/);
+  expect(report.documents.length).toBeGreaterThan(0);
+  expect(result.calls).toBeLessThanOrEqual(200);
+}, 40_000);
+
 function fixture(run: (root: string, stamp: string, git: (...args: string[]) => string) => void) {
   const root = mkdtempSync(join(tmpdir(), "ahub-docs-"));
   const git = (...args: string[]) => {
@@ -218,6 +255,59 @@ test("installed-layout release reader finds the explicitly published checker and
   } finally { rmSync(target, { recursive: true, force: true }); }
 }));
 
+
+test("#2570 committed evidence preserves exact bytes for literals, directories and wildcard matches with newlines", () => fixture((root, _stamp, git) => {
+  writeFileSync(join(root, "src/two words\nsecond.ts"), "content");
+  git("add", "."); git("commit", "-qm", "Add unusual name");
+  const stamp = git("rev-parse", "HEAD");
+  alter(root, m => {
+    for (const doc of Object.keys(m.documents)) m.documents[doc] = { verifiedAgainst: stamp, paths: ["src", "src/two words\nsecond.ts", "src/two*.ts"] };
+  });
+  git("add", "."); git("commit", "-qm", "Stamp source");
+  const paths = Object.keys(JSON.parse(readFileSync(join(root, "docs/verified.json"), "utf8")).documents).sort();
+  const documents = paths.map(path => ({ path, state: "fresh", verifiedAgainst: stamp, commits: 0, dirty: false }));
+  const result = countedCheck(root);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe(JSON.stringify({ schemaVersion: 1, head: git("rev-parse", "HEAD"), version: "1.2.3", documents, errors: 0, fresh: true }) + "\n");
+  alter(root, m => { m.documents["README.md"].paths = ["src/missing\nblob"]; });
+  git("add", "."); git("commit", "-qm", "Missing path");
+  const missing = countedCheck(root);
+  expect(missing.status).toBe(1);
+  expect(JSON.parse(missing.stdout).messages).toEqual(["README.md: covered path no longer exists: src/missing\nblob"]);
+}));
+
+test("#2570 large wildcard sets across documents use bounded batches and require every reply", () => fixture((root, _stamp, git) => {
+  // Each document fits the Git output bound. Together the UTF-8 object names exceed it.
+  const segment = "木".repeat(70);
+  for (const group of ["one", "two"]) {
+    const dir = join(root, "src", group, segment, segment);
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 300; i++) writeFileSync(join(dir, i + ".ts"), "covered\n");
+  }
+  git("add", "."); git("commit", "-qm", "Add two large source groups");
+  const stamp = git("rev-parse", "HEAD");
+  alter(root, m => {
+    m.documents["README.md"] = { verifiedAgainst: stamp, paths: ["src/one/*.ts"] };
+    m.documents["docs/security.md"] = { verifiedAgainst: stamp, paths: ["src/two/*.ts"] };
+  });
+  git("add", "."); git("commit", "-qm", "Stamp both groups");
+  const result = countedCheck(root);
+  expect(result.status, result.stdout).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ fresh: true, errors: 0 });
+  expect(result.batchBytes.reduce((sum, bytes) => sum + bytes, 0)).toBeGreaterThan(256 * 1024);
+  expect(Math.max(...result.batchBytes)).toBeLessThanOrEqual(256 * 1024);
+  const truncated = countedCheck(root, "truncate-second");
+  expect(truncated.status).toBe(1);
+  expect(JSON.parse(truncated.stdout)).toMatchObject({ fresh: false, messages: ["committed documentation object types unavailable"] });
+}));
+
+test("#2570 a failed or truncated batch cannot attest fresh documents", () => fixture(root => {
+  for (const fault of ["failed", "truncated"]) {
+    const result = countedCheck(root, fault);
+    expect(result.status, fault).toBe(1);
+    expect(JSON.parse(result.stdout).fresh).toBe(false);
+  }
+}));
 
 test("committed docs reject ignored document and coverage ghosts absent from HEAD (#257)", () => {
   for (const kind of ["document", "coverage"] as const) fixture((root, stamp, git) => {

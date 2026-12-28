@@ -196,6 +196,25 @@ test("the preflight reports every problem at once, so one run says all there is 
   for (const part of ["working tree is not clean", "not the merge commit", "stamps are not fresh", "TODO(agent)"]) expect(text).toContain(part);
 });
 
+test("#2570 the second guard reports an unreachable hub without claiming revocation or attempting a push", () => {
+  const r = released();
+  let reads = 0, pushes = 0;
+  const reason = "release authorization unavailable, the daemon must be reachable";
+  const result = releaseTag(r.work, VERSION, { execute: true }, ports({ grant: true, calls: [] }, {
+    guard: () => ++reads === 1 ? { code: 0, stdout: "ok", stderr: "" } : { code: 1, stdout: "", stderr: reason + "\nSECOND_LINE" },
+    run: (args, opts) => {
+      if (args.includes("push")) { pushes++; throw new Error("unexpected push"); }
+      return realRun(args, opts);
+    },
+  }));
+  expect(reads).toBe(2);
+  expect(pushes).toBe(0);
+  expect(result.status).toBe("refused");
+  expect(refusalText(result)).toContain(reason);
+  expect(refusalText(result)).not.toMatch(/SECOND_LINE|consent no longer matches|restarted/);
+  expect(remoteTags(r)).toBe("v0.1.0");
+}, 20_000);
+
 test("consent that goes away or HEAD that moves between the preflight and the push refuses and pushes nothing", () => {
   const r = released();
   // Consent that disappears on the second read (the hub restarted): the first read grants, the re-read after the repeated preflight refuses.

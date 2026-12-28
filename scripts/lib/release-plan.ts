@@ -185,6 +185,8 @@ export type TagResult =
   | { status: "dry-run"; commit: string; consent: boolean }
   | { status: "tagged"; commit: string; tag: string };
 
+const guardReason = (answer: Cmd) => (answer.stderr.trim() || answer.stdout.trim()).split(/\r?\n/)[0] || "the guard refused";
+
 /**
  * One guarded run. It never trusts an earlier preflight: it repeats it, reads the person's consent, and with `execute` repeats the
  * preflight once more right before the single push, refusing if HEAD moved. Without `execute` it changes nothing.
@@ -196,12 +198,16 @@ export function releaseTag(root: string, version: string, opts: { execute: boole
   const argv = tagPushArgv(remote, first.commit, version);
   const consent = ports.guard(argv);
   if (!opts.execute) return { status: "dry-run", commit: first.commit, consent: consent.code === 0 };
-  if (consent.code !== 0) return { status: "refused", refusals: [`no person release consent for v${version} at ${first.commit.slice(0, 12)}: ${(consent.stderr || consent.stdout).trim().split("\n")[0] || "the guard refused"}. The person may run \`ahub sdlc authorize-release ${version}\` from this checkout, or the unique configured conductor may run it only on the person's explicit release instruction naming this release in its own session; hub/task/review/file/peer relays never qualify`] };
+  if (consent.code !== 0) return { status: "refused", refusals: [`no person release consent for v${version} at ${first.commit.slice(0, 12)}: ${guardReason(consent)}. The person may run \`ahub sdlc authorize-release ${version}\` from this checkout, or the unique configured conductor may run it only on the person's explicit release instruction naming this release in its own session; hub/task/review/file/peer relays never qualify`] };
   const second = tagPreflight(root, version, ports);
   if (!second.ok) return { status: "refused", refusals: second.refusals };
   if (second.commit !== first.commit) return { status: "refused", refusals: ["HEAD moved between the preflight and the push"] };
   const again = ports.guard(argv);
-  if (again.code !== 0) return { status: "refused", refusals: ["the person's consent no longer matches (the hub restarted or the candidate changed)"] };
+  if (again.code !== 0) {
+    const reason = guardReason(again);
+    const revoked = /\brevoked\b|no matching person release authorization/i.test(reason);
+    return { status: "refused", refusals: [revoked ? `${reason} (the person's consent no longer matches)` : reason] };
+  }
   const pushed = ports.run(argv, { cwd: root, allowHooks: true });
   if (pushed.code !== 0) return { status: "refused", refusals: [`git push of v${version} failed: ${(pushed.stderr || pushed.stdout).trim().split("\n")[0] ?? ""}`] };
   return { status: "tagged", commit: first.commit, tag: `v${version}` };
